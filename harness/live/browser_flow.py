@@ -28,6 +28,9 @@ class Orchard(BaseHTTPRequestHandler):
         if self.path == "/Galas/input":
             self.wfile.write(Path(__file__).with_name("computer.html").read_bytes())
             return
+        if self.path == "/Galas/emulate":
+            self.wfile.write(Path(__file__).with_name("emulate.html").read_bytes())
+            return
         self.wfile.write(
             f"""<title>Orchard</title><h1>{self.path}</h1>
           <label for="kg">Weight</label><input id="kg">
@@ -177,9 +180,13 @@ try:
 
     assert call("open", url + "/Galas/input") == "Tab 4"
     prove(lambda *args, fail=False: call(*args, refuse=fail), project)
+    from browser_emulation import prove as prove_emulation
+
+    prove_emulation(call, project, binary, url)
     print(
         "Preview, tabs, targeted actions, console, network and PNG passed through Desktop"
     )
+    print("A page at 390 px and in dark scheme, kept across actions, swept and reset, passed")
 finally:
     for child in (preview, desktop):
         if child is None or child.poll() is not None:

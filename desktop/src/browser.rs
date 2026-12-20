@@ -319,6 +319,14 @@ impl Browser {
         self.requested = None;
     }
 
+    /// Clear was pressed. Resetting the page takes over its DevTools connection, which ends an
+    /// action in progress, so the person and the agent are both told.
+    fn cleared(&mut self, acting: bool) {
+        if acting {
+            self.note = "Cleared; the agent's action was stopped".into();
+        }
+    }
+
     pub fn request(&mut self, url: String, driver: Option<String>) {
         if let Some(name) = driver {
             self.legacy_open(url, name);
@@ -703,7 +711,9 @@ impl Browser {
             let mut bar = row(pane, page.top());
             bar.set_height(28.);
             if controls::emulation_bar(&ui, bar, &emulating, web.emulating_phone()) {
+                let acting = web.acting();
                 web.clear_emulation();
+                self.cleared(acting);
             }
             page.min.y = bar.bottom();
         }

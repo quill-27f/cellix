@@ -211,14 +211,18 @@ impl Web {
     pub fn emulation(&self) -> String {
         self.2.summary()
     }
+    /// An action is running on this tab now.
+    pub fn acting(&self) -> bool {
+        self.1.borrow().is_some()
+    }
     pub fn emulating_phone(&self) -> bool {
         self.2.mobile()
     }
     /// Clear: the strip goes now, and the live DevTools session (which lasts as long as the
     /// tab) is reset behind it. If the browser refuses, the strip comes back.
     pub fn clear_emulation(&self) {
-        if let Some(cleared) = self.2.clear() {
-            super::chromium::clear(self.0, self.2.clone(), cleared);
+        if self.2.clear() {
+            super::chromium::clear(self.0, self.2.clone());
         }
     }
     pub fn command(&self, task: &cellix_wire::browser::Task, expected: &str) {

@@ -14,6 +14,8 @@ pub(super) struct Page {
     link: WebSocket<TcpStream>,
     target: String,
     key: String,
+    port: u16,
+    epoch: u64,
     request: u32,
     cancelled: Arc<AtomicBool>,
     console: cdp::Console,
@@ -28,6 +30,34 @@ fn kept() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, cd
     KEPT.get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|e| e.into_inner())
+}
+
+/// How many times each browser's emulation has been cleared. A page keeps its emulation only if
+/// no Clear came in while its action ran.
+fn epochs() -> std::sync::MutexGuard<'static, std::collections::HashMap<u16, u64>> {
+    static EPOCHS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u16, u64>>> =
+        std::sync::OnceLock::new();
+    EPOCHS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+fn epoch_of(port: u16) -> u64 {
+    epochs().get(&port).copied().unwrap_or(0)
+}
+
+/// What a page's action leaves behind when it ends, unless a Clear came in during it.
+fn store(key: &str, port: u16, epoch: u64, emulated: &cdp::Emulated) {
+    let mut kept = kept();
+    if epoch_of(port) != epoch {
+        return;
+    }
+    if emulated.is_default() {
+        kept.remove(key);
+    } else {
+        kept.insert(key.to_owned(), emulated.clone());
+    }
 }
 
 /// The keys of one browser's tabs: `port/target`.
@@ -62,6 +92,7 @@ pub(crate) fn pretend_emulating(port: u16) {
 /// The person cleared one browser, or it exited: its tabs' next action starts without it, and
 /// no other browser's tabs are touched.
 pub(crate) fn clear_emulation(port: Option<u16>) {
+    *epochs().entry(port.unwrap_or(0)).or_default() += 1;
     let mine = of(port);
     kept().retain(|key, _| !key.starts_with(&mine));
 }
@@ -77,12 +108,7 @@ pub(super) fn forget_closed(port: u16, open: &[&str]) {
 
 impl Drop for Page {
     fn drop(&mut self) {
-        let mut kept = kept();
-        if self.emulated.is_default() {
-            kept.remove(&self.key);
-        } else {
-            kept.insert(self.key.clone(), self.emulated.clone());
-        }
+        store(&self.key, self.port, self.epoch, &self.emulated);
     }
 }
 
@@ -107,6 +133,8 @@ impl Page {
             link,
             target: target.into(),
             key: format!("{port}/{target}"),
+            port,
+            epoch: epoch_of(port),
             request: 0,
             cancelled,
             console: Default::default(),
@@ -231,5 +259,28 @@ impl cellix_components::cdp::Transport for Page {
     }
     fn cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Acquire)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clear_during_an_action_is_not_undone_when_the_action_ends() {
+        let emulated = cdp::Emulated {
+            scheme: Some(true),
+            ..Default::default()
+        };
+        // The action began; the person pressed Clear; the action ends holding its older state.
+        let began = epoch_of(31);
+        pretend_emulating(31);
+        clear_emulation(Some(31));
+        store("31/ab", 31, began, &emulated);
+        assert_eq!(emulation_summary(Some(31)), "");
+        // An action that began after the Clear keeps what it set.
+        store("31/ab", 31, epoch_of(31), &emulated);
+        assert_eq!(emulation_summary(Some(31)), "dark");
+        clear_emulation(Some(31));
     }
 }

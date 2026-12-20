@@ -287,6 +287,48 @@ class Queue(unittest.TestCase):
         self.until_started("beside")
         self.assertTrue(os.path.exists(stale), "pruned while another job ran in this worktree")
 
+    def test_a_two_slot_job_keeps_its_turn_behind_later_two_slot_jobs(self):
+        # 2026-12-19: a verify run with CELLIX_GUARD_SLOTS=2 took no ticket, and waited 90
+        # minutes while later jobs took both slots as they freed.
+        self.start("hold1", 2, 3)
+        self.until_started("hold1")
+        self.start("hold2", 2, 3)
+        self.until_started("hold2")
+        self.start("first", 2, 1)
+        later = [f"later{i}" for i in range(4)]
+        for name in later:
+            time.sleep(0.5)
+            self.start(name, 2, 1)
+        for name in ["first"] + later:
+            self.until_started(name, within=60)
+        order = self.started()
+        for name in later:
+            self.assertLess(order.index("first"), order.index(name), order)
+
+    def test_a_one_slot_job_waiting_holds_back_only_the_first_slot(self):
+        # A heavy run waiting for the first slot leaves the second to a later two-slot job.
+        self.start("hold", 2, 4)
+        self.until_started("hold")
+        self.start("heavy", 1, 1)
+        time.sleep(0.5)
+        self.start("light", 2, 1)
+        self.until_started("light", within=10)
+        self.assertNotIn("heavy", self.started())
+
+    def test_a_job_held_beside_another_keeps_its_turn_for_the_first_slot(self):
+        # claude-review, 2026-12-19: a two-slot job in the second slot, held by the load
+        # rule, dropped its ticket on taking the slot, so every later job took the first slot
+        # before it as it freed.
+        self.start("holder", 2, 3)
+        self.until_started("holder")
+        self.start("waiter", 2, 1, slot_load="0")
+        time.sleep(1)
+        self.start("late", 2, 1)
+        self.until_started("waiter", within=30)
+        self.until_started("late", within=30)
+        order = self.started()
+        self.assertLess(order.index("waiter"), order.index("late"), order)
+
 
 if __name__ == "__main__":
     unittest.main()

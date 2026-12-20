@@ -329,12 +329,12 @@ fn send(action: &Action) -> Result<String, String> {
 
 /// A picture the page sent, written to a file only the person can read; the line says its size.
 fn save(path: &str, output: &str, action: &Action) -> Result<String, String> {
-    let png = base64::engine::general_purpose::STANDARD
-        .decode(output)
-        .map_err(|_| "Invalid browser image")?;
-    if png.len() < 24 || !png.starts_with(b"\x89PNG\r\n\x1a\n") || png.len() > 8 << 20 {
-        return Err("Expected a PNG up to 8 MiB".into());
-    }
+    save_to(path, output, action, false)
+}
+
+/// Writes a file only the person can read, by a new file renamed into place, so a link left at
+/// `path` is replaced and never followed. With `replace` off an existing file is an error.
+fn write_private(path: &str, bytes: &[u8], replace: bool) -> Result<(), String> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -342,8 +342,31 @@ fn save(path: &str, output: &str, action: &Action) -> Result<String, String> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut file = options.open(path).map_err(|e| format!("{path}: {e}"))?;
-    file.write_all(&png).map_err(|e| e.to_string())?;
+    if !replace {
+        let mut file = options.open(path).map_err(|e| format!("{path}: {e}"))?;
+        return file.write_all(bytes).map_err(|e| e.to_string());
+    }
+    let temp = format!("{path}.{}.part", std::process::id());
+    let _ = std::fs::remove_file(&temp);
+    let mut file = options.open(&temp).map_err(|e| format!("{temp}: {e}"))?;
+    let written = file
+        .write_all(bytes)
+        .and_then(|()| std::fs::rename(&temp, path));
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&temp);
+        return Err(format!("{path}: {e}"));
+    }
+    Ok(())
+}
+
+fn save_to(path: &str, output: &str, action: &Action, replace: bool) -> Result<String, String> {
+    let png = base64::engine::general_purpose::STANDARD
+        .decode(output)
+        .map_err(|_| "Invalid browser image")?;
+    if png.len() < 24 || !png.starts_with(b"\x89PNG\r\n\x1a\n") || png.len() > 8 << 20 {
+        return Err("Expected a PNG up to 8 MiB".into());
+    }
+    write_private(path, &png, replace)?;
     let width = u32::from_be_bytes(png[16..20].try_into().unwrap());
     let height = u32::from_be_bytes(png[20..24].try_into().unwrap());
     let scale = if matches!(

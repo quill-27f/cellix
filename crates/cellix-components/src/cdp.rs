@@ -15,6 +15,8 @@ use cellix_wire::browser::{
 use serde_json::{Value, json};
 use std::time::Duration;
 
+const RELOAD: &str = "load the page again (navigate to it) for touch and the phone layout to apply";
+
 /// How a tab has been told to look and behave for a check. The host keeps one per tab, because
 /// DevTools drops every override when its session ends; `act` applies it again at the start of
 /// each session, so emulation lasts until `Reset` or until the tab closes.
@@ -92,19 +94,23 @@ impl Emulated {
 }
 
 /// A tab's emulation as its host keeps it, shared by the draw thread (where Clear is pressed)
-/// and the workers that run actions. A Clear bumps the epoch, so an action that began before it
-/// cannot write its older state back; the reset itself waits for that action, then goes to the
-/// live DevTools session, which on Desktop lasts as long as the tab.
+/// and the workers that run actions. A Clear empties it at once and bumps an epoch, so an action
+/// that began before cannot write its older state back; the reset of the live DevTools session
+/// (on Desktop it lasts as long as the tab) is left pending, and whichever worker runs next
+/// does it first, before anything of its own. A reset cut short by another action's channel
+/// stays pending; one the browser refuses puts the marker back.
 #[derive(Default)]
 pub struct Kept {
-    state: std::sync::Mutex<(Emulated, u64)>,
+    state: std::sync::Mutex<KeptState>,
     running: std::sync::Mutex<()>,
 }
 
-/// What a Clear took off the tab, until its reset has gone through.
-pub struct Cleared {
-    previous: Emulated,
+#[derive(Default)]
+struct KeptState {
+    emulated: Emulated,
     epoch: u64,
+    /// What the tab was before a Clear whose reset has not gone through yet.
+    pending: Option<Emulated>,
 }
 
 fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -113,56 +119,64 @@ fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 impl Kept {
     pub fn summary(&self) -> String {
-        lock(&self.state).0.summary()
+        lock(&self.state).emulated.summary()
     }
 
     /// Whether the emulated size is a phone's, for the icon on the tab's strip.
     pub fn mobile(&self) -> bool {
-        lock(&self.state).0.viewport.is_some_and(|v| v.3)
+        lock(&self.state).emulated.viewport.is_some_and(|v| v.3)
     }
 
-    /// Held for the whole of an action, so a Clear's reset never runs in the middle of one.
+    /// Held for the whole of an action, so a reset never runs in the middle of one.
     pub fn running(&self) -> std::sync::MutexGuard<'_, ()> {
         lock(&self.running)
     }
 
     /// The state an action starts from, and the epoch it must still be in to keep its changes.
     pub fn begin(&self) -> (Emulated, u64) {
-        lock(&self.state).clone()
+        let state = lock(&self.state);
+        (state.emulated.clone(), state.epoch)
     }
 
-    pub fn finish(&self, epoch: u64, state: Emulated) {
-        let mut kept = lock(&self.state);
-        if kept.1 == epoch {
-            kept.0 = state;
+    pub fn finish(&self, epoch: u64, emulated: Emulated) {
+        let mut state = lock(&self.state);
+        if state.epoch == epoch {
+            state.emulated = emulated;
         }
     }
 
-    /// The tab stops being emulated at once; the live session is reset by `Cleared::reset`.
-    pub fn clear(&self) -> Option<Cleared> {
-        let mut kept = lock(&self.state);
-        if kept.0.is_default() {
-            return None;
+    /// The tab stops being emulated at once. True if there was anything to clear; the live
+    /// session is reset by `settle`.
+    pub fn clear(&self) -> bool {
+        let mut state = lock(&self.state);
+        if state.emulated.is_default() && state.pending.is_none() {
+            return false;
         }
-        kept.1 += 1;
-        Some(Cleared {
-            previous: std::mem::take(&mut kept.0),
-            epoch: kept.1,
-        })
+        state.epoch += 1;
+        let before = std::mem::take(&mut state.emulated);
+        if state.pending.is_none() {
+            state.pending = Some(before);
+        }
+        true
     }
-}
 
-impl Cleared {
-    /// Reset the live session and confirm it. If the browser refuses, the tab is emulating
-    /// still, so what it was is put back (unless something newer has happened) and the error
-    /// returned.
-    pub fn reset(
-        self,
-        kept: &Kept,
+    /// Reset the live session if a Clear left it pending, and confirm. The caller holds
+    /// `running`, so no action is in the middle. If this channel was cut short the reset stays
+    /// pending for the next worker; if the browser refuses it the tab is emulating still, so
+    /// what it was is put back (unless something newer has happened) and the error returned.
+    pub fn settle(
+        &self,
+        _running: &std::sync::MutexGuard<'_, ()>,
         transport: &mut impl Transport,
         target: &str,
     ) -> Result<(), String> {
-        let _running = kept.running();
+        let (previous, epoch) = {
+            let state = lock(&self.state);
+            match &state.pending {
+                Some(previous) => (previous.clone(), state.epoch),
+                None => return Ok(()),
+            }
+        };
         let done = (|| {
             let context = current(transport, target)?;
             *transport.emulated() = Emulated::default();
@@ -178,10 +192,17 @@ impl Cleared {
             )
             .map(drop)
         })();
-        if done.is_err() {
-            let mut now = lock(&kept.state);
-            if now.1 == self.epoch && now.0.is_default() {
-                now.0 = self.previous;
+        let mut state = lock(&self.state);
+        if state.epoch == epoch {
+            match &done {
+                Ok(()) => state.pending = None,
+                Err(_) if transport.cancelled() => {}
+                Err(_) => {
+                    state.pending = None;
+                    if state.emulated.is_default() {
+                        state.emulated = previous;
+                    }
+                }
             }
         }
         done
@@ -403,15 +424,18 @@ impl<'a, T: Transport> Page<'a, T> {
         if let Some((width, height, dpr, mobile, touch)) = e.viewport {
             self.send(
                 "Emulation.setDeviceMetricsOverride",
-                json!({"width":width,"height":height,"deviceScaleFactor":f64::from(dpr)/100.,"mobile":mobile}),
+                json!({"width":width,"height":height,"deviceScaleFactor":f64::from(dpr)/100.,"mobile":mobile,
+                "screenWidth":width,"screenHeight":height}),
             )?;
             self.send(
                 "Emulation.setTouchEmulationEnabled",
-                json!({"enabled":touch,"maxTouchPoints":if touch {5} else {1}}),
+                // A phone has a touch screen, and the mobile configuration needs it switched on.
+                json!({"enabled":touch || mobile,"maxTouchPoints":if touch || mobile {5} else {1},
+                "configuration":if mobile {"mobile"} else {"desktop"}}),
             )?;
             self.send(
                 "Emulation.setEmitTouchEventsForMouse",
-                json!({"enabled":touch}),
+                json!({"enabled":touch || mobile,"configuration":if mobile {"mobile"} else {"desktop"}}),
             )?;
         }
         if e.scheme.is_some() || e.reduced_motion || e.forced_colors || e.print {
@@ -468,12 +492,23 @@ impl<'a, T: Transport> Page<'a, T> {
 
     fn emulate(&mut self, what: &Emulation) -> Result<String, String> {
         if matches!(what, Emulation::Reset) {
+            let phone = self
+                .transport
+                .emulated()
+                .viewport
+                .is_some_and(|v| v.3 || v.4);
             self.clear_live()?;
             // Only a reset that went through forgets what the tab was told.
             *self.transport.emulated() = Emulated::default();
-            return Ok("Emulation cleared".into());
+            return Ok(if phone {
+                format!("Emulation cleared; {RELOAD}")
+            } else {
+                "Emulation cleared".into()
+            });
         }
         let mut e = self.transport.emulated().clone();
+        let screen = |e: &Emulated| e.viewport.is_some_and(|v| v.3 || v.4);
+        let was_phone = screen(&e);
         match what {
             Emulation::Viewport {
                 width,
@@ -515,8 +550,14 @@ impl<'a, T: Transport> Page<'a, T> {
             }
             return Err(reason);
         }
+        let is_phone = screen(&e);
         *self.transport.emulated() = e;
-        Ok("Emulating".into())
+        // A page reads whether it is on a touch phone as it loads.
+        Ok(if is_phone != was_phone {
+            format!("Emulating; {RELOAD}")
+        } else {
+            "Emulating".into()
+        })
     }
 
     /// A screenshot beyond the viewport: the whole page, or one element. The size is in CSS

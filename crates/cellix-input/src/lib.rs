@@ -334,6 +334,9 @@ pub enum Command {
     ShowWorkspaces,
     /// Brings the pane's browser up, or starts one, or puts it away.
     ShowBrowser,
+    /// Brings the list of ports in the pane up, or puts it away: those the workspace's programs
+    /// listen on, and those forwarded to this computer.
+    ShowPorts,
     /// Brings the list of agents up in the pane, or puts it away.
     ListAgents,
     /// Runs the notebook cell the caret is in.

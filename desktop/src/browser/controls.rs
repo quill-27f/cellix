@@ -1148,4 +1148,13 @@ mod emulation_tests {
         }
         assert!(cleared, "one press on Clear");
     }
+
+    #[test]
+    fn a_clear_that_stops_an_action_says_so() {
+        let mut b = Browser::default();
+        b.cleared(false);
+        assert!(b.note.is_empty(), "nothing was running");
+        b.cleared(true);
+        assert_eq!(b.note, "Cleared; the agent's action was stopped");
+    }
 }

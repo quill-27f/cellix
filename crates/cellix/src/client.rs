@@ -2078,6 +2078,9 @@ impl Remote {
             | ServerMsg::Snapshot(_)
             | ServerMsg::Delta(_)
             | ServerMsg::Reply(_)
+            // A terminal client forwards no ports of its own, and copies no files.
+            | ServerMsg::StopForward(_)
+            | ServerMsg::Files(_)
             | ServerMsg::Unknown => {}
         }
     }

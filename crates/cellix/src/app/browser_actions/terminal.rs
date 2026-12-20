@@ -299,7 +299,12 @@ impl App {
         }
         state.emulating.clear();
         clear_emulation(state.emulating_port.take());
-        self.say("Emulation cleared");
+        // An action under way keeps its own connection until it ends, so it is not cut short.
+        self.say(if self.terminal_driver.running.is_some() {
+            "Emulation cleared; the agent's action in progress ends first"
+        } else {
+            "Emulation cleared"
+        });
         true
     }
 

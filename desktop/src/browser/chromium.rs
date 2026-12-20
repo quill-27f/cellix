@@ -1,7 +1,7 @@
 //! Synchronous CDP calls run on a worker. The native endpoint processes
 //! each call on AppKit's queue and invalidates it when the tab goes away.
 use super::drive::Answer;
-use cellix_components::cdp::{self, Cleared, Console, Emulated, Kept, Transport};
+use cellix_components::cdp::{self, Console, Emulated, Kept, Transport};
 use cellix_wire::browser::Task;
 use serde_json::Value;
 use std::ffi::{CStr, CString, c_char, c_void};
@@ -98,7 +98,9 @@ pub(super) fn command(
     let url = expected.to_owned();
     std::thread::spawn(move || {
         // One action at a time on the tab, and none in the middle of a Clear's reset.
-        let _running = kept.running();
+        let running = kept.running();
+        // A Clear may have left the live session's reset to whoever runs next: this action.
+        let _ = kept.settle(&running, &mut channel, "tab");
         let (media, epoch) = kept.begin();
         channel.media = media;
         let run = || {
@@ -117,7 +119,7 @@ pub(super) fn command(
 }
 
 /// The reset that follows a Clear, on the live session of the page the person cleared.
-pub(super) fn clear(page: *mut c_void, kept: std::sync::Arc<Kept>, cleared: Cleared) {
+pub(super) fn clear(page: *mut c_void, kept: std::sync::Arc<Kept>) {
     // SAFETY: only called from the owning AppKit view's draw callback.
     let handle = unsafe { cellix_page_channel(page) };
     if handle.is_null() {
@@ -129,6 +131,7 @@ pub(super) fn clear(page: *mut c_void, kept: std::sync::Arc<Kept>, cleared: Clea
         media: Emulated::default(),
     };
     std::thread::spawn(move || {
-        let _ = cleared.reset(&kept, &mut channel, "tab");
+        let running = kept.running();
+        let _ = kept.settle(&running, &mut channel, "tab");
     });
 }

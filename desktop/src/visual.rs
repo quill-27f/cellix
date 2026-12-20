@@ -406,11 +406,16 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         | "window-keyboard"
         | "workspace-font-light"
         | "native-menu"
+        | "native-menu-light"
         | "native-palette"
         | "local-agents"
         | "agents"
         | "pair"
         | "cellix"
+        | "upload-dark"
+        | "upload-light"
+        | "ports-dark"
+        | "ports-light"
         | "shell"
         | "compass"
         | "split"
@@ -639,7 +644,7 @@ if __name__ == "__main__":
                         ))));
                         RegionKind::Dialog
                     }
-                    "native-menu" => {
+                    "native-menu" | "native-menu-light" => {
                         let tab = view
                             .grid()
                             .unwrap()
@@ -703,6 +708,45 @@ if __name__ == "__main__":
                     } else {
                         client.send(b"\x1b[108;7u".to_vec());
                     }
+                }
+            }
+            if scene.starts_with("upload-") {
+                // A 300 MB file part way up: the line says how far, with Cancel.
+                if let Some(view) = client.visual_view() {
+                    view.picture_upload("orchard-survey.mov", 300 * 1024 * 1024, 123 * 1024 * 1024);
+                }
+            }
+            if scene.starts_with("ports") {
+                // A window that forwards two ports of the workspace's machine, and the Ports
+                // tab those rows stand in.
+                if let Some(view) = client.visual_view() {
+                    use cellix_wire::{ClientMsg, Forward, WireCommand};
+                    view.send(&ClientMsg::Forwards(vec![
+                        Forward {
+                            remote: 5173,
+                            local: 51173,
+                        },
+                        Forward {
+                            remote: 8080,
+                            local: 51080,
+                        },
+                    ]));
+                    view.send(&ClientMsg::Command(WireCommand::Run(
+                        "View: Show Ports".into(),
+                    )));
+                }
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
+                while !client
+                    .visual_view()
+                    .and_then(|v| v.grid())
+                    .is_some_and(|grid| grid.text().contains("PORTS · 2"))
+                {
+                    client.tick(ctx);
+                    assert!(
+                        std::time::Instant::now() < until,
+                        "the Ports tab never listed the forwards"
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(15));
                 }
             }
             if scene == "shell" {

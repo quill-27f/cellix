@@ -228,12 +228,54 @@ fn a_viewport_is_emulated_with_touch_and_the_screenshot_follows_it() {
     assert_eq!(tab.calls[0].0, "Emulation.setDeviceMetricsOverride");
     assert_eq!(
         tab.calls[0].1,
-        json!({"width":390,"height":844,"deviceScaleFactor":3.0,"mobile":true})
+        json!({"width":390,"height":844,"deviceScaleFactor":3.0,"mobile":true,
+            "screenWidth":390,"screenHeight":844})
     );
     assert_eq!(tab.calls[1].0, "Emulation.setTouchEmulationEnabled");
-    assert_eq!(tab.calls[1].1, json!({"enabled":true,"maxTouchPoints":5}));
+    // Chromium reads the page's viewport meta tag only in the mobile configuration: without
+    // it a 390 px phone lays a 600 px page out at 600 and shows no overflow at all.
+    assert_eq!(
+        tab.calls[1].1,
+        json!({"enabled":true,"maxTouchPoints":5,"configuration":"mobile"})
+    );
     assert_eq!(tab.calls[2].0, "Emulation.setEmitTouchEventsForMouse");
     assert_eq!(tab.calls[2].1["enabled"], true);
+    assert_eq!(tab.calls[2].1["configuration"], "mobile");
+    // Mobile without touch asked for is still a phone, with a touch screen.
+    tab.calls.clear();
+    computer(
+        tab,
+        Input::Emulate {
+            emulation: Emulation::Viewport {
+                width: 390,
+                height: 844,
+                dpr: 300,
+                mobile: true,
+                touch: false,
+            },
+        },
+    )
+    .unwrap();
+    assert_eq!(tab.calls[1].1["enabled"], true);
+    // A desktop size is not a phone.
+    tab.calls.clear();
+    computer(
+        tab,
+        Input::Emulate {
+            emulation: Emulation::Viewport {
+                width: 1280,
+                height: 800,
+                dpr: 100,
+                mobile: false,
+                touch: false,
+            },
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        tab.calls[1].1,
+        json!({"enabled":false,"maxTouchPoints":1,"configuration":"desktop"})
+    );
 }
 
 #[test]
@@ -602,9 +644,11 @@ fn clear_reaches_the_live_session_and_wins_over_an_action_in_flight() {
     assert!(tab.live.contains_key("viewport"));
     // An action began before the person pressed Clear.
     let (in_flight, epoch) = kept.begin();
-    let cleared = kept.clear().expect("it was emulating");
+    assert!(kept.clear());
     assert_eq!(kept.summary(), "", "the strip goes at once");
-    cleared.reset(&kept, &mut tab, "tab").unwrap();
+    let held = kept.running();
+    kept.settle(&held, &mut tab, "tab").unwrap();
+    drop(held);
     // It ends afterwards and offers its older state back.
     kept.finish(epoch, in_flight);
     assert_eq!(kept.summary(), "", "a Clear wins over an action in flight");
@@ -613,18 +657,82 @@ fn clear_reaches_the_live_session_and_wins_over_an_action_in_flight() {
         "the tab itself is back: {:?}",
         tab.live.keys().collect::<Vec<_>>()
     );
-    assert!(kept.clear().is_none(), "nothing left to clear");
+    assert!(!kept.clear(), "nothing left to clear");
 }
 
 #[test]
 fn a_clear_the_browser_refuses_leaves_the_tab_marked_as_emulating() {
     let (mut tab, kept) = emulating_tab();
     tab.refuse = Some("Emulation.clearDeviceMetricsOverride");
-    let cleared = kept.clear().unwrap();
-    assert!(cleared.reset(&kept, &mut tab, "tab").is_err());
+    assert!(kept.clear());
+    let held = kept.running();
+    assert!(kept.settle(&held, &mut tab, "tab").is_err());
     assert_eq!(kept.summary(), "390×844", "still emulating, and says so");
     assert!(tab.live.contains_key("viewport"));
     tab.refuse = None;
-    kept.clear().unwrap().reset(&kept, &mut tab, "tab").unwrap();
+    assert!(kept.clear());
+    kept.settle(&held, &mut tab, "tab").unwrap();
     assert!(tab.live.is_empty());
+}
+
+#[test]
+fn a_reset_cut_short_by_the_next_action_is_done_by_that_action_first() {
+    let (mut tab, kept) = emulating_tab();
+    assert!(kept.clear());
+    // The next action's channel took over before the reset could run: its channel is cancelled.
+    let held = kept.running();
+    tab.takeover = true;
+    assert!(kept.settle(&held, &mut tab, "tab").is_err());
+    assert_eq!(
+        kept.summary(),
+        "",
+        "the Clear is not lost, and the marker stays gone"
+    );
+    assert!(
+        tab.live.contains_key("viewport"),
+        "the page is still emulated"
+    );
+    // The action that cut it short starts with the reset.
+    tab.takeover = false;
+    kept.settle(&held, &mut tab, "tab").unwrap();
+    assert!(
+        tab.live.is_empty(),
+        "{:?}",
+        tab.live.keys().collect::<Vec<_>>()
+    );
+    // And once it is done, nothing is left to do.
+    tab.calls.clear();
+    kept.settle(&held, &mut tab, "tab").unwrap();
+    assert!(tab.calls.is_empty());
+}
+
+#[test]
+fn a_change_of_phone_or_touch_says_the_page_needs_loading_again() {
+    let tab = &mut Tab::default();
+    let set = |emulation| Input::Emulate { emulation };
+    let size = |width, mobile, touch| Emulation::Viewport {
+        width,
+        height: 800,
+        dpr: 100,
+        mobile,
+        touch,
+    };
+    // A narrower desktop window changes nothing the page reads only when it loads.
+    let said = computer(tab, set(size(390, false, false))).unwrap();
+    assert!(!said.contains("load the page again"), "{said}");
+    let said = computer(tab, set(size(320, false, false))).unwrap();
+    assert!(!said.contains("load the page again"), "{said}");
+    // A phone has touch and its own layout, both read as the page loads.
+    let said = computer(tab, set(size(390, true, true))).unwrap();
+    assert!(said.contains("load the page again"), "{said}");
+    let said = computer(tab, set(size(375, true, true))).unwrap();
+    assert!(
+        !said.contains("load the page again"),
+        "same kind of screen: {said}"
+    );
+    // Putting it back is the same.
+    let said = computer(tab, set(Emulation::Reset)).unwrap();
+    assert!(said.contains("load the page again"), "{said}");
+    let said = computer(tab, set(Emulation::Reset)).unwrap();
+    assert!(!said.contains("load the page again"), "{said}");
 }
