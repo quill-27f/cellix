@@ -6,72 +6,35 @@ use egui::{CursorIcon, FullOutput, Pos2};
 use std::path::Path;
 use std::time::Instant;
 
-const SCREEN: egui::Vec2 = egui::vec2(1230., 720.);
+pub(super) const SCREEN: egui::Vec2 = egui::vec2(1230., 720.);
 
-struct Workspace {
-    term: Terminal,
-    ctx: Context,
-    pointer: Option<Pos2>,
+pub(super) struct Workspace {
+    pub(super) term: Terminal,
+    pub(super) ctx: Context,
+    pub(super) pointer: Option<Pos2>,
     /// Last, so it's dropped after the window is.
-    _stop: Option<StopWhatRuns>,
+    pub(super) _stop: Option<crate::tests::StopWhatRuns>,
 }
 
-/// Stops what a test's workspace left running once dropped, the test done or failed, as the
-/// person does: `cellix server stop` with the test's own environment, then any session still
-/// held in its cache, by the program its host names. Cellix ends no session by itself, so the
-/// Terminal's stand-in, which sleeps, would run on after the test.
-struct StopWhatRuns {
-    home: std::path::PathBuf,
-    folder: std::path::PathBuf,
-}
-
-impl Drop for StopWhatRuns {
-    fn drop(&mut self) {
-        let executable = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/debug/cellix");
-        let _ = Command::new(executable)
-            .args(["server", "stop"])
-            .arg(&self.folder)
-            .arg("--yes")
-            .current_dir(&self.home)
-            .env("HOME", &self.home)
-            .env("XDG_CACHE_HOME", &self.home)
-            .env("CELLIX_APART", "session")
-            .stdin(std::process::Stdio::null())
-            .output();
-        // A host keeps its program's pid beside its socket while it runs, and ends with it.
-        let mut held = Vec::new();
-        for folder in std::fs::read_dir(self.home.join("cellix/sessions"))
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            for file in std::fs::read_dir(folder.path())
-                .into_iter()
-                .flatten()
-                .flatten()
-            {
-                let path = file.path();
-                if path.extension().is_some_and(|e| e == "pid")
-                    && let Ok(pid) = std::fs::read_to_string(&path)
-                    && let Ok(pid) = pid.trim().parse::<i32>()
-                {
-                    // SAFETY: the program a host of this test's own cache runs.
-                    unsafe { libc::kill(pid, libc::SIGKILL) };
-                    held.push(path.with_extension("sock"));
-                }
-            }
-        }
-        let until = Instant::now() + Duration::from_secs(10);
-        while held.iter().any(|socket| socket.exists()) && Instant::now() < until {
-            thread::sleep(Duration::from_millis(50));
-        }
-    }
+/// Stops the workspace's server through the CLI with the test's own environment, and then
+/// what's held in its cache (`crate::tests::StopWhatRuns`).
+pub(super) fn stop(home: &Path, folder: &Path) -> crate::tests::StopWhatRuns {
+    crate::tests::StopWhatRuns::new(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/debug/cellix"),
+        vec![
+            ("HOME", home.to_owned()),
+            ("XDG_CACHE_HOME", home.to_owned()),
+            ("CELLIX_APART", "session".into()),
+        ],
+        vec![folder.to_owned()],
+        home.to_owned(),
+    )
 }
 
 /// A workspace on `folder` drawn directly, as Desktop opens one, with `shell` as its Terminal:
 /// on this computer, or on another over SSH, where the far machine is the real CLI with an SSH
 /// server's variable set and the link is compressed as SSH's is.
-fn workspace(home: &Path, folder: &Path, shell: &Path, remote: bool) -> Workspace {
+pub(super) fn workspace(home: &Path, folder: &Path, shell: &Path, remote: bool) -> Workspace {
     let executable = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../target/debug/cellix")
         .canonicalize()
@@ -124,16 +87,13 @@ fn workspace(home: &Path, folder: &Path, shell: &Path, remote: bool) -> Workspac
         term,
         ctx: Context::default(),
         pointer: None,
-        _stop: Some(StopWhatRuns {
-            home: home.to_owned(),
-            folder: folder.to_owned(),
-        }),
+        _stop: Some(stop(home, folder)),
     }
 }
 
 impl Workspace {
     /// One frame of Desktop's, with `events`.
-    fn frame(&mut self, events: Vec<Event>) -> FullOutput {
+    pub(super) fn frame(&mut self, events: Vec<Event>) -> FullOutput {
         self.term.tick(&self.ctx);
         let mut out = self.ctx.run_ui(
             egui::RawInput {
@@ -147,13 +107,13 @@ impl Workspace {
         out
     }
 
-    fn text(&self) -> String {
+    pub(super) fn text(&self) -> String {
         let view = self.term.view.as_ref().unwrap();
         view.grid().map(|g| g.text()).unwrap_or_default()
     }
 
     /// Frames until the grid fills the pane and `done` holds for its text.
-    fn until(&mut self, what: &str, done: impl Fn(&str) -> bool) {
+    pub(super) fn until(&mut self, what: &str, done: impl Fn(&str) -> bool) {
         let until = Instant::now() + Duration::from_secs(30);
         loop {
             self.frame(Vec::new());
@@ -177,7 +137,7 @@ impl Workspace {
 
     /// The middle of the cell `along` characters into `word`, on the first row whose text has
     /// `row` and then `word`, in points.
-    fn at(&self, row: &str, word: &str, along: usize) -> Pos2 {
+    pub(super) fn at(&self, row: &str, word: &str, along: usize) -> Pos2 {
         let view = self.term.view.as_ref().unwrap();
         let grid = view.grid().unwrap();
         let layout = view.layout().unwrap();
@@ -204,7 +164,7 @@ impl Workspace {
 
     /// Moves the pointer to `to` with `modifiers` held, and frames until Desktop's pointer is
     /// `want`, as the server asks for it.
-    fn hover(&mut self, to: Pos2, modifiers: Modifiers, want: CursorIcon, what: &str) {
+    pub(super) fn hover(&mut self, to: Pos2, modifiers: Modifiers, want: CursorIcon, what: &str) {
         let mut events = vec![Event::ModifiersChanged(modifiers)];
         if self.pointer != Some(to) {
             events.push(Event::PointerMoved(to));
@@ -223,7 +183,7 @@ impl Workspace {
     }
 
     /// A press and release of `button` at `at` with `modifiers` held.
-    fn click(&mut self, at: Pos2, button: PointerButton, modifiers: Modifiers) {
+    pub(super) fn click(&mut self, at: Pos2, button: PointerButton, modifiers: Modifiers) {
         for pressed in [true, false] {
             self.frame(vec![
                 Event::ModifiersChanged(modifiers),
@@ -399,7 +359,7 @@ fn painted_at(out: &FullOutput, text: &str, along: usize) -> Option<Pos2> {
 
 impl Workspace {
     /// Frames until `text` is painted; where it is, `along` characters in.
-    fn painted(&mut self, what: &str, text: &str, along: usize) -> Pos2 {
+    pub(super) fn painted(&mut self, what: &str, text: &str, along: usize) -> Pos2 {
         let end = Instant::now() + Duration::from_secs(30);
         loop {
             let out = self.frame(Vec::new());
@@ -466,10 +426,7 @@ fn in_desktops_terminal_the_pointer_follows_cellix_and_ctrl_or_cmd_click_opens_a
         term,
         ctx: Context::default(),
         pointer: None,
-        _stop: Some(StopWhatRuns {
-            home: home.clone(),
-            folder: folder.clone(),
-        }),
+        _stop: Some(stop(&home, &folder)),
     };
     let row = w.painted("drew the files", "notes.txt", 2);
     w.hover(row, Modifiers::NONE, CursorIcon::PointingHand, "a file row");

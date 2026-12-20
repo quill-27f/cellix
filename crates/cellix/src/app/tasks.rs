@@ -3,10 +3,11 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use cellix_lang::lsp::Diagnostic;
 
-use super::{App, Overlay};
+use super::{App, Choice, Confirm, Overlay};
 use crate::palette::{Item, Palette};
 use crate::tasks::{self, Task};
 
@@ -14,15 +15,34 @@ use crate::tasks::{self, Task};
 /// since a task can run under a host that only says it ended.
 const EXITED: &str = "exited with code ";
 
+/// How long a task stopped to run again waits for its last run to end.
+const RERUN_WAIT: Duration = Duration::from_secs(10);
+
 /// Tasks run and running, and what they found wrong.
 #[derive(Default)]
 pub struct State {
     /// Each task started, by its label, and whether its end was taken in.
     runs: Vec<(Task, bool)>,
+    /// The tab each task by its label last started in, by the id it started with: a tab is
+    /// never found by its name, which another's can have too (972979ce review, 2).
+    tabs: Vec<(String, usize)>,
+    /// A task to run again once its last run, in the tab of that id, is proven to have ended,
+    /// and since when it waits: the person agreed to stop it for this, in a question of its
+    /// own. Run beside it, two ran at once (841266a5 review, 2). It runs only on that proof,
+    /// and only while nothing else happens: any other question, quitting, or the tab closing
+    /// drops it, as does no proof in `RERUN_WAIT` (7c26929d review).
+    waiting: Option<(usize, Task, Instant)>,
     /// Labels run, newest first, for the top of the picker.
     pub recently: Vec<String>,
     /// The problems each task printed, by its label.
     problems: Vec<(String, PathBuf, Diagnostic)>,
+}
+
+impl State {
+    /// Drops a rerun that waits, saying nothing, as quitting does.
+    pub(super) fn drop_waiting(&mut self) {
+        self.waiting = None;
+    }
 }
 
 impl App {
@@ -126,23 +146,67 @@ impl App {
         }
     }
 
-    /// Runs a task in a terminal tab named for it. Running it again replaces its tab.
+    /// Runs a task in a terminal tab named for it. Running it again replaces its own tab, found
+    /// by the id it started with, and closed as the person closes it: asked first where it
+    /// still runs, and then it runs again only once they've said. A tab of another's called the
+    /// same, as a Terminal an earlier Cellix left running, was closed in its place, unasked
+    /// (972979ce review, 2); it stays, and the task opens a tab of its own.
     pub(super) fn run_task(&mut self, task: Task) {
-        if let Some(index) = self.dock.sessions.iter().position(|s| s.name == task.label) {
+        let before = (self.workflow.tasks.tabs.iter())
+            .find(|(label, _)| *label == task.label)
+            .map(|(_, id)| *id);
+        let tab_of = |sessions: &[crate::dock::Session]| {
+            before.and_then(|id| sessions.iter().position(|s| s.local_id == id))
+        };
+        // A request of its own replaces one that waits.
+        self.workflow.tasks.waiting = None;
+        if let Some(index) = tab_of(&self.dock.sessions) {
+            let session = &self.dock.sessions[index];
+            if !session.busy() && !session.seen_to_end() {
+                // Its end wasn't seen, as when its host's connection went without a word: it
+                // may still run, and a run beside it is never started (7c26929d review, 1).
+                self.say(format!(
+                    "{}'s last run may still be running. Run it again when it has ended.",
+                    task.label
+                ));
+                return;
+            }
+            if session.busy() {
+                // Asked in a question of its own, which carries the task: replaced, or the
+                // tab's own Stop agreed to, nothing runs again (841266a5 review, 1).
+                let id = session.local_id;
+                self.put_question(Confirm {
+                    title: format!("Run {} again?", task.label),
+                    detail: "Its last run is still running. It stops first, and the task runs \
+                             again once it has ended."
+                        .to_string(),
+                    buttons: vec![
+                        ("Cancel", Choice::Cancel),
+                        ("Stop and Run Again", Choice::RerunTask(id, Box::new(task))),
+                    ],
+                    selected: 0,
+                });
+                return;
+            }
             self.dock.close(index);
+            if tab_of(&self.dock.sessions).is_some() {
+                return;
+            }
         }
         let argv = task_argv(&task);
+        let count = self.dock.sessions.len();
         self.start_session(&task.label, &argv, &[], &task.folder);
-        let Some(session) = self
-            .dock
-            .sessions
-            .last_mut()
-            .filter(|s| s.name == task.label)
-        else {
+        if self.dock.sessions.len() <= count {
+            return;
+        }
+        let Some(session) = self.dock.sessions.last_mut() else {
             return;
         };
         session.printed = Some(Vec::new());
+        let id = session.local_id;
         let state = &mut self.workflow.tasks;
+        state.tabs.retain(|(label, _)| *label != task.label);
+        state.tabs.push((task.label.clone(), id));
         state.runs.retain(|(t, _)| t.label != task.label);
         state.recently.retain(|l| *l != task.label);
         state.recently.insert(0, task.label.clone());
@@ -152,6 +216,63 @@ impl App {
         self.dock.focused = false;
     }
 
+    /// Stop and Run Again: stops the last run, in the tab `id`, and runs `task` once it's seen
+    /// to end (`poll_rerun`).
+    pub(super) fn stop_to_rerun(&mut self, id: usize, task: Task) {
+        let Some(index) = self.dock.sessions.iter().position(|s| s.local_id == id) else {
+            // Gone meanwhile: what became of its run isn't known (7c26929d review, 1).
+            self.say(format!(
+                "{}'s last run may still be running. Run it again when it has ended.",
+                task.label
+            ));
+            return;
+        };
+        if self.dock.sessions[index].stop() {
+            self.workflow.tasks.waiting = Some((id, task, Instant::now()));
+        }
+    }
+
+    /// Runs again the task that waits, once its last run is seen to end. One whose end can't
+    /// be told, or that doesn't end in time, isn't run, and that's said; one whose tab the
+    /// person closed meanwhile isn't either.
+    pub(super) fn poll_rerun(&mut self) -> bool {
+        let Some((id, _, since)) = &self.workflow.tasks.waiting else {
+            return false;
+        };
+        let (id, since) = (*id, *since);
+        if self.quit {
+            self.workflow.tasks.drop_waiting();
+            return false;
+        }
+        let index = self.dock.sessions.iter().position(|s| s.local_id == id);
+        let in_time = since.elapsed() < RERUN_WAIT;
+        match index {
+            // Proven ended in time: the one way it runs.
+            Some(index) if in_time && self.dock.sessions[index].seen_to_end() => {
+                let Some((_, task, _)) = self.workflow.tasks.waiting.take() else {
+                    return false;
+                };
+                self.dock.close(index);
+                self.run_task(task);
+            }
+            // Still running, in time: it waits.
+            Some(index) if in_time && !self.dock.sessions[index].exited => return false,
+            // Gone, ended without proof, or out of time: nothing runs.
+            _ => self.drop_rerun(),
+        }
+        true
+    }
+
+    /// Drops a rerun that waits, and says so.
+    pub(super) fn drop_rerun(&mut self) {
+        if let Some((_, task, _)) = self.workflow.tasks.waiting.take() {
+            self.say(format!(
+                "Stopped {}. Run it again when it has ended.",
+                task.label
+            ));
+        }
+    }
+
     /// Takes in tasks that ended: their problems, and a word on how they went.
     pub(super) fn watch_tasks(&mut self) {
         let mut ended = Vec::new();
@@ -159,7 +280,10 @@ impl App {
             if *taken {
                 continue;
             }
-            let session = self.dock.sessions.iter().find(|s| s.name == task.label);
+            let id = (self.workflow.tasks.tabs.iter())
+                .find(|(label, _)| *label == task.label)
+                .map(|(_, id)| *id);
+            let session = (self.dock.sessions.iter()).find(|s| Some(s.local_id) == id);
             match session {
                 Some(session) if session.exited => {
                     *taken = true;
@@ -273,6 +397,166 @@ mod tests {
             app.poll();
             app.handle(Event::Tick);
         }
+    }
+
+    fn task(folder: &std::path::Path, label: &str, command: &str) -> Task {
+        Task {
+            label: label.to_string(),
+            command: command.to_string(),
+            folder: folder.to_path_buf(),
+            source: tasks::Source::Configured,
+            build: false,
+            default_build: false,
+        }
+    }
+
+    /// Runs `task`, runs it again while it runs, and agrees to Stop and Run Again. The id of
+    /// its first run's tab.
+    fn rerun_agreed(app: &mut App, task: &Task) -> usize {
+        app.run_task(task.clone());
+        let first = app.dock.sessions.last().unwrap().local_id;
+        app.run_task(task.clone());
+        let asking = app.asking.as_ref().expect("running it again asks");
+        let go = (asking.buttons.iter())
+            .position(|(label, _)| *label == "Stop and Run Again")
+            .expect("Stop and Run Again");
+        app.answer(go).unwrap();
+        first
+    }
+
+    /// Whether a run of `label` other than the one in tab `first` was started.
+    fn ran_again(app: &App, label: &str, first: usize) -> bool {
+        (app.dock.sessions.iter()).any(|s| s.name == label && s.local_id != first)
+    }
+
+    /// Polls for `long`, as the app's loop does.
+    fn poll_for(app: &mut App, long: Duration) {
+        let until = Instant::now() + long;
+        while Instant::now() < until {
+            app.poll();
+            app.handle(Event::Tick);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// A rerun waits for nothing else: another question asked meanwhile drops it, and it never
+    /// runs once its last run ends, which is said (7c26929d review, 2).
+    #[test]
+    #[cfg(unix)]
+    fn another_question_drops_a_waiting_rerun() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dir.path().to_path_buf(), (120, 36));
+        let task = task(dir.path(), "watch", "trap '' HUP; sleep 1");
+        let first = rerun_agreed(&mut app, &task);
+        app.run(Command::Quit);
+        assert!(app.asking.is_some(), "quitting asks");
+        // Said as it's dropped: the last run's own end is said after it.
+        assert_eq!(
+            app.message.borrow().as_str(),
+            "Stopped watch. Run it again when it has ended."
+        );
+        poll_for(&mut app, Duration::from_secs(3));
+        assert!(
+            !ran_again(&app, "watch", first),
+            "it ran after another question"
+        );
+    }
+
+    /// Stop and Quit drops a waiting rerun: decided on, quitting starts nothing (7c26929d
+    /// review, 2).
+    #[test]
+    #[cfg(unix)]
+    fn stop_and_quit_drops_a_waiting_rerun() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dir.path().to_path_buf(), (120, 36));
+        let task = task(dir.path(), "watch", "trap '' HUP; sleep 1");
+        let first = rerun_agreed(&mut app, &task);
+        app.run(Command::Quit);
+        let asking = app.asking.as_ref().expect("quitting asks");
+        let stop = (asking.buttons.iter())
+            .position(|(label, _)| *label == "Stop and Quit")
+            .expect("Stop and Quit");
+        app.answer(stop).unwrap();
+        poll_for(&mut app, Duration::from_secs(3));
+        assert!(
+            !ran_again(&app, "watch", first),
+            "it ran after Stop and Quit"
+        );
+    }
+
+    /// A task called Terminal keeps its rerun like any task: its tab isn't taken away as a
+    /// shell's is when it ends, which dropped the rerun (7c26929d review, 3).
+    #[test]
+    #[cfg(unix)]
+    fn a_task_called_terminal_keeps_its_rerun() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dir.path().to_path_buf(), (120, 36));
+        let task = task(dir.path(), crate::agents::SHELL.0, "trap '' HUP; sleep 1");
+        let first = rerun_agreed(&mut app, &task);
+        wait_for(&mut app, |app| {
+            ran_again(app, crate::agents::SHELL.0, first)
+        });
+    }
+
+    /// Agreed to with its last run's tab gone, a rerun runs nothing: what became of that run
+    /// isn't known (7c26929d review, 1).
+    #[test]
+    fn a_rerun_whose_tab_is_gone_runs_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dir.path().to_path_buf(), (120, 36));
+        app.stop_to_rerun(usize::MAX, task(dir.path(), "watch", "true"));
+        assert!(!app.dock.sessions.iter().any(|s| s.name == "watch"));
+    }
+
+    /// A run whose host's connection went without the host saying its program ended may still
+    /// be running: running the task again starts nothing beside it, and says so (7c26929d
+    /// review, 1).
+    #[test]
+    #[cfg(unix)]
+    fn a_run_whose_end_is_unknown_is_never_run_beside() {
+        use std::io::Write;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dir.path().to_path_buf(), (120, 36));
+        let folder = crate::hold::folder_of(dir.path());
+        fs::create_dir_all(&folder).unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        let job = crate::hold::Job {
+            name: "watch".to_string(),
+            argv: vec!["sh".to_string()],
+            env: Vec::new(),
+            folder: dir.path().to_path_buf(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: None,
+        };
+        fs::write(folder.join("9-9.json"), serde_json::to_vec(&job).unwrap()).unwrap();
+        let listener = std::os::unix::net::UnixListener::bind(folder.join("9-9.sock")).unwrap();
+        // A host that answers, then goes without saying its program ended.
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut frames = vec![b'o', 0, 0, 0, 7];
+                frames.extend(b"$ ready");
+                let _ = stream.write_all(&frames);
+                std::thread::sleep(Duration::from_millis(300));
+            }
+        });
+        let held = crate::hold::Held::connect_in(&folder.join("9-9.sock"), &folder).unwrap();
+        let mut session =
+            crate::dock::Session::join("watch", held, (80, 24), app.cell_size()).unwrap();
+        session.printed = Some(Vec::new());
+        let id = session.local_id;
+        app.dock.sessions.push(session);
+        app.workflow.tasks.tabs.push(("watch".to_string(), id));
+        wait_for(&mut app, |app| {
+            (app.dock.sessions.iter()).any(|s| s.local_id == id && s.exited)
+        });
+        app.run_task(task(dir.path(), "watch", "true"));
+        assert!(
+            !ran_again(&app, "watch", id),
+            "it ran beside a run whose end isn't known"
+        );
+        let _ = fs::remove_dir_all(&folder);
     }
 
     fn screen(app: &App) -> cellix_render::Grid {

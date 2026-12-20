@@ -323,6 +323,24 @@ impl Screen {
         input.flush().unwrap();
     }
 
+    /// Makes the terminal `cols` by `rows`, as a person dragging its window does.
+    fn resize(&mut self, (cols, rows): (u16, u16)) {
+        let pty = self.pty.as_ref().unwrap();
+        pty.master
+            .resize(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .unwrap();
+        self.parser
+            .lock()
+            .unwrap()
+            .screen_mut()
+            .set_size(rows, cols);
+    }
+
     /// Sends more than a terminal's input buffer holds, so the write waits on Cellix reading
     /// it: a Cellix that stops reading fails the test, where `send` would wait for ever.
     #[cfg(unix)]
@@ -753,18 +771,120 @@ fn copy_file_reaches_the_terminals_clipboard() {
 struct StopServer {
     folder: std::path::PathBuf,
     env: Vec<(String, std::path::PathBuf)>,
+    /// What the test began with, seen as the guard was made: nothing is stopped unless it's
+    /// all as it was (`Began`).
+    began: Option<Began>,
+}
+
+/// What a test began with: its cache, a folder itself of this user's, by the file it is; its
+/// project folder, as it was found; and the hosts already in the cache, by their tokens, which
+/// are another's. Its teardown ends only what came after, in that very cache: one replaced
+/// since by another folder of this user's, or reached through a parent redirected since, had
+/// its genuine hosts told to stop (972979ce review, 6).
+#[cfg(unix)]
+struct Began {
+    cache: (u64, u64),
+    folder: std::path::PathBuf,
+    before: Vec<String>,
+}
+
+#[cfg(unix)]
+impl Began {
+    /// What `cache` and `folder` are now, if the cache is a folder itself of this user's.
+    fn now(cache: &Path, folder: &Path) -> Option<Self> {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: geteuid only reads this process's user.
+        let me = unsafe { libc::geteuid() };
+        let seen = std::fs::symlink_metadata(cache).ok()?;
+        if !seen.file_type().is_dir() || seen.uid() != me {
+            return None;
+        }
+        Some(Self {
+            cache: (seen.dev(), seen.ino()),
+            folder: dunce::canonicalize(folder).ok()?,
+            before: tokens_in(cache),
+        })
+    }
+
+    /// Whether `cache` and `folder` are still what the test began with.
+    fn still(&self, cache: &Path, folder: &Path) -> bool {
+        Self::now(cache, folder)
+            .is_some_and(|now| now.cache == self.cache && now.folder == self.folder)
+    }
+}
+
+/// The tokens of the hosts in `cache`, by the notes beside them, read without waiting and never
+/// through a link.
+#[cfg(unix)]
+fn tokens_in(cache: &Path) -> Vec<String> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut tokens = Vec::new();
+    let sessions = cache.join("cellix/sessions");
+    for folder in std::fs::read_dir(&sessions).into_iter().flatten().flatten() {
+        for file in std::fs::read_dir(folder.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let path = file.path();
+            if path.extension().is_none_or(|e| e != "json") {
+                continue;
+            }
+            let mut text = String::new();
+            let read = std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+                .open(&path)
+                .and_then(|f| f.take(1 << 20).read_to_string(&mut text));
+            let id = read.ok().and_then(|_| {
+                let notes: serde_json::Value = serde_json::from_str(&text).ok()?;
+                notes.get("id")?.as_str().map(str::to_string)
+            });
+            tokens.extend(id);
+        }
+    }
+    tokens
 }
 
 #[cfg(unix)]
 impl StopServer {
     fn new(folder: &Path, env: &[(&str, &Path)]) -> Self {
-        Self {
+        let mut stop = Self {
             folder: folder.to_path_buf(),
             env: env
                 .iter()
                 .map(|(name, value)| (name.to_string(), value.to_path_buf()))
                 .collect(),
-        }
+            began: None,
+        };
+        // Made now if the test hasn't yet, so that what it is is known from the start.
+        let cache = stop.cache();
+        let _ = std::fs::create_dir_all(&cache);
+        stop.began = Began::now(&cache, folder);
+        stop
+    }
+
+    /// The test's cache: the one it named, or its own beside its folder.
+    fn cache(&self) -> std::path::PathBuf {
+        self.env
+            .iter()
+            .find(|(name, _)| name == "XDG_CACHE_HOME")
+            .map_or_else(
+                || std::path::PathBuf::from(test_cache(&self.folder)),
+                |(_, cache)| cache.clone(),
+            )
+    }
+}
+
+/// Takes what a host sends, and keeps none of it.
+#[cfg(unix)]
+struct Unread;
+
+#[cfg(unix)]
+impl cellix::hold::Sink for Unread {
+    fn put(&self, _bytes: Vec<u8>) -> bool {
+        true
     }
 }
 
@@ -781,14 +901,18 @@ impl Drop for StopServer {
             .current_dir(&folder)
             .stdin(std::process::Stdio::null());
         let has = |wanted: &str| self.env.iter().any(|(name, _)| name == wanted);
-        let cache = self
-            .env
-            .iter()
-            .find(|(name, _)| name == "XDG_CACHE_HOME")
-            .map_or_else(
-                || std::path::PathBuf::from(test_cache(&self.folder)),
-                |(_, cache)| cache.clone(),
-            );
+        let cache = self.cache();
+        // Only the cache and folder the test began with, the cache a folder itself of this
+        // user's: one that's a link, or another put in its place since, leads to another's,
+        // whose server and hosts are genuine, and they got the word to stop (noend d7a28be9
+        // review, 6; 972979ce review, 6). Nothing is stopped then.
+        let Some(began) = self
+            .began
+            .as_ref()
+            .filter(|b| b.still(&cache, &self.folder))
+        else {
+            return;
+        };
         if !has("XDG_CACHE_HOME") {
             stop.env("XDG_CACHE_HOME", &cache);
         }
@@ -802,35 +926,296 @@ impl Drop for StopServer {
                 stop.env(name, value);
             }
         }
-        let stopped = stop.output();
-        // Held by Cellix itself, as with no server, or left by a server that went.
+        // A stop that hangs is ended by its own handle, and said, once the cleanup's time is up.
+        let deadline = Instant::now() + WAIT;
+        let stopped = stop
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .and_then(|mut child| {
+                while child.try_wait()?.is_none() && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                let hung = child.try_wait()?.is_none();
+                if hung {
+                    let _ = child.kill();
+                }
+                let out = child.wait_with_output()?;
+                Ok((out, hung))
+            });
+        // Held by Cellix itself, as with no server, or left by a server that went. Found
+        // without waiting on any (a look at what runs never waits on a full queue, nor on its
+        // notes), and only in the test's own cache: never through a link, there or above it,
+        // which leads elsewhere (noend final review, 7). Each is reached only where it
+        // says the token its notes name, within a bound, so another at its path never gets the
+        // word to stop; and each is seen to end by that connection closing, never by what's at
+        // its path (noend 259c30a9 review, 3 and 4).
+        let a_folder =
+            |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_dir());
+        let sessions = cache.join("cellix/sessions");
         let mut held = Vec::new();
-        for folder in std::fs::read_dir(cache.join("cellix/sessions"))
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
+        let answered_by = Instant::now() + Duration::from_secs(5);
+        let folders = if a_folder(&cache.join("cellix")) && a_folder(&sessions) {
+            std::fs::read_dir(&sessions)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        for folder in folders {
+            if !folder.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
             for (_, socket) in cellix::hold::left_running(&folder.path()) {
-                if let Ok(host) = cellix::hold::Held::connect(&socket) {
+                // Five seconds for every host to say who it is, all of them together.
+                if Instant::now() >= answered_by {
+                    break;
+                }
+                let Ok(host) = cellix::hold::Held::connect(&socket) else {
+                    continue;
+                };
+                // Only a host that said who it is, and came after the test began.
+                if host
+                    .id()
+                    .is_none_or(|id| began.before.iter().any(|b| b == id))
+                    || host.watch().is_err()
+                {
+                    continue;
+                }
+                let (gone, over) = std::sync::mpsc::channel();
+                if host
+                    .listen(Unread, move || {
+                        let _ = gone.send(());
+                    })
+                    .is_ok()
+                {
                     host.kill();
-                    held.push(socket);
+                    held.push((socket, host, over));
                 }
             }
         }
         let deadline = Instant::now() + WAIT;
-        while held.iter().any(|socket| socket.exists()) && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(50));
+        let mut left = Vec::new();
+        for (socket, _host, over) in held {
+            if over
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .is_err()
+            {
+                left.push(socket);
+            }
         }
         // Not asserted while the test is failing already: its own failure says more.
         if !std::thread::panicking() {
-            let stopped = stopped.unwrap();
+            let (stopped, hung) = stopped.unwrap();
+            assert!(!hung, "server stop never ended: {stopped:?}");
             let none =
                 String::from_utf8_lossy(&stopped.stderr).contains("no workspace server runs");
             assert!(stopped.status.success() || none, "{stopped:?}");
-            let left: Vec<_> = held.iter().filter(|socket| socket.exists()).collect();
             assert!(left.is_empty(), "never stopped: {left:?}");
         }
     }
+}
+
+/// A test's teardown reaches only a host that says it's the one its notes name, and only in the
+/// test's own cache: another listening at a session's path, or one a link in the cache leads
+/// to, was told to stop (noend final review, 7).
+#[cfg(unix)]
+#[test]
+fn a_tests_teardown_reaches_only_its_own_hosts() {
+    use std::os::unix::net::UnixListener;
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("project");
+    std::fs::create_dir(&folder).unwrap();
+    let notes = format!(
+        r#"{{"name":"Terminal","argv":["sh"],"env":[],"folder":"{}","size":[80,24],"pixels":[0,0],"member":null,"id":"0123456789abcdef0123456789abcdef"}}"#,
+        folder.display()
+    );
+    let private = |path: &Path| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(path).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    let cache = dir.path().join("cache");
+    let sessions = cache.join("cellix/sessions/0123456789abcdef");
+    private(&sessions);
+    std::fs::write(sessions.join("1-2.json"), &notes).unwrap();
+    let another = UnixListener::bind(sessions.join("1-2.sock")).unwrap();
+    let elsewhere = dir.path().join("elsewhere/0123456789abcdef");
+    private(&elsewhere);
+    std::fs::write(elsewhere.join("3-4.json"), &notes).unwrap();
+    let linked = UnixListener::bind(elsewhere.join("3-4.sock")).unwrap();
+    let linking = dir.path().join("linked");
+    std::fs::create_dir_all(linking.join("cellix")).unwrap();
+    std::os::unix::fs::symlink(
+        dir.path().join("elsewhere"),
+        linking.join("cellix/sessions"),
+    )
+    .unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    for cache in [&cache, &linking] {
+        drop(StopServer::new(
+            &folder,
+            &[
+                ("XDG_CACHE_HOME", cache.as_path()),
+                ("HOME", home.as_path()),
+            ],
+        ));
+    }
+    for (listener, what) in [
+        (another, "another at a session's path"),
+        (linked, "a host through a link"),
+    ] {
+        listener.set_nonblocking(true).unwrap();
+        while let Ok((mut stream, _)) = listener.accept() {
+            // Refused on macOS once the other end has gone, which reading then says.
+            let _ = stream.set_nonblocking(false);
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+            let mut said = Vec::new();
+            let _ = stream.read_to_end(&mut said);
+            assert!(
+                !said.windows(5).any(|frame| frame == b"k\0\0\0\0"),
+                "{what} was told to stop"
+            );
+        }
+    }
+}
+
+/// A stand-in for a genuine host at `socket`: each connection is told `token` first, as a host
+/// says it, and what's sent back is kept in what's returned.
+#[cfg(unix)]
+fn genuine_stand_in(socket: &Path, token: &str) -> Arc<Mutex<Vec<u8>>> {
+    let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
+    let mut said = vec![b'n'];
+    said.extend((token.len() as u32).to_be_bytes());
+    said.extend(token.as_bytes());
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let keeping = heard.clone();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let _ = stream.write_all(&said);
+            let keeping = keeping.clone();
+            std::thread::spawn(move || {
+                let mut buffer = [0; 256];
+                while let Ok(read) = stream.read(&mut buffer) {
+                    if read == 0 {
+                        break;
+                    }
+                    keeping.lock().unwrap().extend(&buffer[..read]);
+                }
+            });
+        }
+    });
+    heard
+}
+
+/// A test's teardown ends only what came after the test began, in the very cache it began
+/// with: a host already in the cache as the test began, and one in a cache another folder of
+/// this user's replaced since, both genuine and saying their tokens, were told to stop
+/// (972979ce review, 6).
+#[cfg(unix)]
+#[test]
+fn a_tests_teardown_ends_only_what_came_after_it_began_in_its_own_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("project");
+    std::fs::create_dir(&folder).unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let notes = |token: &str| {
+        format!(
+            r#"{{"name":"Terminal","argv":["sh"],"env":[],"folder":"{}","size":[80,24],"pixels":[0,0],"member":null,"id":"{token}"}}"#,
+            folder.display()
+        )
+    };
+    let private = |path: &Path| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(path).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    // There as the test begins: another's.
+    let cache = dir.path().join("cache");
+    let sessions = cache.join("cellix/sessions/0123456789abcdef");
+    private(&sessions);
+    let token = "0123456789abcdef0123456789abcdef";
+    std::fs::write(sessions.join("1-1.json"), notes(token)).unwrap();
+    let before = genuine_stand_in(&sessions.join("1-1.sock"), token);
+    drop(StopServer::new(
+        &folder,
+        &[
+            ("XDG_CACHE_HOME", cache.as_path()),
+            ("HOME", home.as_path()),
+        ],
+    ));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        before.lock().unwrap().is_empty(),
+        "a host there before the test began was told to stop"
+    );
+    // Another folder of this user's in the cache's place, once the test has begun.
+    let second = dir.path().join("second");
+    std::fs::create_dir(&second).unwrap();
+    let stop = StopServer::new(
+        &folder,
+        &[
+            ("XDG_CACHE_HOME", second.as_path()),
+            ("HOME", home.as_path()),
+        ],
+    );
+    std::fs::rename(&second, dir.path().join("second-before")).unwrap();
+    let sessions = second.join("cellix/sessions/0123456789abcdef");
+    private(&sessions);
+    let token = "fedcba9876543210fedcba9876543210";
+    std::fs::write(sessions.join("2-2.json"), notes(token)).unwrap();
+    let replaced = genuine_stand_in(&sessions.join("2-2.sock"), token);
+    drop(stop);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        replaced.lock().unwrap().is_empty(),
+        "a host in a cache put in the test's own's place was told to stop"
+    );
+}
+
+/// A test's teardown never goes through a cache that's a link, however genuine what's in it:
+/// its host says the token its notes name, and got the word to stop (noend d7a28be9 review, 6).
+#[cfg(unix)]
+#[test]
+fn a_tests_teardown_never_goes_through_a_linked_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("project");
+    std::fs::create_dir(&folder).unwrap();
+    let token = "0123456789abcdef0123456789abcdef";
+    let notes = format!(
+        r#"{{"name":"Terminal","argv":["sh"],"env":[],"folder":"{}","size":[80,24],"pixels":[0,0],"member":null,"id":"{token}"}}"#,
+        folder.display()
+    );
+    let sessions = dir
+        .path()
+        .join("elsewhere/cellix/sessions/0123456789abcdef");
+    std::fs::create_dir_all(&sessions).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&sessions, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    std::fs::write(sessions.join("1-2.json"), &notes).unwrap();
+    let heard = genuine_stand_in(&sessions.join("1-2.sock"), token);
+    let cache = dir.path().join("cache");
+    std::os::unix::fs::symlink(dir.path().join("elsewhere"), &cache).unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    drop(StopServer::new(
+        &folder,
+        &[
+            ("XDG_CACHE_HOME", cache.as_path()),
+            ("HOME", home.as_path()),
+        ],
+    ));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !heard.lock().unwrap().windows(5).any(|f| f == b"k\0\0\0\0"),
+        "a host through a linked cache was told to stop"
+    );
 }
 
 /// A test's Cellix keeps its sessions here, never in the real cache: what one leaves there, such
@@ -1408,6 +1793,27 @@ fn pty_follows_a_resize() {
         .unwrap();
     wait("Ctrl+Q quit");
     let _ = child.kill();
+}
+
+/// Keys typed just after the window is resized all arrive. On macOS crossterm's input source
+/// took the resize's signal and dropped word of the input that came with it, which an
+/// edge-triggered kqueue never gave again: the keys waited until the next one was typed, and
+/// the loop spun meanwhile. One resize in eight lost its key so.
+#[test]
+#[cfg(unix)]
+fn pty_keys_typed_just_after_a_resize_all_arrive() {
+    let dir = project();
+    let mut screen = Screen::start(dir.path(), &["hello.txt"]);
+    screen.wait_for("hello from a file");
+    let mut typed = String::new();
+    for (i, letter) in ('a'..='z').chain('A'..='D').enumerate() {
+        screen.resize(if i % 2 == 0 { (90, 26) } else { (100, 30) });
+        screen.send(letter.to_string().as_bytes());
+        typed.push(letter);
+        screen.wait_for(&format!("{typed}hello from a file"));
+    }
+    screen.close();
+    let _ = screen.wait_end();
 }
 
 #[test]
@@ -10855,9 +11261,11 @@ fn pty_the_palette_restarts_the_workspace_server_and_the_window_follows() {
 #[cfg(unix)]
 fn pty_a_state_window_shows_types_resizes_and_comes_back_after_a_restart() {
     let dir = project();
+    let long: String = (1..=80).map(|n| format!("row {n}\n")).collect();
+    std::fs::write(dir.path().join("long.txt"), long).unwrap();
     let mut screen = Screen::start_at(
         dir.path(),
-        &["hello.txt"],
+        &["long.txt"],
         &[
             ("CELLIX_APART", Path::new("session")),
             ("CELLIX_SERVER", Path::new("process")),
@@ -10866,27 +11274,20 @@ fn pty_a_state_window_shows_types_resizes_and_comes_back_after_a_restart() {
         (Colour::default(), Answers::default()),
         (100, 30),
     );
-    screen.wait_for("hello from a file");
+    screen.wait_for("row 1");
+    // Down to row 41, so the window is scrolled.
+    for _ in 0..40 {
+        screen.send(b"\x1b[B");
+    }
+    screen.wait_for("Ln 41");
     screen.send(b"kept ");
-    screen.wait_for("kept hello from a file");
-    let (rows, cols) = (20, 70);
-    let pty = screen.pty.as_ref().unwrap();
-    pty.master
-        .resize(PtySize {
-            rows,
-            cols,
-            pixel_width: 0,
-            pixel_height: 0,
-        })
-        .unwrap();
-    screen
-        .parser
-        .lock()
-        .unwrap()
-        .screen_mut()
-        .set_size(rows, cols);
+    screen.wait_for("kept row 41");
+    screen.resize((70, 20));
     screen.send(b"small ");
-    screen.wait_for("kept small hello from a file");
+    screen.wait_for("kept small row 41");
+    let first = |screen: &Screen| screen.contents().lines().nth(1).unwrap_or("").to_string();
+    let shown = first(&screen);
+    assert!(!shown.contains("row 1 "), "scrolled: {}", screen.contents());
     let cli = |args: &[&str]| {
         let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"));
         command
@@ -10921,14 +11322,19 @@ fn pty_a_state_window_shows_types_resizes_and_comes_back_after_a_restart() {
         std::thread::sleep(Duration::from_millis(100));
     }
     screen.wait_gone("Reconnecting");
+    // The same first line shown, and the caret where it was: typing goes on from it.
+    let deadline = Instant::now() + WAIT;
+    while first(&screen) != shown {
+        assert!(
+            Instant::now() < deadline,
+            "{shown:?} isn't the first line again:\n{}",
+            screen.contents()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
     screen.send(b"again ");
-    // Where the caret comes back isn't kept yet: the window starts afresh on a new server.
-    screen.wait_for("again ");
-    assert!(
-        screen.contents().contains("kept small hello from a file"),
-        "{}",
-        screen.contents()
-    );
+    screen.wait_for("kept small again row 41");
+    assert_eq!(first(&screen), shown, "{}", screen.contents());
     screen.close();
     let _ = screen.wait_end();
 }
@@ -10978,6 +11384,27 @@ fn pty_two_terminal_clients_show_one_workspace_at_their_own_sizes() {
         std::fs::read_to_string(file).unwrap(),
         "shared still hello from a file\n"
     );
+}
+
+/// Two real terminals on one workspace each say, in the status bar, that the other has it
+/// open, and the note goes with the window that quits (#108).
+#[test]
+#[cfg(unix)]
+fn pty_each_window_says_another_has_the_workspace_open() {
+    let dir = project();
+    let mut first = server_window(dir.path(), (120, 30));
+    first.wait_for("hello from a file");
+    assert!(!first.contents().contains("Also open in"));
+    let mut second = server_window(dir.path(), (120, 30));
+    second.wait_for("hello from a file");
+    for screen in [&mut first, &mut second] {
+        screen.wait_for("Also open in Terminal");
+    }
+    second.send(b"\x11");
+    second.wait_exit();
+    first.wait_gone("Also open in");
+    first.send(b"\x11");
+    first.wait_exit();
 }
 
 /// Start the first server separately. The terminal starts its successor from

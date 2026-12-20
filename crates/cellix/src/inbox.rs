@@ -34,30 +34,31 @@ pub enum Kind {
     /// Two agents meet on a port or a file: one listens where the other wants to, or both
     /// write one database or cache. Said before it shows as a strange failure.
     Clash,
+    /// An agent asks the person a question to answer, not leave to do something: Claude
+    /// Code's AskUserQuestion (#127).
+    Question,
 }
 
 impl Kind {
-    pub(crate) fn icon(self) -> Icon {
+    /// What it wants from the person, which says how it looks everywhere (#127).
+    pub(crate) fn want(self) -> cellix_components::want::Want {
+        use cellix_components::want::Want;
         match self {
-            Self::Permission => Icon::Question,
-            Self::Plan => Icon::ListTask,
-            Self::Finished => Icon::CircleCheck,
-            Self::Reply => Icon::Comment,
-            Self::TestFailed => Icon::CircleX,
-            Self::Context => Icon::Layers,
-            Self::Compass => Icon::Compass,
-            Self::Clash => Icon::CircleX,
+            Self::Permission | Self::Plan | Self::Compass => Want::Approval,
+            Self::Question => Want::Question,
+            Self::TestFailed | Self::Clash => Want::Failed,
+            Self::Finished | Self::Reply | Self::Context => Want::Done,
         }
     }
 
+    /// Its shape: what it wants's.
+    pub(crate) fn icon(self) -> Icon {
+        self.want().icon()
+    }
+
+    /// Its colour: what it wants's.
     pub(crate) fn colour(self, theme: &Theme) -> Rgb {
-        match self {
-            Self::Permission | Self::Compass => theme.attention,
-            Self::Plan | Self::Reply => theme.accent,
-            Self::Finished => theme.git_added,
-            Self::TestFailed => theme.deleted(),
-            Self::Context | Self::Clash => theme.warning(),
-        }
+        self.want().colour(theme)
     }
 
     /// Whether it waits on the person. An agent asking, a plan to review and an answer to their
@@ -73,7 +74,7 @@ impl Kind {
     pub(crate) fn action(self) -> &'static str {
         match self {
             // Its question is in its tab, the one that asked, and is answered there.
-            Self::Permission => "Go to Tab",
+            Self::Permission | Self::Question => "Go to Tab",
             Self::Plan => "Open Plan",
             Self::Finished => "Show Session",
             Self::Reply => "Open Thread",
@@ -281,15 +282,15 @@ pub struct Listed {
 }
 
 /// The colour the bell takes for what's listed: the attention colour as soon as anything
-/// needs the person, the yellow of what changed while all that waits is news such as a
-/// finished turn, and none while nothing waits.
+/// needs the person, the news colour while all that waits is news such as a finished turn,
+/// and none while nothing waits.
 pub fn bell_colour(rows: &[Listed], theme: &Theme) -> Option<Rgb> {
     if rows.iter().any(|row| row.item.kind.needs_you()) {
         Some(theme.attention)
     } else if rows.is_empty() {
         None
     } else {
-        Some(theme.git_modified)
+        Some(theme.news())
     }
 }
 

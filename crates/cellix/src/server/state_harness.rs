@@ -61,6 +61,8 @@ pub(crate) struct StateClient {
     /// direction with its own stream.
     pub(crate) up: [usize; 2],
     pub(crate) down: [usize; 2],
+    /// The longest message that came, as the wire frames it plain.
+    pub(crate) largest: usize,
     pub(crate) streams: (cellix_wire::Encoder, cellix_wire::Encoder),
 }
 
@@ -106,6 +108,7 @@ impl StateClient {
             drop_next: false,
             up: [0; 2],
             down: [0; 2],
+            largest: 0,
             streams: streams(),
         }
     }
@@ -132,6 +135,7 @@ impl StateClient {
             let [plain, remote] = wire_bytes(&msg, &mut self.streams.1);
             self.down[0] += plain;
             self.down[1] += remote;
+            self.largest = self.largest.max(plain);
             if matches!(msg, ServerMsg::Delta(_)) && std::mem::take(&mut self.drop_next) {
                 continue;
             }

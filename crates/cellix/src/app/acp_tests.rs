@@ -216,7 +216,10 @@ fn an_acp_permission_is_answered_on_its_card_and_the_edit_goes_through_cellix() 
     let grid = until_shown(&mut app, "Fake ACP wants to edit notes.txt");
     // It needs the person, everywhere that counts: the tab's mark, the one count, and a row
     // in Notifications that can answer it.
-    assert_eq!(app.dock.sessions[index].mark(), Some(TabMark::NeedsYou));
+    assert_eq!(
+        app.dock.sessions[index].mark(),
+        Some(TabMark::NeedsYou { question: false })
+    );
     assert_eq!(app.needing_you(), 1);
     let key = format!(
         "ask:{}",
@@ -331,6 +334,23 @@ fn an_acp_agent_that_ends_says_why_is_failed_and_starts_again() {
     );
     send(&mut app, "hello again");
     until_shown(&mut app, "Done.");
+}
+
+/// An ACP agent that has ended, its conversation kept open in its tab, runs nothing: a server
+/// whose folder went stayed for it for good, as it counted as running (Codex's noend review, 3).
+#[test]
+#[cfg(unix)]
+fn an_acp_tab_whose_agent_ended_runs_nothing() {
+    let (_dir, mut app) = project();
+    let index = start(&mut app);
+    let name = app.dock.sessions[index].name.clone();
+    assert!(app.sessions_running().contains(&name), "a live agent runs");
+    send(&mut app, "die now");
+    until_shown(&mut app, "fake agent fell over");
+    assert!(
+        !app.sessions_running().contains(&name),
+        "its agent ended, but the tab counts as running"
+    );
 }
 
 #[test]

@@ -141,9 +141,9 @@ fn a_dark_window_wears_herdrs_graphite() {
     assert_eq!(spinner, Rgb(0xb9, 0xa2, 0xf1), "the desktop accent");
     app.serve(said(AgentState::NeedsYou));
     let grid = screen(&app);
-    let asking = mark(&grid, |c| c == '●');
+    let asking = mark(&grid, |c| c == '◉');
     let asking = asking.unwrap_or_else(|| panic!("no dot on {:?}", grid.row_text(row)));
-    assert_eq!(asking, Rgb(0xf0, 0x70, 0x5f), "herdr's blocked");
+    assert_eq!(asking, Rgb(0xE3, 0xA9, 0x3E), "approval's amber (#127)");
 
     // At the foot, once the hint about the pane has gone, what says so is in that colour, and
     // the file's details stay quiet.
@@ -152,7 +152,13 @@ fn a_dark_window_wears_herdrs_graphite() {
     let foot = grid.height() - 1;
     let said = place_of(&grid, "An agent needs you")
         .unwrap_or_else(|| panic!("nothing says so on {:?}", grid.row_text(foot)));
-    assert_eq!(grid.cell(said.0, said.1).style.fg, Rgb(0xf0, 0x70, 0x5f));
+    // The same amber as the tab's dot: herdr's blocked red until #131, when red came to mean
+    // a failure only.
+    assert_eq!(
+        grid.cell(said.0, said.1).style.fg,
+        Rgb(0xE3, 0xA9, 0x3E),
+        "what needs you is amber"
+    );
     let (x, y) = place_of(&grid, "Ln 1").expect("the caret's place at the foot");
     assert_eq!(
         grid.cell(x, y).style.fg,

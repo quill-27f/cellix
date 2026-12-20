@@ -554,6 +554,24 @@ mod tests {
     }
 
     /// The messages a stretch of the wire holds, as their bodies.
+    /// The password an offer's body gives, as `read_of` takes a key: the pair named `pw`,
+    /// cut at its first `=` only.
+    fn offered_password(body: &str) -> &str {
+        let meta = body.split(';').next().unwrap();
+        meta.split(':')
+            .find_map(|pair| pair.strip_prefix("pw="))
+            .unwrap()
+    }
+
+    /// A password is base64, ending in `==`: one ending in `pw==`, one in 256, was cut at
+    /// its own `pw=` and read as another, refused with EPERM (batch 7's flake, put down to
+    /// the pasteboard).
+    #[test]
+    fn a_password_ending_in_pw_is_read_whole() {
+        let body = "type=read:status=OK:pw=AAAAAAAAAAAAAAAAAAAApw==;";
+        assert_eq!(offered_password(body), "AAAAAAAAAAAAAAAAAAAApw==");
+    }
+
     fn bodies(wire: &[u8]) -> Vec<String> {
         let text = String::from_utf8(wire.to_vec()).unwrap();
         text.split("\x1b]5522;")
@@ -598,8 +616,7 @@ mod tests {
         let picture = png_picture();
         let offer = bodies(&events.paste(vec![picture.clone()]));
         assert_eq!(offer.len(), 3);
-        // By the field's name: a base64 password can itself end in "pw==".
-        let pw = offer[0].split_once(":pw=").unwrap().1.trim_end_matches(';');
+        let pw = offered_password(&offer[0]);
         assert!(
             offer[1].ends_with(&STANDARD.encode("image/png\n")),
             "{offer:?}"
@@ -610,7 +627,7 @@ mod tests {
         // A paste offered and never read doesn't hold up the next, which has its own password.
         events.offered_at = Some(Instant::now() - UNREAD);
         let offer = bodies(&events.paste(vec![picture.clone()]));
-        let pw2 = offer[0].split_once(":pw=").unwrap().1.trim_end_matches(';');
+        let pw2 = offered_password(&offer[0]);
         assert_ne!(pw, pw2);
         let stale = bodies(&events.read(Some(pw), "image/png", || None));
         assert_eq!(stale, vec!["type=read:status=EPERM;"]);
@@ -637,12 +654,7 @@ mod tests {
     fn two_pictures_go_one_after_the_other_with_a_space_between() {
         let mut events = PasteEvents::default();
         let first = bodies(&events.paste(vec![png_picture(), png_picture()]));
-        let pw = first[0]
-            .split_once(":pw=")
-            .unwrap()
-            .1
-            .trim_end_matches(';')
-            .to_string();
+        let pw = offered_password(&first[0]).to_string();
         let wire = events.read(Some(&pw), "image/png", || None);
         let text = String::from_utf8_lossy(&wire);
         let space = text.find("\x1b[200~ \x1b[201~").expect("a space between");

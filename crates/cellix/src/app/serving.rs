@@ -109,7 +109,19 @@ impl App {
         self.dock
             .sessions
             .iter()
-            .filter(|session| !session.exited)
+            .filter(|session| session.running())
+            .map(|session| session.name.clone())
+            .collect()
+    }
+
+    /// What runs that ends with this server, by name: an ACP agent and its commands, and a
+    /// program in a terminal no host holds. A server that gives its folder up to another stays
+    /// while any runs, as it can't hand them over.
+    pub(crate) fn sessions_ending_with_server(&self) -> Vec<String> {
+        self.dock
+            .sessions
+            .iter()
+            .filter(|session| session.running() && !session.held())
             .map(|session| session.name.clone())
             .collect()
     }

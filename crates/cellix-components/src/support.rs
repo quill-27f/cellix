@@ -185,6 +185,7 @@ impl Client {
             | C::ShowOutline
             | C::ShowSourceControl
             | C::ShowAgentContext
+            | C::ShowPorts
             | C::ShowTodos
             | C::OpenTodoList
             | C::ShowCompass

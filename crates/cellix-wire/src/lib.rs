@@ -13,6 +13,7 @@ use serde::de::DeserializeOwned;
 
 pub mod browser;
 mod conn;
+pub mod files;
 mod frames;
 pub mod grid;
 mod history;
@@ -30,20 +31,22 @@ pub use frames::{BitmapHead, CellRun, Frame, GridMeta, PaintEdit, ScrollHint};
 pub use history::{Decoder, Encoder};
 pub use msg::{
     BarPlace, ByeReason, Caps, Chrome, ClientKind, ClientMsg, Display, DisplayChange, Dropped,
-    FileItem, Hello, Input, Key, Keyboard, Link, Mods, MouseKind, NotifyKind, Paste, Picture,
-    Pointer, RefuseReason, Refused, ServerMsg, SettingsScope, StatusItems, Tier, ViewFacts,
-    Welcome, WireCommand, WorkspaceAsk, key_event,
+    FileItem, Forward, Hello, Input, Key, Keyboard, Link, Mods, MouseKind, NotifyKind, Paste,
+    Picture, Pointer, RefuseReason, Refused, ServerMsg, SettingsScope, StatusItems, Tier,
+    ViewFacts, Welcome, WireCommand, WorkspaceAsk, key_event,
 };
 pub use summary::{
-    AboveTab, AgentRow, InboxItem, InboxKind, InboxTarget, QuitResult, QuitState, StatusRoom,
-    Summary, TileState, Urgency,
+    AboveTab, AgentRow, Elsewhere, InboxItem, InboxKind, InboxTarget, QuitResult, QuitState,
+    StatusRoom, Summary, TileState, Urgency,
 };
 
 /// The protocol's major version: a change or removal in anything sent bumps it, and peers of
 /// different majors don't talk past the handshake.
 pub const MAJOR: u16 = 1;
 /// The protocol's minor version: an addition bumps it.
-pub const MINOR: u16 = 16;
+pub const MINOR: u16 = 25;
+/// The first minor whose window reports its forwards and can be told to stop one (Ports).
+pub const FORWARDS_SINCE: u16 = 24;
 /// Keep the work a single wheel message can request within a Desktop scroll.
 pub const MAX_WHEEL_STEPS: u8 = 64;
 /// The first line a client writes on the folder's socket, before the binary protocol.
@@ -79,6 +82,22 @@ fn invalid(error: impl std::fmt::Display) -> io::Error {
 }
 
 /// `msg` as MessagePack with named fields.
+/// The most characters a machine's label has.
+pub const MACHINE_MOST: usize = 32;
+
+/// `raw` as a machine's label other windows may be shown (#108): one short line of letters,
+/// digits, spaces and `-_.'`, as a host's name or an alias is. Anything else, such as a
+/// path, `user@host`, a socket's name or several lines, is no label: `None`.
+pub fn machine_label(raw: &str) -> Option<String> {
+    let label = raw.trim();
+    let fits = !label.is_empty()
+        && label.chars().count() <= MACHINE_MOST
+        && label
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.' | '\''));
+    fits.then(|| label.to_string())
+}
+
 pub fn encode<T: Serialize>(msg: &T) -> io::Result<Vec<u8>> {
     rmp_serde::to_vec_named(msg).map_err(invalid)
 }

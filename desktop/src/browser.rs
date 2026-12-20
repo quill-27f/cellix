@@ -122,6 +122,8 @@ pub struct Browser {
 
 #[derive(Default)]
 pub struct Page {
+    /// The address this tab is really on (a forwarded port when over SSH).
+    local: String,
     generation: u64,
     once: Option<String>,
     activity: String,
@@ -505,6 +507,7 @@ impl Browser {
             return width;
         }
         let actual = state.url.clone();
+        self.page.local = actual.clone();
         if state.human && !self.taken {
             // The native handler has already cancelled queued CDP input.
             // Leave the person's click (and any navigation it started) alone.
@@ -552,6 +555,11 @@ impl Browser {
             web.act("unfocus", "");
         }
         if let Some(ssh) = &mut self.ssh {
+            // Forwarded ports an open tab is on stay reserved for as long as it is.
+            ssh.pages_on(
+                std::iter::once(self.page.local.as_str())
+                    .chain(self.others.iter().map(|p| p.local.as_str())),
+            );
             if !state.resource.is_empty() {
                 if self.page.requested.is_some() {
                     web.act("resource", "");

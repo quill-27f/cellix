@@ -63,8 +63,23 @@ pub enum InboxKind {
     Context,
     Compass,
     Clash,
+    /// An agent asks the person a question to answer, not leave to do something. (1.21)
+    /// A peer before 1.21 is sent `Permission` in its place, which it raises as needing you.
+    Question,
     #[serde(other)]
     Unknown,
+}
+
+impl InboxKind {
+    /// The kind as a peer at `minor` reads it: a question is a request for leave below 1.21,
+    /// where it would be dropped as unknown. Both ends send through it, the server's Summary
+    /// and a window's shared inbox in Chrome alike.
+    pub fn for_minor(self, minor: u16) -> Self {
+        match self {
+            Self::Question if minor < 21 => Self::Permission,
+            kind => kind,
+        }
+    }
 }
 
 /// Where a press on a waiting item goes, in its workspace.
@@ -173,6 +188,19 @@ pub struct Summary {
     /// Whether the workspace has changes to review. (1.1)
     #[serde(default)]
     pub changes: bool,
+    /// The other windows attached to the workspace, without this one (1.25, #108).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<Elsewhere>,
+}
+
+/// Another window attached to the same workspace: its view, what kind of client it is and
+/// the machine it runs on, where it said (1.25, #108).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Elsewhere {
+    pub view: u32,
+    pub kind: crate::ClientKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
 }
 
 impl Summary {

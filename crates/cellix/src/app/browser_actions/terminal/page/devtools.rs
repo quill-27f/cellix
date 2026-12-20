@@ -13,9 +13,41 @@ use tungstenite::{Message, WebSocket};
 pub(super) struct Page {
     link: WebSocket<TcpStream>,
     target: String,
+    key: String,
     request: u32,
     cancelled: Arc<AtomicBool>,
     console: cdp::Console,
+    emulated: cdp::Emulated,
+}
+
+/// Each tab's emulation, by DevTools target: it outlives the connection made for one action.
+fn kept() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, cdp::Emulated>> {
+    static KEPT: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, cdp::Emulated>>,
+    > = std::sync::OnceLock::new();
+    KEPT.get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+/// Closing a tab drops its emulation.
+pub(super) fn forget_closed(port: u16, open: &[&str]) {
+    let mine = format!("{port}/");
+    kept().retain(|key, _| {
+        key.strip_prefix(&mine)
+            .is_none_or(|target| open.contains(&target))
+    });
+}
+
+impl Drop for Page {
+    fn drop(&mut self) {
+        let mut kept = kept();
+        if self.emulated.is_default() {
+            kept.remove(&self.key);
+        } else {
+            kept.insert(self.key.clone(), self.emulated.clone());
+        }
+    }
 }
 
 impl Page {
@@ -38,9 +70,14 @@ impl Page {
         Ok(Self {
             link,
             target: target.into(),
+            key: format!("{port}/{target}"),
             request: 0,
             cancelled,
             console: Default::default(),
+            emulated: kept()
+                .get(&format!("{port}/{target}"))
+                .cloned()
+                .unwrap_or_default(),
         })
     }
 
@@ -152,6 +189,9 @@ impl cellix_components::cdp::Transport for Page {
     }
     fn console(&mut self) -> &mut cdp::Console {
         &mut self.console
+    }
+    fn emulated(&mut self) -> &mut cdp::Emulated {
+        &mut self.emulated
     }
     fn cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Acquire)

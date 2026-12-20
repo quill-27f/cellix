@@ -166,7 +166,10 @@ impl App {
         if self.dock.sessions.iter().any(known) {
             return;
         }
-        let Ok(held) = crate::hold::Held::connect(socket) else {
+        // Only in this workspace's own hold folder: the socket's own folder could be another's
+        // (972979ce review, 5).
+        let folder = crate::hold::folder_of(self.workspace.root());
+        let Ok(held) = crate::hold::Held::connect_in(socket, &folder) else {
             return;
         };
         let Some(job) = crate::hold::job_beside(socket) else {
@@ -1249,13 +1252,16 @@ mod tests {
         let started = call(&mut app, &lead, run(dir.path(), "reviewer", "codex", None));
         let grid = screen(&app);
         assert!(grid.text().contains("wants to start"), "{}", grid.text());
-        assert_eq!(app.dock.sessions[0].mark(), Some(TabMark::NeedsYou));
+        assert_eq!(
+            app.dock.sessions[0].mark(),
+            Some(TabMark::NeedsYou { question: false })
+        );
         assert_eq!(app.tile_state(), super::super::TileState::NeedsYou);
         // On its tab, the dot in the colour of what needs the person, where the spinner was.
         let y = app.dock_area().unwrap().y;
-        let dot = (0..grid.width()).find(|x| grid.cell(*x, y).symbol == "●");
+        let dot = (0..grid.width()).find(|x| grid.cell(*x, y).symbol == "◉");
         let dot = dot.unwrap_or_else(|| panic!("a dot: {}", grid.row_text(y)));
-        assert_eq!(grid.cell(dot, y).style.fg, app.view.theme.attention);
+        assert_eq!(grid.cell(dot, y).style.fg, app.view.theme.approval);
         // And its row in the Agents list.
         let rows = app.agent_rows();
         let row = rows.iter().find(|r| r.name == "Claude Code");

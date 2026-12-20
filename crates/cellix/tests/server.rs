@@ -107,9 +107,13 @@ struct Client {
 }
 
 fn hello(size: (u16, u16), major: u16) -> ClientMsg {
+    hello_minor(size, major, cellix_wire::MINOR)
+}
+
+fn hello_minor(size: (u16, u16), major: u16, minor: u16) -> ClientMsg {
     ClientMsg::Hello(Hello {
         major,
-        minor: cellix_wire::MINOR,
+        minor,
         version: "test".into(),
         client: ClientKind::Test,
         runtime: None,
@@ -138,12 +142,30 @@ impl Client {
         env: &[(&str, &str)],
         major: u16,
     ) -> Self {
+        Self::attach_as(place, folder, args, env, major, cellix_wire::MINOR)
+    }
+
+    /// Attached as a client of wire `minor`: an older Desktop than this build.
+    fn attach_as(
+        place: &Place,
+        folder: &Path,
+        args: &[&str],
+        env: &[(&str, &str)],
+        major: u16,
+        minor: u16,
+    ) -> Self {
         let mut command = place.cellix();
         command
             .args(["attach", "--stdio"])
             .args(args)
             .arg(folder)
-            .envs(env.iter().copied())
+            .envs(env.iter().copied());
+        Self::start(command, args, hello_minor((100, 30), major, minor))
+    }
+
+    /// Attached through `command`, which speaks the bridge's wire on its stdio.
+    fn start(mut command: Command, args: &[&str], hello: ClientMsg) -> Self {
+        command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -169,7 +191,7 @@ impl Client {
                 }
             }
         });
-        cellix_wire::write(&mut input, &hello((100, 30), major), false).unwrap();
+        cellix_wire::write(&mut input, &hello, false).unwrap();
         input.flush().unwrap();
         Self {
             child,
@@ -1059,6 +1081,42 @@ fn a_gone_folder_ends_nothing_and_its_server_stays_while_it_holds_sessions() {
     });
 }
 
+/// A look at the workspace's socket that fails says nothing about whether another took it: one
+/// error reading it (here, its folder shut for a moment) once counted as a replacement, and the
+/// server stepped down, ending what it ran itself (Codex's noend review, 5).
+#[test]
+fn a_failed_look_at_its_socket_leaves_the_server_running() {
+    let place = Place::new();
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    let pid = server_ls(&place)[0]["pid"].as_u64().unwrap() as u32;
+    // SAFETY: getuid has no preconditions.
+    let sockets = place
+        .tmp
+        .join(format!("cellix-{}", unsafe { libc::getuid() }));
+    let mode = |bits: u32| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&sockets, std::fs::Permissions::from_mode(bits)).unwrap();
+    };
+    mode(0o000);
+    // Four of the broker's looks.
+    std::thread::sleep(Duration::from_millis(1000));
+    mode(0o700);
+    std::thread::sleep(Duration::from_millis(1000));
+    assert!(
+        alive(pid),
+        "the server ended on a failed look at its socket"
+    );
+    let mut again = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    again.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    let _ = again.detach();
+    let _ = client.detach();
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let stopped = server(&place, &["stop", &folder.display().to_string(), "--yes"]);
+    assert!(stopped.status.success(), "{stopped:?}");
+    wait_until("the stop left the server running", || !alive(pid));
+}
+
 /// What `cellix agent ls` says agent `name` is doing.
 fn agent_state(place: &Place, name: &str) -> String {
     let out = place.cellix().args(["agent", "ls"]).output().unwrap();
@@ -1571,4 +1629,356 @@ fn a_forced_restart_ends_only_the_server_it_was_asked_about() {
     );
     assert!(!alive(before as u32), "the server asked about was ended");
     drop(client);
+}
+
+/// Points at the row of `port`, waits for its button `label`, and presses it.
+fn press_port_button(client: &mut Client, port: u16, label: &str) {
+    let find = |client: &Client, words: &str| {
+        client.text().lines().enumerate().find_map(|(y, row)| {
+            if !row.contains(&port.to_string()) {
+                return None;
+            }
+            let (before, _) = row.split_once(words)?;
+            Some((before.chars().count() as f32, y as f32 + 0.5))
+        })
+    };
+    let (x, y) = find(client, &port.to_string()).expect("the port's row");
+    let point = |client: &mut Client, kind, x: f32| {
+        client.send(&ClientMsg::Input(Input::Mouse {
+            steps: 1,
+            kind,
+            x,
+            y,
+            mods: Mods::default(),
+        }));
+    };
+    // A narrow pane shows a row's buttons under the pointer.
+    point(client, cellix_wire::MouseKind::Move, x + 0.5);
+    client.wait_for(label);
+    let (x, _) = find(client, label).unwrap();
+    for kind in [cellix_wire::MouseKind::Left, cellix_wire::MouseKind::Up] {
+        point(client, kind, x + 2.5);
+    }
+}
+
+/// A window that forwards a port tells the server, and the server's Ports list shows where;
+/// its Stop forwarding comes back to that window alone, as a message to cancel it.
+#[test]
+fn a_window_s_forwards_are_listed_and_stopped_by_that_window() {
+    let place = Place::new();
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    client.wait_for("Cellix");
+    client.send(&ClientMsg::Forwards(vec![cellix_wire::Forward {
+        remote: 5173,
+        local: 51001,
+    }]));
+    client.send(&ClientMsg::Command(WireCommand::Run(
+        "View: Show Ports".into(),
+    )));
+    client.wait_for("51001");
+    press_port_button(&mut client, 5173, "[Stop");
+    let stop = client.wait_heard(|m| matches!(m, ServerMsg::StopForward(_)));
+    assert!(matches!(stop, ServerMsg::StopForward(5173)), "{stop:?}");
+    client.detach();
+}
+
+/// A window from before 1.24 forwards no port the server hears of, and is sent no message it
+/// doesn't know: its forwards are ignored, and it is never told to stop one.
+#[test]
+fn a_window_before_1_24_is_neither_listed_nor_told_to_stop_a_forward() {
+    let place = Place::new();
+    let mut client = Client::attach_as(&place, &place.root, &[], &[], cellix_wire::MAJOR, 23);
+    client.wait_for("Cellix");
+    client.send(&ClientMsg::Forwards(vec![cellix_wire::Forward {
+        remote: 5173,
+        local: 51001,
+    }]));
+    client.send(&ClientMsg::Command(WireCommand::Run(
+        "View: Show Ports".into(),
+    )));
+    client.wait_for("Ports");
+    // Let a few frames come: the forward must not turn up.
+    let until = Instant::now() + Duration::from_secs(2);
+    while let Some(left) = until.checked_duration_since(Instant::now()) {
+        if let Ok(msg) = client.said.recv_timeout(left) {
+            client.take(msg);
+        }
+    }
+    assert!(!client.text().contains("51001"), "{}", client.text());
+    assert!(
+        !client
+            .heard
+            .iter()
+            .any(|m| matches!(m, ServerMsg::StopForward(_))),
+        "{:?}",
+        client.heard
+    );
+    client.detach();
+}
+
+/// The real thing: a Linux Cellix in a Docker sshd, reached over ssh as Desktop reaches a
+/// machine. A dev server starts there, shows in the Ports list, opens, and stops forwarding.
+/// Needs the fixture: `CELLIX_PORTS_SSH` names a directory holding `id` (a key), `known`
+/// and the container's port in `port`; the container's `/opt/cellix/cellix` is the Linux build.
+#[test]
+#[ignore = "needs the Docker sshd fixture (CELLIX_PORTS_SSH)"]
+fn over_ssh_a_remote_dev_server_is_listed_opened_and_stopped() {
+    let fixture = PathBuf::from(std::env::var("CELLIX_PORTS_SSH").expect("CELLIX_PORTS_SSH"));
+    let port = std::fs::read_to_string(fixture.join("port")).unwrap();
+    let ssh = |script: &str| {
+        let mut command = Command::new("ssh");
+        command
+            .arg("-i")
+            .arg(fixture.join("id"))
+            .args(["-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes"])
+            .arg("-o")
+            .arg(format!(
+                "UserKnownHostsFile={}",
+                fixture.join("known").display()
+            ))
+            .args(["-p", port.trim(), "dev@127.0.0.1"])
+            .arg(script);
+        command
+    };
+    let run = ssh("rm -rf ~/work && mkdir ~/work && echo hi > ~/work/index.html; pkill -f 'http.serve[r] 5173'; true")
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{run:?}");
+    let mut client = Client::start(ssh("exec /opt/cellix/cellix attach --stdio ~/work"), &[], {
+        // Desktop's own hello: a window with a browser of its own.
+        let ClientMsg::Hello(mut hello) = hello((100, 30), cellix_wire::MAJOR) else {
+            unreachable!()
+        };
+        hello.client = ClientKind::Desktop;
+        hello.caps.browser = true;
+        ClientMsg::Hello(hello)
+    });
+    client.wait_for("Cellix");
+    // A dev server in the workspace's own terminal, as a person starts one.
+    client.send(&ClientMsg::Command(WireCommand::Run(
+        "Terminal: New Terminal".into(),
+    )));
+    client.wait_for("$");
+    for c in "python3 -m http.server 5173\r".chars() {
+        client.key(c);
+    }
+    wait_until("the dev server never listened", || {
+        ssh("ss -ltn | grep -q ':5173 '")
+            .status()
+            .is_ok_and(|s| s.success())
+    });
+    client.send(&ClientMsg::Command(WireCommand::Run(
+        "View: Show Ports".into(),
+    )));
+    client.wait_for("python3");
+    client.send(&ClientMsg::Forwards(vec![cellix_wire::Forward {
+        remote: 5173,
+        local: 51173,
+    }]));
+    client.wait_for("localhost:51173");
+    press_port_button(&mut client, 5173, "[Open");
+    let opened = client.wait_heard(|m| matches!(m, ServerMsg::Browser { .. }));
+    assert!(
+        format!("{opened:?}").contains("localhost:5173"),
+        "{opened:?}"
+    );
+    press_port_button(&mut client, 5173, "[Stop");
+    let stop = client.wait_heard(|m| matches!(m, ServerMsg::StopForward(_)));
+    assert!(matches!(stop, ServerMsg::StopForward(5173)), "{stop:?}");
+    let _ = ssh("pkill -f 'http.serve[r] 5173'; true").output();
+    client.detach();
+}
+
+/// Presses the mouse `kinds` at the first place the screen says `words`, a little into them.
+fn press_words(client: &mut Client, words: &str, kinds: &[cellix_wire::MouseKind]) {
+    let (x, y) = client
+        .text()
+        .lines()
+        .enumerate()
+        .find_map(|(y, row)| {
+            let (before, _) = row.split_once(words)?;
+            Some((before.chars().count() as f32 + 1.5, y as f32 + 0.5))
+        })
+        .unwrap_or_else(|| panic!("no {words:?} on\n{}", client.text()));
+    for kind in kinds {
+        client.send(&ClientMsg::Input(Input::Mouse {
+            steps: 1,
+            kind: *kind,
+            x,
+            y,
+            mods: Mods::default(),
+        }));
+    }
+}
+
+/// The real thing, for #106: a Linux Cellix in a Docker sshd, reached over ssh as Desktop
+/// reaches a machine. A file in the workspace is offered through the Explorer's menu and comes
+/// down byte for byte, a folder with its empty files; and a file goes up in pieces and is
+/// there, whole, on the remote machine, never over one that is. Fixture as for Ports.
+#[test]
+#[ignore = "needs the Docker sshd fixture (CELLIX_PORTS_SSH)"]
+fn over_ssh_a_file_comes_down_and_one_goes_up() {
+    use cellix_wire::MouseKind;
+    use cellix_wire::files::{CHUNK, Open, Reply, Request};
+    use sha2::{Digest, Sha256};
+    let fixture = PathBuf::from(std::env::var("CELLIX_PORTS_SSH").expect("CELLIX_PORTS_SSH"));
+    let port = std::fs::read_to_string(fixture.join("port")).unwrap();
+    let ssh = |script: &str| {
+        let mut command = Command::new("ssh");
+        command
+            .arg("-i")
+            .arg(fixture.join("id"))
+            .args(["-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes"])
+            .arg("-o")
+            .arg(format!(
+                "UserKnownHostsFile={}",
+                fixture.join("known").display()
+            ))
+            .args(["-p", port.trim(), "dev@127.0.0.1"])
+            .arg(script);
+        command
+    };
+    let remote = |script: &str| {
+        let out = ssh(script).output().unwrap();
+        assert!(out.status.success(), "{script}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    remote(
+        "pkill -x cellix; rm -rf ~/work; mkdir -p ~/work/site/sub && head -c 1300000 /dev/urandom > ~/work/data.bin && echo hi > ~/work/site/index.html && : > ~/work/site/sub/empty.txt && echo ok",
+    );
+    let want = remote("sha256sum ~/work/data.bin | cut -d' ' -f1");
+    let mut client = Client::start(ssh("exec /opt/cellix/cellix attach --stdio ~/work"), &[], {
+        let ClientMsg::Hello(mut hello) = hello((120, 40), cellix_wire::MAJOR) else {
+            unreachable!()
+        };
+        hello.client = ClientKind::Desktop;
+        hello.display.link = cellix_wire::Link::Remote;
+        ClientMsg::Hello(hello)
+    });
+    client.wait_for("data.bin");
+
+    // The Explorer's menu on the file offers what opens on this computer, and Download here.
+    press_words(&mut client, "data.bin", &[MouseKind::Right, MouseKind::Up]);
+    client.wait_for("Open with Default App");
+    assert!(client.text().contains("Download…"), "{}", client.text());
+    press_words(&mut client, "Download…", &[MouseKind::Left, MouseKind::Up]);
+    let ServerMsg::Files(Reply::Offer { id, action, name }) =
+        client.wait_heard(|m| matches!(m, ServerMsg::Files(Reply::Offer { .. })))
+    else {
+        unreachable!()
+    };
+    assert_eq!((action, name.as_str()), (Open::Download, "data.bin"));
+    let mut bytes = Vec::new();
+    loop {
+        client.send(&ClientMsg::Files(Request::Next { id }));
+        match client.wait_heard(|m| matches!(m, ServerMsg::Files(_))) {
+            ServerMsg::Files(Reply::Entry { size, .. }) => assert_eq!(size, Some(1_300_000)),
+            ServerMsg::Files(Reply::Data { bytes: more, .. }) => bytes.extend(more),
+            ServerMsg::Files(Reply::Done { .. }) => break,
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(
+        format!("{:x}", Sha256::digest(&bytes)),
+        want,
+        "the copy is the file"
+    );
+
+    // A folder comes with its shape, its empty file included.
+    press_words(&mut client, "site", &[MouseKind::Right, MouseKind::Up]);
+    client.wait_for("Download…");
+    press_words(&mut client, "Download…", &[MouseKind::Left, MouseKind::Up]);
+    let ServerMsg::Files(Reply::Offer { id, .. }) =
+        client.wait_heard(|m| matches!(m, ServerMsg::Files(Reply::Offer { .. })))
+    else {
+        unreachable!()
+    };
+    let mut seen = std::collections::BTreeMap::new();
+    loop {
+        client.send(&ClientMsg::Files(Request::Next { id }));
+        match client.wait_heard(|m| matches!(m, ServerMsg::Files(_))) {
+            ServerMsg::Files(Reply::Entry { path, size, .. }) => {
+                seen.insert(path, size);
+            }
+            ServerMsg::Files(Reply::Data { .. }) => {}
+            ServerMsg::Files(Reply::Done { .. }) => break,
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(seen.get("index.html"), Some(&Some(3)), "{seen:?}");
+    assert_eq!(seen.get("sub/empty.txt"), Some(&Some(0)), "{seen:?}");
+    assert_eq!(seen.get("sub"), Some(&None), "{seen:?}");
+
+    // A file goes up in pieces, whole, into the workspace: the same bytes, a chunk at a time.
+    let up: Vec<u8> = (0..(CHUNK * 2 + 123))
+        .map(|n| (n * 7 % 251) as u8)
+        .collect();
+    let up_sha = format!("{:x}", Sha256::digest(&up));
+    client.send(&ClientMsg::Files(Request::Upload {
+        id: 3,
+        name: "up été.bin".into(),
+        size: up.len() as u64,
+    }));
+    let mut held = 0u64;
+    let mut reply = client.wait_heard(|m| matches!(m, ServerMsg::Files(_)));
+    for chunk in up.chunks(CHUNK) {
+        // The first reply says the folder it lands in.
+        let to = if held == 0 { "site" } else { "" };
+        assert_eq!(
+            reply,
+            ServerMsg::Files(Reply::Written {
+                id: 3,
+                bytes: held,
+                to: to.into()
+            })
+        );
+        client.send(&ClientMsg::Files(Request::Write(chunk.to_vec())));
+        held += chunk.len() as u64;
+        reply = client.wait_heard(|m| matches!(m, ServerMsg::Files(_)));
+    }
+    assert_eq!(
+        reply,
+        ServerMsg::Files(Reply::Written {
+            id: 3,
+            bytes: held,
+            to: String::new()
+        })
+    );
+    assert_eq!(
+        remote("ls ~/work/site | grep -c 'up' || true"),
+        "0",
+        "nothing is there before Commit"
+    );
+    client.send(&ClientMsg::Files(Request::Commit));
+    assert_eq!(
+        client.wait_heard(|m| matches!(m, ServerMsg::Files(_))),
+        ServerMsg::Files(Reply::Uploaded {
+            id: 3,
+            name: "up été.bin".into()
+        })
+    );
+    assert_eq!(
+        remote("sha256sum ~/work/site/up\\ été.bin | cut -d' ' -f1"),
+        up_sha
+    );
+    // It lands in the folder chosen in the Explorer, the one the folder was copied from.
+    client.wait_for("Uploaded up été.bin to site");
+    // A second one of the name is refused, and the first is left as it is.
+    client.send(&ClientMsg::Files(Request::Upload {
+        id: 4,
+        name: "up été.bin".into(),
+        size: 1,
+    }));
+    let ServerMsg::Files(Reply::UploadFailed { reason, .. }) =
+        client.wait_heard(|m| matches!(m, ServerMsg::Files(_)))
+    else {
+        panic!("not refused")
+    };
+    assert!(reason.contains("already exists"), "{reason}");
+    assert_eq!(
+        remote("sha256sum ~/work/site/up\\ été.bin | cut -d' ' -f1"),
+        up_sha
+    );
+    remote("pkill -x cellix; true");
+    client.detach();
 }

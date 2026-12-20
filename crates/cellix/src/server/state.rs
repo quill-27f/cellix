@@ -32,6 +32,9 @@ pub(super) struct Shared {
 const IN_FLIGHT: u64 = 3;
 /// The most text one chunk carries; a longer range is sent in parts as asked.
 const CHUNK_MOST: usize = 256 * 1024;
+/// The most text of lines one batch carries, well within a frame (`cellix_wire::MAX_FRAME`):
+/// what a watch asks for past it goes in the batches after, as the client applies them.
+pub(super) const BATCH_TEXT_MOST: usize = if cfg!(test) { 512 * 1024 } else { 8 << 20 };
 /// Who made the latest edits, to tell a client's own from others'.
 const ORIGINS_KEPT: usize = 4096;
 
@@ -98,18 +101,31 @@ impl Origins {
     }
 }
 
-/// Lines `range` of a buffer as chunks, as many as fit, each at most `CHUNK_MOST` unless a
-/// single line is longer.
-fn chunks(buffer: &Buffer, range: Lines) -> Vec<Chunk> {
+/// Lines `range` of a buffer as chunks, each at most `CHUNK_MOST` unless a single line is
+/// longer, while `budget` lasts: what it spends of it, and the lines left for a later batch.
+/// A line longer than any batch carries isn't sent: it goes in `refused`, with its length.
+fn chunks(
+    buffer: &Buffer,
+    range: Lines,
+    budget: &mut usize,
+    refused: &mut Vec<(u32, usize)>,
+) -> (Vec<Chunk>, Option<Lines>) {
     let rope = buffer.rope();
     let total = rope.len_lines() as u32;
     let mut out = Vec::new();
     let mut first = range.start.min(total);
     let end = range.end.min(total);
-    while first < end {
+    while first < end && *budget > 0 {
         let start = rope.line_to_byte(first as usize);
+        let long = rope.line_to_byte(first as usize + 1) - start;
+        if long > BATCH_TEXT_MOST {
+            refused.push((first, long));
+            first += 1;
+            continue;
+        }
+        let most = CHUNK_MOST.min(*budget);
         let mut last = end;
-        while last > first + 1 && rope.line_to_byte(last as usize) - start > CHUNK_MOST {
+        while last > first + 1 && rope.line_to_byte(last as usize) - start > most {
             last = first + (last - first) / 2;
         }
         let stop = rope.line_to_byte(last as usize);
@@ -120,9 +136,37 @@ fn chunks(buffer: &Buffer, range: Lines) -> Vec<Chunk> {
                 text: rope.byte_slice(start..stop).to_string(),
             });
         }
+        *budget = budget.saturating_sub(stop - start);
         first = last;
     }
-    out
+    let left = (first < end).then(|| Lines::new(first, end));
+    (out, left)
+}
+
+/// Says each line refused as too long to send, as a reply not of an action (serial 0): the
+/// window shows it and stops waiting for that line.
+fn refuse(
+    replies: &mut Vec<Reply>,
+    shell: Option<&Shell>,
+    id: ObjectId,
+    buffer: &Buffer,
+    refused: Vec<(u32, usize)>,
+) {
+    let label = (shell.into_iter().flat_map(|s| s.tabs.iter()))
+        .find(|t| t.id == id)
+        .map_or("the file", |t| t.label.as_str());
+    for (line, long) in refused {
+        let mib = long.div_ceil(1 << 20);
+        replies.push(Reply {
+            serial: 0,
+            outcome: Outcome::Rejected,
+            revision: buffer.revision(),
+            correction: Some(format!(
+                "Line {} of {label} is too long to show here ({mib} MiB)",
+                line + 1
+            )),
+        });
+    }
 }
 
 fn head(buffer: &Buffer) -> Head {
@@ -191,6 +235,7 @@ impl Link {
         shell.active = None;
         self.shell = Some(shell);
         let mut gone = Vec::new();
+        let mut budget = BATCH_TEXT_MOST;
         for (id, watched) in &mut self.watched {
             let Some(buffer) = app.state_buffer(*id) else {
                 gone.push(*id);
@@ -198,13 +243,20 @@ impl Link {
             };
             watched.revision = Some(buffer.revision());
             watched.need.clear();
+            // What doesn't fit goes in the batches after, as asked for.
+            let mut sent = Vec::new();
+            let mut refused = Vec::new();
+            for range in &watched.interest {
+                let (some, left) = chunks(buffer, *range, &mut budget, &mut refused);
+                sent.extend(some);
+                watched.need.extend(left);
+            }
+            refuse(&mut self.replies, self.shell.as_ref(), *id, buffer, refused);
             objects.push(Object::Document {
                 id: *id,
                 head: head(buffer),
                 generation: watched.generation,
-                chunks: (watched.interest.iter())
-                    .flat_map(|r| chunks(buffer, *r))
-                    .collect(),
+                chunks: sent,
             });
         }
         for id in gone {
@@ -247,8 +299,28 @@ impl Link {
             return;
         }
         entry.generation = watch.generation;
+        // Lines still owed from an earlier watch go only where this one still looks.
+        let owed = std::mem::take(&mut entry.need);
+        entry.need = (owed.iter())
+            .flat_map(|n| {
+                (watch.ranges.iter()).filter_map(|r| {
+                    let (start, end) = (n.start.max(r.start), n.end.min(r.end));
+                    (start < end).then(|| Lines::new(start, end))
+                })
+            })
+            .collect();
         entry.interest = watch.ranges;
         entry.need.extend(watch.need);
+        // Lines asked for twice go once.
+        entry.need.sort_by_key(|n| n.start);
+        let mut owed: Vec<Lines> = Vec::with_capacity(entry.need.len());
+        for n in entry.need.drain(..) {
+            match owed.last_mut() {
+                Some(last) if n.start <= last.end => last.end = last.end.max(n.end),
+                _ => owed.push(n),
+            }
+        }
+        entry.need = owed;
     }
 
     pub fn applied(&mut self, seq: u64) {
@@ -274,7 +346,9 @@ impl Link {
             out.push(ServerMsg::Delta(delta));
         }
         out.extend(self.replies.drain(..).map(ServerMsg::Reply));
-        (out, false)
+        // Lines past a batch's budget are still owed.
+        let owed = self.watched.values().any(|w| !w.need.is_empty());
+        (out, owed)
     }
 
     fn delta(&mut self, app: &App, shared: &mut Shared) -> Option<Delta> {
@@ -297,6 +371,7 @@ impl Link {
             changes.push(Change::Shell(shell));
         }
         let mut gone = Vec::new();
+        let mut budget = BATCH_TEXT_MOST;
         for (id, watched) in &mut self.watched {
             let Some(buffer) = app.state_buffer(*id) else {
                 gone.push(*id);
@@ -340,8 +415,12 @@ impl Link {
                 watched.need = watched.interest.clone();
             }
             watched.revision = Some(now);
+            // Lines asked for, within the batch's budget; the rest wait for the next.
+            let mut left = Vec::new();
+            let mut refused = Vec::new();
             for range in watched.need.drain(..) {
-                for chunk in chunks(buffer, range) {
+                let (sent, rest) = chunks(buffer, range, &mut budget, &mut refused);
+                for chunk in sent {
                     changes.push(Change::Chunk {
                         id: *id,
                         generation: watched.generation,
@@ -349,7 +428,10 @@ impl Link {
                         chunk,
                     });
                 }
+                left.extend(rest);
             }
+            watched.need = left;
+            refuse(&mut self.replies, self.shell.as_ref(), *id, buffer, refused);
         }
         for id in gone {
             self.watched.remove(&id);

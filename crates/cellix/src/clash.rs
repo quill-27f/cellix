@@ -151,7 +151,7 @@ fn shown_path(path: &Path) -> String {
 /// A command as a person reads it: its program's own name and the words after, cut short.
 /// The words up to its first flag, as "npm run dev" or "node server.js", and no more than
 /// three: what follows `-c`, an interpreter's code, said nothing a person could use.
-fn short(command: &str) -> String {
+pub(crate) fn short(command: &str) -> String {
     let mut words = command.split_whitespace();
     let program = words.next().unwrap_or_default();
     let program = Path::new(program)
