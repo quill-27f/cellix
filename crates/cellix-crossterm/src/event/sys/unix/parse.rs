@@ -623,7 +623,7 @@ pub(crate) fn parse_csi_u_encoded_key_code(buffer: &[u8]) -> io::Result<Option<I
         keycode,
         modifiers,
         kind,
-        state_from_keycode | state_from_modifiers,
+        state_from_keycode | state_from_modifiers | KeyEventState::CSI_U,
     ));
 
     Ok(Some(InternalEvent::Event(input_event)))

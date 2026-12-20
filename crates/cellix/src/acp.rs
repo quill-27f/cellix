@@ -1449,6 +1449,12 @@ impl Acp {
         any
     }
 
+    /// Whether anything of the agent's runs: its own process, or a command it had Cellix run.
+    /// A conversation kept open after the agent ended runs nothing.
+    pub fn running(&self) -> bool {
+        self.child.is_some() || self.runs_going()
+    }
+
     /// Whether a command Cellix runs for the agent is still going: the loop keeps looking
     /// while one is, since its end pokes nothing.
     pub fn runs_going(&self) -> bool {
