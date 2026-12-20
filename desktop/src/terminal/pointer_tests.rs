@@ -12,6 +12,63 @@ pub(super) struct Workspace {
     pub(super) term: Terminal,
     pub(super) ctx: Context,
     pub(super) pointer: Option<Pos2>,
+    /// Last, so it's dropped after the window is.
+    pub(super) _stop: Option<StopWhatRuns>,
+}
+
+/// Stops what a test's workspace left running once dropped, the test done or failed, as the
+/// person does: `cellix server stop` with the test's own environment, then any session still
+/// held in its cache, by the program its host names. Cellix ends no session by itself, so the
+/// Terminal's stand-in, which sleeps, would run on after the test.
+pub(super) struct StopWhatRuns {
+    home: std::path::PathBuf,
+    folder: std::path::PathBuf,
+}
+
+impl Drop for StopWhatRuns {
+    fn drop(&mut self) {
+        let executable = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/debug/cellix");
+        let _ = Command::new(executable)
+            .args(["server", "stop"])
+            .arg(&self.folder)
+            .arg("--yes")
+            .current_dir(&self.home)
+            .env("HOME", &self.home)
+            .env("XDG_CACHE_HOME", &self.home)
+            .env("CELLIX_APART", "session")
+            .stdin(std::process::Stdio::null())
+            .output();
+        // A host keeps its program's pid beside its socket while it runs, and ends with it.
+        let mut held = Vec::new();
+        for folder in std::fs::read_dir(self.home.join("cellix/sessions"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            for file in std::fs::read_dir(folder.path())
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                let path = file.path();
+                if path.extension().is_some_and(|e| e == "pid")
+                    && let Ok(pid) = std::fs::read_to_string(&path)
+                    && let Ok(pid) = pid.trim().parse::<i32>()
+                {
+                    // The program a host of this test's own cache runs. Desktop has libc only
+                    // on macOS, and these tests build on Linux too.
+                    let _ = Command::new("kill")
+                        .args(["-KILL", &pid.to_string()])
+                        .status();
+                    held.push(path.with_extension("sock"));
+                }
+            }
+        }
+        let until = Instant::now() + Duration::from_secs(10);
+        while held.iter().any(|socket| socket.exists()) && Instant::now() < until {
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
 }
 
 /// A workspace on `folder` drawn directly, as Desktop opens one, with `shell` as its Terminal:
@@ -70,6 +127,10 @@ pub(super) fn workspace(home: &Path, folder: &Path, shell: &Path, remote: bool) 
         term,
         ctx: Context::default(),
         pointer: None,
+        _stop: Some(StopWhatRuns {
+            home: home.to_owned(),
+            folder: folder.to_owned(),
+        }),
     }
 }
 
@@ -408,6 +469,10 @@ fn in_desktops_terminal_the_pointer_follows_cellix_and_ctrl_or_cmd_click_opens_a
         term,
         ctx: Context::default(),
         pointer: None,
+        _stop: Some(StopWhatRuns {
+            home: home.clone(),
+            folder: folder.clone(),
+        }),
     };
     let row = w.painted("drew the files", "notes.txt", 2);
     w.hover(row, Modifiers::NONE, CursorIcon::PointingHand, "a file row");
@@ -480,6 +545,8 @@ fn shell_panel(folder: &Path, script: &Path, remote: bool) -> Workspace {
         term,
         ctx: Context::default(),
         pointer: None,
+        // A shell of its own, which ends with it.
+        _stop: None,
     }
 }
 

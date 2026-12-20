@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 pub const HELP: &str = "\
 Usage: cellix server ls [--json]
-  cellix server restart [FOLDER | --all] [--force]
+  cellix server restart [FOLDER | --all] [--force [--expect=ID]]
   cellix server stop [FOLDER | --all] [--yes]
 
   ls        Each workspace server on this machine: its folder, Cellix version, process,
@@ -13,7 +13,8 @@ Usage: cellix server ls [--json]
   restart   Starts the folder's server again from the Cellix installed now. Unsaved edits,
             undo and running agents are kept, and its windows reconnect by themselves. A
             server that doesn't answer is ended only once that's confirmed, or with --force:
-            the edits it hadn't saved are lost, and its agents keep running
+            the edits it hadn't saved are lost, and its agents keep running. With
+            --expect=ID, it's ended only while it's still the server exit 5 named
   stop      Ends the folder's server and what runs in it. Asks first while agents or jobs
             run; --yes doesn't ask
 
@@ -21,7 +22,8 @@ Usage: cellix server ls [--json]
 
 Exit codes: 0 done, 1 failed, 2 usage, 3 no server runs there,
             4 not stopped: agents or jobs run and it wasn't confirmed,
-            5 not restarted: its server doesn't answer and ending it wasn't confirmed
+            5 not restarted: its server doesn't answer and ending it wasn't confirmed;
+              it's named on standard output, as JSON: hung's pid, started, socket and id
 ";
 
 #[cfg(unix)]
@@ -136,10 +138,11 @@ pub fn command(args: &[&str]) -> ExitCode {
             show(&servers(), true);
             ExitCode::from(code::DONE)
         }
-        ["restart", rest @ ..] => match targets(rest, &["--force"]) {
+        ["restart", rest @ ..] => match targets(rest, &["--force", "--expect="]) {
             Ok((folders, flags)) => {
                 let force = flags.contains(&"--force");
-                each(&folders, |folder| restart(folder, force))
+                let expect = flags.iter().find_map(|f| f.strip_prefix("--expect="));
+                each(&folders, |folder| restart(folder, force, expect))
             }
             Err(code) => ExitCode::from(code),
         },
@@ -235,7 +238,13 @@ fn show(servers: &[Server], json: bool) {
 fn targets<'a>(args: &[&'a str], allowed: &[&str]) -> Result<(Vec<PathBuf>, Vec<&'a str>), u8> {
     let (flags, words): (Vec<&str>, Vec<&str>) = args.iter().partition(|a| a.starts_with("--"));
     let all = flags.contains(&"--all");
-    if flags.iter().any(|f| *f != "--all" && !allowed.contains(f))
+    // A flag allowed as `--name=` takes a value after its `=`.
+    let known = |f: &str| {
+        allowed
+            .iter()
+            .any(|a| *a == f || a.ends_with('=') && f.starts_with(a))
+    };
+    if flags.iter().any(|f| *f != "--all" && !known(f))
         || words.len() > 1
         || (all && !words.is_empty())
     {
@@ -318,10 +327,17 @@ fn end_hung(
     folder: &Path,
     target: &ending::Ident,
     force: bool,
+    expect: Option<&str>,
 ) -> Result<ending::Went, (u8, String)> {
     use std::io::IsTerminal;
     let procs = ending::System;
     let pid = target.pid;
+    let inode = || socket_inode(folder);
+    let (bound, id) = named(folder, target);
+    // Looked at again right before it's ended.
+    if let Some(expect) = expect {
+        asked_about(folder, expect, bound, &id)?;
+    }
     if let Some(why) = ending::not_ours(target, ending::Processes::me(&procs)) {
         return Err((
             code::FAILED,
@@ -351,6 +367,16 @@ fn end_hung(
                 && matches!(answer.trim(), "y" | "Y" | "yes")
         };
     if !confirmed {
+        // What a program asks to end it by, only while it's still this one.
+        println!(
+            "{}",
+            serde_json::json!({"hung": {
+                "pid": pid,
+                "started": target.started,
+                "socket": bound,
+                "id": id,
+            }})
+        );
         return Err((
             code::HUNG,
             format!(
@@ -362,9 +388,16 @@ fn end_hung(
             ),
         ));
     }
+    let listening = || {
+        // A socket made again since is another server's, whoever holds it.
+        if inode() != bound {
+            return Err("its socket was made again".to_string());
+        }
+        ending::listener(&procs, folder, PROBE).map(|listener| listener.map(|found| found.pid))
+    };
     let answers = || cellix_agent::route::running_runtime_within(folder, PROBE).is_some();
-    let step_down = || crate::server::step_down(folder);
-    ending::end_confirmed(&procs, target, answers, step_down, STEP_DOWN).map_err(|why| {
+    let step_down = || crate::server::step_down_of(folder, pid);
+    ending::end_confirmed(&procs, target, listening, answers, step_down, STEP_DOWN).map_err(|why| {
         (
             code::FAILED,
             format!("{why}, the server for {}", folder.display()),
@@ -372,39 +405,79 @@ fn end_hung(
     })
 }
 
+/// The inode of the folder's socket: its file is made anew by each server that binds it.
+#[cfg(unix)]
+fn socket_inode(folder: &Path) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(cellix_agent::socket_path(folder))
+        .ok()
+        .map(|m| m.ino())
+}
+
+/// What names `target`, the folder's server, and no other: its process, when that started,
+/// and its socket's inode, as `PID-STARTED-INODE` (batch 5 review, B1). With the inode, if
+/// it has one.
+#[cfg(unix)]
+fn named(folder: &Path, target: &ending::Ident) -> (Option<u64>, String) {
+    let bound = socket_inode(folder);
+    let id = format!("{}-{}-{}", target.pid, target.started, bound.unwrap_or(0));
+    (bound, id)
+}
+
+/// Whether the server is still the one `--expect` names: nothing is done to another.
+#[cfg(unix)]
+fn asked_about(
+    folder: &Path,
+    expect: &str,
+    bound: Option<u64>,
+    id: &str,
+) -> Result<(), (u8, String)> {
+    if bound.is_some() && expect == id {
+        return Ok(());
+    }
+    Err((
+        code::FAILED,
+        format!(
+            "the server for {} was left alone: it isn't the one that was asked about \
+             ({expect}), as it's {id} now. Restart it again to be asked about this one",
+            folder.display()
+        ),
+    ))
+}
+
 /// Steps the server down, keeping its sessions and writing what's unsaved, and starts the
 /// installed Cellix in its place, waiting for it as a client waits. One that doesn't answer is
 /// ended once that's confirmed (`end_hung`).
 #[cfg(unix)]
-fn restart(folder: &Path, force: bool) -> Result<String, (u8, String)> {
+fn restart(folder: &Path, force: bool, expect: Option<&str>) -> Result<String, (u8, String)> {
     let answering = cellix_agent::route::running_runtime_within(folder, PROBE).is_some();
     let procs = ending::System;
     // The server is the process listening on its socket, as the system says: what answers on
     // it, whatever it says of itself, and one that's hung and says nothing. What it says of
     // itself only has to agree.
-    let listener = match ending::listener(&procs, folder, PROBE) {
-        Ok(listener) => listener,
-        Err(why) if !answering => {
+    let said = answering
+        .then(|| cellix_agent::route::server_facts(folder).map(|f| f.pid))
+        .flatten();
+    let listener = ending::listener(&procs, folder, PROBE);
+    let before = match ending::target_of(listener, answering, said) {
+        Ok(target) => Some(target),
+        Err(ending::TargetError::NotRunning) => return Err(not_running(folder)),
+        Err(ending::TargetError::Unknown(why)) => {
             return Err((
                 code::FAILED,
                 format!(
-                    "the server for {} doesn't answer, and {why}. Find its process with \
+                    "the server for {} was left alone: {why}. Find its process with \
                      `ps -ax | grep 'cellix serve'`, end it, and open the workspace again",
                     folder.display()
                 ),
             ));
         }
-        Err(_) => None,
     };
-    let said = answering
-        .then(|| cellix_agent::route::server_facts(folder).map(|f| f.pid))
-        .flatten();
-    let before = ending::bound(listener, said).map_err(|why| {
-        (
-            code::FAILED,
-            format!("the server for {} was left alone: {why}", folder.display()),
-        )
-    })?;
+    // Asked to end a server by name, it does nothing at all to another.
+    if let (Some(expect), Some(target)) = (expect, &before) {
+        let (bound, id) = named(folder, target);
+        asked_about(folder, expect, bound, &id)?;
+    }
     // One that's hung answers nothing and doesn't go: it's ended, as Force Quit ends an app,
     // once that's confirmed. Its agents run in hosts of their own and go on.
     let mut ended = false;
@@ -412,13 +485,27 @@ fn restart(folder: &Path, force: bool) -> Result<String, (u8, String)> {
         let Some(target) = &before else {
             return Err(not_running(folder));
         };
-        ended = end_hung(folder, target, force)? == ending::Went::Ended;
+        ended = end_hung(folder, target, force, expect)? == ending::Went::Ended;
     } else {
-        let stepped = crate::server::step_down(folder);
+        // Asked only of the process found listening, on the connection that asks.
+        let asked = match &before {
+            Some(target) => crate::server::step_down_of(folder, target.pid),
+            None => crate::server::Asked::Not,
+        };
+        if asked == crate::server::Asked::Elsewhere {
+            return Err((
+                code::FAILED,
+                format!(
+                    "the server for {} was left alone: another process listens on its socket now",
+                    folder.display()
+                ),
+            ));
+        }
+        let stepped = asked == crate::server::Asked::Went;
         if let Some(target) = &before
             && !ending::gone_within(&procs, target, STEP_DOWN)
         {
-            ended = end_hung(folder, target, force)? == ending::Went::Ended;
+            ended = end_hung(folder, target, force, expect)? == ending::Went::Ended;
         } else if !stepped {
             return Err((
                 code::FAILED,

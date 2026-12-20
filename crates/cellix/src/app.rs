@@ -1976,6 +1976,8 @@ pub struct App {
     /// What the last look saw, as `DiskLook::print`: a look that saw the same is taken in at
     /// the loop's next wake, and only one that saw something new wakes it.
     disk_seen: Arc<std::sync::atomic::AtomicU64>,
+    /// The Cellix a restart starts, and a newer version of it once one is installed (#116).
+    installed: installed::Installed,
     /// The commit and files the open files' committed text was last read for.
     committed_at: Option<ReadAt>,
     search: Search,
@@ -2134,6 +2136,8 @@ pub struct App {
     sync_result: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     /// What runs sessions so they can outlive Cellix: Cellix itself, away from tests.
     host_program: Option<PathBuf>,
+    /// How long a host started for a session is waited for.
+    host_wait: std::time::Duration,
     /// Whether another Cellix opened this folder since this one did, and so serves its agents.
     pub agents_elsewhere: bool,
     /// The session on screen printed, and sessions out of sight did, since the loop asked.
@@ -2333,6 +2337,7 @@ impl App {
             kernel_command: None,
             pane_explained: false,
             host_program: std::env::current_exe().ok().filter(|_| !cfg!(test)),
+            host_wait: crate::server::START_MOST,
             agents_elsewhere: false,
             printed: false,
             behind: false,
@@ -2436,6 +2441,7 @@ impl App {
             source_age: 0,
             disk_look: None,
             disk_seen: Arc::default(),
+            installed: installed::Installed::default(),
             committed_at: None,
             search,
             workflow: workflow::State::default(),
@@ -4316,7 +4322,9 @@ impl App {
         }
         let scrolled = self.step_autoscroll(std::time::Instant::now());
         let clashed = self.poll_clashes() | self.poll_ports();
-        let changed = self.poll_rest() || scrolled || pdf || turns || clashed || loaded;
+        let installed = self.installed.poll();
+        let changed =
+            self.poll_rest() || scrolled || pdf || turns || clashed || loaded || installed;
         // A program that has just asked to hear of focus hears where the keyboard is at once.
         self.tell_keys();
         changed
@@ -6889,6 +6897,10 @@ impl App {
             }
         }
         self.ticks += 1;
+        // The Cellix a restart starts is noted at once, as the one this server came from.
+        if self.ticks == 1 || self.ticks.is_multiple_of(EXPLORER_REFRESH_TICKS) {
+            self.installed.look();
+        }
         if self.ticks.is_multiple_of(EXPLORER_REFRESH_TICKS) {
             self.look_at_disk();
             self.follow_transcripts();
@@ -13032,7 +13044,7 @@ impl App {
         #[cfg(unix)]
         {
             let root = self.workspace.root().to_path_buf();
-            let started = crate::hold::own_program().and_then(|program| {
+            let started = self.installed.program().and_then(|program| {
                 crate::apart::start(
                     &program,
                     &[
@@ -13181,7 +13193,7 @@ impl App {
             .clone()
             .map(|program| crate::hold::own_program_from(program.clone(), &path).unwrap_or(program))
             .filter(|_| name != BROWSER)
-            .and_then(|program| {
+            .map(|program| {
                 let cell = self.cell_size();
                 let job = crate::hold::Job {
                     name: name.to_string(),
@@ -13194,11 +13206,13 @@ impl App {
                 };
                 let sessions = crate::hold::folder_of(self.workspace.root());
                 crate::hold::mark_project(self.workspace.root());
-                crate::hold::start(&program, &sessions, &job).ok()
+                crate::hold::start_within(&program, &sessions, &job, self.host_wait)
             });
         let mut session = match held {
-            Some(held) => Session::join(name, held, size, self.cell_size()),
-            None => Session::start(name, argv, env, folder, size, self.cell_size()),
+            Some(Ok(held)) => Session::join(name, held, size, self.cell_size()),
+            // Launched, it may be running the job: started again here, it would run twice.
+            Some(Err(e)) if crate::hold::launched(&e) => return Err(e),
+            Some(Err(_)) | None => Session::start(name, argv, env, folder, size, self.cell_size()),
         }?;
         session.member = member;
         self.dock.sessions.push(session);
@@ -21651,6 +21665,12 @@ impl App {
             if mouse.kind == MouseKind::Left && on_workspaces {
                 self.run(Command::ShowWorkspaces);
             }
+            let on_update = self
+                .status_update()
+                .is_some_and(|(at, end)| x >= at && x < end);
+            if mouse.kind == MouseKind::Left && on_update {
+                self.run(Command::RestartServer);
+            }
             let on_settings = self
                 .status_settings()
                 .is_some_and(|(at, end)| x >= at && x < end);
@@ -29610,6 +29630,11 @@ impl App {
         if let Some(chip) = self.zoom_chip(y) {
             item(grid, first, chip, "Zoom");
         }
+        if let Some(spot) = self.status_update() {
+            let first = grid.painted_so_far();
+            let chip = self.draw_status_update(grid, spot, y);
+            item(grid, first, chip, "Restart Server");
+        }
         if let Some(spot) = self.status_workspaces() {
             let first = grid.painted_so_far();
             let chip = self.draw_status_workspaces(grid, spot, y);
@@ -29922,6 +29947,82 @@ impl App {
         Some((end.saturating_sub(SETTINGS_WIDTH), end))
     }
 
+    /// Watches `program` as the Cellix a restart starts, as a test's stand-in.
+    #[cfg(test)]
+    pub(crate) fn watch_installed(&mut self, program: PathBuf) {
+        self.installed.program = Some(program);
+    }
+
+    /// The offer to restart this workspace's server for a newer Cellix installed, as #95's
+    /// Desktop offers for its own, in the brief's words: what's installed, and what a press
+    /// restarts, since a bare Restart could be the window's or the machine's. Shorter in a
+    /// narrow window. None while there's none newer.
+    fn update_words(&self) -> Option<(String, &'static str)> {
+        let version = self.installed.newer.as_ref()?;
+        let said = if self.compact() {
+            format!("{version} · ")
+        } else {
+            format!("Cellix {version} installed · ")
+        };
+        Some((said, "Restart Server"))
+    }
+
+    /// Where the offer sits in the status bar, as (start, end) columns: first of the items at
+    /// its right end, which the file's details and a message stop short of.
+    pub(crate) fn status_update(&self) -> Option<(u16, u16)> {
+        let (said, press) = self.update_words()?;
+        let next = self
+            .status_workspaces()
+            .or_else(|| self.status_compass())
+            .or_else(|| self.status_bell())
+            .or_else(|| self.status_settings());
+        let end = match next {
+            Some((at, _)) => at.saturating_sub(1),
+            None => self.status_last(),
+        };
+        // Measured as one, as it's painted: by its parts, each rounded up, it kept up to two
+        // columns more than it needs before the icons.
+        let width = self.status_span(&format!("{said}{press}")) + 2;
+        Some((end.saturating_sub(width), end))
+    }
+
+    /// The offer: what's installed in the bar's words, and Restart Server in the accent, as a
+    /// button.
+    fn draw_status_update(&self, grid: &mut Grid, (at, end): (u16, u16), y: u16) -> Bounds {
+        let theme = &self.view.theme;
+        let bar = theme.status;
+        let hovered = self
+            .view
+            .hover
+            .is_some_and(|h| h.1 == y && h.0 >= at && h.0 < end);
+        let Some((said, press)) = self.update_words() else {
+            return Bounds::cells(at as f32, y as f32, 0.0, 0.0);
+        };
+        // Fitted to its words, with as much air after Restart as before Cellix: by the
+        // columns kept for it, the chip ran on past the word.
+        let words = self.view.measure.width(&said, STATUS_FONT)
+            + self.view.measure.width(press, STATUS_FONT);
+        let (top, bottom) = status_chip(self.view.measure.as_ref());
+        let left = at as f32 + 0.4;
+        let right = (at as f32 + 1.0 + words + 0.7).min(end as f32 - 0.4);
+        let chip = Bounds::cells(left, y as f32 + top, right - left, bottom - top);
+        if let Some(fill) = self.status_fill(hovered, false) {
+            grid.panel(chip, 22, Some(fill), None);
+        }
+        let style = Style {
+            fg: if hovered { theme.text.fg } else { bar.fg },
+            ..bar
+        };
+        let cell = grid.label_at(f32::from(at + 1), at + 1, y, &said, style, end, 90);
+        let x = f32::from(at + 1) + self.view.measure.width(&said, STATUS_FONT);
+        let accent = Style {
+            fg: theme.accent,
+            ..bar
+        };
+        grid.label_at(x, cell, y, press, accent, end, 90);
+        chip
+    }
+
     /// Settings' button: the sliders, the bell's size and in its kind of chip, on the tint
     /// and in the accent while the page is open, and the gear where there are no pictures.
     fn draw_status_settings(&self, grid: &mut Grid, (at, end): (u16, u16), y: u16) -> Bounds {
@@ -30059,6 +30160,9 @@ impl App {
                     .status_workspaces()
                     .is_some_and(|(at, end)| x >= at && x < end)
                 || self
+                    .status_update()
+                    .is_some_and(|(at, end)| x >= at && x < end)
+                || self
                     .status_settings()
                     .is_some_and(|(at, end)| x >= at && x < end)
                 || self
@@ -30150,7 +30254,9 @@ impl App {
         let compass = self.status_compass().map_or(0, |(at, end)| end - at + 1);
         // And the button that opens the layer on every workspace.
         let workspaces = self.status_workspaces().map_or(0, |(at, end)| end - at + 1);
-        branch + text + WAIT_ROOM + 3 + bell + settings + compass + workspaces
+        // And the offer to restart for a newer Cellix, while there is one.
+        let update = self.status_update().map_or(0, |(at, end)| end - at + 1);
+        branch + text + WAIT_ROOM + 3 + bell + settings + compass + workspaces + update
     }
 
     /// Where the status bar's own words start: a column in, or after the workspaces where
@@ -30680,6 +30786,9 @@ mod give_tests;
 mod glance_tests;
 #[cfg(test)]
 mod icon_names_tests;
+mod installed;
+#[cfg(test)]
+mod installed_tests;
 #[cfg(test)]
 mod interface_size_tests;
 #[cfg(test)]
@@ -56435,4 +56544,55 @@ while True:
             status_line(&app)
         );
     }
+}
+
+/// A host launched for a job that never answers leaves the job's outcome unknown: it isn't
+/// started again another way, which could run it twice (batch 5 review, 9).
+#[cfg(all(test, unix))]
+#[test]
+fn a_job_whose_host_launch_has_an_unknown_outcome_isnt_started_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("project");
+    std::fs::create_dir(&root).unwrap();
+    // A host that's launched, counts itself, and never answers.
+    let host = dir.path().join("host");
+    std::fs::write(
+        &host,
+        format!(
+            "#!/bin/sh\necho launched >> '{}'\nsleep 2\n",
+            dir.path().join("launches").display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&host, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut app = App::new(root.clone(), (100, 30));
+    app.host_program = Some(host);
+    app.host_wait = std::time::Duration::from_millis(500);
+    let ran = dir.path().join("ran");
+    let argv = vec![
+        "sh".to_string(),
+        "-c".to_string(),
+        format!("echo ran >> '{}'", ran.display()),
+    ];
+    let started = app.spawn_session("Helper", &argv, &[], &root, None);
+    assert!(
+        started.as_ref().is_err_and(crate::hold::launched),
+        "{:?}",
+        started.map(|_| ())
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !dir.path().join("launches").exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the host was never launched"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("launches")).unwrap(),
+        "launched\n"
+    );
+    assert!(!ran.exists(), "the job was started again without its host");
 }

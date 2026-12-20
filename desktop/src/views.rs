@@ -151,6 +151,50 @@ impl Desktop {
         }
     }
 
+    /// Asks before ending a workspace server that doesn't answer, saying what that loses and
+    /// what keeps running (#116).
+    pub(super) fn hung_dialog(&mut self, ctx: &Context) {
+        // The first waiting; each has its own, so an answer goes to the question it was given.
+        let Some(hung) = self.hung.first().cloned() else {
+            return;
+        };
+        let id = egui::Id::unique(("restart-hung-server", hung.id));
+        let answer = Modal::new(id)
+            .area(Modal::default_area(id).fade_in(!cfg!(feature = "visual")))
+            .frame(
+                Frame::popup(&ctx.global_style())
+                    .corner_radius(14)
+                    .inner_margin(21),
+            )
+            .backdrop_color(Color32::from_black_alpha(110))
+            .show(ctx, |ui| {
+                ui.set_width(416.);
+                ui.heading("Workspace server isn’t answering");
+                ui.add_space(4.);
+                ui.label(format!(
+                    "{}’s server isn’t answering, so it can only be ended by force.",
+                    hung.entry.name
+                ));
+                ui.label(&hung.ends);
+                ui.add_space(12.);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    // Destructive, as Remove is.
+                    let end = RichText::new("End and Restart").color(ui.visuals().error_fg_color);
+                    if ui.button(end).clicked() {
+                        Some(true)
+                    } else if ui.button("Cancel").clicked() {
+                        Some(false)
+                    } else {
+                        None
+                    }
+                })
+                .inner
+            });
+        if answer.should_close() || answer.inner.is_some() {
+            self.answer_hung(hung.id, answer.inner == Some(true));
+        }
+    }
+
     pub(super) fn session_dialog(&mut self, ctx: &Context) {
         if self.tabs.get(self.current).is_none() {
             self.back();
@@ -182,6 +226,12 @@ impl Desktop {
             DialogAction::None => return,
             DialogAction::Close | DialogAction::Keep => {
                 self.confirm_close(ctx, matches!(action, DialogAction::Keep));
+                return;
+            }
+            DialogAction::RestartServer => {
+                let i = self.current;
+                self.back();
+                self.restart_workspace_server(i, None);
                 return;
             }
             DialogAction::Retry | DialogAction::Reopen | DialogAction::Disconnect => {
@@ -306,6 +356,7 @@ fn session_controls(ui: &mut Ui, tab: &mut Tab, size: egui::Vec2, id: egui::Id) 
     ui.add_space(3.);
     {
         let shell = tab.in_shell && tab.shell_focus;
+        let restartable = !shell && !standalone(&tab.entry);
         let terminal = tab.active();
         let state = terminal.connection_state();
         let healthy = matches!(state, State::Connected | State::Restored);
@@ -396,6 +447,10 @@ fn session_controls(ui: &mut Ui, tab: &mut Tab, size: egui::Vec2, id: egui::Id) 
             if state != State::Disconnected && ui.button("Disconnect").clicked() {
                 return DialogAction::Disconnect;
             }
+            // Its server started again, as when it's hung and its palette can't answer.
+            if restartable && ui.button("Restart Server").clicked() {
+                return DialogAction::RestartServer;
+            }
             DialogAction::None
         })
         .inner
@@ -404,6 +459,7 @@ fn session_controls(ui: &mut Ui, tab: &mut Tab, size: egui::Vec2, id: egui::Id) 
 
 enum DialogAction {
     None,
+    RestartServer,
     Close,
     Keep,
     Retry,

@@ -963,19 +963,40 @@ def two_clients(scratch):
 def server_notices(scratch):
     """Use a separate folder for each server, with the same project in each."""
     only = os.environ.get("TOUR_ONLY")
-    for number, name, extra, steps, expect in [
-        (320, "server-version", {"CELLIX_WIRE_MAJOR_FOR_TEST": "0"}, [], "Restart Workspace"),
+    # A stand-in for the Cellix a restart starts, which says its version: replaced while the
+    # window runs by a newer one, as `brew upgrade` replaces it (#116).
+    installed = f"{scratch}/installed/cellix"
+    os.makedirs(os.path.dirname(installed), exist_ok=True)
+
+    def stand_in(version):
+        return f"printf '#!/bin/sh\\necho cellix {version}\\n' > {installed}.new && " \
+               f"chmod +x {installed}.new && mv {installed}.new {installed}"
+
+    subprocess.run(stand_in("0.0.1"), shell=True, check=True)
+    upgraded = [["until", "queue.rs"], ["wait", 2.5], ["run", stand_in("0.99.0")],
+                ["until", "0.99.0"]]
+    update = {"CELLIX_INSTALLED_FOR_TEST": installed}
+    for number, name, extra, steps, expect, size, background in [
+        (320, "server-version", {"CELLIX_WIRE_MAJOR_FOR_TEST": "0"}, [], "Restart Workspace",
+         "150x44", DARK),
         (321, "server-stopped", {"CELLIX_SERVER_PANIC_FOR_TEST": "1"},
          [["until", "queue.rs"], ["wait", 0.8], ["keys", "x"],
           ["until", "Restarted"],
-          ["keys", "x"]], "It stopped again"),
+          ["keys", "x"]], "It stopped again", "150x44", DARK),
+        (326, "server-update", update, upgraded, "0.99.0", "150x44", DARK),
+        (327, "server-update-hover-light", update,
+         [*upgraded, ["move", ["0.99.0"]], ["wait", 0.5]], "0.99.0",
+         "150x44", "eff1f5"),
+        (328, "server-update-narrow", update, upgraded, "0.99.0", "90x30", DARK),
     ]:
         scene = f"{number}-{name}"
         if only and scene not in only.split(","):
             continue
         root = f"{scratch}/{name}"
         project(root)
-        shoot(scene, steps, CODE_FILE, cwd=root, expect=expect, size="150x44",
+        if extra is update:
+            subprocess.run(stand_in("0.0.1"), shell=True, check=True)
+        shoot(scene, steps, CODE_FILE, cwd=root, expect=expect, size=size, background=background,
               env={"CELLIX_SERVER": "process", "CELLIX_APART": "session", **extra})
 
 

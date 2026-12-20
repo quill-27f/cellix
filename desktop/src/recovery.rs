@@ -321,8 +321,65 @@ pub(crate) mod test_cache {
         }
     }
 
+    impl Own {
+        /// Ends what the test left held in this cache: each program a host names beside its
+        /// socket, then each host serving a socket here, found by its command, which names the
+        /// socket. Cellix ends no host or program by itself, its socket gone or not, so the
+        /// test does, as a person would (`StopWhatRuns` in the pointer tests). Desktop has libc
+        /// only on macOS, and this builds on Linux too.
+        fn stop_what_it_holds(&self) {
+            let sessions = self.0.path().join("cellix/sessions");
+            let mut ended = false;
+            for file in std::fs::read_dir(&sessions)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
+            {
+                let path = file.path();
+                if path.extension().is_some_and(|e| e == "pid")
+                    && let Ok(pid) = std::fs::read_to_string(&path)
+                    && let Ok(pid) = pid.trim().parse::<u32>()
+                {
+                    let _ = std::process::Command::new("kill")
+                        .args(["-KILL", &pid.to_string()])
+                        .status();
+                    ended = true;
+                }
+            }
+            let Ok(listed) = std::process::Command::new("ps")
+                .args(["-A", "-o", "pid=,command="])
+                .output()
+            else {
+                return;
+            };
+            // By the cache's own folder, whose name is unique, since a host may name /tmp as
+            // /private/tmp.
+            let Some(own) = self.0.path().file_name() else {
+                return;
+            };
+            let here = format!("/{}/cellix/sessions/", own.to_string_lossy());
+            for line in String::from_utf8_lossy(&listed.stdout).lines() {
+                let line = line.trim_start();
+                if let Some((pid, command)) = line.split_once(' ')
+                    && command.contains(&here)
+                    && pid.parse::<u32>().is_ok_and(|p| p != std::process::id())
+                {
+                    let _ = std::process::Command::new("kill")
+                        .args(["-TERM", pid])
+                        .status();
+                    ended = true;
+                }
+            }
+            if ended {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+
     impl Drop for Own {
         fn drop(&mut self) {
+            self.stop_what_it_holds();
             let deadline = Instant::now() + Duration::from_secs(5);
             while let Err(e) = std::fs::remove_dir_all(self.0.path()) {
                 if e.kind() == std::io::ErrorKind::NotFound || Instant::now() > deadline {
@@ -1001,6 +1058,21 @@ impl Recovery {
         self.brokerless = false;
         self.transition(State::Retrying);
         // As Reopen opens the folder: an automatic start reattaches only to an identity.
+        self.start(false)
+    }
+
+    /// Its server was ended by force, at the person's word, after it stopped answering: no
+    /// goodbye came, so the workspace asked again for the server it had and was refused, or
+    /// found its session ended. It joins the folder's new server instead, without the old
+    /// identity, as after a restart (#116).
+    pub(super) fn join_new_server(&mut self) -> Option<Action> {
+        if !matches!(self.state, State::Blocked(_)) {
+            return None;
+        }
+        self.record("its server was ended by force");
+        self.identity = None;
+        self.brokerless = false;
+        self.transition(State::Retrying);
         self.start(false)
     }
 

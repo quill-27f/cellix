@@ -1821,3 +1821,52 @@ fn windows_see_each_other_come_and_go() {
     assert_eq!(others(&held), Some(vec![]));
     assert!(!text_of(held.mirror.grid()).contains("Also open"));
 }
+
+/// A stand-in for the Cellix a restart starts, saying it's `version`: a new file each time, as
+/// an installer leaves.
+fn install(program: &std::path::Path, version: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let fresh = program.with_extension("new");
+    std::fs::write(&fresh, format!("#!/bin/sh\necho 'cellix {version}'\n")).unwrap();
+    std::fs::set_permissions(&fresh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::rename(&fresh, program).unwrap();
+}
+
+/// Once a newer Cellix is installed, every window on the server offers to restart it (#116).
+#[test]
+fn a_newer_cellix_installed_is_offered_in_every_window() {
+    let (_dir, mut core) = core();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let program = elsewhere.path().join("cellix");
+    install(&program, env!("CARGO_PKG_VERSION"));
+    core.app.watch_installed(program.clone());
+    let mut wide = attach(&mut core, (140, 30));
+    let mut narrow = attach(&mut core, (120, 30));
+    let (mut held_wide, mut held_narrow) = (Held::default(), Held::default());
+    let mut now = Instant::now();
+    let mut step = |core: &mut Core| {
+        now += TICK;
+        core.step(now);
+    };
+    // Noted as the one this server came from.
+    for _ in 0..3 {
+        step(&mut core);
+    }
+    install(&program, "99.0.0");
+    let offer = "Cellix 99.0.0 installed · Restart Server";
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        step(&mut core);
+        held_wide.take(&mut wide, true);
+        held_narrow.take(&mut narrow, true);
+        let (a, b) = (
+            text_of(held_wide.mirror.grid()),
+            text_of(held_narrow.mirror.grid()),
+        );
+        if a.contains(offer) && b.contains(offer) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "never offered:\n{a}\n{b}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}

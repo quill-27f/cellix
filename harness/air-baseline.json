@@ -674,6 +674,12 @@
   "326-also-open": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
   },
+  "326-server-update": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
+  },
+  "327-server-update-hover-light": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 1
+  },
   "33-hover-branch": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2,
     "'⎇ main' above a line": 6,

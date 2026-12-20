@@ -98,6 +98,12 @@ fn ensure_private(folder: &Path) -> io::Result<()> {
 
 /// Starts a host for `job`, and connects to it. `program` is Cellix itself.
 pub fn start(program: &Path, folder: &Path, job: &Job) -> io::Result<Held> {
+    start_within(program, folder, job, crate::server::START_MOST)
+}
+
+/// `start`, waiting `wait` for the host to answer. Once it's launched, a failure is one of
+/// unknown outcome (`super::Launched`): the job may be running.
+pub fn start_within(program: &Path, folder: &Path, job: &Job, wait: Duration) -> io::Result<Held> {
     ensure_private(folder)?;
     let id = std::process::id();
     let stamp = std::time::SystemTime::now()
@@ -132,16 +138,18 @@ pub fn start(program: &Path, folder: &Path, job: &Job) -> io::Result<Held> {
         if started.running() == Some(false) {
             // Its socket may have come as it ended.
             return Held::connect(&socket).map_err(|_| {
-                io::Error::other(format!("the session's host ended as it started ({failed})"))
+                io::Error::other(super::Launched(format!(
+                    "the session's host ended as it started ({failed})"
+                )))
             });
         }
-        if began.elapsed() > crate::server::START_MOST {
+        if began.elapsed() > wait {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
-                format!(
+                super::Launched(format!(
                     "the session's host didn't start in {} s ({failed})",
-                    crate::server::START_MOST.as_secs()
-                ),
+                    wait.as_secs_f32()
+                )),
             ));
         }
         std::thread::sleep(Duration::from_millis(10));
@@ -156,11 +164,22 @@ pub fn left_running(folder: &Path) -> Vec<(String, PathBuf)> {
         if path.extension().is_none_or(|e| e != "sock") {
             continue;
         }
-        if UnixStream::connect(&path).is_err() {
+        if let Err(e) = UnixStream::connect(&path) {
             // Its host is gone without finishing, as when the machine restarted, so what it
             // held is put aside to be offered again. A job that can't be read is forgotten.
-            let _ = std::fs::remove_file(&path);
-            put_aside(&path);
+            // Only where that's known: nothing listens on its socket, or it isn't a socket at
+            // all, and the program it ran isn't running. Any other error, as permissions, no descriptors left or a
+            // backlog that's full, can come and go with the host alive, which taking its
+            // socket away would end.
+            let no_host = e.kind() == io::ErrorKind::ConnectionRefused
+                || std::fs::symlink_metadata(&path).is_ok_and(|m| {
+                    use std::os::unix::fs::FileTypeExt;
+                    !m.file_type().is_socket()
+                });
+            if no_host && program_gone(&path) {
+                let _ = std::fs::remove_file(&path);
+                put_aside(&path);
+            }
             continue;
         }
         let notes = std::fs::read(path.with_extension("json"));
@@ -171,6 +190,19 @@ pub fn left_running(folder: &Path) -> Vec<(String, PathBuf)> {
     }
     found.sort();
     found
+}
+
+/// Whether the program a host at `socket` ran is known to have ended: the host wrote no process
+/// beside its socket, or no process has that number now. One that can't be read says nothing.
+fn program_gone(socket: &Path) -> bool {
+    match std::fs::read_to_string(socket.with_extension("pid")) {
+        Err(e) => e.kind() == io::ErrorKind::NotFound,
+        Ok(pid) => pid.trim().parse::<i32>().is_ok_and(|pid| {
+            // SAFETY: signal 0 only asks whether the process is there.
+            let asked = unsafe { libc::kill(pid, 0) };
+            asked != 0 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+        }),
+    }
 }
 
 /// The files a host keeps beside its socket, by extension.
@@ -418,6 +450,11 @@ impl Held {
             payload.extend(number.to_be_bytes());
         }
         let _ = send_frame(&mut self.out.clone(), RESIZE, &payload);
+    }
+
+    /// Leaves it running, as a window closing does: the connection ends for every copy of it.
+    pub fn leave(&self) {
+        let _ = self.stream.shutdown(std::net::Shutdown::Both);
     }
 
     pub fn kill(&self) {
@@ -934,6 +971,7 @@ pub fn serve(socket: &Path) -> io::Result<()> {
     };
     std::fs::write(&notes, serde_json::to_vec(&quiet)?)?;
     let listener = UnixListener::bind(socket)?;
+    let _ = BOUND.set(file_of(socket));
     let mut started_at = Vec::with_capacity(8);
     for number in [quiet.size.0, quiet.size.1, quiet.pixels.0, quiet.pixels.1] {
         started_at.extend(number.to_be_bytes());
@@ -958,10 +996,11 @@ pub fn serve(socket: &Path) -> io::Result<()> {
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(LOOK);
-            // With its socket gone, nobody can reach this host again: the folder that held it
-            // was cleared, or a test's was deleted. Its program ends with it rather than
-            // running on unseen. Leaving closes the terminal the program runs in.
-            if !reached_at.exists() {
+            // A program that has ended, waiting for someone to be told, waits no longer once
+            // nobody can reach it: its socket isn't there, as when the folder holding it was
+            // cleared, or is another's. Nothing runs to be ended. While the program runs, the
+            // host stays, whatever happens to its socket.
+            if looking.lock().is_ok_and(|shared| shared.exited) && unreachable(&reached_at) {
                 finish(&reached_at);
             }
             let leader = front.lock().ok().and_then(|m| m.process_group_leader());
@@ -1049,11 +1088,40 @@ pub fn serve(socket: &Path) -> io::Result<()> {
 /// How long a program asked to stop has to end on its hang-up before it's killed.
 const STOP_GRACE: Duration = Duration::from_secs(3);
 
-/// The program is over and someone knows: nothing is left to hold.
+/// The socket this host bound, as (device, inode): what at its path is its own.
+static BOUND: std::sync::OnceLock<Option<(u64, u64)>> = std::sync::OnceLock::new();
+
+/// Whether this host's socket is known to be out of reach: not found, or another file in its
+/// place. A look that fails any other way says nothing.
+fn unreachable(socket: &Path) -> bool {
+    match std::fs::symlink_metadata(socket) {
+        Err(e) => e.kind() == io::ErrorKind::NotFound,
+        Ok(_) => BOUND
+            .get()
+            .copied()
+            .flatten()
+            .is_some_and(|own| file_of(socket) != Some(own)),
+    }
+}
+
+/// The file at `path`, as (device, inode).
+fn file_of(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(path)
+        .ok()
+        .map(|m| (m.dev(), m.ino()))
+}
+
+/// The program is over and someone knows: nothing is left to hold. Its socket and the files
+/// beside it are taken away only while the socket at its path is still the one it bound: one
+/// bound there since is another host's, with its own files of the same names.
 fn finish(socket: &Path) -> ! {
-    let _ = std::fs::remove_file(socket);
-    for extension in BESIDE {
-        let _ = std::fs::remove_file(socket.with_extension(extension));
+    let own = BOUND.get().copied().flatten();
+    if own.is_some() && file_of(socket) == own {
+        let _ = std::fs::remove_file(socket);
+        for extension in BESIDE {
+            let _ = std::fs::remove_file(socket.with_extension(extension));
+        }
     }
     crate::apart::release();
     std::process::exit(0);

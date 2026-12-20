@@ -1220,11 +1220,18 @@ pub fn listener_pid(root: &Path, wait: Duration) -> io::Result<Option<u32>> {
     socket_peer(&crate::socket_path(root), wait)
 }
 
+/// The process at the other end of `stream`, a connection to a socket: the one listening on it
+/// when the connection was made. None where the system doesn't say.
+#[cfg(unix)]
+pub fn stream_peer(stream: &std::os::unix::net::UnixStream) -> Option<u32> {
+    peer_pid(stream).and_then(|pid| u32::try_from(pid).ok())
+}
+
 /// `listener_pid`, of the socket at `socket`.
 #[cfg(unix)]
 pub fn socket_peer(socket: &Path, wait: Duration) -> io::Result<Option<u32>> {
     let stream = connect_within(socket, wait)?;
-    Ok(peer_pid(&stream).and_then(|pid| u32::try_from(pid).ok()))
+    Ok(stream_peer(&stream))
 }
 
 /// What `root`'s server says of itself, asked without attaching: None where none answers in a

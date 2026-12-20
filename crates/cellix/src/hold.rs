@@ -13,7 +13,26 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(unix)]
 mod host;
-pub use host::{Held, Keys, keep_to_resume, left_running, serve, start, stopped};
+pub use host::{Held, Keys, keep_to_resume, left_running, serve, start, start_within, stopped};
+
+/// A host was launched for a job and didn't answer in time, or ended as it started: whether
+/// it ran the job is unknown, so the job mustn't be started again another way, which could run
+/// it twice (batch 5 review, 9).
+#[derive(Debug)]
+pub struct Launched(pub String);
+
+impl std::fmt::Display for Launched {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Launched {}
+
+/// Whether `error` is a launch of unknown outcome (`Launched`).
+pub fn launched(error: &std::io::Error) -> bool {
+    error.get_ref().is_some_and(|inner| inner.is::<Launched>())
+}
 
 /// The name of a running program, as the system has it (`cargo`, `node`, `vim`), for a tab
 /// to be called while it's in front of a shell. Linux and macOS say; elsewhere it's not known.
@@ -582,6 +601,15 @@ mod host {
         Err(unsupported())
     }
 
+    pub fn start_within(
+        _program: &Path,
+        _folder: &Path,
+        _job: &Job,
+        _wait: std::time::Duration,
+    ) -> io::Result<Held> {
+        Err(unsupported())
+    }
+
     pub fn left_running(_folder: &Path) -> Vec<(String, PathBuf)> {
         Vec::new()
     }
@@ -637,6 +665,10 @@ mod host {
         }
 
         pub fn resize(&self, _size: (u16, u16), _pixels: (u16, u16)) {
+            match *self {}
+        }
+
+        pub fn leave(&self) {
             match *self {}
         }
 
