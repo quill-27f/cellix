@@ -13844,8 +13844,9 @@ impl App {
 
     /// Quits. What's in the side pane stops with it unless it was asked to stay.
     fn quit_now(&mut self) {
-        // Quitting starts nothing: a rerun that waits is dropped (7c26929d review, 2).
-        self.workflow.tasks.drop_waiting();
+        // Quitting starts nothing: a rerun that waits is dropped, and said to be (7c26929d
+        // review, 2).
+        self.drop_rerun();
         if !self.keep_running {
             // An agent stopped by quitting is kept to be resumed next time, as one the
             // machine's restart stopped is; one in a workspace closed on purpose isn't.

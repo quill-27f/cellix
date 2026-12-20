@@ -5643,3 +5643,11 @@ Codex closed 1, 3 and the wording, but found the rerun only partly fixed. As cla
 - 3: A task's tab stays when it ends, whatever its name, so a task called Terminal keeps its rerun.
 - 4: Builds off Unix now compile: `Held::program_ended` has a stub there that proves nothing, so nothing reruns without proof.
 - Tests, each red against 7c26929d: `another_question_drops_a_waiting_rerun`, `stop_and_quit_drops_a_waiting_rerun`, `a_task_called_terminal_keeps_its_rerun`, `a_rerun_whose_tab_is_gone_runs_nothing`, `a_run_whose_end_is_unknown_is_never_run_beside` (a stand-in host that goes without saying its program ended).
+
+## 2026-12-20 · Nothing says Stopped without proof, no rerun is dropped silently, and a closed tab proves nothing (claude-2, from Codex on d810645c)
+
+Codex closed the waiting rerun (quitting, proof, the deadline) and points 2 to 4. These are the last of noend for 0.39. claude-review checks the diff, with no Codex round after it.
+- (a) The bar never says "Stopped" without proof. Every rerun not run says "<task> may still be running. Run it again when it has ended."
+- (b) No rerun is dropped silently. Quitting, including Desktop's Stop with nothing left to ask, says so. So does another task run while one waits; that line is said again once the new run has started, so it's what stays on the bar.
+- (c) Closing a task's tab before its run's end is proven doesn't forget the run. The dock keeps it, out of sight, in `Dock::ending`, polling it until its end is proven. Until then, running that task again, Rerun Last Task included, refuses with the same line and never starts beside it. A run whose host went without a word is never proven to have ended, so it stays refused until Cellix restarts.
+- Tests, each red against d810645c: `a_quit_without_a_question_says_the_rerun_was_dropped`, `another_task_run_says_the_rerun_was_dropped`, `a_closed_tab_whose_end_is_unknown_is_never_run_beside`, and the new line in `another_question_drops_a_waiting_rerun` and `a_run_whose_end_is_unknown_is_never_run_beside`.
