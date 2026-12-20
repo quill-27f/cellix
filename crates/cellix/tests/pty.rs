@@ -10918,6 +10918,27 @@ fn pty_two_terminal_clients_show_one_workspace_at_their_own_sizes() {
     );
 }
 
+/// Two real terminals on one workspace each say, in the status bar, that the other has it
+/// open, and the note goes with the window that quits (#108).
+#[test]
+#[cfg(unix)]
+fn pty_each_window_says_another_has_the_workspace_open() {
+    let dir = project();
+    let mut first = server_window(dir.path(), (120, 30));
+    first.wait_for("hello from a file");
+    assert!(!first.contents().contains("Also open in"));
+    let mut second = server_window(dir.path(), (120, 30));
+    second.wait_for("hello from a file");
+    for screen in [&mut first, &mut second] {
+        screen.wait_for("Also open in Terminal");
+    }
+    second.send(b"\x11");
+    second.wait_exit();
+    first.wait_gone("Also open in");
+    first.send(b"\x11");
+    first.wait_exit();
+}
+
 /// Start the first server separately. The terminal starts its successor from
 /// its own environment, without the crash or version override.
 #[cfg(unix)]

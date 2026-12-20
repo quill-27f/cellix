@@ -111,6 +111,9 @@ fn lay_out(outer: Rect, scale: f32, base: egui::Vec2, settings: &Settings) -> La
 
 pub struct CellixView {
     link: Option<Link>,
+    /// This window, the same through its reconnects, so the server never counts it twice
+    /// among a workspace's windows (#108).
+    window: u64,
     /// The grid as the server last sent it, and the frame it's at.
     mirror: grid::Mirror,
     held: ledger::Held,
@@ -172,6 +175,7 @@ impl CellixView {
     pub fn new(theme: Option<String>, remote: bool) -> Self {
         Self {
             link: None,
+            window: window_id(),
             mirror: grid::Mirror::new(),
             held: ledger::Held::new(),
             paint: GridPaint::new(CellPixels::new(16, 36, 36)),
@@ -418,6 +422,8 @@ impl CellixView {
                 Reach::Local
             },
             wheel_lines: 3,
+            machine: Some(machine_name()),
+            window: Some(self.window),
         }
     }
 
@@ -1285,6 +1291,59 @@ pub(crate) mod fake {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
+}
+
+/// The machine Desktop runs on, as the other windows on the workspace name it (#108): what
+/// `CELLIX_MACHINE` says, else the host's name up to its first dot, as the CLI's is.
+fn machine_name() -> String {
+    // Only a label, never a path or an account, whatever the setting says.
+    if let Some(named) = std::env::var("CELLIX_MACHINE")
+        .ok()
+        .and_then(|n| cellix_wire::machine_label(&n))
+    {
+        return named;
+    }
+    #[cfg(unix)]
+    {
+        let mut buffer = [0u8; 256];
+        // SAFETY: the buffer is as long as it says, and the name is cut at its first zero.
+        let ok = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) } == 0;
+        if ok {
+            let end = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
+            let name = String::from_utf8_lossy(&buffer[..end]);
+            if let Some(short) = name.split('.').next().and_then(cellix_wire::machine_label) {
+                return short;
+            }
+        }
+    }
+    #[cfg(windows)]
+    if let Some(named) = std::env::var("COMPUTERNAME")
+        .ok()
+        .and_then(|n| cellix_wire::machine_label(&n))
+    {
+        return named;
+    }
+    if cfg!(target_os = "macos") {
+        "this Mac".to_string()
+    } else {
+        "this machine".to_string()
+    }
+}
+
+/// A new window's id, kept through its reconnects.
+fn window_id() -> u64 {
+    let mut random = [0u8; 8];
+    if getrandom::fill(&mut random).is_err() {
+        use std::hash::{BuildHasher, Hasher};
+        let mut hash = std::collections::hash_map::RandomState::new().build_hasher();
+        hash.write_u128(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos()),
+        );
+        return hash.finish();
+    }
+    u64::from_le_bytes(random)
 }
 
 /// What's said once a copy of a remote file is open: that it's a copy, and read-only, since
