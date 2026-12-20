@@ -1016,7 +1016,8 @@ impl Mark {
         match self {
             Mark::Release => ("◆", theme.accent),
             Mark::Decision => ("●", theme.text.fg),
-            Mark::Change => ("▲", theme.warning()),
+            // Quiet: amber is what waits on you (#131), and the yellow was too near it.
+            Mark::Change => ("▲", theme.secondary_words()),
             Mark::Waiting => ("○", theme.attention),
             Mark::Picked => ("◉", theme.text.fg),
         }
@@ -1919,7 +1920,8 @@ fn catch_up_card(compass: &Compass, project: &Project, theme: &Theme) -> Option<
                 lines.push((count(run.left, "note was kept.", "notes were kept."), quiet));
             }
             Some(Card {
-                mark: theme.attention,
+                // A failure, so red: amber is what needs you (#131).
+                mark: theme.error,
                 lead: "The catch-up didn't finish".to_string(),
                 title: String::new(),
                 lines,
@@ -3167,7 +3169,7 @@ fn detail_body(
     let kind = kind_words(event);
     let color = match Mark::of(event) {
         Mark::Waiting => theme.attention,
-        Mark::Change => theme.warning(),
+        Mark::Change => theme.secondary_words(),
         Mark::Release => theme.accent,
         _ => theme.secondary_words(),
     };
@@ -3377,7 +3379,7 @@ fn plan(
                 r += pen.para(
                     (x, r),
                     "Compass could not verify the local approval record.",
-                    (theme.attention, NOTE),
+                    (theme.error, NOTE),
                     right,
                 );
             }
@@ -3385,7 +3387,7 @@ fn plan(
                 r += pen.para(
                     (x, r),
                     "Compass could not read a valid harness proposal.",
-                    (theme.attention, NOTE),
+                    (theme.error, NOTE),
                     right,
                 );
             }
@@ -3824,7 +3826,7 @@ fn results_table(
                     // Under way in the keywords' violet, as the board has it: not the accent a
                     // written section's chip and the picked row's band have.
                     Some(RunStatus::Running) => theme.keyword,
-                    Some(RunStatus::Failed) => theme.attention,
+                    Some(RunStatus::Failed) => theme.error,
                     _ => quiet,
                 };
                 if run.going() {

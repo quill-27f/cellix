@@ -212,6 +212,22 @@ impl Pane {
     }
 
     /// Moves the caret by a key, extending the selection with Shift, and scrolls to it.
+    /// Whether the line a move measures is here: the one it lands on, which keeps the column
+    /// inside it, and for End and Right the caret's own. Home measures none, and Up or Down
+    /// only the line it goes to, so a refused line can still be left.
+    pub fn can_step(&self, doc: &Doc, key: Key) -> bool {
+        let (line, column) = self.view().caret;
+        let last = doc.head.lines.saturating_sub(1);
+        let measured = match key {
+            Key::Home => return true,
+            Key::Left if column == 0 => line.checked_sub(1),
+            Key::Up => Some(line.saturating_sub(1)),
+            Key::Down => Some((line + 1).min(last)),
+            _ => Some(line),
+        };
+        measured.is_none_or(|line| doc.line(line).is_some())
+    }
+
     pub fn step(&mut self, doc: &Doc, key: Key, extend: bool) {
         let rows = self.rows();
         let Some(view) = self.view_mut() else {

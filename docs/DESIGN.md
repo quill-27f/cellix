@@ -577,7 +577,8 @@ as "l06" at the left, and "cc" and "1.1" at the right (0.12.0's release review).
 a table's cell has its dots up under its words' tails, inside the cell, where at the row's foot
 they lay on the cell's line.
 The middle is that of the columns the page has: the pane's, less its minimap's when one is
-showing, so a long page isn't pushed against its minimap. A page is laid out before that's
+showing, and a column of air before the map, so a long page or a line of code isn't pushed
+against it (#126). A page is laid out before that's
 decided, so its first frame is where it stays. A pane no wider than the page sets it as
 before, from its own margin, with blocks running into the right margin. A sheet of data (CSV, TSV) keeps the whole pane,
 since it's read across. `reading_width: false`, or Reading width under Settings, Editor, lets
@@ -2100,13 +2101,14 @@ on the card. Text is
 the text; the third is 0.55 of the way, #8d8e91, since herdr's dim (0.38, #696a6d) is 3.3 to 1
 on the sheet and what's read here stays at 4.5 to 1. Dim is kept for what can't be done and
 what git ignores. A selection is graphite's #394454. The blue is #76a8ff, the ring round a
-focused box #96b2d7. Meaning is herdr's: the spinner in the blue while an agent works, #f0705f
-when one needs you (herdr's blocked), green #4cc48c when one is done and for what's added,
+focused box #96b2d7. Meaning is herdr's, but for one colour: the spinner in the blue while an
+agent works, approval's amber #e3a93e when one needs you (herdr's blocked #f0705f until #131,
+when red came to mean a failure and nothing else), green #4cc48c when one is done and for what's added,
 graphite's yellow #d8be87 for what changed and its red #dc8c95 for what's removed or failed. A
 warning in the problems list is the yellow, beside an error in the red: in #f0705f it read as
 worse than the error (the light theme keeps its peach and red). A page's Important and Warning
 callouts are graphite's magenta #b5a2ce and the yellow. Only the words at the foot that say an
-agent needs you take #f0705f; the file's details at the bar's other end stay its quiet colour
+agent needs you take the amber; the file's details at the bar's other end stay its quiet colour
 (they took it too, which in a red read as errors). Matches Find isn't on are a wash of the
 yellow, 28% over the sheet, 1.9 to 1 (at 18% they were 1.48 and hard to find), and the one it's
 on is the blue at 35% with a ring of #96b2d7 round it where there are pixels
@@ -2240,7 +2242,9 @@ moving a column along where it would stand on one (`measures::clear_of_lines`): 
 and a tab's menu had their left line on the file's sheet's; the Find bar over the side pane
 stands a row under the tab line, as it does over a file, ends where the pane's lists' words do,
 two columns in, with its box from its edge where it has no chevron, and a sliver of what's
-under it either side is cleared. A band behind a pointed or picked row stands 8 px in from the sheet's line on both
+under it either side is cleared. While the match it's on in a terminal would be under it, the terminal is drawn lower, by
+the rows down to the bar's foot and a row of air, as VS Code's editor makes room over its first line; the
+program keeps its size (#126). A band behind a pointed or picked row stands 8 px in from the sheet's line on both
 sides (`measures::band`), counting the half of the frame's column the side pane's sheet starts
 in and the line's own two pixels (`measures::line_pixels`; counted as one, Problems' band
 stood 7 px from it), in the sidebar's lists too (Source Control's, the Timeline's and Agent
@@ -3026,6 +3030,20 @@ keeps everything, since nobody can be asked. A host serves every Cellix that con
 computers on one machine; all see its output, and the program takes the size of whichever typed
 into it last, as tmux does. The program is told its socket (`CELLIX_HELD`), and an agent's hooks
 leave its own session id beside it.
+
+In tests only: a host started under a test keeps the test's name beside its socket
+(`CELLIX_TEST_NAME`, which Desktop's tests set to the running test's name on what they start), so
+one a test leaves running is named in the guard's log (`harness/reap.py`); it changes nothing
+else a host does. And a Local workspace a Desktop test opens keeps its sessions in a cache of the
+test's own, beside its project and gone when the test's thread ends (removed until it's gone,
+as what the test started may still be writing in it), unless the test chose a
+cache: in the run's shared cache, a host a test left outlived the test until the guard ended it,
+where in the test's own its socket's folder goes with the test and it ends, as any host does.
+That cache's test name is kept beside the folder (`<folder>.test`, in the run's cache), so a host
+that ran on all the same is still named once the folder has gone; the reaper reads only the
+`.test` beside the socket and the one beside the test's cache folder, each only if it's a plain
+file, and no more than its first line of 512 bytes. People's Cellix keeps their own cache, and
+nothing reads the name.
 
 Hosts and the folder's broker start apart from the terminal or app that started Cellix
 (`apart.rs`), since a session of their own (setsid) stops a hang-up but not what the system does
@@ -3867,6 +3885,17 @@ it as a request for leave, which it raises as needing the person. Claude Code's
 AskUserQuestion is the question its hook can tell apart; Codex's and Gemini's hooks ask through
 permission or notification events that don't say, so theirs show as approval.
 
+Every other sign that something needs the person follows the pill's amber (#131): the bell,
+Needs you's filter and count, the Agents' "needs you" chip, a workspace's chip at the foot, "An
+agent needs you" and the tabs' dots. The `attention` token is the `approval` amber in both
+themes (light a shade deeper, #8E5F00, so its words read 4.5 to 1 on the bar), and red means a failure and nothing else, so what failed in Compass (a catch-up that
+didn't finish, a run that failed, a record it couldn't read) moved from `attention` to `error`.
+News, a finished turn or run that waits without needing the person, wears the accent
+(`Theme::news`): its old yellow, the colour of what changed, was too near the amber to tell
+apart in the light theme. Compass's ▲ for a change of plan is in the quiet words' colour for the
+same reason. A result that didn't beat its bar or didn't hold stays amber: it's a
+finding to look at, not a failure.
+
 ### Several agents' changes, reviewed together
 
 Tools review one agent at a time, and nobody looks at what happens where two agents edit
@@ -4221,6 +4250,15 @@ for each half-second tick. When the workspace bar takes or gives a row, the wind
 waits for a frame at the new size before showing the new layout. When a layer covers
 the workspace, the server draws just the status bar on a clear background.
 
+The App tests run on the state route too (#115 step 5). With
+`CELLIX_APP_ROUTE=state`, which `harness/x test-state` and CI's `app-state` job set,
+a test's App is the server's: its draws are what a state client's window draws
+from the server's batches, over an in-memory connection that encodes every message,
+and its keys, pastes and presses reach the App only as that window's actions. The
+same assertions then read what a state window shows. An App held by a `Core` still
+draws frames. Until step 6 the tests that fail there are the state route's to-do
+list (`target/test-state/gaps.md`), and the CI job may fail without failing the run.
+
 On Unix a terminal joins the folder's server or starts one by default. Windows,
 `--wait` and `CELLIX_NO_BROKER=1` keep a local workspace. `CELLIX_SERVER=local`
 selects the previous terminal path for this release. If a server can't be
@@ -4317,7 +4355,7 @@ workspace, with the bar at the foot still under it (approved in Claude Design, b
 
 - **Its top**: a tab row, Workspaces (with how many), All projects (with what needs the person,
   in the attention colour) and Notifications (with how many wait: the attention colour while
-  anything needs the person, else the finished turns' yellow), and at the right "Back to
+  anything needs the person, else the news colour, the accent), and at the right "Back to
   <workspace> Esc", which Escape is too. No left pane: each tab is its list. The tabs switch by
   a press, Tab and the arrows across; the arrows down and the page keys scroll.
 - **The bar under it**: the workspace it was opened from is outlined and the others dimmed. The
@@ -5506,14 +5544,56 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   only what's still owed inside its lines. A copy asks for its selection's lines and lets go
   of them once copied or given up. A single line longer than a batch carries isn't sent: the
   window is told which, as a refusal not of an action (a `Reply` of serial 0), and drops what
-  waited for it; typing there again asks again and is refused again.
+  waited for it; typing there again asks again and is refused again. From 1.30 the refusal
+  names its document, the watch's generation and the lines (`Reply::refused`). Only what
+  waited for those lines there is dropped, and one under an older watch drops nothing.
+  From a server before 1.30 every wait is dropped, and the window says so. From 1.30 a
+  `Question` also says which answer Enter gives until the pick moves (`default`) and which
+  Esc gives (`cancel`), as the frame route's dialog does.
 - A state window's input that waits for lines waits for them in one pane's document: if that
   document closes or leaves the pane first, what waited is dropped and said, never put into
   the document in front after it. The wait is for both ends of the selection, which are
   watched and kept inside the document, each with the line either side: the empty line after
-  a last line end is known only from the line before it. A document whose head hasn't come isn't edited or
+  a last line end is known only from the line before it. A move that measures a line not
+  here yet (End, Right, Left over a line end, Up or Down to it) waits for it as typing does,
+  with what's typed after it behind it; Home measures none, and Up or Down only the line it
+  lands on, so a refused line can still be left. A document whose head hasn't come isn't edited or
   selected as an empty one; Select All is of the revision it was made at, and once the
   document moves on the selection is what it highlights.
+- **Wire 1.30: programs.** The `Shell` lists the side pane's programs (`ProgramTab`: what
+  each tab is drawn from, its mark, agent and context). A program is an object with an id
+  from the same space (`Session::object`); a window watches it and is sent its `Head` (size,
+  numbering, cursor, title, bells, modes it draws by) and its lines as `program::Row`s, each
+  by its number (see the numbering above). The screen always goes; history only as a watch's
+  ranges ask. Per window the server keeps a hash of each line it sent and sends a line again
+  only when its content differs, comparing every line the window holds, not only the
+  screen's. The window holds exactly the screen and what it watches, which is what the
+  server compares; a new epoch drops all of it. A program no window watches is not numbered
+  and sends nothing. A window's `Key`, `Paste`, `Mouse` and `Focus` go to the program as the
+  frame route's would (`App::state_program_act`). Sizing follows the frame route's rule that
+  the window that acted last sizes the programs: a state window that types, pastes or presses
+  in one becomes it (`Views::programs_by`), giving each program the size its area last asked
+  with `Resize`, and no frame view fits the pane meanwhile; a frame window's key or press
+  takes it back. A window's `Find` is answered in its next batch with a `Found` of every
+  match in the program's history and screen, by line number and with the epoch it was found
+  in, so a match from an older numbering is never marked; the window steps through them
+  itself. What a program copies through the terminal's clipboard (OSC 52) is kept only after
+  a key or press, as on the frame route; while a state window is the one that last acted
+  on a program it goes to that window as a `Copy`, otherwise to the frame view as before.
+  A program's pictures (kitty graphics) go as `Pictures`, placed by line number, only to
+  a window that watches it. Their bytes go once each as the frame route's `Bitmap`, ahead of
+  the batch, for a picture in the window's view (its screen and the lines it keeps). They are
+  held within a per-window budget, the frame route's for its link, by the same ledger
+  (`ledger::Sent`): past it the one shown longest ago is let go of with `ForgetBitmaps` and
+  sent again when it's shown again. A picture bigger than the whole budget isn't sent but
+  placed with `withheld` saying why, and the window draws a dashed box of its size with that
+  reason, so it is never dropped silently. The client fills a drawn window's pictures from
+  what it holds (`Held::fill`), as it does a frame's. A
+  window draws a program through its program part (`state::window::program`), in the area
+  its layout gives it, on the side pane's ground, through the frame route's painter; its
+  view back through history and its selection are its own, and what it's typed goes to the
+  program as actions, never predicted. A
+  peer older than 1.30 is told of no programs.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs and the text of plain documents —

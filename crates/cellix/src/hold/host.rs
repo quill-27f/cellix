@@ -174,7 +174,13 @@ pub fn left_running(folder: &Path) -> Vec<(String, PathBuf)> {
 }
 
 /// The files a host keeps beside its socket, by extension.
-const BESIDE: [&str; 4] = ["json", "log", "agent", "pid"];
+const BESIDE: [&str; 5] = ["json", "log", "agent", "pid", TEST_NAME];
+
+/// Beside a host a test started, the test's name, from what its test helpers set in
+/// [`TEST_NAME_VAR`] on what they start: a host a test left running says which one in the
+/// guard's log (`harness/reap.py`), where only the folder it held said anything.
+const TEST_NAME: &str = "test";
+const TEST_NAME_VAR: &str = "CELLIX_TEST_NAME";
 
 /// Moves what a host that died left behind into the stopped folder, if its job can be read.
 fn put_aside(socket: &Path) {
@@ -888,6 +894,9 @@ fn serve_client(
 pub fn serve(socket: &Path) -> io::Result<()> {
     let notes = socket.with_extension("json");
     let job: Job = serde_json::from_slice(&std::fs::read(&notes)?)?;
+    if let Some(test) = std::env::var_os(TEST_NAME_VAR).filter(|t| !t.is_empty()) {
+        let _ = std::fs::write(socket.with_extension(TEST_NAME), test.as_encoded_bytes());
+    }
     let pair = native_pty_system()
         .openpty(pty_size(job.size, job.pixels))
         .map_err(io::Error::other)?;

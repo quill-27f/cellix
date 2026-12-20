@@ -9172,8 +9172,8 @@
   {
     "id": "bell-news-yellow",
     "milestone": 15,
-    "title": "The bell is yellow while only finished turns wait, red as soon as anything needs the person",
-    "test": "the_bell_is_yellow_for_news_and_red_when_something_needs_you",
+    "title": "The bell is the accent while only finished turns wait, amber as soon as anything needs the person (#131; yellow and red until then)",
+    "test": "the_bell_is_the_accent_for_news_and_amber_when_something_needs_you",
     "passes": true
   },
   {
@@ -13792,6 +13792,21 @@
     "where": "desktop"
   },
   {
+    "id": "desktop-test-workspace-own-cache",
+    "milestone": 17,
+    "title": "A Desktop test's workspace keeps its sessions in a cache of the test's own, and a host it starts carries the test's name and ends with the test",
+    "test": "a_test_workspace_keeps_a_cache_of_its_own_and_its_host_ends_with_the_test",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "host-keeps-test-name",
+    "milestone": 17,
+    "title": "A session host started under a test keeps the test's name beside its socket, for the guard's log",
+    "test": "a_host_keeps_the_name_of_the_test_that_started_it",
+    "passes": true
+  },
+  {
     "id": "terminal-slow-start-said",
     "milestone": 17,
     "title": "A terminal's first open says the workspace server is starting until the workspace draws",
@@ -14613,6 +14628,98 @@
     "passes": true
   },
   {
+    "id": "needs-you-amber",
+    "milestone": 17,
+    "title": "Every sign that something needs the person is approval's amber, the tab's dot and the words at the foot alike; red is for a failure only (#131)",
+    "test": "a_dark_window_wears_herdrs_graphite",
+    "passes": true
+  },
+  {
+    "id": "notice-question-shared-older-server",
+    "milestone": 17,
+    "title": "A question in a window's shared inbox reaches each folder's server in a kind it reads: a request for leave below 1.21 and before the Welcome, a question from 1.21 (#127, Codex's batch 6 review)",
+    "test": "a_shared_question_reaches_each_server_in_a_kind_it_reads",
+    "passes": true
+  },
+  {
+    "id": "agents-times-no-state-column",
+    "milestone": 17,
+    "title": "Where no agent shows a state, the Agents list's times end at the row's end, with every other row's last word (#126)",
+    "test": "with_no_state_shown_the_times_end_at_the_rows_end",
+    "passes": true
+  },
+  {
+    "id": "code-air-before-minimap",
+    "milestone": 17,
+    "title": "Code cut off at the minimap stops a column short of it, its last letter 8 px or more from the map (#126)",
+    "test": "code_stops_short_of_the_minimap",
+    "passes": true
+  },
+  {
+    "id": "quit-chip-air",
+    "milestone": 17,
+    "title": "The power mark at the foot keeps the air Settings' mark keeps in its chip (#126)",
+    "test": "the_quit_mark_has_the_air_settings_has_in_its_chip",
+    "passes": true
+  },
+  {
+    "id": "cell-actions-words-or-letters",
+    "milestone": 17,
+    "title": "On the cell tier a pane's actions are all words or all letters, letters two columns apart, never some of each (#126)",
+    "test": "the_cell_tiers_actions_are_all_words_or_all_letters",
+    "passes": true
+  },
+  {
+    "id": "bell-dot-air",
+    "milestone": 17,
+    "title": "The bell's needs-you dot stands 8 px or more from the count beside it, in both themes, and the bell's place is no wider than its count (#131's and #126's reviews)",
+    "test": "the_bells_dot_keeps_air_from_its_count",
+    "passes": true
+  },
+  {
+    "id": "terminal-find-match-clear-of-bar",
+    "milestone": 17,
+    "title": "A terminal's match the Find bar would cover is drawn below it, presses land on what's drawn, and with Find put away the terminal is back in place (#126)",
+    "test": "a_terminal_match_under_the_find_bar_is_drawn_below_it",
+    "passes": true
+  },
+  {
+    "id": "browser-geo-edge",
+    "milestone": 17,
+    "title": "A geolocation at the edge of the integers is refused without overflow",
+    "test": "a_coordinate_at_the_edge_of_the_integers_is_refused_without_overflow",
+    "passes": true
+  },
+  {
+    "id": "browser-emulation-refused-not-kept",
+    "milestone": 17,
+    "title": "An emulation the browser refuses is not kept for later actions, and a failed reset keeps what was set",
+    "test": "an_emulation_the_browser_refuses_is_not_kept_for_later_actions",
+    "passes": true
+  },
+  {
+    "id": "browser-light-scheme",
+    "milestone": 17,
+    "title": "Light is asked for apart from the host's own color scheme",
+    "test": "light_is_asked_for_apart_from_the_hosts_own_setting",
+    "passes": true
+  },
+  {
+    "id": "browser-old-desktop-checks",
+    "milestone": 17,
+    "title": "A Desktop without the page checks is told so at once, and older inputs still go through",
+    "test": "a_desktop_without_the_page_checks_is_told_so_at_once",
+    "passes": true
+  },
+  {
+    "id": "forward-port-held-for-open-page",
+    "milestone": 17,
+    "title": "A forwarded port stays reserved for as long as a page is open on it",
+    "test": "a_port_stays_reserved_for_as_long_as_a_page_is_open_on_it",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
     "id": "state-wait-bound-to-file",
     "milestone": 17,
     "title": "Typing and a Save waiting for a file's lines are for that file: closed or gone from its pane before they come, what waited is dropped and said, never put into the file in front after it",
@@ -14680,6 +14787,125 @@
     "milestone": 17,
     "title": "A Desktop state view asks again after one unreadable snapshot and, after a second in a row, tells its holder to connect again and offers frames only (#111)",
     "test": "desktop_state_view_goes_back_to_frames_after_two_unreadable_snapshots",
+    "passes": true
+  },
+  {
+    "id": "state-move-waits-for-its-line",
+    "milestone": 17,
+    "title": "End, Shift+End and other moves that measure a line not here yet wait for it, in order with the typing after them, so the typing lands where the move put the caret",
+    "test": "a_move_by_a_line_not_here_yet_waits_for_it_with_the_typing_after",
+    "passes": true
+  },
+  {
+    "id": "state-program-numbered-lines",
+    "milestone": 17,
+    "title": "A program a state window watches comes to it as its head and numbered lines, the same rows the frame route paints, and output that scrolls sends only the lines that changed",
+    "test": "a_watched_program_comes_to_a_state_window_as_numbered_lines",
+    "passes": true
+  },
+  {
+    "id": "state-program-replica",
+    "milestone": 17,
+    "title": "A state window holds a program's lines by number: what it neither watches nor shows goes, a new numbering drops all, and a line its head doesn't number refuses the batch",
+    "test": "a_programs_lines_are_held_by_number_and_go_with_their_epoch",
+    "passes": true
+  },
+  {
+    "id": "wire-1-23-old-window",
+    "milestone": 17,
+    "title": "A state window from before 1.30 is told of no programs",
+    "test": "a_window_from_before_programs_is_not_told_of_them",
+    "passes": true
+  },
+  {
+    "id": "state-program-part-draws",
+    "milestone": 17,
+    "title": "A state window's program part draws a program's screen from the lines held of it by number into the area it's given, with its cursor while it has the keyboard",
+    "test": "a_program_part_draws_its_screen_and_cursor_in_its_area",
+    "passes": true
+  },
+  {
+    "id": "state-program-part-input",
+    "milestone": 17,
+    "title": "A state window's program part scrolls its own view back through a program's history, asking for those lines, and sends keys, and the mouse where the program takes it, to the program",
+    "test": "a_program_part_scrolls_its_history_and_sends_keys_and_mouse_to_the_program",
+    "passes": true
+  },
+  {
+    "id": "state-program-part-select",
+    "milestone": 17,
+    "title": "A state window's program part selects a program's text by line number and copies it, and tells the program its size once each time its area changes",
+    "test": "a_program_part_selects_and_copies_and_sizes_its_program",
+    "passes": true
+  },
+  {
+    "id": "state-program-input",
+    "milestone": 17,
+    "title": "What a state window types, pastes and presses reaches a program in the side pane as the frame route's would, and the window sizes the programs once it has acted on one, as the frame window that acted last does",
+    "test": "a_state_window_types_pastes_presses_and_sizes_a_program",
+    "passes": true
+  },
+  {
+    "id": "state-program-find",
+    "milestone": 17,
+    "title": "Find in a program a state window watches goes through its history and screen as the frame route's Find does, and comes back as matches by line number in the numbering it was found in",
+    "test": "find_in_a_program_comes_back_by_line_number",
+    "passes": true
+  },
+  {
+    "id": "state-program-part-find",
+    "milestone": 17,
+    "title": "A state window's program part marks what Find found as the frame route does and steps through it each way round, scrolling a match into view and asking for its lines",
+    "test": "a_program_part_finds_and_steps_through_what_was_found",
+    "passes": true
+  },
+  {
+    "id": "state-program-copy",
+    "milestone": 17,
+    "title": "What a program copies through the terminal's clipboard (OSC 52) just after a state window's key or press reaches that window's clipboard, as it would a frame window's",
+    "test": "a_programs_copy_after_a_state_windows_key_reaches_its_clipboard",
+    "passes": true
+  },
+  {
+    "id": "state-program-pictures",
+    "milestone": 17,
+    "title": "A watched program's pictures come to a state window by line number, their bytes once and only for pictures in its view, and one bigger than its budget for pictures as a placement saying why; a window not watching gets none",
+    "test": "a_watched_programs_pictures_come_by_number_within_a_budget",
+    "passes": true
+  },
+  {
+    "id": "state-program-pictures-budget",
+    "milestone": 17,
+    "title": "Past a state window's budget for pictures the one shown longest ago is let go of, and sent again when it's shown again",
+    "test": "a_state_window_lets_go_of_the_picture_shown_longest_ago_and_gets_it_again",
+    "passes": true
+  },
+  {
+    "id": "state-program-pictures-drawn",
+    "milestone": 17,
+    "title": "A state window's program part draws a program's pictures at their cells by line number, and a withheld one as a placeholder of its size saying why",
+    "test": "a_program_part_draws_pictures_and_says_why_one_is_withheld",
+    "passes": true
+  },
+  {
+    "id": "state-pictures-filled",
+    "milestone": 17,
+    "title": "A grid drawn from data gets its pictures' pixels from the bitmaps the client holds, as a frame's do",
+    "test": "a_grid_drawn_from_data_gets_its_pictures_pixels_from_what_is_held",
+    "passes": true
+  },
+  {
+    "id": "state-refusal-scoped",
+    "milestone": 17,
+    "title": "A refusal of lines that names its document, watch and lines (1.30) drops only what waited for those lines there: typing, Save and a copy waiting in another file or for other lines go on, and one from a server before 1.30 drops every wait and says so",
+    "test": "a_refusal_drops_only_what_waited_for_its_own_lines",
+    "passes": true
+  },
+  {
+    "id": "app-suite-state-mode",
+    "milestone": 17,
+    "title": "The App suite runs on the state route with harness/x test-state: each test's App is drawn by a state client's window from the server's state batches over an encoded connection, and its keys and presses reach the App only as the window's actions, so a frame-only assertion fails there; the failing tests are listed by surface and owner",
+    "test": "the_app_suites_state_mode_draws_and_types_through_a_state_window",
     "passes": true
   }
 ]

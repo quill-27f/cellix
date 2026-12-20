@@ -23,7 +23,9 @@ pub struct Theme {
     pub tint: Rgb,
     /// A wash of green, behind a hunk's Accept.
     pub accept_tint: Rgb,
-    /// What wants the reviewer: an agent waiting, a failed step.
+    /// What needs the person: an agent waiting, asking or blocked, a plan to approve. The
+    /// approval amber, since red means a failure and nothing else (#131); in the light theme a
+    /// shade deeper, as it's words on the bar too, where the pill's amber was 4.3 to 1.
     pub attention: Rgb,
     /// What waits for the person's leave: an agent asking to run something, a plan to
     /// approve. Amber, clear of a failure's red in both themes (#127).
@@ -452,6 +454,13 @@ impl Theme {
         }
     }
 
+    /// News: what waits for the person without needing them, a finished turn or run. It
+    /// wears the accent, as Desktop's unread marks do: once what needs you was amber (#131),
+    /// the yellow of what changed was too near it to tell the two apart in the light theme.
+    pub fn news(&self) -> Rgb {
+        self.accent
+    }
+
     /// A warning, beside an error in the deleted colour. Dark, graphite's yellow, quieter than
     /// its red; light, the attention colour, as it was.
     pub fn warning(&self) -> Rgb {
@@ -513,7 +522,7 @@ impl Theme {
             accent,
             tint: mix(base, accent, 0.13),
             accept_tint: mix(base, wash_green, 0.15),
-            attention: peach,
+            attention: Rgb(0x8E, 0x5F, 0x00),
             // Brighter than git_modified's brown, which a news bell wears (the ui-expert's
             // review of #127), and 4.5 to 1 for white words on it.
             approval: Rgb(0x9A, 0x67, 0x00),
@@ -646,9 +655,11 @@ impl Default for Theme {
         let dim = mix(sheet, text, 0.38);
         let accent = Rgb(0xb9, 0xa2, 0xf1);
         let ring = accent;
-        // Meaning: done and added, herdr's blocked for what needs you, graphite's yellow and
-        // red for what changed and what's removed or failed.
+        // Meaning: done and added, the approval amber for what needs you (#131; herdr's
+        // blocked red until then), graphite's yellow and red for what changed and what's
+        // removed or failed.
         let green = Rgb(0x4c, 0xc4, 0x8c);
+        // herdr's blocked red, now only the wash under a diff's removed lines.
         let blocked = Rgb(0xf0, 0x70, 0x5f);
         let yellow = Rgb(0xd8, 0xbe, 0x87);
         let red = Rgb(0xdc, 0x8c, 0x95);
@@ -683,7 +694,7 @@ impl Default for Theme {
             accent,
             tint: picked(sheet),
             accept_tint: mix(sheet, green, 0.15),
-            attention: blocked,
+            attention: Rgb(0xE3, 0xA9, 0x3E),
             approval: Rgb(0xE3, 0xA9, 0x3E),
             keyword: mauve,
             string: leaf,
@@ -1052,10 +1063,33 @@ mod tests {
             Rgb(0xb9, 0xa2, 0xf1),
             "the ring round a focused pane"
         );
+        // What needs you is the approval amber, not herdr's blocked red: red means a failure
+        // and nothing else (#131).
         assert_eq!(
             dark.attention,
-            Rgb(0xf0, 0x70, 0x5f),
-            "blocked: one needs you"
+            Rgb(0xe3, 0xa9, 0x3e),
+            "amber: one needs you"
+        );
+        assert_eq!(
+            dark.attention, dark.approval,
+            "one amber for what needs you"
+        );
+        // Light, the words that say something needs you read on every ground they're on, at
+        // the pill's hue a shade deeper (the pill's own amber was 4.3 to 1 on the bar).
+        let light = Theme::light();
+        for (name, ground) in [
+            ("the bar", light.bar.bg),
+            ("the sheet", light.text.bg),
+            ("a side pane", light.sidebar.bg),
+        ] {
+            let ratio = contrast(light.attention, ground);
+            assert!(ratio >= 4.5, "what needs you is {ratio:.2} to 1 on {name}");
+        }
+        let hue = |Rgb(r, g, b): Rgb| (i16::from(r) - i16::from(b), i16::from(g) - i16::from(b));
+        assert!(
+            hue(light.attention).0 > 120 && hue(light.attention).1 > 80,
+            "an amber, not a red: {:?}",
+            light.attention
         );
         assert_eq!(dark.git_added, Rgb(0x4c, 0xc4, 0x8c), "done, and added");
         assert_eq!(dark.git_modified, Rgb(0xd8, 0xbe, 0x87), "changed");

@@ -25,6 +25,8 @@ pub(super) struct Tunnel {
     /// address, so the port stays bound here and is never handed to another
     /// service. The route is kept only to map that address back.
     retired: Vec<Retired>,
+    /// Local ports an open page is still on. A retired one among them is never let go.
+    in_use: Vec<u16>,
     control: Control,
 }
 
@@ -52,6 +54,7 @@ impl Default for Tunnel {
             stop_error: None,
             changed: false,
             retired: Vec::new(),
+            in_use: Vec::new(),
             control: Route::ssh,
         }
     }
@@ -322,6 +325,30 @@ impl Tunnel {
         std::mem::take(&mut self.changed)
     }
 
+    /// Tell the tunnel which addresses pages are open on, each frame. A retired forward's
+    /// port is kept reserved, and mapped back, for as long as one of them is on it.
+    #[allow(dead_code)] // Called by the browser each frame.
+    pub fn pages_on<'a>(&mut self, urls: impl IntoIterator<Item = &'a str>) {
+        self.in_use = urls
+            .into_iter()
+            .filter_map(|u| Url::parse(u).ok()?.port())
+            .collect();
+        self.trim_retired();
+    }
+
+    /// Let the oldest retired ports go past the limit, except those a page is still on.
+    fn trim_retired(&mut self) {
+        let mut excess = self.retired.len().saturating_sub(MAX_RETIRED);
+        let in_use = &self.in_use;
+        self.retired.retain(|r| {
+            if excess > 0 && !in_use.contains(&r.route.port) {
+                excess -= 1;
+                return false;
+            }
+            true
+        });
+    }
+
     fn reap(&mut self) {
         let mut changed = false;
         for Stopping { route, result } in std::mem::take(&mut self.stopping) {
@@ -331,9 +358,7 @@ impl Tunnel {
                     changed = true;
                     let _hold = Reservation::bind(route.port).ok();
                     self.retired.push(Retired { route, _hold });
-                    if self.retired.len() > MAX_RETIRED {
-                        self.retired.remove(0);
-                    }
+                    self.trim_retired();
                 }
                 Ok(Err(why)) => {
                     changed = true;
@@ -679,6 +704,34 @@ pub(super) mod tests {
                 .ports()
                 .contains(&format!("localhost:{}", local_port(&page))),
             "the old port is not offered to pages again"
+        );
+    }
+
+    #[test]
+    fn a_port_stays_reserved_for_as_long_as_a_page_is_open_on_it() {
+        let mut tunnel = with_master(fine);
+        let page = open(&mut tunnel, "http://localhost:3000").unwrap();
+        assert!(tunnel.stop(3000));
+        settled(&mut tunnel);
+        for n in 0..(MAX_RETIRED as u16 + 1) {
+            tunnel.pages_on([page.as_str()]);
+            let remote = 4000 + n;
+            open(&mut tunnel, &format!("http://localhost:{remote}")).unwrap();
+            assert!(tunnel.stop(remote));
+            settled(&mut tunnel);
+            assert_ne!(
+                local_port(&open(&mut tunnel, "http://localhost:9").unwrap()),
+                local_port(&page),
+                "stop {n} gave the open page's port to another service"
+            );
+            assert!(tunnel.stop(9));
+            settled(&mut tunnel);
+        }
+        assert_eq!(tunnel.original(&page), "http://localhost:3000/");
+        tunnel.pages_on([]);
+        assert!(
+            tunnel.retired.len() <= MAX_RETIRED,
+            "once the page is closed the old ports are let go again"
         );
     }
 

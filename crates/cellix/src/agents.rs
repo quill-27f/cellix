@@ -1092,6 +1092,8 @@ impl Agents {
         let end = crate::measures::row_end(area, edge, measure);
         let scrolled = scrolled.min(self.last_top(area.h, agents));
         let order = ordered(agents);
+        // Whether any row shows a state at its end, so the rows keep that column's room.
+        let states = order.iter().any(|(row, _)| row.urgency != Urgency::Idle);
         let dim = Style {
             fg: theme.gutter.fg,
             ..theme.sidebar
@@ -1180,7 +1182,8 @@ impl Agents {
                     // started it.
                     let from = parent_of(row, agents).filter(|_| depth == 0);
                     let from = from.map(|parent| parent.name.as_str());
-                    draw_row(grid, (area, y, end), (row, depth, from), (measure, theme));
+                    let at = (area, y, end, states);
+                    draw_row(grid, at, (row, depth, from), (measure, theme));
                     grid.tag(
                         start,
                         RegionKind::ListRow,
@@ -1885,7 +1888,7 @@ fn shown_path(path: &str, home: Option<&str>) -> String {
 /// `row_end` (`row_end`).
 fn draw_row(
     grid: &mut Grid,
-    (area, y, row_end): (Rect, u16, f32),
+    (area, y, row_end, states): (Rect, u16, f32, bool),
     (row, depth, from): (&Row, u8, Option<&str>),
     (measure, theme): (&dyn Measure, &Theme),
 ) {
@@ -1976,8 +1979,14 @@ fn draw_row(
     // one column down the list: one kind of value to a column. At an idle row's end, its time
     // stood 139 px right of every other row's, in the column the states are in (the release
     // review of 0.12.0, m2-agents-urgency). Its letters keep the cells they had, before the
-    // chip's own.
-    let room = chip_width(measure) + AGO_GAP;
+    // chip's own. Where no row shows a state, there's no such column, and the times end at
+    // the row's end with every other row's last word: they stood 130 px short of it (#126,
+    // 14-agents).
+    let room = if states {
+        chip_width(measure) + AGO_GAP
+    } else {
+        0.0
+    };
     let end = row_end - room;
     let mut cells = f32::from(right) - room;
     let dim = Style {

@@ -260,7 +260,7 @@ fn only_the_lit_card_has_the_accent_and_a_suggestion_has_the_cards_ground() {
 
 /// Words a comment was made on that went are in the removed colour, as a diff's removed lines
 /// are: "Words gone", and what went in the words shown as they changed. Both were in the
-/// colour of what needs you (#f0705f), a colour that means something else. In both themes.
+/// colour of what needs you (#f0705f until #131), a colour that means something else. In both themes.
 #[test]
 fn words_that_went_are_in_the_removed_colour() {
     for light in [false, true] {

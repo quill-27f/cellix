@@ -4,6 +4,9 @@
 #   harness/x check            fmt, clippy, all tests: the gate before every commit
 #   harness/x desktop          Desktop's fmt, Clippy and tests, with the CLI it runs built first
 #   harness/x test [args]      cargo test
+#   harness/x test-state [args]  the App suite on the state route (#115 step 5): every App a
+#                              test makes is drawn by a state client's window, through the
+#                              server's state route; target/test-state/gaps.md lists what fails
 #   harness/x build [args]     cargo build
 #   harness/x run [args]       cargo run -p cellix
 #   harness/x snapshot <workspace> <out.png> [review|file] [columns] [rows]
@@ -99,6 +102,9 @@ case $task in
     echo "check's tests, by part:"
     sed 's/^/  /' "$timings" ;;
   test) own_cache; guard test cargo test --workspace "$@" ;;
+  test-state)
+    own_cache
+    STATE_RUN="harness/guard.sh --label test-state --" harness/state_run.sh target/test-state "$@" ;;
   desktop)
     # Desktop is a Cargo workspace of its own, so check's commands never reach it, and it
     # broke after a merge while verify passed. Its guest tests run the CLI at
