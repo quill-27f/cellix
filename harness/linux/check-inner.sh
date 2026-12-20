@@ -26,6 +26,11 @@ git -c user.email=t@t -c user.name=t commit -qm tree
 ln -s "$CARGO_TARGET_DIR" target
 echo "jobs=$CARGO_BUILD_JOBS test_threads=$RUST_TEST_THREADS"
 df -T "${CARGO_HOME:-$HOME/.cargo}" "$CARGO_TARGET_DIR" "$src" "$out"
+# Stale units and incremental sessions out of the target first, under the check's lock, so
+# no build is reading them (prune.sh). It held 68 GB on 2026-12-20, with nothing pruning it.
+bash "${CELLIX_CHECK_PRUNE:-/prune.sh}" "$CARGO_TARGET_DIR" >"$out/prune.log" 2>&1 ||
+    echo "prune failed (exit $?)" >>"$out/prune.log"
+cat "$out/prune.log"
 status=0
 check() {
     local file=$out/$1.log

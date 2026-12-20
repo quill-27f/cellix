@@ -5718,3 +5718,23 @@ Done:
 - `harness/linux/check-inner.sh` now touches `desktop/src/main.rs` before each Desktop step. A step whose log has no "Checking cellix-desktop" or "Compiling cellix-desktop" line now fails, naming its log.
 - Where the tree is and where logs go can now be set by the environment, with the container's paths as defaults (`CELLIX_CHECK_SRC`, `CELLIX_CHECK_OUT`), so `test-check.sh` can run it.
 - Red first: `test-check.sh` runs the inner check with a stand-in cargo that prints nothing. It failed against the old script (passed when it should fail) and now fails naming both Desktop steps. A stand-in that says it checked and compiled Desktop passes, and `main.rs` is newer after.
+
+## 2026-12-20 · The Linux check prunes its target volume and gives OrbStack's disk back to the Mac
+
+Done:
+- The check's target volume, `cellix-server-linux-target`, had grown to 68 GB, since nothing pruned it. OrbStack's disk image on the Mac grows with it, and the Mac ran under the guard's floor. claude-2 cleared it by hand.
+- New `harness/linux/prune.sh` runs inside the check's container under its lock on the target, before any build. It acts only when the Mac is under the guard's floor (`CELLIX_GUARD_PRUNE_GB`, 30) or the target holds more than `CELLIX_CHECK_TARGET_GB` (40). Then, in each of cargo's own profiles, never through a link, it removes:
+  - Unit folders (`build/<crate>/<hash>`) with nothing written in 12 hours, but only when a build has written another unit of the same crate in those 12 hours.
+  - Incremental sessions left alone for an hour.
+  - `check.sh` reads the Mac's free disk and passes it in.
+- Pruning by age alone would have taken 918 of Desktop's 996 units. Cargo writes nothing into a unit that is still fresh, so they were old but in use, and every check after a prune would rebuild them. The rule above takes only units that a newer one of the same crate replaced: 31 of Desktop's, today.
+- After a prune, `check.sh` trims OrbStack's filesystem from a privileged container, the way claude-2 did (`nsenter -t 1 -m -- fstrim -av`): deleted files free nothing on the Mac until then. The check's own result stands either way. Its line goes in the run's `prune.log`.
+- Tests:
+  - New `harness/linux/test-prune.sh`, run by `harness/x check`:
+    - Red against a prune that does nothing.
+    - Passes under the Mac's bash 3.2, current bash, and the check's image.
+    - It covers when it prunes (floor, size, an unread disk, room to spare) and what stays: a unit still being written, a crate's only unit, names that aren't hashes, the older layout, a folder with no `.cargo-lock` (taking that check out fails the test), and a profile through a link.
+  - `test-check.sh` checks that the Mac's free space is passed in. It checks that a trim follows a prune and none follows no prune, with the check's exit kept. It checks that the inner check prunes before it builds. It is red against the old scripts.
+- On the real volume, read-only: the prune's look takes half a second (21 GB).
+
+Unverified: a real check run that prunes and trims. Today's volume is under both limits.
