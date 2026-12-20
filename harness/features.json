@@ -14145,6 +14145,20 @@
     "passes": true
   },
   {
+    "id": "ports-list",
+    "milestone": 17,
+    "title": "The Ports tab lists the ports the workspace's programs listen on and the ports a window forwards, each with Open in browser and Stop forwarding, and says Open and Stop where the pane is narrow",
+    "test": "a_forwarded_port_shows_where_and_can_be_stopped",
+    "passes": true
+  },
+  {
+    "id": "ports-wire-1-24",
+    "milestone": 17,
+    "title": "A window of 1.24 reports its forwards and is told to stop one; a window before 1.24 is neither listed nor sent the message",
+    "test": "a_window_before_1_24_is_neither_listed_nor_told_to_stop_a_forward",
+    "passes": true
+  },
+  {
     "id": "harness-words-goal-not-steps",
     "milestone": 17,
     "title": "The harness tells its agents the goal, the reasons and what done looks like: delegating is the lead's call, finished work is checked once, and no steps are fixed",
@@ -14418,6 +14432,27 @@
     "passes": true
   },
   {
+    "id": "files-offered-to-window",
+    "milestone": 17,
+    "title": "A window that opens files on its own computer is offered Reveal, Open with Default App and Open in Browser, and a terminal window is not",
+    "test": "a_window_that_opens_files_on_its_own_computer_is_offered_them",
+    "passes": true
+  },
+  {
+    "id": "files-pulled-in-chunks",
+    "milestone": 17,
+    "title": "A file on the server is offered to the window and read a chunk at a time, a folder entry by entry, and only inside the workspace",
+    "test": "a_file_is_offered_to_the_window_and_read_a_chunk_at_a_time",
+    "passes": true
+  },
+  {
+    "id": "files-upload-private-until-commit",
+    "milestone": 17,
+    "title": "A dropped file stays private until Commit; cancelling removes the partial file",
+    "test": "a_drop_stays_private_until_commit_and_cancellation_removes_the_partial_file",
+    "passes": true
+  },
+  {
     "id": "state-window-look",
     "milestone": 17,
     "title": "A state window draws its tab and status rows in the theme its client sets from the person's own appearance, dark or light, with the client's measure lent for each draw and input",
@@ -14684,6 +14719,20 @@
     "passes": true
   },
   {
+    "id": "terminal-find-zoomed-match-clear-of-bar",
+    "milestone": 17,
+    "title": "A zoomed terminal's match is kept clear of the Find bar by where its row is drawn, not its number, and a press on it lands on its line (Codex, batch 7's review, 9)",
+    "test": "a_zoomed_terminal_match_under_the_find_bar_is_drawn_below_it",
+    "passes": true
+  },
+  {
+    "id": "terminal-find-short-screen-match-fits",
+    "milestone": 17,
+    "title": "On a terminal too short for the bar and a row of air above its match, the match is drawn only as much lower as keeps it in sight (Codex, batch 7's review, 9)",
+    "test": "a_match_under_the_find_bar_on_a_short_terminal_is_lifted_only_as_far_as_it_fits",
+    "passes": true
+  },
+  {
     "id": "browser-geo-edge",
     "milestone": 17,
     "title": "A geolocation at the edge of the integers is refused without overflow",
@@ -14759,6 +14808,69 @@
     "milestone": 17,
     "title": "The server refuses a single line longer than a batch may carry, saying which and how long, rather than send it in one message past what a frame holds",
     "test": "a_line_too_long_for_a_batch_is_refused_and_said",
+    "passes": true
+  },
+  {
+    "id": "upload-linked-folder-refused",
+    "milestone": 17,
+    "title": "An upload into a folder chosen through a link is refused, whether the link leaves the workspace or not: the folder is opened without following links from the workspace's own",
+    "test": "an_upload_into_a_linked_folder_is_refused",
+    "passes": true
+  },
+  {
+    "id": "upload-replies-carry-id",
+    "milestone": 17,
+    "title": "A late reply to a cancelled upload is nothing to the next one",
+    "test": "a_late_reply_to_a_cancelled_upload_is_ignored",
+    "passes": true
+  },
+  {
+    "id": "download-folder-skips-unoffered",
+    "milestone": 17,
+    "title": "A folder with a link, a socket and an odd name downloads without them and says how many were left out",
+    "test": "a_folder_with_a_link_a_socket_and_an_odd_name_comes_without_them",
+    "passes": true
+  },
+  {
+    "id": "copy-read-only-marked",
+    "milestone": 17,
+    "title": "A copy opened on this computer is read-only and carries the Mac's quarantine mark; a download is writable; links and installers aren't opened for the person",
+    "test": "a_copy_is_read_only_and_marked_but_a_download_is_writable",
+    "passes": true
+  },
+  {
+    "id": "copy-over-limit-stops",
+    "milestone": 17,
+    "title": "A copy over the limit stops, says the limit and leaves nothing",
+    "test": "a_copy_over_the_limit_stops_and_says_so",
+    "passes": true
+  },
+  {
+    "id": "upload-waits-in-its-own-folder",
+    "milestone": 17,
+    "title": "An upload waits in the folder it lands in, with no name or a hidden one, and is published whole by a link that can't overwrite, in an ordinary file's mode",
+    "test": "an_upload_waits_in_its_own_folder_and_is_published_whole_and_never_over_a_name",
+    "passes": true
+  },
+  {
+    "id": "copy-unreadable-file-says-why",
+    "milestone": 17,
+    "title": "A file the server may not read stops a folder copy with its reason instead of being counted with the links left out",
+    "test": "a_file_the_server_cannot_read_stops_the_copy_with_its_reason",
+    "passes": true
+  },
+  {
+    "id": "upload-stale-written-ignored-by-banner",
+    "milestone": 17,
+    "title": "A late Written for a cancelled upload leaves the next upload's banner alone",
+    "test": "a_late_written_for_a_cancelled_upload_leaves_the_next_ones_banner_alone",
+    "passes": true
+  },
+  {
+    "id": "copy-cancel-through-the-view",
+    "milestone": 17,
+    "title": "Cancel on a copy to this computer stops it, removes what came and says so; Reveal says it is showing a copy, not that it opened one",
+    "test": "cancelling_a_copy_to_this_computer_removes_it_and_says_so",
     "passes": true
   }
 ]

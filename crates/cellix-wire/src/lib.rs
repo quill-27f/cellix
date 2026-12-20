@@ -13,6 +13,7 @@ use serde::de::DeserializeOwned;
 
 pub mod browser;
 mod conn;
+pub mod files;
 mod frames;
 pub mod grid;
 mod history;
@@ -30,9 +31,9 @@ pub use frames::{BitmapHead, CellRun, Frame, GridMeta, PaintEdit, ScrollHint};
 pub use history::{Decoder, Encoder};
 pub use msg::{
     BarPlace, ByeReason, Caps, Chrome, ClientKind, ClientMsg, Display, DisplayChange, Dropped,
-    FileItem, Hello, Input, Key, Keyboard, Link, Mods, MouseKind, NotifyKind, Paste, Picture,
-    Pointer, RefuseReason, Refused, ServerMsg, SettingsScope, StatusItems, Tier, ViewFacts,
-    Welcome, WireCommand, WorkspaceAsk, key_event,
+    FileItem, Forward, Hello, Input, Key, Keyboard, Link, Mods, MouseKind, NotifyKind, Paste,
+    Picture, Pointer, RefuseReason, Refused, ServerMsg, SettingsScope, StatusItems, Tier,
+    ViewFacts, Welcome, WireCommand, WorkspaceAsk, key_event,
 };
 pub use summary::{
     AboveTab, AgentRow, InboxItem, InboxKind, InboxTarget, QuitResult, QuitState, StatusRoom,
@@ -43,7 +44,9 @@ pub use summary::{
 /// different majors don't talk past the handshake.
 pub const MAJOR: u16 = 1;
 /// The protocol's minor version: an addition bumps it.
-pub const MINOR: u16 = 22;
+pub const MINOR: u16 = 24;
+/// The first minor whose window reports its forwards and can be told to stop one (Ports).
+pub const FORWARDS_SINCE: u16 = 24;
 /// Keep the work a single wheel message can request within a Desktop scroll.
 pub const MAX_WHEEL_STEPS: u8 = 64;
 /// The first line a client writes on the folder's socket, before the binary protocol.

@@ -466,6 +466,7 @@ pub enum WireCommand {
 pub enum ClientMsg {
     /// The first message on every connection. Frozen.
     Hello(Hello),
+    Files(crate::files::Request),
     Input(Input),
     /// The client's display changed: size, cell pixels, interface size, row height, tier, link.
     Resize(Display),
@@ -495,6 +496,10 @@ pub enum ClientMsg {
     Command(WireCommand),
     /// A remote Desktop's private profile, outside the agent protocol (1.12).
     Profile(crate::profile::Request),
+    /// The remote ports this client forwards to its own machine over its SSH link, sent when
+    /// they change and again when it connects: the Ports list shows them and offers to stop
+    /// them (1.24).
+    Forwards(Vec<Forward>),
     /// The client has applied the frame of this number.
     Ack {
         seq: u64,
@@ -518,6 +523,16 @@ pub enum ClientMsg {
     },
     #[serde(other)]
     Unknown,
+}
+
+/// A port on the workspace's machine that a client forwards to its own, and where it listens
+/// there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Forward {
+    /// The port on the machine the server runs on.
+    pub remote: u16,
+    /// The port the client listens on, on its own machine.
+    pub local: u16,
 }
 
 /// The pointer's shape over what's under it, as CSS names them.
@@ -693,6 +708,7 @@ pub struct DisplayChange {
 pub enum ServerMsg {
     /// The answer to `Hello`. Frozen.
     Welcome(Welcome),
+    Files(crate::files::Reply),
     /// The answer to `Hello` when they can't talk. Frozen.
     Refused(Refused),
     Frame(Frame),
@@ -703,6 +719,9 @@ pub enum ServerMsg {
     },
     BrowserAction(crate::browser::Task),
     Profile(crate::profile::Reply),
+    /// The person pressed Stop forwarding on this remote port: the client that forwards it
+    /// cancels the forward (1.24).
+    StopForward(u16),
     /// A picture's header; its bytes follow in a frame of their own.
     Bitmap(BitmapHead),
     /// Pictures the client may let go of: no frame names them any more.

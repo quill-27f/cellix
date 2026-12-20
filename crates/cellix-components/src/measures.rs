@@ -423,6 +423,21 @@ pub fn button_width(label: &str, measure: &dyn Measure) -> u16 {
     width.max(3)
 }
 
+/// `text` cut at its end with "…" until it fits `room` cells.
+pub fn elide(text: &str, room: f32, measure: &dyn Measure) -> String {
+    if measure.width(text, Font::default()) <= room {
+        return text.to_string();
+    }
+    let mut chars: Vec<char> = text.chars().collect();
+    while chars.pop().is_some() {
+        let tried = format!("{}…", chars.iter().collect::<String>().trim_end());
+        if measure.width(&tried, Font::default()) <= room {
+            return tried;
+        }
+    }
+    String::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

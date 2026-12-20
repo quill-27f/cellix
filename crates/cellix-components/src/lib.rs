@@ -7,6 +7,7 @@ pub mod icons;
 pub mod keys;
 pub mod look;
 pub mod measures;
+pub mod ports;
 pub mod state;
 pub mod support;
 pub mod terminal;

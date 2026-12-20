@@ -1,0 +1,204 @@
+//! The Ports tab, driven through the app and read off the drawn grid: a real program's port
+//! appears with its tab and command, Open in browser asks the window for the page, and Stop
+//! forwarding asks it to cancel the forward it reported.
+
+use std::time::{Duration, Instant};
+
+use cellix_input::{Command, Event, Mods, MouseEvent, MouseKind};
+use cellix_render::Grid;
+
+use super::App;
+use crate::ports::Listener;
+
+fn screen(app: &App) -> Grid {
+    let mut grid = Grid::new(app.size().0, app.size().1, app.background());
+    app.draw(&mut grid);
+    grid
+}
+
+fn mouse(kind: MouseKind, x: u16, y: u16) -> Event {
+    Event::Mouse(MouseEvent {
+        kind,
+        x,
+        y,
+        fine_x: x as f32,
+        fine_y: y as f32 + 0.5,
+        mods: Mods::default(),
+    })
+}
+
+/// Where `words` start on the screen.
+fn find(app: &App, words: &str) -> (u16, u16) {
+    let grid = screen(app);
+    for y in 0..grid.height() {
+        if let Some(at) = grid.row_text(y).find(words) {
+            let x = grid.row_text(y)[..at].chars().count() as u16;
+            return (x, y);
+        }
+    }
+    panic!("no {words:?} on\n{}", grid.text());
+}
+
+fn press(app: &mut App, words: &str) {
+    let (x, y) = find(app, words);
+    app.handle(mouse(MouseKind::Move, x + 1, y));
+    app.handle(mouse(MouseKind::Left, x + 1, y));
+}
+
+fn project() -> (tempfile::TempDir, App) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (220, 40));
+    app.view.native_browser = true;
+    // Room for a row's forward, its program and its tab beside the buttons.
+    app.dock.width = Some(150);
+    (dir, app)
+}
+
+fn dev_server(port: u16) -> Listener {
+    Listener {
+        port,
+        tab: "Terminal".into(),
+        command: "node server.js".into(),
+    }
+}
+
+/// A port a program listens on is a row with the program and its tab; Open in browser asks
+/// the window to open it, which forwards it where the window is on another machine.
+#[test]
+fn a_listening_port_is_a_row_that_opens_in_the_window_s_browser() {
+    let (_dir, mut app) = project();
+    app.run(Command::ShowPorts);
+    assert!(
+        screen(&app).text().contains("No ports yet"),
+        "{}",
+        screen(&app).text()
+    );
+    assert!(
+        screen(&app)
+            .text()
+            .contains("Start a dev server in a terminal"),
+        "the empty list says the next step"
+    );
+    app.set_listeners(vec![dev_server(5173)]);
+    let text = screen(&app).text();
+    assert!(text.contains("PORTS · 1"), "the list has a heading: {text}");
+    assert!(text.contains("5173"), "{text}");
+    assert!(text.contains("node server.js"), "{text}");
+    assert!(text.contains("Terminal"), "{text}");
+    assert!(!text.contains("Stop forwarding"), "not forwarded: {text}");
+    press(&mut app, "Open in browser");
+    assert_eq!(
+        app.take_outgoing(0).page_request,
+        Some(("http://localhost:5173".to_string(), None))
+    );
+}
+
+/// A forwarded port says where it's forwarded, and Stop forwarding asks the window that
+/// forwards it to cancel; a forward of a port nothing listens on any more stays to be stopped.
+#[test]
+fn a_forwarded_port_shows_where_and_can_be_stopped() {
+    let (_dir, mut app) = project();
+    app.set_listeners(vec![dev_server(5173)]);
+    app.view.forwards = vec![(5173, 51001), (8080, 51002)];
+    app.run(Command::ShowPorts);
+    let text = screen(&app).text();
+    assert!(text.contains("localhost:51001"), "{text}");
+    assert!(text.contains("nothing listens on 8080 yet"), "{text}");
+    assert_eq!(text.matches("Stop forwarding").count(), 2, "{text}");
+    // The row of 8080 is the second.
+    let (x, y) = find(&app, "8080");
+    let (_, buttons) = app.port_buttons_at(y).expect("buttons");
+    let stop = buttons
+        .0
+        .iter()
+        .find(|(action, _)| *action == cellix_components::ports::PortAction::Stop)
+        .map(|(_, chip)| *chip)
+        .expect("a stop button");
+    assert!(x < stop.x);
+    // Open on a port nothing listens on does nothing: it would open a page that isn't there.
+    let open = buttons
+        .0
+        .iter()
+        .find(|(action, _)| *action == cellix_components::ports::PortAction::Open)
+        .map(|(_, chip)| *chip)
+        .expect("an open button");
+    app.handle(mouse(MouseKind::Left, open.x + 1, y));
+    assert!(app.take_outgoing(0).page_request.is_none());
+    // Nor does a window that draws the list itself get past it: Open on the dead port, or Stop
+    // on a port this window doesn't forward, is nothing.
+    app.port_act(8080, cellix_components::ports::PortAction::Open);
+    assert!(app.take_outgoing(0).page_request.is_none());
+    app.port_act(5173, cellix_components::ports::PortAction::Stop);
+    assert_eq!(
+        app.take_outgoing(0).stop_forward,
+        Some(5173),
+        "5173 is forwarded"
+    );
+    app.port_act(3000, cellix_components::ports::PortAction::Stop);
+    assert!(app.take_outgoing(0).stop_forward.is_none(), "no such row");
+    app.handle(mouse(MouseKind::Move, stop.x + 1, y));
+    app.handle(mouse(MouseKind::Left, stop.x + 1, y));
+    assert_eq!(app.take_outgoing(0).stop_forward, Some(8080));
+    assert!(app.take_outgoing(0).stop_forward.is_none());
+}
+
+/// A narrow pane says "Open" and "Stop" where the whole words don't fit; a narrower one keeps
+/// the number and shows a row's buttons only under the pointer.
+#[test]
+fn a_narrow_pane_shortens_the_buttons_and_a_narrower_one_shows_them_under_the_pointer() {
+    let (_dir, mut app) = project();
+    app.dock.width = Some(46);
+    app.set_listeners(vec![dev_server(5173)]);
+    app.view.forwards = vec![(5173, 51001)];
+    app.run(Command::ShowPorts);
+    let text = screen(&app).text();
+    assert!(text.contains("[Open]") && text.contains("[Stop]"), "{text}");
+    assert!(!text.contains("Open in browser"), "{text}");
+    press(&mut app, "[Stop]");
+    assert_eq!(app.take_outgoing(0).stop_forward, Some(5173));
+
+    app.dock.width = Some(26);
+    app.handle(mouse(MouseKind::Move, 0, 0));
+    let text = screen(&app).text();
+    assert!(text.contains("5173"), "{text}");
+    // A port is never cut: the program goes first, then "localhost:", never a digit.
+    assert!(text.contains("51001"), "{text}");
+    assert!(!text.contains("5100…"), "{text}");
+    assert!(
+        !text.contains("[Stop"),
+        "buttons wait for the pointer: {text}"
+    );
+    let (x, y) = find(&app, "5173");
+    app.handle(mouse(MouseKind::Move, x + 1, y));
+    let text = screen(&app).text();
+    assert!(text.contains("5173") && text.contains("[Stop]"), "{text}");
+}
+
+/// A real program in a tab: its port is found by the app's own look, with the command that
+/// holds it.
+#[test]
+fn a_port_a_real_program_listens_on_is_found() {
+    let (_dir, mut app) = project();
+    let port = {
+        let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        socket.local_addr().unwrap().port()
+    };
+    let serve = format!(
+        "python3 -c 'import socket,time; s=socket.socket(); s.bind((\"127.0.0.1\",{port})); \
+         s.listen(); time.sleep(120)' & wait"
+    );
+    app.start_stand_in("Terminal", &serve);
+    app.run(Command::ShowPorts);
+    let deadline = Instant::now() + Duration::from_secs(40);
+    while !screen(&app).text().contains(&port.to_string()) {
+        assert!(
+            Instant::now() < deadline,
+            "never found {port}\n{}",
+            screen(&app).text()
+        );
+        app.poll();
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let text = screen(&app).text();
+    assert!(text.contains("python"), "{text}");
+}

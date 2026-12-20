@@ -1386,6 +1386,243 @@ fn a_named_file_carries_its_line() {
     assert_eq!(super::named_file(root, "odd:7"), (root.join("odd:7"), None));
 }
 
+fn file_window(core: &mut Core, minor: u16) -> ClientConn {
+    file_window_on(core, minor, cellix_wire::Link::Remote)
+}
+
+fn file_window_on(core: &mut Core, minor: u16, link: cellix_wire::Link) -> ClientConn {
+    let (server, mut client) = Pipe::pair();
+    let ClientMsg::Hello(mut greeting) = hello(cellix_wire::MAJOR, None, (120, 32)) else {
+        unreachable!()
+    };
+    greeting.minor = minor;
+    greeting.client = ClientKind::Desktop;
+    greeting.display.link = link;
+    client.send(&ClientMsg::Hello(greeting)).unwrap();
+    core.connect(server).unwrap();
+    core.step(Instant::now());
+    Held::default().take(&mut client, true);
+    client
+}
+
+fn exchange(
+    core: &mut Core,
+    client: &mut ClientConn,
+    request: cellix_wire::files::Request,
+) -> Option<cellix_wire::files::Reply> {
+    client.send(&ClientMsg::Files(request)).unwrap();
+    core.step(Instant::now());
+    let mut reply = None;
+    while let Some(msg) = client.try_recv() {
+        // Only the files answer matters here; frames are not applied, so no
+        // mirror has to follow the base across calls.
+        if let ServerMsg::Files(r) = msg {
+            reply = Some(r);
+        }
+    }
+    reply
+}
+
+#[test]
+fn a_drop_stays_private_until_commit_and_cancellation_removes_the_partial_file() {
+    use cellix_wire::files::{MAX_UPLOAD, Reply::*, Request::*};
+    let (dir, mut core) = core();
+    let name = "été 1.txt".to_string();
+    let begin = Upload {
+        id: 5,
+        name: name.clone(),
+        size: 3,
+    };
+    let path = dir.path().join(&name);
+    let mut old = file_window(&mut core, 13);
+    assert_eq!(exchange(&mut core, &mut old, begin.clone()), None);
+    let mut client = file_window(&mut core, 24);
+    let mut send = |r| exchange(&mut core, &mut client, r);
+    for request in [
+        Upload {
+            id: 5,
+            name: "../escape".into(),
+            size: 1,
+        },
+        Upload {
+            id: 5,
+            name: name.clone(),
+            size: MAX_UPLOAD + 1,
+        },
+    ] {
+        assert!(matches!(send(request), Some(UploadFailed { .. })));
+    }
+    let count = || dir.path().read_dir().unwrap().count();
+    let before = count();
+    assert_eq!(
+        send(begin.clone()),
+        Some(Written {
+            id: 5,
+            bytes: 0,
+            to: "the workspace".into()
+        })
+    );
+    assert_eq!(
+        send(Write(vec![0, 255])),
+        Some(Written {
+            id: 5,
+            bytes: 2,
+            to: String::new()
+        })
+    );
+    assert!(!path.exists());
+    // The bytes wait with no name, or a hidden one, in the folder they land in: nothing shows
+    // under the real name while it goes up, and Cancel takes the hidden one away.
+    let waiting: Vec<String> = dir
+        .path()
+        .read_dir()
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with(".cellix-upload-"))
+        .collect();
+    assert_eq!(count(), before + waiting.len());
+    assert_eq!(send(CancelUpload), None);
+    assert_eq!(count(), before);
+    assert_eq!(
+        send(begin.clone()),
+        Some(Written {
+            id: 5,
+            bytes: 0,
+            to: "the workspace".into()
+        })
+    );
+    assert!(matches!(send(Commit), Some(UploadFailed { .. })));
+    assert_eq!(
+        send(begin.clone()),
+        Some(Written {
+            id: 5,
+            bytes: 0,
+            to: "the workspace".into()
+        })
+    );
+    assert_eq!(
+        send(Write(vec![0, 255, 1])),
+        Some(Written {
+            id: 5,
+            bytes: 3,
+            to: String::new()
+        })
+    );
+    assert!(!path.exists());
+    assert_eq!(send(Commit), Some(Uploaded { id: 5, name }));
+    assert!(matches!(send(begin), Some(UploadFailed { .. })));
+    assert_eq!(std::fs::read(path).unwrap(), [0, 255, 1]);
+}
+
+/// What the workspace's person asked to open on their own computer, as the server sends it: a
+/// file on another machine is offered and read a chunk at a time by the window; on the window's
+/// own machine it's the path to open; a path outside the workspace is refused; a window before
+/// 1.24 is sent nothing (#106).
+#[test]
+fn a_file_is_offered_to_the_window_and_read_a_chunk_at_a_time() {
+    use cellix_wire::files::{Open, Reply, Request};
+    let (dir, mut core) = core();
+    let notes = dir.path().join("notes.txt");
+    let notes = dunce::canonicalize(notes).unwrap();
+    std::fs::create_dir(dir.path().join("folder")).unwrap();
+    std::fs::write(dir.path().join("folder/a.txt"), "aa").unwrap();
+    let offer = |core: &mut Core, client: &mut ClientConn, path: std::path::PathBuf| {
+        let view = core.clients[0].view;
+        core.app.with_view(view, |app| {
+            app.view.file_offer = Some((Open::Download, path))
+        });
+        core.step(Instant::now());
+        let mut held = Held::default();
+        held.take(client, true);
+        held.said.into_iter().find_map(|m| match m {
+            ServerMsg::Files(reply) => Some(reply),
+            _ => None,
+        })
+    };
+    let mut client = file_window(&mut core, 24);
+    let Some(Reply::Offer { id, action, name }) = offer(&mut core, &mut client, notes.clone())
+    else {
+        panic!("no offer")
+    };
+    assert_eq!((action, name.as_str()), (Open::Download, "notes.txt"));
+    assert_eq!(
+        exchange(&mut core, &mut client, Request::Next { id }),
+        Some(Reply::Entry {
+            id,
+            path: String::new(),
+            size: Some(4)
+        })
+    );
+    assert_eq!(
+        exchange(&mut core, &mut client, Request::Next { id }),
+        Some(Reply::Data {
+            id,
+            bytes: b"one\n".to_vec()
+        })
+    );
+    assert_eq!(
+        exchange(&mut core, &mut client, Request::Next { id }),
+        Some(Reply::Done { id, left_out: 0 })
+    );
+    // A folder comes as its entries, each with its path under the folder.
+    let Some(Reply::Offer { id, .. }) = offer(
+        &mut core,
+        &mut client,
+        notes.parent().unwrap().join("folder"),
+    ) else {
+        panic!("no folder offer")
+    };
+    let mut seen = Vec::new();
+    loop {
+        match exchange(&mut core, &mut client, Request::Next { id }) {
+            Some(Reply::Done { .. }) => break,
+            Some(Reply::Entry { path, size, .. }) => seen.push((path, size)),
+            Some(Reply::Data { bytes, .. }) => seen.push(("data".into(), Some(bytes.len() as u64))),
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(
+        seen,
+        [
+            (String::new(), None),
+            ("a.txt".to_string(), Some(2)),
+            ("data".to_string(), Some(2))
+        ]
+    );
+    // Outside the workspace: refused, nothing read.
+    let outside = std::path::PathBuf::from("/etc/hosts");
+    assert!(matches!(
+        offer(&mut core, &mut client, outside),
+        Some(Reply::Failed { .. })
+    ));
+    // On the window's own machine it opens the path itself.
+    let (dir2, mut core2) = self::core();
+    let mut local = file_window_on(&mut core2, 24, cellix_wire::Link::Local);
+    let path = dunce::canonicalize(dir2.path()).unwrap().join("notes.txt");
+    let view = core2.clients[0].view;
+    core2.app.with_view(view, |app| {
+        app.view.file_offer = Some((Open::Reveal, path.clone()))
+    });
+    core2.step(Instant::now());
+    let mut held = Held::default();
+    held.take(&mut local, true);
+    assert!(held.said.iter().any(|m| matches!(m,
+        ServerMsg::Files(Reply::Open { action: Open::Reveal, target })
+            if *target == path.display().to_string())));
+    // Before 1.24: nothing.
+    let (dir3, mut core3) = self::core();
+    let mut old = file_window(&mut core3, 13);
+    let view = core3.clients[0].view;
+    let path = dunce::canonicalize(dir3.path()).unwrap().join("notes.txt");
+    core3.app.with_view(view, |app| {
+        app.view.file_offer = Some((Open::Download, path))
+    });
+    core3.step(Instant::now());
+    let mut held = Held::default();
+    held.take(&mut old, true);
+    assert!(!held.said.iter().any(|m| matches!(m, ServerMsg::Files(_))));
+}
+
 /// An agent's question is its own kind from wire 1.21 (#127); a client before that is sent it
 /// as a request for leave, which it already raises as needing the person.
 #[test]

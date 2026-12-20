@@ -175,6 +175,12 @@ fn golden_bytes() -> Vec<u8> {
     });
     cellix_wire::write(&mut out, &request, false).unwrap();
     cellix_wire::write(&mut out, &reply, false).unwrap();
+    let forwards = ClientMsg::Forwards(vec![cellix_wire::Forward {
+        remote: 5173,
+        local: 51001,
+    }]);
+    cellix_wire::write(&mut out, &forwards, false).unwrap();
+    cellix_wire::write(&mut out, &ServerMsg::StopForward(5173), false).unwrap();
     let mut grid = golden_grid();
     grid.tag_since(
         0,
@@ -194,7 +200,11 @@ fn golden_bytes() -> Vec<u8> {
     typed.cursor = Some((4, 0));
     let (frame, _) = sender.frame(&typed, None, &mut sent).unwrap();
     cellix_wire::write(&mut out, &ServerMsg::Frame(frame), false).unwrap();
-    for msg in golden_state().into_iter().chain(golden_tree()) {
+    for msg in golden_state()
+        .into_iter()
+        .chain(golden_tree())
+        .chain(golden_files())
+    {
         match msg {
             Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
             Either::Server(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
@@ -583,6 +593,7 @@ fn the_encoding_of_the_golden_grid_is_unchanged() {
     replay(include_bytes!("golden/wire-1.5.bin"), true);
     replay(include_bytes!("golden/wire-1.11.bin"), true);
     replay(include_bytes!("golden/wire-1.12.bin"), true);
+    replay(include_bytes!("golden/wire-1.13.bin"), true);
     replay(include_bytes!("golden/wire-1.16.bin"), true);
 }
 
@@ -804,6 +815,93 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
         rmp_serde::to_vec_named(&plain).unwrap(),
         rmp_serde::to_vec_named(&old).unwrap()
     );
+}
+
+#[test]
+fn file_transfers_require_wire_1_24_and_round_trip() {
+    const { assert!(cellix_wire::MINOR >= cellix_wire::files::SINCE) };
+    let mut previous = &include_bytes!("golden/wire-1.13.bin")[..];
+    let cellix_wire::Incoming::Msg(bytes) = cellix_wire::read(&mut previous).unwrap() else {
+        panic!()
+    };
+    let ClientMsg::Hello(hello) = cellix_wire::decode(&bytes).unwrap() else {
+        panic!()
+    };
+    assert!(hello.minor < cellix_wire::files::SINCE);
+    for msg in golden_files() {
+        match msg {
+            Either::Client(m) => assert_eq!(
+                cellix_wire::decode::<ClientMsg>(&cellix_wire::encode(&m).unwrap()).unwrap(),
+                m
+            ),
+            Either::Server(m) => assert_eq!(
+                cellix_wire::decode::<ServerMsg>(&cellix_wire::encode(&m).unwrap()).unwrap(),
+                m
+            ),
+        }
+    }
+}
+
+fn golden_files() -> Vec<Either> {
+    use cellix_wire::files::{Open, Reply, Request};
+    let client = |m| Either::Client(ClientMsg::Files(m));
+    let server = |m| Either::Server(ServerMsg::Files(m));
+    let name = "été 1.txt".to_owned();
+    vec![
+        server(Reply::Open {
+            action: Open::Browser,
+            target: "https://example.org/".into(),
+        }),
+        client(Request::Upload {
+            id: 7,
+            name: name.clone(),
+            size: 2,
+        }),
+        server(Reply::Written {
+            id: 7,
+            bytes: 0,
+            to: "docs".into(),
+        }),
+        client(Request::Write(vec![0, 255])),
+        server(Reply::Written {
+            id: 7,
+            bytes: 2,
+            to: String::new(),
+        }),
+        client(Request::Commit),
+        server(Reply::Uploaded {
+            id: 7,
+            name: name.clone(),
+        }),
+        server(Reply::Offer {
+            id: 1,
+            action: Open::Download,
+            name,
+        }),
+        client(Request::Next { id: 1 }),
+        server(Reply::Entry {
+            id: 1,
+            path: String::new(),
+            size: Some(2),
+        }),
+        client(Request::Next { id: 1 }),
+        server(Reply::Data {
+            id: 1,
+            bytes: vec![0, 255],
+        }),
+        client(Request::Next { id: 1 }),
+        server(Reply::Done { id: 1, left_out: 2 }),
+        client(Request::CancelUpload),
+        client(Request::Cancel { id: 2 }),
+        server(Reply::Failed {
+            id: 3,
+            reason: "missing".into(),
+        }),
+        server(Reply::UploadFailed {
+            id: 7,
+            reason: "full".into(),
+        }),
+    ]
 }
 
 /// A peer from before 1.21 reads an agent's question, a kind it doesn't know, as Unknown
