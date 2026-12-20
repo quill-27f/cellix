@@ -17892,6 +17892,7 @@ impl App {
             polish: Some(&self.checks.polish),
             bulk: self.bulk_shown(),
             undo: self.undo_notice(),
+            markdown: &crate::card_page::Pages,
         }
     }
 

@@ -5551,6 +5551,21 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   it's drawn: whether a hunk is in git's index, through the `index` function the app gives
   it (`cellix_review::index_text`). A state window's Review will have that, the test runs and
   the files and diff from its replica, in a later wire minor.
+- The Comments pane is a component (`cellix_components::threads`): the list's head, each
+  card with its quote, words, answers, pills and buttons, the comment being written with its
+  emoji, the bulk rows, where a press lands, and the rows kept between frames (`Laid`). The
+  app's `threads` re-exports it whole. A thread's values (`Thread`, `Reply`, `About`, a
+  verdict, a polish, where a remote reply was posted) and the pure ways of finding a quote in
+  changed text are in `cellix_wire::review::threads`; cellix-review keeps loading and saving
+  them and re-exports the rest. Emoji's names and suggestions (`emoji`, with the `emojis`
+  table) and where remote docs are kept (`remote`) came along; the emoji picker stays the app's.
+  A card's Markdown is behind a trait the client fills, `markdown::Markdown`, given as
+  `View::markdown`, with its rows as `markdown::PageRow`. The terminal and the frame route fill
+  it with `card_page::Pages`, which lays the words out with `rendered` and colours code with
+  the grammars, as before: those stay out of cellix-components, which every client builds. A
+  client without them, as Desktop's state route is until rendered Markdown has a light home
+  (later 0.40 work), gives `markdown::Plain`, and a card shows its words as written, broken
+  where its rows end.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as

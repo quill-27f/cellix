@@ -18,10 +18,7 @@ use cellix_review::{Thread, YOU};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Where a project keeps the docs read from elsewhere, a folder each.
-pub const FOLDER: &str = ".cellix/remote";
-/// The doc as Markdown, and what it is, in its folder.
-pub const DOC: &str = "doc.md";
+pub use cellix_components::remote::{DOC, FOLDER, slug_of, words};
 const META: &str = "remote.json";
 /// How long a read or a post may take before it's stopped: a long doc with many comments
 /// takes the agent several calls.
@@ -759,13 +756,6 @@ pub fn doc_file(slug: &str) -> String {
     format!("{FOLDER}/{slug}/{DOC}")
 }
 
-/// The slug of a remote doc's path in the project, if it's one.
-pub fn slug_of(file: &str) -> Option<&str> {
-    let rest = file.strip_prefix(FOLDER)?.strip_prefix('/')?;
-    let (slug, doc) = rest.split_once('/')?;
-    (doc == DOC && !slug.is_empty()).then_some(slug)
-}
-
 pub fn folder(root: &Path, slug: &str) -> PathBuf {
     root.join(FOLDER).join(slug)
 }
@@ -887,11 +877,6 @@ fn reply_of(answer: &Answer) -> Reply {
         remote: Some(Remote::posted(answer.id.clone(), answer.at)),
         ..Reply::default()
     }
-}
-
-/// How many words a text has, as Polish counts them.
-pub fn words(text: &str) -> usize {
-    text.split_whitespace().count()
 }
 
 /// The paragraph round the first place `quote` stands in `text`: the lines between the

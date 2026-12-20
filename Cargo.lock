@@ -901,6 +901,7 @@ dependencies = [
  "cellix-input",
  "cellix-render",
  "cellix-wire",
+ "emojis",
  "serde",
  "serde_json",
  "sha2",
@@ -1064,6 +1065,7 @@ dependencies = [
  "serde",
  "serde_bytes",
  "serde_json",
+ "similar",
  "url",
 ]
 
