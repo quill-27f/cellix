@@ -23,6 +23,8 @@ pub(crate) fn hello(minor: u16, state: u16, size: (u16, u16)) -> ClientMsg {
         caps: Caps {
             regions: true,
             state,
+            // It acknowledges a frame as it takes it, which for a test is as it shows it.
+            acks_shown: true,
             ..Caps::default()
         },
     })

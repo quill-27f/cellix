@@ -2311,7 +2311,48 @@ and a row further down only on the terminal's line, where a button all but fills
 room a dialog ends with its buttons' row, and its parts are raised in their rows, by paint,
 so there's as much air over its title as under its buttons, about what its sides have (30 to
 33 px beside 34), and 24 px between its last line or control and its buttons
-(`measures::dialog_lifts`, `DIALOG_GAP`); a press lands where they're painted. With a row
+(`measures::dialog_lifts`, `DIALOG_GAP`); a press lands where they're painted. A press
+answers with the button drawn under it and nothing else: where a row can't hold all its
+buttons, the leftmost that aren't the safe answer (Cancel, or Don't allow where a site asks)
+go until it can, so none ever overlap, keys pick only among the buttons shown, and Enter on a
+pick left out answers with the safe one. With no safe answer, a row too narrow shows no button
+(Codex's batch 8 review, 2). Keys and presses answer against the dialog as that window shows
+it (`DialogDrawn`): a window this process draws shows what it draws, and a server's window shows
+a layout once its client acknowledges the frame that carried it. Layouts are numbered for the
+server's life, never from one again, so an acknowledgement of one question's layout can't name
+another's; a layout counts only with a frame that carried it, so a new question drawn in the
+pixels already sent gets a whole frame of its own at once. Every Resize, a font or interface
+size in the same cells too, leaves nothing shown, and an acknowledgement after it gives only its
+credit back. A letter answers only by itself, not with Ctrl or Alt. A window from before 1.27,
+which acknowledges as it takes frames (`Caps::acks_shown`), answers by its buttons and Escape
+alone, and its dialog says so. Before it shows the question no
+key but Escape answers, arrows included; a resize leaves what it showed stale until it shows the
+dialog at the new size; a row below the window has no button that answers; and Enter answers
+with the pick shown, or a safe one picked since, never with an answer moved to but not yet shown. A letter names the
+same button at every width: n the one that says Don't (Don't Save, Don't allow), else the safe
+one; y the first; another letter the first button it starts. No letter answers with what can't be
+taken back (`Choice::loses_work`, which names every choice so a new one is placed on purpose):
+deleting, discarding, removing, reloading, overwriting or replacing a file, ending a review
+with its drafts, posting, stopping what runs, undoing a turn, dropping a stash, abandoning a
+merge, lasting site access, exporting a PDF over its files, but n's Don't Save, which its button names; those take a press or
+Enter (Codex's review of a8cdda61 and its recheck of b57541d0). And an answer that loses work
+is taken only once the dialog's buttons have stood on the window, where they are, for 300 ms
+(`DIALOG_ARM`): a key or press sooner does nothing but dim its button until then, and Escape and
+Cancel answer at once. It closes every path by which a key sent before the dialog was seen
+could arrive after its frame was acknowledged (a terminal's input read in slices, a platform
+whose look at waiting keys misses some, Desktop's first frame, a resize and a press in one read)
+without a fix for each; browsers wait the same way on install and download dialogs. The time
+is the window's: a frame names the dialog placement it draws (`Frame::dialog`, the same number
+while the buttons stay put), the window starts its 300 ms when it has put that placement on the
+screen where the person sees it (presented, not behind another workspace or tab, not under a
+layer, not minimised) and starts again on a resize or a hide, and before each key or press it
+says how long the placement had stood as it read the input from the system (`ClientMsg::Seen`).
+The server takes an answer that loses work only where that placement is the one it shows and
+the time is 300 ms or more, so input held up on its way is never older than what it answers
+(Codex's recheck of 0163907a). A window from before 1.27 keeps the server's clock. A frame
+drawn without the dialog, as under the window's layer, hides what was shown of it, and a resize
+to the same display sends a whole frame so the dialog shows again (Codex's recheck of ad643bff).
+Unit tests run `App` with no wait unless they arm it; the binary always waits. With a row
 empty over the title and one under the buttons it had 65 px over and 54 under, and its buttons
 17 px under its words. A card in the window's corner, the
 logout notice or the offer to install a language's server, and the cards over the side pane
@@ -3037,8 +3078,17 @@ one a test leaves running is named in the guard's log (`harness/reap.py`); it ch
 else a host does. And a Local workspace a Desktop test opens keeps its sessions in a cache of the
 test's own, beside its project and gone when the test's thread ends (removed until it's gone,
 as what the test started may still be writing in it), unless the test chose a
-cache: in the run's shared cache, a host a test left outlived the test until the guard ended it,
-where in the test's own its socket's folder goes with the test and it ends, as any host does.
+cache: in the run's shared cache, a host a test left outlived the test, where in the test's own
+its socket's folder goes with the test and it ends, as any host does. The guard ends nothing a
+job left: it lists each, with the command that ends it while it's the process that started then,
+and fails the job (exit 70), since a
+process can be told apart from another given its number only up to the moment before a signal,
+and three rounds of review found ways a guard that signalled leftovers ended one not the job's.
+A leak is the test's bug, fixed where it starts. The budgets count all a job started, the cellix
+a PTY test drives in a session of its own too; a stop for a timeout or a budget ends the job's
+process group, which can't reach that, so what survives the stop is listed with what it holds.
+The job's output, where the guard's isn't a terminal, goes through pipes of the guard's own, let
+go once the guard has looked, so a leftover writing on is told its reader has gone.
 That cache's test name is kept beside the folder (`<folder>.test`, in the run's cache), so a host
 that ran on all the same is still named once the folder has gone; the reaper reads only the
 `.test` beside the socket and the one beside the test's cache folder, each only if it's a plain
@@ -4326,7 +4376,18 @@ own connection stays out of that count. This lets a terminal reopen the workspac
 left running when the last window went away. A request to open a file needs a window.
 
 `server::Core` polls the workspace once and draws each attached view separately. Each client
-has its own acknowledgement count and picture cache. At three outstanding frames the server
+has its own acknowledgement count and picture cache. A client acknowledges a frame once it has
+presented it, not when it takes it in, and after the input that came before it: the terminal
+client after writing a screen where no layer covers the workspace, once any keys already waiting
+have gone; Desktop as the update after the paint starts, once the paint's own update has sent
+its input. So a question or a dialog's buttons count as shown only when they are on the screen,
+and a key decided under the picture before never counts against the new one. Desktop polls
+every tab each update, so a view not painted since its last poll is behind, or its window
+minimised: it takes no keys, acknowledges frames as they come, and is current the moment it's
+shown. Where a dialog is up, the update it comes back in drops its input, sent before anyone
+saw the dialog; with none, a letter typed at that moment goes to the editor. A frame taken
+in at a size the window no longer has, in front or behind, is acknowledged after the resize,
+which leaves it nothing to answer, so its credit comes back. At three outstanding frames the server
 waits for that client to acknowledge one, then draws the latest state. Keys, clicks and
 wheel input can echo inside the usual 16 ms interval. A program visible in any window wakes
 the server when it prints. Output hidden from every window waits for the half-second tick
