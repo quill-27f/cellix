@@ -76,7 +76,7 @@ pub fn command_alias(command: Command) -> Option<&'static str> {
 
 /// Every command the palette can list, as its category and its name. The list is shown by
 /// title, so a category's commands stand together.
-pub const COMMANDS: [(&str, Command); 182] = [
+pub const COMMANDS: [(&str, Command); 191] = [
     ("File: Save", Command::Save),
     ("Edit: Undo", Command::Undo),
     ("Edit: Redo", Command::Redo),
@@ -84,6 +84,15 @@ pub const COMMANDS: [(&str, Command); 182] = [
     ("View: Close Tab", Command::CloseTab),
     ("View: Next Tab", Command::NextTab),
     ("View: Previous Tab", Command::PreviousTab),
+    ("View: Open Tab 1", Command::ShowTab(1)),
+    ("View: Open Tab 2", Command::ShowTab(2)),
+    ("View: Open Tab 3", Command::ShowTab(3)),
+    ("View: Open Tab 4", Command::ShowTab(4)),
+    ("View: Open Tab 5", Command::ShowTab(5)),
+    ("View: Open Tab 6", Command::ShowTab(6)),
+    ("View: Open Tab 7", Command::ShowTab(7)),
+    ("View: Open Tab 8", Command::ShowTab(8)),
+    ("View: Open Last Tab", Command::ShowTab(9)),
     ("View: Split Pane", Command::SplitPane),
     ("View: Focus Next Pane", Command::FocusNextPane),
     ("View: Toggle Sidebar", Command::ToggleSidebar),
@@ -310,7 +319,7 @@ pub const COMMANDS: [(&str, Command); 182] = [
 /// Each palette command's name on the state route (#115): given once and kept, whatever its
 /// title becomes, so a window and a server of other versions agree on what it names. A new
 /// command takes a new id, and an id is never given to another command.
-pub const IDS: [(&str, Command); 182] = [
+pub const IDS: [(&str, Command); 191] = [
     ("save", Command::Save),
     ("undo", Command::Undo),
     ("redo", Command::Redo),
@@ -318,6 +327,15 @@ pub const IDS: [(&str, Command); 182] = [
     ("close_tab", Command::CloseTab),
     ("next_tab", Command::NextTab),
     ("previous_tab", Command::PreviousTab),
+    ("show_tab_1", Command::ShowTab(1)),
+    ("show_tab_2", Command::ShowTab(2)),
+    ("show_tab_3", Command::ShowTab(3)),
+    ("show_tab_4", Command::ShowTab(4)),
+    ("show_tab_5", Command::ShowTab(5)),
+    ("show_tab_6", Command::ShowTab(6)),
+    ("show_tab_7", Command::ShowTab(7)),
+    ("show_tab_8", Command::ShowTab(8)),
+    ("show_last_tab", Command::ShowTab(9)),
     ("split_pane", Command::SplitPane),
     ("focus_next_pane", Command::FocusNextPane),
     ("toggle_sidebar", Command::ToggleSidebar),

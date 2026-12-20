@@ -416,8 +416,14 @@ pub fn serve(
     };
     loop {
         thread::sleep(Duration::from_millis(250));
-        // Another took the path, as a Cellix from before brokers does: it's theirs now.
-        let ours = std::fs::symlink_metadata(&path).is_ok_and(|m| crate::stamp(&m) == made);
+        // Another took the path, as a Cellix from before brokers does: it's theirs now. Or it's
+        // gone, and nobody reaches this broker by it. A look that fails any other way says
+        // neither, and is made again (Codex's noend review, 5).
+        let ours = match std::fs::symlink_metadata(&path) {
+            Ok(m) => crate::stamp(&m) == made,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(_) => continue,
+        };
         if !ours {
             end(false);
             return Ok(());
@@ -1218,6 +1224,13 @@ pub fn connect_within(path: &Path, wait: Duration) -> io::Result<std::os::unix::
 #[cfg(unix)]
 pub fn listener_pid(root: &Path, wait: Duration) -> io::Result<Option<u32>> {
     socket_peer(&crate::socket_path(root), wait)
+}
+
+/// The process at the other end of `stream`, where the system says: of a connection already
+/// made, so it's the one that answered it, whatever is at its path since.
+#[cfg(unix)]
+pub fn stream_peer(stream: &std::os::unix::net::UnixStream) -> Option<u32> {
+    peer_pid(stream).and_then(|pid| u32::try_from(pid).ok())
 }
 
 /// `listener_pid`, of the socket at `socket`.
