@@ -15,6 +15,11 @@ use cellix_render::{Bounds, Grid, Icon, Measure, Paint, Rgb, Style};
 use crate::rendered::{self, Extras, Glyph, Row, Tone};
 use crate::theme::Theme;
 
+use std::rc::Rc;
+
+use cellix_components::markdown::{self, Markdown, PageRow};
+pub use cellix_components::markdown::{char_spans, link_span};
+
 thread_local! {
     /// The languages a fenced block of code is coloured by, compiled the first time one is.
     static REGISTRY: Registry = Registry::default();
@@ -212,39 +217,6 @@ pub fn source_of(row: &Row, (from, to): (usize, usize)) -> Option<(usize, usize)
 /// The glyph at `x`, in columns from where the row starts, if one is there.
 pub fn glyph_at(row: &Row, x: f32) -> Option<&Glyph> {
     row.glyphs.iter().find(|g| x >= g.x && x < g.x + g.advance)
-}
-
-/// The web address, picture or mention a place in the words is on, as the bytes it takes of
-/// them, where `spans` are those the words hold (`threads::link_spans`): the one it's inside,
-/// or for a Markdown link's words, the address after them.
-pub fn link_span(words: &str, at: usize, spans: &[(usize, usize)]) -> Option<(usize, usize)> {
-    let byte = words.char_indices().nth(at).map_or(words.len(), |(b, _)| b);
-    if let Some(span) = spans.iter().find(|(s, e)| *s <= byte && byte < *e) {
-        return Some(*span);
-    }
-    // Inside `[words](address)`: the `[` before it on its line, and the `](` after it.
-    let line_start = words[..byte].rfind('\n').map_or(0, |i| i + 1);
-    let open = words[line_start..byte].rfind('[')? + line_start;
-    let close = words[open..].find("](")? + open;
-    if close < byte {
-        return None;
-    }
-    let target = close + 2;
-    let end = words[target..].find(')')? + target;
-    spans
-        .iter()
-        .find(|(s, _)| *s >= target && *s < end)
-        .copied()
-        .or_else(|| (end > target).then_some((target, end)))
-}
-
-/// Spans of the words as bytes, as the letters they take: a glyph's place is a letter's.
-pub fn char_spans(words: &str, spans: &[(usize, usize)]) -> Vec<(usize, usize)> {
-    let letter = |byte: usize| words[..byte.min(words.len())].chars().count();
-    spans
-        .iter()
-        .map(|(s, e)| (letter(*s), letter(*e)))
-        .collect()
 }
 
 /// How far toward the words' colour from the card's ground a table's head, its lines and
@@ -526,6 +498,108 @@ pub fn plain(text: &str, measure: &dyn Measure) -> String {
     let rows = lay_out(text, 400.0, 100, measure);
     let rows: Vec<String> = rows.iter().map(plain_row).collect();
     rows.join("\n")
+}
+
+/// The terminal's and the frame route's Markdown on a card: laid out and drawn as a page is,
+/// by the functions above.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Pages;
+
+impl PageRow for Row {
+    fn letters(&self) -> String {
+        letters(self)
+    }
+
+    fn count(&self) -> usize {
+        self.glyphs.len()
+    }
+
+    fn glyphs_before(&self, x: f32) -> usize {
+        glyphs_before(self, x)
+    }
+
+    fn source_of(&self, range: (usize, usize)) -> Option<(usize, usize)> {
+        source_of(self, range)
+    }
+
+    fn source_at(&self, x: f32) -> Option<usize> {
+        glyph_at(self, x).and_then(|g| g.at)
+    }
+
+    fn boxed(&self) -> bool {
+        self.table.is_some() || self.shaded
+    }
+
+    fn line(&self) -> usize {
+        self.line
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// The page's row a card's row is: every row `Pages` lays out is one.
+fn row_of(row: &dyn PageRow) -> Option<&Row> {
+    row.as_any().downcast_ref::<Row>()
+}
+
+impl Markdown for Pages {
+    fn is_markdown(&self, words: &str) -> bool {
+        is_markdown(words)
+    }
+
+    fn lay_out(
+        &self,
+        words: &str,
+        width: f32,
+        size: u8,
+        measure: &dyn Measure,
+    ) -> Vec<Rc<dyn PageRow>> {
+        (lay_out(words, width, size, measure).into_iter())
+            .map(|row| Rc::new(row) as Rc<dyn PageRow>)
+            .collect()
+    }
+
+    fn plain(&self, words: &str, measure: &dyn Measure) -> String {
+        plain(words, measure)
+    }
+
+    fn draw_blocks(
+        &self,
+        grid: &mut Grid,
+        rows: &[(&dyn PageRow, f32)],
+        place: (f32, f32, Rgb),
+        pair: (&dyn Measure, &Theme),
+    ) {
+        let rows: Vec<(&Row, f32)> = (rows.iter())
+            .filter_map(|(row, top)| Some((row_of(*row)?, *top)))
+            .collect();
+        draw_blocks(grid, &rows, place, pair);
+    }
+
+    fn draw_row(
+        &self,
+        grid: &mut Grid,
+        row: &dyn PageRow,
+        look: &markdown::Look,
+        pair: (&dyn Measure, &Theme),
+    ) {
+        let Some(row) = row_of(row) else {
+            return;
+        };
+        let linked = |g: &Glyph| g.tone == Tone::Link || (look.linked)(g.at);
+        let page = Look {
+            x: look.x,
+            y: look.y,
+            right: look.right,
+            ground: look.ground,
+            words: look.words,
+            selected: look.selected,
+            linked: &linked,
+        };
+        draw_row(grid, row, &page, pair);
+    }
 }
 
 #[cfg(test)]

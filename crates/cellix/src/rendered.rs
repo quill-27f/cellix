@@ -553,16 +553,7 @@ fn is_rule(line: &str) -> bool {
             || text.chars().all(|c| c == '_'))
 }
 
-/// A typeset formula or an image, sized for the page.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Figure {
-    pub bitmap: Bitmap,
-    /// Its size in cells.
-    pub width: f32,
-    pub height: f32,
-    /// How far its baseline sits below its top, in rows.
-    pub baseline: f32,
-}
+pub use cellix_components::markdown::Figure;
 
 /// Pictures already made, kept between layouts: a page is laid out on every key.
 #[derive(Default)]

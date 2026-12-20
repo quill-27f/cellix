@@ -1084,64 +1084,26 @@ impl App {
     }
 }
 
-/// Rectangles in hundredths of the layout, including the file where present.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Miniature {
-    panes: Vec<Rect>,
-    file: Option<Rect>,
-}
-impl Miniature {
-    fn new(cuts: Vec<Cut>, agents: bool) -> Self {
-        let pane = if agents {
-            Rect::new(0, 0, 100, 100)
-        } else {
-            Rect::new(65, 0, 35, 100)
-        };
-        let (panes, _) = Splits {
-            cuts,
-            ..Default::default()
-        }
-        .rectangles(pane, false);
-        Self {
-            panes,
-            file: (!agents).then_some(Rect::new(0, 0, 64, 100)),
-        }
+pub(crate) use cellix_components::settings_page::Miniature;
+
+/// The miniature of a layout cut as `cuts`, beside the file unless it's the agents' own.
+fn miniature(cuts: Vec<Cut>, agents: bool) -> Miniature {
+    let pane = if agents {
+        Rect::new(0, 0, 100, 100)
+    } else {
+        Rect::new(65, 0, 35, 100)
+    };
+    let (panes, _) = Splits {
+        cuts,
+        ..Default::default()
     }
-    pub(crate) fn draw(&self, grid: &mut Grid, x: f32, y: f32, style: Style) {
-        let fallback = match (self.file.is_some(), self.panes.len()) {
-            (true, 1) => "▉▏",
-            (true, _) => "▉▤",
-            _ => "⊞⊞",
-        };
-        grid.put_str(
-            x as u16,
-            (y + 0.499).floor() as u16,
-            fallback,
-            Style {
-                painted: true,
-                ..style
-            },
-            x as u16 + 2,
-        );
-        let mut tile = |r: &Rect, color| {
-            let b = Bounds::cells(
-                x + r.x as f32 * 0.034,
-                y + 0.25 + r.y as f32 * 0.0056,
-                (r.w as f32 * 0.034 - 0.18).max(0.10),
-                (r.h as f32 * 0.0056 - 0.06).max(0.04),
-            );
-            grid.panel(b, 5, Some(color), None);
-        };
-        if let Some(file) = &self.file {
-            let neutral = crate::theme::mix(style.bg, style.fg, 0.10);
-            tile(&Rect::new(0, 0, 17, 100), neutral);
-            tile(&Rect::new(17, 0, file.w - 17, 100), neutral);
-        }
-        for r in &self.panes {
-            tile(r, crate::theme::mix(style.bg, style.fg, 0.82));
-        }
+    .rectangles(pane, false);
+    Miniature {
+        panes,
+        file: (!agents).then_some(Rect::new(0, 0, 64, 100)),
     }
 }
+
 fn builtin_cuts(i: usize) -> Vec<Cut> {
     let cut = |parent, right| Cut {
         parent,
@@ -1165,12 +1127,12 @@ impl App {
     }
     fn miniatures(&self) -> Vec<Miniature> {
         (0..BUILTINS.len())
-            .map(|i| Miniature::new(builtin_cuts(i), i == 2))
+            .map(|i| miniature(builtin_cuts(i), i == 2))
             .chain(
                 self.library()
                     .saved
                     .into_iter()
-                    .map(|s| Miniature::new(s.cuts, s.agents_view)),
+                    .map(|s| miniature(s.cuts, s.agents_view)),
             )
             .collect()
     }
@@ -1182,11 +1144,7 @@ impl App {
                 2 => Some("the grid, as herdr".to_owned()),
                 _ => None,
             };
-            (
-                name.to_string(),
-                Miniature::new(builtin_cuts(i), i == 2),
-                detail,
-            )
+            (name.to_string(), miniature(builtin_cuts(i), i == 2), detail)
         });
         let saved = self.library().saved.into_iter().map(|s| {
             let detail = match s.launches.len() {
@@ -1194,7 +1152,7 @@ impl App {
                 1 => Some("1 session".to_owned()),
                 n => Some(format!("{n} sessions")),
             };
-            (s.name, Miniature::new(s.cuts, s.agents_view), detail)
+            (s.name, miniature(s.cuts, s.agents_view), detail)
         });
         for (i, (name, mini, detail)) in builtins.chain(saved).enumerate() {
             if i == BUILTINS.len() {
@@ -1925,7 +1883,7 @@ fn layout_thumbnails_leave_room_inside_the_selected_menu_row() {
     // The selection wash stands 39 px tall in the tour's 50 px row.
     for index in 0..3 {
         let mut grid = Grid::new(8, 1, Style::default());
-        let miniature = Miniature::new(builtin_cuts(index), index == 2);
+        let miniature = miniature(builtin_cuts(index), index == 2);
         miniature.draw(&mut grid, 1., 0., Style::default());
         assert!(!grid.paint.is_empty());
         for piece in &grid.paint {
