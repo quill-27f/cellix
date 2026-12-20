@@ -1203,12 +1203,27 @@ fn pty_a_press_in_pixels_lands_on_its_line_after_a_resize() {
         (100, &b"\x1b[<0;701;431M\x1b[<0;701;431m"[..]),
         (110, &b"\x1b[<0;701;446M\x1b[<0;701;446m"[..]),
     ] {
-        check_pixel_press_after_resize(zoom, press);
+        check_pixel_press_after_resize(zoom, press, Duration::ZERO);
     }
 }
 
+/// The same, where the terminal answers the cell's size after Cellix has stopped waiting for
+/// it, as one over a slow SSH link does: the answer that comes late is taken all the same, and
+/// the press lands on its line, not on the guess from the window's pixels, rows two or three
+/// pixels too tall (claude-2's flake under load, 2026-12-20).
+#[test]
 #[cfg(unix)]
-fn check_pixel_press_after_resize(zoom: u16, press: &[u8]) {
+fn pty_a_press_in_pixels_lands_on_its_line_when_the_cell_size_comes_late() {
+    check_pixel_press_after_resize(
+        100,
+        b"\x1b[<0;701;431M\x1b[<0;701;431m",
+        Duration::from_millis(400),
+    );
+}
+
+/// Presses at `press` before and after a resize; every answer after the first comes `late`.
+#[cfg(unix)]
+fn check_pixel_press_after_resize(zoom: u16, press: &[u8], late: Duration) {
     let home = tempfile::tempdir().unwrap();
     let config = home.path().join(".config/cellix");
     std::fs::create_dir_all(&config).unwrap();
@@ -1262,6 +1277,9 @@ fn check_pixel_press_after_resize(zoom: u16, press: &[u8]) {
                 };
                 let mut done = answered.lock().unwrap();
                 while *done < asked {
+                    if *done > 0 && !late.is_zero() {
+                        std::thread::sleep(late);
+                    }
                     let mut reply = b"\x1b[6;20;10t".to_vec();
                     if *done == 0 {
                         reply.extend_from_slice(b"\x1b[?1016;2$y\x1b_Gi=31;OK\x1b\\");
