@@ -1539,6 +1539,22 @@ impl Terminal {
         let bracket = self.screen.mode().contains(TermMode::BRACKETED_PASTE);
         self.input(paste_bytes(text, bracket));
     }
+    /// Says where the workspace is, for its bar's offer of a newer Cellix, and whether its server
+    /// is being restarted, when there's none (#109).
+    pub(super) fn offer_restart(&mut self, machine: Option<String>, restarting: bool) {
+        if let Some(view) = &mut self.view {
+            view.offer_machine = machine;
+            view.offer_paused = restarting;
+        }
+    }
+
+    /// Whether the bar's offer of a newer Cellix was pressed since this was last asked.
+    pub(super) fn take_restart_asked(&mut self) -> bool {
+        self.view
+            .as_mut()
+            .is_some_and(|view| std::mem::take(&mut view.restart_asked))
+    }
+
     pub(super) fn update_keyboard(&mut self, library: &mut crate::Library) {
         if let Some(view) = &mut self.view {
             view.update_keyboard(library);

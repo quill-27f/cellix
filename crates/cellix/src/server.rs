@@ -86,6 +86,12 @@ fn major() -> u16 {
         .unwrap_or(cellix_wire::MAJOR)
 }
 
+/// The version this server says it is: its own, or for a test another
+/// (`CELLIX_VERSION_FOR_TEST`), to stand for a server an older Cellix started (#109).
+fn version() -> String {
+    std::env::var("CELLIX_VERSION_FOR_TEST").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").into())
+}
+
 /// A new identity, where the App isn't attached to a route that has one.
 fn new_runtime() -> String {
     use std::hash::{BuildHasher, Hasher};
@@ -1438,7 +1444,7 @@ pub(crate) fn answer(hello: &Hello, runtime: &str) -> Result<Welcome, Refused> {
         reason,
         major,
         minor: cellix_wire::MINOR,
-        version: env!("CARGO_PKG_VERSION").into(),
+        version: version(),
     };
     if hello.major < major {
         return Err(refuse(RefuseReason::TooOld));
@@ -1456,7 +1462,7 @@ pub(crate) fn answer(hello: &Hello, runtime: &str) -> Result<Welcome, Refused> {
     Ok(Welcome {
         major,
         minor: cellix_wire::MINOR,
-        version: env!("CARGO_PKG_VERSION").into(),
+        version: version(),
         runtime: runtime.to_string(),
         view: 0,
         folder: String::new(),

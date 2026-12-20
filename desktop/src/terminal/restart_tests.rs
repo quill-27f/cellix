@@ -43,6 +43,8 @@ fn far_machine(home: &Path) {
         r#"
 export HOME="$(dirname "$0")/.." PATH="$PATH:/usr/bin:/bin"
 export TMPDIR="$HOME" XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME" CELLIX_APART=session
+# A server started while this is here says it's an older Cellix (#109).
+[ -e "$HOME/pose-old" ] && export CELLIX_VERSION_FOR_TEST=0.1.0
 cd "$HOME" || exit 1
 for remote do :; done
 exec /bin/sh -c "$remote""#,
@@ -398,4 +400,349 @@ exit 5"#,
     // Its forced end is followed on the runtime it ended, and only that one's.
     let followed: Vec<_> = app.following.iter().map(|f| f.runtime.as_str()).collect();
     assert_eq!(followed, ["runtime-grove"]);
+}
+
+/// Frames of Desktop's own with `events`, as it draws the workspace in front.
+fn draw(app: &mut crate::Desktop, ctx: &Context, events: Vec<egui::Event>) {
+    for tab in &mut app.tabs {
+        tab.tick(ctx);
+    }
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1230., 720.),
+        )),
+        events,
+        ..Default::default()
+    };
+    crate::tests::headless(ctx, input, |ui| app.draw(ui));
+    app.take_offers();
+    app.take_restarts();
+}
+
+/// The middle of column `x` of row `y` of the workspace's grid, in points.
+fn point(view: &crate::cellix_view::CellixView, x: f32, y: u16) -> egui::Pos2 {
+    let layout = view.layout().unwrap();
+    let px = layout.origin.x + x * layout.cell.width as f32 / layout.scale;
+    let rows: Vec<f32> = (0..720 * 4)
+        .map(|q| layout.origin.y + q as f32 / 4.)
+        .filter(|&py| {
+            view.place(egui::pos2(px, py))
+                .is_some_and(|(_, r)| r as u16 == y)
+        })
+        .collect();
+    assert!(
+        !rows.is_empty(),
+        "no row {y}: {:?}, grid {:?}, at the top {:?}, the foot {:?}",
+        (
+            layout.origin,
+            layout.cell,
+            layout.rows,
+            layout.under,
+            layout.scale
+        ),
+        view.grid().map(|g| (g.width(), g.height(), g.foot)),
+        view.place(egui::pos2(px, layout.origin.y + 1.)),
+        view.place(egui::pos2(px, layout.origin.y + 700.)),
+    );
+    egui::pos2(px, (rows[0] + rows[rows.len() - 1]) / 2.)
+}
+
+/// A workspace whose server an older Cellix started is offered Desktop's own, on its bar, as a
+/// newer Cellix installed is (#116): "Cellix <Desktop's> is ready · Restart Server". A press
+/// restarts the server through Restart Workspace Server, the workspace follows the new one,
+/// which is Desktop's Cellix, and the bar offers nothing more (#109).
+#[test]
+fn an_older_servers_bar_offers_desktops_cellix_and_a_press_restarts_into_it() {
+    offer_and_restart(false);
+}
+
+/// The same over SSH, where the Cellix Desktop installs on the machine is the one ready.
+#[test]
+fn over_ssh_an_older_servers_bar_offers_desktops_cellix_and_a_press_restarts_into_it() {
+    offer_and_restart(true);
+}
+
+fn offer_and_restart(remote: bool) {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let here = cli(&home, "cellix", None);
+    crate::TEST_CLI.with(|c| *c.borrow_mut() = Some(here));
+    let pose = home.join("pose-old");
+    std::fs::write(&pose, "").unwrap();
+    // The first server says it's an older Cellix; the restart starts this build's.
+    let (mut app, ctx, first) = live(&home, remote, &[("CELLIX_VERSION_FOR_TEST", "0.1.0")]);
+    app.current = 0;
+    app.page = crate::Page::Session;
+    let mine = crate::cellix_view::CellixView::mine();
+    let offered = |app: &crate::Desktop| {
+        app.tabs[0]
+            .client
+            .view
+            .as_ref()
+            .and_then(|v| v.offer_drawn())
+            .map(|(said, y, at, end)| (said.to_string(), y, at, end))
+    };
+    // Drawn on a grid that fits the pane, as the server sends once it has heard its size.
+    let fits = |app: &crate::Desktop| {
+        app.tabs[0].client.view.as_ref().is_some_and(|v| {
+            v.layout().is_some_and(|l| {
+                v.grid()
+                    .is_some_and(|g| (g.width(), g.height()) == (l.cols, l.rows))
+            })
+        })
+    };
+    let until = Instant::now() + Duration::from_secs(60);
+    while offered(&app).is_none() || !fits(&app) {
+        assert!(
+            Instant::now() < until,
+            "never offered: {:?}, wanted to: {:?}, shown: {:?}\n{}",
+            app.tabs[0].client.view.as_ref().and_then(|v| v.welcome()),
+            app.tabs[0].client.view.as_ref().map(|v| v.offers_newer()),
+            app.tabs[0]
+                .client
+                .view
+                .as_ref()
+                .map(|v| v.layout().is_some()),
+            app.tabs[0]
+                .client
+                .view
+                .as_ref()
+                .map(|v| v.offer_explained())
+                .unwrap_or_default()
+        );
+        draw(&mut app, &ctx, Vec::new());
+        thread::sleep(Duration::from_millis(20));
+    }
+    let (said, y, at, end) = offered(&app).unwrap();
+    let ready = if remote {
+        format!("Cellix {mine} is ready on fixture · ")
+    } else {
+        format!("Cellix {mine} is ready · ")
+    };
+    assert_eq!(said, ready);
+    std::fs::remove_file(&pose).unwrap();
+
+    let on = point(
+        app.tabs[0].client.view.as_ref().unwrap(),
+        (f32::from(at) + f32::from(end)) / 2.,
+        y,
+    );
+    for pressed in [true, false] {
+        draw(
+            &mut app,
+            &ctx,
+            vec![
+                egui::Event::PointerMoved(on),
+                egui::Event::PointerButton {
+                    pos: on,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    assert!(
+        app.tabs[0].client.restart.is_some(),
+        "the press didn't restart the server"
+    );
+    restarted(&mut app, &ctx, &first, "Workspace server restarted");
+    // The new server is Desktop's own Cellix: nothing more to offer.
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        draw(&mut app, &ctx, Vec::new());
+        let version = app.tabs[0]
+            .client
+            .view
+            .as_ref()
+            .and_then(|v| v.welcome().map(|w| w.version.clone()));
+        if version.as_deref() == Some(mine) {
+            break;
+        }
+        assert!(Instant::now() < until, "the new server says {version:?}");
+        thread::sleep(Duration::from_millis(20));
+    }
+    for _ in 0..5 {
+        draw(&mut app, &ctx, Vec::new());
+    }
+    assert_eq!(offered(&app), None, "offered still once restarted into it");
+    app.tabs[0].client.disconnect();
+    TEST_SSH_PATH.with(|path| *path.borrow_mut() = None);
+}
+
+/// Live, over a real SSH link to Linux in Docker: a server an older Cellix release started on
+/// the far machine, where Desktop's own Cellix is installed, is offered Desktop's on its bar. A
+/// press restarts it through Restart Workspace Server, the edit not yet saved is kept, and the
+/// bar offers nothing more (#109).
+///
+/// Needs the fixture `harness/live/old-server.sh` makes: `CELLIX_RESTART_SSH` names a folder
+/// holding `id` (a key), `known` (the host's keys) and `port`; on the machine, `cellix` is this
+/// build and an older release serves `~/work`.
+#[test]
+#[ignore = "needs the Docker sshd fixture (CELLIX_RESTART_SSH)"]
+fn live_over_ssh_an_old_release_is_offered_desktops_cellix_and_keeps_an_edit() {
+    let fixture = PathBuf::from(std::env::var("CELLIX_RESTART_SSH").expect("CELLIX_RESTART_SSH"));
+    let port = std::fs::read_to_string(fixture.join("port")).unwrap();
+    let ssh = format!(
+        "-F /dev/null -i '{}' -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile='{}' \
+         -p {} dev@127.0.0.1",
+        fixture.join("id").display(),
+        fixture.join("known").display(),
+        port.trim()
+    );
+    let far = |script: &str| {
+        let out = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(format!("/usr/bin/ssh {ssh} \"$0\""))
+            .arg(script)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{script}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let old = far("/opt/old/cellix --version");
+    let mine = crate::cellix_view::CellixView::mine();
+    assert_ne!(
+        old,
+        format!("cellix {mine}"),
+        "the far machine's server isn't older"
+    );
+    let notes = far("cat ~/work/notes.txt");
+
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    // Desktop's `ssh` reaches the fixture whatever machine it names, as the far machine.
+    let bin = home.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    executable(
+        &bin,
+        "ssh",
+        &format!("for remote do :; done\nexec /usr/bin/ssh {ssh} \"$remote\""),
+    );
+    TEST_SSH_PATH.with(|path| {
+        *path.borrow_mut() = Some(
+            std::env::join_paths([bin.as_path(), Path::new("/usr/bin"), Path::new("/bin")])
+                .unwrap(),
+        )
+    });
+    let ctx = Context::default();
+    let mut app = crate::Desktop::load(home.join("desktop.json"), &ctx).unwrap();
+    let client = Terminal::workspace(
+        Profile::Ssh {
+            alias: "fixture".into(),
+            keepalive: 5,
+            directory: "~/work".into(),
+            theme: "dark".into(),
+        },
+        None,
+        true,
+    );
+    app.tabs.push(tab(Path::new("work"), true, client));
+    app.current = 0;
+    app.page = crate::Page::Session;
+    run_until(&mut app, &ctx, "opened", &|a| {
+        a.tabs[0].client.live() && runtime(&a.tabs[0].client).is_some()
+    });
+    let first = runtime(&app.tabs[0].client).unwrap();
+    let version = |app: &crate::Desktop| {
+        app.tabs[0]
+            .client
+            .view
+            .as_ref()
+            .and_then(|v| v.welcome().map(|w| w.version.clone()))
+    };
+    assert_eq!(
+        version(&app).map(|v| format!("cellix {v}")),
+        Some(old.clone())
+    );
+
+    // An edit, not saved.
+    let send = |app: &mut crate::Desktop, msg: cellix_wire::ClientMsg| {
+        assert!(app.tabs[0].client.view.as_mut().unwrap().send(&msg));
+    };
+    send(
+        &mut app,
+        cellix_wire::ClientMsg::Command(cellix_wire::WireCommand::OpenFile("notes.txt".into())),
+    );
+    let shows = |app: &crate::Desktop, words: &str| {
+        app.tabs[0]
+            .client
+            .view
+            .as_ref()
+            .and_then(|v| v.grid())
+            .is_some_and(|g| g.text().contains(words))
+    };
+    run_until(&mut app, &ctx, "opened notes.txt", &|a| shows(a, &notes));
+    let edit = "kept across the restart ";
+    send(
+        &mut app,
+        cellix_wire::ClientMsg::Input(cellix_wire::Input::Text(edit.into())),
+    );
+    run_until(&mut app, &ctx, "showed the edit", &|a| {
+        shows(a, edit.trim())
+    });
+
+    // The offer, on a grid that fits the pane.
+    let offered = |app: &crate::Desktop| {
+        app.tabs[0]
+            .client
+            .view
+            .as_ref()
+            .and_then(|v| v.offer_drawn())
+            .map(|(said, y, at, end)| (said.to_string(), y, at, end))
+    };
+    let fits = |app: &crate::Desktop| {
+        app.tabs[0].client.view.as_ref().is_some_and(|v| {
+            v.layout().is_some_and(|l| {
+                v.grid()
+                    .is_some_and(|g| (g.width(), g.height()) == (l.cols, l.rows))
+            })
+        })
+    };
+    let until = Instant::now() + Duration::from_secs(60);
+    while offered(&app).is_none() || !fits(&app) {
+        assert!(Instant::now() < until, "never offered");
+        draw(&mut app, &ctx, Vec::new());
+        thread::sleep(Duration::from_millis(20));
+    }
+    let (said, y, at, end) = offered(&app).unwrap();
+    assert_eq!(said, format!("Cellix {mine} is ready on fixture · "));
+    let on = point(
+        app.tabs[0].client.view.as_ref().unwrap(),
+        (f32::from(at) + f32::from(end)) / 2.,
+        y,
+    );
+    for pressed in [true, false] {
+        draw(
+            &mut app,
+            &ctx,
+            vec![
+                egui::Event::PointerMoved(on),
+                egui::Event::PointerButton {
+                    pos: on,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    assert!(
+        app.tabs[0].client.restart.is_some(),
+        "the press didn't restart the server"
+    );
+    restarted(&mut app, &ctx, &first, "Workspace server restarted");
+    run_until(&mut app, &ctx, "followed Desktop's Cellix", &|a| {
+        version(a).as_deref() == Some(mine)
+    });
+    // The edit is still there, still not saved, and nothing more is offered.
+    run_until(&mut app, &ctx, "kept the edit", &|a| shows(a, edit.trim()));
+    assert_eq!(far("cat ~/work/notes.txt"), notes);
+    for _ in 0..5 {
+        draw(&mut app, &ctx, Vec::new());
+    }
+    assert_eq!(offered(&app), None, "offered still once restarted into it");
+    app.tabs[0].client.disconnect();
+    TEST_SSH_PATH.with(|path| *path.borrow_mut() = None);
 }

@@ -13979,7 +13979,7 @@
   {
     "id": "server-offers-restart-for-installed-update",
     "milestone": 17,
-    "title": "Once a newer Cellix is installed, every window on an older server offers Cellix <new> installed \u00b7 Restart Server on the bar, and a press restarts the workspace's server from it",
+    "title": "Once a newer Cellix is installed, every window on an older server offers Cellix <new> installed · Restart Server on the bar, and a press restarts the workspace's server from it",
     "test": "a_newer_cellix_installed_is_offered_and_restarts_the_server",
     "passes": true
   },
@@ -15116,6 +15116,34 @@
     "milestone": 17,
     "title": "Cancel on a copy to this computer stops it, removes what came and says so; Reveal says it is showing a copy, not that it opened one",
     "test": "cancelling_a_copy_to_this_computer_removes_it_and_says_so",
+    "passes": true
+  },
+  {
+    "id": "desktop-offers-its-cellix-on-an-old-bar",
+    "milestone": 17,
+    "title": "An older server's bar offers Desktop's own Cellix, on what the bar left blank; a press restarts the workspace's server through Restart Workspace Server and the offer is gone",
+    "test": "an_older_servers_bar_offers_desktops_cellix_and_a_press_restarts_into_it",
+    "passes": true
+  },
+  {
+    "id": "desktop-offers-its-cellix-over-ssh",
+    "milestone": 17,
+    "title": "Over SSH, an older server's bar offers the Cellix Desktop installs on the machine, naming the machine, and a press restarts the server there",
+    "test": "over_ssh_an_older_servers_bar_offers_desktops_cellix_and_a_press_restarts_into_it",
+    "passes": true
+  },
+  {
+    "id": "offer-stands-by-the-painted-items",
+    "milestone": 17,
+    "title": "The offer stands just left of the bar's items as they're painted, not the cells their letters would take",
+    "test": "the_offer_stands_by_the_items_as_painted_not_their_cells",
+    "passes": true
+  },
+  {
+    "id": "offer-only-on-blank",
+    "milestone": 17,
+    "title": "The offer stands only on what the bar left blank, shortens to the version, and isn't drawn where the bar offers a restart itself",
+    "test": "the_offer_stands_only_on_what_the_bar_left_blank",
     "passes": true
   }
 ]

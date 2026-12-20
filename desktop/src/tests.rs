@@ -1,7 +1,11 @@
 use super::*;
 use egui::{Event, RawInput, Rect, Shape, pos2, vec2};
 
-fn headless(ctx: &Context, input: RawInput, draw: impl FnMut(&mut Ui)) -> egui::FullOutput {
+pub(crate) fn headless(
+    ctx: &Context,
+    input: RawInput,
+    draw: impl FnMut(&mut Ui),
+) -> egui::FullOutput {
     let mut output = ctx.run_ui(input, draw);
     // Inspect paint shapes without uploading the glyph atlas to a GPU.
     output.textures_delta.clear();

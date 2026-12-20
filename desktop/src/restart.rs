@@ -127,6 +127,25 @@ impl Desktop {
         });
     }
 
+    /// Tells each workspace where it is, for its bar's offer of Desktop's newer Cellix where its
+    /// server is older, and restarts the server of each whose offer was pressed, through
+    /// Restart Workspace Server, which asks first where the server doesn't answer (#109).
+    pub(crate) fn take_offers(&mut self) {
+        let mut pressed = Vec::new();
+        for (i, tab) in self.tabs.iter_mut().enumerate() {
+            let machine = (tab.entry.kind != Kind::Local)
+                .then(|| self.library.machine_label(&tab.entry).to_owned());
+            let restarting = matches!(tab.client.restart, Some(Restart::Running));
+            tab.client.offer_restart(machine, restarting);
+            if tab.client.take_restart_asked() {
+                pressed.push(i);
+            }
+        }
+        for i in pressed {
+            self.restart_workspace_server(i, None);
+        }
+    }
+
     /// Takes the restarts that finished: says on each workspace what came of it, reconnects
     /// one that isn't connected, and asks before ending a server that doesn't answer.
     pub(crate) fn take_restarts(&mut self) {

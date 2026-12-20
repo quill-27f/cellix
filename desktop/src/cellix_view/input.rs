@@ -213,6 +213,21 @@ impl CellixView {
                     modifiers,
                 } => {
                     let Some(at) = self.place(*pos) else { continue };
+                    // The offer of a newer Cellix is Desktop's, not the server's: a press on it
+                    // restarts the workspace's server, and the server hears neither it nor its
+                    // release (#109).
+                    if *pressed
+                        && hovered
+                        && *button == egui::PointerButton::Primary
+                        && self.on_offer(at)
+                    {
+                        self.restart_asked = true;
+                        self.offer_pressed = true;
+                        continue;
+                    }
+                    if !*pressed && std::mem::take(&mut self.offer_pressed) {
+                        continue;
+                    }
                     let kind = match (button, pressed) {
                         (_, false) if self.held_button => MouseKind::Up,
                         (_, false) => continue,

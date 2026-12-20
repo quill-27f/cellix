@@ -430,6 +430,8 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         | "remove"
         | "bar-hover-light"
         | "bar-hover-dark"
+        | "offer-dark"
+        | "offer-hover-light"
         | "tree-header-hover-light"
         | "tree-header-hover-dark"
         | "tree-header-narrow-light"
@@ -784,6 +786,11 @@ if __name__ == "__main__":
             } else {
                 None
             };
+            // The offer of a newer Cellix is Desktop's, drawn over the server's bar as it's
+            // shown, so there's no item of the server's to wait for (#109).
+            if scene == "offer-hover-light" {
+                *POINT_AT.lock().unwrap() = Some(crate::cellix_view::offer::PRESS);
+            }
             if let Some(label) = point {
                 *POINT_AT.lock().unwrap() = Some(label);
                 let tab = &mut app.tabs[0];
@@ -1279,22 +1286,33 @@ pub(super) fn rest_pointer(ctx: &Context, app: &mut Desktop, raw: &mut egui::Raw
         return;
     };
     let Some((r, drop)) = view.grid().and_then(|grid| {
-        let r = grid
-            .regions()
-            .iter()
-            .find(|r| r.label.as_deref() == Some(label))?;
+        // The offer of a newer Cellix, which Desktop draws on the bar it shows (#109).
+        let offer = (label == crate::cellix_view::offer::PRESS)
+            .then(|| view.offer_drawn())
+            .flatten()
+            .map(|(_, y, at, end)| {
+                cellix_render::Bounds::cells(f32::from(at), f32::from(y), f32::from(end - at), 1.)
+            });
+        let bounds = match offer {
+            Some(bounds) => bounds,
+            None => {
+                grid.regions()
+                    .iter()
+                    .find(|r| r.label.as_deref() == Some(label))?
+                    .bounds
+            }
+        };
         // The foot's rows stand lower, in the pixels under the grid, as Desktop finds them.
-        let row = (r.bounds.y / cellix_render::UNIT).clamp(0, i32::from(grid.height()) - 1);
+        let row = (bounds.y / cellix_render::UNIT).clamp(0, i32::from(grid.height()) - 1);
         let (_, drop) =
             crate::grid_paint::stand(grid.height(), grid.foot, layout.under, row as u16);
-        Some((r.clone(), drop))
+        Some((bounds, drop))
     }) else {
         return;
     };
     let unit = cellix_render::UNIT as f32;
-    let x = (r.bounds.x as f32 + r.bounds.w as f32 / 2.0) / unit * layout.cell.width as f32;
-    let y =
-        (r.bounds.y as f32 + r.bounds.h as f32 / 2.0) / unit * layout.cell.row as f32 + drop as f32;
+    let x = (r.x as f32 + r.w as f32 / 2.0) / unit * layout.cell.width as f32;
+    let y = (r.y as f32 + r.h as f32 / 2.0) / unit * layout.cell.row as f32 + drop as f32;
     let at = layout.origin + egui::vec2(x, y) / layout.scale;
     raw.events.push(egui::Event::PointerMoved(at));
     // eframe's own capture comes on the second pass, before the grid has been laid out and

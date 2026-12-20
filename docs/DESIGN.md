@@ -6897,6 +6897,17 @@ connectors can provision the matching Linux CLI for the remote user. A generic
 interactive command never receives setup text. Reconnection still checks the
 original broker identity. See [the decision record](desktop/ARCHITECTURE.md).
 
+A workspace's server may be older than Desktop's CLI: one started before an update keeps
+running. A newer server's bar offers the Cellix installed since (#116), but an older one has
+no such offer, so Desktop draws it there itself (#109): "Cellix <Desktop's> is ready · Restart
+Server", naming the machine over SSH, in the bar's colours and font with Restart Server in the
+accent. It goes only on what the server left blank, just left of the items at the bar's right
+end as they're painted, and shortens to the version where there's less room. Where nothing
+fits, or the bar offers a restart itself, there's none. A press goes to Desktop, not the server,
+and runs Restart Workspace Server, which asks first where the server doesn't answer. Once the
+workspace follows the new server, which is Desktop's own, there's nothing more to offer. This
+works for any old server, since Desktop paints the grid it receives and needs nothing from it.
+
 ### Desktop navigation
 
 The launcher groups session recovery, three primary ways to connect and saved

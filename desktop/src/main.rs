@@ -1291,6 +1291,7 @@ impl eframe::App for Desktop {
             tab.tick(ctx);
             tab.client.update_keyboard(&mut self.library);
         }
+        self.take_offers();
         self.reopen_ended();
         self.take_restarts();
         if !self.restarting.is_empty() || !self.following.is_empty() {
