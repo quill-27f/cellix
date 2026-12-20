@@ -383,12 +383,19 @@ stop_tree() {
 # copying until `reaped`: a leftover writing on isn't held up while the guard looks for it. Then
 # it leaves, and one that writes after that is told its reader has gone, as by any pipe's, where
 # a file would have grown, unseen, for as long as it ran (claude-2, on fb7c9285). It also leaves
-# once the guard has gone.
+# once the guard has gone. `done` and `reaped` come, and `copied` goes back, as lines on the
+# pipes `ctl` and `ack`, made with the others before the job starts: files made for them then,
+# on a full disk, weren't, and the guard and the relay waited on each other for good
+# (claude-review of 2f523193, 1).
 relay='
   use Fcntl;
   my ($dir) = @ARGV;
   my $parent = getppid();
-  my ($moved, @streams);
+  my ($moved, @streams, %said);
+  sysopen(my $ctl, "$dir/ctl", O_RDONLY | O_NONBLOCK) or exit 1;
+  sysopen(my $ack, "$dir/ack", O_WRONLY | O_NONBLOCK) or exit 1;
+  # What the guard has said on `ctl`, by its lines.
+  sub heard { my ($word) = @_; while (sysread($ctl, my $buf, 512)) { $said{$_} = 1 for split /\n/, $buf } $said{$word} }
   for (["out", *STDOUT], ["err", *STDERR]) {
     my ($name, $to) = @$_;
     next unless -e "$dir/$name";
@@ -396,8 +403,11 @@ relay='
     push @streams, { from => $from, to => $to };
   }
   sub put { my ($fh, $data) = @_; while (length $data) { my $n = syswrite($fh, $data) // exit 0; substr($data, 0, $n) = "" } }
-  # What a pipe holds now, as FIONREAD says on macOS.
-  sub held { map { my $n = "\0" x 4; ioctl($_->{from}, 0x4004667f, $n) ? unpack("i", $n) : 0 } @streams }
+  # What a pipe holds now, as FIONREAD says on macOS (a test asks with another request). Where
+  # it says nothing, reads of what is there, as far as more than a pipe holds: still a bound, and
+  # no output lost (claude-review of 2f523193, 2).
+  my $fionread = defined $ENV{CELLIX_GUARD_FIONREAD_FOR_TEST} ? $ENV{CELLIX_GUARD_FIONREAD_FOR_TEST} : 0x4004667f;
+  sub held { map { my $n = "\0" x 4; ioctl($_->{from}, $fionread, $n) ? unpack("i", $n) : 1 << 20 } @streams }
   sub pass {
     my ($s, $most, $keep) = @_;
     while ($most > 0) {
@@ -410,16 +420,15 @@ relay='
   }
   sub gone { getppid() != $parent }
   while (1) {
-    my $done = -e "$dir/done" || gone();
+    my $done = heard("done") || gone();
     my @held = held();
     $moved = 0;
     pass($streams[$_], $held[$_], 1) for 0 .. $#streams;
     last if $done;
     select(undef, undef, undef, 0.05) unless $moved;
   }
-  open(my $said, ">", "$dir/copied");
-  close $said;
-  until (-e "$dir/reaped" || gone()) {
+  syswrite($ack, "copied\n");
+  until (heard("reaped") || gone()) {
     my @held = held();
     $moved = 0;
     pass($streams[$_], $held[$_], 0) for 0 .. $#streams;
@@ -555,20 +564,27 @@ if [ ! -t 1 ] || [ ! -t 2 ]; then
       err_to=$relay_dir/err; mkfifo "$err_to" || exit 2
     fi
   fi
-  perl -e "$relay" "$relay_dir" &
+  # Held both ways by the guard, so neither end's open waits on the other's.
+  mkfifo "$relay_dir/ctl" "$relay_dir/ack" || exit 2
+  exec 7<> "$relay_dir/ctl" 8<> "$relay_dir/ack" || exit 2
+  perl -e "$relay" "$relay_dir" 7>&- 8>&- &
   relay_pid=$!
 fi
 # Once the job has ended: what it wrote is copied on, and nothing it left holds the guard's
 # output after the guard.
 relayed() {
   [ -n "$relay_dir" ] || return 0
-  : > "$relay_dir/done"
-  while [ ! -e "$relay_dir/copied" ] && kill -0 "$relay_pid" 2>/dev/null; do sleep 0.05; done
+  echo done >&7
+  local said=""
+  until [ "$said" = copied ]; do
+    read -r -t 1 -u 8 said && continue
+    kill -0 "$relay_pid" 2>/dev/null || return 0
+  done
 }
 # Once what the job left has been looked for: the job's pipes are let go.
 released() {
   [ -n "$relay_dir" ] || return 0
-  : > "$relay_dir/reaped"
+  echo reaped >&7
   wait "$relay_pid" 2>/dev/null
 }
 
@@ -578,10 +594,10 @@ if [ -z "$relay_dir" ]; then
     nice -n 10 taskpolicy -c utility perl -e "$hold_group" -- "$@" < /dev/null &
 elif [ -n "$one" ]; then
   CARGO_BUILD_JOBS=$jobs RUST_TEST_THREADS=$threads CELLIX_GPU=$gpu \
-    nice -n 10 taskpolicy -c utility perl -e "$hold_group" -- "$@" < /dev/null > "$out_to" 2>&1 &
+    nice -n 10 taskpolicy -c utility perl -e "$hold_group" -- "$@" < /dev/null > "$out_to" 2>&1 7>&- 8>&- &
 else
   CARGO_BUILD_JOBS=$jobs RUST_TEST_THREADS=$threads CELLIX_GPU=$gpu \
-    nice -n 10 taskpolicy -c utility perl -e "$hold_group" -- "$@" < /dev/null > "$out_to" 2> "$err_to" &
+    nice -n 10 taskpolicy -c utility perl -e "$hold_group" -- "$@" < /dev/null > "$out_to" 2> "$err_to" 7>&- 8>&- &
 fi
 child=$!
 job_group=$child

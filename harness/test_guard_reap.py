@@ -507,6 +507,35 @@ class Reap(unittest.TestCase):
         self.assertEqual(guard.wait(timeout=10), 0)
         self.assertTrue(got.startswith(b"before"), got[:40])
 
+    def test_a_relay_folder_that_cant_be_written_doesnt_hold_the_guard(self):
+        # The guard and its relay said "done" and "copied" with files in the relay's folder:
+        # on a full disk neither could be made, and each waited on the other for good
+        # (claude-review of 2f523193, 1). Its folder unwritable, as a full disk leaves it.
+        state = os.path.join(self.repo, ".git", "cellix-guard")
+        self.addCleanup(lambda: subprocess.run(
+            f"chmod -R u+w {state}/out.* 2>/dev/null", shell=True))
+        job = f"chmod 500 {state}/out.*; echo kept; exit 0"
+        guard = subprocess.Popen([GUARD, "--label", "reaptest", "--", "sh", "-c", job],
+                                 cwd=self.repo, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, env=self.env())
+        self.addCleanup(lambda: guard.poll() is None and guard.kill())
+        try:
+            out, _ = guard.communicate(timeout=60)
+        except subprocess.TimeoutExpired:
+            self.fail("the guard and its relay waited on each other")
+        self.assertEqual(guard.returncode, 0)
+        self.assertIn(b"kept", out)
+
+    def test_output_comes_through_where_a_pipe_cant_say_what_it_holds(self):
+        # FIONREAD failing said nothing was there, and the job's output was lost (claude-review
+        # of 2f523193, 2); a read of what's there stands in for it.
+        env = {**self.env(), "CELLIX_GUARD_FIONREAD_FOR_TEST": "0"}
+        ran = subprocess.run([GUARD, "--label", "reaptest", "--", "sh", "-c",
+                              "echo said; seq 1 20000 | tail -1"],
+                             cwd=self.repo, capture_output=True, env=env, timeout=120)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(ran.stdout.split(), [b"said", b"20000"])
+
     def test_memory_held_apart_from_the_group_counts_and_is_listed_after_the_stop(self):
         # What a PTY test drives runs in a session of its own: counted to the budget, a leak
         # there stops the job, whose group is stopped; what holds the memory apart from it is

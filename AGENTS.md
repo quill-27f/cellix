@@ -24,7 +24,8 @@ timed out; a job that timed out leaves what each of its processes was doing, and
 each test binary, in `.git/cellix-guard/timeouts`, named in its line of `guard.log`. The budgets count all the job
 started; a stop ends its process group, and what it started apart from it, in a session of its
 own as the cellix a PTY test drives is, the stop can't reach: each still running is listed with
-what it holds and the command that ends it. Exit 70
+what it holds and the command that ends it. A program the job left that writes after the guard has
+left usually ends then, of a broken pipe, once it has been reported. Exit 70
 means the job passed but left a program built here running: `guard.log` lists each with the test
 that started it, where that's known, and the command that ends it, which checks it's still the
 process that started then, or, where its number may be another's now, says to check it first.
