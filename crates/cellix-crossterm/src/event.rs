@@ -563,6 +563,9 @@ pub enum Event {
     /// An resize event with new dimensions after resize (columns, rows).
     /// **Note** that resize events can occur in batches.
     Resize(u16, u16),
+    /// The terminal's report of a cell's size in pixels (width, height), `CSI 6 ; h ; w t`,
+    /// read as input: one that came after the question's own wait had stopped (Cellix).
+    CellSize(u16, u16),
 }
 
 impl Event {

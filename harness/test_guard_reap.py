@@ -17,6 +17,9 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GUARD = os.path.join(HERE, "guard.sh")
+# A quiet machine (guard-fakes/README.md): the guard admits a job at once whatever the real
+# machine's memory, load and disk, and these tests check its reaper, not its queue.
+QUIET = os.path.join(HERE, "guard-fakes")
 
 
 def load_reap():
@@ -127,7 +130,7 @@ class Reap(unittest.TestCase):
 
     def guard(self, script, grace="3", timeout=300, path=None, own=None, guard=GUARD):
         env = {**os.environ, "CELLIX_GUARD_REAP_GRACE": grace, "CELLIX_GUARD_WAIT": "120",
-               "CELLIX_GUARD_SLOTS": "1"}
+               "CELLIX_GUARD_SLOTS": "1", "PATH": f"{QUIET}:{os.environ['PATH']}"}
         env.pop("CELLIX_GUARD_OWN", None)
         if own:
             env["CELLIX_GUARD_OWN"] = own
@@ -338,10 +341,7 @@ class Reap(unittest.TestCase):
         # Started by hand from this worktree while a job ran, as a person's own Cellix or a peer
         # job is: built here and started after the job, but not the job's, so not ended
         # (Codex's batch 7 review, 2).
-        env = {**os.environ, "CELLIX_GUARD_REAP_GRACE": "1", "CELLIX_GUARD_WAIT": "120",
-               "CELLIX_GUARD_SLOTS": "1"}
-        env.pop("CI", None)
-        env.pop("CELLIX_GUARD_OWN", None)
+        env = self.env()
         began = os.path.join(self.repo, "began")
         job = subprocess.Popen([GUARD, "--label", "reaptest", "--", "sh", "-c",
                                 f"touch {began}; sleep 4"], cwd=self.repo,
@@ -405,10 +405,7 @@ class Reap(unittest.TestCase):
         # A leftover started with the job's own output kept the pipe a caller read the guard
         # through, as verify's tee does, open until it ended: verify waited on it forever once
         # nothing ended it (claude-review of 99f7baec, 1). The guard's output closes with it.
-        env = {**os.environ, "CELLIX_GUARD_REAP_GRACE": "1", "CELLIX_GUARD_WAIT": "120",
-               "CELLIX_GUARD_SLOTS": "1"}
-        env.pop("CI", None)
-        env.pop("CELLIX_GUARD_OWN", None)
+        env = self.env()
         job = f"echo before; {self.program} 120 & echo $! >> {self.pids}; exit 0"
         guard = subprocess.Popen([GUARD, "--label", "reaptest", "--", "sh", "-c", job],
                                  cwd=self.repo, stdout=subprocess.PIPE,
@@ -442,10 +439,7 @@ class Reap(unittest.TestCase):
         # The job's own child is ended with it; one the job started in a session of its own is
         # outside its group, and isn't, though it's a descendant: the guard stops a job by its
         # group, never by walking numbers (Codex's c4ee578d review, 6; claude-2).
-        env = {**os.environ, "CELLIX_GUARD_REAP_GRACE": "1", "CELLIX_GUARD_WAIT": "120",
-               "CELLIX_GUARD_SLOTS": "1"}
-        env.pop("CI", None)
-        env.pop("CELLIX_GUARD_OWN", None)
+        env = self.env()
         tag = os.getpid()
         apart = ("python3 -I -c 'import os, sys; os.setsid(); "
                  "os.execv(\"/bin/sleep\", [\"sleep\", sys.argv[1]])'")
@@ -469,6 +463,7 @@ class Reap(unittest.TestCase):
     def env(self):
         env = {**os.environ, "CELLIX_GUARD_REAP_GRACE": "1", "CELLIX_GUARD_WAIT": "120",
                "CELLIX_GUARD_SLOTS": "1"}
+        env["PATH"] = f"{QUIET}:{env['PATH']}"
         env.pop("CI", None)
         env.pop("CELLIX_GUARD_OWN", None)
         return env

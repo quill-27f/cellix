@@ -426,7 +426,11 @@ polled as well as signalled, because a resize during font loading is otherwise l
 The answers come on the input the keys come on, and one that comes after its wait (250 ms,
 three times that past tmux) has run out, over a slow link or on a loaded machine, is read by
 the loop. crossterm makes keys of what it doesn't know, so a late background answer was typed
-into the open file as `11;rgb:1010/1111/1414`. Everything the loop reads goes through
+into the open file as `11;rgb:1010/1111/1414`. A late cell size isn't dropped but used: the
+crossterm fork hands a whole `CSI 6 ; h ; w t` over as `Event::CellSize`, and the loop takes it
+as an answer in time, before the input read with it, so after a resize over a slow link a press
+in pixels lands by the size the terminal said, not by the window's pixels over its rows, two or
+three pixels too tall a row. Everything the loop reads goes through
 `cellix_term::Replies` first, before the clipboard's reader, which knows the shape of every
 answer the questions bring (the background's, the cell size, the modes' reports, the graphics',
 device attributes, past tmux or not) and drops it wherever it arrives: whole, in pieces across

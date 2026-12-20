@@ -15238,5 +15238,12 @@
     "title": "A tab list with a tab still loading does not make the other tabs forget their emulation",
     "test": "a_tab_list_with_a_tab_still_loading_does_not_make_the_others_forget_theirs",
     "passes": true
+  },
+  {
+    "id": "late-cell-size-press",
+    "milestone": 17,
+    "title": "A cell size the terminal says after Cellix stopped waiting is taken, so a press in pixels after a resize lands by it, not by the guess",
+    "test": "pty_a_press_in_pixels_lands_on_its_line_when_the_cell_size_comes_late",
+    "passes": true
   }
 ]
