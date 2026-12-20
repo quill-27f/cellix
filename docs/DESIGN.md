@@ -5424,6 +5424,18 @@ answers from its own `Compass`; a state window answers from a `Replica` of what 
 Compass holds (`Compass::replica`), with the tracked project of each of its folders found on the
 server, where the folders are. Both draw the same cells.
 
+From 1.32 a state window is sent Compass as an object, `Object::Compass` (`COMPASS`, id 3),
+whole: `cellix_wire::compass::Shown`, which is a replica's contents but for figures' pixels. It
+comes in the window's first snapshot and again as `Change::Compass` whenever it changed. The
+server looks at most every 250 ms and after each press, because projects are read off a thread
+every few seconds anyway. What the person presses that acts on the workspace comes back as
+`Action::Compass(Press)`: tracking, answering an agent's note, catch-ups, a scout, a to-do, a
+run, a preview, adopting a harness, when they looked, and asking for a plan's drift. The server
+runs it through the same handler as its own window's press. What only moves the window's own
+view stays with the window, and a press that reads that view (whether research is picked)
+carries it. A window below 1.32 isn't told of Compass, is never sent it, and has its presses
+refused. The brief's actions, which carry the window's selection, come next.
+
 ## Crates (proposed)
 
 | Crate | Role |

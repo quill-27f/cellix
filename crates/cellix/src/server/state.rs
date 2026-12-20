@@ -9,10 +9,11 @@ use std::time::Instant;
 
 use cellix_core::Buffer;
 use cellix_wire::state::{
-    Act, Action, Change, Chunk, Delta, Head, Lines, Object, ObjectId, Outcome, Refused, Reply,
-    Shell, Snapshot, Start, VERSION, Watch,
+    Act, Action, COMPASS, Change, Chunk, Delta, Head, Lines, Object, ObjectId, Outcome, Refused,
+    Reply, Shell, Snapshot, Start, VERSION, Watch,
 };
 
+use super::state_compass::CompassLink;
 use super::state_program::ProgramLink;
 use super::state_tree::{Asking, Folders, TreeLink};
 use crate::App;
@@ -21,6 +22,8 @@ use crate::App;
 pub(super) const TREE_MINOR: u16 = 16;
 /// The first minor whose clients read programs.
 pub(super) const PROGRAM_MINOR: u16 = 30;
+/// The first minor whose clients read Compass.
+pub(super) const COMPASS_MINOR: u16 = 32;
 
 /// What the server keeps for every state client together: who made which edits, the tree's
 /// folders and the workspace's question.
@@ -80,6 +83,8 @@ pub(super) struct Link {
     pub tree: TreeLink,
     /// The programs it watches (1.30).
     pub programs: ProgramLink,
+    /// What it was sent of Compass (1.32).
+    pub compass: CompassLink,
     /// Its client reads which document and lines a refusal is about (1.30).
     pub refusals_named: bool,
 }
@@ -206,6 +211,7 @@ impl Link {
             resync: false,
             tree: TreeLink::default(),
             programs: ProgramLink::default(),
+            compass: CompassLink::default(),
             refusals_named: false,
         }
     }
@@ -217,6 +223,9 @@ impl Link {
         }
         if self.programs.on() {
             kinds.push("Program".into());
+        }
+        if self.compass.on() {
+            kinds.push("Compass".into());
         }
         Start {
             version: VERSION,
@@ -303,6 +312,7 @@ impl Link {
             Instant::now(),
         ));
         objects.extend(self.programs.objects(app, &mut budget));
+        objects.extend(self.compass.object(app, Instant::now()));
         self.seq += 1;
         // A snapshot starts the count again: nothing sent before it is waited for.
         self.acked = self.seq - 1;
@@ -494,6 +504,7 @@ impl Link {
             Instant::now(),
         ));
         changes.extend(self.programs.changes(app, &mut budget));
+        changes.extend(self.compass.change(app, Instant::now()));
         if changes.is_empty() && self.through == self.told_through {
             return None;
         }
@@ -566,6 +577,12 @@ impl Link {
                 app.state_program_act(id, &act.action, &self.programs.sizes)
                     .map_err(|why| (Outcome::Rejected, why))
             }
+            // 1.32's presses in Compass, from a window that reads it.
+            Action::Compass(press) if self.compass.on() && id == COMPASS => {
+                self.compass.pressed();
+                app.state_compass_press(press)
+                    .map_err(|why| (Outcome::Rejected, why))
+            }
             Action::Find(query) if self.programs.on() => app
                 .state_program_find(id, &query)
                 .map(|(epoch, found)| {
@@ -578,6 +595,7 @@ impl Link {
             | Action::Resize { .. }
             | Action::Focus(_)
             | Action::Find(_)
+            | Action::Compass(_)
             | Action::Unknown(_) => {
                 Err((Outcome::Rejected, "Not something this server does".into()))
             }

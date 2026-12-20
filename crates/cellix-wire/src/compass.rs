@@ -1024,3 +1024,109 @@ pub mod compass_ask {
         pub evidence: Vec<Vec<String>>,
     }
 }
+
+/// A workspace's read-only preview of its brief, as a window is sent it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Preview {
+    pub folder: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<LocalBrief>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// Whether it's being read now.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub loading: bool,
+}
+
+/// What a server's Compass read and is doing, whole, as it sends a state window (1.32): what
+/// its views draw, but for figures' pixels.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Shown {
+    /// The tracked projects as read, in the order they're tracked.
+    pub projects: Vec<Project>,
+    /// What's tracked, whether read yet or not.
+    pub tracked: Vec<Tracked>,
+    /// The tracked project of each of the window's folders, found where the folders are.
+    #[serde(default)]
+    pub folders: Vec<(PathBuf, Option<Tracked>)>,
+    /// Whether the projects are a read of what's tracked now.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub fresh: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_read: Option<u64>,
+    /// The project whose brief is being made now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief_busy: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub briefs: Vec<(PathBuf, brief::Brief)>,
+    /// Projects whose brief has a summary of its current evidence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub current_syntheses: Vec<PathBuf>,
+    /// The agent that would write a brief's summary, where one is installed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary_agent: Option<String>,
+    /// The project whose summary an agent is writing now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writing_summary: Option<PathBuf>,
+    /// The question an agent is answering for Ask Compass now, by its id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answering: Option<String>,
+    #[serde(default)]
+    pub summaries_a_day: usize,
+    /// Plans compared, by project and moment: None where there was nothing to compare.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drifts: Vec<((PathBuf, Since), Option<Drift>)>,
+    /// The catch-up running in the server's window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub running: Option<Running>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<Preview>,
+}
+
+/// What a state window asks of its server's Compass, as the person pressed it (1.32). What
+/// only moves the window's own view (a tab of the page, a row opened, scrolling) stays with
+/// the window.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Press {
+    /// Track the window's workspace as a product, or as research.
+    Track {
+        research: bool,
+    },
+    /// Track another workspace on this machine.
+    TrackFolder(PathBuf),
+    Untrack(PathBuf),
+    /// A product becomes research, or research a product.
+    SwitchKind(PathBuf),
+    /// The person looked at these projects now.
+    Looked(Vec<PathBuf>),
+    /// Compare a project's plan since then; the answer comes in `Shown::drifts`.
+    Drift(PathBuf, Since),
+    /// Read what's tracked again now.
+    Refresh,
+    /// An agent's note, yes or no.
+    Answer {
+        root: PathBuf,
+        id: String,
+        yes: bool,
+    },
+    /// Start a catch-up with an agent, or put one off.
+    CatchUp(PathBuf),
+    CatchUpLater(PathBuf),
+    /// Stop the running catch-up, or send its agent its instructions now.
+    CatchUpStop,
+    CatchUpSend,
+    /// Look for related work for a research project.
+    Scout(PathBuf),
+    /// A to-do, from Compass's words.
+    Todo(String),
+    /// Plan a suggested run, by its id.
+    PlanRun(String),
+    /// Read the window's workspace once, untracked, as a product or as research.
+    Preview {
+        research: bool,
+    },
+    /// Take the harness this project's agents keep as its plan.
+    AdoptHarness(PathBuf),
+    #[serde(untagged)]
+    Unknown(rmpv::Value),
+}

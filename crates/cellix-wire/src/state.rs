@@ -27,6 +27,9 @@ pub const SHELL: ObjectId = 1;
 /// documents are, from the same count.
 pub const TREE: ObjectId = 2;
 
+/// Compass's identity (1.32): there is one per server, and its presses are acts on it.
+pub const COMPASS: ObjectId = 3;
+
 /// The server's choice of the state route, after Welcome. Binds what follows to its runtime
 /// and view; a new epoch means everything held before is gone.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -301,6 +304,8 @@ pub enum Object {
         generation: u32,
         lines: Vec<program::Line>,
     },
+    /// What Compass read and is doing, whole (1.32).
+    Compass(Box<crate::compass::Shown>),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
@@ -380,6 +385,8 @@ pub enum Change {
     },
     /// A program asked this window to copy `text` (OSC 52), soon after it was pressed (1.30).
     Copy { id: ObjectId, text: String },
+    /// Compass, whole, as it changed (1.32).
+    Compass(Box<crate::compass::Shown>),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
@@ -439,6 +446,8 @@ pub enum Action {
     Focus(bool),
     /// Find these words in a program's history and screen (1.30).
     Find(String),
+    /// What the person pressed in Compass, on `COMPASS` (1.32).
+    Compass(crate::compass::Press),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }

@@ -2,13 +2,13 @@
 //! [`Source`]: a window that reads projects itself answers from its own reader, and a state
 //! window from a [`Replica`] of what its server read, so both draw the same cells.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use cellix_render::Bitmap;
 use cellix_wire::compass::brief::Brief;
-use cellix_wire::compass::{Drift, LocalBrief, Project, Running, Since, Tracked};
+use cellix_wire::compass::{Drift, LocalBrief, Project, Running, Shown, Since, Tracked};
 
 /// Milliseconds since the epoch, the clock every Compass date is measured against.
 pub fn now_ms() -> u64 {
@@ -78,53 +78,41 @@ pub trait Source {
     }
 }
 
-/// A preview as it was sent.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Preview {
-    pub folder: PathBuf,
-    pub report: Option<LocalBrief>,
-    pub error: Option<String>,
-    pub loading: bool,
-}
-
-/// What a server read for Compass, held where it's drawn. Pictures are figures' pixels and
-/// their size in cells, by path.
+/// What a server read for Compass, held where it's drawn: what it sent, and figures' pixels
+/// with their size in cells, by path, as they come.
 #[derive(Clone, Debug, Default)]
 pub struct Replica {
-    pub projects: Vec<Project>,
-    pub tracked: Vec<Tracked>,
-    /// The tracked project each workspace folder belongs to, found where the folders are.
-    pub folders: Vec<(PathBuf, Option<Tracked>)>,
-    pub fresh: bool,
-    pub last_read: Option<u64>,
-    pub brief_busy: Option<PathBuf>,
-    pub briefs: HashMap<PathBuf, Brief>,
-    pub current_syntheses: HashSet<PathBuf>,
-    pub summary_agent: Option<String>,
-    pub writing_summary: Option<PathBuf>,
-    pub answering: Option<String>,
-    pub summaries_a_day: usize,
-    pub drifts: Vec<((PathBuf, Since), Option<Drift>)>,
+    pub shown: Shown,
     pub pictures: HashMap<PathBuf, (Bitmap, f32, f32)>,
-    pub running: Option<Running>,
-    pub preview: Option<Preview>,
+}
+
+impl Replica {
+    pub fn new(shown: Shown) -> Self {
+        Self {
+            shown,
+            pictures: HashMap::new(),
+        }
+    }
 }
 
 impl Source for Replica {
     fn projects(&self) -> &[Project] {
-        &self.projects
+        &self.shown.projects
     }
 
     fn tracked_folders(&self) -> &[Tracked] {
-        &self.tracked
+        &self.shown.tracked
     }
 
     fn tracked(&self, folder: &Path) -> Option<&Tracked> {
-        self.tracked
+        let shown = &self.shown;
+        shown
+            .tracked
             .iter()
             .find(|t| t.folder == folder)
             .or_else(|| {
-                self.folders
+                shown
+                    .folders
                     .iter()
                     .find(|(f, _)| f == folder)
                     .and_then(|(_, t)| t.as_ref())
@@ -132,43 +120,48 @@ impl Source for Replica {
     }
 
     fn fresh(&self) -> bool {
-        self.fresh
+        self.shown.fresh
     }
 
     fn last_read(&self) -> Option<u64> {
-        self.last_read
+        self.shown.last_read
     }
 
     fn brief_busy(&self) -> Option<&Path> {
-        self.brief_busy.as_deref()
+        self.shown.brief_busy.as_deref()
     }
 
     fn brief(&self, root: &Path) -> Option<&Brief> {
-        self.briefs.get(root)
+        self.shown
+            .briefs
+            .iter()
+            .find(|(r, _)| r == root)
+            .map(|(_, b)| b)
     }
 
     fn current_synthesis(&self, root: &Path) -> bool {
-        self.current_syntheses.contains(root)
+        self.shown.current_syntheses.iter().any(|r| r == root)
     }
 
     fn summary_agent(&self) -> Option<&str> {
-        self.summary_agent.as_deref()
+        self.shown.summary_agent.as_deref()
     }
 
     fn writing_summary(&self) -> Option<&Path> {
-        self.writing_summary.as_deref()
+        self.shown.writing_summary.as_deref()
     }
 
     fn answering(&self) -> Option<&str> {
-        self.answering.as_deref()
+        self.shown.answering.as_deref()
     }
 
     fn summaries_a_day(&self) -> usize {
-        self.summaries_a_day
+        self.shown.summaries_a_day
     }
 
     fn drift(&self, root: &Path, since: Since) -> Option<Option<&Drift>> {
-        self.drifts
+        self.shown
+            .drifts
             .iter()
             .find(|((r, s), _)| r == root && *s == since)
             .map(|(_, found)| found.as_ref())
@@ -185,11 +178,12 @@ impl Source for Replica {
     }
 
     fn running(&self) -> Option<&Running> {
-        self.running.as_ref()
+        self.shown.running.as_ref()
     }
 
     fn preview(&self, root: &Path) -> Option<Previewed<'_>> {
-        self.preview
+        self.shown
+            .preview
             .as_ref()
             .filter(|p| p.folder == root)
             .map(|p| Previewed {
