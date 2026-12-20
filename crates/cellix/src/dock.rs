@@ -3050,6 +3050,8 @@ fn key_bytes(key: KeyEvent, application: bool) -> Vec<u8> {
         }
         Key::Char(c) if mods.alt => format!("\x1b{c}"),
         Key::Char(c) => c.to_string(),
+        // A numbered tab's key, where it wasn't taken as one: the digit it is.
+        Key::Number(n) => n.to_string(),
         Key::Enter if mods.alt || mods.shift => "\x1b\r".to_string(),
         Key::Enter => "\r".to_string(),
         Key::Tab => "\t".to_string(),
@@ -3121,6 +3123,17 @@ pub enum Fit {
     Cut,
     /// Only the tab in front, with a chevron that lists them all.
     Front,
+}
+
+/// The key that shows tab `number` of `total`, which a tab's hover names: Ctrl+1 to Ctrl+8 for
+/// the first eight, and Ctrl+9 for the last of nine or more. None for a ninth that isn't the
+/// last, which no key reaches.
+pub fn tab_key(number: usize, total: usize) -> Option<String> {
+    match number {
+        9.. if number == total => Some("Ctrl+9".into()),
+        1..=8 => Some(format!("Ctrl+{number}")),
+        _ => None,
+    }
 }
 
 /// A tab of the side pane, as the list of every tab names it.
@@ -4218,6 +4231,18 @@ impl Dock {
         let tabs = self.tab_rects(area);
         let under = tabs.into_iter().find(|tab| x >= tab.x && x < tab.right());
         under.map(|tab| tab.x)
+    }
+
+    /// The number of the tab under `x`, counting from 1 as Ctrl+number does.
+    pub fn tab_number_at(&self, area: Rect, x: u16) -> Option<usize> {
+        let tabs = self.tab_rects(area);
+        let at = tabs.iter().position(|tab| x >= tab.x && x < tab.right())?;
+        Some(at + 1)
+    }
+
+    /// How many tabs the pane has, which Ctrl+9's last is counted among.
+    pub fn tab_count(&self) -> usize {
+        self.every_tab().len()
     }
 
     /// The full name of a tab that shows less of it, for a tooltip: one too narrow to show it,

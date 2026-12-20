@@ -9477,6 +9477,9 @@ impl App {
                         | Command::QuickOpen
                         | Command::FindInFile
                         | Command::Quit
+                        // A numbered tab's key shows that tab and is never typed into the
+                        // shell or agent in front.
+                        | Command::ShowTab(_)
                 )
             );
             // Agents take Ctrl+J for a new line, so it's only ever the terminal's own.
@@ -13073,6 +13076,7 @@ impl App {
             Command::CloseTab => self.close_tab(),
             Command::NextTab => self.cycle_tab(1),
             Command::PreviousTab => self.cycle_tab(-1),
+            Command::ShowTab(number) => self.show_numbered_tab(number),
             Command::SplitPane => {
                 self.panes.push(self.active());
                 self.view.focus = self.panes.len() - 1;
@@ -21861,6 +21865,36 @@ impl App {
         self.show_tab((at + delta).rem_euclid(count) as usize);
     }
 
+    /// Ctrl+1 to 8: the focused pane's tab with that number; Ctrl+9: its last. The side pane's
+    /// when it has the keys, else the file's. A number past the last tab does nothing.
+    fn show_numbered_tab(&mut self, number: u8) {
+        if self.dock.open && self.dock.focused {
+            let tabs = self.dock.every_tab();
+            if let Some((tab, ..)) = Self::numbered(&tabs, number) {
+                self.show_pane_tab(*tab);
+            }
+            return;
+        }
+        let count = self.editors.len() + usize::from(self.task_tab().is_some());
+        let index = if number >= 9 {
+            count.checked_sub(1)
+        } else {
+            Some(usize::from(number).saturating_sub(1)).filter(|i| *i < count)
+        };
+        if let Some(index) = index {
+            self.show_tab(index);
+        }
+    }
+
+    /// The tab a tab number stands for among `tabs`: 1 to 8 as counted, 9 the last.
+    fn numbered<T>(tabs: &[T], number: u8) -> Option<&T> {
+        if number >= 9 {
+            tabs.last()
+        } else {
+            tabs.get(usize::from(number).checked_sub(1)?)
+        }
+    }
+
     fn close_tab(&mut self) {
         let index = self.active();
         if index >= self.editors.len() {
@@ -25548,7 +25582,10 @@ impl App {
             // Its whole name where the tab shows less of it, over what its context is.
             let context = self.dock.context_tip(title, x);
             let whole = self.dock.cut_name(title, x);
-            if context.is_none() && whole.is_none() {
+            // The key that shows it, the last of what the tip says.
+            let key = (self.dock.tab_number_at(title, x))
+                .and_then(|n| crate::dock::tab_key(n, self.dock.tab_count()));
+            if context.is_none() && whole.is_none() && key.is_none() {
                 return None;
             }
             let start = f32::from(self.dock.tab_start_at(title, x).unwrap_or(x));
@@ -25572,6 +25609,15 @@ impl App {
                 } else {
                     said.push(wrap(&context));
                 }
+            }
+            // On its last line after a " · " where lines are painted, so a tip stays the lines
+            // it was; a line of its own on cells.
+            match (key, said.last_mut()) {
+                (Some(key), Some(last)) if !self.view.measure.in_cells() => {
+                    last.push_str(" · ");
+                    last.push_str(&key);
+                }
+                (key, _) => said.extend(key),
             }
             Some((said.join("\n"), left))
         });
@@ -25621,6 +25667,17 @@ impl App {
                 said.extend(wrap_words(&meta, room, &wide));
                 Some((said.join("\n"), left))
             });
+        // A file's tab: the key that shows it, where it has one (Ctrl+1 to 8, Ctrl+9 the last).
+        let tabs_row = self.tabs_area();
+        let total = self.editors.len() + usize::from(self.task_tab().is_some());
+        let file_tab_key = (y == tabs_row.y)
+            .then(|| {
+                self.visible_tabs()
+                    .into_iter()
+                    .find(|(_, at, width)| x >= *at && x < at + width)
+            })
+            .flatten()
+            .and_then(|(i, at, _)| Some((crate::dock::tab_key(i + 1, total)?, at)));
         // Settings' name, and its keys where it has any.
         let settings_tip = crate::palette::keys_of(Command::OpenSettings).map_or_else(
             || SETTINGS_TIP.to_string(),
@@ -25668,6 +25725,11 @@ impl App {
                     (x as f32 - wide(name) / 2.).min(self.view.size.0 as f32 - wide(name) - 1.),
                     y as f32 + 1.2,
                 ))
+            }
+            // A file's tab names the key that shows it, from where the tab starts.
+            Overlay::None if file_tab_key.is_some() => {
+                let (key, at) = file_tab_key.as_ref().expect("its own");
+                Some((key.as_str(), f32::from(*at) + 0.5, f32::from(y) + 1.2))
             }
             Overlay::None if self.group_rects().is_empty() && self.on_maximize_button(x, y) => {
                 let name = if self.view.maximized == Some(Maximized::Pane) {
