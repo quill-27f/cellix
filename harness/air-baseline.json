@@ -129,6 +129,8 @@
   "108-terminal-find-first": {
     "'assertion failed: queue.push(4).is_err()' left of a line": 4,
     "'assertion failed: queue.push(4).is_err()' right of a line": 2,
+    "'panicked at src/queue.rs:16:9:\\nassertion failed: qu' left of a line": 2,
+    "'panicked at src/queue.rs:16:9:\\nassertion failed: qu' right of a line": 0,
     "'d panicked at src/queue.rs:16:9:\\nassertion failed:' left of a line": 2,
     "'d panicked at src/queue.rs:16:9:\\nassertion failed:' right of a line": 0,
     "'queue.push(4).is_err()\\n' left of a line": 4,
@@ -184,7 +186,10 @@
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
   },
   "13-source-control": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
+  },
+  "13-source-control-light": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1
   },
   "13-source-hover": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
@@ -196,7 +201,7 @@
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
   },
   "13-source-staged": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "13-strip-hover": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
@@ -644,6 +649,12 @@
   "32-hover-toolbar": {
     "'•' right of a line": 0
   },
+  "320-changed-marks": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
+  },
+  "320-changed-marks-light": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1
+  },
   "321-server-stopped": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
   },
@@ -652,6 +663,9 @@
     "'/// Returned when the qu' left of a line": 4
   },
   "324-two-clients-save-wide": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
+  },
+  "326-also-open": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
   },
   "33-hover-branch": {

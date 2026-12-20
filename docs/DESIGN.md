@@ -2104,8 +2104,8 @@ what git ignores. A selection is graphite's #394454. The blue is #76a8ff, the ri
 focused box #96b2d7. Meaning is herdr's, but for one colour: the spinner in the blue while an
 agent works, approval's amber #e3a93e when one needs you (herdr's blocked #f0705f until #131,
 when red came to mean a failure and nothing else), green #4cc48c when one is done and for what's added,
-graphite's yellow #d8be87 for what changed and its red #dc8c95 for what's removed or failed. A
-warning in the problems list is the yellow, beside an error in the red: in #f0705f it read as
+a blue #8cbff8 for what changed and graphite's red #dc8c95 for what's removed or failed. A
+warning in the problems list is graphite's yellow #d8be87, beside an error in the red: in #f0705f it read as
 worse than the error (the light theme keeps its peach and red). A page's Important and Warning
 callouts are graphite's magenta #b5a2ce and the yellow. Only the words at the foot that say an
 agent needs you take the amber; the file's details at the bar's other end stay its quiet colour
@@ -3137,7 +3137,17 @@ their conversations. "Stops", not "ends", which read as ending the conversation.
 another window shows the same workspace (the broker counts its attached windows, and Desktop's
 says it is Desktop's as it attaches), quitting says so instead, "Cellix Desktop is also showing
 this workspace", with Close Here Only first and Stop Everywhere as the explicit choice: a stop
-from one window ended agents another was showing. A terminal, even with an agent in it, isn't kept, nor what a workspace closed from its
+from one window ended agents another was showing. Each window also says, quietly in its
+status bar when nothing else is said, which others have the workspace open, "Also open in
+Desktop on studio", by kind and machine as each says it attaches (wire 1.25, #108), so an
+edit arriving from another window isn't a surprise; Desktop's summary carries the same list
+for its chrome. A machine is named only by a label, one short line as a host's name or an
+alias is (`cellix_wire::machine_label`), checked where it's said and again by the server:
+never a path, an account or a socket, which would show one person's files to another's
+window. Each window sends an id it keeps through its reconnects, and one that attaches again
+replaces its earlier link, so a window is never counted twice nor seen among its own others.
+The note takes the longest wording that fits by the cells the grid gives it, so a name in
+wide letters isn't cut. A terminal, even with an agent in it, isn't kept, nor what a workspace closed from its
 tile or a closed tab stops: those were closed on purpose.
 
 ### Work on another machine
@@ -3894,7 +3904,13 @@ News, a finished turn or run that waits without needing the person, wears the ac
 (`Theme::news`): its old yellow, the colour of what changed, was too near the amber to tell
 apart in the light theme. Compass's ▲ for a change of plan is in the quiet words' colour for the
 same reason. A result that didn't beat its bar or didn't hold stays amber: it's a
-finding to look at, not a failure.
+finding to look at, not a failure. What changed is a blue in both themes, as VS Code's gutter marks
+are: the light theme's brown for it, #8A5A00, was all but the amber of what needs you, and
+the person picked VS Code's blue deepened to read as words, #2C5DB5 (6.3 to 1 on white), over
+moving the amber to an orange. The dark theme's #8cbff8 is its match, light enough to read
+at 4.5 to 1 on a picked row, the sidebar's and a sheet's alike (Review's M on its picked row),
+and clear of the lavender accent. A warning, a check in
+Context that warns and the setup page's guess keep the yellow (`Theme::warning`).
 
 ### Several agents' changes, reviewed together
 

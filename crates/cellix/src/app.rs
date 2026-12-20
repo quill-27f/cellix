@@ -1,3 +1,4 @@
+mod presence;
 mod tasks;
 mod workflow;
 
@@ -28757,6 +28758,8 @@ impl App {
             .browser_status()
             .filter(|_| landing.is_none() && self.neovim_line.is_empty());
         let hints;
+        // Which other windows have it open, longest wording first (`elsewhere_forms`).
+        let elsewhere = self.elsewhere_said_shorter();
         let left = if let Some(landing) = &landing {
             landing.as_str()
         } else if !self.neovim_line.is_empty() {
@@ -28773,6 +28776,12 @@ impl App {
             problem.as_str()
         } else if !proposed.is_empty() {
             proposed.as_str()
+        } else if !reviewing.is_empty() {
+            reviewing.as_str()
+        } else if let Some(said) = elsewhere.first() {
+            // Quietly, when nothing else is said: which other windows have it open, so an
+            // edit arriving from one isn't a surprise (#108).
+            said.as_str()
         } else if self.editors.is_empty() && self.review.is_none() {
             // Hints only help a window with nothing in it yet.
             let count = if self.compact() {
@@ -29166,11 +29175,23 @@ impl App {
         // well before their cells, and end in an ellipsis only where even that's too short.
         // By the cells a message was cut mid-word with a fifth of the bar still free.
         let limit = right_x.saturating_sub(1);
+        // The note of other windows is the quietest thing said here: the file's details keep
+        // their room, and it takes the longest of its wordings that fits whole, or none.
+        let note = elsewhere
+            .first()
+            .is_some_and(|said| std::ptr::eq(said.as_str(), left));
         if self.view.measure.in_cells() {
             // Cut at a word with an ellipsis where the room runs out, as painted words are,
             // never mid-word with Compass's item standing at the cut.
             let room = usize::from(limit.saturating_sub(x));
-            let left = cut_at_word(left, room);
+            let left = if note {
+                // By the cells the grid gives each, so a wide name isn't cut (#108).
+                let fits = (elsewhere.iter())
+                    .find(|said| unicode_width::UnicodeWidthStr::width(said.as_str()) <= room);
+                fits.cloned().unwrap_or_default()
+            } else {
+                cut_at_word(left, room)
+            };
             grid.label_at(x as f32, x, y, &left, said, limit, 90);
         } else {
             let details = if right.is_empty() {
@@ -29180,7 +29201,14 @@ impl App {
             };
             let edge = f32::from(right_end) - details;
             let from = f32::from(x) - sooner;
-            let left = crate::source::clip_as(left, edge - from, status_font, &*self.view.measure);
+            let measure = &*self.view.measure;
+            let left = if note {
+                let fits =
+                    (elsewhere.iter()).find(|said| measure.width(said, status_font) <= edge - from);
+                fits.cloned().unwrap_or_default()
+            } else {
+                crate::source::clip_as(left, edge - from, status_font, measure)
+            };
             let style = Style {
                 painted: true,
                 ..said
@@ -30201,9 +30229,10 @@ fn and_list<'a>(names: impl Iterator<Item = &'a str>) -> String {
 }
 
 pub(crate) fn machine_name() -> String {
+    // Only a label, never a path or an account, whatever the setting says (#108).
     if let Some(named) = std::env::var("CELLIX_MACHINE")
         .ok()
-        .filter(|n| !n.is_empty())
+        .and_then(|n| cellix_wire::machine_label(&n))
     {
         return named;
     }
@@ -30215,12 +30244,15 @@ pub(crate) fn machine_name() -> String {
         if ok {
             let end = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
             let name = String::from_utf8_lossy(&buffer[..end]);
-            if let Some(short) = name.split('.').next().filter(|n| !n.is_empty()) {
-                return short.to_string();
+            if let Some(short) = name.split('.').next().and_then(cellix_wire::machine_label) {
+                return short;
             }
         }
     }
-    std::env::var("COMPUTERNAME").unwrap_or_else(|_| "this machine".to_string())
+    std::env::var("COMPUTERNAME")
+        .ok()
+        .and_then(|n| cellix_wire::machine_label(&n))
+        .unwrap_or_else(|| "this machine".to_string())
 }
 #[cfg(test)]
 mod acp_tests;
@@ -41547,6 +41579,110 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             _ => None,
         });
         runs.collect::<Vec<_>>().join("\n")
+    }
+
+    /// The note that another window has the workspace open gives way a phrase at a time,
+    /// never cut inside a word: at 100 columns it read "Also open in Termin…" (ui-expert on
+    /// 323-two-clients-menu-small, #108). It's the quietest thing the bar says, so the file's
+    /// details keep their room and the note takes a shorter wording, or goes.
+    #[test]
+    fn the_note_of_other_windows_shortens_a_phrase_at_a_time() {
+        let forms = [
+            "Also open in Terminal on dev-box",
+            "Also open on dev-box",
+            "Also open elsewhere",
+        ];
+        for painted in [false, true] {
+            let mut shown = Vec::new();
+            for width in [160u16, 120, 100, 90, 80, 70, 60, 50, 40] {
+                let (dir, mut app) = project();
+                if painted {
+                    app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 37)));
+                }
+                app.open(&dir.path().join("alpha.txt")).unwrap();
+                app.handle(Event::Resize(width, 30));
+                app.view.others = vec![cellix_wire::Elsewhere {
+                    view: 9,
+                    kind: cellix_wire::ClientKind::Terminal,
+                    machine: Some("dev-box".into()),
+                }];
+                let said = if painted {
+                    painted_text(&app)
+                        .lines()
+                        .find(|l| l.contains("Also open"))
+                        .map(str::to_string)
+                } else {
+                    let grid = screen(&app);
+                    (0..grid.height())
+                        .map(|y| grid.row_text(y))
+                        .find(|row| row.contains("Also open"))
+                };
+                let Some(said) = said else {
+                    shown.push((width, None));
+                    continue;
+                };
+                let from = said.find("Also open").unwrap();
+                let rest = &said[from..];
+                let form = forms.iter().find(|form| {
+                    rest.strip_prefix(**form).is_some_and(|after| {
+                        after.is_empty() || after.starts_with(char::is_whitespace)
+                    })
+                });
+                assert!(
+                    form.is_some(),
+                    "{width} columns, painted {painted}: {rest:?} isn't a whole wording"
+                );
+                shown.push((width, form.copied()));
+            }
+            assert_eq!(shown[0], (160, Some(forms[0])), "whole where there's room");
+            assert!(
+                shown.iter().any(|(_, form)| *form != Some(forms[0])),
+                "and shorter somewhere narrower, painted {painted}: {shown:?}"
+            );
+        }
+    }
+
+    /// A machine named in wide letters takes two cells each: the note's wording is chosen by
+    /// the cells it takes, never by its letters, so it's never cut (Codex on #108, 4).
+    #[test]
+    fn a_wide_machine_name_in_the_note_is_never_cut() {
+        let forms = [
+            "Also open in Terminal on 東京",
+            "Also open on 東京",
+            "Also open elsewhere",
+        ];
+        let mut shown = Vec::new();
+        for width in 50u16..=110 {
+            let (dir, mut app) = project();
+            app.open(&dir.path().join("alpha.txt")).unwrap();
+            app.handle(Event::Resize(width, 30));
+            app.view.others = vec![cellix_wire::Elsewhere {
+                view: 9,
+                kind: cellix_wire::ClientKind::Terminal,
+                machine: Some("東京".into()),
+            }];
+            let grid = screen(&app);
+            let Some(row) = (0..grid.height())
+                .map(|y| grid.row_text(y))
+                .find(|row| row.contains("Also open"))
+            else {
+                continue;
+            };
+            let rest = &row[row.find("Also open").unwrap()..];
+            let form = forms.iter().find(|form| {
+                rest.strip_prefix(**form)
+                    .is_some_and(|after| after.is_empty() || after.starts_with(char::is_whitespace))
+            });
+            assert!(
+                form.is_some(),
+                "{width} columns: {rest:?} isn't a whole wording"
+            );
+            shown.push(*form.unwrap());
+        }
+        assert!(
+            shown.contains(&forms[0]) && shown.contains(&forms[1]),
+            "{shown:?}"
+        );
     }
 
     const FLOW: &str = "before\n\n```mermaid\nflowchart LR\n  Alpha --> Beta\n```\n\nafter\n";

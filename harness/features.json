@@ -15110,5 +15110,75 @@
     "title": "Cancel on a copy to this computer stops it, removes what came and says so; Reveal says it is showing a copy, not that it opened one",
     "test": "cancelling_a_copy_to_this_computer_removes_it_and_says_so",
     "passes": true
+  },
+  {
+    "id": "windows-see-each-other",
+    "milestone": 17,
+    "title": "Each window says which others have its workspace open, by kind and machine, in its summary and quietly in its status bar, as they come and go (#108, wire 1.25)",
+    "test": "windows_see_each_other_come_and_go",
+    "passes": true
+  },
+  {
+    "id": "windows-see-each-other-words",
+    "milestone": 17,
+    "title": "The other windows are said in a few words, the same kind on the same machine counted together: \"Also open in 2 terminals on dev-box and Desktop on studio\" (#108)",
+    "test": "the_other_windows_are_said_by_kind_and_machine",
+    "passes": true
+  },
+  {
+    "id": "windows-see-each-other-shortened",
+    "milestone": 17,
+    "title": "Where the status bar has less room, the note of other windows takes a shorter wording whole (the machines alone, then \"Also open elsewhere\") or goes, never cut inside a word, on cells and painted (#108)",
+    "test": "the_note_of_other_windows_shortens_a_phrase_at_a_time",
+    "passes": true
+  },
+  {
+    "id": "windows-see-each-other-pty",
+    "milestone": 17,
+    "title": "Two real terminals on one workspace each say in the status bar that the other has it open, and the note goes with the window that quits (#108)",
+    "test": "pty_each_window_says_another_has_the_workspace_open",
+    "passes": true
+  },
+  {
+    "id": "what-changed-is-blue",
+    "milestone": 17,
+    "title": "What changed is a blue in both themes, apart from the amber of what needs you, in the tree, Changes, the worktree count and the gutter (the person's pick, A: #2C5DB5 light)",
+    "test": "what_changed_is_a_blue_apart_from_what_needs_you",
+    "passes": true
+  },
+  {
+    "id": "context-warning-keeps-yellow",
+    "milestone": 17,
+    "title": "A Context check that warns is marked in the warning colour, not what changed's blue",
+    "test": "a_warning_check_is_marked_in_the_warning_colour",
+    "passes": true
+  },
+  {
+    "id": "windows-see-each-other-labels-only",
+    "milestone": 17,
+    "title": "A machine said as a path, an account or several lines never reaches other windows, in their summaries or on their screens: only a label does",
+    "test": "a_machine_said_as_a_path_or_an_account_never_reaches_other_windows",
+    "passes": true
+  },
+  {
+    "id": "machine-label-one-short-line",
+    "milestone": 17,
+    "title": "A machine's label is one short line of letters, digits, spaces and -_.' and never a path, an account, a socket or longer than 32 characters",
+    "test": "a_machine_label_is_one_short_line_never_a_path",
+    "passes": true
+  },
+  {
+    "id": "window-reattached-counted-once",
+    "milestone": 17,
+    "title": "A window attaching again replaces its earlier link, closed yet or not, so it's never counted twice nor among its own others, while two windows on one machine stay two",
+    "test": "a_window_that_attaches_again_is_counted_once",
+    "passes": true
+  },
+  {
+    "id": "note-wide-machine-name-whole",
+    "milestone": 17,
+    "title": "The note of other windows is chosen by the cells it takes, so a machine named in wide letters is never cut",
+    "test": "a_wide_machine_name_in_the_note_is_never_cut",
+    "passes": true
   }
 ]
