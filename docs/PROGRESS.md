@@ -5843,3 +5843,34 @@ claude-review found c743ea6c's (a), (b) and (c) closed wherever an end is seen. 
 - **Tests, red against c743ea6c:**
   - `a_run_whose_end_is_unknown_is_run_again_only_when_the_person_says` and `a_closed_tab_whose_end_is_unknown_is_run_again_only_when_the_person_says` replace the two "never run beside" tests.
   - `a_closed_tab_whose_end_can_still_be_seen_is_refused_and_a_drop_still_said` is new.
+## 2026-12-20 · The gone-server retry test waits for the server to be gone (Desktop flake)
+
+`terminal::reconnect::retry_on_a_gone_ssh_server_offers_start_again_and_recovers_the_edit`
+failed once under load in claude-dstate's verify: `Blocked(Startup)` where `Mismatch` was
+expected. It passed 6 of 6 alone. The test stopped the server, then retried as soon as the old
+bridge ended. The bridge ends when the server says goodbye, but the server's route lets the
+socket go up to 250 ms later (`route::serve` checks every quarter second). A retry in that
+window reached a server on its way out, not a gone one. The outage the test means outlasts
+the server, so it now waits for the server's socket to go. It first asserts the socket was
+there, so the wait can't pass on a wrong path. The state assert now prints the connection's
+diagnostics.
+
+Unverified: I couldn't reproduce the failure or tie the bridge's `startup` word to one error
+in that window. A real Retry pressed within that quarter second might still read
+"Couldn't open the workspace" instead of "stopped while disconnected". If it happens again,
+the diagnostics will say what the bridge reported. Passed 3 of 3 alone after the change.
+## 2026-12-20 · A cell size the terminal says late is taken, so a press lands by it (claude-2's flake under load)
+
+- `pty_a_press_in_pixels_lands_on_its_line_after_a_resize` failed under load 18–23 in claude-panels' verify ('line 12Z' for 'line 14AZ'). The cause is in the code: after a resize settles the loop asks the cell's size and cellix-term waits 250 ms for the answer; past that it took the window's pixels over its rows, 23 px a row where the terminal's are 20, and the answer that came after was dropped by crossterm as a sequence it couldn't parse. A terminal over a slow SSH link would do the same, and presses low in the window landed lines above the pointer until the next resize.
+- The crossterm fork now hands a whole `CSI 6 ; h ; w t` over as `Event::CellSize(width, height)`, and the loop takes it as an answer in time, before the input read with it, so a press in the same read lands by it.
+- Tests, red first: `pty_a_press_in_pixels_lands_on_its_line_when_the_cell_size_comes_late` (the real binary; the fake terminal answers every question after the first 400 ms late; failed with 'line 12Z'), `test_parse_csi_cell_size` (crossterm's parser; in the fork, whose tests the gate doesn't run (`test = false`), so it isn't in the ledger: the PTY test is the proof). The old test is the same fixture with no delay. Branch `claude-surfaces-cellsize` on int-039 7c6456e7, for batch 11.
+## 2026-12-20 · The guard's own tests run on a quiet machine, disk included
+
+Done:
+- On int-039 7c6456e7, `harness/test_guard_queue.py` failed 12 of 17 tests with "never started", and so did every 0.39 verify. The real disk had 19 GB free, under the guard's 20 GB floor, so each job waited ("waiting: disk free 19 GB"). The tests faked memory and load, but not the disk. claude-desk found it.
+- The fakes are now one checked-in folder, `harness/guard-fakes`: `memory_pressure`, `sysctl` and a `df` that says 500 GB available. Its README says why. The queue tests put it first on the guard's PATH in place of the copies each test wrote.
+- The reap tests now do the same. They had read the real machine for memory, load and disk, so a full disk failed them too: each job waited out `CELLIX_GUARD_WAIT` and exited 75. Their three copies of the guard environment now call `env()`.
+- Red first, with a stand-in `df` saying 5 GB placed ahead of the real one on PATH:
+  - The old queue tests failed (2 of 2 tried, "never started").
+  - An old reap test failed after 120 s.
+  - With the fakes, the queue tests (17) and the reap tests pass under that same 5 GB disk, and on the real one.
