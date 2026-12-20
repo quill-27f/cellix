@@ -1983,12 +1983,7 @@ impl Terminal {
             let (top, foot) = cellix_render::button_in_row(l.cell.row as f32, l.cell.line as f32);
             (foot - top) / l.scale
         });
-        ui.ctx().data_mut(|d| match pill {
-            Some(h) => {
-                d.insert_temp(egui::Id::unique("notice-pill"), h);
-            }
-            None => d.remove::<f32>(egui::Id::unique("notice-pill")),
-        });
+        NOTICE_PILL.set(pill);
         let login_row = self.connection_state() == State::Connected
             && self.login.as_ref().is_some_and(|login| {
                 self.login_line()
@@ -2976,10 +2971,15 @@ const BANNER_BUTTON_H: f32 = 24.;
 
 /// The height of a notice's buttons now: a Cellix list's pill where a client is drawn (so
 /// Cancel and Open are one shape), else the bar's tile height.
-fn notice_button_h(ui: &Ui) -> f32 {
-    ui.ctx()
-        .data(|d| d.get_temp::<f32>(egui::Id::unique("notice-pill")))
-        .map_or(BANNER_BUTTON_H, |h| h.max(14.))
+fn notice_button_h(_ui: &Ui) -> f32 {
+    NOTICE_PILL.get().map_or(BANNER_BUTTON_H, |h| h.max(14.))
+}
+
+thread_local! {
+    /// The pill's height in points, set as a terminal's notices are drawn (the interface
+    /// draws on one thread); `Id::unique` makes a new id each call, so it can't be kept in
+    /// egui's memory.
+    static NOTICE_PILL: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
 }
 
 /// Padding inside a notice's sides: 16 points, so its words start where
