@@ -15238,6 +15238,20 @@
     "passes": true
   },
   {
+    "id": "state-status-room",
+    "milestone": 17,
+    "title": "On the state route the status row's words keep clear of the terminal's workspace chips, as the frame route's do",
+    "test": "the_status_row_leaves_the_workspace_chips_their_room",
+    "passes": true
+  },
+  {
+    "id": "state-status-ui-font",
+    "milestone": 17,
+    "title": "On the state route the status row is in the interface font, with what's said at the left and the caret's place at the right, as the frame route's",
+    "test": "the_status_row_says_where_the_caret_is_on_the_right_in_the_interface_font",
+    "passes": true
+  },
+  {
     "id": "state-pane-in-theme",
     "milestone": 17,
     "title": "A state window's panes draw their text, line numbers, selection and missing lines in the window's own theme, light as well as dark",
@@ -15277,6 +15291,41 @@
     "milestone": 17,
     "title": "Ctrl+J in a state window with no program starts a terminal on the server and shows it in the side pane with the keyboard",
     "test": "ctrl_j_starts_a_terminal_a_state_window_shows_in_its_side_pane",
+    "passes": true
+  },
+  {
+    "id": "state-pane-current-line",
+    "milestone": 17,
+    "title": "A state window's editor marks the caret's line on the current-line ground and emphasises its number, while it has the keyboard",
+    "test": "the_carets_line_is_marked_and_its_number_emphasised",
+    "passes": true
+  },
+  {
+    "id": "state-pane-scrollbar",
+    "milestone": 17,
+    "title": "A state window's editor shows a scrollbar thumb for a file longer than the pane, which moves as it scrolls, and its code stops short of it",
+    "test": "a_pane_shows_how_much_of_its_file_it_shows_with_a_scrollbar",
+    "passes": true
+  },
+  {
+    "id": "state-sheets-on-the-frame",
+    "milestone": 17,
+    "title": "On pictures, a state window's editor and side pane are rounded sheets on the window's frame, with the frame between them, and none on cells",
+    "test": "the_editor_and_the_side_pane_are_sheets_on_the_frame",
+    "passes": true
+  },
+  {
+    "id": "state-window-pointer",
+    "milestone": 17,
+    "title": "A state window says the pointer's shape over what's under it, as the frame route does: a bar over text, a hand over tabs and the tree, the two-way arrow on the side pane's line and while it's dragged",
+    "test": "the_pointer_says_what_a_press_does_where_it_is",
+    "passes": true
+  },
+  {
+    "id": "state-window-pointer-in-terminal",
+    "milestone": 17,
+    "title": "The terminal client takes a state window's pointer after each input, as it takes a frame window's from the server, and sets it by OSC 22",
+    "test": "a_state_window_says_its_pointer_over_the_file_and_the_tree",
     "passes": true
   }
 ]

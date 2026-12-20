@@ -2,7 +2,7 @@
 //! order, and the status row. The parts around the panes go here (#115 step 4's tabs,
 //! status and their kin).
 
-use cellix_render::{Bounds, Grid, Rect};
+use cellix_render::{Bounds, Font, Grid, Rect};
 use cellix_wire::state::{ObjectId, Tab};
 
 use super::Hit;
@@ -20,6 +20,9 @@ pub struct Chrome {
     strip: tabs::Strip,
     /// Where the wheel left the strip, as `tabs::strip` takes it.
     turned: Option<(usize, usize)>,
+    /// The columns the terminal's workspace chips take at the status row's left and right,
+    /// which its words keep clear of, as the frame route's do (`StatusRoom`).
+    pub room: (u16, u16),
 }
 
 impl Chrome {
@@ -131,12 +134,29 @@ impl Chrome {
         self.strip = strip;
     }
 
-    /// Draws the status row in `area`: `text` from its left.
-    pub fn draw_status(&self, look: Look, text: &str, area: Rect, grid: &mut Grid) {
+    /// Draws the status row in `area` in the interface's font: `said` from its left and
+    /// `caret` ending a column short of its right, clear of the workspace chips' room at either
+    /// end with a column between them and the words. What's said gives way to the caret.
+    pub fn draw_status(&self, look: Look, said: &str, caret: &str, area: Rect, grid: &mut Grid) {
         let (w, status) = (area.x + area.w, look.theme.status);
-        for x in area.x..w {
-            grid.put_str(x, area.y, " ", status, w);
+        grid.fill(Rect::new(area.x, area.y, area.w, 1), status);
+        let (left, right) = self.room;
+        let from = area.x + if left > 0 { left + 1 } else { 1 };
+        let to = w.saturating_sub(right + 1);
+        if from >= to {
+            return;
         }
-        grid.put_str(area.x, area.y, text, status, w);
+        let mut end = to;
+        if !caret.is_empty() {
+            let wide = look.measure.width(caret, Font::default()).ceil() as u16;
+            if wide <= to - from {
+                grid.label_right(to, area.y, caret, status, 100);
+                // Two columns between what's said and the caret.
+                end = to.saturating_sub(wide + 2);
+            }
+        }
+        if !said.is_empty() && from < end {
+            grid.label(from, area.y, said, status, end);
+        }
     }
 }

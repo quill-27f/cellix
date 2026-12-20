@@ -18,9 +18,9 @@ mod tree;
 
 use std::collections::HashMap;
 
-use cellix_render::{Grid, Measure, Rect, Rgb, Style};
+use cellix_render::{Bounds, Grid, Measure, Rect, Rgb, Style};
 use cellix_wire::state::{Act, Action, Lines, ObjectId, Refused, Reply, SHELL, Token};
-use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind};
+use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind, Pointer};
 
 pub use chrome::Chrome;
 pub use palette::Palette;
@@ -753,33 +753,79 @@ impl Window {
                 part.draw(look, replica, area.body, self.side.focused, grid);
             }
         }
-        let mut text = String::new();
-        if let Some(id) = active {
-            // A tab with no file is named by its label.
-            let path = (replica.shell.tabs.iter())
-                .find(|t| t.id == id)
-                .map_or("", |t| if t.path.is_empty() { &t.label } else { &t.path });
+        // Where there are pictures the file and the side pane are sheets on the frame, as the
+        // frame route draws them: their edges after what's on them, before what floats over.
+        if !measure.in_cells() {
+            sheet_edges(&theme, &layout, w, grid);
+        }
+        // As the frame route's status row: what's said at the left, where the caret is at the
+        // right, and no path, which the tab names.
+        let mut caret = String::new();
+        if active.is_some() {
             let view = self.panes[self.focus].view();
             let (line, column) = view.caret;
-            text = format!(" {path}  Ln {}, Col {}", line + 1, column.saturating_add(1));
+            // An edit the server hasn't answered yet.
             if !self.prediction.is_empty() {
-                text.push_str("  ·");
+                caret.push_str("·  ");
             }
+            caret.push_str(&format!(
+                "Ln {}, Col {}",
+                line + 1,
+                column.saturating_add(1)
+            ));
+        }
+        let mut said = Vec::new();
+        if let Some(words) = &self.said {
+            said.push(words.as_str());
         }
         if !self.waiting.is_empty() {
-            text.push_str("  Waiting for the file's lines…");
+            said.push("Waiting for the file's lines…");
         }
-        if let Some(said) = &self.said {
-            text.push_str("  ");
-            text.push_str(said);
-        }
-        self.chrome.draw_status(look, &text, layout.status, grid);
+        let said = said.join("  ");
+        self.chrome
+            .draw_status(look, &said, &caret, layout.status, grid);
         let hover = self.hover.map(|(x, _)| (x, self.pointer.1));
         let screen = self.palette_screen(measure);
         (self.palette).draw(grid, screen, hover, (measure, &theme));
         // The workspace's question, over all of it, as a frame window shows it.
         let pointer = self.hover.map(|_| self.pointer);
         (self.asking).draw(look, replica, Rect::new(0, 0, w, h), pointer, grid);
+    }
+
+    /// The pointer for what's under it, as the frame route's (`App::pointer`): a bar over the
+    /// editor's text and a program's, a hand over what a press acts on (the tab rows and the
+    /// tree), the two-way arrow on the side pane's line and while it's dragged, and the arrow
+    /// elsewhere and while a question or the palette stands over the window. Clients ask for
+    /// it after each input.
+    pub fn pointer(&self, replica: &Replica) -> Pointer {
+        if self.side.dragging {
+            return Pointer::EwResize;
+        }
+        let Some((x, y)) = self.hover else {
+            return Pointer::Default;
+        };
+        if question::asked(replica).is_some() || self.palette.is_open() {
+            return Pointer::Default;
+        }
+        let layout = self.layout();
+        let over = |r: Rect| r.contains(x, y);
+        match self.hit(x, y) {
+            Some(Hit::SideLine) => Pointer::EwResize,
+            Some(Hit::Text { .. }) => Pointer::Text,
+            Some(_) => Pointer::Pointer,
+            None if over(layout.tabs)
+                || layout.tree.is_some_and(over)
+                || layout.side.is_some_and(|s| over(s.tabs)) =>
+            {
+                Pointer::Pointer
+            }
+            None if layout.panes.iter().any(|p| over(*p))
+                || layout.side.is_some_and(|s| over(s.body)) =>
+            {
+                Pointer::Text
+            }
+            None => Pointer::Default,
+        }
     }
 
     /// What a press at a cell acts on, as the last draw laid it out.
@@ -803,6 +849,18 @@ impl Window {
     ) -> Vec<Out> {
         self.said = None;
         self.lay_out();
+        // Where the pointer is, for `pointer`, whoever takes the move, and while input waits.
+        // A move alone, as on frames: a wheel or a press leaves what's lit where it was.
+        if let Input::Mouse {
+            kind: MouseKind::Move,
+            x,
+            y,
+            ..
+        } = input
+        {
+            self.hover = Some((x.max(0.0) as u16, y.max(0.0) as u16));
+            self.pointer = (*x, *y);
+        }
         if question::asked(replica).is_some() {
             return self.question_input(replica, input, measure);
         }
@@ -1372,3 +1430,34 @@ fn merged(mut ranges: Vec<Lines>) -> Vec<Lines> {
 
 #[cfg(test)]
 mod tests;
+
+/// How round a sheet's corners are, as a percentage of a row: the frame route's.
+const SHEET_RADIUS: u8 = 28;
+
+/// The edges of the file's sheet, from the tree to the side pane's column and down to the
+/// status row, and of the side pane's, half way into its column: their corners cut round in
+/// the frame's colour and the theme's line round each, as the frame route draws its sheets.
+/// A sheet under two cells either way has none.
+fn sheet_edges(theme: &Theme, layout: &Layout, w: u16, grid: &mut Grid) {
+    let rows = f32::from(layout.status.y);
+    let left = f32::from(layout.tabs.x);
+    let right = layout.side.map_or(w, |side| side.divider.x);
+    let main = Bounds::cells(left, 0.0, f32::from(right) - left, rows);
+    let side = layout.side.map(|side| {
+        let x = f32::from(side.divider.x) + if side.divider.w > 0 { 0.5 } else { 0.0 };
+        Bounds::cells(x, 0.0, f32::from(w) - x, rows)
+    });
+    let least = cellix_render::UNIT * 2;
+    for bounds in [Some(main), side].into_iter().flatten() {
+        if bounds.w < least || bounds.h < least {
+            continue;
+        }
+        grid.corners(
+            bounds,
+            SHEET_RADIUS,
+            theme.activity.bg,
+            cellix_render::ALL_CORNERS,
+        );
+        grid.panel(bounds, SHEET_RADIUS, None, Some(theme.border));
+    }
+}
