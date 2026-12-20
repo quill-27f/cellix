@@ -114,6 +114,10 @@ struct Client {
     conn: ServerConn,
     view: ViewId,
     kind: ClientKind,
+    /// The machine it runs on, where it said, or this one over a local link (#108).
+    machine: Option<String>,
+    /// The window it is, the same through its reconnects, where it said (#108).
+    window: Option<u64>,
     caps: Caps,
     /// The protocol minor it said in its `Hello`.
     minor: u16,
@@ -574,6 +578,15 @@ impl Core {
         if recoverable {
             self.waiting_for_remote = false;
         }
+        // A window attaching again replaces its earlier connection, which may not have
+        // closed yet: it isn't counted twice, nor among its own others (#108).
+        if let Some(window) = hello.display.window {
+            for earlier in &mut self.clients {
+                if earlier.window == Some(window) {
+                    earlier.disconnected = true;
+                }
+            }
+        }
         self.clients.push(Client {
             recoverable,
             profile: (recoverable && hello.caps.browser && hello.minor >= 12)
@@ -581,6 +594,13 @@ impl Core {
             conn,
             view,
             kind: hello.client,
+            // Only a label crosses to other windows, never a path or an account (#108).
+            machine: (hello.display.machine.as_deref())
+                .and_then(cellix_wire::machine_label)
+                .or_else(|| {
+                    (hello.display.link == cellix_wire::Link::Local).then(crate::app::machine_name)
+                }),
+            window: hello.display.window,
             caps: hello.caps,
             minor: hello.minor,
             link_remote: hello.display.link == cellix_wire::Link::Remote,
@@ -606,16 +626,31 @@ impl Core {
         self.tell_showing();
     }
 
-    fn tell_showing(&self) {
+    /// Tells each view which other windows are attached (#108), and the route how many of
+    /// each kind there are.
+    fn tell_showing(&mut self) {
+        let all: Vec<cellix_wire::Elsewhere> = (self.clients.iter())
+            .filter(|client| !client.disconnected)
+            .map(|client| cellix_wire::Elsewhere {
+                view: client.view,
+                kind: client.kind,
+                machine: client.machine.clone(),
+            })
+            .collect();
+        for client in &mut self.clients {
+            let others: Vec<_> = (all.iter())
+                .filter(|other| other.view != client.view)
+                .cloned()
+                .collect();
+            self.app
+                .with_view(client.view, |app| app.view.others = others);
+            client.stale = true;
+        }
         if let Some(showing) = &self.showing
             && let Ok(mut showing) = showing.lock()
         {
-            showing.desktop = self
-                .clients
-                .iter()
-                .filter(|c| c.kind == ClientKind::Desktop)
-                .count();
-            showing.terminal = self.clients.len() - showing.desktop;
+            showing.desktop = all.iter().filter(|c| c.kind == ClientKind::Desktop).count();
+            showing.terminal = all.len() - showing.desktop;
         }
     }
 

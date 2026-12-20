@@ -152,14 +152,17 @@ ending() {
 queue=$state/queue
 mkdir -p "$queue"
 ticket=""
-if [ "$slots" -eq 1 ]; then
+# Every job takes one now (2026-12-19): a job allowed two slots took none, so a verify run
+# with CELLIX_GUARD_SLOTS=2 lost its turn to every later job for 90 minutes. The name carries
+# how many slots the job may use, so a one-slot job waiting holds back only the first slot.
+if :; then
   # Named by the moment it came, to the microsecond, so two in one second keep their order
   # whatever their pids; it holds its guard's start time, so a pid reused by a later
   # process can't keep a dead guard's place at the head of the queue.
   # Written whole under a name the scan skips, then renamed into place, so no other guard
   # ever reads it half made (Codex's batch 2 review, 12). TZ and LC_ALL keep ps's date the
   # same for every guard reading it, whatever its own zone (batch 3 review, 12).
-  ticket=$queue/$(perl -MTime::HiRes=time -e 'printf "%017.6f", time')-$(printf '%07d' $$)
+  ticket=$queue/$(perl -MTime::HiRes=time -e 'printf "%017.6f", time')-s$slots-$(printf '%07d' $$)
   publish() { TZ=UTC LC_ALL=C ps -o lstart= -p $$ > "$queue/.new-$$" && mv -f "$queue/.new-$$" "$ticket"; }
   publish
 fi
@@ -189,6 +192,11 @@ tickets() {
 }
 # Whether a ticket other than this job's own waits.
 others_wait() { tickets | grep -qvxF "${ticket:-//}"; }
+# Whether a ticket older than this job's own waits (every other one, for a job without one).
+older_wait() {
+  if [ -z "$ticket" ]; then others_wait; return; fi
+  tickets | awk -v me="$ticket" '$0 == me { exit 1 } { found = 1; exit 0 } END { if (!found) exit 1 }'
+}
 
 # Takes the first free slot: `lock`, then `lock.2` and on, up to $slots. A guard from before
 # slots takes only `lock`, so old and new copies in other worktrees still count each other.
@@ -199,9 +207,11 @@ acquire() {
     # A ticket that vanished while its guard waits (an older guard once dropped live ones)
     # goes back under its own name, so the job keeps its place in the queue.
     if [ -n "$ticket" ] && [ ! -e "$ticket" ]; then publish; fi
-    if [ -n "$ticket" ] && [ "$(tickets | head -1)" != "$ticket" ]; then
-      slot=$((slots + 1))
-    elif [ -z "$ticket" ] && others_wait; then
+    if [ -n "$ticket" ]; then
+      # Slot N goes to the oldest waiting job that may use it: start past every slot an older
+      # waiting job may take (an older guard's ticket, named without its slots, used one).
+      slot=$(( $(tickets | awk -v me="$ticket" '$0 == me { exit } { n = 1; if (match($0, /-s[0-9]+-[0-9]+$/)) { x = substr($0, RSTART + 2); sub(/-.*/, "", x); n = x + 0 } if (n > m) m = n } END { print m + 0 }') + 1 ))
+    elif others_wait; then
       slot=2
     fi
     while [ "$slot" -le "$slots" ]; do
@@ -226,7 +236,8 @@ acquire() {
 # rules for a job beside another don't hold it back, and no later job takes the slot first.
 to_first() {
   [ "$slot" -gt 1 ] || return 1
-  ! others_wait || return 1
+  # Only an older waiting job comes first; later ones wait their turn behind this one.
+  ! older_wait || return 1
   holder=$(cat "$state/lock/pid" 2>/dev/null)
   if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then rm -rf "$state/lock"; fi
   mkdir "$state/lock" 2>/dev/null || return 1
@@ -508,9 +519,7 @@ job=$1
 top=$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)
 acquire || { echo "guard: another guarded job held the lock for ${wait_s}s" >&2; exit 75; }
 gpu_lock=""
-# Holding the first slot, a heavy run leaves the queue.
-rm -f ${ticket:+"$ticket"}; ticket=""
-trap 'rm -rf "$lock" ${gpu_lock:+"$gpu_lock"} ${relay_dir:+"$relay_dir"}' EXIT
+trap 'rm -rf "$lock" ${gpu_lock:+"$gpu_lock"} ${ticket:+"$ticket"} ${relay_dir:+"$relay_dir"}' EXIT
 # One job with windows at a time, whatever the slots. Both would take focus.
 if [ "$gpu" = 1 ]; then
   until mkdir "$state/gpu.lock" 2>/dev/null; do
@@ -524,6 +533,9 @@ if [ "$gpu" = 1 ]; then
 fi
 trap '[ -n "${child:-}" ] && stop_tree; exit 130' INT TERM
 admit "$1" || { record "$1" 75 "not admitted"; exit 75; }
+# Admitted, the job leaves the queue. Until now its ticket held its place, so a job waiting in a
+# later slot on the load rule kept its turn for the first slot (claude-review, 2026-12-19).
+rm -f ${ticket:+"$ticket"}; ticket=""
 load_start=$(load1)
 
 # Fewer parallel rustc processes when memory is tighter; each can peak near 1 GB.

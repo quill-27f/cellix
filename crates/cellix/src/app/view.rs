@@ -209,6 +209,8 @@ pub struct View {
     /// What waits in every workspace, as the workspaces around this one share it. Without
     /// them, the inbox lists only what's here.
     pub inbox_shared: Option<Vec<Listed>>,
+    /// The other windows attached to the workspace, as its server says (#108).
+    pub others: Vec<cellix_wire::Elsewhere>,
     /// How many workspaces the window holds, this one among them. An app can't see the
     /// others, so `Workspaces` says.
     pub workspaces: usize,
@@ -352,6 +354,7 @@ impl View {
             page: None,
             above: std::cell::Cell::new(None),
             inbox_shared: None,
+            others: Vec::new(),
             workspaces: 1,
             in_front: true,
             outgoing_clipboard: None,
@@ -926,6 +929,7 @@ impl App {
             changes: self.layout_branch().1,
             version: env!("CARGO_PKG_VERSION").to_string(),
             title,
+            others: self.view.others.clone(),
         }
     }
 

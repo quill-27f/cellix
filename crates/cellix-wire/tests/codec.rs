@@ -46,6 +46,8 @@ fn hello() -> Hello {
             theme: Some("auto".into()),
             link: Link::Remote,
             wheel_lines: 3,
+            machine: Some("studio".into()),
+            window: Some(7),
         },
         caps: Caps {
             grid_history: true,
@@ -202,6 +204,11 @@ fn summary() -> Summary {
         version: "0.37.0".into(),
         context: Some(83),
         changes: true,
+        others: vec![cellix_wire::Elsewhere {
+            view: 2,
+            kind: ClientKind::Desktop,
+            machine: Some("studio".into()),
+        }],
     }
 }
 
@@ -804,4 +811,35 @@ fn state_messages_share_the_stream_both_ways() {
     }
     let late = &sizes[10..];
     assert!(late.iter().all(|n| *n <= 100), "bytes per letter {sizes:?}");
+}
+
+/// Only a label names a machine to other windows: never a path, an account, a socket or
+/// several lines, and never longer than `MACHINE_MOST` (Codex on #108, 2).
+#[test]
+fn a_machine_label_is_one_short_line_never_a_path() {
+    use cellix_wire::machine_label;
+    for good in [
+        "dev-box",
+        "studio",
+        "Huseyins-MacBook-Air",
+        "this Mac",
+        "東京",
+        "box.local",
+    ] {
+        assert_eq!(machine_label(good).as_deref(), Some(good));
+    }
+    assert_eq!(machine_label("  dev-box \n").as_deref(), Some("dev-box"));
+    for bad in [
+        "",
+        "   ",
+        "/Users/alex/private/project",
+        r"C:\Users\alex",
+        "alex@studio",
+        "studio\nAlso open in Desktop on elsewhere",
+        "/tmp/cellix.sock",
+        "host:22",
+        &"a".repeat(cellix_wire::MACHINE_MOST + 1),
+    ] {
+        assert_eq!(machine_label(bad), None, "{bad:?}");
+    }
 }

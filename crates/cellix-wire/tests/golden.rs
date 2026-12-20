@@ -84,7 +84,12 @@ fn golden_bytes() -> Vec<u8> {
         version: "0.0.0".into(),
         client: ClientKind::Test,
         runtime: None,
-        display: Display::default(),
+        // The machine it runs on, for the other windows' note (1.25, #108).
+        display: Display {
+            machine: Some("dev-box".into()),
+            window: Some(7),
+            ..Display::default()
+        },
         caps: Caps {
             grid_history: true,
             regions: true,
@@ -115,6 +120,12 @@ fn golden_bytes() -> Vec<u8> {
             folder: "/home/me/api".into(),
             place: "api".into(),
             here: true,
+        }],
+        // Another window on the workspace (1.25, #108).
+        others: vec![cellix_wire::Elsewhere {
+            view: 2,
+            kind: ClientKind::Desktop,
+            machine: Some("studio".into()),
         }],
         ..Summary::default()
     });
@@ -595,6 +606,7 @@ fn the_encoding_of_the_golden_grid_is_unchanged() {
     replay(include_bytes!("golden/wire-1.12.bin"), true);
     replay(include_bytes!("golden/wire-1.13.bin"), true);
     replay(include_bytes!("golden/wire-1.16.bin"), true);
+    replay(include_bytes!("golden/wire-1.21.bin"), true);
 }
 
 fn replay(held: &[u8], regions: bool) {
