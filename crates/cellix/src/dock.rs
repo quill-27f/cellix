@@ -3310,6 +3310,11 @@ pub struct Polled {
 /// The side pane: its tabs, and whether it's open and has the keyboard.
 #[derive(Default)]
 pub struct Dock {
+    /// Tasks' runs whose tabs closed before their end was proven, watched out of sight until
+    /// it is: closing a tab proves nothing, and a run beside one still going is never started
+    /// (d810645c review). One whose end can't be seen any more stays until the person says to
+    /// run its task anyway (claude-review of c743ea6c).
+    pub ending: Vec<Session>,
     pub splits: crate::app::layouts::Splits,
     pub open: bool,
     pub focused: bool,
@@ -3508,6 +3513,10 @@ impl Dock {
     /// the tick, which brings what's drawn from it (its tab, the workspaces' tiles) up to
     /// date; its ending closes its tab, which is seen at once.
     pub fn poll(&mut self, theme: &Theme, shown: &[Option<usize>]) -> Polled {
+        self.ending.retain_mut(|session| {
+            session.poll(theme);
+            !session.seen_to_end()
+        });
         let mut changed = self.pdf.as_mut().is_some_and(PdfView::poll);
         let mut behind = false;
         for (index, session) in self.sessions.iter_mut().enumerate() {
@@ -3607,6 +3616,9 @@ impl Dock {
             });
         }
         let _ = session.stop();
+        if session.task() && !session.seen_to_end() {
+            self.ending.push(session);
+        }
         self.active = match self.active {
             _ if self.sessions.is_empty() => None,
             Some(active) if active >= index => Some(active.saturating_sub(1)),

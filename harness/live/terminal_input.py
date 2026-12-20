@@ -16,16 +16,17 @@ class Page(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-type", "text/html")
         self.end_headers()
-        self.wfile.write(Path(__file__).with_name("computer.html").read_bytes())
+        name = "emulate.html" if self.path == "/Galas/emulate" else "computer.html"
+        self.wfile.write(Path(__file__).with_name(name).read_bytes())
 
 
 server = ThreadingHTTPServer(("127.0.0.1", 0), Page)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 url = f"http://127.0.0.1:{server.server_port}"
 if len(sys.argv) < 3 or not all(
-    m in ("process", "inproc", "local") for m in sys.argv[2:]
+    m in ("process", "inproc", "local", "ssh") for m in sys.argv[2:]
 ):
-    raise SystemExit("usage: terminal_input.py path/to/cellix process [inproc]")
+    raise SystemExit("usage: terminal_input.py path/to/cellix process [inproc] [ssh]")
 binary = Path(sys.argv[1]).absolute()
 for mode in sys.argv[2:]:
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="cx-") as tmp:
@@ -58,7 +59,9 @@ exec {exe} "$@" 2>>{log}
             CELLIX_SHELL_PATH="read",
             CELLIX_SCREEN_TEXT=str(base / "screen.txt"),
             CELLIX_APART="session",
-            CELLIX_SERVER=mode,
+            # "ssh" is the process server reached the way a remote machine is: Cellix runs in an
+            # `ssh -tt` session (CELLIX_SSH_KEY, to the same machine) rather than on the pty.
+            CELLIX_SERVER="process" if mode == "ssh" else mode,
         )
         for key in (
             "USER",
@@ -113,15 +116,34 @@ exec {exe} "$@" 2>>{log}
                 cwd=base / "p",
             )
             time.sleep(0.8)
-        t = perf.Terminal(str(binary), ["seed.txt"], env, str(base / "p"))
+        runner = str(binary)
+        if mode == "ssh":
+            import shlex
 
-        def call(*args, exe=str(binary), choice=None, fail=False):
+            assign = " ".join(f"{k}={shlex.quote(v)}" for k, v in env.items())
+            wrapper = base / "b/ssh-cellix"
+            wrapper.write_text(
+                "#!/bin/sh\nexec ssh -tt -F /dev/null -i "
+                + shlex.quote(os.environ["CELLIX_SSH_KEY"])
+                + " -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no"
+                + " -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR tester@127.0.0.1 "
+                + shlex.quote(
+                    f"cd {shlex.quote(str(base / 'p'))} && exec env {assign} "
+                    f"{shlex.quote(str(binary))} seed.txt"
+                )
+                + "\n"
+            )
+            wrapper.chmod(0o755)
+            runner = str(wrapper)
+        t = perf.Terminal(runner, ["seed.txt"], env, str(base / "p"))
+
+        def call(*args, exe=str(binary), choice=None, fail=False, timeout=22):
             outfile = base / "out"
             with outfile.open("w") as f:
                 p = subprocess.Popen(
                     [exe, *args], stdout=f, stderr=f, env=env, cwd=base / "p", text=True
                 )
-            until = time.monotonic() + 22
+            until = time.monotonic() + timeout
             while p.poll() is None and time.monotonic() < until:
                 t.pump(0.02)
                 if choice and "Allow browser access?" in t.said():
@@ -160,7 +182,8 @@ exec {exe} "$@" 2>>{log}
             assert "Tab 2" in action("open", url + "/Galas", choice=b"\x1b[D\r")
             from browser_input import prove
 
-            prove(action, base / "p")
+            if not os.environ.get("ONLY_EMULATION"):
+                prove(action, base / "p")
             # Once covered only the last document. Click the new permission
             # and verify the next tab opens without another decision.
             assert "Tab 3" in action("open", url + "/Galas", choice="project")
@@ -168,6 +191,28 @@ exec {exe} "$@" 2>>{log}
             sites = base / "h/.config/cellix/browser-sites"
             assert len(list(sites.glob("projects/*/*"))) == 1
             assert not any(p.is_file() for p in sites.iterdir())
+            # The page checks, through the same terminal route: a known page at 390 px and in
+            # dark scheme, kept across separate actions (each its own DevTools connection).
+            if os.environ.get("PROBE"):
+                action("open", url + "/Galas/emulate")
+                from cdp_probe import probe
+
+                info = json.loads(
+                    subprocess.run([exe, "ls", "--json"], env=env, cwd=base / "p", capture_output=True, text=True).stdout
+                )
+                probe(info["browsers"][-1]["cdpPort"], url + "/Galas/emulate")
+                raise SystemExit(0)
+            from browser_emulation import prove as prove_emulation
+
+            prove_emulation(
+                lambda *words, refuse=False, timeout=22: action(
+                    *words, fail=refuse, timeout=timeout
+                ).strip(),
+                base / "p",
+                url,
+                # Electron leaves a page light when a DevTools session ends.
+                scheme_holds=False,
+            )
             assert t.until(
                 lambda s: any("Take over" in words for _, _, words in t.painted()), 2
             ), [(x, y, s) for x, y, s in t.painted() if "driv" in s]
