@@ -1,0 +1,6 @@
+#!/bin/sh
+case "$*" in
+  *kern.memorystatus_vm_pressure_level*) echo 1 ;;
+  *vm.loadavg*) echo "{ 0.10 0.10 0.10 }" ;;
+  *) exec /usr/sbin/sysctl "$@" ;;
+esac

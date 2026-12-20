@@ -1978,12 +1978,15 @@ impl Terminal {
     }
 
     pub fn show(&mut self, ui: &mut Ui, font_size: f32) {
-        // A notice's buttons are as tall as the pills Open and Stop are in a Cellix list.
-        let pill = self.view.as_ref().and_then(|v| v.layout()).map(|l| {
-            let (top, foot) = cellix_render::button_in_row(l.cell.row as f32, l.cell.line as f32);
-            (foot - top) / l.scale
-        });
-        NOTICE_PILL.set(pill);
+        // A notice's buttons are as tall as the pills Open and Stop are in a Cellix list. It is
+        // worked out from the cell's size, not read from the last paint, so the first frame
+        // has it too.
+        let scale = ui.ctx().pixels_per_point();
+        NOTICE_PILL.set(
+            self.view
+                .as_ref()
+                .map(|v| v.pill_height(scale, cell_size(15.))),
+        );
         let login_row = self.connection_state() == State::Connected
             && self.login.as_ref().is_some_and(|login| {
                 self.login_line()

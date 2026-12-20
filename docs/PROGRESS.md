@@ -5709,3 +5709,40 @@ two-way old/new Hello, Resize and Summary fixtures. Neither was asked for this b
 - Found with a raw CDP probe (`harness/live/cdp_probe.py`, `PROBE=1`): in the terminal browser's Electron the end of a DevTools session leaves the page's colour scheme light whatever was set, even after an empty reset. Size, touch, dpr, CPU and network hold between actions; the scheme and the other media settings hold only inside an action, so a picture or a sweep shows them right and a read after does not. The marker on this route now says "dark in actions" (`Emulated::summary_for(false)`), and the prover proves the scheme there by an action's own picture (`scheme_holds=False`).
 - Not supported on the terminal browser: background tabs. Its Electron answers `Target.createTarget` with "Not supported", so a sweep there opens a visible tab; to be named in the release notes.
 - The one-off over SSH (phone step: after `emulate size 390 844 --dpr 3 --mobile --touch` and a navigate the page read dpr 1, touch false, width 390 still held from the earlier plain size; the same run passed in process mode, and the SSH case passed alone on rerun): not reproduced. A cause that fits it: `Browser::tabs()` told the kept store which tabs are open from the tabs that have a target, so a list with a tab the browser had not yet given a target (one loading) made `forget_closed` drop the tab's emulation; the next session then applied nothing, and Electron's sticky size from before showed through. `forget_closed` now ignores a list that is not whole, with a red-first test. Unproven as the cause of that one run; if it recurs, look at the tab list at that moment.
+
+## 2026-12-20 · The gone-server retry test waits for the server to be gone (Desktop flake)
+
+`terminal::reconnect::retry_on_a_gone_ssh_server_offers_start_again_and_recovers_the_edit`
+failed once under load in claude-dstate's verify: `Blocked(Startup)` where `Mismatch` was
+expected. It passed 6 of 6 alone. The test stopped the server, then retried as soon as the old
+bridge ended. The bridge ends when the server says goodbye, but the server's route lets the
+socket go up to 250 ms later (`route::serve` checks every quarter second). A retry in that
+window reached a server on its way out, not a gone one. The outage the test means outlasts
+the server, so it now waits for the server's socket to go. It first asserts the socket was
+there, so the wait can't pass on a wrong path. The state assert now prints the connection's
+diagnostics.
+
+Unverified: I couldn't reproduce the failure or tie the bridge's `startup` word to one error
+in that window. A real Retry pressed within that quarter second might still read
+"Couldn't open the workspace" instead of "stopped while disconnected". If it happens again,
+the diagnostics will say what the bridge reported. Passed 3 of 3 alone after the change.
+## 2026-12-20 · A cell size the terminal says late is taken, so a press lands by it (claude-2's flake under load)
+
+- `pty_a_press_in_pixels_lands_on_its_line_after_a_resize` failed under load 18–23 in claude-panels' verify ('line 12Z' for 'line 14AZ'). The cause is in the code: after a resize settles the loop asks the cell's size and cellix-term waits 250 ms for the answer; past that it took the window's pixels over its rows, 23 px a row where the terminal's are 20, and the answer that came after was dropped by crossterm as a sequence it couldn't parse. A terminal over a slow SSH link would do the same, and presses low in the window landed lines above the pointer until the next resize.
+- The crossterm fork now hands a whole `CSI 6 ; h ; w t` over as `Event::CellSize(width, height)`, and the loop takes it as an answer in time, before the input read with it, so a press in the same read lands by it.
+- Tests, red first: `pty_a_press_in_pixels_lands_on_its_line_when_the_cell_size_comes_late` (the real binary; the fake terminal answers every question after the first 400 ms late; failed with 'line 12Z'), `test_parse_csi_cell_size` (crossterm's parser; in the fork, whose tests the gate doesn't run (`test = false`), so it isn't in the ledger: the PTY test is the proof). The old test is the same fixture with no delay. Branch `claude-surfaces-cellsize` on int-039 7c6456e7, for batch 11.
+## 2026-12-20 · The guard's own tests run on a quiet machine, disk included
+
+Done:
+- On int-039 7c6456e7, `harness/test_guard_queue.py` failed 12 of 17 tests with "never started", and so did every 0.39 verify. The real disk had 19 GB free, under the guard's 20 GB floor, so each job waited ("waiting: disk free 19 GB"). The tests faked memory and load, but not the disk. claude-desk found it.
+- The fakes are now one checked-in folder, `harness/guard-fakes`: `memory_pressure`, `sysctl` and a `df` that says 500 GB available. Its README says why. The queue tests put it first on the guard's PATH in place of the copies each test wrote.
+- The reap tests now do the same. They had read the real machine for memory, load and disk, so a full disk failed them too: each job waited out `CELLIX_GUARD_WAIT` and exited 75. Their three copies of the guard environment now call `env()`.
+- Red first, with a stand-in `df` saying 5 GB placed ahead of the real one on PATH:
+  - The old queue tests failed (2 of 2 tried, "never started").
+  - An old reap test failed after 120 s.
+  - With the fakes, the queue tests (17) and the reap tests pass under that same 5 GB disk, and on the real one.
+
+## 2026-12-20 · A notice's Cancel is a Ports pill from the first frame (claude-ports)
+
+- The pill's height was stored under `egui::Id::unique`, which is a new id each call, so Cancel never got it (a6b8c903 kept it in a thread-local); and it was read from the last paint, so the first frame lacked it. `CellixView::pill_height` now works it out from the cell's size (`lay_out` and `button_in_row`), before any paint. The upload banner's Cancel in `harness/x scenes upload-dark` is about 38 px (Ports pills 34 px; the outline adds the rest), was 46.
+- Unverified: no unit test holds it (the picture does); the banner geometry tests were not changed. This commit is merged with int-039 7b2a9c1d (batch 11a).
