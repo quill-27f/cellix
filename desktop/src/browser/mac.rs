@@ -89,9 +89,9 @@ pub(super) struct Sample {
 pub struct Web(
     *mut c_void,
     std::cell::RefCell<Option<std::sync::mpsc::Receiver<super::drive::Answer>>>,
-    /// What this tab is emulating. DevTools forgets it with each session, so the tab
-    /// keeps it and every action starts by applying it again.
-    pub(super) std::sync::Arc<std::sync::Mutex<cellix_components::cdp::Emulated>>,
+    /// What this tab is emulating, and the tab's own state of it: the person's Clear and the
+    /// agent's actions both go through it, so neither undoes the other.
+    pub(super) std::sync::Arc<cellix_components::cdp::Kept>,
 );
 
 thread_local! {
@@ -207,6 +207,34 @@ impl Web {
             );
         }
     }
+    /// What the tab is emulating for a check, or nothing.
+    pub fn emulation(&self) -> String {
+        self.2.summary()
+    }
+    /// An action is running on this tab now.
+    pub fn acting(&self) -> bool {
+        self.1.borrow().is_some()
+    }
+    pub fn emulating_phone(&self) -> bool {
+        self.2.mobile()
+    }
+    /// Clear: the state goes now, and the live DevTools session (which lasts as long as the
+    /// tab) is reset behind it; see `retry_clear` for when the page has no channel yet.
+    pub fn clear_emulation(&self) {
+        if self.2.clear() {
+            self.retry_clear();
+        }
+    }
+    /// The strip says Clearing until the session is reset.
+    pub fn clearing(&self) -> bool {
+        self.2.clearing()
+    }
+    /// Called each frame while clearing: a reset that had no channel to go on tries again.
+    pub fn retry_clear(&self) {
+        if self.2.clearing() {
+            super::chromium::clear(self.0, self.2.clone());
+        }
+    }
     pub fn command(&self, task: &cellix_wire::browser::Task, expected: &str) {
         *self.1.borrow_mut() = Some(super::chromium::command(
             self.0,
@@ -223,6 +251,14 @@ impl Web {
         unsafe {
             cellix_page_act(self.0, op.as_ptr(), arg.as_ptr());
         }
+    }
+    /// A phone-sized dark tab, for the scenes that picture the marker.
+    #[cfg(feature = "visual")]
+    pub fn emulate_sample(&self) {
+        let (mut state, epoch) = self.2.begin();
+        state.viewport = Some((390, 844, 300, true, true));
+        state.scheme = Some(true);
+        self.2.finish(epoch, state);
     }
     #[cfg(feature = "visual")]
     pub fn load_sample(&self) {

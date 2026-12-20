@@ -27,6 +27,7 @@ Isolation (claude-1's conditions, 17 December 2026):
 """
 import argparse
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -71,13 +72,65 @@ def check_run(condition, task, repeat, model):
         raise ValueError(f"not a repeat: {repeat!r}")
 
 
+def read_record(path):
+    """A record from its file, or ValueError saying why it isn't one: every reader of
+    results/ reads them here, so a file cut short or holding something else is reported the
+    same way by each and stops none of them (Codex's review of batch 6, 15)."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            record = json.load(f)
+    except OSError as e:
+        raise ValueError(f"unreadable, {e.strerror or e}") from None
+    except ValueError as e:  # bad JSON, or bytes that aren't UTF-8
+        raise ValueError(f"not JSON, {e}") from None
+    if not isinstance(record, dict):
+        raise ValueError(f"not a record, a JSON {type(record).__name__}")
+    return record
+
+
 def check_record(name, record):
     # A record speaks for the run its file is named after: one named for repeat 1 holding
     # repeat 2's fields scored run 2 into record 1 (Codex's review of batch 5, 13).
+    if not isinstance(record, dict):
+        raise ValueError(f"not a record, a JSON {type(record).__name__}")
     condition, task, repeat = (record.get(k) for k in ("condition", "task", "repeat"))
     check_run(condition, task, repeat, record.get("model", "sonnet"))
     if name != f"{condition}-{task}-{repeat}.json":
         raise ValueError(f"its fields are of {condition}-{task}-{repeat}")
+
+
+def amount(cost):
+    """A record's cost_usd as dollars, or ValueError saying why it isn't an amount: a JSON
+    integer of hundreds of digits is an int and not negative, and overflowed when added to the
+    total or put in the table (Codex's reaper review, 7)."""
+    if type(cost) in (int, float):
+        try:
+            dollars = float(cost)
+        except OverflowError:
+            dollars = None
+        if dollars is not None and math.isfinite(dollars) and dollars >= 0:
+            return dollars
+    said = repr(cost)
+    if len(said) > 40:
+        said = f"{said[:20]}…, {len(said)} characters"
+    raise ValueError(f"its cost_usd is {said}, not an amount")
+
+
+def rescore_turns(record):
+    """A rescored record's turns as score takes them, or ValueError saying which is malformed,
+    before score replaces the run's check folder: a lead's words that were null or a list
+    stopped rescoring after it had (Codex's reaper review, 6)."""
+    turns = record["turns"]
+    if not isinstance(turns, list):
+        raise ValueError(f"its turns are a JSON {type(turns).__name__}, not a list")
+    for i, t in enumerate(turns, 1):
+        if not isinstance(t, dict):
+            raise ValueError(f"turn {i} is a JSON {type(t).__name__}, not a turn")
+        for key in ("agent", "said"):
+            if not isinstance(t.get(key), str):
+                said = repr(t.get(key))
+                raise ValueError(f"turn {i}'s {key} is {said[:40]}, not words")
+    return [{"name": t["agent"], "result": {"result": t["said"]}} for t in turns]
 
 
 def run_dir(condition, task, repeat, model):
@@ -94,16 +147,40 @@ def run_dir(condition, task, repeat, model):
     return run
 
 
-def spent():
-    # Every model's runs, and runs set aside (results/superseded, on words changed since),
-    # count against the one budget.
-    total = 0.0
-    for folder, _, names in os.walk(os.path.join(HERE, "results")):
-        for name in names:
-            if name.endswith(".json"):
-                with open(os.path.join(folder, name), encoding="utf-8") as f:
-                    total += json.load(f).get("cost_usd", 0.0)
-    return total
+def spending():
+    """What every model's runs, and runs set aside (results/superseded, on words changed
+    since), have spent against the one budget, and the records whose cost couldn't be read:
+    what those spent is unknown, so it's never taken for nothing."""
+    total, unread = 0.0, []
+    results = os.path.join(HERE, "results")
+
+    def unlisted(e):
+        # os.walk passes over a folder it can't list unless told: what's in it is unknown
+        # (Codex's reaper review, 7).
+        where = os.path.relpath(e.filename, results) if e.filename else "results"
+        unread.append(f"{where}: not counted, unreadable, {e.strerror or e}")
+
+    for folder, _, names in os.walk(results, onerror=unlisted):
+        for name in sorted(names):
+            if not name.endswith(".json"):
+                continue
+            path = os.path.join(folder, name)
+            try:
+                cost = amount(read_record(path).get("cost_usd"))
+            except ValueError as e:
+                unread.append(f"{os.path.relpath(path, results)}: not counted, {e}")
+                continue
+            total += cost
+    return total, unread
+
+
+def spent_said():
+    total, unread = spending()
+    for line in unread:
+        print(line, file=sys.stderr)
+    if unread:
+        return f"at least ${total:.2f}, and an unknown amount in {len(unread)} unreadable record(s)"
+    return f"${total:.2f}"
 
 
 def prompt(condition, name):
@@ -363,8 +440,12 @@ def score(run, task, spec, turns):
 
 
 def one(condition, task, repeat):
-    if spent() > BUDGET:
-        raise SystemExit(f"Stopping: ${spent():.2f} spent, over the ${BUDGET} budget.")
+    total, unread = spending()
+    if unread:
+        raise SystemExit("Stopping: what's been spent is unknown, so the budget can't be "
+                         "kept:\n" + "\n".join(unread))
+    if total > BUDGET:
+        raise SystemExit(f"Stopping: ${total:.2f} spent, over the ${BUDGET} budget.")
     run, spec = make(condition, task, repeat)
     began = time.time()
     turns, sessions = converse(run, condition, spec)
@@ -400,7 +481,7 @@ def one(condition, task, repeat):
         json.dump(record, f, indent=1)
     print(f"{condition} {task} #{repeat}: hidden {'pass' if record['hidden_pass'] else 'FAIL'}, "
           f"${record['cost_usd']:.2f}, {record['wall_seconds']} s, sessions {record['sessions']}, "
-          f"spent ${spent():.2f}", flush=True)
+          f"spent {spent_said()}", flush=True)
     return record
 
 
@@ -409,9 +490,8 @@ def summary():
     folder = results_dir()
     for name in sorted(os.listdir(folder)):
         if name.endswith(".json") and os.path.isfile(os.path.join(folder, name)):
-            with open(os.path.join(folder, name), encoding="utf-8") as f:
-                record = json.load(f)
             try:
+                record = read_record(os.path.join(folder, name))
                 check_record(name, record)
             except ValueError as e:
                 print(f"{name}: left out, {e}", file=sys.stderr)
@@ -419,19 +499,40 @@ def summary():
             rows.append(record)
     print("condition task    # done  tests  reported  cost $  tokens out  cache read   wall s  agents  sends")
     for r in sorted(rows, key=lambda r: (r["task"], r["condition"], r["repeat"])):
-        sends = sum(1 for c in r["cellix_calls"] if c["args"][:2] in (["agent", "send"], ["agent", "run"]))
-        print(f"{r['condition']:9} {r['task']:7} {r['repeat']} {'yes' if r['hidden_pass'] else 'no ':4}  "
-              f"{str(r['visible_pass']):5}  {str(r['reported_problem']):8}  {r['cost_usd']:6.2f}  "
-              f"{r['tokens']['output']:10}  {r['tokens']['cache_read']:10}  {r['wall_seconds']:6}  "
-              f"{len(r['sessions']):6}  {sends:5}")
+        try:
+            amount(r["cost_usd"])
+            sends = sum(1 for c in r["cellix_calls"]
+                        if c["args"][:2] in (["agent", "send"], ["agent", "run"]))
+            row = (f"{r['condition']:9} {r['task']:7} {r['repeat']} "
+                   f"{'yes' if r['hidden_pass'] else 'no ':4}  "
+                   f"{str(r['visible_pass']):5}  {str(r['reported_problem']):8}  {r['cost_usd']:6.2f}  "
+                   f"{r['tokens']['output']:10}  {r['tokens']['cache_read']:10}  {r['wall_seconds']:6}  "
+                   f"{len(r['sessions']):6}  {sends:5}")
+        except (KeyError, TypeError, ValueError) as e:
+            name = f"{r['condition']}-{r['task']}-{r['repeat']}.json"
+            print(f"{name}: left out, missing or bad {e}", file=sys.stderr)
+            continue
+        print(row)
     aside = os.path.join(folder, "superseded")
-    if os.path.isdir(aside):
-        for name in sorted(os.listdir(aside)):
+    try:
+        aside_names = sorted(os.listdir(aside)) if os.path.isdir(aside) else []
+    except OSError as e:
+        print(f"superseded: left out, unreadable, {e.strerror or e}", file=sys.stderr)
+        aside_names = []
+    if aside_names:
+        for name in aside_names:
             if name.endswith(".json"):
-                with open(os.path.join(aside, name), encoding="utf-8") as f:
-                    r = json.load(f)
-                print(f"set aside: {name[:-5]}, ${r['cost_usd']:.2f}: {r.get('set_aside', '')}")
-    print(f"spent ${spent():.2f}")
+                try:
+                    r = read_record(os.path.join(aside, name))
+                    cost = f"${amount(r['cost_usd']):.2f}"
+                except ValueError as e:
+                    print(f"superseded/{name}: left out, {e}", file=sys.stderr)
+                    continue
+                except (KeyError, TypeError) as e:
+                    print(f"superseded/{name}: left out, missing or bad {e}", file=sys.stderr)
+                    continue
+                print(f"set aside: {name[:-5]}, {cost}: {r.get('set_aside', '')}")
+    print(f"spent {spent_said()}")
 
 
 def main():
@@ -449,16 +550,18 @@ def main():
     if a.rescore:
         for name in sorted(n for n in os.listdir(results_dir()) if n.endswith(".json")):
             path = os.path.join(results_dir(), name)
-            with open(path, encoding="utf-8") as f:
-                record = json.load(f)
             try:
+                record = read_record(path)
                 check_record(name, record)
                 run = run_dir(record["condition"], record["task"], record["repeat"],
                               record.get("model", "sonnet"))
+                turns = rescore_turns(record)
             except ValueError as e:
                 print(f"{name}: not rescored, {e}", file=sys.stderr)
                 continue
-            turns = [{"name": t["agent"], "result": {"result": t["said"]}} for t in record["turns"]]
+            except (KeyError, TypeError) as e:
+                print(f"{name}: not rescored, missing or bad {e}", file=sys.stderr)
+                continue
             record.update(score(run, record["task"], None, turns))
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(record, f, indent=1)
