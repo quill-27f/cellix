@@ -49,6 +49,15 @@ pub fn words_run_on(measure: &dyn Measure) -> f32 {
 pub fn tab_painted(name: f32, more: f32) -> f32 {
     TAB_NAME + name + more + TAB_CLOSE_AIR + TAB_CLOSE_END
 }
+/// How much of the air after a tab's × its columns may round away, in cells: 5 px of the 13
+/// past its ink, which leaves the 8 every edge keeps. Rounded up for a sliver, a tab took a
+/// column the row didn't have, and cut its neighbour short (131's Problems).
+pub const TAB_ROUNDING: f32 = 0.3;
+
+/// The columns a tab painted `wide` cells takes.
+pub fn tab_columns(wide: f32) -> u16 {
+    (wide - TAB_ROUNDING).ceil() as u16
+}
 /// Pixels between a card's edge and what it holds, on every side: its words start this far in
 /// from its left edge, what stands at its right end ends this far from its right, its first
 /// words' capitals stand this far under its top and its last buttons this far over its foot.
@@ -421,6 +430,104 @@ pub fn button_width(label: &str, measure: &dyn Measure) -> u16 {
     };
     let width = (measure.width(label, font) + BUTTON_ROOM * 2.0).ceil() as u16;
     width.max(3)
+}
+
+/// The same for words set in `font`: measured at the full size, a heading's small bold
+/// capitals were cut though they'd have fitted.
+pub fn clip_as(text: &str, room: f32, font: Font, measure: &dyn Measure) -> String {
+    let wide = |t: &str| measure.width(t, font);
+    if wide(text) <= room {
+        return text.to_string();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut keep = chars.len();
+    while keep > 0 {
+        keep -= 1;
+        let cut = format!("{}…", chars[..keep].iter().collect::<String>().trim_end());
+        if wide(&cut) <= room {
+            return cut;
+        }
+    }
+    "…".to_string()
+}
+
+/// The same for words set in `font`.
+pub fn clip_middle_as(text: &str, room: f32, font: Font, measure: &dyn Measure) -> String {
+    let wide = |t: &str| measure.width(t, font);
+    let chars: Vec<char> = text.chars().collect();
+    if wide(text) <= room || chars.len() < 5 {
+        return text.to_string();
+    }
+    let mut keep = chars.len() - 1;
+    while keep > 2 {
+        let head = keep / 2;
+        let tail = keep - head;
+        let start: String = chars[..head].iter().collect();
+        let end: String = chars[chars.len() - tail..].iter().collect();
+        let cut = format!("{start}…{end}");
+        if wide(&cut) <= room {
+            return cut;
+        }
+        keep -= 1;
+    }
+    clip_as(text, room, font, measure)
+}
+
+/// The chip behind anything in the status bar that's under the pointer, from and to as
+/// fractions of its row. The branch, the count of problems, the bell and the button that
+/// quits all have this one. On a row with room it's the height of a workspace's chip beside
+/// it, in the row's middle.
+const STATUS_CHIP: (f32, f32) = (0.12, 0.88);
+/// On the terminal's own line it's 8 px under the edge above, so it doesn't sit against the
+/// editor, and 5 px over the bar's foot, where there's no edge.
+const BELL_CHIP: (f32, f32) = (0.23, 0.86);
+
+/// The status bar's chip on rows of this measure, and the Explorer's branch picker's, the same
+/// control (to-do 122).
+pub fn status_chip(measure: &dyn Measure) -> (f32, f32) {
+    if roomy(measure) {
+        STATUS_CHIP
+    } else {
+        BELL_CHIP
+    }
+}
+/// Keep the same scaled line as other small icons. In a short status chip
+/// leave each edge a sixteenth of that line clear, including on fitted rows.
+pub fn status_icon(measure: &dyn Measure) -> f32 {
+    let (top, bottom) = status_chip(measure);
+    cellix_render::SMALL_GLYPH.min((bottom - top) * measure.row_air() - 0.13)
+}
+
+/// Words set in lines of `width` columns, measured by `wide`: a line takes words until the
+/// next would go past it, and never ends on a one-letter word, which stays with the word
+/// after it ("A comment" reads as one, and a line's end doesn't strand its article).
+pub fn wrap_words(text: &str, width: f32, wide: &dyn Fn(&str) -> f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        let tried = if line.is_empty() {
+            word.to_string()
+        } else {
+            format!("{line} {word}")
+        };
+        if !line.is_empty() && wide(&tried) > width {
+            let ending = line.rsplit(' ').next().unwrap_or_default();
+            if ending.chars().count() == 1 && line.len() > ending.len() {
+                // The one-letter word at the line's end goes with the word after it.
+                let kept = line[..line.len() - ending.len() - 1].to_string();
+                lines.push(kept);
+                line = format!("{ending} {word}");
+            } else {
+                lines.push(std::mem::replace(&mut line, word.to_string()));
+            }
+        } else {
+            line = tried;
+        }
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
 }
 
 #[cfg(test)]

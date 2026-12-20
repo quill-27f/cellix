@@ -12,6 +12,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 pub mod browser;
+pub mod compass;
 mod conn;
 mod frames;
 pub mod grid;

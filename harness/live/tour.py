@@ -4572,10 +4572,11 @@ with scene_home.tour_root(binary) as made:
     shoot("31-hover-palette", [["keys", CTRL("p")], ["move", 60, 7]], CODE_FILE)
     shoot("32-hover-toolbar", [["move", *ON("▦", 0, 0, -1)]], PAGE_FILE)
     shoot("33-hover-branch", [["move", *FOOT("⎇", 2)]], CODE_FILE)
-    # The branch beside the folder's name, in the row under the views.
+    # The branch beside the folder's name, in the row under the views: its chip says
+    # "⎇ main", as the bar at the foot does lower down, so the first is the header's.
     # Once git has answered (its dots in the tree), so the chip isn't pictured half loaded;
     # and a moment under the pointer, as a person's hover has.
-    shoot("34-hover-header", [["until", "•"], ["move", *ON("QUEUE main", 7)], ["wait", 0.6]],
+    shoot("34-hover-header", [["until", "•"], ["move", *ON("⎇ main", 3)], ["wait", 0.6]],
           CODE_FILE)
     shoot("35-hover-review", [["keys", "\u0007"], ["until", "Discard"], ["wait", 0.6],
                               ["move", *ON("docs/PLAN.md")], ["wait", 0.4]], CODE_FILE)

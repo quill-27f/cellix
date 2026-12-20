@@ -118,6 +118,9 @@ struct Client {
     sender: grid::Sender,
     facts: Option<ViewFacts>,
     acked: u64,
+    /// The workspace's question as a frame sent to it showed it: that frame's number and the
+    /// question's id. Its window has seen the question once it acknowledges that frame.
+    showing: Option<(u64, cellix_wire::state::ObjectId)>,
     sent: ledger::Sent,
     /// Something changed since the last frame drawn for it.
     stale: bool,
@@ -209,6 +212,8 @@ impl Core {
         let runtime: Option<String> = None;
         // Drawn for clients, whose windows aren't this process's: nothing here blinks.
         app.view.in_front = true;
+        // And a question they're shown is theirs once they've acknowledged the frame.
+        app.shown_on_ack = true;
         // A test's App on the state route is drawn by a state window; a server's draws frames.
         #[cfg(test)]
         app.route.set(false);
@@ -585,6 +590,7 @@ impl Core {
             sender: grid::Sender::new(),
             facts: None,
             acked: 0,
+            showing: None,
             sent: ledger::Sent::new(hello.display.link),
             stale: true,
             echo: true,
@@ -724,6 +730,7 @@ impl Core {
             ClientMsg::Ack { seq } => {
                 let client = &mut self.clients[index];
                 client.acked = client.acked.max(seq.min(client.sender.seq()));
+                self.question_acked(index);
                 return;
             }
             ClientMsg::Watch(watch) => {
@@ -1237,7 +1244,16 @@ impl Core {
             client.send(&ServerMsg::View(facts.clone()));
             client.facts = Some(facts);
         }
-        let (frame, heads) = client.sender.frame_owned(next, scroll, &mut client.sent)?;
+        let drawn = self.app.question_drawn(view);
+        let client = &mut self.clients[index];
+        let made = client.sender.frame_owned(next, scroll, &mut client.sent);
+        if let Some(id) = drawn {
+            // The frame just made shows it, or, where nothing changed, the last one sent.
+            client.showing = Some((client.sender.seq(), id));
+            self.question_acked(index);
+        }
+        let client = &mut self.clients[index];
+        let (frame, heads) = made?;
         let forget = client.sent.take_forget();
         let mut sent = true;
         if !forget.is_empty() {
@@ -1251,6 +1267,19 @@ impl Core {
             client.last_frame = Some(now);
         }
         None
+    }
+
+    /// Tells the workspace a frame window has seen the question a frame showed it, once the
+    /// window has acknowledged that frame.
+    fn question_acked(&mut self, index: usize) {
+        let client = &mut self.clients[index];
+        let Some((seq, id)) = client.showing else {
+            return;
+        };
+        if client.acked >= seq {
+            client.showing = None;
+            self.app.question_shown(client.view, id);
+        }
     }
 
     /// Starts listing again the folders state clients watch, and looks at the workspace's
@@ -1460,9 +1489,15 @@ fn named_file(root: &Path, named: &str) -> (PathBuf, Option<usize>) {
 }
 
 #[cfg(test)]
+mod state_explorer_tests;
+#[cfg(test)]
 pub(crate) mod state_harness;
 #[cfg(test)]
 mod state_program_tests;
+#[cfg(test)]
+mod state_question_tests;
+#[cfg(test)]
+mod state_tabs_tests;
 #[cfg(test)]
 mod state_tests;
 #[cfg(test)]

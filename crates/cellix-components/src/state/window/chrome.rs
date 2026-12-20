@@ -2,12 +2,13 @@
 //! order, and the status row. The parts around the panes go here (#115 step 4's tabs,
 //! status and their kin).
 
-use cellix_render::{Bounds, Grid, Rect, RegionKind, region};
-use cellix_wire::state::ObjectId;
+use cellix_render::{Bounds, Grid, Rect};
+use cellix_wire::state::{ObjectId, Tab};
 
 use super::Hit;
 use crate::look::Look;
 use crate::state::replica::Replica;
+use crate::tabs;
 
 #[derive(Debug, Default)]
 pub struct Chrome {
@@ -15,6 +16,10 @@ pub struct Chrome {
     pub order: Vec<ObjectId>,
     /// The shell's hint of the document in front has been taken.
     hinted: bool,
+    /// The strip as last drawn: which tabs fit, and the chips for those out of view.
+    strip: tabs::Strip,
+    /// Where the wheel left the strip, as `tabs::strip` takes it.
+    turned: Option<(usize, usize)>,
 }
 
 impl Chrome {
@@ -53,60 +58,77 @@ impl Chrome {
         Some(self.order[(at as i64 + by).rem_euclid(n) as usize])
     }
 
-    /// Draws the tab row in `area`, `active` in front, and says where presses land.
+    /// The index of the tab in front among `shown`, as the strip counts them.
+    fn front_index(shown: &[&Tab], active: Option<ObjectId>) -> usize {
+        (shown.iter())
+            .position(|t| Some(t.id) == active)
+            .unwrap_or(0)
+    }
+
+    /// Turns the strip a tab on, or back, as the wheel over it does, when they don't all fit:
+    /// the tab in front stays in front, and may go out of view.
+    pub fn turn(&mut self, replica: &Replica, on: bool, active: Option<ObjectId>) {
+        let shown = self.shown(replica);
+        let front = Self::front_index(&shown, active);
+        if let Some(turned) = self.strip.turned(on, front) {
+            self.turned = Some(turned);
+        }
+    }
+
+    /// The shell's tabs in this window's order.
+    fn shown<'a>(&self, replica: &'a Replica) -> Vec<&'a Tab> {
+        (self.order.iter())
+            .filter_map(|id| replica.shell.tabs.iter().find(|t| t.id == *id))
+            .collect()
+    }
+
+    /// Draws the tab row in `area` as every window draws its strip (`tabs`), `active` in
+    /// front and the pointer at `hover`, and says where presses land.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_tabs(
-        &self,
+        &mut self,
         look: Look,
         replica: &Replica,
         active: Option<ObjectId>,
         area: Rect,
+        hover: Option<(u16, u16)>,
         grid: &mut Grid,
         hits: &mut Vec<(Rect, Hit)>,
     ) {
-        let (w, y) = (area.x + area.w, area.y);
-        let mut x = area.x;
-        for id in &self.order {
-            let Some(tab) = replica.shell.tabs.iter().find(|t| t.id == *id) else {
-                continue;
-            };
-            let s = if Some(*id) == active {
-                look.theme.tab_active
-            } else {
-                look.theme.tab
-            };
-            let from = grid.paint.len();
-            let start = x;
-            x = grid.put_str(x, y, " ", s, w);
-            x = grid.put_str(x, y, &tab.label, s, w);
-            x = grid.put_str(x, y, " ", s, w);
-            let label_end = x;
-            x = grid.put_str(x, y, if tab.dirty { "●" } else { "×" }, s, w);
-            let close = Rect::new(label_end, y, x - label_end, 1);
-            x = grid.put_str(x, y, " ", s, w);
-            hits.push((Rect::new(start, y, label_end - start, 1), Hit::Tab(*id)));
-            hits.push((close, Hit::Close(*id)));
-            let mut state = 0;
-            if Some(*id) == active {
-                state |= region::SELECTED;
-            }
-            if tab.dirty {
-                state |= region::DIRTY;
-            }
-            grid.tag(
-                from,
-                RegionKind::Tab { closable: true },
-                Bounds::cells(f32::from(start), f32::from(y), f32::from(x - start), 1.0),
-                *id,
-                state,
-                Some(&tab.label),
-            );
-            if x >= w {
-                break;
-            }
+        grid.fill(area, look.theme.tab);
+        // The line under the strip, between it and what its tabs are of.
+        let (x, y, w) = (
+            f32::from(area.x),
+            f32::from(area.y) + 1.0,
+            f32::from(area.w),
+        );
+        grid.hairline(Bounds::cells(x, y, w, 0.0), look.theme.border);
+        let shown = self.shown(replica);
+        let each: Vec<tabs::Tab> = (shown.iter().enumerate())
+            .map(|(i, tab)| tabs::Tab {
+                name: &tab.label,
+                mark: if tab.remote {
+                    tabs::Mark::Remote
+                } else {
+                    tabs::Mark::File
+                },
+                dirty: tab.dirty,
+                front: Some(tab.id) == active,
+                key: tabs::key(i, &tab.label),
+            })
+            .collect();
+        let widths: Vec<u16> = each.iter().map(|t| tabs::width(look.measure, t)).collect();
+        let front = Self::front_index(&shown, active);
+        let strip = tabs::strip(look.measure, area, &widths, front, self.turned);
+        tabs::draw(grid, look, area, &each, &strip, hover);
+        for &(i, x, w) in &strip.tabs {
+            let id = shown[i].id;
+            // Its × and a little round it, so it isn't a pixel hunt, as `Strip::at` has it.
+            let close = (x + w).saturating_sub(3).max(x);
+            hits.push((Rect::new(close, area.y, x + w - close, 1), Hit::Close(id)));
+            hits.push((Rect::new(x, area.y, w, 1), Hit::Tab(id)));
         }
-        for gap in x..w {
-            grid.put_str(gap, y, " ", look.theme.tab, w);
-        }
+        self.strip = strip;
     }
 
     /// Draws the status row in `area`: `text` from its left.

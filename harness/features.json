@@ -14762,6 +14762,69 @@
     "passes": true
   },
   {
+    "id": "state-pane-look",
+    "milestone": 17,
+    "title": "A state window's pane draws its lines, line numbers, selection and the space below them in the window's own theme, dark or light, as its tabs and status row do, with no colours of its own",
+    "test": "the_pane_is_drawn_in_the_window_s_theme",
+    "passes": true
+  },
+  {
+    "id": "reask-shown-on-ack",
+    "milestone": 17,
+    "title": "A question asked again says that what it's about changed, and a server's frame window answers it by key or click only once it has acknowledged the frame showing it: two n's across server steps with that frame never delivered close nothing, and n answers once it's shown",
+    "test": "a_frame_answer_waits_until_the_window_has_acknowledged_the_question_asked_again",
+    "passes": true
+  },
+  {
+    "id": "state-tab-strip",
+    "milestone": 17,
+    "title": "A state window draws its tab strip with the same component as a frame window: with more files than fit, both show the same tabs, chips, regions and hover, and pointing, pressing a tab, turning the strip with the wheel and pressing a tab's × do the same on both, with no grid drawn on the server for the state window",
+    "test": "the_tab_strip_is_the_same_on_frames_and_on_state",
+    "passes": true
+  },
+  {
+    "id": "state-explorer-tree",
+    "milestone": 17,
+    "title": "A state window draws the Explorer's tree with the same component as a frame window: the same header, rows and regions, and pressing a folder, pointing at a row and pressing a file in it do the same on both, with no grid drawn on the server for the state window",
+    "test": "the_explorer_tree_is_the_same_on_frames_and_on_state",
+    "passes": true
+  },
+  {
+    "id": "state-tree-choose",
+    "milestone": 17,
+    "title": "In a state window's tree Ctrl and Shift choose rows together as a frame window's Explorer does, opening nothing: Ctrl puts a row in or out, Shift takes the rows from the last plain press, and Ctrl on the last row chosen leaves none",
+    "test": "ctrl_and_shift_choose_rows_in_the_tree_without_opening",
+    "passes": true
+  },
+  {
+    "id": "state-question-dialog",
+    "milestone": 17,
+    "title": "A state window shows the workspace's question in the frame route's dialog, drawn by one shared component, and answers it as a frame window does: pointing lights a button, the arrows and Tab move the pick, Enter, y, n, a label's letter or a press answers, Esc answers Cancel, and every answer names the question it answers",
+    "test": "the_question_is_the_same_on_frames_and_on_state",
+    "passes": true
+  },
+  {
+    "id": "state-question-keys",
+    "milestone": 17,
+    "title": "While the workspace asks its question a state window's keys and presses go to the dialog alone: a letter no answer starts with edits nothing, a press beside it opens nothing, and Right, Enter and Esc send Answer acts aimed at the question's id",
+    "test": "the_question_takes_the_window_s_keys_and_answers_by_its_id",
+    "passes": true
+  },
+  {
+    "id": "dialog-narrow-press-is-drawn",
+    "milestone": 17,
+    "title": "In a window too narrow for all of a question's buttons, a frame window and a state window show the same dialog with the safe answer kept, as Cancel: a press on what's drawn answers with that button, and a key for a button left out, as n for Don't Save, answers nothing, so the edit is kept",
+    "test": "at_twenty_columns_a_press_lands_on_the_button_drawn_there",
+    "passes": true
+  },
+  {
+    "id": "dialog-buttons-apart",
+    "milestone": 17,
+    "title": "At every width a dialog's buttons stand apart inside it, the safe one among them, and a press on any cell lands on the button drawn there or on none; with no safe answer known, a row too narrow shows no button",
+    "test": "buttons_never_overlap_and_a_press_lands_on_the_one_drawn",
+    "passes": true
+  },
+  {
     "id": "state-place-carried-from-1-22",
     "milestone": 17,
     "title": "A state window's place goes across a reconnect only between servers that both welcome at 1.22 or later; otherwise it starts afresh",
@@ -14892,6 +14955,13 @@
     "milestone": 17,
     "title": "The App suite runs on the state route with harness/x test-state: each test's App is drawn by a state client's window from the server's state batches over an encoded connection, and its keys and presses reach the App only as the window's actions, so a frame-only assertion fails there; the failing tests are listed by surface and owner",
     "test": "the_app_suites_state_mode_draws_and_types_through_a_state_window",
+    "passes": true
+  },
+  {
+    "id": "compass-values-on-the-wire",
+    "milestone": 17,
+    "title": "Compass's values live in cellix-wire, so a server can send a project as it was read to a window that draws its own grid: a research product with a paper, runs, a published row and a note waiting, with its brief and its drift, comes back from the wire's encoding as it went, and cellix compass --json lists projects as before",
+    "test": "a_projects_values_cross_the_wire_unchanged",
     "passes": true
   }
 ]

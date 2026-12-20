@@ -2,7 +2,7 @@
 //! as the rest of Compass. Creating a work request grants no execution permissions.
 use crate::compass::{self, Line, Tracked, Tracking, brief::Recommendation};
 use crate::todos::{self, Item};
-use serde::Serialize;
+pub use cellix_wire::compass::brief_actions::State;
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io;
@@ -14,19 +14,6 @@ pub enum Action {
     Defer,
     Ignore,
     Restore,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum State {
-    Deferred,
-    Ignored,
-    AwaitingApproval,
-    Scheduled,
-    Accepted,
-    InProgress,
-    AwaitingValidation,
-    Blocked,
 }
 
 const SOURCE: &str = "compass-brief";
@@ -223,25 +210,6 @@ fn apply_snapshot(
         }
     }
     Ok(results)
-}
-
-impl Recommendation {
-    pub fn work_description(&self) -> String {
-        let mut description = format!(
-            "{}\n\nExpected benefit\n{}\n\nAcceptance criteria\n{}\n\nEvidence\n{}",
-            self.reason,
-            self.benefit,
-            self.acceptance.join("\n"),
-            self.evidence.join("\n")
-        );
-        if !self.dependencies.is_empty() {
-            description.push_str(&format!(
-                "\n\nDependencies\n{}",
-                self.dependencies.join("\n")
-            ));
-        }
-        description
-    }
 }
 
 fn write_one(

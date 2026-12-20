@@ -5410,6 +5410,14 @@ Every surface is reached from the command palette too: View: Show Compass, Compa
 projects, Compass: Track this workspace, Compass: Stop tracking this workspace, Compass: Catch
 up with an agent.
 
+Compass's values (a project as it was read, its events, runs, research, brief and drift) live
+in `cellix-wire::compass` from 0.40 (#115 step 5), so a server can send them to a window that
+draws its own grid. cellix-review reads and writes them from a project's files and git and
+re-exports them. What only the server's reading needs stays with cellix-review: scoring
+research (`Weigh`), building a brief, and what a brief is read from (`engineering`, never
+sent). `cellix compass --json` lists projects as before: the commit times and whether where it
+stands was read, which a window is sent, are left out of it.
+
 ## Crates (proposed)
 
 | Crate | Role |
@@ -5483,6 +5491,36 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   `Window::layout` gives each part its area, `Window::watch` asks for every document a pane
   shows and lets go of the rest, and a press goes to the part it lands in. A new surface is a
   part beside these.
+- The tab strip is one component on both routes (`cellix_components::tabs`): which tabs fit
+  with the front one in view, the "‹ 2 more" chips, each tab's mark, name, × or unsaved dot,
+  its hover, and its region keyed by its place and name. The frame route's App and a state
+  window's `Chrome` each give it their tabs and draw through it, so the same pointer actions
+  (pointing, pressing a tab or its ×, the wheel turning the strip) leave the same row, the
+  same regions and the same workspace, which `state_tabs_tests` checks side by side.
+- The Explorer's tree is one component on both routes too (`cellix_components::tree`): the
+  header with the folder's name and the branch's picker, and the rows with their depth,
+  guides, chevrons, icons, names, git letters, selection wash and hover. The frame route's
+  `Explorer` and a state window's `Tree` each list their rows and draw through it. A state
+  window's tree stands at the left above the status row, as wide as a frame window's sidebar
+  (a quarter of the window, 26 to 29 columns, none under 70), only where the server sends
+  `Folder`s. It watches the workspace's folder and each folder opened inside one still open,
+  so closing a folder lets go of what's inside it. A press on a file sends `Open` to the
+  shell and puts the file in front once the shell lists it, or at once where a tab already
+  has it. Ctrl and Shift choose rows together as on frames, by path, and open nothing.
+  `state_explorer_tests` checks both routes side by side.
+- The workspace's question is one dialog on both routes (`cellix_components::dialog`): the
+  panel, its title and wrapped detail, and its buttons from the right edge, the picked one
+  filled and one that loses work in the error colour. A state window draws the first question
+  the server sent over everything and, while it's up, gives it every key and press, as a frame
+  window does. Each answer is an `Answer` act aimed at the question's id, so a press meant for
+  one question never answers another asked in its place. Esc answers with the button labelled
+  Cancel, since a state window has only the question's buttons to send.
+  `state_question_tests` checks both routes side by side.
+  A press answers with the button drawn under it and nothing else. Where a row can't hold
+  all its buttons, the leftmost that aren't the safe answer (Cancel, Keep control, OK, or
+  Don't allow where a site asks) go until it can, so none ever overlap. Keys pick only among
+  the buttons shown, and Enter on a pick left out answers with the safe one. With no safe
+  answer known, a row too narrow shows no button at all.
 - Every client takes the state route through one `state::Client` (replica, window, and the
   messages they answer with): the terminal window, Desktop next, and the tests' state client.
   The terminal window offers state with `CELLIX_STATE=on` until step 6 makes it the default;
@@ -5514,9 +5552,11 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   through `App::answer` (`app/answers.rs`): it runs under the view that asked, with the
   file the question was about in front of it for that moment, and a choice that throws work
   away asks again where that work changed since it was asked (Quit's Don't Save: the whole
-  set of unsaved files and their revisions). A frame window's key or click answers a
-  question asked again only once that window has drawn it, so the second n of one "nn"
-  never answers a question its sender didn't see. Once it's answered or changed every
+  set of unsaved files and their revisions). A question asked again says so in its own
+  words ("This changed since you were asked."), and a frame window's key or click answers
+  it only once that window has been shown it: a window the process draws itself once it's
+  drawn, a server's window once it acknowledges the frame that showed it. So a second n
+  never answers a question its sender didn't see, in one input or across server steps. Once it's answered or changed every
   window is told `Gone`. A command goes as its stable id (`commands::IDS`, snake
   case of its name, never reused) to the document it acts on: the acting view's pane shows
   that document for that moment only, the command runs where the palette could run it, and

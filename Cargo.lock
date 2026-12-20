@@ -1028,6 +1028,7 @@ dependencies = [
 name = "cellix-review"
 version = "0.38.3"
 dependencies = [
+ "cellix-wire",
  "libc",
  "rustix",
  "serde",
