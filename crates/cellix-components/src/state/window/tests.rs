@@ -911,6 +911,7 @@ fn the_question_takes_the_window_s_keys_and_answers_by_its_id() {
     let button = |label: &str| Button {
         label: label.into(),
         destructive: false,
+        waits: false,
     };
     let question = Question {
         id: 40,
@@ -966,6 +967,7 @@ fn only_the_question_on_the_screen_is_answered() {
             .map(|label| Button {
                 label: label.into(),
                 destructive: false,
+                waits: false,
             })
             .to_vec(),
         default: Some(0),
@@ -1038,6 +1040,7 @@ fn an_answer_says_how_long_the_question_had_stood_on_the_screen() {
             .map(|label| Button {
                 label: label.into(),
                 destructive: false,
+                waits: false,
             })
             .to_vec(),
         default: Some(0),
@@ -1085,6 +1088,80 @@ fn an_answer_says_how_long_the_question_had_stood_on_the_screen() {
     assert_eq!(n(&mut f), [Action::Answer(1)]);
 }
 
+/// A button that can't be taken back (`Button::waits`), pressed before its question has
+/// stood 300 ms on the screen, isn't sent: it's drawn dimmed until then, and the window says
+/// when to draw it again, as a frame window's dialog does. Save goes at once (#149).
+#[test]
+fn a_button_that_waits_pressed_too_soon_is_dimmed_until_it_can_be_pressed() {
+    use cellix_wire::state::{Button, Question};
+    use std::time::{Duration, Instant};
+    let mut f = with_tree();
+    f.replica.minor = 35;
+    let button = |label: &str, waits| Button {
+        label: label.into(),
+        destructive: false,
+        waits,
+    };
+    let question = Question {
+        id: 50,
+        title: "Save changes to a.txt?".into(),
+        detail: "Your changes are lost if you don't save them.".into(),
+        buttons: vec![
+            button("Save", false),
+            button("Don't Save", true),
+            button("Cancel", false),
+        ],
+        default: Some(0),
+        cancel: Some(2),
+    };
+    f.batch(1, vec![Change::Question(question)]);
+    let typed = |f: &mut Fixture, letter: &str| -> Vec<Action> {
+        f.sent.clear();
+        let out = f
+            .window
+            .input(&mut f.replica, &Input::Text(letter.into()), &CellMeasure);
+        f.take(out);
+        f.acts().iter().map(|a| a.action.clone()).collect()
+    };
+    let dont_save = |f: &Fixture| {
+        let y = (0..f.grid.height())
+            .find(|y| f.row(*y).contains("Don't Save"))
+            .expect("Don't Save drawn");
+        let row = f.row(y);
+        let x = row[..row.find("Don't Save").unwrap()].chars().count() as u16;
+        f.grid.cell(x, y).style.fg
+    };
+    f.draw();
+    let lit = dont_save(&f);
+    let dim = f.window.theme.popup_dim;
+    assert_ne!(lit, dim);
+    assert_eq!(f.window.wake(), None);
+
+    assert!(typed(&mut f, "n").is_empty(), "too soon: not sent");
+    f.draw();
+    assert_eq!(dont_save(&f), dim, "dimmed");
+    let wake = f.window.wake().expect("drawn again when it can be pressed");
+    assert!(wake > Instant::now() && wake <= Instant::now() + Duration::from_millis(300));
+    // Save loses nothing: it goes at once.
+    assert!(
+        matches!(
+            typed(&mut f, "y")[..],
+            [Action::AnswerSeen { index: 0, .. }]
+        ),
+        "Save at once"
+    );
+
+    // Its time up: drawn then, lit again, and it answers.
+    std::thread::sleep(wake.saturating_duration_since(Instant::now()));
+    f.draw();
+    assert_eq!(dont_save(&f), lit, "lit again");
+    assert_eq!(f.window.wake(), None);
+    assert!(
+        matches!(typed(&mut f, "n")[..], [Action::AnswerSeen { index: 1, ms }] if ms >= 300),
+        "Don't Save once it has stood"
+    );
+}
+
 /// Enter and Esc answer as the frame window's dialog does, by what the server names: Enter
 /// its default (Cancel on Delete, Keep control), Esc its cancel (Keep control, OK), never the
 /// first button for being first. From a server that names neither, Enter answers only once
@@ -1096,6 +1173,7 @@ fn enter_and_esc_answer_with_the_question_s_default_and_cancel() {
     let button = |label: &str, destructive| Button {
         label: label.into(),
         destructive,
+        waits: false,
     };
     // Each in place of the one before.
     let ask = |f: &mut Fixture, seq, id: ObjectId, buttons, default, cancel| {
@@ -2669,6 +2747,7 @@ fn the_side_panes_line_is_dragged_and_a_question_comes_first() {
             buttons: vec![Button {
                 label: "Allow".into(),
                 destructive: false,
+                waits: false,
             }],
             default: None,
             cancel: None,

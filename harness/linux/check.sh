@@ -24,18 +24,35 @@ fi
 docker image inspect "$image" >/dev/null 2>&1 || image=rust:1-bookworm
 echo "Linux image: $image"
 
+# What the Mac has free, for prune.sh to decide by inside (nothing when it can't be read).
+CELLIX_CHECK_HOST_FREE_GB=$(df -g . 2>/dev/null | awk 'NR == 2 { print $4 }') || true
+export CELLIX_CHECK_HOST_FREE_GB
+
 # The guard closes stdin. Start the pipe inside the guarded process.
-# Only the runner is bind-mounted, read-only. Return diagnostics even on
+# Only the scripts are bind-mounted, read-only. Return diagnostics even on
 # failure and propagate a failed archive, container or extraction.
+status=0
 git archive "$tree" | docker run --rm --init -i --platform linux/arm64 \
     -e CARGO_BUILD_JOBS -e RUST_TEST_THREADS \
+    -e CELLIX_CHECK_HOST_FREE_GB -e CELLIX_GUARD_PRUNE_GB -e CELLIX_CHECK_TARGET_GB \
     --mount type=volume,source=cellix-server-linux-home,target=/cache/cargo,volume-nocopy \
     --mount type=volume,source=cellix-server-linux-target,target=/cache/target,volume-nocopy \
     -v "$here/check-inner.sh:/check.sh:ro" \
+    -v "$here/prune.sh:/prune.sh:ro" \
     -v "$here/image.sh:/image.sh:ro" \
     "$image" bash -c '
         bash /check.sh >&2
         result=$?
-        tar -cf - -C /out fmt.log clippy.log test.log pty-inproc.log desktop-test.log desktop-clippy.log || exit 1
+        tar -cf - -C /out prune.log fmt.log clippy.log test.log pty-inproc.log desktop-test.log desktop-clippy.log || exit 1
         exit "$result"
-    ' | tar -xf - -C "$out"
+    ' | tar -xf - -C "$out" || status=$?
+
+# What prune.sh removed is free in OrbStack's machine, but its disk image on the Mac keeps the
+# space until the machine's filesystem is trimmed: through its init's mount namespace, as
+# claude-2 did on 2026-12-20, when 864 GiB trimmed gave the Mac 45 GB back in seconds.
+if [[ $(uname) == Darwin ]] && grep -q '^pruned [1-9]' "$out/prune.log" 2>/dev/null; then
+    docker run --rm --privileged --pid=host --platform linux/arm64 --entrypoint nsenter "$image" \
+        -t 1 -m -- fstrim -av >>"$out/prune.log" 2>&1 || echo "trim failed (exit $?)" >>"$out/prune.log"
+    tail -1 "$out/prune.log"
+fi
+exit "$status"

@@ -840,7 +840,7 @@ fn an_installed_update_offers_restart_now_or_later() {
     app.updates.poll();
     crate::tests::frame(&mut app, &ctx, None);
     let shown = crate::tests::frame(&mut app, &ctx, None);
-    for text in ["99.1.0", "Restart now", "Later"] {
+    for text in ["99.1.0", "Restart Now", "Later"] {
         assert!(shown.contains(text), "{text} missing: {shown}");
     }
 }

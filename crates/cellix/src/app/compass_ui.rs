@@ -2301,10 +2301,11 @@ impl App {
         Some((end.saturating_sub(width), end))
     }
 
-    /// Where the bar's own items at its right end start: the workspaces' button, else
-    /// Compass's, else the bell's, else Settings'.
+    /// Where the bar's own items at its right end start: the offer to restart for a newer
+    /// Cellix, else the workspaces' button, else Compass's, else the bell's, else Settings'.
     pub(crate) fn status_tail(&self) -> Option<u16> {
-        self.status_workspaces()
+        self.status_update()
+            .or_else(|| self.status_workspaces())
             .or_else(|| self.status_compass())
             .or_else(|| self.status_bell())
             .or_else(|| self.status_settings())

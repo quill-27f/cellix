@@ -552,6 +552,11 @@ fn machine_confirmation_leaves_other_hosts_open() {
 #[cfg(all(unix, feature = "cli-smoke"))]
 fn desktop_waits_for_real_editors_before_closing_a_machine() {
     let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let _served = crate::tests::Served::new(
+        &crate::tests::repo_cli(),
+        &[&root.join("notes"), &root.join("code")],
+    );
     let ctx = Context::default();
     let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
     for name in ["notes", "code"] {
@@ -781,6 +786,7 @@ fn keep_running_leaves_the_session_and_a_new_desktop_reattaches_to_it() {
     let path = dir.path().join("desktop.json");
     let project = dir.path().canonicalize().unwrap().join("orchard");
     std::fs::create_dir(&project).unwrap();
+    let _served = crate::tests::Served::new(&crate::tests::repo_cli(), &[&project]);
     let entry = Bookmark {
         name: "orchard".into(),
         space: "Personal".into(),
@@ -881,6 +887,7 @@ fn keep_running_with_nothing_running_reopens_the_folder_at_the_next_launch() {
     let path = dir.path().join("desktop.json");
     let project = dir.path().canonicalize().unwrap().join("adpilot");
     std::fs::create_dir(&project).unwrap();
+    let _served = crate::tests::Served::new(&crate::tests::repo_cli(), &[&project]);
     let entry = Bookmark {
         name: "adpilot".into(),
         space: "Personal".into(),
@@ -891,7 +898,7 @@ fn keep_running_with_nothing_running_reopens_the_folder_at_the_next_launch() {
         .join("../target/debug/cellix")
         .canonicalize()
         .unwrap();
-    TEST_CLI.with(|cli| *cli.borrow_mut() = Some(executable));
+    TEST_CLI.with(|cli| *cli.borrow_mut() = Some(executable.clone()));
     let mut app = Desktop::load(path.clone(), &ctx).unwrap();
     app.open(entry, None);
     let pump = |app: &mut Desktop| {

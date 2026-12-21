@@ -200,6 +200,8 @@ pub struct View {
     pub(crate) browser_computer: bool,
     /// The Desktop understands the emulation and capture inputs (wire 1.22).
     pub(crate) browser_checks: bool,
+    /// The Desktop answers the page audits (wire 1.36).
+    pub(crate) browser_audits: bool,
     pub(super) browser_calls: browser_actions::Calls,
     pub(crate) browser_taken: bool,
     pub(super) page_request: Option<(String, Option<String>)>,
@@ -359,6 +361,7 @@ impl View {
             browser_actions: false,
             browser_computer: false,
             browser_checks: false,
+            browser_audits: false,
             browser_calls: Default::default(),
             browser_taken: false,
             page_request: None,

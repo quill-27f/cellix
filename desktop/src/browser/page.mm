@@ -264,7 +264,8 @@ class Tab final : public CefClient,
       storeScript = true;
 #endif
     if (channel && channel->events && channel->events.count < 1024 && size < 65536 &&
-        (method == "Runtime.executionContextCreated" || method == "Runtime.consoleAPICalled")) {
+        (method == "Runtime.executionContextCreated" || method == "Runtime.consoleAPICalled" ||
+         method == "Runtime.exceptionThrown" || method == "Log.entryAdded")) {
       [channel->events addObject:@{@"method" : Text(method), @"params" : Object(bytes, size) ?: @{}}];
     }
     if (remote && (method.ToString().starts_with("DOMStorage.") || method == "Storage.indexedDBContentUpdated" ||
@@ -1252,12 +1253,13 @@ extern "C" char *cellix_channel_request(Link *link, const char *name, const char
         dispatch_semaphore_signal(reply->ready);
         return;
       }
-      bool console = [method isEqual:@"Runtime.enable"];
+      bool console = [method isEqual:@"Runtime.enable"] || [method isEqual:@"Log.enable"];
+      NSString *quiet = [method isEqual:@"Log.enable"] ? @"Log.disable" : @"Runtime.disable";
       if (console) ch->events = [NSMutableArray array];
       ch->page->Request(method, args, ^(NSDictionary *result) {
         if (result && !ch->stopped) {
           reply->answer = JSON(@{@"result" : result, @"events" : ch->events ?: @[]});
-          if (console) ch->page->Request(@"Runtime.disable", @{}, nil);
+          if (console) ch->page->Request(quiet, @{}, nil);
         }
         ch->events = nil;
         dispatch_semaphore_signal(reply->ready);

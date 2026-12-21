@@ -860,6 +860,15 @@ impl Space {
         }
     }
 
+    /// When this workspace's state window wants drawing again by itself: its question's
+    /// button refused for coming too soon can be pressed then.
+    pub fn state_wake(&self) -> Option<Instant> {
+        match self {
+            Self::Remote(remote) => (remote.state.borrow().as_ref()).and_then(state::Client::wake),
+            Self::Local(_) => None,
+        }
+    }
+
     /// The screen just written shows this workspace's window, uncovered: a state window's
     /// question in it can be answered now.
     pub fn presented_state(&mut self) {
@@ -2215,6 +2224,9 @@ impl Remote {
             // A terminal client forwards no ports of its own, and copies no files.
             | ServerMsg::StopForward(_)
             | ServerMsg::Files(_)
+            // A window's Shutdown asks to end what can't move, so only `cellix server
+            // restart` is ever told the server stays.
+            | ServerMsg::Staying { .. }
             | ServerMsg::Unknown => {}
         }
     }
@@ -2573,8 +2585,10 @@ impl Remote {
         // A server in this process ends with it: it writes what it keeps first, as a
         // window hung up on does, and its sessions run on in their hosts.
         if let Some(core) = self.core.take() {
+            // What no host holds ends with this process whatever is asked.
             self.send(ClientMsg::Shutdown {
                 keep_sessions: true,
+                end_unheld: true,
             });
             core.borrow_mut().step(Instant::now());
             return;
