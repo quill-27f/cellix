@@ -697,3 +697,93 @@ fn an_edit_sends_only_the_colours_that_changed() {
     settle(&mut core, &mut [&mut client]);
     assert_eq!(client.colour_lines, before, "plain text has no colours");
 }
+
+/// Find in a file on the state route (1.33): Ctrl+F and the words typed in its bar go to the
+/// server, which finds them through the whole file, far past the lines the window holds,
+/// and the window goes to the one after its caret. An edit has them found again; Esc stops
+/// the server looking. A window from before 1.33 that asks anyway is refused.
+#[test]
+fn find_in_a_file_is_answered_by_the_server_through_the_whole_file() {
+    use cellix_wire::state::Action;
+    let text: String = (0..400)
+        .map(|n| match n {
+            350 => "the needle here\n".to_string(),
+            n => format!("line {n}\n"),
+        })
+        .collect();
+    let (_dir, mut core) = core_with(&[("long.txt", &text)]);
+    let mut client = StateClient::attach(&mut core, (80, 12));
+    settle(&mut core, &mut [&mut client]);
+    let id = client.state.window.active().unwrap();
+    assert_eq!(client.state.replica.doc(id).unwrap().line(350), None);
+    let matches = |client: &StateClient| {
+        (client.state.window.finding.as_ref()).map(|f| {
+            (f.matches.iter())
+                .map(|m| (m.from, m.to))
+                .collect::<Vec<_>>()
+        })
+    };
+
+    client.key(Key::Char('f'), true);
+    client.typed("needle");
+    settle_until(&mut core, &mut [&mut client], |c| {
+        matches(c[0]).is_some_and(|m| !m.is_empty())
+    });
+    assert_eq!(matches(&client), Some(vec![((350, 4), (350, 10))]));
+    let pane = &client.state.window.panes[0];
+    assert_eq!(pane.selection(), Some(((350, 4), (350, 10))));
+    let top = pane.view().top;
+    assert!(top <= 350 && 350 < top + pane.rows(), "in view: top {top}");
+    let shown = text_of(&client.grid);
+    assert!(
+        shown.contains("the needle here") && shown.contains("1 of 1"),
+        "{shown}"
+    );
+
+    // An edit puts another above: found again, by the server.
+    let area = client.state.window.layout().panes[0];
+    client.input(Input::Mouse {
+        kind: MouseKind::Left,
+        steps: 1,
+        x: f32::from(area.x) + 10.5,
+        y: f32::from(area.y) + 0.5,
+        mods: Mods::default(),
+    });
+    client.typed("needle ");
+    settle_until(&mut core, &mut [&mut client], |c| {
+        matches(c[0]).is_some_and(|m| m.len() == 2)
+    });
+    assert_eq!(matches(&client).unwrap()[1], ((350, 4), (350, 10)));
+
+    // Esc closes the bar, and the server stops: another edit finds nothing again.
+    client.key(Key::Esc, false);
+    assert!(client.state.window.finding.is_none());
+    settle(&mut core, &mut [&mut client]);
+    let before = client.state.replica.doc(id).unwrap().searched.clone();
+    client.typed("x");
+    settle(&mut core, &mut [&mut client]);
+    let after = client.state.replica.doc(id).unwrap();
+    assert!(after.head.revision > before.as_ref().unwrap().revision);
+    assert_eq!(after.searched, before, "no matches after Esc");
+    assert!(!text_of(&client.grid).contains("of 2"));
+
+    // A window from before 1.33 never sends it; one that did is refused.
+    let mut old = StateClient::attach_at(&mut core, (80, 12), state::SEARCH_MINOR - 1);
+    settle(&mut core, &mut [&mut client, &mut old]);
+    let search = Action::Search {
+        query: "needle".into(),
+        case: false,
+        whole: false,
+        regex: false,
+    };
+    let replica = &old.state.replica;
+    let out = old.state.window.act_on(replica, id, search);
+    old.out(out);
+    settle_until(&mut core, &mut [&mut client, &mut old], |c| {
+        c[1].state.window.said.is_some()
+    });
+    assert_eq!(
+        old.state.window.said.as_deref(),
+        Some("Not something this server does")
+    );
+}

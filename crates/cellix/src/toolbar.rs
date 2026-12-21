@@ -336,24 +336,7 @@ fn draw_face(grid: &mut Grid, face: Face, cell: Rect, color: Rgb, style: Style) 
 
 pub use cellix_components::icons::fallback;
 
-/// One icon in the middle of `cell`, `side` rows tall.
-pub fn draw_icon(grid: &mut Grid, (icon, side): (Icon, f32), cell: Rect, color: Rgb, style: Style) {
-    let middle = cell.x as f32 + cell.w as f32 / 2.0;
-    // A square in pixels: a cell is about twice as tall as it's wide.
-    let across = side * 2.0;
-    let top = cell.y as f32 + (cell.h as f32 - side) / 2.0;
-    grid.paint.push(Paint::Icon {
-        bounds: Bounds::cells(middle - across / 2.0, top, across, side),
-        icon,
-        color,
-    });
-    let shown = Style {
-        fg: color,
-        painted: true,
-        ..style
-    };
-    grid.put_str(cell.x + 1, cell.y, fallback(icon), shown, cell.right());
-}
+pub use cellix_components::icons::draw_icon;
 
 /// Draws the bar across `row`. `style` names the caret's paragraph, and `active` the formats
 /// it's already in.

@@ -8,9 +8,10 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::time::Instant;
 
 use cellix_core::Buffer;
+use cellix_core::pattern::{Options, char_ranges};
 use cellix_wire::state::{
-    Act, Action, COMPASS, Change, Chunk, Delta, Head, Lines, Object, ObjectId, Outcome, Refused,
-    Reply, Run, Shell, Snapshot, Start, Token, VERSION, Watch, break_ends,
+    Act, Action, COMPASS, Change, Chunk, Delta, Head, Lines, Match, Object, ObjectId, Outcome,
+    Refused, Reply, Run, Shell, Snapshot, Start, Token, VERSION, Watch, break_ends,
 };
 
 use super::state_compass::CompassLink;
@@ -29,6 +30,8 @@ pub(super) const COMPASS_MINOR: u16 = 32;
 /// The first minor whose clients open what a program's output names, and are told which
 /// document it was.
 pub(super) const OPEN_FROM_MINOR: u16 = 33;
+/// The first minor whose clients find in a document on the server.
+pub(super) const SEARCH_MINOR: u16 = 33;
 
 /// What the server keeps for every state client together: who made which edits, the tree's
 /// folders and the workspace's question.
@@ -70,6 +73,17 @@ struct Watched {
     /// The colours it holds (1.31): the revision they're of, and a hash of each line's runs,
     /// moved with the lines across a splice as its replica moves them.
     coloured: Option<(u64, BTreeMap<u32, u64>)>,
+    /// What the client looks for in it (1.33).
+    search: Option<Searching>,
+}
+
+/// A client's Find in a document: the words, its switches, and the revision it was last told
+/// the matches of, none until they're sent.
+#[derive(Debug)]
+struct Searching {
+    query: String,
+    options: Options,
+    told: Option<u64>,
 }
 
 /// The state route of one client.
@@ -101,6 +115,8 @@ pub(super) struct Link {
     pub colours: bool,
     /// Its client opens what a program's output names, and reads which document (1.33).
     pub opens_from: bool,
+    /// Its client finds in a document here (1.33).
+    pub searches: bool,
 }
 
 /// The edits made through state clients' actions: revision of a document → (client key,
@@ -245,6 +261,32 @@ fn colours(
     out
 }
 
+/// Where `query` is in the document, as Find's switches say, from a line and column in chars
+/// to another; or, when it's a regular expression that doesn't parse, why.
+fn matches_in(buffer: &Buffer, query: &str, options: Options) -> (Vec<Match>, Option<String>) {
+    let matcher = match options.matcher(query) {
+        Ok(matcher) => matcher,
+        Err(why) => return (Vec::new(), Some(why)),
+    };
+    let rope = buffer.rope();
+    let found = char_ranges(
+        &matcher,
+        &buffer.text(),
+        cellix_components::find::MAX_MATCHES,
+    );
+    let place = |at: usize| {
+        let line = rope.char_to_line(at);
+        (line as u32, (at - rope.line_to_char(line)) as u32)
+    };
+    let matches = (found.into_iter())
+        .map(|(from, to)| Match {
+            from: place(from),
+            to: place(to),
+        })
+        .collect();
+    (matches, None)
+}
+
 fn hash_of(runs: &Vec<Run>) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -312,6 +354,7 @@ impl Link {
             refusals_named: false,
             colours: false,
             opens_from: false,
+            searches: false,
         }
     }
 
@@ -351,6 +394,7 @@ impl Link {
                     revision: Some(buffer.revision()),
                     lines: buffer.rope().len_lines() as u32,
                     coloured: None,
+                    search: None,
                 },
             );
         }
@@ -383,6 +427,10 @@ impl Link {
             watched.lines = buffer.rope().len_lines() as u32;
             watched.coloured = None;
             watched.need.clear();
+            // A snapshot carries no matches: they go in the batch after it.
+            if let Some(search) = &mut watched.search {
+                search.told = None;
+            }
             // What doesn't fit goes in the batches after, as asked for.
             let mut sent = Vec::new();
             let mut refused = Vec::new();
@@ -451,6 +499,7 @@ impl Link {
             revision: None,
             lines: 0,
             coloured: None,
+            search: None,
         });
         if watch.generation < entry.generation {
             return;
@@ -641,6 +690,17 @@ impl Link {
                     });
                 }
             }
+            // Found again in each revision, as the frame route finds again after an edit.
+            if let Some(search) = watched.search.as_mut().filter(|s| s.told != Some(now)) {
+                search.told = Some(now);
+                let (matches, invalid) = matches_in(buffer, &search.query, search.options);
+                changes.push(Change::Matches {
+                    id: *id,
+                    revision: now,
+                    matches,
+                    invalid,
+                });
+            }
         }
         for id in gone {
             self.watched.remove(&id);
@@ -740,6 +800,24 @@ impl Link {
                     }
                 })
                 .map_err(|why| (Outcome::Rejected, why)),
+            // 1.33's Find in a document this window watches.
+            Action::Search {
+                query,
+                case,
+                whole,
+                regex,
+            } if self.searches => match self.watched.get_mut(&id) {
+                Some(watched) => {
+                    let searching = Searching {
+                        options: Options { case, whole, regex },
+                        told: None,
+                        query,
+                    };
+                    watched.search = (!searching.query.is_empty()).then_some(searching);
+                    Ok(())
+                }
+                None => Err((Outcome::Rejected, "That file isn't open here".into())),
+            },
             Action::Find(query) if self.programs.on() => app
                 .state_program_find(id, &query)
                 .map(|(epoch, found)| {
@@ -754,6 +832,7 @@ impl Link {
             | Action::Find(_)
             | Action::Compass(_)
             | Action::OpenFrom { .. }
+            | Action::Search { .. }
             | Action::Unknown(_) => {
                 Err((Outcome::Rejected, "Not something this server does".into()))
             }

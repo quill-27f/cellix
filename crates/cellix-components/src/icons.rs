@@ -1,6 +1,6 @@
 //! Which icon stands for what, so every client picks the same one.
 
-use cellix_render::{Bounds, Grid, Icon, Paint, Rgb};
+use cellix_render::{Bounds, Grid, Icon, Paint, Rect, Rgb, Style};
 
 use crate::theme::Theme;
 
@@ -245,4 +245,23 @@ pub fn paint_program_mark(
             color,
         },
     });
+}
+
+/// One icon in the middle of `cell`, `side` rows tall, with its letter on the cell tier.
+pub fn draw_icon(grid: &mut Grid, (icon, side): (Icon, f32), cell: Rect, color: Rgb, style: Style) {
+    let middle = cell.x as f32 + cell.w as f32 / 2.0;
+    // A square in pixels: a cell is about twice as tall as it's wide.
+    let across = side * 2.0;
+    let top = cell.y as f32 + (cell.h as f32 - side) / 2.0;
+    grid.paint.push(Paint::Icon {
+        bounds: Bounds::cells(middle - across / 2.0, top, across, side),
+        icon,
+        color,
+    });
+    let shown = Style {
+        fg: color,
+        painted: true,
+        ..style
+    };
+    grid.put_str(cell.x + 1, cell.y, fallback(icon), shown, cell.right());
 }

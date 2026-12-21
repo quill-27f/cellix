@@ -5629,14 +5629,20 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   filled and one that loses work in the error colour. A state window draws the first question
   the server sent over everything and, while it's up, gives it every key and press, as a frame
   window does. Each answer is an `Answer` act aimed at the question's id, so a press meant for
-  one question never answers another asked in its place. Esc answers with the button labelled
-  Cancel, since a state window has only the question's buttons to send.
-  `state_question_tests` checks both routes side by side. The frame route draws through it
-  too, and keeps on top what 0.39 made of a frame window's dialog: the record of each layout
-  drawn and shown (`DialogDrawn`), which keys and presses answer against, and the 300 ms an
-  answer that loses work waits, whose refused button the dialog draws dimmed (`Dialog::dimmed`).
-  The dialog's layout leaves out a row below the window on both routes, so none of its buttons
-  answers. A state window doesn't yet wait the 300 ms or say how long it has shown a question.
+  one question never answers another asked in its place. Its pick starts at the question's
+  `default`, the frame dialog's own starting pick, and Esc answers with its `cancel`, the button
+  that loses and allows nothing (Cancel, Keep control, OK, Don't allow); from a server before
+  1.30, which names neither, Enter waits for a pick the keys made and Esc takes only a Cancel.
+  Keys and presses answer only the question the client has put on the screen, at the size it
+  was drawn: one that came since, drawn but not yet presented, or a layout a resize moved,
+  takes the input and answers nothing. A paste is never an answer (Codex's batch 8 review, 4
+  and 6). `state_question_tests` checks both routes side by side. The frame route draws
+  through it too, and keeps on top what 0.39 made of a frame window's dialog: the record of
+  each layout drawn and shown (`DialogDrawn`), which keys and presses answer against, and the
+  300 ms an answer that loses work waits, whose refused button the dialog draws dimmed
+  (`Dialog::dimmed`). The dialog's layout leaves out a row below the window on both routes, so
+  none of its buttons answers. A state window doesn't yet wait the 300 ms or say how long it
+  has shown a question (#149).
 - Review is a component too (`cellix_components::review::View`): the changed files' column,
   the title row, the hunks' cards with their buttons, suggestions and notes, and where a press
   lands. The app's `review::Review` holds a `View` (through `Deref`) and fills it from git: it
@@ -5725,7 +5731,9 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   in the next egui frame, with nothing asked of the server on the way. A reconnect keeps the
   last grid shown, stale, until the new link draws. A program's pictures come as the frame
   route's bitmaps: both windows put the pixels they hold into the drawn grid by id
-  (`Held::fill`), and Desktop draws again when a bitmap comes or is let go of.
+  (`Held::fill`), and Desktop draws again when a bitmap comes or is let go of. The pointer's shape
+  is the window's (`Client::pointer`), read after each input it takes, since the server never
+  hears a state window's moves.
 - A program's screen travels as rows of runs of one look (`state::program`), with colours as
   the program named them, so the window's theme decides what they look like.
   `cellix_components::terminal::draw_rows` is the one painter of terminal rows; the frame
@@ -5903,6 +5911,21 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   window the server's minor, 0 from an older one. A window under a server before 1.33 asks
   for the file to open from the workspace's folder (`Action::Open`), without the line, and
   says it can't open links.
+- **Find in a file (1.33).** Ctrl+F (Cmd+F) opens the frame route's Find bar at the top right
+  of the pane with the keyboard, holding the selection's words where they're on one line. Its
+  state and drawing are `cellix_components::find`, which the frame route draws through too, so
+  the two bars are one. A state window holds only the lines it shows, so the server finds:
+  the words and switches go as `Action::Search` on the document, and the server answers that
+  window alone with `Change::Matches { revision, matches, invalid }`, each match from a line
+  and column in chars to another, and again after each edit, as the frame route finds again
+  (`Watched.search`). Matches it sent before it took the search are of the one before, so
+  the window waits for a batch that took it. The first at or after the caret is selected and
+  counted, "2 of 3", the others marked in the found colour, the one it's on in the current
+  match's. Enter and Shift+Enter, Down and Up, and the bar's arrows go round them, a match out
+  of view brought to the middle; Alt+C, Alt+W and Alt+R flip the switches. A press in the
+  text gives the file the keyboard with the bar staying, and Esc closes it and stops the
+  server looking. The bar looks through whichever file is in front. It finds and doesn't
+  replace yet, so it has no chevron. A server before 1.33 says it can't find in files.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs, the text of plain documents and its

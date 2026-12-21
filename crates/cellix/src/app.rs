@@ -292,7 +292,10 @@ const STACK_SHARE: u16 = 45;
 const STACK_LEAST: u16 = 6;
 #[cfg(test)]
 const APPROVE: &str = "[Approve]";
-const FIND_WIDTH: u16 = 58;
+use crate::find::{BUTTON as FIND_BUTTON, CHEVRON as FIND_CHEVRON, NAMES as FIND_NAMES};
+use crate::find::{
+    SWITCHES_WIDTH, query_input as find_query, replacement_input as find_replacement,
+};
 /// Columns beside the Find bar over the pane narrow enough to be cleared rather than show
 /// the ends of what's under it.
 const FIND_SLIVER: u16 = 4;
@@ -374,14 +377,6 @@ const DIRECTORY_MARK: char = '•';
 const BADGE_SIZE: u8 = 72;
 const BADGE_CHIP: (f32, f32) = (1.4, 0.6);
 const SUGGEST_WIDTH: u16 = 42;
-const FIND_BUTTON: u16 = 2;
-const FIND_BUTTONS: [Icon; 3] = [Icon::ArrowUp, Icon::ArrowDown, Icon::Close];
-/// Columns for the chevron that shows the replace row.
-const FIND_CHEVRON: u16 = 2;
-/// Columns kept for the Find bar's count, "12 of 340" or "No results".
-const FIND_COUNT: u16 = 11;
-/// The three search switches, three columns each.
-const SWITCHES_WIDTH: u16 = 9;
 #[cfg(test)]
 const SEND_BACK: &str = "[Send back]";
 /// The card that offers a language's support.
@@ -435,15 +430,6 @@ pub(crate) const TIP_INSET: f32 = 0.01;
 const TOOLTIP_SIZE: u8 = 92;
 /// How round a tip's corners are, in hundredths of the terminal's line.
 const TIP_RADIUS: u8 = 24;
-/// What each button is called, in order, since they're only icons and marks.
-const FIND_NAMES: [&str; 6] = [
-    "Previous Match (Shift+Enter)",
-    "Next Match (Enter)",
-    "Close (Escape)",
-    "Toggle Replace (Ctrl+R)",
-    "Replace (Enter)",
-    "Replace All (Alt+Enter)",
-];
 const RAIL_NAMES: [&str; 7] = [
     "Files",
     "Search",
@@ -551,33 +537,6 @@ struct Autoscroll {
     /// When the text last moved for it, and the part of a row it owes since.
     last: std::time::Instant,
     owed: f32,
-}
-
-/// What the Find bar's query box shows on its `line`. The switches stand inside its end,
-/// from `switches`, and its words and caret stop short of them.
-fn find_query<'a>(find: &'a Find, line: Rect, switches: u16, theme: &Theme) -> Input<'a> {
-    Input {
-        text: &find.query,
-        hint: "Find",
-        focused: !find.in_replace,
-        behind: theme.popup,
-        caret: find.caret(),
-        kept: line.right().saturating_sub(switches),
-        selection: find.query.selection(),
-    }
-}
-
-/// What the Find bar's replace box shows, while its row is open.
-fn find_replacement<'a>(find: &'a Find, theme: &Theme) -> Option<Input<'a>> {
-    Some(Input {
-        text: find.replace.as_deref()?,
-        hint: "Replace",
-        focused: find.in_replace,
-        behind: theme.popup,
-        caret: find.replace_caret(),
-        kept: 0,
-        selection: find.replace.as_ref().and_then(TextBox::selection),
-    })
 }
 
 /// The row of `text` nearest the pointer, and how far past its top (negative) or bottom the
@@ -917,7 +876,7 @@ enum Choice {
 
 impl Choice {
     /// Whether it throws work away for good, which its button says in the error colour.
-    fn destroys(&self) -> bool {
+    pub(crate) fn destroys(&self) -> bool {
         matches!(
             self,
             Choice::Worktree(WorktreeChoice::Discard(_) | WorktreeChoice::RemoveAnyway(_))
@@ -927,7 +886,7 @@ impl Choice {
     /// Whether it loses nothing and allows nothing, as Cancel, Keep control and OK do, and
     /// Don't allow where a site asks: what Esc answers, and the button a dialog too narrow
     /// for all of them keeps.
-    fn is_safe(&self) -> bool {
+    pub(crate) fn is_safe(&self) -> bool {
         #[cfg(unix)]
         if matches!(
             self,
@@ -11317,48 +11276,12 @@ impl App {
         // Over the pane it ends where its lists' words do, two columns in: a column in, it
         // stood 17 px past them.
         let end = if on_pane { 2 } else { 1 };
-        let width = FIND_WIDTH.min(pane.w.saturating_sub(end * 2));
-        let x = pane.right().saturating_sub(width + end).max(pane.x);
-        // Just its rows: the panel is painted around them, so it's no taller than it needs.
-        Rect::new(x, pane.y + 1, width, if replacing { 2 } else { 1 })
+        crate::find::bar_area(pane, end, replacing)
     }
 
-    /// The Find bar's parts: the field, where the switches start inside it, and where the
-    /// count and then the buttons start. A chevron stands before the field where there's
-    /// something to replace, and the replace row's field is as wide, with its two buttons
-    /// straight after. Without one, in a terminal or a list, the field starts where the
-    /// chevron would: its empty slot was 54 px before the field.
+    /// The Find bar's parts, as `crate::find::layout` gives them.
     fn find_layout(area: Rect, chevron: bool) -> (Rect, u16, u16, u16) {
-        let first = area.right() - FIND_BUTTON * FIND_BUTTONS.len() as u16 - 1;
-        let count = first.saturating_sub(FIND_COUNT);
-        let left = area.x + 1 + if chevron { FIND_CHEVRON } else { 0 };
-        let field = Rect::new(left, area.y, count.saturating_sub(left + 1), 1);
-        let switches = field.right().saturating_sub(SWITCHES_WIDTH + 1);
-        (field, switches, count, first)
-    }
-
-    /// One of the Find bar's icon buttons, with a wash under the pointer and a lit chip when on.
-    fn find_button(&self, grid: &mut Grid, cell: Rect, icon: Icon, lit: bool) {
-        let theme = &self.view.theme;
-        let hovered = self.view.hover.is_some_and(|h| cell.contains(h.0, h.1));
-        let chip = Bounds::inset(cell, 0.1, 0.1);
-        if lit {
-            grid.panel(chip, 14, Some(theme.pick), Some(theme.focus));
-        } else if hovered {
-            grid.panel(chip, 14, Some(theme.popup_hover), None);
-        }
-        let base = Style {
-            fg: theme.text.fg,
-            bg: if lit { theme.pick } else { theme.popup },
-            ..theme.bar
-        };
-        // An arrow, a chevron or a × fills half its box, so it takes the box of an icon
-        // beside a name; the two replace icons fill theirs, and take a chip icon's.
-        let tall = match icon {
-            Icon::Replace | Icon::ReplaceAll => ACTION_ICON,
-            _ => cellix_render::GLYPH,
-        };
-        toolbar::draw_icon(grid, (icon, tall), cell, theme.text.fg, base);
+        crate::find::layout(area, chevron)
     }
 
     fn draw_find(&self, grid: &mut Grid, find: &Find) {
@@ -11384,60 +11307,9 @@ impl App {
                 }
             }
         }
-        crate::palette::raised_bar(grid, area, theme);
-        let (line, switches, count_x, first) = Self::find_layout(area, find.replaces());
-        let chevron = if find.replace.is_some() {
-            Icon::ChevronDown
-        } else {
-            Icon::ChevronRight
-        };
-        let toggle = Rect::new(area.x + 1, area.y, FIND_CHEVRON, 1);
-        // Nothing to replace in a terminal's output, so no chevron to open that row.
-        if find.replaces() {
-            self.find_button(grid, toggle, chevron, false);
-        }
-        input(
-            grid,
-            line,
-            &find_query(find, line, switches, theme),
-            &*self.view.measure,
-            theme,
-        );
-        let base = Style {
-            fg: theme.popup_dim,
-            bg: theme.popup,
-            ..theme.bar
-        };
-        // Inside the field's end, as VS Code has them.
-        crate::search::draw_switches(
-            grid,
-            (switches, area.y),
-            find.options,
-            self.view.hover,
-            Style {
-                bg: theme.input,
-                ..base
-            },
-            theme,
-            self.view.measure.as_ref(),
-        );
-        grid.label(count_x + 1, area.y, &find.count_label(), base, first);
-        // On the line of the words in the box beside it, which are raised.
-        grid.drop_last(-crate::measures::field_lift(self.view.measure.as_ref()));
-        let mut x = first;
-        for icon in FIND_BUTTONS {
-            self.find_button(grid, Rect::new(x, area.y, FIND_BUTTON, 1), icon, false);
-            x += FIND_BUTTON;
-        }
-        if let Some(text) = find_replacement(find, theme) {
-            let row = Rect::new(line.x, area.y + 1, line.w, 1);
-            input(grid, row, &text, &*self.view.measure, theme);
-            let mut x = row.right() + 1;
-            for icon in [Icon::Replace, Icon::ReplaceAll] {
-                self.find_button(grid, Rect::new(x, area.y + 1, FIND_BUTTON, 1), icon, false);
-                x += FIND_BUTTON;
-            }
-        }
+        let look = (self.view.measure.as_ref(), theme);
+        let count = find.count_label();
+        crate::find::draw_bar(grid, area, (find, &count), self.view.hover, look);
     }
 
     /// A press on the Find bar. One in either box puts the caret at the letter pressed, as
@@ -40851,6 +40723,71 @@ chmod +x terminal-browser"#,
         app.press_button("Overwrite");
         assert!(app.nothing_over());
         assert!(fs::read_to_string(&path).unwrap().starts_with("mine"));
+    }
+
+    /// A question asked again because its file changed since it was asked says so once,
+    /// however often: a second Reload Theirs on a file changed again doesn't stack the warning
+    /// on the first (Codex's batch 8 review, 1).
+    #[test]
+    fn a_question_asked_again_twice_says_it_changed_once() {
+        let (dir, mut app) = project();
+        let path = dir.path().join("alpha.txt");
+        app.open(&path).unwrap();
+        typed(&mut app, "mine ");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(&path, "theirs\n").unwrap();
+        app.handle(Event::Tick);
+        app.run(Command::Save);
+        assert!(screen(&app).text().contains("changed on disk"));
+        let object = app.editors[app.active()].object;
+        let reload = (app.asking.as_ref().unwrap().buttons.iter())
+            .position(|(_, choice)| matches!(choice, Choice::Reload))
+            .unwrap();
+        for letter in ["a", "b"] {
+            app.state_edit(object, 0, 0, letter).unwrap();
+            assert!(app.answer(reload).is_err(), "asked again");
+        }
+        let detail = &app.asking.as_ref().expect("still asked").detail;
+        assert_eq!(
+            detail.matches("changed since you were asked").count(),
+            1,
+            "{detail}"
+        );
+        assert!(detail.contains("Saving replaces that edit"), "{detail}");
+    }
+
+    /// A question that starts on an answer that throws work away goes to a state window with
+    /// its safe answer as Enter's, so Enter there never loses the edits (claude-review on
+    /// ad94bb84).
+    #[test]
+    fn a_question_starting_on_a_loss_defaults_to_its_safe_answer() {
+        let (_dir, mut app) = project();
+        app.put_question(Confirm {
+            title: "Close without saving?".into(),
+            detail: String::new(),
+            buttons: vec![
+                ("Don't Save", Choice::Discard(Leaving::CloseTab)),
+                ("Cancel", Choice::Cancel),
+            ],
+            selected: 0,
+        });
+        let asked = app.state_question().expect("asked");
+        assert_eq!((asked.default, asked.cancel), (1, Some(1)));
+
+        // With no Cancel, the first answer that loses nothing.
+        app.asking = None;
+        app.raised = None;
+        app.put_question(Confirm {
+            title: "An agent is running".into(),
+            detail: String::new(),
+            buttons: vec![
+                ("Stop", Choice::Stop),
+                ("Keep Running", Choice::KeepRunning),
+            ],
+            selected: 0,
+        });
+        let asked = app.state_question().expect("asked");
+        assert_eq!((asked.default, asked.cancel), (1, None));
     }
 
     #[test]
