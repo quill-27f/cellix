@@ -911,6 +911,7 @@ fn the_question_takes_the_window_s_keys_and_answers_by_its_id() {
     let button = |label: &str| Button {
         label: label.into(),
         destructive: false,
+        waits: false,
     };
     let question = Question {
         id: 40,
@@ -966,6 +967,7 @@ fn only_the_question_on_the_screen_is_answered() {
             .map(|label| Button {
                 label: label.into(),
                 destructive: false,
+                waits: false,
             })
             .to_vec(),
         default: Some(0),
@@ -1038,6 +1040,7 @@ fn an_answer_says_how_long_the_question_had_stood_on_the_screen() {
             .map(|label| Button {
                 label: label.into(),
                 destructive: false,
+                waits: false,
             })
             .to_vec(),
         default: Some(0),
@@ -1085,6 +1088,80 @@ fn an_answer_says_how_long_the_question_had_stood_on_the_screen() {
     assert_eq!(n(&mut f), [Action::Answer(1)]);
 }
 
+/// A button that can't be taken back (`Button::waits`), pressed before its question has
+/// stood 300 ms on the screen, isn't sent: it's drawn dimmed until then, and the window says
+/// when to draw it again, as a frame window's dialog does. Save goes at once (#149).
+#[test]
+fn a_button_that_waits_pressed_too_soon_is_dimmed_until_it_can_be_pressed() {
+    use cellix_wire::state::{Button, Question};
+    use std::time::{Duration, Instant};
+    let mut f = with_tree();
+    f.replica.minor = 35;
+    let button = |label: &str, waits| Button {
+        label: label.into(),
+        destructive: false,
+        waits,
+    };
+    let question = Question {
+        id: 50,
+        title: "Save changes to a.txt?".into(),
+        detail: "Your changes are lost if you don't save them.".into(),
+        buttons: vec![
+            button("Save", false),
+            button("Don't Save", true),
+            button("Cancel", false),
+        ],
+        default: Some(0),
+        cancel: Some(2),
+    };
+    f.batch(1, vec![Change::Question(question)]);
+    let typed = |f: &mut Fixture, letter: &str| -> Vec<Action> {
+        f.sent.clear();
+        let out = f
+            .window
+            .input(&mut f.replica, &Input::Text(letter.into()), &CellMeasure);
+        f.take(out);
+        f.acts().iter().map(|a| a.action.clone()).collect()
+    };
+    let dont_save = |f: &Fixture| {
+        let y = (0..f.grid.height())
+            .find(|y| f.row(*y).contains("Don't Save"))
+            .expect("Don't Save drawn");
+        let row = f.row(y);
+        let x = row[..row.find("Don't Save").unwrap()].chars().count() as u16;
+        f.grid.cell(x, y).style.fg
+    };
+    f.draw();
+    let lit = dont_save(&f);
+    let dim = f.window.theme.popup_dim;
+    assert_ne!(lit, dim);
+    assert_eq!(f.window.wake(), None);
+
+    assert!(typed(&mut f, "n").is_empty(), "too soon: not sent");
+    f.draw();
+    assert_eq!(dont_save(&f), dim, "dimmed");
+    let wake = f.window.wake().expect("drawn again when it can be pressed");
+    assert!(wake > Instant::now() && wake <= Instant::now() + Duration::from_millis(300));
+    // Save loses nothing: it goes at once.
+    assert!(
+        matches!(
+            typed(&mut f, "y")[..],
+            [Action::AnswerSeen { index: 0, .. }]
+        ),
+        "Save at once"
+    );
+
+    // Its time up: drawn then, lit again, and it answers.
+    std::thread::sleep(wake.saturating_duration_since(Instant::now()));
+    f.draw();
+    assert_eq!(dont_save(&f), lit, "lit again");
+    assert_eq!(f.window.wake(), None);
+    assert!(
+        matches!(typed(&mut f, "n")[..], [Action::AnswerSeen { index: 1, ms }] if ms >= 300),
+        "Don't Save once it has stood"
+    );
+}
+
 /// Enter and Esc answer as the frame window's dialog does, by what the server names: Enter
 /// its default (Cancel on Delete, Keep control), Esc its cancel (Keep control, OK), never the
 /// first button for being first. From a server that names neither, Enter answers only once
@@ -1096,6 +1173,7 @@ fn enter_and_esc_answer_with_the_question_s_default_and_cancel() {
     let button = |label: &str, destructive| Button {
         label: label.into(),
         destructive,
+        waits: false,
     };
     // Each in place of the one before.
     let ask = |f: &mut Fixture, seq, id: ObjectId, buttons, default, cancel| {
@@ -2669,6 +2747,7 @@ fn the_side_panes_line_is_dragged_and_a_question_comes_first() {
             buttons: vec![Button {
                 label: "Allow".into(),
                 destructive: false,
+                waits: false,
             }],
             default: None,
             cancel: None,
@@ -3303,6 +3382,121 @@ fn find_asks_the_server_and_marks_and_goes_round_its_matches() {
     assert_eq!(searches(&f).last(), Some(&(B, "x".to_string(), false)));
 }
 
+/// Find's Replace (1.39): Ctrl+R opens the bar with its replace row, Tab takes the keyboard
+/// into its box, and Enter there sends the match the bar is on, in bytes, for the server to
+/// replace. Once the server has found again after its edit, the bar goes on from where the
+/// match was, round to the first past the last, as the frame route's does; matches found
+/// before the edit don't move it. Alt+Enter replaces every one and says how many, and the
+/// chevron hides the row. A server before 1.39 finds only, and says it can't replace.
+#[test]
+fn replace_sends_the_match_the_bar_is_on_and_goes_on_from_it() {
+    use cellix_wire::state::Match;
+    let mut f = fixture("one fn\ntwo\nfn three fn\nfour");
+    let out = f.window.resize(&mut f.replica, (80, 10));
+    f.take(out);
+    type Sent = (String, String, Option<(u64, u64)>);
+    let replaces = |f: &Fixture| -> Vec<Sent> {
+        (f.acts().into_iter())
+            .filter_map(|act| match &act.action {
+                Action::Replace {
+                    query, with, only, ..
+                } => Some((query.clone(), with.clone(), *only)),
+                _ => None,
+            })
+            .collect()
+    };
+    let m = |from: (u32, u32), to: (u32, u32)| Match { from, to };
+    let found = vec![m((0, 4), (0, 6)), m((2, 0), (2, 2)), m((2, 9), (2, 11))];
+    let matches = |f: &mut Fixture, through: u64, matches: Vec<Match>| {
+        let revision = f.revision;
+        f.batch(
+            through,
+            vec![Change::Matches {
+                id: A,
+                revision,
+                matches,
+                invalid: None,
+            }],
+        );
+    };
+    let current = |f: &Fixture| f.window.finding.as_ref().unwrap().current;
+
+    // Before 1.39 the bar finds only.
+    f.replica.minor = 38;
+    f.key(Key::Char('r'), true);
+    assert_eq!(
+        f.window.said.as_deref(),
+        Some("This server can't replace in files")
+    );
+    let finding = f.window.finding.as_ref().unwrap();
+    assert!(finding.find.replace.is_none() && !finding.find.replaces());
+    f.key(Key::Esc, false);
+
+    f.replica.minor = 39;
+    f.key(Key::Char('r'), true);
+    let bar = f.window.find_area().unwrap();
+    assert_eq!(bar.h, 2, "with its replace row");
+    assert!(f.row(bar.y + 1).contains("Replace"), "{}", f.row(bar.y + 1));
+    f.input(Input::Text("fn".into()));
+    let asked = f.acts().last().unwrap().serial;
+    matches(&mut f, asked, found.clone());
+    assert!(f.row(bar.y).contains("1 of 3"), "{}", f.row(bar.y));
+    // Shift+Enter goes round to the last.
+    f.input(Input::Key {
+        key: Key::Enter,
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+        repeat: false,
+    });
+    assert_eq!(current(&f), 2);
+
+    // Tab takes the keyboard to the replace box: what's typed goes there.
+    f.key(Key::Tab, false);
+    f.input(Input::Text("go".into()));
+    let finding = f.window.finding.as_ref().unwrap();
+    assert_eq!(finding.find.query.text(), "fn");
+    assert!(f.row(bar.y + 1).contains("go"), "{}", f.row(bar.y + 1));
+    assert!(replaces(&f).is_empty());
+    f.key(Key::Enter, false);
+    assert_eq!(
+        replaces(&f),
+        vec![("fn".to_string(), "go".to_string(), Some((20, 22)))]
+    );
+    let serial = f.acts().last().unwrap().serial;
+    // Matches from before the edit leave the bar where it is.
+    matches(&mut f, serial, found.clone());
+    assert_eq!(current(&f), 2);
+    // The server's edit, then its matches after it: past the last, the bar goes round.
+    let edit = f.splice(20, 2, "go", 0);
+    f.batch(serial, vec![edit]);
+    matches(&mut f, serial, found[..2].to_vec());
+    assert_eq!(current(&f), 0);
+    assert_eq!(f.window.panes[0].selection(), Some(((0, 4), (0, 6))));
+    assert!(f.row(bar.y).contains("1 of 2"), "{}", f.row(bar.y));
+
+    // Alt+Enter replaces every one, and says how many.
+    f.input(Input::Key {
+        key: Key::Enter,
+        mods: Mods {
+            alt: true,
+            ..Mods::default()
+        },
+        repeat: false,
+    });
+    assert_eq!(
+        replaces(&f).last(),
+        Some(&("fn".to_string(), "go".to_string(), None))
+    );
+    assert_eq!(f.window.said.as_deref(), Some("Replaced 2"));
+
+    // The chevron hides the row.
+    f.press(bar.x + 1, bar.y);
+    assert!(f.window.finding.as_ref().unwrap().find.replace.is_none());
+    assert_eq!(f.window.find_area().unwrap().h, 1);
+}
+
 #[test]
 fn typing_a_word_asks_the_server_what_completes_it_and_tab_puts_the_picked_one_in() {
     use cellix_wire::state::{Suggestion, SuggestionKind};
@@ -3465,4 +3659,114 @@ fn typing_a_word_asks_the_server_what_completes_it_and_tab_puts_the_picked_one_i
     f.key(Key::Home, false);
     f.key(Key::Char('z'), false);
     assert_eq!(asks(&f).len(), asked_before + 1);
+}
+
+/// A secondary press on a web address in a program's output opens the frame route's menu under
+/// the pointer, with Open Link and Copy Link, as on frames; on what looks like a file, Open
+/// File and Copy Path. Open Link asks the server to open it, as a Ctrl+press does, and Copy
+/// Link puts it on the clipboard. While it's open the menu takes the keys: Down and Enter pick,
+/// Esc closes it. A secondary press on a plain word opens none.
+#[test]
+fn a_secondary_press_on_a_link_in_a_programs_output_opens_its_menu() {
+    use cellix_wire::state::program::{Line, Row, Span};
+    let mut f = with_program();
+    f.replica.minor = 33;
+    let generation = (f.sent.iter().rev())
+        .find_map(|m| match m {
+            ClientMsg::Watch(w) if w.id == PROGRAM => Some(w.generation),
+            _ => None,
+        })
+        .unwrap();
+    let line = |at, text: &str| Line {
+        at,
+        row: Row {
+            spans: vec![Span {
+                text: text.into(),
+                ..Span::default()
+            }],
+        },
+    };
+    f.batch(
+        0,
+        vec![Change::Lines {
+            id: PROGRAM,
+            generation,
+            lines: vec![
+                line(1, "see https://example.com/term/a now"),
+                line(2, "error at src/b.txt:3 here"),
+            ],
+        }],
+    );
+    let body = f.window.layout().side.unwrap().body;
+    let at = |column: u16, line: u16| (body.x + column, body.y + line);
+    let mouse = |f: &mut Fixture, kind, (x, y): (u16, u16)| {
+        f.input(Input::Mouse {
+            kind,
+            steps: 1,
+            x: f32::from(x) + 0.5,
+            y: f32::from(y) + 0.5,
+            mods: Mods::default(),
+        });
+    };
+    let labels = |f: &Fixture| f.window.menu.as_ref().map(|m| m.labels());
+
+    mouse(&mut f, MouseKind::Right, at(10, 1));
+    assert_eq!(
+        labels(&f),
+        Some(vec!["Open Link".to_string(), "Copy Link".to_string()])
+    );
+    f.draw();
+    let area = f.window.menu.as_ref().unwrap().area();
+    assert_eq!(area.y, at(10, 1).1 + 1, "under the pointer");
+    assert!(f.row(area.y).contains("Open Link"), "{}", f.row(area.y));
+    assert!(f.row(area.y + 1).contains("Copy Link"));
+    mouse(&mut f, MouseKind::Move, (area.x + 2, area.y));
+    assert_eq!(
+        f.window.pointer(&f.replica),
+        cellix_wire::Pointer::Default,
+        "the arrow, as over a frame's menu"
+    );
+
+    // A press on Copy Link.
+    mouse(&mut f, MouseKind::Left, (area.x + 2, area.y + 1));
+    assert_eq!(
+        f.copied.last().map(String::as_str),
+        Some("https://example.com/term/a")
+    );
+    assert!(f.window.menu.is_none());
+    assert_eq!(f.window.said.as_deref(), Some("Copied the link"));
+
+    // Down and Enter on Open Link: the server opens it, as for a Ctrl+press.
+    mouse(&mut f, MouseKind::Right, at(10, 1));
+    let sent = f.acts().len();
+    f.key(Key::Down, false);
+    f.key(Key::Enter, false);
+    let act = f.acts().last().copied().cloned().unwrap();
+    assert_eq!(f.acts().len(), sent + 1);
+    assert_eq!(
+        (act.target, act.action),
+        (
+            PROGRAM,
+            Action::OpenFrom {
+                name: "https://example.com/term/a".into(),
+                line: None
+            }
+        )
+    );
+    assert!(f.window.menu.is_none());
+
+    // A file's name, and Esc.
+    mouse(&mut f, MouseKind::Right, at(12, 2));
+    assert_eq!(
+        labels(&f),
+        Some(vec!["Open File".to_string(), "Copy Path".to_string()])
+    );
+    let sent = f.acts().len();
+    f.key(Key::Esc, false);
+    assert!(f.window.menu.is_none());
+    assert_eq!(f.acts().len(), sent, "Esc only closes it");
+
+    // A plain word.
+    mouse(&mut f, MouseKind::Right, at(1, 1));
+    assert!(f.window.menu.is_none());
 }

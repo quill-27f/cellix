@@ -123,20 +123,91 @@
     "'onsumer.' left of a line": 2,
     "'onsumer.' right of a line": 2
   },
+  "108-frame-replace": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
+    "'use std::collections::Ve' left of a line": 4
+  },
+  "108-frame-suggest": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
+    "'limit' below a line": 6,
+    "'word' above a line": 0,
+    "'word' below a line": 6
+  },
+  "108-state-replace": {
+    "'Self { items: VecDeque::new(), limit }' left of a line": 4,
+    "'Self { items: VecDeque::new(), limit }' right of a line": 2,
+    "'if self.items.len() == self.limit {' left of a line": 4,
+    "'if self.items.len() == self.limit {' right of a line": 2,
+    "'items: VecDeque<T>,' left of a line": 2,
+    "'items: VecDeque<T>,' right of a line": 0,
+    "'pub fn push(&mut self, item: T) -> Result<(), Full> {' left of a line": 4,
+    "'pub fn push(&mut self, item: T) -> Result<(), Full> {' right of a line": 2,
+    "'self.items.push_back(item);' left of a line": 4,
+    "'self.items.push_back(item);' right of a line": 2,
+    "'use std::collections::VecDe' left of a line": 4
+  },
+  "108-state-replace-light": {
+    "'Self { items: VecDeque::new(), limit }' left of a line": 4,
+    "'Self { items: VecDeque::new(), limit }' right of a line": 2,
+    "'if self.items.len() == self.limit {' left of a line": 4,
+    "'if self.items.len() == self.limit {' right of a line": 2,
+    "'items: VecDeque<T>,' left of a line": 2,
+    "'items: VecDeque<T>,' right of a line": 0,
+    "'pub fn push(&mut self, item: T) -> Result<(), Full> {' left of a line": 3,
+    "'pub fn push(&mut self, item: T) -> Result<(), Full> {' right of a line": 2,
+    "'self.items.push_back(item);' left of a line": 3,
+    "'self.items.push_back(item);' right of a line": 2,
+    "'use std::collections::VecDe' left of a line": 4
+  },
+  "108-state-suggest": {
+    "'limit' below a line": 6,
+    "'word' above a line": 0,
+    "'word' below a line": 6
+  },
   "108-terminal-find": {
     "'queue.push(4).is_err()\\n' right of a line": 2
   },
   "108-terminal-find-first": {
     "'assertion failed: queue.push(4).is_err()' left of a line": 4,
     "'assertion failed: queue.push(4).is_err()' right of a line": 2,
-    "'panicked at src/queue.rs:16:9:\\nassertion failed: qu' left of a line": 2,
-    "'panicked at src/queue.rs:16:9:\\nassertion failed: qu' right of a line": 0,
     "'d panicked at src/queue.rs:16:9:\\nassertion failed:' left of a line": 2,
     "'d panicked at src/queue.rs:16:9:\\nassertion failed:' right of a line": 0,
+    "'panicked at src/queue.rs:16:9:\\nassertion failed: qu' left of a line": 2,
+    "'panicked at src/queue.rs:16:9:\\nassertion failed: qu' right of a line": 0,
     "'queue.push(4).is_err()\\n' left of a line": 4,
     "'queue.push(4).is_err()\\n' right of a line": 2,
     "'thread panicked at src/queue.rs:16:9:' left of a line": 4,
     "'thread panicked at src/queue.rs:16:9:' right of a line": 2
+  },
+  "108-terminal-find-first-short": {
+    "'d panicked at src/queue.rs:16:9:\\nassertion failed:' left of a line": 4,
+    "'d panicked at src/queue.rs:16:9:\\nassertion failed:' right of a line": 2
+  },
+  "108-terminal-state-find": {
+    "'Self { items: VecDeque::new(), limit }' left of a line": 4,
+    "'Self { items: VecDeque::new(), limit }' right of a line": 2,
+    "'if self.items.len() == self.limit {' left of a line": 4,
+    "'if self.items.len() == self.limit {' right of a line": 2,
+    "'items: VecDeque<T>,' left of a line": 2,
+    "'items: VecDeque<T>,' right of a line": 0,
+    "'pub fn push(&mut self, item: T) -> Result<(), Full> {' left of a line": 4,
+    "'pub fn push(&mut self, item: T) -> Result<(), Full> {' right of a line": 2,
+    "'self.items.push_back(item);' left of a line": 4,
+    "'self.items.push_back(item);' right of a line": 2,
+    "'use std::collections::VecDe' left of a line": 4
+  },
+  "108-terminal-state-find-light": {
+    "'Self { items: VecDeque::new(), limit }' left of a line": 4,
+    "'Self { items: VecDeque::new(), limit }' right of a line": 2,
+    "'if self.items.len() == self.limit {' left of a line": 4,
+    "'if self.items.len() == self.limit {' right of a line": 2,
+    "'items: VecDeque<T>,' left of a line": 2,
+    "'items: VecDeque<T>,' right of a line": 0,
+    "'pub fn push(&mut self, item: T) -> Result<(), Full> {' left of a line": 3,
+    "'pub fn push(&mut self, item: T) -> Result<(), Full> {' right of a line": 2,
+    "'self.items.push_back(item);' left of a line": 3,
+    "'self.items.push_back(item);' right of a line": 2,
+    "'use std::collections::VecDe' left of a line": 6
   },
   "109-problem-ask": {
     "'Ask Agent' above a line": 3
@@ -401,6 +472,15 @@
     "'on papers/scanned-figure.pdf, page 1' left of a line": 2,
     "'on papers/scanned-figure.pdf, page 1' right of a line": 2,
     "ink at 576x2400 above a line": 1
+  },
+  "175-ports-wide": {
+    "'Stop forwarding' above a line": 3
+  },
+  "175-ports-wide-hover": {
+    "'Stop forwarding' above a line": 3
+  },
+  "175-ports-wide-light": {
+    "'Stop forwarding' above a line": 3
   },
   "176-review-suggested": {
     "'/// Returned when the queue is full.' left of a line": 0,
@@ -3868,6 +3948,12 @@
     "ink at 576x352 above a line": 3,
     "ink at 736x352 above a line": 2
   },
+  "desktop-inbox": {
+    "ink at 1760x1216 left of a line": 0,
+    "ink at 1760x1216 right of a line": 0,
+    "ink at 256x1216 left of a line": 0,
+    "ink at 256x1216 right of a line": 0
+  },
   "desktop-inbox-dark": {
     "ink at 1760x1216 left of a line": 0,
     "ink at 256x1216 right of a line": 0
@@ -3886,6 +3972,13 @@
     "ink at 1408x480 right of a line": 2,
     "ink at 1408x672 right of a line": 2
   },
+  "desktop-native-menu-light": {
+    "ink at 1408x224 right of a line": 3,
+    "ink at 1408x320 right of a line": 2,
+    "ink at 1408x384 right of a line": 2,
+    "ink at 1408x480 right of a line": 2,
+    "ink at 1408x672 right of a line": 2
+  },
   "desktop-native-palette": {
     "ink at 672x288 left of a line": 0,
     "ink at 672x320 left of a line": 0
@@ -3893,6 +3986,14 @@
   "desktop-offline-browser": {
     "ink at 1024x224 above a line": 1,
     "ink at 960x192 right of a line": 0
+  },
+  "desktop-ports-dark": {
+    "ink at 1920x1024 above a line": 3,
+    "ink at 1920x896 above a line": 3
+  },
+  "desktop-ports-light": {
+    "ink at 1920x1024 above a line": 3,
+    "ink at 1920x896 above a line": 3
   },
   "desktop-remove": {
     "ink at 1472x448 right of a line": 0
@@ -4179,76 +4280,5 @@
   },
   "scale-wide-80": {
     "'⌄ TIMELINE · queue.rs' above a line": 0
-  },
-  "175-ports-wide": {
-    "'Stop forwarding' above a line": 3
-  },
-  "175-ports-wide-hover": {
-    "'Stop forwarding' above a line": 3
-  },
-  "175-ports-wide-light": {
-    "'Stop forwarding' above a line": 3
-  },
-  "desktop-native-menu-light": {
-    "ink at 1408x224 right of a line": 3,
-    "ink at 1408x320 right of a line": 2,
-    "ink at 1408x384 right of a line": 2,
-    "ink at 1408x480 right of a line": 2,
-    "ink at 1408x672 right of a line": 2
-  },
-  "desktop-ports-dark": {
-    "ink at 1920x1024 above a line": 3,
-    "ink at 1920x896 above a line": 3
-  },
-  "desktop-ports-light": {
-    "ink at 1920x1024 above a line": 3,
-    "ink at 1920x896 above a line": 3
-  },
-  "108-terminal-find-first-short": {
-    "'d panicked at src/queue.rs:16:9:\\nassertion failed:' left of a line": 4,
-    "'d panicked at src/queue.rs:16:9:\\nassertion failed:' right of a line": 2
-  },
-  "108-terminal-state-find": {
-    "'Self { items: VecDeque::new(), limit }' left of a line": 4,
-    "'Self { items: VecDeque::new(), limit }' right of a line": 2,
-    "'if self.items.len() == self.limit {' left of a line": 4,
-    "'if self.items.len() == self.limit {' right of a line": 2,
-    "'items: VecDeque<T>,' left of a line": 2,
-    "'items: VecDeque<T>,' right of a line": 0,
-    "'pub fn push(&mut self, item: T) -> Result<(), Full> {' left of a line": 4,
-    "'pub fn push(&mut self, item: T) -> Result<(), Full> {' right of a line": 2,
-    "'self.items.push_back(item);' left of a line": 4,
-    "'self.items.push_back(item);' right of a line": 2,
-    "'use std::collections::VecDe' left of a line": 4
-  },
-  "108-terminal-state-find-light": {
-    "'Self { items: VecDeque::new(), limit }' left of a line": 4,
-    "'Self { items: VecDeque::new(), limit }' right of a line": 2,
-    "'if self.items.len() == self.limit {' left of a line": 4,
-    "'if self.items.len() == self.limit {' right of a line": 2,
-    "'items: VecDeque<T>,' left of a line": 2,
-    "'items: VecDeque<T>,' right of a line": 0,
-    "'pub fn push(&mut self, item: T) -> Result<(), Full> {' left of a line": 3,
-    "'pub fn push(&mut self, item: T) -> Result<(), Full> {' right of a line": 2,
-    "'self.items.push_back(item);' left of a line": 3,
-    "'self.items.push_back(item);' right of a line": 2,
-    "'use std::collections::VecDe' left of a line": 6
-  },
-  "desktop-inbox": {
-    "ink at 1760x1216 left of a line": 0,
-    "ink at 1760x1216 right of a line": 0,
-    "ink at 256x1216 left of a line": 0,
-    "ink at 256x1216 right of a line": 0
-  },
-  "108-frame-suggest": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
-    "'limit' below a line": 6,
-    "'word' above a line": 0,
-    "'word' below a line": 6
-  },
-  "108-state-suggest": {
-    "'limit' below a line": 6,
-    "'word' above a line": 0,
-    "'word' below a line": 6
   }
 }

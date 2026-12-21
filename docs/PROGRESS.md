@@ -6404,6 +6404,17 @@ Done:
 - Test: `a_file_the_client_opens_by_name_comes_to_the_front_at_its_line` (server; ledger `state-server-open-file-at-line`): `docs/plan.txt:2` by absolute path comes to the front with the caret on line 2 and "Ln 2," shown, another window isn't moved, a name without a line comes at its top, and a window before 1.33 stays. Red before: the window never got there.
 - Unverified: Desktop's two tests on the state route; claude-dstate runs them. Next: the menu on a program's link (Open Link, Copy Link).
 
+## 2026-12-21 · A link's menu in a state window's program (claude-dstate's Desktop tests)
+
+- On the state route, Desktop's `the_pointer_follows_cellix_and_ctrl_or_cmd_click_opens_an_agents_file` and its SSH variant made a plain secondary press on `https://example.com/term/a` in a program's output and waited for Open Link and Copy Link. None came.
+- The frame route's menu moved to `cellix_components::menu`: `Menu`, `Item` and `Outcome` are generic over what a row does (`Choice`: the submenu's row, a command's keys, and the width a comment sort needs on cells). `crates/cellix/src/menu.rs` keeps `Action`, implements `Choice` for it, and names `Menu<Action>` and `Item<Action>` as `Menu` and `Item`, so the frame route's code didn't change. The readers its tests used (`labels`, `offers`, `selected_label`, `chosen_label`, `action`, `rows`) are public now, not test-only. Its geometry tests moved with it into components, with a stand-in action; `nested_menus_offer_only_commands_the_client_can_use` stays in cellix.
+- A state window (`window/link_menu.rs`) opens it on a secondary press on what the output names (`Named`, as the hand shows): Open Link and Copy Link on a web address, Open File and Copy Path on a word that looks like a file. Open sends `OpenFrom` as a Ctrl+press does; Copy puts it on the clipboard and says so. While it's open it takes every key and press, the pointer is the arrow and nothing under it lights, as on frames; another secondary press is taken afresh. No wire change.
+- Differs from frames: the window can't ask whether a file is there, so the menu shows on a word that looks like a file and the server refuses one that isn't, and Copy Path copies the name as printed.
+- Tests:
+  - `a_secondary_press_on_a_link_in_a_programs_output_opens_its_menu` (components; ledger `state-window-link-menu`): red before the press opened anything.
+  - `a_secondary_press_on_a_programs_link_opens_its_menu` (server, a real program; ledger `state-server-link-menu`): red with the press's arm switched off.
+- Tour: 108-state-link-menu and -light, and 108-frame-link-menu, which the tour lacked. Air: 0 new. The ui-expert (sonnet) found the two routes' menus alike in size, padding, border, shadow and place. On light, the white menu stands off the white terminal by its border and shadow only, as every frame menu on light does: noted, not changed.
+- Unverified: Desktop's two tests on the state route; claude-dstate runs them.
 ## 2026-12-21 · A state window waits 300 ms before an answer that loses work (#149, wire 1.35)
 
 - On frames, 0.39 takes an answer that loses work (Don't Save, Discard) only once the window has shown the dialog's buttons 300 ms, unmoved, by its own clock (`ClientMsg::Seen`), so a key typed for what was there before never answers it. A state window answered at once: an Enter or an n typed into the file as the question came could throw the edits away.
@@ -6414,6 +6425,16 @@ Done:
 - Merged with int-040 batch 8, whose Find (`Action::Search`) went into 1.33 and its file: `AnswerSeen` stands after it, and `wire-1.35.bin` was blessed again to hold Find's samples too.
 - Not yet: the refused button isn't drawn dimmed until it can be pressed, as on frames; the window says the refusal on its status row instead. That's the next commit, with a redraw when the 300 ms are up.
 
+## 2026-12-21 · A state window's button pressed too soon is dimmed until it can be pressed (#149, part 2)
+
+- Part 1 had the server refuse an answer that loses work under 300 ms, and the window said "That came before the question was shown" on its status row. A frame window's dialog instead dims the button and lights it once the 300 ms are up, and never sends it.
+- A question's buttons now say which can't be taken back (`Button::waits`, 1.35, from `Choice::loses_work`; Don't Save waits, Save and Cancel don't). A window under a 1.35 server doesn't send one pressed before the question had stood 300 ms: it draws it dimmed (`Dialog::dimmed`, as the frame route does) and says when it can be pressed (`Window::wake`). The terminal client redraws then (a deadline in its loop, from `Workspaces::state_wake`), and Desktop asks egui for a repaint then. The server's own check stays for a window that sends anyway.
+- `wire-1.35.bin` blessed again (1.35 isn't released): its golden question has a button that waits.
+- Tests: `a_button_that_waits_pressed_too_soon_is_dimmed_until_it_can_be_pressed` (the window; it waits the real 300 ms), and `a_state_answer_that_loses_work_waits_until_the_window_has_shown_it_300_ms` now checks that only Don't Save waits. Red with the window's check and the server's flag off.
+- The server tests' state window (`state_harness::StateClient`) now presents what it draws as having stood 300 ms, as a person who read the question, the way a unit test's `App` doesn't wait unless armed: `the_question_is_the_same_on_frames_and_on_state` pressed Don't Save on a question presented that instant, which the window now holds back.
+- The first verify caught the terminal loop asking the workspace in front for its wake after the last workspace had gone (an index out of bounds, in six PTY tests): `Workspaces::state_wake` now answers none then.
+- Merged with int-040 batch 9, whose suggestions added to 1.35's file too: `wire-1.35.bin` blessed again from the merged stream.
+- Unverified: the redraw at the 300 ms in a real terminal and in Desktop, by hand or tour. No tour scene shows a question pressed too soon.
 ## 2026-12-21 · Desktop's pixel check blends a native row's ink (#111)
 
 - On the state route `desktop_draws_the_grid_the_server_sent` and `desktop_rasterizes_code_with_its_own_font` failed on the file's row from the sheet's edge rightwards. The test was wrong, not Desktop. A state window has no path row under its tabs, so the file's first line is row 1, touching the tab's rect. `native.rs` therefore draws that row as a tile and a transparent texture of server ink. The test's `render_screen` copied each texel's RGB over what was under it, so the ink's clear pixels came out black. It now blends egui's premultiplied colour as the GPU does. Ink kept with its own 8-bit alpha and blended back rounds once more than the rasterizer drawing it in place, so channels where a partly clear texel was blended may be 1 off (`assert_same_blended`). Everything else stays exact, and the other pixel tests still compare strictly. On frames the words are on row 2, clear of the tab, which is why it passed there.
@@ -6423,3 +6444,22 @@ Done:
 ### 2026-12-21 claude-browser: `PERF_DUMP` shows what a binary wrote, by action (0.40)
 - `harness/x perf` with `PERF_DUMP=dir` keeps each binary's output over the measured window, a marker before every sampled input; `python3 -I harness/live/perf_dump.py dir [action]` prints the bytes per action and per kind of sequence, and the image sizes sent. It found where 0.39's hidden-case bytes came from: `c9cdd2c5`'s code font makes each painted row a taller, larger image (1275×50 → 1235×57 px), with the same frames, tiles and placements. To-do #150 is a cheaper encoding.
 - Test `harness/live/test_perf_dump.py` (in `harness/x check`'s Python tests); red seen with the cycle count doubled.
+
+## 2026-12-21 · The language server's words in a state window's suggestions (claude-state)
+
+- A state window's list had the words of open files, keywords and keys, but not the language server's, which a frame's list ranks in when it answers.
+- The language client asks with a tag now (`Client::completion_for`, answered as `LspEvent::CompletionFor(tag, words)`); `completion` and `LspEvent::Completion` are the frame route's as before, so a state window's answer never lands in a frame view's list. The app keeps the last 16 tagged answers (`App::state_symbols`). On `Action::Suggest` the server sends its own words at once, as before, and asks the language server at the window's caret, the file's text sent to it first (`App::state_ask_symbols`). The link keeps that ask (`SymbolsOwed`); when its answer is in and the document is still at the revision asked, the next delta sends the list again with the language server's words ranked in. No wire change: the window takes a later `Suggestions` for its ask.
+- Test: `a_language_servers_words_join_a_state_windows_suggestions` (server, a stand-in language server that says where it was asked; ledger `state-server-suggest-language-server`), red before (the list never had a symbol).
+- Known limit: once the server's own words are empty for the word typed so far, the window stops asking as it grows (`dry`); if the language server's answer comes after another letter, it's dropped, so such a word comes with Complete (Ctrl+Space). The list's look is the existing one, so no new tour scene.
+
+## 2026-12-21 · Replace in a state window (wire 1.39, claude-state)
+
+- A state window's Find bar found only. It now replaces too: Ctrl+R, Replace in File in the palette (with Find in File, which wasn't there either) or the chevron open the replace row; Tab, Enter, Alt+Enter and the row's two buttons do what they do on frames.
+- The server replaces (`Action::Replace`, wire 1.39, claude-2's minor, shared with the coming `dry` flag for suggestions): a window holds only the lines it shows, and a regular expression's groups need the words matched. One match goes as bytes at the act's revision, moved past others' edits as an edit is (`rebase`) and replaced only where the query still matches exactly there; Replace All is one undo step, sent as one splice from the first match to the last. Tracked changes make each a suggestion, as the frame route's bar does. Its splices come to every window as others' edits, as a command's do: the window doesn't predict a replacement.
+- `cellix_components::find::Find` gained `idle`, so a state window's bar without the keyboard shows no caret in either box now that it can have two. The pointer is the text bar over the replace box too.
+- `wire-1.39.bin` blessed, red first (the bytes changed without a bump); `wire-1.35.bin` joins the replays.
+- Tests:
+  - `replace_sends_the_match_the_bar_is_on_and_goes_on_from_it` (the window; ledger `state-window-replace`): red with the go-on rule off, and with the minor out of reach.
+  - `replace_in_a_state_window_replaces_on_the_server_one_match_or_all` (server, through the codec, with another client's edit before the match; ledger `state-server-replace`): red with the server's arm off.
+  - `a_state_windows_replace_puts_groups_in_refuses_a_moved_match_and_marks_tracked_changes` (the app; ledger `state-app-replace`).
+- Tour: 108-state-replace and -light, and 108-frame-replace to compare. Air: the same findings as the Find scenes already accepted (code in the match marks, code under the bar's edge).
