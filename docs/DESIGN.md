@@ -3106,7 +3106,10 @@ so eleven worktrees build a crate once. Each cargo job has an sccache server of 
 process group, so the memory budget counts what it compiles, a stop ends it and nothing outlives the job. Cargo's incremental builds stay on and
 local: sccache skips them, and they make an edit's rebuild about 10 s of CPU where without them it is
 about 65. `CELLIX_SCCACHE=off`, or a `RUSTC_WRAPPER` of the person's own, leaves a job as it was;
-without sccache the guard says so once. `harness/test_guard_sccache.py` holds it.
+without sccache the guard says so once. `harness/test_guard_sccache.py` holds it. The check runs its tests with cargo-nextest when it is installed (`harness/nextest-run.py`): each test in
+a process of its own, the same results, and libtest's `test X ... ok` printed beside nextest's lines so
+`harness/x verify` proves a feature's test the same way; `CELLIX_SHARDS=N` splits a part into guarded jobs.
+The Linux check's image has the same two tools, at the Mac's versions, and keeps its compile cache in its volume.
 
 Hosts and the folder's broker start apart from the terminal or app that started Cellix
 (`apart.rs`), since a session of their own (setsid) stops a hang-up but not what the system does

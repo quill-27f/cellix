@@ -615,7 +615,7 @@ released() {
 # run them outside the job, and its budget would read low). CELLIX_SCCACHE=off, or a RUSTC_WRAPPER
 # of the person's own, leaves a job as it was; without sccache the guard says so once.
 compiles=no
-case "$*" in *cargo*|*rustc*) compiles=yes ;; esac
+case "$*" in *cargo*|*rustc*|*nextest-run*) compiles=yes ;; esac
 if [ "$compiles" = yes ] && [ "${CELLIX_SCCACHE:-on}" != off ] && [ -z "${RUSTC_WRAPPER:-}" ]; then
   if command -v sccache > /dev/null 2>&1; then
     export SCCACHE_DIR=${SCCACHE_DIR:-$state/sccache}
