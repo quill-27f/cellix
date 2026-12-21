@@ -4748,8 +4748,8 @@
   {
     "id": "unreachable-host-ends",
     "milestone": 12,
-    "title": "A session host whose socket is gone, so nothing can attach to it again, ends its program and itself instead of running on unseen",
-    "test": "a_host_whose_socket_is_gone_ends_its_program",
+    "title": "A session host whose socket is gone keeps its program running, as Cellix never ends a program by itself; one still connected can stop it",
+    "test": "a_host_runs_on_when_its_socket_is_gone",
     "passes": true
   },
   {
@@ -13881,7 +13881,7 @@
   {
     "id": "server-ends-when-folder-gone",
     "milestone": 17,
-    "title": "A workspace server ends by itself once its folder is deleted, though a window is attached",
+    "title": "A workspace server holding no session ends by itself once its folder is deleted, though a window is attached",
     "test": "a_server_ends_when_its_folder_is_gone",
     "passes": true
   },
@@ -13979,8 +13979,8 @@
   {
     "id": "gone-folder-keeps-working-agents",
     "milestone": 17,
-    "title": "Once its folder is deleted or moved, a server ends idle agents and shells at their prompt, and keeps a working one until it goes idle, saying so",
-    "test": "a_gone_folder_ends_an_idle_agent_and_keeps_a_working_one_until_its_idle",
+    "title": "Once its folder is deleted or moved, a server ends nothing it holds, idle or at work, with no window attached; it stays while they run, saying so, and the person stops it",
+    "test": "a_gone_folder_ends_nothing_and_its_server_stays_while_it_holds_sessions",
     "passes": true
   },
   {
@@ -15674,6 +15674,20 @@
     "passes": true
   },
   {
+    "id": "compass-in-a-state-window",
+    "milestone": 17,
+    "title": "A state window shows Compass: a button at the status row's right end opens All projects as the window's own tab over the panes, a project's row its page, the page's keys never edit the file under it, the tab's x and Escape close it, and the server's view is told, or tells it, as Desktop's Show Compass does",
+    "test": "compass_opens_from_the_status_row_as_the_windows_own_tab",
+    "passes": true
+  },
+  {
+    "id": "compass-in-a-state-window-matches-the-servers",
+    "milestone": 17,
+    "title": "A state window's Compass page shows, cell for cell, what Compass's view draws there from the server's own Compass",
+    "test": "a_state_windows_compass_page_is_what_the_servers_compass_draws",
+    "passes": true
+  },
+  {
     "id": "state-pane-current-line",
     "milestone": 17,
     "title": "A state window's editor marks the caret's line on the current-line ground and emphasises its number, while it has the keyboard",
@@ -15744,10 +15758,150 @@
     "passes": true
   },
   {
+    "id": "state-window-suggest",
+    "milestone": 17,
+    "title": "Typing a word in a state window asks the server what completes it (wire 1.33) and shows the frame route's list at the caret, waits out answers to an earlier ask, goes round it with Up and Down, puts the picked word in place of what's typed with Tab, Enter outside prose or a press, closes on Esc, a move or an empty answer, asks with fewer letters on Ctrl+Space, and doesn't ask a server before 1.33",
+    "test": "typing_a_word_asks_the_server_what_completes_it_and_tab_puts_the_picked_one_in",
+    "passes": true
+  },
+  {
+    "id": "state-server-suggest",
+    "milestone": 17,
+    "title": "The server ranks a state window's suggestions as the frame route does, from the words of every open file and a paper's label and citation keys, says how much of the word a pick replaces, and refuses a window before 1.33",
+    "test": "suggestions_are_ranked_by_the_server_from_every_open_file_and_a_papers_keys",
+    "passes": true
+  },
+  {
+    "id": "state-server-open-file-at-line",
+    "milestone": 17,
+    "title": "A file a state window's client opens by name and line (OpenFile, as Desktop's Ctrl+click in its shell panel sends) comes to the front of that window with its caret on the line, the server telling it which document; a window before 1.33 isn't told",
+    "test": "a_file_the_client_opens_by_name_comes_to_the_front_at_its_line",
+    "passes": true
+  },
+  {
     "id": "desktop-state-pointer",
     "milestone": 17,
     "title": "Over a Desktop state window the pointer is the window's own shape for where the mouse is (text over a file's words, a hand over its tab and the tree), at once over a link 300 ms slow each way (#111)",
     "test": "desktop_state_window_takes_its_pointer_from_the_window_at_once",
+    "passes": true
+  },
+  {
+    "id": "held-programs-run-on",
+    "milestone": 17,
+    "title": "Held programs run on through their folder moved away, a failed look at where they're held and a failed connection, whatever a shell is doing (marked or unmarked prompt, read, startup read after a printed mark, stopped job, exec, a script), until the person stops them",
+    "test": "held_programs_run_on_through_a_rename_a_failed_lookup_and_a_failed_connect",
+    "passes": true
+  },
+  {
+    "id": "ended-host-goes-when-unreachable",
+    "milestone": 17,
+    "title": "A host whose program ended with nobody told goes once its socket is gone or another's; one whose program runs stays",
+    "test": "a_host_whose_program_ended_unseen_goes_once_its_socket_is_gone",
+    "passes": true
+  },
+  {
+    "id": "host-ending-keeps-a-rebound-socket",
+    "milestone": 17,
+    "title": "A host ending takes away its socket and the files beside it only while the socket at its path is the one it bound",
+    "test": "a_host_ending_leaves_a_socket_bound_again_at_its_path",
+    "passes": true
+  },
+  {
+    "id": "ports-empty-state-hierarchy",
+    "milestone": 17,
+    "title": "The empty Ports list says its state in the text's colour above a quieter explanation",
+    "test": "the_empty_ports_list_says_its_state_above_the_quiet_explanation",
+    "passes": true
+  },
+  {
+    "id": "needs-you-is-amber-and-only-failure-red",
+    "milestone": 17,
+    "title": "What needs the person is amber in every notification, and only a failed test is red",
+    "test": "what_needs_the_person_is_amber_and_only_a_failure_is_red",
+    "passes": true
+  },
+  {
+    "id": "desktop-inbox-needs-you-card-amber-pills",
+    "milestone": 17,
+    "title": "Desktop's needs-you cards have an amber border and dot, and their buttons are pills",
+    "test": "a_needs_you_card_is_amber_and_its_buttons_are_pills",
+    "passes": true
+  },
+  {
+    "id": "late-cell-size-press",
+    "milestone": 17,
+    "title": "A cell size the terminal says after Cellix stopped waiting is taken, so a press in pixels after a resize lands by it, not by the guess",
+    "test": "pty_a_press_in_pixels_lands_on_its_line_when_the_cell_size_comes_late",
+    "passes": true
+  },
+  {
+    "id": "tabs-ctrl-digit-keymap",
+    "milestone": 17,
+    "title": "Ctrl and a reported digit is the numbered tab's key; legacy control bytes are not",
+    "test": "a_reported_ctrl_digit_shows_a_tab_and_the_bytes_that_stand_for_one_do_not",
+    "passes": true
+  },
+  {
+    "id": "tabs-ctrl-digit-files",
+    "milestone": 17,
+    "title": "Ctrl+1..8 shows the file's Nth tab, Ctrl+9 the last, past the last does nothing",
+    "test": "ctrl_and_a_number_shows_that_tab_and_ctrl_9_the_last",
+    "passes": true
+  },
+  {
+    "id": "tabs-ctrl-digit-side-pane",
+    "milestone": 17,
+    "title": "With the side pane focused Ctrl+digits walk its tabs and never reach the program in front",
+    "test": "ctrl_and_a_number_walks_the_side_panes_tabs_when_it_has_focus",
+    "passes": true
+  },
+  {
+    "id": "tabs-ctrl-digit-palette",
+    "milestone": 17,
+    "title": "The numbered tabs have their keys and nine palette entries; a person's own Ctrl+N wins",
+    "test": "the_numbered_tabs_have_their_keys_and_their_palette_entries",
+    "passes": true
+  },
+  {
+    "id": "tabs-ctrl-digit-hover",
+    "milestone": 17,
+    "title": "A tab's hover names the key that shows it",
+    "test": "a_file_tab_names_the_key_that_shows_it",
+    "passes": true
+  },
+  {
+    "id": "tabs-ctrl-digit-pty",
+    "milestone": 17,
+    "title": "A terminal's CSI u Ctrl+digits show tabs",
+    "test": "pty_ctrl_digits_reported_by_the_terminal_show_the_tabs",
+    "passes": true
+  },
+  {
+    "id": "tabs-ctrl-digit-legacy-pty",
+    "milestone": 17,
+    "title": "Legacy Ctrl+3 stays Esc and Ctrl+4 still splits",
+    "test": "pty_legacy_control_bytes_keep_their_meaning_and_show_no_tab",
+    "passes": true
+  },
+  {
+    "id": "tabs-ctrl-digit-desktop",
+    "milestone": 17,
+    "title": "Desktop sends Control and a digit as the numbered tab's key, Command and a digit not",
+    "test": "control_and_a_digit_is_a_numbered_tab_and_command_and_a_digit_is_not",
+    "passes": true
+  },
+  {
+    "id": "tabs-ctrl-digit-wire-1-28",
+    "milestone": 17,
+    "title": "The numbered tab's key is wire 1.28 and round-trips",
+    "test": "a_numbered_tabs_key_round_trips_and_is_new_in_1_28",
+    "passes": true
+  },
+  {
+    "id": "tabs-ctrl-digit-old-server",
+    "milestone": 17,
+    "title": "A server older than 1.28 is sent no numbered tab key",
+    "test": "a_numbered_tabs_key_is_sent_only_to_a_server_that_reads_it",
     "passes": true
   }
 ]

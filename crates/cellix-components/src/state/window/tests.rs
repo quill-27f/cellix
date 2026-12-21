@@ -2928,6 +2928,113 @@ fn the_editor_and_the_side_pane_are_sheets_on_the_frame() {
     assert!(edges(&f).is_empty(), "none on cells");
 }
 
+/// The commands the window sent its server, in order.
+fn commands(f: &Fixture) -> Vec<cellix_wire::WireCommand> {
+    (f.sent.iter())
+        .filter_map(|m| match m {
+            ClientMsg::Command(command) => Some(command.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The cell where `words` start on row `y`, counted in cells, not bytes.
+fn at_words(f: &Fixture, y: u16, words: &str) -> Option<u16> {
+    let row = f.row(y);
+    let byte = row.find(words)?;
+    Some(row[..byte].chars().count() as u16)
+}
+
+/// Compass in a state window (#115 step 5): where the server sends it (1.32), a button at the
+/// status row's right end, after the caret, opens All projects as the window's own tab over
+/// the panes, and says so to the server's view, as Desktop's Show Compass does. Keys on the
+/// page never edit the file under it. A project's row opens its page here, and what asks the
+/// workspace (the look at it) goes to the server's Compass as an act. The tab's × and Escape
+/// close it; the server's view saying it's open (Desktop's menu) opens it, sending nothing.
+#[test]
+fn compass_opens_from_the_status_row_as_the_windows_own_tab() {
+    use cellix_wire::WireCommand;
+    use cellix_wire::compass::Press;
+    use cellix_wire::state::COMPASS;
+
+    let mut f = fixture("alpha\nbeta\n");
+    let out = f.window.resize(&mut f.replica, (120, 30));
+    f.take(out);
+    f.draw();
+    let foot = 29;
+    assert!(
+        !f.row(foot).contains("Compass"),
+        "no button before the server sends Compass: {:?}",
+        f.row(foot)
+    );
+    let (mut shown, root) = crate::compass::tests::shown();
+    // A decision open in the project, which the button counts.
+    shown.projects[0].needs_you[0].kind = cellix_wire::compass::NeedKind::Decide;
+    f.batch(0, vec![Change::Compass(Box::new(shown))]);
+    let row = f.row(foot);
+    let button = at_words(&f, foot, "Compass").expect("the button");
+    let caret = at_words(&f, foot, "Ln 1, Col 1").expect("the caret");
+    assert!(caret < button, "the caret before the button: {row:?}");
+    assert!(row.contains("1 needs you"), "{row:?}");
+
+    f.press(button, foot);
+    assert_eq!(commands(&f), [WireCommand::ShowCompass(true)]);
+    let text = f.grid.text();
+    assert!(f.row(0).contains("Compass"), "its tab: {:?}", f.row(0));
+    assert!(
+        !f.row(0).contains("a.txt"),
+        "alone on the row: {:?}",
+        f.row(0)
+    );
+    assert!(text.contains("All projects"), "{text}");
+    assert!(!text.contains("alpha"), "over the file: {text}");
+
+    // Typing on the page edits nothing.
+    f.key(Key::Char('x'), false);
+    f.input(Input::Text("yz".into()));
+    assert!(edits(&f).is_empty(), "{:?}", edits(&f));
+
+    // A project's row opens its page, and the look at it is the server's.
+    let y = (2..foot)
+        .find(|y| f.row(*y).trim_start().starts_with("sync"))
+        .unwrap_or_else(|| panic!("a row for sync: {}", f.grid.text()));
+    let x = at_words(&f, y, "sync").unwrap();
+    f.press(x + 1, y);
+    assert!(f.row(0).contains("Compass: sync"), "{:?}", f.row(0));
+    let looked: Vec<_> = (f.acts().into_iter())
+        .filter(|a| a.target == COMPASS)
+        .map(|a| a.action.clone())
+        .collect();
+    assert_eq!(looked, [Action::Compass(Press::Looked(vec![root]))]);
+
+    // The tab's × closes it.
+    let tab = (f.grid.regions().iter())
+        .find(|r| matches!(r.kind, RegionKind::Tab { .. }))
+        .map(|r| r.bounds)
+        .unwrap();
+    let unit = cellix_render::UNIT;
+    f.press(((tab.x + tab.w) / unit) as u16 - 2, 0);
+    assert_eq!(
+        commands(&f),
+        [
+            WireCommand::ShowCompass(true),
+            WireCommand::ShowCompass(false)
+        ]
+    );
+    assert_eq!(f.shown(0), "alpha");
+    assert!(f.row(0).contains("a.txt"), "{:?}", f.row(0));
+
+    // The server's view says it's open, as Desktop's menu leaves it: nothing goes back.
+    f.sent.clear();
+    f.window.show_compass(&f.replica, true);
+    f.draw();
+    assert!(f.grid.text().contains("All projects"));
+    assert!(f.sent.is_empty(), "{:?}", f.sent);
+    f.key(Key::Esc, false);
+    assert!(!f.grid.text().contains("All projects"));
+    assert_eq!(commands(&f), [WireCommand::ShowCompass(false)]);
+}
+
 /// A Ctrl or Cmd press on what a program's output names opens it, as on frames (1.33): a file
 /// and its line go to the server as `OpenFrom` on the program, which reads it from the
 /// program's folder, and the document it says it opened comes to the front with its caret on
@@ -3234,10 +3341,12 @@ fn find_asks_the_server_and_marks_and_goes_round_its_matches() {
     f.press(5, 4);
     f.input(Input::Text("x".into()));
     assert!(f.window.finding.as_ref().is_some_and(|f| !f.focused));
-    assert!(
-        matches!(&f.acts()[sent..], [act] if matches!(act.action, Action::Edit { .. })),
-        "typed into the file"
-    );
+    // It asks what completes the word too, at 1.33.
+    let acts = f.acts();
+    let edits = acts[sent..]
+        .iter()
+        .filter(|a| matches!(a.action, Action::Edit { .. }));
+    assert_eq!(edits.count(), 1, "typed into the file");
 
     // Esc closes it, and the server stops looking; the marks go with it.
     f.key(Key::Esc, false);
@@ -3271,4 +3380,168 @@ fn find_asks_the_server_and_marks_and_goes_round_its_matches() {
     f.key(Key::PageDown, true);
     assert_eq!(f.window.active(), Some(B));
     assert_eq!(searches(&f).last(), Some(&(B, "x".to_string(), false)));
+}
+
+#[test]
+fn typing_a_word_asks_the_server_what_completes_it_and_tab_puts_the_picked_one_in() {
+    use cellix_wire::state::{Suggestion, SuggestionKind};
+    let mut f = fixture("let counter = 1;\nc");
+    let out = f.window.resize(&mut f.replica, (80, 12));
+    f.take(out);
+    let asks = |f: &Fixture| -> Vec<(ObjectId, u64, bool)> {
+        (f.acts().into_iter())
+            .filter_map(|act| match act.action {
+                Action::Suggest { at, forced } => Some((act.target, at, forced)),
+                _ => None,
+            })
+            .collect()
+    };
+    let edits = |f: &Fixture| -> Vec<(u64, u64, String)> {
+        (f.acts().into_iter())
+            .filter_map(|act| match &act.action {
+                Action::Edit { at, remove, insert } => Some((*at, *remove, insert.clone())),
+                _ => None,
+            })
+            .collect()
+    };
+    let item = |label: &str, kind| Suggestion {
+        label: label.into(),
+        kind,
+    };
+    let words = vec![
+        item("counter", SuggestionKind::Word),
+        item("count_of", SuggestionKind::Symbol),
+    ];
+    // The server's answer, after the splices of the edits it took before the ask.
+    let mut confirmed = 0;
+    let mut answer = |f: &mut Fixture, through: u64, items: Vec<Suggestion>| {
+        let taken: Vec<(u64, u64, u64, String)> = (f.acts().into_iter())
+            .filter(|act| act.serial > confirmed && act.serial <= through)
+            .filter_map(|act| match &act.action {
+                Action::Edit { at, remove, insert } => {
+                    Some((act.serial, *at, *remove, insert.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        confirmed = confirmed.max(through);
+        let mut changes: Vec<Change> = (taken.into_iter())
+            .map(|(serial, at, remove, insert)| f.splice(at, remove, &insert, serial))
+            .collect();
+        changes.push(Change::Suggestions {
+            id: A,
+            typed: 3,
+            items,
+        });
+        f.batch(through, changes);
+    };
+    let last = |f: &Fixture| f.acts().last().unwrap().serial;
+    f.key(Key::Down, false);
+    f.key(Key::End, false);
+
+    // A server before 1.33 isn't asked.
+    f.key(Key::Char('o'), false);
+    assert!(asks(&f).is_empty() && f.window.suggesting.is_none());
+    f.replica.minor = 33;
+
+    // A letter asks, at the caret's byte after it.
+    f.key(Key::Char('u'), false);
+    assert_eq!(asks(&f), vec![(A, 20, false)]);
+    let asked = last(&f);
+    assert!(f.window.suggest_area().is_none(), "nothing to show yet");
+    // Words for an ask before this one wait; this one's show at the caret, two rows down.
+    answer(&mut f, asked - 1, words.clone());
+    assert!(f.window.suggest_area().is_none());
+    answer(&mut f, asked, words.clone());
+    let area = f.window.suggest_area().unwrap();
+    assert_eq!((area.x, area.y), (8, 4), "the caret is at (8, 2)");
+    let (first, second) = (f.row(area.y), f.row(area.y + 1));
+    assert!(
+        first.contains("counter") && first.contains("word"),
+        "{first}"
+    );
+    assert!(
+        second.contains("count_of") && second.contains("symbol"),
+        "{second}"
+    );
+    let theme = f.window.theme;
+    assert_eq!(f.grid.cell(area.x + 2, area.y).style.bg, theme.pick);
+    assert_eq!(f.grid.cell(area.x + 2, area.y + 1).style.bg, theme.popup);
+
+    // Up and Down go round it; Tab puts the picked one in place of what's typed.
+    f.key(Key::Up, false);
+    assert_eq!(f.window.suggesting.as_ref().unwrap().selected, 1);
+    f.key(Key::Down, false);
+    f.key(Key::Down, false);
+    assert_eq!(f.window.suggesting.as_ref().unwrap().selected, 1);
+    let sent = edits(&f).len();
+    f.key(Key::Tab, false);
+    assert_eq!(edits(&f)[sent..], [(17, 3, "count_of".to_string())]);
+    assert!(f.window.suggesting.is_none());
+    assert_eq!(f.shown(1), "count_of");
+    assert_eq!(f.window.panes[0].view().caret, (1, 8));
+
+    // Esc closes it, and Enter takes the picked one outside prose.
+    f.key(Key::Char('x'), false);
+    let through = last(&f);
+    answer(&mut f, through, words.clone());
+    assert!(f.window.suggest_area().is_some());
+    f.key(Key::Esc, false);
+    assert!(f.window.suggesting.is_none());
+    let asked_before = asks(&f).len();
+    f.key(Key::Backspace, false);
+    assert_eq!(
+        asks(&f).len(),
+        asked_before,
+        "Backspace asks only while it shows"
+    );
+    f.key(Key::Char('y'), false);
+    let through = last(&f);
+    answer(&mut f, through, words.clone());
+    let sent = edits(&f).len();
+    f.key(Key::Enter, false);
+    assert_eq!(edits(&f)[sent..].len(), 1);
+    assert_eq!(edits(&f)[sent].2, "counter");
+
+    // A press on a row puts that one in; a key that moves closes it.
+    f.key(Key::Char('z'), false);
+    let through = last(&f);
+    answer(&mut f, through, words.clone());
+    let area = f.window.suggest_area().unwrap();
+    let sent = edits(&f).len();
+    f.press(area.x + 4, area.y + 1);
+    assert_eq!(edits(&f)[sent].2, "count_of");
+    f.key(Key::Char('w'), false);
+    let through = last(&f);
+    answer(&mut f, through, words.clone());
+    f.key(Key::Left, false);
+    assert!(f.window.suggesting.is_none());
+    let asked_before = asks(&f).len();
+    f.key(Key::Char(','), false);
+    assert_eq!(
+        asks(&f).len(),
+        asked_before,
+        "a mark outside a paper doesn't ask"
+    );
+
+    // Ctrl+Space asks however little is typed; an empty answer closes the list.
+    f.key(Key::Char(' '), true);
+    assert!(asks(&f).last().is_some_and(|a| a.2));
+    let through = last(&f);
+    answer(&mut f, through, Vec::new());
+    assert!(f.window.suggest_area().is_none());
+    // Nothing completes the word as typed, so nothing will as it grows: typing on in it
+    // doesn't ask, and a letter costs only its edit. A move asks again from the next word.
+    let asked_before = asks(&f).len();
+    f.key(Key::Char('q'), false);
+    f.key(Key::Char('q'), false);
+    f.key(Key::Backspace, false);
+    assert_eq!(asks(&f).len(), asked_before);
+    f.key(Key::Right, false);
+    f.key(Key::Char('q'), false);
+    assert_eq!(asks(&f).len(), asked_before + 1);
+    // Typed into the start of a word, it doesn't ask: the word would complete itself.
+    f.key(Key::Home, false);
+    f.key(Key::Char('z'), false);
+    assert_eq!(asks(&f).len(), asked_before + 1);
 }

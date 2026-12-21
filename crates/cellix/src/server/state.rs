@@ -11,7 +11,8 @@ use cellix_core::Buffer;
 use cellix_core::pattern::{Options, char_ranges};
 use cellix_wire::state::{
     Act, Action, COMPASS, Change, Chunk, Delta, Head, Lines, Match, Object, ObjectId, Outcome,
-    Refused, Reply, Run, Shell, Snapshot, Start, Token, VERSION, Watch, break_ends,
+    Refused, Reply, Run, Shell, Snapshot, Start, Suggestion, SuggestionKind, Token, VERSION, Watch,
+    break_ends,
 };
 
 use super::state_compass::CompassLink;
@@ -33,6 +34,8 @@ pub(super) const COMPASS_MINOR: u16 = 32;
 pub(super) const OPEN_FROM_MINOR: u16 = 33;
 /// The first minor whose clients find in a document on the server.
 pub(super) const SEARCH_MINOR: u16 = 33;
+/// The first minor whose window asks what completes a word.
+pub(super) const SUGGEST_MINOR: u16 = 33;
 
 /// What the server keeps for every state client together: who made which edits, the tree's
 /// folders and the workspace's question.
@@ -118,6 +121,8 @@ pub(super) struct Link {
     pub opens_from: bool,
     /// Its client finds in a document here (1.33).
     pub searches: bool,
+    /// Its client asks what completes a word (1.33).
+    pub suggests: bool,
 }
 
 /// The edits made through state clients' actions: revision of a document → (client key,
@@ -356,6 +361,7 @@ impl Link {
             colours: false,
             opens_from: false,
             searches: false,
+            suggests: false,
         }
     }
 
@@ -833,6 +839,25 @@ impl Link {
                 }
                 None => Err((Outcome::Rejected, "That file isn't open here".into())),
             },
+            // 1.33's suggestions, ranked as on frames, to this window alone. A word typed
+            // into an edit the server moved past others' is placed as that edit was.
+            Action::Suggest { at, forced } if self.suggests => {
+                let found = rebase(app, origins, self.key, &act, at, 0)
+                    .and_then(|at| app.state_suggest(id, at, forced));
+                let (items, typed, result) = match found {
+                    Ok((items, typed)) => (items, typed, Ok(())),
+                    Err(why) => (Vec::new(), 0, Err((Outcome::Rejected, why))),
+                };
+                let items = (items.into_iter())
+                    .map(|c| Suggestion {
+                        kind: kind_of(c.source),
+                        label: c.label,
+                    })
+                    .collect();
+                let typed = u32::try_from(typed).unwrap_or(u32::MAX);
+                (self.programs.pending).push(Change::Suggestions { id, typed, items });
+                result
+            }
             Action::Find(query) if self.programs.on() => app
                 .state_program_find(id, &query)
                 .map(|(epoch, found)| {
@@ -848,6 +873,7 @@ impl Link {
             | Action::Compass(_)
             | Action::OpenFrom { .. }
             | Action::Search { .. }
+            | Action::Suggest { .. }
             | Action::Unknown(_) => {
                 Err((Outcome::Rejected, "Not something this server does".into()))
             }
@@ -868,6 +894,17 @@ impl Link {
 /// Where an edit composed against `act.revision`, after the client's own earlier edits,
 /// lands in the document as it is now: moved past every edit since by anyone else, each
 /// first moved past the client's own edits after it. Overlapping one is a conflict.
+/// Where a suggested word came from, as the wire says it.
+fn kind_of(source: cellix_lang::complete::Source) -> SuggestionKind {
+    use cellix_lang::complete::Source;
+    match source {
+        Source::Server => SuggestionKind::Symbol,
+        Source::Keyword => SuggestionKind::Keyword,
+        Source::Key => SuggestionKind::Key,
+        Source::Word => SuggestionKind::Word,
+    }
+}
+
 fn rebase(
     app: &App,
     origins: &Origins,

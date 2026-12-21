@@ -302,10 +302,41 @@ impl App {
         let path = found.0;
         self.open(&path)
             .map_err(|e| format!("Could not open {name}: {e}"))?;
-        (self.editors.iter())
-            .find(|e| e.buffer.path() == Some(path.as_path()))
-            .map(|e| Some(e.object))
+        (self.state_id_of(&path))
+            .map(Some)
             .ok_or_else(|| format!("{name} isn't a text file"))
+    }
+
+    /// The document of the file at `path`, where it's open here as text.
+    pub(crate) fn state_id_of(&self, path: &std::path::Path) -> Option<ObjectId> {
+        (self.editors.iter())
+            .find(|e| e.buffer.path() == Some(path))
+            .map(|e| e.object)
+    }
+
+    /// What completes the word before byte `at` of document `id`, as typing there on frames
+    /// suggests, and how many characters before `at` a picked one takes the place of (1.33).
+    /// A state window shows no page, so prose suggests as its text does on frames; `forced`
+    /// is Complete's ask.
+    pub(crate) fn state_suggest(
+        &self,
+        id: ObjectId,
+        at: u64,
+        forced: bool,
+    ) -> Result<(Vec<cellix_lang::complete::Candidate>, usize), String> {
+        let index = self.state_index(id).ok_or("That file was closed")?;
+        let buffer = &self.editors[index].buffer;
+        let rope = buffer.rope();
+        let at = usize::try_from(at).unwrap_or(usize::MAX);
+        if at > rope.len_bytes() || rope.char_to_byte(rope.byte_to_char(at)) != at {
+            return Err("That place isn't in the file any more".into());
+        }
+        let head = rope.byte_to_char(at);
+        let Some((items, from)) = self.suggestions_at(index, head, (forced, false), &[]) else {
+            return Ok((Vec::new(), 0));
+        };
+        let start = from.unwrap_or_else(|| buffer.word_at(head).0).min(head);
+        Ok((items, head - start))
     }
 
     /// Opens a file from the workspace's folder, and says which document it is.

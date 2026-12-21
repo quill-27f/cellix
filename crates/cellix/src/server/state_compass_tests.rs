@@ -239,3 +239,105 @@ fn a_state_windows_brief_presses_act_on_the_servers_compass() {
     });
     assert!(core.app().compass().tracking.tracked.is_empty());
 }
+
+/// Presses the cell where `words` start on row `y` of the client's grid.
+fn press_words(client: &mut StateClient, y: u16, words: &str) {
+    use cellix_wire::{Input, Mods, MouseKind};
+    let text = text_of(&client.grid);
+    let row = text.lines().nth(usize::from(y)).unwrap_or_default();
+    let byte = (row.find(words)).unwrap_or_else(|| panic!("no {words} on row {y}: {text}"));
+    let x = row[..byte].chars().count() as f32 + 1.5;
+    client.input(Input::Mouse {
+        kind: MouseKind::Left,
+        steps: 1,
+        x,
+        y: f32::from(y) + 0.5,
+        mods: Mods::default(),
+    });
+}
+
+/// Compass in a state window, against the server's own (#115 step 5's parity): the status
+/// row's button opens All projects over the panes, a project's row opens its page, and the
+/// page shows, cell for cell, what Compass's view draws there from the server's own Compass.
+/// The server's view is told the page is open, as Desktop's Show Compass tells it.
+#[test]
+fn a_state_windows_compass_page_is_what_the_servers_compass_draws() {
+    use cellix_components::compass::Source;
+    use cellix_components::compass::view;
+    use cellix_components::state::Window;
+
+    let (_dir, mut core) = repository();
+    let root = core.app().workspace.root().to_path_buf();
+    let size = (120, 36);
+    let foot = size.1 - 1;
+    let mut client = StateClient::attach(&mut core, size);
+    settle(&mut core, &mut [&mut client]);
+    press(&mut client, 100, Press::Track { research: false });
+    settle_until(&mut core, &mut [&mut client], |c| {
+        held(c[0]).is_some_and(|s| s.fresh && s.projects.iter().any(|p| p.root == root))
+    });
+
+    press_words(&mut client, foot, "Compass");
+    settle(&mut core, &mut [&mut client]);
+    assert!(text_of(&client.grid).contains("All projects"));
+    let name = view::folder_name(&root);
+    // Its row in Where each one is, the last to start with its name.
+    let y = (2..foot)
+        .rev()
+        .find(|y| {
+            let text = text_of(&client.grid);
+            let row = text.lines().nth(usize::from(*y)).unwrap_or_default();
+            row.trim_start().starts_with(&name)
+        })
+        .unwrap_or_else(|| panic!("a row for {name}: {}", text_of(&client.grid)));
+    press_words(&mut client, y, &name);
+    // The look at it goes to the server, and what it changed comes back.
+    let deadline = Instant::now() + std::time::Duration::from_secs(60);
+    while held(&client) != Some(&core.app().state_compass()) {
+        assert!(
+            Instant::now() < deadline,
+            "the window never held the server's Compass"
+        );
+        settle(&mut core, &mut [&mut client]);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    client.take();
+    let title = format!("Compass: {name}");
+    assert!(
+        text_of(&client.grid)
+            .lines()
+            .next()
+            .unwrap()
+            .contains(&title),
+        "{}",
+        text_of(&client.grid)
+    );
+
+    let page = client.state.window.compass.page.clone().unwrap();
+    let area = Window::compass_area(&client.state.window.layout()).unwrap();
+    let theme = client.state.window.theme;
+    let mut own = cellix_render::Grid::new(size.0, size.1, theme.text);
+    let compass: &dyn Source = core.app().compass();
+    view::page(
+        Some(&mut own),
+        area,
+        (compass, &page, &root, false),
+        (None, &theme, &cellix_render::CellMeasure),
+    );
+    let (window, server) = (text_of(&client.grid), text_of(&own));
+    let rows = |text: &str| -> Vec<String> {
+        (text.lines())
+            .skip(usize::from(area.y))
+            .take(usize::from(area.h))
+            .map(|row| {
+                (row.chars())
+                    .skip(usize::from(area.x))
+                    .take(usize::from(area.w))
+                    .collect::<String>()
+                    .trim_end()
+                    .to_string()
+            })
+            .collect()
+    };
+    assert_eq!(rows(&window), rows(&server));
+}

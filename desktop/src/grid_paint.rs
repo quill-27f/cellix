@@ -486,8 +486,8 @@ mod tests {
     }
 
     /// What reaches the screen when `paint` draws `grid` at `origin` (points) at `scale`
-    /// device pixels a point: egui's own output tessellated, and each textured quad copied
-    /// to the device pixels it covers. Every quad must stand on whole pixels and show its
+    /// device pixels a point: egui's own output tessellated, and each textured quad blended
+    /// onto the device pixels it covers. Every quad must stand on whole pixels and show its
     /// texture one pixel to one, or this fails. Returns the screen's RGB and the grid's rect in
     /// device pixels.
     fn screen(
@@ -498,20 +498,23 @@ mod tests {
         under: usize,
         side: Option<usize>,
     ) -> (usize, usize, Vec<u8>, [usize; 4]) {
-        render_screen(scale, |ui| {
+        let (width, height, rgb, rect, _) = render_screen(scale, |ui| {
             // A 500 px limit for the bands alone. egui needs at least 1024
             // for its own font atlas, even though no native text is drawn.
             match side {
                 Some(side) => paint.paint_with_limit(ui.painter(), origin, grid, under, side),
                 None => paint.paint(ui.painter(), origin, grid, under),
             }
-        })
+        });
+        (width, height, rgb, rect)
     }
 
+    /// As `screen`, and beside the RGB a byte for each of its channels, 1 where a partly
+    /// clear texel was blended onto it.
     fn render_screen(
         scale: f32,
         mut draw: impl FnMut(&mut egui::Ui) -> Rect,
-    ) -> (usize, usize, Vec<u8>, [usize; 4]) {
+    ) -> (usize, usize, Vec<u8>, [usize; 4], Vec<u8>) {
         let ctx = egui::Context::default();
         ctx.set_pixels_per_point(scale);
         let mut textures: HashMap<TextureId, Arc<ColorImage>> = HashMap::new();
@@ -545,6 +548,7 @@ mod tests {
         let width = (1600. * scale) as usize;
         let height = (1000. * scale) as usize;
         let mut rgb = vec![0u8; width * height * 3];
+        let mut blended = vec![0u8; width * height * 3];
         let whole = |v: f32, what: &str| {
             assert!(
                 (v - v.round()).abs() < 0.01,
@@ -599,7 +603,14 @@ mod tests {
                     for x in 0..x1 - x0 {
                         let c = texture.pixels[(v0 + y) * tw + u0 + x];
                         let at = ((y0 + y) * width + x0 + x) * 3;
-                        rgb[at..at + 3].copy_from_slice(&[c.r(), c.g(), c.b()]);
+                        // Over what's under it, as the GPU blends egui's premultiplied
+                        // colour: a native row's ink is clear between its letters.
+                        let under = 255 - u16::from(c.a());
+                        for (dst, src) in rgb[at..at + 3].iter_mut().zip([c.r(), c.g(), c.b()]) {
+                            let below = (u16::from(*dst) * under + 127) / 255;
+                            *dst = (u16::from(src) + below).min(255) as u8;
+                        }
+                        blended[at..at + 3].fill(u8::from(under != 0 && under != 255));
                     }
                 }
             }
@@ -610,7 +621,7 @@ mod tests {
             whole(drawn.width() * ppp, "the grid's width"),
             whole(drawn.height() * ppp, "the grid's height"),
         ];
-        (width, height, rgb, rect)
+        (width, height, rgb, rect, blended)
     }
 
     /// The part of a screen a rect covers.
@@ -622,15 +633,21 @@ mod tests {
         out
     }
 
-    /// Where two pictures first differ, for a failure to say.
-    fn first_difference(width: usize, a: &[u8], b: &[u8]) -> Option<(usize, usize)> {
-        let at = a.iter().zip(b).position(|(a, b)| a != b)? / 3;
-        Some((at % width, at / width))
+    fn assert_same_pixels(what: &str, width: usize, drawn: &[u8], want: &[u8]) {
+        assert_same_blended(what, width, drawn, want, &vec![0; drawn.len()]);
     }
 
-    fn assert_same_pixels(what: &str, width: usize, drawn: &[u8], want: &[u8]) {
+    /// As `assert_same_pixels`, but a channel `blended` marks may be 1 off: ink stored with
+    /// its own 8-bit alpha and blended back onto its ground (a row with native shapes) rounds
+    /// once more than the rasterizer drawing it there, on the GPU as here.
+    fn assert_same_blended(what: &str, width: usize, drawn: &[u8], want: &[u8], blended: &[u8]) {
         assert_eq!(drawn.len(), want.len(), "{what}: the pictures' sizes");
-        if let Some((x, y)) = first_difference(width, drawn, want) {
+        let off = |i: usize| {
+            let by = drawn[i].abs_diff(want[i]);
+            by > 1 || (by == 1 && blended[i] == 0)
+        };
+        if let Some(at) = (0..drawn.len()).find(|i| off(*i)) {
+            let (x, y) = (at / 3 % width, at / 3 / width);
             panic!("{what}: Desktop's pixels differ from the snapshot's first at ({x}, {y})");
         }
     }
@@ -753,7 +770,7 @@ mod tests {
         let layout = view.layout().unwrap();
         let cell = layout.cell;
         let (width, _, want) = snapshot(view.grid().unwrap(), cell);
-        let (stride, _, drawn, rect) = render_screen(1., |ui| {
+        let (stride, _, drawn, rect, blended) = render_screen(1., |ui| {
             view.show(ui, outer, base);
             Rect::from_min_size(
                 layout.origin,
@@ -762,6 +779,11 @@ mod tests {
         });
         let top = row as usize * cell.row;
         let got = crop((stride, &drawn), [rect[0], rect[1] + top, width, cell.row]);
+        // Where a row has native shapes, its ink is blended onto it.
+        let blended = crop(
+            (stride, &blended),
+            [rect[0], rect[1] + top, width, cell.row],
+        );
         let expected = &want[top * width * 3..(top + cell.row) * width * 3];
         assert!(
             expected
@@ -777,7 +799,7 @@ mod tests {
                 .with_type_row(cell.line);
             let client = raster.row(view.grid().unwrap(), row);
             assert_ne!(client.rgb.as_slice(), expected, "client face had no effect");
-            assert_same_pixels(words, width, &got, &client.rgb);
+            assert_same_blended(words, width, &got, &client.rgb, &blended);
             let ground = view.grid().unwrap().cell(0, row).style.bg;
             assert!(ground.0 < 128, "the client's dark theme was lost");
             // Settings covers the editor. Without showing the view again
@@ -867,7 +889,7 @@ mod tests {
                 }
             }
         } else {
-            assert_same_pixels(words, width, &got, expected);
+            assert_same_blended(words, width, &got, expected, &blended);
         }
     }
 

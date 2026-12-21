@@ -62,6 +62,25 @@ fn dev_server(port: u16) -> Listener {
     }
 }
 
+/// The empty list says its state in the text's colour and explains the next step quietly, so
+/// it has a first line to read (the tour's ui-expert found both lines alike).
+#[test]
+fn the_empty_ports_list_says_its_state_above_the_quiet_explanation() {
+    let (_dir, mut app) = project();
+    app.run(Command::ShowPorts);
+    let grid = screen(&app);
+    let (x, y) = find(&app, "No ports yet");
+    let (ex, ey) = find(&app, "Start a dev server in a terminal");
+    let state = grid.cell(x, y).style.fg;
+    let explain = grid.cell(ex, ey).style.fg;
+    assert_eq!(
+        state,
+        app.theme().text.fg,
+        "the state is in the text's colour"
+    );
+    assert_ne!(state, explain, "the explanation is quieter than it");
+}
+
 /// A port a program listens on is a row with the program and its tab; Open in browser asks
 /// the window to open it, which forwards it where the window is on another machine.
 #[test]
@@ -105,8 +124,26 @@ fn a_forwarded_port_shows_where_and_can_be_stopped() {
     assert!(text.contains("localhost:51001"), "{text}");
     assert!(text.contains("nothing listens on 8080 yet"), "{text}");
     assert_eq!(text.matches("Stop forwarding").count(), 2, "{text}");
-    // The row of 8080 is the second.
+    // The row of 8080 is the second. Its reason stands on a quiet line of its own under it, so
+    // it is seen beside the dimmed Open at any width (the tour's finding P1); a port that
+    // something listens on takes no second line.
     let (x, y) = find(&app, "8080");
+    let grid = screen(&app);
+    assert!(
+        !grid.row_text(y).contains("nothing listens"),
+        "{}",
+        grid.row_text(y)
+    );
+    assert!(
+        grid.row_text(y + 1).contains("nothing listens on 8080 yet"),
+        "{}",
+        grid.text()
+    );
+    let (_, up) = find(&app, "5173");
+    assert!(
+        !grid.row_text(up + 1).contains("nothing listens"),
+        "a port with a listener has no second line"
+    );
     let (_, buttons) = app.port_buttons_at(y).expect("buttons");
     let stop = buttons
         .0

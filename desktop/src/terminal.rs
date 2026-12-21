@@ -1980,6 +1980,15 @@ impl Terminal {
     }
 
     pub fn show(&mut self, ui: &mut Ui, font_size: f32) {
+        // A notice's buttons are as tall as the pills Open and Stop are in a Cellix list. It is
+        // worked out from the cell's size, not read from the last paint, so the first frame
+        // has it too.
+        let scale = ui.ctx().pixels_per_point();
+        NOTICE_PILL.set(
+            self.view
+                .as_ref()
+                .map(|v| v.pill_height(scale, cell_size(15.))),
+        );
         let login_row = self.connection_state() == State::Connected
             && self.login.as_ref().is_some_and(|login| {
                 self.login_line()
@@ -2127,7 +2136,7 @@ impl Terminal {
                     ui.add_space(8.);
                     // The empty part shows in either theme, so the whole length is seen.
                     ui.visuals_mut().extreme_bg_color =
-                        ui.visuals().hyperlink_color.gamma_multiply(0.22);
+                        ui.visuals().hyperlink_color.gamma_multiply(0.35);
                     ui.add(
                         egui::ProgressBar::new(fraction)
                             .desired_height(6.)
@@ -2155,7 +2164,7 @@ impl Terminal {
                     if let Some(fraction) = fraction {
                         ui.add_space(8.);
                         ui.visuals_mut().extreme_bg_color =
-                            ui.visuals().hyperlink_color.gamma_multiply(0.22);
+                            ui.visuals().hyperlink_color.gamma_multiply(0.35);
                         ui.add(
                             egui::ProgressBar::new(fraction)
                                 .desired_height(6.)
@@ -2965,6 +2974,19 @@ const BANNER_GAP: f32 = 8.;
 /// keeps the bar's rhythm.
 const BANNER_BUTTON_H: f32 = 24.;
 
+/// The height of a notice's buttons now: a Cellix list's pill where a client is drawn (so
+/// Cancel and Open are one shape), else the bar's tile height.
+fn notice_button_h(_ui: &Ui) -> f32 {
+    NOTICE_PILL.get().map_or(BANNER_BUTTON_H, |h| h.max(14.))
+}
+
+thread_local! {
+    /// The pill's height in points, set as a terminal's notices are drawn (the interface
+    /// draws on one thread); `Id::unique` makes a new id each call, so it can't be kept in
+    /// egui's memory.
+    static NOTICE_PILL: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
+}
+
 /// Padding inside a notice's sides: 16 points, so its words start where
 /// Cellix's first column of icons and headings does under it.
 const BANNER_PAD: i8 = 16;
@@ -2997,8 +3019,10 @@ fn banner_frame(ui: &mut Ui, dark: bool, inset: (f32, f32), add: &mut dyn FnMut(
         })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.spacing_mut().interact_size.y = BANNER_BUTTON_H;
-            ui.spacing_mut().button_padding = vec2(12., 3.);
+            let tall = notice_button_h(ui);
+            ui.spacing_mut().interact_size.y = tall;
+            // A button as tall as a Ports pill (17 points) has no room for 3 above and below.
+            ui.spacing_mut().button_padding = vec2(12., if tall < 22. { 0.5 } else { 3. });
             ui.horizontal(|ui| add(ui));
         });
 }
@@ -3026,7 +3050,7 @@ fn notice(ui: &mut Ui, message: &str, actions: &[&str]) -> Option<usize> {
                     egui::Button::new(*action)
                 };
                 // The pill the Ports tab's Open and Stop are: one button shape in Desktop.
-                let button = button.corner_radius(BANNER_BUTTON_H / 2.);
+                let button = button.corner_radius(notice_button_h(ui) / 2.);
                 if ui.add(button).clicked() {
                     pressed = Some(i);
                 }

@@ -1578,6 +1578,14 @@ impl Remote {
             {
                 self.run(Command::Quit);
             }
+            // A numbered tab's key is one a server older than 1.28 cannot read: it gets nothing,
+            // and the window sees no change, as a key it has no use for.
+            Event::Key(key)
+                if matches!(key.key, Key::Number(_))
+                    && self
+                        .welcome
+                        .as_ref()
+                        .is_none_or(|w| w.minor < wire::NUMBER_KEYS_SINCE) => {}
             Event::Key(key) => {
                 self.last_press = Some(Instant::now());
                 self.blink.restart();
@@ -2713,6 +2721,7 @@ pub(crate) fn key_out(key: Key) -> wire::Key {
         Key::PageUp => wire::Key::PageUp,
         Key::PageDown => wire::Key::PageDown,
         Key::F(n) => wire::Key::F(n),
+        Key::Number(n) => wire::Key::Number(n),
     }
 }
 
@@ -3649,6 +3658,49 @@ mod tests {
             } else {
                 assert_eq!(kinds, [wire::InboxKind::Question], "at 1.{minor}");
             }
+        }
+    }
+
+    /// Ctrl+2 reaches a server from 1.28, which reads it as a numbered tab's key; a server
+    /// before that could not decode it, so it is sent nothing (and an older one, 1.27, meets none).
+    #[test]
+    fn a_numbered_tabs_key_is_sent_only_to_a_server_that_reads_it() {
+        for minor in [27, 28] {
+            let (dir, mut server, mut window) = terminal_link();
+            server
+                .send(&ServerMsg::Welcome(wire::Welcome {
+                    major: wire::MAJOR,
+                    minor,
+                    version: env!("CARGO_PKG_VERSION").into(),
+                    runtime: "a".repeat(32),
+                    view: 1,
+                    folder: dir.path().display().to_string(),
+                }))
+                .unwrap();
+            window.poll();
+            while server.try_recv().is_some() {}
+            window.handle(Event::Key(KeyEvent {
+                key: Key::Number(2),
+                mods: cellix_input::Mods {
+                    ctrl: true,
+                    ..Default::default()
+                },
+            }));
+            let sent: Vec<_> = std::iter::from_fn(|| server.try_recv()).collect();
+            let key = sent.iter().any(|m| {
+                matches!(
+                    m,
+                    ClientMsg::Input(wire::Input::Key {
+                        key: wire::Key::Number(2),
+                        ..
+                    })
+                ) || matches!(m, ClientMsg::Command(wire::WireCommand::Shortcut(_)))
+            });
+            assert_eq!(
+                key,
+                minor >= wire::NUMBER_KEYS_SINCE,
+                "at 1.{minor}: {sent:?}"
+            );
         }
     }
 

@@ -229,6 +229,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_compass())
         .chain(golden_open_from())
         .chain(golden_search())
+        .chain(golden_suggest())
         .chain(golden_answer_seen())
     {
         match msg {
@@ -963,6 +964,59 @@ fn golden_open_from() -> Vec<Either> {
 
 /// Find in a document (1.33): a search with its switches, where it found the words, what a
 /// regular expression that doesn't parse finds, and the empty query that stops it.
+fn golden_suggest() -> Vec<Either> {
+    use cellix_wire::state::{Act, Action, Change, Delta, Suggestion, SuggestionKind};
+    let act = |serial, at, forced| {
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial,
+            target: 7,
+            revision: 4,
+            action: Action::Suggest { at, forced },
+        }))
+    };
+    let delta = |seq, through, change| {
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: seq - 1,
+            seq,
+            through,
+            changes: vec![change],
+        }))
+    };
+    let item = |label: &str, kind| Suggestion {
+        label: label.into(),
+        kind,
+    };
+    vec![
+        act(6, 21, false),
+        delta(
+            16,
+            6,
+            Change::Suggestions {
+                id: 7,
+                typed: 3,
+                items: vec![
+                    item("counter", SuggestionKind::Word),
+                    item("const", SuggestionKind::Keyword),
+                    item("count_of", SuggestionKind::Symbol),
+                    item("sec:intro", SuggestionKind::Key),
+                ],
+            },
+        ),
+        act(7, 22, true),
+        delta(
+            17,
+            7,
+            Change::Suggestions {
+                id: 7,
+                typed: 0,
+                items: Vec::new(),
+            },
+        ),
+    ]
+}
+
 fn golden_search() -> Vec<Either> {
     use cellix_wire::state::{Act, Action, Change, Delta, Match};
     let act = |serial, query: &str, regex| {
@@ -1072,6 +1126,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_compass())
         .chain(golden_open_from())
         .chain(golden_search())
+        .chain(golden_suggest())
         .chain(golden_answer_seen())
     {
         match msg {
@@ -1571,4 +1626,34 @@ fn a_start_from_before_1_33_reads_as_minor_0() {
     assert_eq!(starts(include_bytes!("golden/wire-1.32.bin")), vec![0]);
     assert_eq!(starts(include_bytes!("golden/wire-1.33.bin")), vec![33]);
     assert_eq!(starts(include_bytes!("golden/wire-1.35.bin")), vec![35]);
+}
+
+/// A digit pressed with Control (1.28) round-trips; a peer that reads 1.27 and older has no such
+/// key in its enum, so what a client sends it is decided by `NUMBER_KEYS_SINCE`, not by it.
+#[test]
+fn a_numbered_tabs_key_round_trips_and_is_new_in_1_28() {
+    const { assert!(cellix_wire::NUMBER_KEYS_SINCE == 28) };
+    const { assert!(cellix_wire::MINOR >= cellix_wire::NUMBER_KEYS_SINCE) };
+    for n in 1..=9 {
+        let msg = ClientMsg::Input(cellix_wire::Input::Key {
+            key: cellix_wire::Key::Number(n),
+            mods: cellix_wire::Mods {
+                ctrl: true,
+                ..Default::default()
+            },
+            repeat: false,
+        });
+        assert_eq!(
+            cellix_wire::decode::<ClientMsg>(&cellix_wire::encode(&msg).unwrap()).unwrap(),
+            msg
+        );
+        let event = cellix_wire::key_event(
+            cellix_wire::Key::Number(n),
+            cellix_wire::Mods {
+                ctrl: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(event.key, cellix_input::Key::Number(n));
+    }
 }
