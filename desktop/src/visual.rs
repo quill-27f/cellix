@@ -432,6 +432,8 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         | "bar-hover-dark"
         | "offer-dark"
         | "offer-hover-light"
+        | "offer-narrow-dark"
+        | "offer-again-dark"
         | "tree-header-hover-light"
         | "tree-header-hover-dark"
         | "tree-header-narrow-light"
@@ -457,11 +459,17 @@ if __name__ == "__main__":
         print(f"Ready to pick · {block}")
 "#,
             )?;
-            if scene.starts_with("bar-hover") || scene.starts_with("tree-header") {
+            if scene.starts_with("bar-hover")
+                || scene.starts_with("tree-header")
+                || scene == "offer-narrow-dark"
+            {
                 // The person's pictures: a branch named mainline, nothing open, the pointer
-                // on the branch (to-do 121); a long folder's header (122).
+                // on the branch (to-do 121); a long folder's header (122); a long branch that
+                // leaves the offer room only for its version (#109).
                 let branch = if scene.starts_with("tree-header") {
                     "feature/harvest-planning-by-orchard-block"
+                } else if scene == "offer-narrow-dark" {
+                    "feature/harvest-planning-q3"
                 } else {
                     "mainline"
                 };
@@ -790,6 +798,13 @@ if __name__ == "__main__":
             // shown, so there's no item of the server's to wait for (#109).
             if scene == "offer-hover-light" {
                 *POINT_AT.lock().unwrap() = Some(crate::cellix_view::offer::PRESS);
+            }
+            // After the offer's restart, an older window started its Cellix's server again:
+            // said in the offer's place.
+            if scene == "offer-again-dark"
+                && let Some(view) = app.tabs[0].client.visual_view()
+            {
+                view.offer_restarted = true;
             }
             if let Some(label) = point {
                 *POINT_AT.lock().unwrap() = Some(label);

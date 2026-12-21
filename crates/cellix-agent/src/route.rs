@@ -356,12 +356,38 @@ pub fn serve(
     desk: Option<Desk>,
     ready: impl FnOnce(Windows),
 ) -> io::Result<()> {
+    serve_after(root, None, busy, desk, ready)
+}
+
+/// Whether a server `serve_after` started for `root` waits for the folder now: it says so just
+/// before it does.
+#[cfg(unix)]
+pub fn waiting(root: &Path) -> bool {
+    crate::socket_path(root).with_extension("after").exists()
+}
+
+/// `serve`, but where another broker holds the folder, it waits up to `wait` for it to let go,
+/// and takes the folder as it does: before a window that starts one of its own as that one
+/// goes, as those only try (`cellix server restart --start`, #109).
+#[cfg(unix)]
+pub fn serve_after(
+    root: &Path,
+    wait: Option<Duration>,
+    busy: impl Fn() -> bool,
+    desk: Option<Desk>,
+    ready: impl FnOnce(Windows),
+) -> io::Result<()> {
     use std::os::unix::net::{UnixListener, UnixStream};
 
     let path = crate::socket_path(root);
     let dir = path.parent().ok_or_else(|| io::Error::other("no parent"))?;
     crate::private_folder(dir)?;
-    let Some(_lock) = Lock::take(&path.with_extension("broker"))? else {
+    let lock = path.with_extension("broker");
+    let taken = match wait {
+        Some(wait) => Lock::wait(&lock, wait)?,
+        None => Lock::take(&lock)?,
+    };
+    let Some(_lock) = taken else {
         return Ok(());
     };
     // Someone serves it already: a broker, or a Cellix from before brokers.
@@ -835,6 +861,45 @@ impl Lock {
         // SAFETY: flock on a descriptor this owns; released when the file closes.
         let taken = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
         Ok(taken.then_some(Self { _file: file }))
+    }
+
+    /// `take`, waiting up to `most` for the process that holds it to let go: the system hands
+    /// it over as that one does. None when it's still held then.
+    fn wait(path: &Path, most: Duration) -> io::Result<Option<Self>> {
+        use std::os::unix::io::AsRawFd;
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path)?;
+        let fd = file.as_raw_fd();
+        let (send, got) = channel();
+        let marker = path.with_extension("after");
+        let waiting = marker.clone();
+        thread::spawn(move || {
+            // Said just before it waits, so what started it knows it's in line (`waiting`).
+            let _ = std::fs::write(&waiting, std::process::id().to_string());
+            loop {
+                // SAFETY: flock on a descriptor that stays open while this waits: it's let go
+                // only once this has the lock, or never, as below.
+                if unsafe { libc::flock(fd, libc::LOCK_EX) } == 0 {
+                    let _ = send.send(());
+                    return;
+                }
+                if io::Error::last_os_error().kind() != ErrorKind::Interrupted {
+                    return;
+                }
+            }
+        });
+        let taken = got.recv_timeout(most).is_ok();
+        let _ = std::fs::remove_file(&marker);
+        if taken {
+            return Ok(Some(Self { _file: file }));
+        }
+        // Still waited on: closed now, its number could be another file's by the time the
+        // wait ends. It's let go with the process, which ends as this returns.
+        std::mem::forget(file);
+        Ok(None)
     }
 }
 

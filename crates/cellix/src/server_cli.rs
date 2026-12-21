@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 pub const HELP: &str = "\
 Usage: cellix server ls [--json]
-  cellix server restart [FOLDER | --all] [--force [--expect=ID]]
+  cellix server restart [FOLDER | --all] [--start] [--force [--expect=ID]]
   cellix server stop [FOLDER | --all] [--yes]
 
   ls        Each workspace server on this machine: its folder, Cellix version, process,
@@ -14,7 +14,9 @@ Usage: cellix server ls [--json]
             undo and running agents are kept, and its windows reconnect by themselves. A
             server that doesn't answer is ended only once that's confirmed, or with --force:
             the edits it hadn't saved are lost, and its agents keep running. With
-            --expect=ID, it's ended only while it's still the server exit 5 named
+            --expect=ID, it's ended only while it's still the server exit 5 named.
+            --start starts this Cellix's server as the old one goes, before a window of
+            an older Cellix can start that Cellix's again as it reconnects
   stop      Ends the folder's server and what runs in it. Asks first while agents or jobs
             run; --yes doesn't ask
 
@@ -138,11 +140,12 @@ pub fn command(args: &[&str]) -> ExitCode {
             show(&servers(), true);
             ExitCode::from(code::DONE)
         }
-        ["restart", rest @ ..] => match targets(rest, &["--force", "--expect="]) {
+        ["restart", rest @ ..] => match targets(rest, &["--force", "--expect=", "--start"]) {
             Ok((folders, flags)) => {
                 let force = flags.contains(&"--force");
                 let expect = flags.iter().find_map(|f| f.strip_prefix("--expect="));
-                each(&folders, |folder| restart(folder, force, expect))
+                let start = flags.contains(&"--start");
+                each(&folders, |folder| restart(folder, force, expect, start))
             }
             Err(code) => ExitCode::from(code),
         },
@@ -321,13 +324,15 @@ fn running_in(folder: &Path) -> Vec<String> {
 
 /// Ends `target`, the folder's server, which doesn't answer: once confirmed, in a terminal or
 /// by `force`, as what it hadn't saved is lost, and only while it's still that process, this
-/// user's Cellix (`ending`).
+/// user's Cellix (`ending`). With `start`, this Cellix's server is started to take the folder
+/// as it goes (`launch_after`).
 #[cfg(unix)]
 fn end_hung(
     folder: &Path,
     target: &ending::Ident,
     force: bool,
     expect: Option<&str>,
+    start: bool,
 ) -> Result<ending::Went, (u8, String)> {
     use std::io::IsTerminal;
     let procs = ending::System;
@@ -395,6 +400,10 @@ fn end_hung(
         }
         ending::listener(&procs, folder, PROBE).map(|listener| listener.map(|found| found.pid))
     };
+    if start {
+        // Not started, the windows start one as they reconnect, as without `--start`.
+        let _ = crate::server::launch_after(folder);
+    }
     let answers = || cellix_agent::route::running_runtime_within(folder, PROBE).is_some();
     let step_down = || crate::server::step_down_of(folder, pid);
     ending::end_confirmed(&procs, target, listening, answers, step_down, STEP_DOWN).map_err(|why| {
@@ -445,11 +454,35 @@ fn asked_about(
     ))
 }
 
+/// The server that took the folder after process `before`, once it answers: what `--start`
+/// started, or a window's, should one have come first. None if none answers in a few seconds.
+#[cfg(unix)]
+fn started_after(folder: &Path, before: Option<u32>) -> Option<cellix_agent::route::ServerFacts> {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if let Some(facts) = cellix_agent::route::server_facts(folder)
+            && Some(facts.pid) != before
+        {
+            return Some(facts);
+        }
+        if std::time::Instant::now() > until {
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
 /// Steps the server down, keeping its sessions and writing what's unsaved, and starts the
 /// installed Cellix in its place, waiting for it as a client waits. One that doesn't answer is
-/// ended once that's confirmed (`end_hung`).
+/// ended once that's confirmed (`end_hung`). With `start`, this Cellix's server is started as
+/// the old one goes, even with nothing running for it to keep it (#109).
 #[cfg(unix)]
-fn restart(folder: &Path, force: bool, expect: Option<&str>) -> Result<String, (u8, String)> {
+fn restart(
+    folder: &Path,
+    force: bool,
+    expect: Option<&str>,
+    start: bool,
+) -> Result<String, (u8, String)> {
     let answering = cellix_agent::route::running_runtime_within(folder, PROBE).is_some();
     let procs = ending::System;
     // The server is the process listening on its socket, as the system says: what answers on
@@ -485,8 +518,11 @@ fn restart(folder: &Path, force: bool, expect: Option<&str>) -> Result<String, (
         let Some(target) = &before else {
             return Err(not_running(folder));
         };
-        ended = end_hung(folder, target, force, expect)? == ending::Went::Ended;
+        ended = end_hung(folder, target, force, expect, start)? == ending::Went::Ended;
     } else {
+        // With `start`, this Cellix's server waits to take the folder as the old one lets it
+        // go: an older window that starts its own Cellix's as it reconnects finds it taken.
+        let started = start && crate::server::launch_after(folder).is_ok();
         // Asked only of the process found listening, on the connection that asks.
         let asked = match &before {
             Some(target) => crate::server::step_down_of(folder, target.pid),
@@ -505,7 +541,9 @@ fn restart(folder: &Path, force: bool, expect: Option<&str>) -> Result<String, (
         if let Some(target) = &before
             && !ending::gone_within(&procs, target, STEP_DOWN)
         {
-            ended = end_hung(folder, target, force, expect)? == ending::Went::Ended;
+            // Started already, as it was asked to step down.
+            let start = start && !started;
+            ended = end_hung(folder, target, force, expect, start)? == ending::Went::Ended;
         } else if !stepped {
             return Err((
                 code::FAILED,
@@ -517,6 +555,19 @@ fn restart(folder: &Path, force: bool, expect: Option<&str>) -> Result<String, (
     // none, its windows start it as they reconnect: one started here would end as this left,
     // just as a window reached it, and a terminal takes that goodbye as a stop.
     let keeps = !crate::hold::left_running(&crate::hold::folder_of(folder)).is_empty();
+    // Started here, the new server is this Cellix's, and is said as it answers.
+    let new = (start && !keeps)
+        .then(|| started_after(folder, before.as_ref().map(|b| b.pid)))
+        .flatten();
+    if let (Some(after), false) = (&new, ended) {
+        return Ok(format!(
+            "Restarted {} with Cellix {} (process {} was {})",
+            folder.display(),
+            after.version,
+            after.pid,
+            before.as_ref().map_or(0, |b| b.pid)
+        ));
+    }
     if !keeps {
         return Ok(if ended {
             format!(

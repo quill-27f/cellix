@@ -111,10 +111,15 @@ impl Desktop {
         tab.client.restart = Some(Restart::Running);
         let runtime = tab.client.identity().map(str::to_owned);
         let expecting = expect.map(|id| format!("--expect={id}"));
-        let args: Vec<&str> = match &expecting {
-            Some(expecting) => vec!["restart", "--force", expecting],
-            None => vec!["restart"],
-        };
+        let mut args = vec!["restart"];
+        // The offer's starts Desktop's own Cellix as the old server goes, before an older
+        // window can start its own again as it reconnects (#109).
+        if tab.client.offered_restart() {
+            args.push("--start");
+        }
+        if let Some(expecting) = &expecting {
+            args.extend(["--force", expecting.as_str()]);
+        }
         let command = servers::command(&entry, &args, Some(&entry.directory));
         let (send, done) = channel();
         std::thread::spawn(move || {
@@ -178,6 +183,7 @@ impl Desktop {
                     reconnect,
                     ended,
                 } => {
+                    tab.client.offer_finished(matches!(note, Restart::Done(_)));
                     tab.client.restart = Some(note);
                     // Followed only where its server was really ended by force, and only on the
                     // runtime that was.
@@ -243,13 +249,17 @@ impl Desktop {
             return;
         };
         let hung = self.hung.remove(at);
-        if end
-            && let Some(i) = self
-                .tabs
-                .iter()
-                .position(|t| t.entry.same_target(&hung.entry))
-        {
+        let Some(i) = self
+            .tabs
+            .iter()
+            .position(|t| t.entry.same_target(&hung.entry))
+        else {
+            return;
+        };
+        if end {
             self.restart_workspace_server(i, Some(hung.expect));
+        } else {
+            self.tabs[i].client.offer_finished(false);
         }
     }
 }

@@ -6907,6 +6907,14 @@ fits, or the bar offers a restart itself, there's none. A press goes to Desktop,
 and runs Restart Workspace Server, which asks first where the server doesn't answer. Once the
 workspace follows the new server, which is Desktop's own, there's nothing more to offer. This
 works for any old server, since Desktop paints the grid it receives and needs nothing from it.
+The press's restart runs `cellix server restart --start`, which starts Desktop's server for the
+folder before it asks the old one to step down. That server waits on the folder's broker lock
+and takes it as soon as the old one lets go. An older Cellix's window reconnecting only tries the
+lock, so it finds it taken and joins Desktop's server. Without `--start`, with nothing kept running,
+the first window to reconnect chose the version. If an older server still comes back after the
+offer's restart, the bar says "An older Cellix window started <version> again" in the offer's
+place, with nothing to press, since pressing again would only race that window again. Servers
+began in 0.38.0, able to step down, so a server reporting an older version gets no offer.
 
 ### Desktop navigation
 

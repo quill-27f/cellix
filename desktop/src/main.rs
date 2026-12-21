@@ -85,6 +85,8 @@ fn main() -> eframe::Result {
                     Some("--visual=settings-notifications") => [1024., 880.],
                     Some("--visual=launcher" | "--visual=profile") => [938., 760.],
                     Some("--visual=local-agents" | "--visual=guest-editors") => [1480., 920.],
+                    // A bar too narrow for the offer's whole words (#109).
+                    Some("--visual=offer-narrow-dark") => [720., 520.],
                     _ => [1024., 640.],
                 }
             } else {

@@ -114,6 +114,12 @@ fn workspace(root: &Path) -> io::Result<Core> {
 
 /// Runs the server for `root` until it ends. Returns at once if another holds the folder.
 pub fn run(root: &Path) -> io::Result<()> {
+    run_after(root, None)
+}
+
+/// `run`, but where another server holds the folder, it waits up to `wait` for that one to let
+/// go, and serves it from then (`launch_after`).
+pub fn run_after(root: &Path, wait: Option<Duration>) -> io::Result<()> {
     super::start_headless()?;
     let root = dunce::canonicalize(root)?;
     // Connections handed over and not yet gone: the route lives while any is.
@@ -154,10 +160,11 @@ pub fn run(root: &Path) -> io::Result<()> {
     let route = {
         let (root, route_done) = (root.clone(), route_done.clone());
         std::thread::spawn(move || {
-            let served = cellix_agent::route::serve(&root, busy, Some(desk), move |windows| {
-                start_desk(windows);
-                let _ = bound.send(());
-            });
+            let served =
+                cellix_agent::route::serve_after(&root, wait, busy, Some(desk), move |windows| {
+                    start_desk(windows);
+                    let _ = bound.send(());
+                });
             route_done.store(true, Ordering::SeqCst);
             crate::wake::poke();
             served
@@ -215,6 +222,38 @@ pub(crate) fn launch_watched(root: &Path) -> io::Result<crate::apart::Started> {
         root,
         "broker",
     )?;
+    Ok(started)
+}
+
+/// How long a server `launch_after` started waits for the one before it to let the folder go:
+/// as long as that one has to step down, or to be ended once it hasn't, and more.
+pub const AFTER: Duration = Duration::from_secs(30);
+
+/// Starts this Cellix's server for `root`, as `launch` does, to serve it once the server that
+/// holds it now lets it go: as that one steps down, the folder is this one's, before a window
+/// of an older Cellix starts that Cellix's again as it reconnects (#109). It waits `AFTER` at
+/// most, and ends then if the folder is still held.
+pub fn launch_after(root: &Path) -> io::Result<crate::apart::Started> {
+    let program = crate::hold::own_program()?;
+    let _ = std::fs::remove_file(cellix_agent::socket_path(root).with_extension("after"));
+    let (_, started) = crate::apart::start_watched(
+        &program,
+        &[
+            std::ffi::OsStr::new("serve"),
+            std::ffi::OsStr::new("--after"),
+            root.as_os_str(),
+        ],
+        root,
+        "broker",
+    )?;
+    // In line for the folder before the server that holds it is asked to go.
+    let began = Instant::now();
+    while !cellix_agent::route::waiting(root)
+        && started.running() != Some(false)
+        && began.elapsed() < START_TIME
+    {
+        std::thread::sleep(Duration::from_millis(5));
+    }
     Ok(started)
 }
 

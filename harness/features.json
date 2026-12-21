@@ -15145,5 +15145,40 @@
     "title": "The offer stands only on what the bar left blank, shortens to the version, and isn't drawn where the bar offers a restart itself",
     "test": "the_offer_stands_only_on_what_the_bar_left_blank",
     "passes": true
+  },
+  {
+    "id": "restart-start-takes-the-folder-first",
+    "milestone": 17,
+    "title": "`cellix server restart --start` starts this Cellix's server in line for the folder before the old one steps down, so an older window reconnecting finds it taken and joins it",
+    "test": "server_restart_start_takes_the_folder_before_an_older_window_starts_its_own",
+    "passes": true
+  },
+  {
+    "id": "offer-says-an-older-window-won",
+    "milestone": 17,
+    "title": "Once the offer's restart is done, an older server back is said to be an older window's, in the offer's place, with nothing to press",
+    "test": "an_older_server_back_after_the_offers_restart_is_said_not_offered_again",
+    "passes": true
+  },
+  {
+    "id": "offer-waits-while-restarting-or-stale",
+    "milestone": 17,
+    "title": "The offer isn't drawn while the workspace's server restarts or while the link to it is stale",
+    "test": "the_offer_waits_while_the_server_restarts_and_while_the_link_is_stale",
+    "passes": true
+  },
+  {
+    "id": "offer-only-to-servers-that-step-down",
+    "milestone": 17,
+    "title": "A server that says it's older than 0.38.0, when servers began stepping down, isn't offered a restart",
+    "test": "a_server_from_before_servers_stepped_down_isnt_offered_a_restart",
+    "passes": true
+  },
+  {
+    "id": "offer-note-has-nothing-to-press",
+    "milestone": 17,
+    "title": "The note in the offer's place has no Restart Server and no region to press, and shortens where the bar is narrow",
+    "test": "a_note_in_the_offers_place_has_nothing_to_press",
+    "passes": true
   }
 ]

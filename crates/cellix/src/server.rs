@@ -35,11 +35,11 @@ mod state;
 mod state_tree;
 #[cfg(unix)]
 pub use serve::{
-    Asked, Reached, START_MOST, connect, launch, reach, reach_saying, run, step_down, step_down_of,
-    stop,
+    AFTER, Asked, Reached, START_MOST, connect, launch, reach, reach_saying, run, run_after,
+    step_down, step_down_of, stop,
 };
 #[cfg(unix)]
-pub(crate) use serve::{Preparing, launch_watched};
+pub(crate) use serve::{Preparing, launch_after, launch_watched};
 
 #[cfg(not(unix))]
 pub fn run(_root: &std::path::Path) -> io::Result<()> {
@@ -48,6 +48,14 @@ pub fn run(_root: &std::path::Path) -> io::Result<()> {
         "a workspace's server needs Unix",
     ))
 }
+
+#[cfg(not(unix))]
+pub fn run_after(root: &std::path::Path, _wait: Option<std::time::Duration>) -> io::Result<()> {
+    run(root)
+}
+
+#[cfg(not(unix))]
+pub const AFTER: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[cfg(unix)]
 pub use headless::{run_headless, start_headless};

@@ -1548,11 +1548,29 @@ impl Terminal {
         }
     }
 
-    /// Whether the bar's offer of a newer Cellix was pressed since this was last asked.
+    /// Whether the bar's offer of a newer Cellix was pressed since this was last asked: the
+    /// restart it asks for is the offer's from then (`offered_restart`).
     pub(super) fn take_restart_asked(&mut self) -> bool {
-        self.view
-            .as_mut()
-            .is_some_and(|view| std::mem::take(&mut view.restart_asked))
+        self.view.as_mut().is_some_and(|view| {
+            let asked = std::mem::take(&mut view.restart_asked);
+            view.offer_restarting |= asked;
+            asked
+        })
+    }
+
+    /// Whether the restart asked for is the offer's, which starts Desktop's own Cellix as the
+    /// old server goes (`cellix server restart --start`, #109).
+    pub(super) fn offered_restart(&self) -> bool {
+        self.view.as_ref().is_some_and(|view| view.offer_restarting)
+    }
+
+    /// A restart ended, `done` or not: an older server after the offer's, done, is said to be
+    /// an older window's (`offer::again`).
+    pub(super) fn offer_finished(&mut self, done: bool) {
+        if let Some(view) = &mut self.view {
+            view.offer_restarted |= done && view.offer_restarting;
+            view.offer_restarting = false;
+        }
     }
 
     pub(super) fn update_keyboard(&mut self, library: &mut crate::Library) {

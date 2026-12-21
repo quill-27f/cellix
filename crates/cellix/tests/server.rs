@@ -1306,6 +1306,95 @@ fn server_restart_replaces_a_server_that_doesnt_say_its_process() {
     assert_eq!(again.detach(), 0);
 }
 
+/// A window of an older Cellix starts that Cellix's server again as it reconnects: with nothing
+/// kept running, whichever got there first chose the version, and Desktop's offer of its newer
+/// Cellix came straight back after its restart (#109 review). With `--start`, this Cellix's
+/// server waits in line for the folder and takes it as the old one goes, and the older window,
+/// starting its own again and again as a window reconnecting does, finds it taken.
+#[test]
+fn server_restart_start_takes_the_folder_before_an_older_window_starts_its_own() {
+    use std::os::unix::net::UnixStream;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let place = Place::new();
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let old = [("CELLIX_VERSION_FOR_TEST", "0.1.0")];
+    let version =
+        |client: &mut Client| match client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_))) {
+            ServerMsg::Welcome(welcome) => welcome.version,
+            _ => unreachable!(),
+        };
+    let mut client = Client::attach(&place, &[], &old, cellix_wire::MAJOR);
+    assert_eq!(version(&mut client), "0.1.0");
+    // The older window: whenever nothing serves the folder, it starts its own Cellix's server.
+    let template = place.cellix();
+    let envs: Vec<_> = template
+        .get_envs()
+        .map(|(k, v)| (k.to_owned(), v.map(|v| v.to_owned())))
+        .collect();
+    let socket = place.socket();
+    let done = Arc::new(AtomicBool::new(false));
+    let racer = {
+        let (done, root, folder) = (done.clone(), place.root.clone(), folder.clone());
+        std::thread::spawn(move || {
+            let mut started: Vec<Child> = Vec::new();
+            while !done.load(Ordering::SeqCst) {
+                if UnixStream::connect(&socket).is_err() {
+                    let mut serve = Command::new(env!("CARGO_BIN_EXE_cellix"));
+                    for (key, value) in &envs {
+                        match value {
+                            Some(value) => serve.env(key, value),
+                            None => serve.env_remove(key),
+                        };
+                    }
+                    serve
+                        .current_dir(&root)
+                        .envs(old)
+                        .arg("serve")
+                        .arg(&folder)
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null());
+                    started.extend(serve.spawn().ok());
+                }
+                started.retain_mut(|child| child.try_wait().ok().flatten().is_none());
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            started
+        })
+    };
+    let restarted = server(
+        &place,
+        &["restart", "--start", &folder.display().to_string()],
+    );
+    assert!(restarted.status.success(), "{restarted:?}");
+    client.wait_heard(|m| {
+        matches!(
+            m,
+            ServerMsg::Bye {
+                reason: cellix_wire::ByeReason::Upgrading
+            }
+        )
+    });
+    assert_eq!(client.detach(), 0);
+    wait_until("nothing served the folder after the restart", || {
+        UnixStream::connect(place.socket()).is_ok()
+    });
+    let mut again = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    let now = version(&mut again);
+    done.store(true, Ordering::SeqCst);
+    let left = racer.join().unwrap();
+    assert_eq!(now, env!("CARGO_PKG_VERSION"), "{restarted:?}");
+    assert_eq!(again.detach(), 0);
+    // With no window left, the server ends, and the older window's tries with it.
+    wait_until("the server outlived its last window", || {
+        UnixStream::connect(place.socket()).is_err()
+    });
+    for mut child in left {
+        assert_eq!(wait_exit(&mut child), 0);
+    }
+}
+
 /// Against a real Cellix 0.38.3, the program CELLIX_OLD_FOR_TEST names, as installed on a
 /// machine Desktop reaches: its server is replaced by this Cellix's restart, and a window of
 /// this Cellix then starts the new one (#116). Run by hand where it's installed:

@@ -5604,3 +5604,36 @@ Done:
 - Red first: the old ending with these end checks failed 3/3 run alone, either with the home still there or with the server, its host and the lead still running 5 s later. The new ending passes 4/4.
 
 Next: claude-desk is told what changed in its test.
+
+## 2026-12-20 · #109 review: the offer's restart starts Desktop's Cellix, and says when an older window won
+
+Done:
+- claude-review on 5502b0af raised one medium. With nothing kept running, `cellix server restart` started no server, so the first window to reconnect picked the version. An older window left open could start 0.38 again, and the offer came straight back with no reason given.
+  - The offer's press now runs `cellix server restart --start`.
+  - `--start` launches `cellix serve --after FOLDER` before asking the old server to step down. It waits up to 30 s on the folder's broker lock, a blocking flock where windows only try.
+  - The restart asks the old server to step down only once the new one says it's in line, by writing `<socket>.after` just before it waits. The lock passes to it as the old one lets go.
+  - An older window reconnecting finds the lock taken and joins it.
+  - The CLI then waits for the new server to answer and says its version.
+- If an older server still comes back after the offer's restart (for example, Desktop's server ended idle before anything joined it), the bar says "An older Cellix window started <v> again" in the offer's place. It names the machine over SSH and shortens to "Cellix <v> started again". It has nothing to press.
+- Lows:
+  - Servers began in 0.38.0, able to step down, so a server reporting an older version isn't offered a restart (`offer::STEPS_DOWN`). The tests and scenes now pose as 0.38.0 rather than 0.1.0.
+  - Dev builds over SSH: the offer is drawn only on a wire connection, which runs Desktop's own CLI on the machine (the bootstrap installs it or finds it matching). The legacy fallback, when Desktop's version can't be installed, is a PTY with no Desktop bar. So nothing is offered that can't be installed.
+  - The accent: `Theme::named` knows only light and dark, and Desktop gives the server the same one. The offer's accent is already the workspace's.
+  - New scene `offer-narrow-dark` (a 720-point window) shows the short words.
+  - New tests: paused and stale (`the_offer_waits_while_the_server_restarts_and_while_the_link_is_stale`, plus a Running check inside the offer test).
+- Tests:
+  - `server_restart_start_takes_the_folder_before_an_older_window_starts_its_own`: an older window starts its own server whenever nothing serves the folder. It was red with `--start` parsed but not acted on: the restart left the old window's 0.1.0.
+  - `an_older_server_back_after_the_offers_restart_is_said_not_offered_again`: red before, because the offer came back.
+  - `a_server_from_before_servers_stepped_down_isnt_offered_a_restart`.
+  - `a_note_in_the_offers_place_has_nothing_to_press`.
+
+- ui-expert on the four offer scenes (offer-dark, offer-hover-light, offer-narrow-dark, and the new offer-again-dark, the note):
+  - The gap to the first item was 33 px, against 25 px between the bar's own items, and it changed with each picture. The offer was placed by whole columns.
+  - It's now placed from the first item's painted left edge, minus the bar's own gap: the details are joined by three spaces. Red first in `the_offer_stands_by_the_items_as_painted_not_their_cells` (90.5, wanted 91.0).
+  - Measured ink to ink, it's now 20 px in every picture (22 for the note), with the items at 24–25. The rest looks like the difference between Desktop's measure of the server's words and their ink, so it isn't tuned.
+  - The hover brightening the words past Restart Server was left as it is: #116's own offer does the same (`fg: if hovered { theme.text.fg }`), and the offer matches the server's.
+  - The short form "0.38.3 · Restart Server" is #116's own short form.
+
+Unverified: the live Docker check against the 0.38.0 release wasn't rerun. Its windows are 0.38.0's own, which reconnect by trying the lock, so they should join the waiting server.
+
+Next: redo the merge onto claude-life's final restart branch.

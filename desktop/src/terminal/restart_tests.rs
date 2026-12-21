@@ -44,7 +44,7 @@ fn far_machine(home: &Path) {
 export HOME="$(dirname "$0")/.." PATH="$PATH:/usr/bin:/bin"
 export TMPDIR="$HOME" XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME" CELLIX_APART=session
 # A server started while this is here says it's an older Cellix (#109).
-[ -e "$HOME/pose-old" ] && export CELLIX_VERSION_FOR_TEST=0.1.0
+[ -e "$HOME/pose-old" ] && export CELLIX_VERSION_FOR_TEST=0.38.0
 cd "$HOME" || exit 1
 for remote do :; done
 exec /bin/sh -c "$remote""#,
@@ -454,16 +454,24 @@ fn point(view: &crate::cellix_view::CellixView, x: f32, y: u16) -> egui::Pos2 {
 /// which is Desktop's Cellix, and the bar offers nothing more (#109).
 #[test]
 fn an_older_servers_bar_offers_desktops_cellix_and_a_press_restarts_into_it() {
-    offer_and_restart(false);
+    offer_and_restart(false, false);
 }
 
 /// The same over SSH, where the Cellix Desktop installs on the machine is the one ready.
 #[test]
 fn over_ssh_an_older_servers_bar_offers_desktops_cellix_and_a_press_restarts_into_it() {
-    offer_and_restart(true);
+    offer_and_restart(true, false);
 }
 
-fn offer_and_restart(remote: bool) {
+/// Once the offer's restart is done, an older server again is one an older Cellix's window
+/// started as it reconnected: pressing again would only race it again, so that's said in the
+/// offer's place, with nothing to press (#109 review).
+#[test]
+fn an_older_server_back_after_the_offers_restart_is_said_not_offered_again() {
+    offer_and_restart(false, true);
+}
+
+fn offer_and_restart(remote: bool, back: bool) {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     let home = dir.path().canonicalize().unwrap();
     let here = cli(&home, "cellix", None);
@@ -471,7 +479,7 @@ fn offer_and_restart(remote: bool) {
     let pose = home.join("pose-old");
     std::fs::write(&pose, "").unwrap();
     // The first server says it's an older Cellix; the restart starts this build's.
-    let (mut app, ctx, first) = live(&home, remote, &[("CELLIX_VERSION_FOR_TEST", "0.1.0")]);
+    let (mut app, ctx, first) = live(&home, remote, &[("CELLIX_VERSION_FOR_TEST", "0.38.0")]);
     app.current = 0;
     app.page = crate::Page::Session;
     let mine = crate::cellix_view::CellixView::mine();
@@ -522,6 +530,15 @@ fn offer_and_restart(remote: bool) {
     };
     assert_eq!(said, ready);
     std::fs::remove_file(&pose).unwrap();
+    // None while the server is being restarted.
+    app.tabs[0].client.restart = Some(Restart::Running);
+    draw(&mut app, &ctx, Vec::new());
+    draw(&mut app, &ctx, Vec::new());
+    assert_eq!(offered(&app), None, "offered while its server restarts");
+    app.tabs[0].client.restart = None;
+    draw(&mut app, &ctx, Vec::new());
+    draw(&mut app, &ctx, Vec::new());
+    assert_eq!(offered(&app), Some((said, y, at, end)));
 
     let on = point(
         app.tabs[0].client.view.as_ref().unwrap(),
@@ -567,6 +584,67 @@ fn offer_and_restart(remote: bool) {
         draw(&mut app, &ctx, Vec::new());
     }
     assert_eq!(offered(&app), None, "offered still once restarted into it");
+    if back {
+        // An older window gets there first: a restart by an older Cellix, its own server
+        // started in the folder's place, as a window of that Cellix reconnecting does.
+        let folder = home.join("orchard");
+        let older = std::process::Command::new(cellix())
+            .args(["server", "restart", "--start"])
+            .arg(&folder)
+            .env("HOME", &home)
+            .env("XDG_CACHE_HOME", &home)
+            .env("CELLIX_APART", "session")
+            .env("CELLIX_VERSION_FOR_TEST", "0.38.0")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert!(older.status.success(), "{older:?}");
+        let again = crate::cellix_view::offer::again("0.38.0", None);
+        let until = Instant::now() + Duration::from_secs(60);
+        loop {
+            draw(&mut app, &ctx, Vec::new());
+            let shown = offered(&app);
+            if shown.as_ref().is_some_and(|(said, ..)| *said == again[0]) {
+                break;
+            }
+            assert!(
+                Instant::now() < until,
+                "never said an older window started it again: {shown:?}, {:?}",
+                app.tabs[0]
+                    .client
+                    .view
+                    .as_ref()
+                    .and_then(|v| v.welcome().map(|w| w.version.clone()))
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+        // Nothing to press on it.
+        let (_, y, at, end) = offered(&app).unwrap();
+        let on = point(
+            app.tabs[0].client.view.as_ref().unwrap(),
+            (f32::from(at) + f32::from(end)) / 2.,
+            y,
+        );
+        for pressed in [true, false] {
+            draw(
+                &mut app,
+                &ctx,
+                vec![
+                    egui::Event::PointerMoved(on),
+                    egui::Event::PointerButton {
+                        pos: on,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        assert!(
+            !matches!(app.tabs[0].client.restart, Some(Restart::Running)),
+            "a press on the note restarted the server"
+        );
+    }
     app.tabs[0].client.disconnect();
     TEST_SSH_PATH.with(|path| *path.borrow_mut() = None);
 }
