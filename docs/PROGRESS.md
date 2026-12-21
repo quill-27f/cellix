@@ -5962,6 +5962,24 @@ two-way old/new Hello, Resize and Summary fixtures. Neither was asked for this b
 - Test, red first: `the_status_row_says_where_the_caret_is_on_the_right_in_the_interface_font`. Tests changed with the layout: `the_status_row_leaves_the_workspace_chips_their_room` now finds what's said and the caret between the chips; `a_restored_window_takes_only_unambiguous_paths_and_steps_on_from_a_gone_file` read the label of a tab with no path from the status row, which no longer names it, and the state harness's first screen read the path before Ln.
 - Tour: 09-commands-state and its cells tier, air clean (2 known). ui-expert: font, centring and spacing right on both tiers. It noted the workspace bar's thin rule after the + chip stands with nothing after it when nothing is said; the terminal's bar draws it, on the frame route too, so it isn't this change's (left for the bar's owner).
 
+## 2026-12-20 · A question asked again gets its own frame, and says so once (Codex's batch 8 review, 1)
+
+- A question asked again because its file changed can look just as the last one did, and the frame sender skips a frame with no pixel changed. Its id then took the last frame's number, and that frame's earlier acknowledgement let a frame window's n answer a question it never saw, discarding the later edit. The server now sends the first frame drawn with a question new to that window whole (`Client::question_sent`, a sender restart), ties the id only to a frame really made, and keeps the earliest frame that showed that id, so a later redraw doesn't overwrite it and refuse a real answer.
+- Reload Theirs asked again put "This changed since you were asked." in front of the detail each time; it's put there once.
+- Tests, red first: `a_question_asked_again_in_the_same_pixels_waits_for_its_own_frame` (two n's with no acknowledgement close nothing and keep the later edit; the frame window answers once it has the re-ask's own frame), `a_question_asked_again_twice_says_it_changed_once`.
+
+## 2026-12-20 · A state window's Enter and Esc answer as the frame's do (Codex's batch 8 review, 4)
+
+- A question reached a state window with its labels and nothing else, and its pick started at the first button: Enter on Delete deleted where the frame window's dialog starts at Cancel, and Don't allow and Keep control turned into Allow once and Let agent drive. Esc looked for a button labelled Cancel, so it missed Keep control and OK.
+- The server now fills 1.30's `Question::default` with the frame dialog's starting pick and `cancel` with the first button that loses and allows nothing (`Choice::is_safe`: Cancel, Keep control, OK, Don't allow). The state window starts its pick at `default` and answers Esc with `cancel`. From a server that names no default, Enter answers only once the keys have moved the pick, and Esc only a Cancel.
+- Tests, red first: `enter_and_esc_answer_with_the_question_s_default_and_cancel` (window: Delete's Enter is Cancel, Keep control's Esc, OK's Esc; an older server's Enter waits for a pick), `a_question_carries_its_default_and_cancel` (server: Save changes? starts at Save, Esc is Cancel).
+
+## 2026-12-20 · A state window answers only the question on its screen (Codex's batch 8 review, 6)
+
+- Keys and presses looked at the latest replica before what was drawn: with Q1 drawn, Q2 put in its place and not yet drawn, an n carried Q2's id, which the server's check can't catch. The question now keeps what it drew and the screen it drew it on, and the client says when that is on the screen (`Window::presented`: the terminal after it flushes a frame, the workspace in front and uncovered; Desktop after it paints the state grid, not dimmed). Keys and presses answer only that question at that size; meanwhile they're taken and answer nothing.
+- A paste reached the window as typed text, so pasting "n" under Save changes? answered Don't Save; the frame route takes no paste in a dialog. Pastes go through `Window::paste`, which a question ignores.
+- The window tests' `batch` now only draws, as a client draws what came, and the state harness's client presents what it draws.
+- Test, red first: `only_the_question_on_the_screen_is_answered` (an n for Q2 not drawn, then drawn and not presented, answers nothing; a pasted n types nothing and answers nothing; after a resize nothing until drawn again; then n answers Q2).
 ## 2026-12-20 · Compass's views move into cellix-components (#115 step 5, b2)
 
 - `compass_view.rs` with its `brief` and `standing` parts is now `cellix_components::compass::view`; `give.rs` is `cellix_components::give`; `threads::wrap`/`wrap_in` with `row_breaks`, `cut_word` and `stretch` are `cellix_components::wrap`, as agreed with claude-panels. The old paths re-export them, so the frame route's code is unchanged. What the view said through cellix-review, all pure text over sent values, moved to `cellix-wire::compass`: `since`, `needs_said`, `sentence`, `plain`, `lower_first`, `clip`, `DAY`, `RunHistory`/`Series` (now deserialisable), `brief_actions::DEFER_DAYS`, `brief_synthesis::revision` and the harness file's name; cellix-review re-exports each. Components takes `unicode-segmentation`, as cellix does.
@@ -5985,6 +6003,27 @@ two-way old/new Hello, Resize and Summary fixtures. Neither was asked for this b
 - Test: `desktop_state_window_shows_a_programs_picture_once_its_bitmap_comes`, against a fake server. A shell's screen with a picture placed shows nothing there until its bitmap comes alone, then shows its pixels, and drops it once the server forgets it. Red first: the picture was drawn with no pixels before its bitmap. With only the redraw removed, the picture never showed.
 - Merged claude-state at 998cdf66 for this (4d5a469a), which also brings 1.31 highlighting. It is queued for int-040.
 - Unverified: a real program's picture in Desktop's state window. The test's server is a fake, and no scene shows a program with a picture yet.
+
+## 2026-12-20 · A state window's palette opens agents and terminals (#115, claude-dstate's Desktop tests)
+
+- On the state route, Desktop's `restart_saves_before_launch_and_rejoins_the_same_running_agent` and `dropped_ssh_views_restore_git_plain_and_alias_folders_and_their_agents` typed "Open Codex" into Ctrl+Shift+P and got "No matches". A state window's palette listed only what edits the file in front. And with no file open it sent commands to the shell, which ran none.
+- `commands::on_workspace` names what works on the workspace: Open Claude Code, Open Codex, Open Gemini CLI, New Terminal and Toggle Terminal. A state window's palette lists these and always sends them to the shell, even with a file in front. The server's `state_command` runs them there with or without a file open, as the frame route does. A command on the shell that works on a file is still refused, with the same words.
+- Tests:
+  - `the_palette_sends_the_agents_and_the_terminal_to_the_shell` (components): red, since nothing was sent.
+  - `the_palette_starts_a_terminal_in_a_window_with_no_file` (server, through the codec): an empty workspace's palette shows "Agent: Open Codex", and New Terminal starts a program the side pane shows. Red with the server's old refusal: no side pane came.
+- No wire change: `Action::Command` on the shell was in 1.16's shape already, only refused. An older server says it works on a file.
+- Unverified: claude-dstate's two Desktop tests on the state route; I'm handing them back to claude-dstate.
+
+## 2026-12-20 · The Task page drawn from cellix-components (#115)
+
+- `agent_task.rs`'s drawing is now `cellix_components::agent_task::View`. That covers the timeline, the step's side, the context bar, presses and scrolling, along with `clock`, `took`, `turn_key`, `wrap_name`, and `transcript::tokens`, which is re-exported where it was. The app's `TaskPage` derefs to the view and keeps what reads: the log, each turn's changes from git off the main thread, and the transcript's context. Its `show_task` and `show_latest` read the context after the view's.
+- The values moved to the wire, and their old homes re-export them:
+  - From cellix-review's `tasks` to `cellix_wire::review::tasks`: `Event`, the steps, `Task`, `plan_versions` and `now`. `Event::rank` and `Task::approved` are now pub.
+  - From cellix-agent to `cellix_wire::agent`: `AgentState` and `AgentEvent`.
+  - Components takes `libc` on unix for the local clock, as the app does.
+- Test: `a_task_page_draws_from_what_it_was_given` draws a task made in memory, with no log, git or transcript. It shows the name, the prompt, a changed file and its +12. It went red when the view ignored the changes it was given. The app's 22 Task tests pass unchanged.
+- Pixel-identical: I toured the 8 task scenes before (7908b582) and after. The pictures differ only in the clock times, since the stand-in tasks are stamped from when the tour ran, and in the words after a time on the same row, which shift with its width. The screens' text is the same with times masked. Air: 0 under 8 px in both. ui-expert not run, since nothing drawn changed.
+- Unverified: the Task page on the state route, which needs its values sent over the wire first. Next: todos.rs, now that `give` and `wrap` are in.
 ## 2026-12-20 · An answer that loses work waits 300 ms; a covered dialog and a same-display resize (Codex's recheck of ad643bff)
 
 - Codex closed the layout ids, PDF letters and modified keys, and found more timing paths: Linux's zero-time look misses waiting keys (1), the 4 ms input slice lets the Ack go with input still waiting (2), Desktop's first frame acknowledges and takes that update's input (4), and a resize and a press in one read use the old geometry (6). claude-2 chose one rule for all four: an answer that loses work (`Choice::loses_work`) is taken only once the dialog's buttons have stood, unmoved, for 300 ms (`DIALOG_ARM`). A key or press sooner dims its button until then; Escape and Cancel answer at once. The pick moving doesn't restart the time; the buttons moving does. The acknowledgement rules stay.
@@ -6037,7 +6076,30 @@ two-way old/new Hello, Resize and Summary fixtures. Neither was asked for this b
 - Wire stays at MINOR 32; 0.39's additions are gated by fields, not numbers. wire-1.32.bin re-blessed (its sample now carries `Seen` and a frame's `dialog`; it failed before the bless), and 0.39's wire-1.27.bin comes along as that version's file.
 - Unverified: a state window doesn't yet wait the 300 ms or report how long it has shown a question (in DESIGN); the Codex gaps from bde23a36 are claude-2's 0.40 to-do.
 
+## 2026-12-20 · int-040 (batch 5 and int-039 batch 10) merged into claude-surfaces; a test that raced the Timeline
 
+- The merge keeps both ways a new question gets a frame of its own (0.40's `question_sent`, which restarts the sender before the frame is made, and 0.39's `dialog_question`), and a state window's question now counts as on the screen only where the frame was really presented, as 0.39's acknowledgement does (`presented`, not a frame held back under a glide).
+- Test fixed, not weakened: `a_new_question_in_the_same_pixels_waits_for_a_frame_of_its_own` compared the whole screen before and after a question asked again, and under load the Timeline's git read, off the main thread, finished between the two looks ("Reading…", then "Not committed yet"). It now waits for the Timeline to read before the question is asked. It passed alone six times out of six; the failure was in a loaded verify. The test is in int-039 and int-040 too.
+
+## 2026-12-20 · A state window's question starts where it was asked, never on a loss (claude-review on ad94bb84)
+
+- `state_question` sent `default = confirm.selected`, which another window's arrow keys move: a state window that got the question later started where someone else had been pointing. The question now keeps the pick it was asked with (`Raised::start`), carried over when it's asked again.
+- And it never starts on what can't be taken back (`Choice::loses_work`, from 0.39, now in this tree): there it starts on the safe answer, or, where there's no Cancel, the first that loses nothing (Stop beside Keep Running starts on Keep Running).
+- Tests, red first: `a_question_s_default_is_where_it_started_not_another_window_s_pick` (was Some(1)), `a_question_starting_on_a_loss_defaults_to_its_safe_answer` (was (0, Some(1)); its no-Cancel case was (0, None) under the first rule, which took the start where there was no Cancel).
+- Next: #149, a state window's 300 ms wait and `Seen`.
+
+
+- Closes the last entry's unverified item. `live_desktop_state_window_draws_a_real_programs_picture` runs the CLI built here with `CELLIX_STATE=on` and `SHELL=/bin/sh`, and opens a terminal with `Run("Terminal: New Terminal")`, as Desktop's own controls send commands. The state window's palette lists only what edits a file, so it can't open one yet. The test clicks into the terminal in the side pane and types an echo, then a `printf` of a 2×2 kitty-graphics picture. It waits until the drawn window holds the picture's 16 RGBA bytes, still on the state route.
+- It is ignored by `harness/x desktop` (a real server and shell). The new `harness/x desktop-live [filter]` builds the CLI and runs Desktop's ignored tests named `live_`. It passes 4 of 4 here, in under 4 s. It goes red with `Held::fill` removed ("the picture never came").
+- Found on the way: a state window's keys reach a program only after a press in it. A terminal opened from elsewhere doesn't take them by itself, which may be intended. The state palette has no Terminal commands.
+- `harness/x desktop-state` is new. It runs Desktop's own tests (`desktop/src`, which `test-state` doesn't run) with `CELLIX_STATE=on`, so each view and each CLI a test starts take the state route. `state_gaps.py desktop` writes the failures to `target/desktop-state/gaps.md`, apart from the App list. claude-gate keeps a copy in its `.handover/desktop-state-gaps.md`, beside the App suite's list. First run: 265 passed and 10 failed. The failures are Ctrl+click and the pointer in the shell panel (4), the grid against its snapshot (2), Compass and the lead's Next in the project view (2), a restart rejoining its agent (1), and SSH views restoring their agents (1).
+- Next: those 10, on Desktop's side or with whoever owns the surface.
+
+## 2026-12-20 · The pointer over a Desktop state window is the window's own (#111)
+
+- On frames the server answers each mouse move with `ServerMsg::Pointer`. A state window takes its moves itself, so Desktop's pointer stayed the arrow. claude-state's `state::Client::pointer()` (4b5a6db0, merged as 521bcc04) says the shape for where the mouse last moved. Desktop now reads it after each input the window takes.
+- Test: `desktop_state_window_takes_its_pointer_from_the_window_at_once`, against the built CLI over a link 300 ms slow each way. It expects Text over the file's words, a hand over `notes.txt` (the tree's row), and Text again, each with no poll between the move and the read. Red first: Default where Text was wanted.
+- Unverified: the hand over a path in a program's output with Ctrl or Cmd held, which comes with claude-state's 1.33 (1b146136). Desktop's pointer_tests on the state route check it once that is merged.
 ## 2026-12-20 · A state window's editor and side pane are sheets on the frame
 
 - From claude-dstate's Desktop review (item 5, the frame route's rounded panel), taken on claude-surfaces' status row (cc526f12). On pictures, the editor (tabs and panes) and the side pane are each a rounded sheet (radius 28, edge `theme.border`) on the window's frame (`theme.activity`), as the frame route's sheets; the tree and the status row stand on the frame. They are drawn round the layout's areas at draw time (`window::sheet_edges`), so no rect moved: the status row, `Chrome.room` and the ◈ Compass button claude-gate is putting there are untouched. The line between editor and side pane is the frame, the side sheet starting half way into it. On cells nothing changes: the line stays a hairline.

@@ -224,6 +224,14 @@ impl LayoutRow {
 }
 
 impl Workspaces {
+    /// The screen just written is on the terminal: the workspace in front, if nothing covers
+    /// it, shows its state window's question (`Space::presented_state`).
+    pub fn presented_state(&mut self) {
+        if !self.choosing && self.layer.is_none() {
+            self.space_mut().presented_state();
+        }
+    }
+
     pub fn new(size: (u16, u16), machine: String, start: Starter) -> Self {
         Self {
             list: Vec::new(),

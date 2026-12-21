@@ -14867,34 +14867,6 @@
     "passes": true
   },
   {
-    "id": "desktop-state-reconnect-keeps-place",
-    "milestone": 17,
-    "title": "A Desktop state window whose slow link drops keeps showing its last grid, stale, and over a new link as slow finds the file and the line it was scrolled to again, never showing the file's top on the way (#111)",
-    "test": "desktop_state_window_keeps_its_place_across_a_slow_reconnect",
-    "passes": true
-  },
-  {
-    "id": "desktop-state-resize-from-held-lines",
-    "milestone": 17,
-    "title": "A Desktop state window resized over a link 300 ms slow each way lays out the lines it holds at the new size within one 60 Hz frame, its place kept, and the lines it lacked come after the round trip, never a wrong one (#111)",
-    "test": "desktop_state_window_resizes_from_the_lines_it_holds_over_a_slow_link",
-    "passes": true
-  },
-  {
-    "id": "desktop-state-program-pictures",
-    "milestone": 17,
-    "title": "A picture a program placed in a Desktop state window's side pane shows once its bitmap comes, even after its place and with nothing else changed, isn't drawn before, and goes when the server forgets it (#111, 1.30)",
-    "test": "desktop_state_window_shows_a_programs_picture_once_its_bitmap_comes",
-    "passes": true
-  },
-  {
-    "id": "desktop-state-real-program-picture-live",
-    "milestone": 17,
-    "title": "A real shell in a Desktop state window's side pane, typed into from the window, prints a kitty-graphics picture and the window draws its pixels, against the CLI built here (#111, 1.30; live, by harness/x desktop-live)",
-    "test": "live_desktop_state_window_draws_a_real_programs_picture",
-    "passes": true
-  },
-  {
     "id": "state-move-waits-for-its-line",
     "milestone": 17,
     "title": "End, Shift+End and other moves that measure a line not here yet wait for it, in order with the typing after them, so the typing lands where the move put the caret",
@@ -15025,41 +14997,6 @@
     "milestone": 17,
     "title": "Compass's views read what Compass read through one Source, so a replica of it, as a server sends a state window, draws the sidebar, a research project's page and All projects cell for cell as the window's own Compass does",
     "test": "compass_draws_a_replica_of_what_it_read_as_it_draws_itself",
-    "passes": true
-  },
-  {
-    "id": "compass-on-the-state-route",
-    "milestone": 17,
-    "title": "A state window that speaks 1.32 is sent what the workspace's Compass read, whole and again as it changes, and its presses act on the server: tracking the workspace from it tracks it there, and an agent's note it answers leaves what needs you on both",
-    "test": "compass_comes_to_a_state_window_and_its_presses_act_here",
-    "passes": true
-  },
-  {
-    "id": "compass-gated-on-1-32",
-    "milestone": 17,
-    "title": "A state window that speaks 1.31 isn't told of Compass, is never sent it in a snapshot or a batch as what's tracked changes, and its Compass press is refused",
-    "test": "a_window_from_before_compass_is_never_sent_it",
-    "passes": true
-  },
-  {
-    "id": "compass-brief-presses-on-the-state-route",
-    "milestone": 17,
-    "title": "A state window's presses in a Brief act on the server's Compass as its own window's do: on a workspace's preview, evidence it presses opens in the workspace, Refresh reads it again, a recommendation's action does nothing as in a preview, and deferring a selection is refused",
-    "test": "a_state_windows_brief_presses_act_on_the_servers_compass",
-    "passes": true
-  },
-  {
-    "id": "compass-views-in-components",
-    "milestone": 17,
-    "title": "Compass's sidebar and page draw in cellix-components from a replica of what a server sent, with nothing read from the machine they're drawn on, so a state window can draw them",
-    "test": "compass_draws_here_from_what_a_server_sent",
-    "passes": true
-  },
-  {
-    "id": "compass-presses-in-a-drawn-window",
-    "milestone": 17,
-    "title": "In a window that draws Compass from what its server sent, a press changes the window's own page, sidebar or selection there, sends what acts on the workspace as Compass presses (tracking, the look on opening a project, answers, a selection's action with what was picked), and says what the window doesn't carry yet",
-    "test": "a_press_on_compass_changes_the_windows_page_or_is_sent_to_the_server",
     "passes": true
   },
   {
@@ -15242,6 +15179,104 @@
     "milestone": 17,
     "title": "The note of other windows is chosen by the cells it takes, so a machine named in wide letters is never cut",
     "test": "a_wide_machine_name_in_the_note_is_never_cut",
+    "passes": true
+  },
+  {
+    "id": "state-status-room",
+    "milestone": 17,
+    "title": "On the state route the status row's words keep clear of the terminal's workspace chips, as the frame route's do",
+    "test": "the_status_row_leaves_the_workspace_chips_their_room",
+    "passes": true
+  },
+  {
+    "id": "state-status-ui-font",
+    "milestone": 17,
+    "title": "On the state route the status row is in the interface font, with what's said at the left and the caret's place at the right, as the frame route's",
+    "test": "the_status_row_says_where_the_caret_is_on_the_right_in_the_interface_font",
+    "passes": true
+  },
+  {
+    "id": "state-reask-own-frame",
+    "milestone": 17,
+    "title": "A question asked again in the same pixels gets a frame of its own, and only that frame's acknowledgement lets a frame window answer it",
+    "test": "a_question_asked_again_in_the_same_pixels_waits_for_its_own_frame",
+    "passes": true
+  },
+  {
+    "id": "reask-warning-once",
+    "milestone": 17,
+    "title": "A question asked again twice says once that its file changed since it was asked",
+    "test": "a_question_asked_again_twice_says_it_changed_once",
+    "passes": true
+  },
+  {
+    "id": "state-question-default-cancel",
+    "milestone": 17,
+    "title": "A state window's Enter and Esc answer with the question's default and cancel, as the frame window's dialog does; from an older server Enter waits for a pick the keys made",
+    "test": "enter_and_esc_answer_with_the_question_s_default_and_cancel",
+    "passes": true
+  },
+  {
+    "id": "server-question-default-cancel",
+    "milestone": 17,
+    "title": "The server sends a question with the frame dialog's starting pick and Esc's answer",
+    "test": "a_question_carries_its_default_and_cancel",
+    "passes": true
+  },
+  {
+    "id": "state-question-presented-only",
+    "milestone": 17,
+    "title": "A state window answers only the question it has put on the screen, at that size, and a paste never answers",
+    "test": "only_the_question_on_the_screen_is_answered",
+    "passes": true
+  },
+  {
+    "id": "desktop-state-reconnect-keeps-place",
+    "milestone": 17,
+    "title": "A Desktop state window whose slow link drops keeps showing its last grid, stale, and over a new link as slow finds the file and the line it was scrolled to again, never showing the file's top on the way (#111)",
+    "test": "desktop_state_window_keeps_its_place_across_a_slow_reconnect",
+    "passes": true
+  },
+  {
+    "id": "desktop-state-resize-from-held-lines",
+    "milestone": 17,
+    "title": "A Desktop state window resized over a link 300 ms slow each way lays out the lines it holds at the new size within one 60 Hz frame, its place kept, and the lines it lacked come after the round trip, never a wrong one (#111)",
+    "test": "desktop_state_window_resizes_from_the_lines_it_holds_over_a_slow_link",
+    "passes": true
+  },
+  {
+    "id": "desktop-state-program-pictures",
+    "milestone": 17,
+    "title": "A picture a program placed in a Desktop state window's side pane shows once its bitmap comes, even after its place and with nothing else changed, isn't drawn before, and goes when the server forgets it (#111, 1.30)",
+    "test": "desktop_state_window_shows_a_programs_picture_once_its_bitmap_comes",
+    "passes": true
+  },
+  {
+    "id": "compass-on-the-state-route",
+    "milestone": 17,
+    "title": "A state window that speaks 1.32 is sent what the workspace's Compass read, whole and again as it changes, and its presses act on the server: tracking the workspace from it tracks it there, and an agent's note it answers leaves what needs you on both",
+    "test": "compass_comes_to_a_state_window_and_its_presses_act_here",
+    "passes": true
+  },
+  {
+    "id": "compass-gated-on-1-32",
+    "milestone": 17,
+    "title": "A state window that speaks 1.31 isn't told of Compass, is never sent it in a snapshot or a batch as what's tracked changes, and its Compass press is refused",
+    "test": "a_window_from_before_compass_is_never_sent_it",
+    "passes": true
+  },
+  {
+    "id": "compass-brief-presses-on-the-state-route",
+    "milestone": 17,
+    "title": "A state window's presses in a Brief act on the server's Compass as its own window's do: on a workspace's preview, evidence it presses opens in the workspace, Refresh reads it again, a recommendation's action does nothing as in a preview, and deferring a selection is refused",
+    "test": "a_state_windows_brief_presses_act_on_the_servers_compass",
+    "passes": true
+  },
+  {
+    "id": "compass-views-in-components",
+    "milestone": 17,
+    "title": "Compass's sidebar and page draw in cellix-components from a replica of what a server sent, with nothing read from the machine they're drawn on, so a state window can draw them",
+    "test": "compass_draws_here_from_what_a_server_sent",
     "passes": true
   },
   {
@@ -15583,17 +15618,31 @@
     "passes": true
   },
   {
-    "id": "state-status-room",
+    "id": "state-question-default-where-asked",
     "milestone": 17,
-    "title": "On the state route the status row's words keep clear of the terminal's workspace chips, as the frame route's do",
-    "test": "the_status_row_leaves_the_workspace_chips_their_room",
+    "title": "A state window's question starts at the pick it was asked with, never where another window's arrows moved it since, and keeps it when asked again",
+    "test": "a_question_s_default_is_where_it_started_not_another_window_s_pick",
     "passes": true
   },
   {
-    "id": "state-status-ui-font",
+    "id": "state-question-default-never-a-loss",
     "milestone": 17,
-    "title": "On the state route the status row is in the interface font, with what's said at the left and the caret's place at the right, as the frame route's",
-    "test": "the_status_row_says_where_the_caret_is_on_the_right_in_the_interface_font",
+    "title": "A question that would start on an answer that can't be taken back starts on its safe answer, or with no Cancel the first that loses nothing",
+    "test": "a_question_starting_on_a_loss_defaults_to_its_safe_answer",
+    "passes": true
+  },
+  {
+    "id": "desktop-state-real-program-picture-live",
+    "milestone": 17,
+    "title": "A real shell in a Desktop state window's side pane, typed into from the window, prints a kitty-graphics picture and the window draws its pixels, against the CLI built here (#111, 1.30; live, by harness/x desktop-live)",
+    "test": "live_desktop_state_window_draws_a_real_programs_picture",
+    "passes": true
+  },
+  {
+    "id": "compass-presses-in-a-drawn-window",
+    "milestone": 17,
+    "title": "In a window that draws Compass from what its server sent, a press changes the window's own page, sidebar or selection there, sends what acts on the workspace as Compass presses (tracking, the look on opening a project, answers, a selection's action with what was picked), and says what the window doesn't carry yet",
+    "test": "a_press_on_compass_changes_the_windows_page_or_is_sent_to_the_server",
     "passes": true
   },
   {
@@ -15664,6 +15713,13 @@
     "milestone": 17,
     "title": "The server finds a state window's words through the whole file, past the lines it holds, finds them again after each edit, stops on Esc, and refuses a window before 1.33",
     "test": "find_in_a_file_is_answered_by_the_server_through_the_whole_file",
+    "passes": true
+  },
+  {
+    "id": "desktop-state-pointer",
+    "milestone": 17,
+    "title": "Over a Desktop state window the pointer is the window's own shape for where the mouse is (text over a file's words, a hand over its tab and the tree), at once over a link 300 ms slow each way (#111)",
+    "test": "desktop_state_window_takes_its_pointer_from_the_window_at_once",
     "passes": true
   }
 ]

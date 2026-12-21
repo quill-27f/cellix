@@ -17,8 +17,18 @@ use super::super::replica::Replica;
 #[derive(Clone, Debug, Default)]
 pub struct Asking {
     shown: Option<ObjectId>,
-    /// The button Enter answers with, the first until the keys move it.
+    /// The button Enter answers with: the question's default until the keys move it.
     pub selected: usize,
+    /// The keys moved the pick. A question from a server that names no default (before
+    /// 1.30) takes Enter only then, so Enter never answers with a button only its place
+    /// picked (Codex's batch 8 review, 4).
+    moved: bool,
+    /// The question last drawn, and the screen it was drawn on.
+    drawn: Option<(ObjectId, Rect)>,
+    /// The question, and screen, the person has seen: the last drawn once its client put it
+    /// on the screen. Keys and presses answer only that one, there, so input meant for one
+    /// question never answers the next, nor a layout moved since (Codex's batch 8 review, 6).
+    presented: Option<(ObjectId, Rect)>,
 }
 
 /// The question up, the first of those waiting, as a frame window shows the one asked.
@@ -61,17 +71,24 @@ fn shown<'a>(
     }
 }
 
-/// The question's safe answer: its Cancel, which is also Esc's.
+/// The question's safe answer, which is also Esc's: the one the server names (1.30), as
+/// Cancel, Keep control or Don't allow; from an older server, its Cancel.
 fn safe(question: &Question) -> Option<usize> {
-    (question.buttons.iter()).position(|b| b.label == "Cancel" && !b.destructive)
+    match question.cancel {
+        Some(cancel) => Some(cancel as usize)
+            .filter(|i| question.buttons.get(*i).is_some_and(|b| !b.destructive)),
+        None => (question.buttons.iter()).position(|b| b.label == "Cancel" && !b.destructive),
+    }
 }
 
 impl Asking {
-    /// Starts again at the first button for a question it hasn't shown.
+    /// Starts again at the question's default for a question it hasn't shown, as a frame
+    /// window's dialog starts at its pick.
     fn follow(&mut self, question: &Question) {
         if self.shown != Some(question.id) {
             self.shown = Some(question.id);
-            self.selected = 0;
+            self.selected = question.default.map_or(0, |d| d as usize);
+            self.moved = false;
         }
     }
 
@@ -87,9 +104,11 @@ impl Asking {
     ) -> bool {
         let Some(question) = asked(replica) else {
             self.shown = None;
+            self.drawn = None;
             return false;
         };
         self.follow(question);
+        self.drawn = Some((question.id, screen));
         let (lines, buttons) = parts(look.measure, screen, question);
         let selected = self.selected.min(buttons.len().saturating_sub(1));
         let dialog = shown(question, &lines, &buttons, selected);
@@ -97,6 +116,18 @@ impl Asking {
         grid.caret = None;
         grid.cursor = None;
         true
+    }
+
+    /// What was last drawn is on the screen now.
+    pub fn presented(&mut self) {
+        self.presented = self.drawn;
+    }
+
+    /// The question up, if it's the one presented on `screen`: input in the meantime, between
+    /// a question coming and its being seen, answers nothing.
+    fn seen<'a>(&self, replica: &'a Replica, screen: Rect) -> Option<&'a Question> {
+        asked(replica)
+            .filter(|q| self.presented == Some((q.id, screen)) && self.shown == Some(q.id))
     }
 
     /// The question and the answer a key gives, as a frame window's dialog takes keys: Enter
@@ -111,8 +142,7 @@ impl Asking {
         screen: Rect,
         key: Key,
     ) -> Option<(ObjectId, usize)> {
-        let question = asked(replica)?;
-        self.follow(question);
+        let question = self.seen(replica, screen)?;
         let (lines, buttons) = parts(measure, screen, question);
         let dialog = shown(question, &lines, &buttons, self.selected);
         let on = dialog::shown(measure, screen, &dialog);
@@ -122,14 +152,16 @@ impl Asking {
         let picked = match key {
             // A state window's answers are the question's buttons: Esc is its Cancel.
             Key::Esc => safe(question),
-            Key::Enter => pick,
+            Key::Enter => pick.filter(|_| question.default.is_some() || self.moved),
             Key::Right | Key::Down | Key::Tab if count > 0 => {
                 self.selected = on[at(self.selected).map_or(0, |a| (a + 1) % count)];
+                self.moved = true;
                 None
             }
             Key::Left | Key::Up | Key::BackTab if count > 0 => {
                 let back = at(self.selected).map_or(count - 1, |a| (a + count - 1) % count);
                 self.selected = on[back];
+                self.moved = true;
                 None
             }
             Key::Char('y' | 'Y') => Some(0),
@@ -153,8 +185,7 @@ impl Asking {
         screen: Rect,
         at: (f32, f32),
     ) -> Option<(ObjectId, usize)> {
-        let question = asked(replica)?;
-        self.follow(question);
+        let question = self.seen(replica, screen)?;
         let (lines, buttons) = parts(measure, screen, question);
         let dialog = shown(question, &lines, &buttons, self.selected);
         dialog::pressed(measure, screen, &dialog, at).map(|i| (question.id, i))

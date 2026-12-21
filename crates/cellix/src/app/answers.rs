@@ -19,6 +19,9 @@ pub(crate) struct Raised {
     pub dirty: Vec<(ObjectId, u64)>,
     /// Asked again because what it was about changed since it was first asked.
     pub reasked: bool,
+    /// The button the question started at as it was asked: a window that gets it later
+    /// starts there, not where another window's arrows have moved the pick since.
+    pub start: usize,
 }
 
 impl App {
@@ -39,6 +42,7 @@ impl App {
             target,
             dirty: self.unsaved_now(),
             reasked: false,
+            start: self.asking.as_ref().map_or(0, |c| c.selected),
         });
         self.question_seen.borrow_mut().clear();
         self.question_drawn.borrow_mut().clear();
@@ -147,13 +151,18 @@ impl App {
                         app.put_question(confirm);
                     }
                 }
-                if let Some(raised) = app.raised.as_mut() {
-                    raised.reasked = true;
+                if let Some(again) = app.raised.as_mut() {
+                    again.reasked = true;
+                    // Where it started when first asked, not where the pick has moved since.
+                    again.start = raised.start;
                 }
-                // In words of its own, so it doesn't read as the question already answered.
-                if let Some(confirm) = app.asking.as_mut() {
-                    confirm.detail =
-                        format!("This changed since you were asked. {}", confirm.detail);
+                // In words of its own, so it doesn't read as the question already answered;
+                // once, though it's asked again and again (Codex's batch 8 review, 1).
+                const AGAIN: &str = "This changed since you were asked. ";
+                if let Some(confirm) = app.asking.as_mut()
+                    && !confirm.detail.starts_with(AGAIN)
+                {
+                    confirm.detail = format!("{AGAIN}{}", confirm.detail);
                 }
                 Err("The files changed since this was asked: asked again".into())
             } else {

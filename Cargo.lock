@@ -883,6 +883,7 @@ name = "cellix-agent"
 version = "0.38.3"
 dependencies = [
  "cellix-review",
+ "cellix-wire",
  "dunce",
  "getrandom 0.3.4",
  "libc",
@@ -902,6 +903,7 @@ dependencies = [
  "cellix-render",
  "cellix-wire",
  "emojis",
+ "libc",
  "serde",
  "serde_json",
  "sha2",
