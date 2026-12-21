@@ -15765,6 +15765,13 @@
     "passes": true
   },
   {
+    "id": "state-server-suggest-language-server",
+    "milestone": 17,
+    "title": "A state window's suggestions take in the language server's words when it answers, asked at that window's caret with a tag of its own so no frame view takes them, and Tab puts one in",
+    "test": "a_language_servers_words_join_a_state_windows_suggestions",
+    "passes": true
+  },
+  {
     "id": "state-server-open-file-at-line",
     "milestone": 17,
     "title": "A file a state window's client opens by name and line (OpenFile, as Desktop's Ctrl+click in its shell panel sends) comes to the front of that window with its caret on the line, the server telling it which document; a window before 1.33 isn't told",

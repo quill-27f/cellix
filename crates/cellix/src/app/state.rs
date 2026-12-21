@@ -317,12 +317,13 @@ impl App {
     /// What completes the word before byte `at` of document `id`, as typing there on frames
     /// suggests, and how many characters before `at` a picked one takes the place of (1.33).
     /// A state window shows no page, so prose suggests as its text does on frames; `forced`
-    /// is Complete's ask.
+    /// is Complete's ask, and `symbols` the language server's words, once it has answered.
     pub(crate) fn state_suggest(
         &self,
         id: ObjectId,
         at: u64,
         forced: bool,
+        symbols: &[String],
     ) -> Result<(Vec<cellix_lang::complete::Candidate>, usize), String> {
         let index = self.state_index(id).ok_or("That file was closed")?;
         let buffer = &self.editors[index].buffer;
@@ -332,11 +333,49 @@ impl App {
             return Err("That place isn't in the file any more".into());
         }
         let head = rope.byte_to_char(at);
-        let Some((items, from)) = self.suggestions_at(index, head, (forced, false), &[]) else {
+        let Some((items, from)) = self.suggestions_at(index, head, (forced, false), symbols) else {
             return Ok((Vec::new(), 0));
         };
         let start = from.unwrap_or_else(|| buffer.word_at(head).0).min(head);
         Ok((items, head - start))
+    }
+
+    /// Asks the language server of document `id`'s language what completes the word before
+    /// byte `at`, as a frame's typing does, with the text as it is now: the answer comes as
+    /// `state_symbols` under the tag returned, with the document's revision it was asked at.
+    /// None where no server runs for it.
+    pub(crate) fn state_ask_symbols(&mut self, id: ObjectId, at: u64) -> Option<(u64, u64)> {
+        let index = self.state_index(id)?;
+        let editor = &mut self.editors[index];
+        if editor.large() {
+            return None;
+        }
+        let path = editor.buffer.path()?.to_path_buf();
+        let client = Registry::language_name(&path).and_then(|l| self.servers.get_mut(l))?;
+        let rope = editor.buffer.rope();
+        let at = usize::try_from(at)
+            .ok()
+            .filter(|at| *at <= rope.len_bytes())?;
+        let head = rope.byte_to_char(at);
+        let line = rope.char_to_line(head);
+        let column = head - rope.line_to_char(line);
+        // The server answers about the text it holds: the letter just typed goes first.
+        let revision = editor.buffer.revision();
+        if editor.synced != revision {
+            client.change(&path, &editor.buffer.text());
+            editor.synced = revision;
+        }
+        self.state_symbols_asked += 1;
+        let tag = self.state_symbols_asked;
+        client.completion_for(&path, line, column, tag);
+        Some((tag, revision))
+    }
+
+    /// The language server's words for the ask tagged `tag`, once they've come.
+    pub(crate) fn state_symbols_for(&self, tag: u64) -> Option<&[String]> {
+        (self.state_symbols.iter())
+            .find(|(t, _)| *t == tag)
+            .map(|(_, words)| words.as_slice())
     }
 
     /// Opens a file from the workspace's folder, and says which document it is.

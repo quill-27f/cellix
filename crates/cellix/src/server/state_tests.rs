@@ -885,6 +885,113 @@ fn suggestions_are_ranked_by_the_server_from_every_open_file_and_a_papers_keys()
     assert_eq!(text.lines().nth(2), Some("See \\ref{sec:intro"));
 }
 
+/// A stand-in language server that offers one word wherever it's asked, and says which line
+/// and column it was asked at in a file beside it.
+const OFFERING_SERVER: &str = r#"
+import json, sys, os
+def read():
+    n = 0
+    while True:
+        h = sys.stdin.buffer.readline()
+        if not h: sys.exit()
+        h = h.strip()
+        if not h: break
+        if h.lower().startswith(b"content-length:"): n = int(h.split(b":")[1])
+    return json.loads(sys.stdin.buffer.read(n))
+def send(m):
+    b = json.dumps(m).encode()
+    sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n" % len(b) + b)
+    sys.stdout.buffer.flush()
+while True:
+    m = read()
+    method, i = m.get("method"), m.get("id")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": i, "result": {"capabilities": {}}})
+    elif method == "textDocument/completion":
+        p = m["params"]["position"]
+        with open(os.path.join(os.path.dirname(__file__), "asked.txt"), "a") as f:
+            f.write("%d:%d\n" % (p["line"], p["character"]))
+        send({"jsonrpc": "2.0", "id": i, "result": [{"label": "count_of_rows"}]})
+    elif i is not None:
+        send({"jsonrpc": "2.0", "id": i, "result": None})
+"#;
+
+/// The language server's words come to a state window's list as they do to a frame's: the
+/// window asks once, the server's own words come at once, and the language server's join them
+/// when it answers, asked at the window's caret, not at another view's (1.33).
+#[test]
+fn a_language_servers_words_join_a_state_windows_suggestions() {
+    use cellix_wire::state::SuggestionKind;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    std::fs::write(root.join("server.py"), OFFERING_SERVER).unwrap();
+    std::fs::create_dir(root.join(".cellix")).unwrap();
+    let settings = serde_json::json!({"language_servers": {
+        "Rust": ["python3", "-I", root.join("server.py")]
+    }});
+    std::fs::write(root.join(".cellix/settings.json"), settings.to_string()).unwrap();
+    std::fs::write(
+        root.join("main.rs"),
+        "fn main() {\n    let counter = 1;\n}\n",
+    )
+    .unwrap();
+    let mut app = App::new(root.clone(), (100, 30));
+    app.open(&root.join("main.rs")).unwrap();
+    let mut core = Core::new(app, None);
+    let mut client = StateClient::attach(&mut core, (80, 12));
+    settle(&mut core, &mut [&mut client]);
+    let shown = |client: &StateClient| {
+        (client.state.window.suggesting.as_ref()).map(|s| {
+            (s.items.iter())
+                .map(|i| (i.label.clone(), i.kind))
+                .collect::<Vec<_>>()
+        })
+    };
+    let area = client.state.window.layout().panes[0];
+    client.input(Input::Mouse {
+        kind: MouseKind::Left,
+        steps: 1,
+        x: f32::from(area.x + 5) + 0.5,
+        y: f32::from(area.y + 2) + 0.5,
+        mods: Mods::default(),
+    });
+    client.typed("cou");
+    settle_until(&mut core, &mut [&mut client], |c| {
+        shown(c[0]).is_some_and(|s| s.iter().any(|(_, k)| *k == SuggestionKind::Symbol))
+    });
+    let items = shown(&client).unwrap();
+    assert!(
+        items.contains(&("count_of_rows".into(), SuggestionKind::Symbol)),
+        "{items:?}"
+    );
+    assert!(
+        items.contains(&("counter".into(), SuggestionKind::Word)),
+        "{items:?}"
+    );
+    let grid = text_of(&client.grid);
+    assert!(
+        grid.contains("count_of_rows") && grid.contains("symbol"),
+        "{grid}"
+    );
+    // Asked where the window's caret is, after "cou" on the third line.
+    let asked = std::fs::read_to_string(root.join("asked.txt")).unwrap();
+    assert_eq!(asked.lines().last(), Some("2:3"), "{asked}");
+
+    // Tab puts it in, on the server too.
+    let at = items
+        .iter()
+        .position(|(l, _)| l == "count_of_rows")
+        .unwrap();
+    for _ in 0..at {
+        client.key(Key::Down, false);
+    }
+    client.key(Key::Tab, false);
+    settle(&mut core, &mut [&mut client]);
+    let id = client.state.window.active().unwrap();
+    let text = core.app().state_buffer(id).unwrap().text();
+    assert_eq!(text.lines().nth(2), Some("count_of_rows}"));
+}
+
 /// A file the client names by path and line (Desktop's Ctrl+click on `docs/plan.txt:2` in its
 /// shell panel sends `WireCommand::OpenFile`) comes to the front of that state window with its
 /// caret on the line, as on frames: the server says which document it opened, to that window

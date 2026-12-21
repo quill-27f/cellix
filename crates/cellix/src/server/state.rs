@@ -123,6 +123,19 @@ pub(super) struct Link {
     pub searches: bool,
     /// Its client asks what completes a word (1.33).
     pub suggests: bool,
+    /// Its last such ask that the language server hasn't answered yet.
+    symbols_owed: Option<SymbolsOwed>,
+}
+
+/// A window's ask for what completes a word that the language server answers later: its words
+/// join the server's own, sent again, once it has, while the document is as it was asked.
+#[derive(Debug)]
+struct SymbolsOwed {
+    tag: u64,
+    id: ObjectId,
+    at: u64,
+    forced: bool,
+    revision: u64,
 }
 
 /// The edits made through state clients' actions: revision of a document → (client key,
@@ -362,6 +375,7 @@ impl Link {
             opens_from: false,
             searches: false,
             suggests: false,
+            symbols_owed: None,
         }
     }
 
@@ -719,6 +733,7 @@ impl Link {
             Instant::now(),
         ));
         changes.extend(self.programs.changes(app, &mut budget));
+        changes.extend(self.symbols_came(app));
         changes.extend(self.compass.change(app, Instant::now()));
         if changes.is_empty() && self.through == self.told_through {
             return None;
@@ -733,6 +748,21 @@ impl Link {
             through: self.through,
             changes,
         })
+    }
+
+    /// The words of this window's last ask for what completes a word, the language server's
+    /// with the server's own, once the language server has answered it: as the list it was
+    /// sent at once, ranked again. Nothing where it had nothing to add, or where the document
+    /// moved on since, whose next ask is answered instead.
+    fn symbols_came(&mut self, app: &App) -> Option<Change> {
+        let words = app.state_symbols_for(self.symbols_owed.as_ref()?.tag)?;
+        let owed = self.symbols_owed.take()?;
+        let now = app.state_buffer(owed.id).map(Buffer::revision);
+        if words.is_empty() || now != Some(owed.revision) {
+            return None;
+        }
+        let (items, typed) = (app.state_suggest(owed.id, owed.at, owed.forced, words)).ok()?;
+        Some(suggestions(owed.id, items, typed))
     }
 
     /// Takes an action under this client's view. Edits are moved past others' edits made
@@ -840,22 +870,28 @@ impl Link {
                 None => Err((Outcome::Rejected, "That file isn't open here".into())),
             },
             // 1.33's suggestions, ranked as on frames, to this window alone. A word typed
-            // into an edit the server moved past others' is placed as that edit was.
+            // into an edit the server moved past others' is placed as that edit was. The
+            // language server is asked too, and its words follow when it answers.
             Action::Suggest { at, forced } if self.suggests => {
-                let found = rebase(app, origins, self.key, &act, at, 0)
-                    .and_then(|at| app.state_suggest(id, at, forced));
+                let at = rebase(app, origins, self.key, &act, at, 0);
+                let found = (at.clone()).and_then(|at| app.state_suggest(id, at, forced, &[]));
+                self.symbols_owed = match (&found, at) {
+                    (Ok(_), Ok(at)) => {
+                        (app.state_ask_symbols(id, at)).map(|(tag, revision)| SymbolsOwed {
+                            tag,
+                            id,
+                            at,
+                            forced,
+                            revision,
+                        })
+                    }
+                    _ => None,
+                };
                 let (items, typed, result) = match found {
                     Ok((items, typed)) => (items, typed, Ok(())),
                     Err(why) => (Vec::new(), 0, Err((Outcome::Rejected, why))),
                 };
-                let items = (items.into_iter())
-                    .map(|c| Suggestion {
-                        kind: kind_of(c.source),
-                        label: c.label,
-                    })
-                    .collect();
-                let typed = u32::try_from(typed).unwrap_or(u32::MAX);
-                (self.programs.pending).push(Change::Suggestions { id, typed, items });
+                (self.programs.pending).push(suggestions(id, items, typed));
                 result
             }
             Action::Find(query) if self.programs.on() => app
@@ -895,6 +931,19 @@ impl Link {
 /// lands in the document as it is now: moved past every edit since by anyone else, each
 /// first moved past the client's own edits after it. Overlapping one is a conflict.
 /// Where a suggested word came from, as the wire says it.
+/// Words that complete the one before the caret in document `id`, as a window's list takes
+/// them, and how many characters before the caret a picked one takes the place of.
+fn suggestions(id: ObjectId, items: Vec<cellix_lang::complete::Candidate>, typed: usize) -> Change {
+    let items = (items.into_iter())
+        .map(|c| Suggestion {
+            kind: kind_of(c.source),
+            label: c.label,
+        })
+        .collect();
+    let typed = u32::try_from(typed).unwrap_or(u32::MAX);
+    Change::Suggestions { id, typed, items }
+}
+
 fn kind_of(source: cellix_lang::complete::Source) -> SuggestionKind {
     use cellix_lang::complete::Source;
     match source {

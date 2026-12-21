@@ -6050,8 +6050,15 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   a press elsewhere closes it. To keep a letter's cost to its edit's, it doesn't ask while
   typing into a word's start or middle, where the word would complete itself (Complete still
   does), and once nothing completes the word typed so far it doesn't ask again as the word
-  grows, since ranking matches its letters in order. The language server's words are the frame
-  route's alone yet.
+  grows, since ranking matches its letters in order. The language server is asked too, at the
+  window's caret, with a tag of its own (`Client::completion_for`, answered as
+  `LspEvent::CompletionFor`), so its answer goes to the window that asked and never to a frame
+  view's list. The server's own words go at once; when the language server answers the
+  window's last ask, while the document is as it was asked, the list is sent again with its
+  words ranked in, as a frame's grows when its language server answers. An answer that comes
+  after the document moved on is dropped: the window's next ask is answered instead. So a word
+  only the language server knows, typed on past an empty list faster than it answers, comes
+  with Complete. No wire change: a window takes a later `Suggestions` for the ask it made.
 - **A link's menu in a program's output.** A plain secondary press on what a program's output
   names opens the frame route's link menu under the pointer: Open Link and Copy Link on a web
   address, Open File and Copy Path on a word that looks like a file. The menu is the frame
