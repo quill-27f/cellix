@@ -98,6 +98,8 @@ EXPECT = {
     "108-terminal-ask": "FAILED",
     "108-terminal-state": "FAILED",
     "108-terminal-state-light": "FAILED",
+    "108-terminal-state-editor": "FAILED",
+    "108-terminal-state-editor-light": "FAILED",
     "108-terminal-ask-hover": "FAILED",
     "108-terminal-find": "FAILED",
     "108-terminal-find-first": "1 of ",
@@ -5452,6 +5454,14 @@ with scene_home.tour_root(binary) as made:
         with tempfile.TemporaryDirectory(prefix="cx") as cache:
             shoot(name, [["keys", CTRL("j")], ["wait", 1.5], ["keys", failing], ["wait", 1.0]],
                   CODE_FILE, size="150x44", env={**in_shell(cache), "CELLIX_STATE": "on"}, **light)
+    # Back in the editor, shorter than its file: the caret's line marked, its number
+    # emphasised, and the scrollbar's thumb in the pane's last column.
+    for name, light in (("108-terminal-state-editor", {}),
+                        ("108-terminal-state-editor-light", {"background": "eff1f5"})):
+        with tempfile.TemporaryDirectory(prefix="cx") as cache:
+            shoot(name, [["keys", CTRL("j")], ["wait", 1.5], ["keys", failing], ["wait", 1.0],
+                         ["click", ["bounded queue"]], ["wait", 0.5]],
+                  CODE_FILE, size="150x20", env={**in_shell(cache), "CELLIX_STATE": "on"}, **light)
     shoot("108-terminal-ask-hover", [*selected, ["move", *OUTPUT_ASK], ["wait", 0.4]], CODE_FILE,
           size="150x44", env=in_shell(caches[1]))
     # Find, with the keyboard in the terminal: what it printed is searched and marked.

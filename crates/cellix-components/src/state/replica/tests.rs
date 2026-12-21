@@ -11,6 +11,7 @@ fn start() -> Replica {
         version: VERSION,
         epoch: 4,
         kinds: vec!["Shell".into(), "Document".into()],
+        minor: 0,
     })
 }
 

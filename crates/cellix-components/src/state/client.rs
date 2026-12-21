@@ -143,6 +143,11 @@ impl Client {
         self.window.presented();
     }
 
+    /// The pointer's shape over what's under it, as the frame route's server would say it.
+    pub fn pointer(&self) -> cellix_wire::Pointer {
+        self.window.pointer(&self.replica)
+    }
+
     /// The window's new size, and the lines it now wants.
     pub fn resize(&mut self, size: (u16, u16)) -> Vec<Out> {
         if self.window.size == size {

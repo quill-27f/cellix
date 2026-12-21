@@ -15630,5 +15630,75 @@
     "title": "A question that would start on an answer that can't be taken back starts on its safe answer, or with no Cancel the first that loses nothing",
     "test": "a_question_starting_on_a_loss_defaults_to_its_safe_answer",
     "passes": true
+  },
+  {
+    "id": "desktop-state-real-program-picture-live",
+    "milestone": 17,
+    "title": "A real shell in a Desktop state window's side pane, typed into from the window, prints a kitty-graphics picture and the window draws its pixels, against the CLI built here (#111, 1.30; live, by harness/x desktop-live)",
+    "test": "live_desktop_state_window_draws_a_real_programs_picture",
+    "passes": true
+  },
+  {
+    "id": "compass-presses-in-a-drawn-window",
+    "milestone": 17,
+    "title": "In a window that draws Compass from what its server sent, a press changes the window's own page, sidebar or selection there, sends what acts on the workspace as Compass presses (tracking, the look on opening a project, answers, a selection's action with what was picked), and says what the window doesn't carry yet",
+    "test": "a_press_on_compass_changes_the_windows_page_or_is_sent_to_the_server",
+    "passes": true
+  },
+  {
+    "id": "state-pane-current-line",
+    "milestone": 17,
+    "title": "A state window's editor marks the caret's line on the current-line ground and emphasises its number, while it has the keyboard",
+    "test": "the_carets_line_is_marked_and_its_number_emphasised",
+    "passes": true
+  },
+  {
+    "id": "state-pane-scrollbar",
+    "milestone": 17,
+    "title": "A state window's editor shows a scrollbar thumb for a file longer than the pane, which moves as it scrolls, and its code stops short of it",
+    "test": "a_pane_shows_how_much_of_its_file_it_shows_with_a_scrollbar",
+    "passes": true
+  },
+  {
+    "id": "state-sheets-on-the-frame",
+    "milestone": 17,
+    "title": "On pictures, a state window's editor and side pane are rounded sheets on the window's frame, with the frame between them, and none on cells",
+    "test": "the_editor_and_the_side_pane_are_sheets_on_the_frame",
+    "passes": true
+  },
+  {
+    "id": "state-window-pointer",
+    "milestone": 17,
+    "title": "A state window says the pointer's shape over what's under it, as the frame route does: a bar over text, a hand over tabs and the tree, the two-way arrow on the side pane's line and while it's dragged",
+    "test": "the_pointer_says_what_a_press_does_where_it_is",
+    "passes": true
+  },
+  {
+    "id": "state-window-pointer-in-terminal",
+    "milestone": 17,
+    "title": "The terminal client takes a state window's pointer after each input, as it takes a frame window's from the server, and sets it by OSC 22",
+    "test": "a_state_window_says_its_pointer_over_the_file_and_the_tree",
+    "passes": true
+  },
+  {
+    "id": "state-window-open-from-program",
+    "milestone": 17,
+    "title": "A Ctrl or Cmd press on a path or web address in a state window's program asks the server to open it (wire 1.33), puts the document it opened in front with the caret on the line named, reads a path run on past the row's edge whole, shows a hand over them with Ctrl held, and asks an older server to open the file without the line",
+    "test": "a_ctrl_press_on_a_path_in_a_programs_output_opens_it_at_its_line",
+    "passes": true
+  },
+  {
+    "id": "state-server-open-from-program",
+    "milestone": 17,
+    "title": "The server opens what a state window's program names from the program's folder and tells that window which document, refusing a name that is no file and a window before 1.33",
+    "test": "open_from_a_program_puts_the_file_it_names_in_front_at_its_line",
+    "passes": true
+  },
+  {
+    "id": "wire-start-minor",
+    "milestone": 17,
+    "title": "A state start names the server's minor from 1.33, and one from before reads as 0",
+    "test": "a_start_from_before_1_33_reads_as_minor_0",
+    "passes": true
   }
 ]

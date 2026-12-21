@@ -565,6 +565,7 @@ impl Core {
             new.tree = state_tree::TreeLink::new(hello.minor >= state::TREE_MINOR);
             new.refusals_named = hello.minor >= state::PROGRAM_MINOR;
             new.colours = hello.minor >= state::COLOUR_MINOR;
+            new.opens_from = hello.minor >= state::OPEN_FROM_MINOR;
             new.programs = state_program::ProgramLink::new(
                 hello.minor >= state::PROGRAM_MINOR,
                 hello.display.link,

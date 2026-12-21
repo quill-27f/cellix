@@ -5507,6 +5507,17 @@ on: what they say about a project (`since`, `needs_said`, a brief's `revision`) 
 `cellix-wire::compass` from what was sent. `cellix::compass_view`, `give` and
 `threads::{wrap, wrap_in}` re-export them.
 
+A window that draws Compass from a replica takes its presses with
+`cellix_components::compass::press::take`. What's the window's own, as on the frame route, stays
+there: its page (which project, view, event, row, the Runs view's pick, the Brief's selection and
+what it shows), and its sidebar's research box. What acts on the workspace goes to the server as
+`Press`es: opening a tracked project sends `Looked`, and acting on a Brief's selection sends the
+recommendations picked. When the person last looked at each project comes in `Shown::seen`, so a
+page opened in the window counts "Since you last looked" from where the server's window would.
+What the route doesn't carry yet (charting a run, opening a project's file from the page, Give's
+menu, Discuss, a recommendation's to-do, answering every note at once, Manage harness, Settings)
+is said in the window, never dropped.
+
 From 1.32 a state window is sent Compass as an object, `Object::Compass` (`COMPASS`, id 3),
 whole: `cellix_wire::compass::Shown`, which is a replica's contents but for figures' pixels. It
 comes in the window's first snapshot and again as `Change::Compass` whenever it changed. The
@@ -5645,6 +5656,30 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   it's drawn: whether a hunk is in git's index, through the `index` function the app gives
   it (`cellix_review::index_text`). A state window's Review will have that, the test runs and
   the files and diff from its replica, in a later wire minor.
+- The Comments pane is a component (`cellix_components::threads`): the list's head, each
+  card with its quote, words, answers, pills and buttons, the comment being written with its
+  emoji, the bulk rows, where a press lands, and the rows kept between frames (`Laid`). The
+  app's `threads` re-exports it whole. A thread's values (`Thread`, `Reply`, `About`, a
+  verdict, a polish, where a remote reply was posted) and the pure ways of finding a quote in
+  changed text are in `cellix_wire::review::threads`; cellix-review keeps loading and saving
+  them and re-exports the rest. Emoji's names and suggestions (`emoji`, with the `emojis`
+  table) and where remote docs are kept (`remote`) came along; the emoji picker stays the app's.
+  A card's Markdown is behind a trait the client fills, `markdown::Markdown`, given as
+  `View::markdown`, with its rows as `markdown::PageRow`. The terminal and the frame route fill
+  it with `card_page::Pages`, which lays the words out with `rendered` and colours code with
+  the grammars, as before: those stay out of cellix-components, which every client builds. A
+  client without them, as Desktop's state route is until rendered Markdown has a light home
+  (later 0.40 work), gives `markdown::Plain`, and a card shows its words as written, broken
+  where its rows end.
+- Settings is a component (`cellix_components::settings_page`): its sections, the filter,
+  every card, switch and keycap, the layouts' miniatures (`Miniature`, which the app's layouts
+  builds from their cuts), where a press lands and how focus steps. What's on the machine
+  reaches it as values (`Found`: the agents on the PATH and their hooks, the terminal
+  browser, and each language server's state and what Install would do), which the app looks
+  for (`settings_page::look`) and a state window would be sent. The tables it lists came along:
+  the language servers and their ways to install (`servers`; installing stays in the app's
+  `install`), the agents Cellix knows (`agents`), and the person's own agents, the choices a
+  setting can name and which file each setting is saved in (`settings`).
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as
@@ -5657,7 +5692,10 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   open the palette takes every key and press, under the question. A command picked goes as
   `Action::Command` by its id to the file in front. Select All and the next or previous tab
   are the window's own and send nothing. A state window lists only the commands whose work it
-  can show: those that edit or save the file in front and those it does itself. The rest open
+  can show: those that edit or save the file in front, those it does itself, and those that
+  work on the workspace (`commands::on_workspace`: the agents and the terminal, whose programs
+  its side pane shows). Those go to the shell, which runs them with or without a file open:
+  sent to the file in front, an empty window had nowhere to send Open Codex. The rest open
   surfaces of the server's own view, or act on its process, as Quit would. It can't know what
   the server can run now, so it lists those commands whether or not the file takes them, and
   the server's refusal is said on the status row. The commands picked lately are the window's
@@ -5815,6 +5853,47 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   the file in front). The line between them drags. Below the compact width (70 columns) the
   pane takes the whole window while it has the keyboard, and gives it back when it hasn't.
   A question over the window comes first: it takes keys and presses before the pane.
+- **The editor pane's marks.** As the frame route's editor draws them: the caret's line, while
+  the pane has the keyboard, on the theme's current-line ground across the whole pane, under
+  the scrollbar too, with its number emphasised; and, for a file longer than the pane, a
+  scrollbar thumb in the pane's last column, as long against it as the pane is to the file.
+  The code stops a column short of that column, so it never meets the thumb or the line or
+  edge beside the pane. Painted, the thumb stands a quarter row inside its ends, at the left
+  of its column, clear of the pane's right.
+- **Sheets on the frame.** On pictures, as the frame route's sheets: the editor (its tabs and
+  panes) and the side pane are each a rounded sheet (radius 28, the sheet's line
+  `theme.border`) on the window's frame (`theme.activity`), which the tree and the status row
+  stand on. Nothing moves for them: they are drawn round the layout's areas, so the status
+  row, `Chrome.room` and what stands on them stay as they were. The line between editor and
+  side pane is the frame, the side sheet starting half way into it, a gap as the frame
+  route's. The side pane's program stands a column clear of the window's edge as well as of
+  its line. On cells there are no sheets: the line between them stays a hairline.
+- **The pointer.** A state window takes the pointer's moves itself, so it says the pointer's
+  shape (`state::Client::pointer`), as a frame window's server sends `ServerMsg::Pointer`,
+  by the frame route's rules (`App::pointer`): a bar over the editor's text and a program's,
+  a hand over the tab rows and the tree, the two-way arrow on the side pane's line and while
+  it's dragged, and the arrow elsewhere and under a question or the palette. Clients read it
+  after each input: the terminal client sets it by OSC 22 as it does a frame's, and Desktop
+  sets its cursor.
+- **Opening what a program's output names (1.33).** A Ctrl or Cmd press on the side pane's
+  program opens what its output names there, as a Ctrl+press does on frames, even in a
+  program that takes the mouse. The window reads the words (`ProgramPart::named_at`) with
+  the frame route's own finders, now in `cellix_components::links`: the cell's own link
+  (OSC 8), then a web address, then a file and its line. A path printed past the row's edge
+  is read whole: the wire marks no wrap, so a row that fills every column is taken to run
+  on. It sends `Action::OpenFrom { name, line }` on the program. The server opens a web
+  address as a page, as frames do, and reads a file from the program's folder, then the
+  one it started in, then the workspace's (`App::state_open_from`, as `session_file`). It
+  tells the window which document it opened with `Change::Opened { id, line }`, to that
+  window alone, because only the server knows which file the name meant. The window puts it
+  in front, once the shell lists it, with its caret on the line, a line out of view
+  brought to the middle, and the keys go to it. A name that is no file is refused and said.
+  With Ctrl or Cmd held the pointer is a hand over a web address or a word that looks like
+  a file (a folder, a line or an ending). The window can't ask whether the file is there,
+  as frames do, so the server's refusal says so instead. `Start.minor` (1.33) tells the
+  window the server's minor, 0 from an older one. A window under a server before 1.33 asks
+  for the file to open from the workspace's folder (`Action::Open`), without the line, and
+  says it can't open links.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs, the text of plain documents and its

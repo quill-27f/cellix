@@ -633,6 +633,10 @@ impl cellix_components::compass::Source for Compass {
         self.last_read
     }
 
+    fn seen(&self, folder: &Path) -> Option<u64> {
+        self.tracking.seen(folder)
+    }
+
     fn brief_busy(&self) -> Option<&Path> {
         self.brief_busy.as_deref()
     }
@@ -743,6 +747,9 @@ impl Compass {
                 error: p.error.clone(),
                 loading: p.loading(),
             }),
+            seen: (self.tracking.tracked.iter())
+                .filter_map(|t| Some((t.folder.clone(), self.tracking.seen(&t.folder)?)))
+                .collect(),
         }
     }
 

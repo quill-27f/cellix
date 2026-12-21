@@ -12,39 +12,9 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::settings::Server;
+use cellix_components::servers::Server;
 
-/// One way to install a server.
-#[derive(Clone, Copy, Debug)]
-pub enum Way {
-    /// `brew install` with these words, where Homebrew is on the PATH.
-    Brew(&'static str),
-    /// These npm packages, installed for everyone on the machine: into npm's own folder where
-    /// the person can write it, and into `~/.local` where they can't, whose `bin` Cellix searches.
-    Npm(&'static str),
-    /// A tool's own command, run as it's written where its first word is a program here, and
-    /// what to call the tool where it isn't.
-    Tool(&'static str, &'static str),
-    /// A command only a Mac has.
-    Mac(&'static str),
-    /// The project's own build for this system and processor, fetched into `~/.local/bin`.
-    Release(Release),
-    /// A package only the system's package manager gives, by its name in each manager.
-    System(&'static [(&'static str, &'static str)]),
-    /// What has it, where nothing here can install it: words for the row.
-    Needs(&'static str),
-}
-
-/// A project that publishes its server built for each system, and how the build is packed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Release {
-    Marksman,
-    RustAnalyzer,
-    Taplo,
-    Texlab,
-    Zls,
-    TerraformLs,
-}
+pub use cellix_components::servers::{Plan, Release, Way};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Packed {
@@ -62,7 +32,17 @@ enum Packed {
 /// HashiCorp's list of its latest release of terraform-ls, which names each build's file.
 const HASHICORP_LATEST: &str = "https://api.releases.hashicorp.com/v1/releases/terraform-ls/latest";
 
-impl Release {
+/// How a project's build of its server is fetched and unpacked: install's own, as `Release`
+/// is a value in `cellix_components::servers`.
+trait Published {
+    fn program(self) -> &'static str;
+    fn packed(self) -> Packed;
+    fn asset(self, os: &str, arch: &str) -> Option<String>;
+    fn from(self) -> &'static str;
+    fn url(self, asset: &str) -> String;
+}
+
+impl Published for Release {
     fn program(self) -> &'static str {
         match self {
             Release::Marksman => "marksman",
@@ -141,50 +121,6 @@ impl Release {
             Release::TerraformLs => return HASHICORP_LATEST.to_string(),
         };
         format!("https://github.com/{repository}/releases/latest/download/{asset}")
-    }
-}
-
-/// What a server's Install does on this machine.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Plan {
-    /// A command for `sh`, and how its row says it: "Runs" and the command, or for a build
-    /// that's fetched, where from and where to.
-    Run { shell: String, says: String },
-    /// Nothing here can install it: what's needed, and a command for the person to run, where
-    /// one would help.
-    Needs { says: String, copy: Option<String> },
-}
-
-impl Plan {
-    /// The words its row shows while it's pointed at.
-    pub fn says(&self) -> &str {
-        match self {
-            Plan::Run { says, .. } | Plan::Needs { says, .. } => says,
-        }
-    }
-
-    /// A word or two its row shows at rest: the tool that installs it ("npm", "brew", "go"),
-    /// where a build is fetched from ("GitHub"), or what it needs ("needs .NET SDK").
-    pub fn tag(&self) -> String {
-        let says = self.says();
-        if let Some(from) = says.strip_prefix("Fetches ") {
-            let (_, after) = from.split_once(" from ").unwrap_or(("", from));
-            return after
-                .split_whitespace()
-                .next()
-                .unwrap_or_default()
-                .to_string();
-        }
-        if let Some(command) = says.strip_prefix("Runs ") {
-            return command
-                .split_whitespace()
-                .next()
-                .unwrap_or_default()
-                .to_string();
-        }
-        let needs = says.strip_prefix("Needs ").unwrap_or(says);
-        let first = needs.split(',').next().unwrap_or(needs).trim();
-        format!("needs {}", first.strip_prefix("the ").unwrap_or(first))
     }
 }
 

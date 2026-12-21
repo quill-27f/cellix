@@ -11,10 +11,11 @@ use crate::look::Look;
 use crate::state::replica::Replica;
 use crate::tabs;
 
+/// Columns between the side pane's program's text and what stands at each side of it: its
+/// line, and the window's edge.
+const INSET: u16 = 1;
 /// Share of the room right of the tree the pane opens with, in percent, as the frame route's
 /// (`dock.rs`' `SHARE`).
-/// Columns between the side pane's line and its program's text.
-const INSET: u16 = 1;
 const SHARE: u16 = 46;
 /// The pane's least columns at the width it opens, and the editor's beside it (`MIN_WIDTH`,
 /// `MIN_MAIN`).
@@ -116,15 +117,15 @@ impl Side {
         } else {
             Rect::new(x - 1, 0, 1, rows)
         };
-        // The program's text stands a column off the line, level with its tab's icon, as
-        // the frame route's pane holds it inside its edge.
+        // The program's text stands a column off the line, level with its tab's icon, and a
+        // column off the window's edge, as the frame route's pane holds it inside its sheet.
         Some(SideArea {
             divider,
             tabs: Rect::new(x, 0, width, 1),
             body: Rect::new(
                 x + INSET,
                 1,
-                width.saturating_sub(INSET),
+                width.saturating_sub(2 * INSET),
                 rows.saturating_sub(1),
             ),
         })
@@ -150,19 +151,36 @@ impl Side {
         hits: &mut Vec<(Rect, Hit)>,
     ) {
         let theme = look.theme;
+        let pictures = !look.measure.in_cells();
+        // Where there are pictures the column is the frame's, as the frame route has it: its
+        // half beside the file the frame's colour, its other half the start of the pane's
+        // sheet, whose edge the window draws round it. On cells, a line down its middle.
+        let sheet = f32::from(area.divider.x) + if pictures { 0.5 } else { 0.0 };
         if area.divider.w > 0 {
-            grid.fill(area.divider, theme.tab);
             let middle = f32::from(area.divider.x) + 0.5;
-            let bounds = Bounds::cells(middle, 0.0, 0.0, f32::from(area.divider.h));
-            grid.hairline(bounds, theme.border);
+            let rows = f32::from(area.divider.h);
+            if pictures {
+                grid.fill(area.divider, theme.activity);
+                let own = Bounds::cells(middle, 0.0, 0.5, rows);
+                grid.panel(own, 0, Some(theme.sidebar.bg), None);
+            } else {
+                grid.fill(area.divider, theme.tab);
+                grid.hairline(Bounds::cells(middle, 0.0, 0.0, rows), theme.border);
+            }
             hits.push((area.divider, Hit::SideLine));
         }
         let tabs_area = area.tabs;
         grid.fill(tabs_area, theme.tab);
+        // From the sheet's edge, under the half column it starts in.
+        let from = if area.divider.w > 0 {
+            sheet
+        } else {
+            f32::from(tabs_area.x)
+        };
         let under = Bounds::cells(
-            f32::from(tabs_area.x),
+            from,
             f32::from(tabs_area.y) + 1.0,
-            f32::from(tabs_area.w),
+            f32::from(tabs_area.right()) - from,
             0.0,
         );
         grid.hairline(under, theme.border);

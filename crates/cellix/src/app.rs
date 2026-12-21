@@ -73,7 +73,7 @@ use crate::rendered::{self, Dialect, Target};
 use crate::review::{Hit, Review};
 use crate::search::{self, Field, Search};
 use crate::settings::{SERVERS, Settings, default_server};
-use crate::settings_page::{Control, Found, SettingsPage, Values};
+use crate::settings_page::{Control, SettingsPage, Values};
 use crate::snippets::Snippet;
 use crate::source::{Hit as SourceHit, Source as SourceControl};
 
@@ -12766,7 +12766,7 @@ impl App {
                     self.refresh_agents();
                 }
                 self.settings_page = (!closing).then(|| {
-                    let mut page = SettingsPage::new(Found::look(&self.machine));
+                    let mut page = SettingsPage::new(crate::settings_page::look(&self.machine));
                     page.desktop = self.view.desktop;
                     page.client = self.client();
                     page
@@ -18296,6 +18296,7 @@ impl App {
             polish: Some(&self.checks.polish),
             bulk: self.bulk_shown(),
             undo: self.undo_notice(),
+            markdown: &crate::card_page::Pages,
         }
     }
 
@@ -23967,7 +23968,7 @@ impl App {
         }
         if let Some(page) = &mut self.settings_page {
             if matches!(&control, Control::ClaudeCode | Control::Ghostty) {
-                page.found = Found::look(&self.machine);
+                page.found = crate::settings_page::look(&self.machine);
             }
             page.note = note;
         }
@@ -24086,7 +24087,7 @@ impl App {
             page.failed = Some((index, note.clone()));
         }
         page.note.clone_from(&note);
-        page.found = Found::look(&self.machine);
+        page.found = crate::settings_page::look(&self.machine);
         self.say(note);
         self.attach_open_files();
         true
