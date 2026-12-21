@@ -60,6 +60,8 @@ impl App {
                     label: label.to_string(),
                     // As the dialog colours them: what throws work away for good.
                     destructive: choice.destroys(),
+                    // What can't be taken back waits for the question to have stood 300 ms.
+                    waits: choice.loses_work(),
                 })
                 .collect(),
             default: default as u32,

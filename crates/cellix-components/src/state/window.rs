@@ -35,6 +35,7 @@ pub use pane::{DocView, Pane, Place};
 pub use prediction::{Pending, Prediction};
 pub use program::{Named, ProgramPart, Said};
 pub use question::Asking;
+pub use question::WAIT as QUESTION_WAIT;
 pub use side::{Side, SideArea};
 pub use suggesting::Suggesting;
 pub use tree::{Item, Pressed, Tree};
@@ -984,6 +985,12 @@ impl Window {
         self.asking.unseen();
     }
 
+    /// When the window wants drawing again by itself: its question's button refused for
+    /// coming too soon can be pressed then.
+    pub fn wake(&self) -> Option<std::time::Instant> {
+        self.asking.wake()
+    }
+
     /// Text pasted: typed into the file, but never an answer to the question, as a frame
     /// window's dialog takes no paste (Codex's batch 8 review, 6).
     pub fn paste(&mut self, replica: &mut Replica, text: &str, measure: &dyn Measure) -> Vec<Out> {
@@ -1306,6 +1313,10 @@ impl Window {
         match answer {
             // Read now: how long the question had stood, for a server that times it (1.35).
             Some((id, index)) if replica.minor >= ANSWER_SEEN_MINOR => {
+                // One that can't be taken back, too soon: dimmed, and not sent.
+                if self.asking.too_soon(replica, index) {
+                    return Vec::new();
+                }
                 let ms = self.asking.stood();
                 let index = index as u32;
                 self.act_on(replica, id, Action::AnswerSeen { index, ms })

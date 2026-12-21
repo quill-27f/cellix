@@ -185,10 +185,16 @@ impl StateClient {
         self.draw();
     }
 
-    /// Draws the window and puts it on the screen, as a client does.
+    /// Draws the window and puts it on the screen, as a client does, for a person who reads
+    /// a question before answering it: what it shows first stood there the 300 ms a button
+    /// that can't be taken back waits for (`QUESTION_WAIT`), as a unit test's `App` doesn't
+    /// wait unless it's armed.
     fn draw(&mut self) {
         self.state.draw(&mut self.grid, &CellMeasure);
-        self.state.presented();
+        let read = cellix_components::state::window::QUESTION_WAIT;
+        let now = Instant::now();
+        self.state
+            .presented_at(now.checked_sub(read).unwrap_or(now));
     }
 
     pub(crate) fn input(&mut self, input: Input) {

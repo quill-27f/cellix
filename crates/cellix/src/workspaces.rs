@@ -690,6 +690,12 @@ impl Workspaces {
         )
     }
 
+    /// When the workspace in front wants drawing again by itself (`Space::state_wake`). None
+    /// once the last has gone, as the loop goes round to end.
+    pub fn state_wake(&self) -> Option<std::time::Instant> {
+        self.list.get(self.active)?.space.state_wake()
+    }
+
     /// The soonest a program's synchronized update runs out of time, in any workspace.
     pub fn update_deadline(&self) -> Option<std::time::Instant> {
         self.list
