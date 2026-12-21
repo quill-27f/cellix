@@ -61,6 +61,20 @@ fn desktop_starts_the_approved_project_lead_in_local_and_ssh_workspaces() {
 home="$(dirname "$0")"
 exec env -i HOME="$home" PATH="$home:/usr/bin:/bin" XDG_CACHE_HOME="$home/cache" SHELL=/bin/sh CELLIX_SHELL_PATH=read "$home/program" "$@""#,
         );
+        // Its server is stopped as the person stops one, once the test is done or failed:
+        // Cellix ends nothing by itself, and a server stays a moment after its folder goes.
+        struct Stop(std::path::PathBuf, std::path::PathBuf);
+        impl Drop for Stop {
+            fn drop(&mut self) {
+                let _ = std::process::Command::new(&self.0)
+                    .args(["server", "stop"])
+                    .arg(&self.1)
+                    .arg("--yes")
+                    .stdin(std::process::Stdio::null())
+                    .output();
+            }
+        }
+        let _stop = Stop(home.join("cellix"), root.clone());
         let profile = if ssh {
             executable(
                 &home,

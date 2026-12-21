@@ -126,14 +126,18 @@
   "108-terminal-find-first": {
     "'assertion failed: queue.push(4).is_err()' left of a line": 4,
     "'assertion failed: queue.push(4).is_err()' right of a line": 2,
-    "'panicked at src/queue.rs:16:9:\\nassertion failed: qu' left of a line": 2,
-    "'panicked at src/queue.rs:16:9:\\nassertion failed: qu' right of a line": 0,
     "'d panicked at src/queue.rs:16:9:\\nassertion failed:' left of a line": 2,
     "'d panicked at src/queue.rs:16:9:\\nassertion failed:' right of a line": 0,
+    "'panicked at src/queue.rs:16:9:\\nassertion failed: qu' left of a line": 2,
+    "'panicked at src/queue.rs:16:9:\\nassertion failed: qu' right of a line": 0,
     "'queue.push(4).is_err()\\n' left of a line": 4,
     "'queue.push(4).is_err()\\n' right of a line": 2,
     "'thread panicked at src/queue.rs:16:9:' left of a line": 4,
     "'thread panicked at src/queue.rs:16:9:' right of a line": 2
+  },
+  "108-terminal-find-first-short": {
+    "'d panicked at src/queue.rs:16:9:\\nassertion failed:' left of a line": 4,
+    "'d panicked at src/queue.rs:16:9:\\nassertion failed:' right of a line": 2
   },
   "109-problem-ask": {
     "'Ask Agent' above a line": 3
@@ -506,25 +510,25 @@
     "'•' below a line": 5
   },
   "250-layout-agents": {
-    "'● Codex is asking to run cargo publish' below a line": 2
+    "'◉ Codex is asking to run cargo publish' below a line": 7
   },
   "251-layout-save": {
     "'/// Refuses work once' left of a line": 4
   },
   "253-layout-agents-narrow": {
-    "'● Codex is asking to run cargo publish' below a line": 2
+    "'◉ Codex is asking to run cargo publish' below a line": 7
   },
   "253-layout-agents-narrow-light": {
-    "'● Codex is asking to run cargo publish' below a line": 2
+    "'◉ Codex is asking to run cargo publish' below a line": 7
   },
   "254-layout-agents-150": {
-    "'● Codex is asking to run cargo publish' below a line": 2
+    "'◉ Codex is asking to run cargo publish' below a line": 7
   },
   "254-layout-agents-150-light": {
     "'● Codex is asking to run cargo publish' below a line": 2
   },
   "254-layout-agents-long-name": {
-    "'● Codex is asking to run cargo publish' below a line": 2
+    "'◉ Codex is asking to run cargo publish' below a line": 7
   },
   "254-project-harness-management": {
     "'› HARNESS SETTINGS' below a line": 0
@@ -3877,6 +3881,12 @@
     "ink at 576x352 above a line": 3,
     "ink at 736x352 above a line": 2
   },
+  "desktop-inbox": {
+    "ink at 1760x1216 left of a line": 0,
+    "ink at 1760x1216 right of a line": 0,
+    "ink at 256x1216 left of a line": 0,
+    "ink at 256x1216 right of a line": 0
+  },
   "desktop-inbox-dark": {
     "ink at 1760x1216 left of a line": 0,
     "ink at 256x1216 right of a line": 0
@@ -3911,15 +3921,19 @@
     "ink at 960x192 right of a line": 0
   },
   "desktop-ports-dark": {
-    "ink at 1920x896 above a line": 3,
-    "ink at 1920x960 above a line": 3
+    "ink at 1920x1024 above a line": 3,
+    "ink at 1920x896 above a line": 3
   },
   "desktop-ports-light": {
-    "ink at 1920x896 above a line": 3,
-    "ink at 1920x960 above a line": 3
+    "ink at 1920x1024 above a line": 3,
+    "ink at 1920x896 above a line": 3
   },
   "desktop-remove": {
     "ink at 1472x448 right of a line": 0
+  },
+  "desktop-restart-hung": {
+    "ink at 1280x832 below a line": 0,
+    "ink at 1376x832 below a line": 0
   },
   "font-picker": {
     "ink at 2144x672 below a line": 0,
@@ -4203,9 +4217,5 @@
   },
   "scale-wide-80": {
     "'⌄ TIMELINE · queue.rs' above a line": 0
-  },
-  "108-terminal-find-first-short": {
-    "'d panicked at src/queue.rs:16:9:\\nassertion failed:' left of a line": 4,
-    "'d panicked at src/queue.rs:16:9:\\nassertion failed:' right of a line": 2
   }
 }

@@ -234,11 +234,24 @@ fn retry_on_a_gone_ssh_server_offers_start_again_and_recovers_the_edit() {
             .send(&ClientMsg::Input(Input::Text("draft".into())))
     );
     wait(&mut term, &ctx, "draft");
+    // The server's socket (`cellix_agent::socket_path`, with the fixture's TMPDIR).
+    let route = home
+        .join("physical")
+        .to_string_lossy()
+        .bytes()
+        .fold(0xcbf29ce484222325u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+        });
+    // SAFETY: getuid has no preconditions and cannot fail.
+    let uid = unsafe { libc::getuid() };
+    let socket = home.join(format!("cellix-{uid}/{route:016x}.sock"));
+    assert!(socket.exists(), "no server socket at {socket:?}");
     fs::remove_file(home.join("alias")).unwrap();
     // The server stops during a network outage. Wait for its bridge to
     // exit but deliver only a transport failure to the recovery logic.
     assert!(term.view.as_mut().unwrap().send(&ClientMsg::Shutdown {
-        keep_sessions: true
+        keep_sessions: true,
+        end_unheld: true,
     }));
     let end = Instant::now() + Duration::from_secs(10);
     while !term
@@ -252,6 +265,18 @@ fn retry_on_a_gone_ssh_server_offers_start_again_and_recovers_the_edit() {
         assert!(Instant::now() < end, "server did not stop");
         thread::sleep(Duration::from_millis(10));
     }
+    // Its bridge ends as the server says goodbye, while the server is still on its way out:
+    // its route lets the socket go up to a quarter of a second later. Under load a retry in
+    // between met that server, not a gone one. The outage this means outlasts the server, so
+    // wait for its socket to go.
+    let end = Instant::now() + Duration::from_secs(10);
+    while socket.exists() {
+        assert!(
+            Instant::now() < end,
+            "the server's socket stayed: {socket:?}"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
     let g = term.recovery.generation();
     term.recovery.exited(g, Failure::Network);
     term.retry();
@@ -262,7 +287,12 @@ fn retry_on_a_gone_ssh_server_offers_start_again_and_recovers_the_edit() {
             let frame = painted(app, &ctx, vec![]);
             if let Some((_, pos)) = frame.iter().find(|(s, _)| s == word) {
                 let t = &app.tabs[0].client;
-                assert_eq!(t.connection_state(), State::Blocked(Failure::Mismatch));
+                assert_eq!(
+                    t.connection_state(),
+                    State::Blocked(Failure::Mismatch),
+                    "{}",
+                    t.diagnostics()
+                );
                 assert_eq!(t.identity(), Some(id.as_str()));
                 assert!(!t.writable());
                 if word == "Start again" {

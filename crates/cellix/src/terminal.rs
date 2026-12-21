@@ -606,6 +606,15 @@ fn translate(event: ct::Event, pixels: Option<(usize, usize)>) -> Option<Event> 
     Some(match event {
         ct::Event::Key(k) if k.kind != KeyEventKind::Release => {
             let key = match k.code {
+                // Only a terminal that names the key itself (CSI u, Kitty's protocol) means a
+                // digit with Control: the control bytes that stand for Ctrl+3 to Ctrl+7 are
+                // Esc, Ctrl+\ and the others, and arrive as those.
+                KeyCode::Char(c @ '1'..='9')
+                    if k.modifiers == KeyModifiers::CONTROL
+                        && k.state.contains(ct::KeyEventState::CSI_U) =>
+                {
+                    Key::Number(c as u8 - b'0')
+                }
                 KeyCode::Char(c) => Key::Char(c),
                 KeyCode::Enter => Key::Enter,
                 KeyCode::Tab => Key::Tab,
@@ -2019,6 +2028,8 @@ pub fn run(options: Options) -> io::Result<()> {
     let mut causes = Causes::default();
     causes.add(Cause::Resize);
     let mut last_present = Instant::now();
+    // A frame presented while keys were waiting: acknowledged once they've gone.
+    let mut acknowledge_after_keys: Option<(usize, u64)> = None;
     // Only the direct tier moves by less than a line, so elsewhere a notch stays short.
     let wheel_lines = if display.placement == Some(Placement::Direct) {
         3
@@ -2384,6 +2395,7 @@ pub fn run(options: Options) -> io::Result<()> {
                 blinking = None;
                 redraw = false;
             } else if frame == Frame::Whole {
+                let mut presented = false;
                 let (width, height) = spaces.size();
                 let mut grid = Grid::new(width, height, spaces.space().background());
                 let started = Instant::now();
@@ -2415,6 +2427,7 @@ pub fn run(options: Options) -> io::Result<()> {
                     backend.set_lines(lines.1);
                     let mark = out.total();
                     backend.present(&grid, &mut out)?;
+                    presented = true;
                     if let Some(id) = desktop_ready.take() {
                         write!(out, "\x1b]777;cellix;1;ready;{id}\x1b\\")?;
                         out.flush()?;
@@ -2453,6 +2466,17 @@ pub fn run(options: Options) -> io::Result<()> {
                     shape = Some(pointer);
                 }
                 out.flush()?;
+                // On the screen now: the frame it shows is acknowledged, after any keys already
+                // waiting, which were decided under the screen before this one (Codex's final
+                // recheck, 4).
+                if presented && let Some(frame) = spaces.presented_frame() {
+                    // A look that fails counts as keys waiting (Codex's recheck of ad643bff, 1).
+                    if ct::poll(Duration::ZERO).unwrap_or(true) {
+                        acknowledge_after_keys = Some(frame);
+                    } else {
+                        spaces.acknowledge(frame);
+                    }
+                }
                 redraw = false;
             }
             if spaces.quit || STOPPED.load(Ordering::Relaxed) {
@@ -2515,11 +2539,17 @@ pub fn run(options: Options) -> io::Result<()> {
                 let mut came_back = false;
                 let mut left = false;
                 let mut messages = Vec::new();
+                // The cell's size the terminal said after its question's wait stopped.
+                let mut late_cell = None;
                 loop {
                     osc.transfer_on = spaces.space().transfer_waiting();
                     let (events, more) = read_events(&mut osc, &mut replies, &mut messages)?;
                     let mut typing = false;
                     for event in events {
+                        if let ct::Event::CellSize(width, height) = event {
+                            late_cell = Some((usize::from(width), usize::from(height)));
+                            continue;
+                        }
                         // Anything but the wheel or a passing pointer may change what's under a scroll.
                         // A trackpad wanders sideways as it goes, so those count as the wheel too.
                         let passing = matches!(
@@ -2564,6 +2594,29 @@ pub fn run(options: Options) -> io::Result<()> {
                     if slice || !more {
                         break;
                     }
+                }
+                // A cell's size that came after its question's wait stopped, as over a slow
+                // link: taken as one that came in time, and before the input read with it, so
+                // a press in pixels lands by it and not by the guess from the window's pixels.
+                if let Some(cell) = late_cell
+                    && display.placement.is_some()
+                    && !display.told_cell
+                    && display.cell != Some(cell)
+                {
+                    display.cell = Some(cell);
+                    backend = display.backend();
+                    let measure = display.measure();
+                    look.borrow_mut().measure = measure.clone();
+                    let wire = display.wire(spaces.size(), wheel_lines);
+                    look.borrow_mut().wire = wire.clone();
+                    for workspace in &mut spaces.list {
+                        workspace.space.set_measure(measure.clone());
+                        workspace.space.set_display(&wire);
+                    }
+                    backend.invalidate();
+                    shown = None;
+                    redraw = true;
+                    causes.add(Cause::Resize);
                 }
                 // Desktop hands its clipboard's picture over when asked, which Paste from
                 // Clipboard does over SSH. Ghostty and kitty would ask the person first.
@@ -2664,8 +2717,10 @@ pub fn run(options: Options) -> io::Result<()> {
                         break;
                     }
                     match translate(event, mouse_cell(&display)).map(|e| cmd_left(e, ghostty)) {
-                        // The size check above handles it, and compares against the old size.
-                        Some(Event::Resize(..)) | None => {}
+                        // The size check above handles it, and compares against the old size; a
+                        // dialog's time starts again before anything after it in this read.
+                        Some(Event::Resize(..)) => spaces.resized(),
+                        None => {}
                         Some(event) => {
                             let (cols, rows) = spaces.size();
                             let event = match display.row() {
@@ -2681,6 +2736,11 @@ pub fn run(options: Options) -> io::Result<()> {
                             }
                         }
                     }
+                }
+                // The keys that were waiting have gone: the frame presented before them is
+                // acknowledged now.
+                if let Some(frame) = acknowledge_after_keys.take() {
+                    spaces.acknowledge(frame);
                 }
                 // Saving on focus change saves as the window is left, as VS Code does.
                 if left {
@@ -2900,6 +2960,9 @@ mod tests {
                 .contains("\"quit_result\":\"cancelled\"")
         );
         assert!(quit.intercept(&mut spaces, &desktop_request('q'), true));
+        // The question drawn, as the window draws before the person answers it.
+        let (width, height) = spaces.size();
+        spaces.draw(&mut Grid::new(width, height, spaces.space().background()));
         spaces.handle(Event::Key(KeyEvent::plain(Key::Char('y'))));
         spaces.handle(Event::Key(KeyEvent::plain(Key::Enter)));
         quit.sync(&mut out, &mut spaces).unwrap();

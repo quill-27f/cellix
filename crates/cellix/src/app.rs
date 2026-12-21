@@ -937,6 +937,12 @@ enum Choice {
     /// Stop the pane's session with this `local_id`, if it's still there. By its id, not its
     /// place: a tab before it may go while the question is up (Codex's batch 3 review, 4).
     CloseSession(usize),
+    /// Stop and Run Again: the task's last run, in the tab of this id, stops, and the task runs
+    /// again once it's seen to end.
+    RerunTask(usize, Box<crate::tasks::Task>),
+    /// Run Anyway: the task runs though its last run's end can't be seen any more, and that
+    /// run is forgotten (claude-review of c743ea6c).
+    RunAnyway(Box<crate::tasks::Task>),
     Undo(String),
     /// Take back one turn's own writing: its checkpoint, and the next one, or None for the
     /// latest turn, whose writing runs to the tree now.
@@ -1302,6 +1308,229 @@ struct Confirm {
     buttons: Vec<(&'static str, Choice)>,
     selected: usize,
 }
+
+impl Confirm {
+    /// Its safe answer's index (`Choice::is_safe`), where it has one.
+    fn safe(&self) -> Option<usize> {
+        self.buttons.iter().position(|(_, choice)| choice.is_safe())
+    }
+}
+
+impl Choice {
+    /// Whether it loses nothing and allows nothing, as Cancel does, and Don't allow where a
+    /// site asks: the button a dialog too narrow for all of them keeps.
+    fn is_safe(&self) -> bool {
+        #[cfg(unix)]
+        if matches!(
+            self,
+            Choice::Browser(browser_actions::terminal::Decision::Deny)
+        ) {
+            return true;
+        }
+        matches!(self, Choice::Cancel)
+    }
+
+    /// Whether it can't be taken back: it throws work away, writes over or removes what's
+    /// there, stops what's running, publishes, or grants lasting access. No letter answers
+    /// with one of these but n with Don't Save, the Save question's own, which its button
+    /// names. Every choice is named here, so a new one is placed on purpose, never given a
+    /// letter by default (Codex's review of a8cdda61, 4, and its recheck, 3).
+    fn loses_work(&self) -> bool {
+        match self {
+            Choice::Cancel
+            | Choice::Cells(_)
+            | Choice::Save(_)
+            | Choice::KeepRunning
+            | Choice::PasteFiles(_, crate::files::Conflict::KeepBoth)
+            | Choice::ReceiveFile(_, _, crate::files::Conflict::KeepBoth)
+            // Commits put on main, which git takes back.
+            | Choice::Worktree(WorktreeChoice::MergeThrough(_)) => false,
+            #[cfg(unix)]
+            Choice::Browser(decision) => {
+                use browser_actions::terminal::Decision;
+                match decision {
+                    Decision::Deny | Decision::Once | Decision::Resume => false,
+                    // Lasting access, and approvals cleared for good.
+                    Decision::Always | Decision::Project | Decision::Reset => true,
+                }
+            }
+            Choice::Discard(_)
+            | Choice::DiscardFile(..)
+            | Choice::Delete(_)
+            | Choice::Overwrite
+            | Choice::Reload
+            | Choice::Stop
+            // Stops the task's last run before running it again.
+            | Choice::RerunTask(..)
+            // Starts a run beside one that may still be running, and forgets that one.
+            | Choice::RunAnyway(_)
+            | Choice::ExportWord(_)
+            | Choice::PasteFiles(_, crate::files::Conflict::Replace)
+            | Choice::ReceiveFile(_, _, crate::files::Conflict::Replace)
+            | Choice::CloseSession(_)
+            | Choice::Undo(_)
+            | Choice::UndoTurnOnly(..)
+            | Choice::DeleteComment(_)
+            | Choice::PostAll
+            | Choice::RemoveAgent(_)
+            | Choice::DeleteReply(..)
+            | Choice::SaveReview(_)
+            | Choice::Git(_)
+            | Choice::Worktree(
+                WorktreeChoice::Remove(_)
+                | WorktreeChoice::RemoveAnyway(_)
+                | WorktreeChoice::Discard(_),
+            )
+            | Choice::EndReview(_)
+            // Writes the export's TeX at once, and a build replaces its PDF.
+            | Choice::ExportPdf(_)
+            | Choice::DeleteRole(_) => true,
+        }
+    }
+}
+
+#[cfg(test)]
+impl App {
+    /// Draws this window and has it show what it drew, as its client would by acknowledging
+    /// the frame: the dialog it drew is the one its keys answer.
+    pub(crate) fn show_dialog(&mut self) {
+        let mut grid = Grid::new(self.view.size.0, self.view.size.1, self.background());
+        self.draw(&mut grid);
+        let view = self.views.current;
+        if let Some((_, number, _)) = self.dialog_drawn(view) {
+            self.dialog_shown(view, number);
+        }
+        self.dialog_stood();
+    }
+
+    /// Stops this app's clock where the wall's is now, for a test to move on (`Clock::advance`).
+    pub(crate) fn clock_for_test(&self) -> crate::clock::Clock {
+        self.clock.clone()
+    }
+
+    /// Its dialogs wait `DIALOG_ARM` before an answer that loses work, as the binary's do.
+    pub(crate) fn arm_dialogs(&mut self) {
+        self.dialog_arm = DIALOG_ARM;
+    }
+
+    pub(crate) fn stop_clock(&mut self) -> crate::clock::Clock {
+        self.clock = crate::clock::Clock::stopped();
+        self.clock.clone()
+    }
+
+    /// The dialog this window shows has stood there `DIALOG_ARM`, as it has for a person who
+    /// reads it before answering.
+    pub(crate) fn dialog_stood(&self) {
+        if let Some(drawn) = self.view.dialog_drawn.borrow_mut().as_mut()
+            && let Some(since) = &mut drawn.shown_since
+        {
+            *since = since.checked_sub(DIALOG_ARM).unwrap_or(*since);
+        }
+    }
+
+    /// Draws this window and presses the dialog's button `label` where it's drawn, as a
+    /// person answers a question that loses work, which has no letter.
+    pub(crate) fn press_button(&mut self, label: &str) {
+        let mut grid = Grid::new(self.view.size.0, self.view.size.1, self.background());
+        self.draw(&mut grid);
+        let cells = format!("[{label}]");
+        let (x, y) = (0..grid.height())
+            .find_map(|y| {
+                let row = grid.row_text(y);
+                let at = row.find(&cells)?;
+                Some((row[..at].chars().count() as u16, y))
+            })
+            .unwrap_or_else(|| panic!("{cells} not drawn:\n{}", grid.text()));
+        self.dialog_stood();
+        self.handle(Event::Mouse(MouseEvent {
+            kind: MouseKind::Left,
+            x: x + 1,
+            y,
+            fine_x: f32::from(x + 1),
+            fine_y: f32::from(y) + 0.5,
+            mods: Mods::default(),
+        }));
+    }
+}
+
+/// A dialog as a window drew it and shows it: which question (`App::confirm_id`); the
+/// layouts drawn for it, each by its number, that the window hasn't shown yet; and the one
+/// it shows, which keys and presses answer against. A window this process draws shows what
+/// it draws; a server's shows a layout once its client acknowledges the frame drawn with it
+/// (`App::dialog_shown`). None shown before the first, and none once the window is resized,
+/// until it shows the dialog at the new size.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct DialogDrawn {
+    question: u64,
+    /// Each layout drawn and not yet shown: its number, the layout, and its placement.
+    drawn: Vec<(u64, DialogLayout, u64)>,
+    shown: Option<DialogLayout>,
+    /// The placement drawn last: the number of the first layout with its buttons where they
+    /// stand now, which a frame names (`Frame::dialog`) and a window's `Seen` answers to.
+    placement: u64,
+    /// Where the buttons stood in the last layout drawn.
+    placed: Vec<(usize, String, u16, u16)>,
+    /// The placement of the layout the window shows.
+    shown_placement: Option<u64>,
+    /// Since when the window has shown its buttons where they stand now: an answer that loses
+    /// work is taken only once they've stood there `DIALOG_ARM` (claude-2's rule for Codex's
+    /// recheck of ad643bff).
+    shown_since: Option<std::time::Instant>,
+    /// The button whose answer came too soon: drawn dim until the dialog takes it.
+    refused: Option<usize>,
+    /// This draw drew the dialog: a frame without it carries none of its layouts (Codex's
+    /// recheck of ad643bff, 3).
+    drawn_now: bool,
+}
+
+impl DialogDrawn {
+    /// The window shows `layout`: its time starts again only where the buttons moved, not
+    /// where the pick did, which Enter's own rule looks after.
+    fn show(&mut self, layout: DialogLayout, now: std::time::Instant) {
+        if self
+            .shown
+            .as_ref()
+            .is_none_or(|(placed, _)| *placed != layout.0)
+        {
+            self.shown_since = Some(now);
+        }
+        self.shown = Some(layout);
+    }
+
+    /// Nothing of it stands on the window now.
+    fn forget(&mut self) {
+        self.drawn.clear();
+        self.shown = None;
+        self.shown_since = None;
+        self.shown_placement = None;
+    }
+
+    /// Its buttons have stood where they are `arm`, long enough for an answer that loses work.
+    fn armed(&self, now: std::time::Instant, arm: std::time::Duration) -> bool {
+        self.shown_since
+            .is_some_and(|since| now.saturating_duration_since(since) >= arm)
+    }
+}
+
+/// How long a dialog's buttons stand on the window, unmoved, before an answer that loses
+/// work is taken from them: a key or press queued while the dialog was on its way, or in the
+/// read that resized the window, comes before it, whatever the path (Codex's recheck of
+/// ad643bff, 1, 2, 4 and 6). Escape and Cancel answer at once. Browsers wait the same way
+/// before an install or a download is allowed.
+pub(crate) const DIALOG_ARM: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// A dialog's buttons shown, as (index, cells, x, y), with the one picked.
+type DialogLayout = (Vec<(usize, String, u16, u16)>, Option<usize>);
+
+/// The number of the last dialog layout drawn for a server's window, in this process: never
+/// restarted, so an acknowledgement of one question's layout can't name another's (Codex's
+/// final recheck, 1).
+static DIALOG_LAYOUTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// What a dialog says to a window whose keys can't answer it: one from before 1.27, which
+/// acknowledges frames as it takes them, so no key it sends is known to be decided under the
+/// dialog (Codex's final recheck, 8).
+const OLDER_WINDOW: &str = "Use the buttons: this Cellix is older than the server.";
 
 /// What the system's clipboard holds, where a local tool can read it. Over SSH that would
 /// be the server's clipboard, so there Cellix keeps to its own.
@@ -1851,6 +2080,9 @@ pub struct App {
     raised: Option<answers::Raised>,
     /// The windows that have drawn the question in `asking` since it was asked.
     question_seen: RefCell<Vec<view::ViewId>>,
+    /// What a window draws it shows only once it acknowledges the frame drawn, as the
+    /// server's windows do; a window this process draws shows it at once.
+    pub(crate) shown_on_ack: bool,
     pub workspace: Workspace,
     explorer: Explorer,
     editors: Vec<Editor>,
@@ -2209,6 +2441,11 @@ pub struct App {
     /// The time an auto-save's pause and a LaTeX piece's limit are measured by: the wall's,
     /// or in a test one it stops and moves on itself.
     clock: crate::clock::Clock,
+    /// How long a dialog's buttons stand before an answer that loses work is taken:
+    /// `DIALOG_ARM`, and nothing in a unit test that doesn't ask for it (`arm_dialogs`), whose
+    /// dialogs a test answers as soon as it has looked. The binary, and every test of it,
+    /// waits the whole of it.
+    dialog_arm: std::time::Duration,
     /// A page on its way to the browser, and whether it got there.
     browser_result: Option<(String, std::sync::mpsc::Receiver<bool>)>,
     /// terminal-browser's terminal socket, which this window answers for its side pane.
@@ -2252,6 +2489,7 @@ impl App {
             asking: None,
             raised: None,
             question_seen: RefCell::new(Vec::new()),
+            shown_on_ack: false,
             view: View::new(size, Theme::named(settings.theme.as_deref())),
             pending_give: None,
             registry: Rc::default(),
@@ -2367,6 +2605,11 @@ impl App {
             snippets: None,
             snippet_limit: crate::snippets::LIMIT,
             clock: crate::clock::Clock::default(),
+            dialog_arm: if cfg!(test) {
+                std::time::Duration::ZERO
+            } else {
+                DIALOG_ARM
+            },
             system_browser: crate::agents::opener(),
             browser_result: None,
             #[cfg(unix)]
@@ -4298,7 +4541,10 @@ impl App {
             }
         }
         self.poll_transfer();
-        let turns = self.poll_all_turns() | self.poll_source_search() | self.poll_handoffs();
+        let turns = self.poll_all_turns()
+            | self.poll_source_search()
+            | self.poll_handoffs()
+            | self.poll_rerun();
         self.fit_pdf_tabs();
         let mut pdf = false;
         let mut loaded = false;
@@ -4413,6 +4659,9 @@ impl App {
         }
         for name in std::mem::take(&mut self.dock.ended) {
             self.say(format!("{name} ended, so its tab closed"));
+        }
+        for name in self.dock.take_ran_on() {
+            self.say(crate::dock::runs_on_said(&name));
         }
         if let Some(text) = self.dock.take_copied() {
             self.copy_text(text, "Copied");
@@ -6410,6 +6659,9 @@ impl App {
             Event::Paste(text) => self.paste(&text),
             Event::Resize(w, h) => {
                 self.view.size = (w, h);
+                // What was drawn at the old size no longer stands where keys and presses
+                // would find it: they wait for the dialog drawn at this one.
+                self.forget_dialog_layouts();
                 self.dock.docked = self.docked();
                 self.agents.docked = self.docked();
             }
@@ -9253,6 +9505,9 @@ impl App {
                         | Command::QuickOpen
                         | Command::FindInFile
                         | Command::Quit
+                        // A numbered tab's key shows that tab and is never typed into the
+                        // shell or agent in front.
+                        | Command::ShowTab(_)
                 )
             );
             // Agents take Ctrl+J for a new line, so it's only ever the terminal's own.
@@ -9835,9 +10090,13 @@ impl App {
             }
             Choice::CloseSession(id) => {
                 if let Some(at) = self.dock.sessions.iter().position(|s| s.local_id == id) {
+                    // The person agreed: the one way what an earlier Cellix left is stopped.
+                    self.dock.sessions[at].agreed = true;
                     self.dock.close(at);
                 }
             }
+            Choice::RerunTask(id, task) => self.stop_to_rerun(id, *task),
+            Choice::RunAnyway(task) => self.run_anyway(*task),
             Choice::Save(leaving) => match self.save_dirty(leaving == Leaving::CloseTab) {
                 Ok(()) => self.leave(leaving),
                 Err(error) => self.say(format!("Could not save: {error}")),
@@ -9939,38 +10198,94 @@ impl App {
     }
 
     fn confirm_key(&mut self, mut confirm: Confirm, key: KeyEvent) {
-        let count = confirm.buttons.len();
+        if key.key == Key::Esc {
+            self.raised = None;
+            self.choose(Choice::Cancel);
+            return;
+        }
+        // Keys answer only with the buttons as this window drew them: in a window too narrow
+        // for all of them, the ones left out can't be picked, by an arrow, a letter or Enter,
+        // and after a resize none can until the dialog is drawn at the new size.
+        let Some((placed, drawn_pick)) = self.confirm_seen(&confirm) else {
+            self.asking = Some(confirm);
+            return;
+        };
+        // A window from before 1.27 answers by its buttons alone (`OLDER_WINDOW`).
+        if !self.view.keys_answer_dialogs {
+            self.asking = Some(confirm);
+            return;
+        }
+        let shown: Vec<usize> = placed.iter().map(|(i, ..)| *i).collect();
+        let at = |i: usize| shown.iter().position(|s| *s == i);
+        let count = shown.len();
         let picked = match key.key {
-            Key::Esc => {
-                self.raised = None;
-                self.choose(Choice::Cancel);
-                return;
-            }
-            Key::Enter => Some(confirm.selected),
-            Key::Right | Key::Down | Key::Tab => {
-                confirm.selected = (confirm.selected + 1) % count;
+            // The pick drawn, or a safe one picked since: never an answer moved to unseen.
+            Key::Enter => Self::confirm_pick(&confirm, &shown)
+                .filter(|i| Some(*i) == drawn_pick || confirm.buttons[*i].1.is_safe()),
+            Key::Right | Key::Down | Key::Tab if count > 0 => {
+                let next = at(confirm.selected).map_or(0, |a| (a + 1) % count);
+                confirm.selected = shown[next];
                 None
             }
-            Key::Left | Key::Up | Key::BackTab => {
-                confirm.selected = (confirm.selected + count - 1) % count;
+            Key::Left | Key::Up | Key::BackTab if count > 0 => {
+                let next = at(confirm.selected).map_or(count - 1, |a| (a + count - 1) % count);
+                confirm.selected = shown[next];
                 None
             }
-            Key::Char('y' | 'Y') => Some(0),
-            Key::Char('n' | 'N') => Some(1),
-            Key::Char(c) => {
-                let letter = c.to_ascii_lowercase();
-                let starts = |label: &str| label.to_lowercase().starts_with(letter);
-                confirm.buttons.iter().position(|(label, _)| starts(label))
-            }
+            // A letter by itself: Ctrl+N or Alt+Y is another key (Codex's final recheck, 7).
+            Key::Char(c) if !key.mods.ctrl && !key.mods.alt => Self::confirm_letter(&confirm, c),
             _ => None,
         };
-        let picked = picked.filter(|i| *i < count && self.may_answer_here());
+        let picked = picked.filter(|i| shown.contains(i) && self.may_answer_here());
+        let picked = picked.filter(|i| self.armed_for(&confirm, *i));
         self.asking = Some(confirm);
         if let Some(index) = picked
             && let Err(why) = self.answer(index)
         {
             self.say(why);
         }
+    }
+
+    /// The dialog takes button `index` now: at once for an answer that keeps work, and for
+    /// one that loses it once its buttons have stood `DIALOG_ARM`; else the button dims.
+    fn armed_for(&self, confirm: &Confirm, index: usize) -> bool {
+        if !confirm.buttons[index].1.loses_work() {
+            return true;
+        }
+        let mut drawn = self.view.dialog_drawn.borrow_mut();
+        let Some(drawn) = drawn.as_mut() else {
+            return false;
+        };
+        let armed = if self.dialog_arm.is_zero() {
+            true
+        } else if self.view.stamps_input {
+            // By the window's clock: this input was read after the placement it shows had
+            // stood there long enough, however long it then took to come (`ClientMsg::Seen`).
+            let armed = self.view.seen.is_some_and(|(placement, ms)| {
+                Some(placement) == drawn.shown_placement
+                    && std::time::Duration::from_millis(u64::from(ms)) >= self.dialog_arm
+            });
+            // Refused, the button dims for the time it still might wait, by this clock.
+            if !armed {
+                drawn.shown_since = Some(self.clock.now());
+            }
+            armed
+        } else {
+            drawn.armed(self.clock.now(), self.dialog_arm)
+        };
+        if armed {
+            drawn.refused = None;
+            return true;
+        }
+        drawn.refused = Some(index);
+        false
+    }
+
+    /// A dialog's button dims after a press too soon: whether it does now, so the window is
+    /// drawn again as the dialog takes it.
+    pub(crate) fn dialog_dimmed(&self) -> bool {
+        (self.view.dialog_drawn.borrow().as_ref())
+            .is_some_and(|d| d.refused.is_some() && !d.armed(self.clock.now(), self.dialog_arm))
     }
 
     // Keep both persistent permissions together, including at the narrowest
@@ -10036,9 +10351,18 @@ impl App {
             }
             lines.push(line);
             lines.extend(self.wrap(detail, room));
-            return lines;
+            return self.older_window_lines(lines, room);
         }
-        self.wrap(&confirm.detail, room)
+        let lines = self.wrap(&confirm.detail, room);
+        self.older_window_lines(lines, room)
+    }
+
+    /// `lines`, and after them, for a window whose keys don't answer, what to use instead.
+    fn older_window_lines(&self, mut lines: Vec<String>, room: f32) -> Vec<String> {
+        if !self.view.keys_answer_dialogs {
+            lines.extend(self.wrap(OLDER_WINDOW, room));
+        }
+        lines
     }
 
     /// The rows a dialog has from its buttons' row to its foot: that row alone where a row
@@ -10058,27 +10382,155 @@ impl App {
         self.view.hover.is_some() && on_large_button((x, y), width, (px, py + raised))
     }
 
-    /// Each button as (cells, x, y), laid out from the right edge.
-    fn confirm_buttons(&self, confirm: &Confirm) -> Vec<(String, u16, u16)> {
+    /// Each button shown, as (index, cells, x, y), laid out from the right edge inside the
+    /// dialog's two columns of air: the last two on a row under the others where the dialog
+    /// has one. Where a row can't hold all of its buttons, the leftmost that aren't the safe
+    /// one (`Confirm::safe`) go until it can, and with no safe one the row shows none, so no
+    /// two ever overlap and what's pressed is what's drawn (Codex's batch 8 review, 2).
+    fn confirm_buttons(&self, confirm: &Confirm) -> Vec<(usize, String, u16, u16)> {
         let area = self.confirm_area(confirm);
-        let mut x = area.right().saturating_sub(2);
-        let mut placed = Vec::new();
         let y = area.y + self.confirm_button_row(confirm);
-        let mut extra = Self::project_choice_row(confirm);
-        for (label, _) in confirm.buttons.iter().rev() {
-            // The same room in each, which only a measured width gives proportional text.
-            let cells = measures::button_cells(label, &*self.view.measure);
-            x = x.saturating_sub(cells.chars().count() as u16);
-            placed.push((cells, x, y + extra));
-            if extra > 0 && placed.len() == 2 {
-                x = area.right().saturating_sub(2);
-                extra = 0;
-            } else {
+        let under = Self::project_choice_row(confirm);
+        let room = usize::from(area.w.saturating_sub(4));
+        let safe = confirm.safe();
+        // The same room in each, which only a measured width gives proportional text.
+        let cells: Vec<String> = (confirm.buttons.iter())
+            .map(|(label, _)| measures::button_cells(label, &*self.view.measure))
+            .collect();
+        let n = cells.len();
+        let split = if under > 0 { n.saturating_sub(2) } else { n };
+        let width = |shown: &[usize]| -> usize {
+            let words: usize = shown.iter().map(|i| cells[*i].chars().count()).sum();
+            words + shown.len().saturating_sub(1) * usize::from(BUTTON_GAP)
+        };
+        let mut placed = Vec::new();
+        for (row, extra) in [(0..split, 0), (split..n, under)] {
+            // A row below the window is drawn nowhere, and none of its buttons answers.
+            if y + extra >= self.view.size.1 {
+                continue;
+            }
+            let mut shown: Vec<usize> = row.collect();
+            if safe.is_none() && width(&shown) > room {
+                shown.clear();
+            }
+            while width(&shown) > room && shown.len() > 1 {
+                match shown.iter().position(|i| Some(*i) != safe) {
+                    Some(at) => {
+                        shown.remove(at);
+                    }
+                    None => break,
+                }
+            }
+            // The safe one alone, though it's wider than the row, has nothing to overlap.
+            if width(&shown) > room && shown.iter().any(|i| Some(*i) != safe) {
+                shown.clear();
+            }
+            let mut x = area.right().saturating_sub(2);
+            for i in shown.into_iter().rev() {
+                x = x.saturating_sub(cells[i].chars().count() as u16);
+                placed.push((i, cells[i].clone(), x, y + extra));
                 x = x.saturating_sub(BUTTON_GAP);
             }
         }
-        placed.reverse();
+        placed.sort_by_key(|(i, ..)| *i);
         placed
+    }
+
+    /// The button a letter names, the same at every width: n the one that says Don't, as
+    /// Don't Save and Don't allow, else the safe one; y the first; another letter the first
+    /// whose label starts with it. None for an answer that loses work for good but n's Don't
+    /// Save (`Choice::loses_work`), so a letter never deletes, discards or grants more than it
+    /// says (Codex's review of a8cdda61, 3 and 4).
+    fn confirm_letter(confirm: &Confirm, c: char) -> Option<usize> {
+        let letter = c.to_lowercase().next()?;
+        let labels = || {
+            confirm
+                .buttons
+                .iter()
+                .map(|(label, _)| label.to_lowercase())
+        };
+        let named = match letter {
+            'n' => {
+                let dont = labels().position(|l| l.starts_with("don't") || l.starts_with("don’t"));
+                return dont.or(confirm.safe());
+            }
+            'y' => (!confirm.buttons.is_empty()).then_some(0),
+            _ => labels().position(|l| l.starts_with(letter)),
+        };
+        named.filter(|i| !confirm.buttons[*i].1.loses_work())
+    }
+
+    /// A dialog's question as `DialogDrawn` keeps it: the question asked, by its asker's id,
+    /// and its words and buttons.
+    fn confirm_id(&self, confirm: &Confirm) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        format!("{:?}", self.raised.as_ref().map(|r| r.id)).hash(&mut hasher);
+        confirm.title.hash(&mut hasher);
+        confirm.detail.hash(&mut hasher);
+        for (label, _) in &confirm.buttons {
+            label.hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
+    /// The dialog's buttons and pick as this window shows them, which keys and presses
+    /// answer against: None before it has shown this question, and after a resize until it
+    /// shows it at the new size (Codex's review of a8cdda61, 1, and its recheck, 1 and 2).
+    fn confirm_seen(&self, confirm: &Confirm) -> Option<DialogLayout> {
+        let question = self.confirm_id(confirm);
+        (self.view.dialog_drawn.borrow().as_ref())
+            .filter(|drawn| drawn.question == question)
+            .and_then(|drawn| drawn.shown.clone())
+    }
+
+    /// The question and the number of the dialog layout `view` drew last and hasn't shown
+    /// yet, if it drew one: the server keeps it with the frame that carried it.
+    pub(crate) fn dialog_drawn(&mut self, view: view::ViewId) -> Option<(u64, u64, u64)> {
+        self.with_view(view, |app| {
+            let mut drawn = app.view.dialog_drawn.borrow_mut();
+            let drawn = drawn.as_mut()?;
+            // A draw without the dialog, under a layer, carries none of it.
+            if !std::mem::take(&mut drawn.drawn_now) {
+                return None;
+            }
+            drawn
+                .drawn
+                .last()
+                .map(|(number, _, placement)| (drawn.question, *number, *placement))
+        })
+    }
+
+    /// What `view` drew of the dialog stands nowhere now, as after a resize: its keys and
+    /// presses wait for the dialog drawn and shown again.
+    pub(crate) fn forget_dialog_layouts(&mut self) {
+        if let Some(drawn) = self.view.dialog_drawn.get_mut() {
+            drawn.forget();
+        }
+    }
+
+    /// `view`'s window has acknowledged a frame with the dialog layout numbered `number`:
+    /// that's the one it shows, and keys and presses answer against it.
+    pub(crate) fn dialog_shown(&mut self, view: view::ViewId, number: u64) {
+        self.with_view(view, |app| {
+            let mut drawn = app.view.dialog_drawn.borrow_mut();
+            if let Some(drawn) = drawn.as_mut()
+                && let Some(at) = drawn.drawn.iter().position(|(n, ..)| *n == number)
+            {
+                let (_, layout, placement) = drawn.drawn[at].clone();
+                drawn.shown_placement = Some(placement);
+                drawn.show(layout, app.clock.now());
+                drawn.drawn.drain(..=at);
+            }
+        });
+    }
+
+    /// The pick as it's drawn and as Enter takes it: the one selected while it's shown, else
+    /// the safe one, else none.
+    fn confirm_pick(confirm: &Confirm, shown: &[usize]) -> Option<usize> {
+        Some(confirm.selected)
+            .filter(|i| shown.contains(i))
+            .or(confirm.safe().filter(|i| shown.contains(i)))
     }
 
     fn draw_confirm(&self, grid: &mut Grid, confirm: &Confirm) {
@@ -10121,9 +10573,46 @@ impl App {
         }
         grid.lift_since(words, lift);
         let buttons = grid.painted_so_far();
-        for (i, (cells, x, y)) in self.confirm_buttons(confirm).iter().enumerate() {
-            let y = *y;
-            let on = i == confirm.selected;
+        let placed = self.confirm_buttons(confirm);
+        let shown: Vec<usize> = placed.iter().map(|(i, ..)| *i).collect();
+        let pick = Self::confirm_pick(confirm, &shown);
+        {
+            let question = self.confirm_id(confirm);
+            let mut drawn = self.view.dialog_drawn.borrow_mut();
+            if drawn.as_ref().is_none_or(|d| d.question != question) {
+                *drawn = Some(DialogDrawn {
+                    question,
+                    ..DialogDrawn::default()
+                });
+            }
+            let drawn = drawn.as_mut().expect("just put");
+            drawn.drawn_now = true;
+            let number = DIALOG_LAYOUTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            // A new placement where the buttons moved, or the question's first.
+            if drawn.placement == 0 || drawn.placed != placed {
+                drawn.placement = number;
+                drawn.placed = placed.clone();
+            }
+            let layout = (placed.clone(), pick);
+            if self.shown_on_ack {
+                // Shown once the frame drawn with it is acknowledged; a few stay waiting,
+                // so a frame drawn after it, and on its way too, doesn't starve it.
+                drawn.drawn.push((number, layout, drawn.placement));
+                if drawn.drawn.len() > 8 {
+                    drawn.drawn.remove(0);
+                }
+            } else {
+                drawn.show(layout, self.clock.now());
+                drawn.shown_placement = Some(drawn.placement);
+            }
+        }
+        let (armed, refused) = (self.view.dialog_drawn.borrow().as_ref())
+            .map_or((true, None), |d| {
+                (d.armed(self.clock.now(), self.dialog_arm), d.refused)
+            });
+        for (i, cells, x, y) in &placed {
+            let (i, y) = (*i, *y);
+            let on = Some(i) == pick;
             let width = cells.chars().count() as u16;
             let hovered = self.over_raised_button((*x, y), width, raise);
             // A quiet button stands a step further off what's behind it when pointed at, as
@@ -10144,6 +10633,12 @@ impl App {
                 (true, _) => theme.button_text,
                 (false, true) => theme.error,
                 (false, false) => theme.text.fg,
+            };
+            // Pressed too soon, it dims until the dialog takes it.
+            let (fill, fg) = if !armed && refused == Some(i) {
+                (quiet, theme.popup_dim)
+            } else {
+                (fill, fg)
             };
             let style = Style {
                 fg,
@@ -12613,6 +13108,7 @@ impl App {
             Command::CloseTab => self.close_tab(),
             Command::NextTab => self.cycle_tab(1),
             Command::PreviousTab => self.cycle_tab(-1),
+            Command::ShowTab(number) => self.show_numbered_tab(number),
             Command::SplitPane => {
                 self.panes.push(self.active());
                 self.view.focus = self.panes.len() - 1;
@@ -13210,9 +13706,10 @@ impl App {
             });
         let mut session = match held {
             Some(Ok(held)) => Session::join(name, held, size, self.cell_size()),
-            // Launched, it may be running the job: started again here, it would run twice.
+            // Its program ran, though its host then failed: started here, it would run twice
+            // (noend 259c30a9 review, 2).
             Some(Err(e)) if crate::hold::launched(&e) => return Err(e),
-            Some(Err(_)) | None => Session::start(name, argv, env, folder, size, self.cell_size()),
+            _ => Session::start(name, argv, env, folder, size, self.cell_size()),
         }?;
         session.member = member;
         self.dock.sessions.push(session);
@@ -13843,12 +14340,19 @@ impl App {
 
     /// Quits. What's in the side pane stops with it unless it was asked to stay.
     fn quit_now(&mut self) {
+        // Quitting starts nothing: a rerun that waits is dropped, and said to be (7c26929d
+        // review, 2).
+        self.drop_rerun();
         if !self.keep_running {
             // An agent stopped by quitting is kept to be resumed next time, as one the
             // machine's restart stopped is; one in a workspace closed on purpose isn't.
+            // What runs on, as what an earlier Cellix left, isn't stopped, so its record stays
+            // beside it to be joined again: kept aside, it was offered to be resumed while it
+            // still ran (9502151b review, 2).
             if !self.closing_workspace {
                 for session in &self.dock.sessions {
-                    if self.resumes_after_stop(session)
+                    if !session.runs_on()
+                        && self.resumes_after_stop(session)
                         && let Some(socket) = session.socket()
                     {
                         crate::hold::keep_to_resume(socket);
@@ -13902,7 +14406,13 @@ impl App {
     /// leaves them running there, and that stopping them stops them for it too. On 13
     /// December 2026 a Codex Desktop was showing was stopped by quitting the terminal's Cellix.
     fn shared_quit_detail(&self, desktop: bool) -> String {
-        let busy: Vec<&Session> = self.dock.sessions.iter().filter(|s| s.busy()).collect();
+        // What runs on is said apart, and never said to be stopped (841266a5 review).
+        let busy: Vec<&Session> = (self.dock.sessions.iter())
+            .filter(|s| s.busy() && !s.runs_on())
+            .collect();
+        if busy.is_empty() {
+            return self.runs_on_detail().unwrap_or_default();
+        }
         let names = and_list(busy.iter().map(|s| s.name.as_str()));
         let them = if busy.len() == 1 { "it" } else { "them" };
         let there = if desktop {
@@ -13910,10 +14420,14 @@ impl App {
         } else {
             "in the other window"
         };
-        format!(
+        let said = format!(
             "Close Here Only leaves {names} running {there}. Stop Everywhere stops {them} \
              there too."
-        )
+        );
+        match self.runs_on_detail() {
+            Some(runs_on) => format!("{said} {runs_on}"),
+            None => said,
+        }
     }
 
     /// What the dialog asking before quitting says: that Keep Running lets what's running go
@@ -13922,7 +14436,41 @@ impl App {
     /// are two things, and Stop read as forgetting them (a user who stopped to restart the
     /// machine). "Stops", not "ends", which read as ending the conversation.
     fn quit_detail(&self, can_keep: bool) -> String {
-        let busy: Vec<&Session> = self.dock.sessions.iter().filter(|s| s.busy()).collect();
+        let said = self.quit_stops_detail(can_keep);
+        match self.runs_on_detail() {
+            Some(runs_on) if said.is_empty() => runs_on,
+            Some(runs_on) => format!("{said} {runs_on}"),
+            None => said,
+        }
+    }
+
+    /// What the quit question says runs on, whichever is pressed: what an earlier Cellix left,
+    /// which only closing its tab stops (`Session::runs_on`).
+    fn runs_on_detail(&self) -> Option<String> {
+        let runs_on: Vec<&Session> = self.dock.sessions.iter().filter(|s| s.runs_on()).collect();
+        if runs_on.is_empty() {
+            return None;
+        }
+        let names = and_list(runs_on.iter().map(|s| s.name.as_str()));
+        let (keeps, it, tabs) = if runs_on.len() == 1 {
+            ("keeps", "it", "its tab stops it")
+        } else {
+            ("keep", "them", "their tabs stops them")
+        };
+        Some(format!(
+            "{names} {keeps} running either way: an earlier Cellix left {it}, so only closing \
+             {tabs}."
+        ))
+    }
+
+    /// What the quit question says of what quitting may stop.
+    fn quit_stops_detail(&self, can_keep: bool) -> String {
+        let busy: Vec<&Session> = (self.dock.sessions.iter())
+            .filter(|s| s.busy() && !s.runs_on())
+            .collect();
+        if busy.is_empty() {
+            return String::new();
+        }
         let names = and_list(busy.iter().map(|s| s.name.as_str()));
         if !can_keep {
             return format!("{names} will stop if you quit.");
@@ -14091,7 +14639,7 @@ impl App {
         let folder = crate::hold::folder_of(self.workspace.root());
         let mut names = Vec::new();
         for (name, socket) in crate::hold::left_running(&folder) {
-            let Ok(held) = crate::hold::Held::connect(&socket) else {
+            let Ok(held) = crate::hold::Held::connect_in(&socket, &folder) else {
                 continue;
             };
             let size = self.session_size().unwrap_or((80, 24));
@@ -15537,9 +16085,14 @@ impl App {
         }
         let name = self.dock.sessions[index].name.clone();
         let id = self.dock.sessions[index].local_id;
+        let detail = if self.dock.sessions[index].left_by_earlier() {
+            "An earlier Cellix left it running. What it's doing will stop."
+        } else {
+            "What it's doing will stop."
+        };
         self.put_question(Confirm {
             title: format!("Stop {name}?"),
-            detail: "What it's doing will stop.".to_string(),
+            detail: detail.to_string(),
             buttons: vec![
                 ("Cancel", Choice::Cancel),
                 ("Stop", Choice::CloseSession(id)),
@@ -17016,7 +17569,11 @@ impl App {
         grid.fill(row, style);
         if !self.view.measure.in_cells() {
             let right = f32::from(screen.right());
-            let band = Bounds::cells(left, f32::from(screen.y), right - left, 1.0);
+            // The wash starts as far under the tab row's line as the program's own first row
+            // does (`inset_program`), so it isn't flush with the line: 8 px of air, as every
+            // other thing under a line has.
+            let air = self.program_inset();
+            let band = Bounds::cells(left, f32::from(screen.y) + air, right - left, 1.0 - air);
             grid.panel(band, 0, Some(ground), None);
         }
         let x = screen.x + 1;
@@ -17043,24 +17600,35 @@ impl App {
     /// tier are as they were: the cells don't move, and on the terminal's own line a row has
     /// no air to give.
     fn inset_program(&self, grid: &mut Grid, screen: Rect, from: usize) {
-        let measure = &*self.view.measure;
-        let (Some((_, row)), Some((caps, _))) =
-            (measure.cell_pixels(), measures::words_in_row(measure))
-        else {
-            return;
-        };
-        let line = measures::line_pixels(measure);
-        let band = (line + measures::LINE_AIR).min(caps - 2.0);
-        if !measures::roomy(measure) || band <= line || screen.w == 0 || screen.h == 0 {
+        let air = self.program_inset();
+        if air <= 0.0 || screen.w == 0 || screen.h == 0 {
             return;
         }
         let band = Bounds::cells(
             f32::from(screen.x),
             f32::from(screen.y),
             f32::from(screen.w),
-            band / row as f32,
+            air,
         );
         grid.exact_fill_under(from, band, self.view.theme.sidebar.bg);
+    }
+
+    /// How much of the side pane's first row, as a fraction of it, is the pane's own ground
+    /// under the tabs' line: the line and `LINE_AIR`, kept short of the words' capitals. None
+    /// where a row has no room to give (the cell tier, a tight row).
+    fn program_inset(&self) -> f32 {
+        let measure = &*self.view.measure;
+        let (Some((_, row)), Some((caps, _))) =
+            (measure.cell_pixels(), measures::words_in_row(measure))
+        else {
+            return 0.0;
+        };
+        let line = measures::line_pixels(measure);
+        let band = (line + measures::LINE_AIR).min(caps - 2.0);
+        if !measures::roomy(measure) || band <= line {
+            return 0.0;
+        }
+        band / row as f32
     }
 
     /// The comments on a plan and any edits to it, as an answer the agent can act on.
@@ -21403,6 +21971,36 @@ impl App {
         self.show_tab((at + delta).rem_euclid(count) as usize);
     }
 
+    /// Ctrl+1 to 8: the focused pane's tab with that number; Ctrl+9: its last. The side pane's
+    /// when it has the keys, else the file's. A number past the last tab does nothing.
+    fn show_numbered_tab(&mut self, number: u8) {
+        if self.dock.open && self.dock.focused {
+            let tabs = self.dock.every_tab();
+            if let Some((tab, ..)) = Self::numbered(&tabs, number) {
+                self.show_pane_tab(*tab);
+            }
+            return;
+        }
+        let count = self.editors.len() + usize::from(self.task_tab().is_some());
+        let index = if number >= 9 {
+            count.checked_sub(1)
+        } else {
+            Some(usize::from(number).saturating_sub(1)).filter(|i| *i < count)
+        };
+        if let Some(index) = index {
+            self.show_tab(index);
+        }
+    }
+
+    /// The tab a tab number stands for among `tabs`: 1 to 8 as counted, 9 the last.
+    fn numbered<T>(tabs: &[T], number: u8) -> Option<&T> {
+        if number >= 9 {
+            tabs.last()
+        } else {
+            tabs.get(usize::from(number).checked_sub(1)?)
+        }
+    }
+
     fn close_tab(&mut self) {
         let index = self.active();
         if index >= self.editors.len() {
@@ -21626,14 +22224,23 @@ impl App {
         if y == status_row {
             #[cfg(unix)]
             if mouse.kind == MouseKind::Left
-                && self
-                    .view
-                    .status_browser
-                    .get()
-                    .is_some_and(|(start, end)| x >= start && x < end)
-                && self.take_terminal_browser()
+                && let Some((start, end)) = self.view.status_browser.get()
+                && x >= start
+                && x < end
             {
-                return;
+                // The emulation's words end the segment and clear it; the rest takes over.
+                // The words are drawn from the segment's start, so a bar that cuts them short
+                // still has them where they begin and leaves Take over its own cells.
+                let tail = self.terminal_emulation_cells();
+                let whole = self
+                    .browser_status()
+                    .map_or(0, |status| status.chars().count());
+                let on_emulation =
+                    tail > 0 && usize::from(x) >= usize::from(start) + whole.saturating_sub(tail);
+                if (on_emulation && self.clear_terminal_emulation()) || self.take_terminal_browser()
+                {
+                    return;
+                }
             }
             let on_branch = self
                 .status_branch()
@@ -22297,16 +22904,20 @@ impl App {
     /// A press on the question about the workspace: a button answers it, anywhere else
     /// leaves it up.
     fn confirm_click(&mut self, confirm: Confirm, mouse: MouseEvent) {
-        let spots = self.confirm_buttons(&confirm);
+        // Where this window drew them, and nowhere after a resize it hasn't drawn yet.
+        let spots = self
+            .confirm_seen(&confirm)
+            .map_or(Vec::new(), |(placed, _)| placed);
         let width = |cells: &String| cells.chars().count() as u16;
         // Where it's painted, raised in its row.
         let (_, raise) = measures::dialog_lifts(measures::DialogLast::Words, &*self.view.measure);
         let (x, fine) = mouse.at();
         let at = (x, fine + raise);
-        let on = spots
-            .iter()
-            .position(|(c, x, y)| on_large_button((*x, *y), width(c), at))
-            .filter(|_| self.may_answer_here());
+        let on = (spots.iter())
+            .find(|(_, c, x, y)| on_large_button((*x, *y), width(c), at))
+            .map(|(i, ..)| *i)
+            .filter(|_| self.may_answer_here())
+            .filter(|i| self.armed_for(&confirm, *i));
         self.asking = Some(confirm);
         if let Some(index) = on
             && let Err(why) = self.answer(index)
@@ -25083,7 +25694,10 @@ impl App {
             // Its whole name where the tab shows less of it, over what its context is.
             let context = self.dock.context_tip(title, x);
             let whole = self.dock.cut_name(title, x);
-            if context.is_none() && whole.is_none() {
+            // The key that shows it, the last of what the tip says.
+            let key = (self.dock.tab_number_at(title, x))
+                .and_then(|n| crate::dock::tab_key(n, self.dock.tab_count()));
+            if context.is_none() && whole.is_none() && key.is_none() {
                 return None;
             }
             let start = f32::from(self.dock.tab_start_at(title, x).unwrap_or(x));
@@ -25107,6 +25721,15 @@ impl App {
                 } else {
                     said.push(wrap(&context));
                 }
+            }
+            // On its last line after a " · " where lines are painted, so a tip stays the lines
+            // it was; a line of its own on cells.
+            match (key, said.last_mut()) {
+                (Some(key), Some(last)) if !self.view.measure.in_cells() => {
+                    last.push_str(" · ");
+                    last.push_str(&key);
+                }
+                (key, _) => said.extend(key),
             }
             Some((said.join("\n"), left))
         });
@@ -25156,6 +25779,17 @@ impl App {
                 said.extend(wrap_words(&meta, room, &wide));
                 Some((said.join("\n"), left))
             });
+        // A file's tab: the key that shows it, where it has one (Ctrl+1 to 8, Ctrl+9 the last).
+        let tabs_row = self.tabs_area();
+        let total = self.editors.len() + usize::from(self.task_tab().is_some());
+        let file_tab_key = (y == tabs_row.y)
+            .then(|| {
+                self.visible_tabs()
+                    .into_iter()
+                    .find(|(_, at, width)| x >= *at && x < at + width)
+            })
+            .flatten()
+            .and_then(|(i, at, _)| Some((crate::dock::tab_key(i + 1, total)?, at)));
         // Settings' name, and its keys where it has any.
         let settings_tip = crate::palette::keys_of(Command::OpenSettings).map_or_else(
             || SETTINGS_TIP.to_string(),
@@ -25203,6 +25837,11 @@ impl App {
                     (x as f32 - wide(name) / 2.).min(self.view.size.0 as f32 - wide(name) - 1.),
                     y as f32 + 1.2,
                 ))
+            }
+            // A file's tab names the key that shows it, from where the tab starts.
+            Overlay::None if file_tab_key.is_some() => {
+                let (key, at) = file_tab_key.as_ref().expect("its own");
+                Some((key.as_str(), f32::from(*at) + 0.5, f32::from(y) + 1.2))
             }
             Overlay::None if self.group_rects().is_empty() && self.on_maximize_button(x, y) => {
                 let name = if self.view.maximized == Some(Maximized::Pane) {
@@ -29155,6 +29794,7 @@ impl App {
         let browser = self
             .browser_status()
             .filter(|_| landing.is_none() && self.neovim_line.is_empty());
+        let browser = browser.as_deref();
         let hints;
         // Which other windows have it open, longest wording first (`elsewhere_forms`).
         let elsewhere = self.elsewhere_said_shorter();
@@ -30329,6 +30969,7 @@ impl App {
         self.comment_pictures.len().hash(&mut mark);
         self.view.rest.map(|rest| rest.2).hash(&mut mark);
         self.view.hover_info.is_some().hash(&mut mark);
+        self.dialog_dimmed().hash(&mut mark);
         std::mem::discriminant(&self.view.overlay).hash(&mut mark);
         self.dock.pan_hint.is_some().hash(&mut mark);
         (self.dock.problems, self.dock.log.len()).hash(&mut mark);
@@ -31647,6 +32288,9 @@ mod tests {
         menu(&mut app, "gamma.rs", "Delete");
         typed(&mut app, "y");
         enter(&mut app);
+        assert!(dir.path().join("gamma.rs").exists(), "no letter deletes");
+        menu(&mut app, "gamma.rs", "Delete");
+        app.press_button("Delete");
         assert!(!dir.path().join("gamma.rs").exists());
         assert!(!screen(&app).text().contains("gamma.rs"));
     }
@@ -33945,6 +34589,7 @@ mod tests {
         assert!(app.request_desktop_quit(false));
         assert!(app.asking());
         assert!(!app.request_desktop_quit(true));
+        screen(&app);
         typed(&mut app, "y");
         enter(&mut app);
         assert!(!app.quit && !app.asking());
@@ -33967,6 +34612,7 @@ mod tests {
         app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
         assert!(!app.quit, "Esc must cancel");
         app.run(Command::Quit);
+        screen(&app);
         typed(&mut app, "y");
         enter(&mut app);
         assert!(app.quit);
@@ -33983,6 +34629,7 @@ mod tests {
         app.open(&dir.path().join("alpha.txt")).unwrap();
         typed(&mut app, "x");
         app.run(Command::Quit);
+        screen(&app);
         typed(&mut app, "n");
         enter(&mut app);
         assert!(app.quit);
@@ -34015,7 +34662,10 @@ mod tests {
         let (dir, mut app) = project();
         dirty(&dir, &mut app);
         app.run(Command::CloseTab);
+        // Keys answer the dialog as drawn: drawn, Right, drawn again, Enter.
+        screen(&app);
         key(&mut app, Key::Right);
+        screen(&app);
         enter(&mut app);
         assert!(
             !screen(&app).text().contains("xfirst line"),
@@ -34029,6 +34679,7 @@ mod tests {
 
         dirty(&dir, &mut app);
         app.run(Command::CloseTab);
+        screen(&app);
         enter(&mut app);
         let on_disk = fs::read_to_string(dir.path().join("alpha.txt")).unwrap();
         assert!(on_disk.starts_with("xfirst line"), "Save is the default");
@@ -34050,6 +34701,406 @@ mod tests {
         let (x, y) = find(&screen(&app), "[Don't Save]");
         app.handle(mouse(MouseKind::Left, x + 1, y));
         assert!(!screen(&app).text().contains("xfirst line"));
+    }
+
+    /// At 20 columns a dialog has no room for Save, Don't Save and Cancel side by side: it
+    /// shows Cancel alone, and a press on the C drawn there, or a key for a button not drawn,
+    /// never throws the edits away. The hit boxes were laid out for all three, so a press on
+    /// Cancel's C landed on Don't Save (Codex's batch 8 review, 2).
+    #[test]
+    fn a_narrow_dialog_answers_only_with_the_buttons_drawn() {
+        let (dir, mut app) = project();
+        app.handle(Event::Resize(20, 30));
+        dirty(&dir, &mut app);
+        app.run(Command::CloseTab);
+        let grid = screen(&app);
+        let (x, y) = find(&grid, "[C");
+        let row = grid.row_text(y);
+        assert!(row.contains("[Cancel]"), "Cancel drawn whole: {row:?}");
+        assert!(
+            !row.contains("Save"),
+            "no other button squeezed in: {row:?}"
+        );
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        assert!(!app.overlay_is_open(), "the press answered");
+        let on_disk = fs::read_to_string(dir.path().join("alpha.txt")).unwrap();
+        assert!(on_disk.starts_with("first line"), "nothing saved");
+        app.run(Command::CloseTab);
+        assert!(app.overlay_is_open(), "Cancel kept the tab and its edit");
+        screen(&app);
+        typed(&mut app, "n");
+        assert!(app.overlay_is_open(), "n names no button drawn");
+        typed(&mut app, "s");
+        assert!(app.overlay_is_open(), "nor does s");
+        key(&mut app, Key::Right);
+        screen(&app);
+        enter(&mut app);
+        assert!(
+            !app.overlay_is_open(),
+            "Enter answers with Cancel, the one drawn"
+        );
+        app.run(Command::CloseTab);
+        assert!(app.overlay_is_open(), "the edit still there to ask about");
+        let on_disk = fs::read_to_string(dir.path().join("alpha.txt")).unwrap();
+        assert!(on_disk.starts_with("first line"), "and never saved");
+    }
+
+    /// A dialog answers against what this window last drew of it. Drawn at 20 columns with
+    /// Cancel alone, then resized before it's drawn again, a press where Cancel's C was
+    /// lands on nothing, though Don't Save now stands there; and with Don't Save picked
+    /// wide, drawn narrow with Cancel picked, then widened, Enter answers nothing until the
+    /// dialog is drawn at the new size (Codex's review of a8cdda61, 1).
+    #[test]
+    fn a_press_or_enter_after_a_resize_waits_for_the_dialog_drawn_at_the_new_size() {
+        let (dir, mut app) = project();
+        app.handle(Event::Resize(20, 27));
+        dirty(&dir, &mut app);
+        app.run(Command::CloseTab);
+        let (x, y) = find(&screen(&app), "[C");
+        app.handle(Event::Resize(26, 30));
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        assert!(
+            app.overlay_is_open(),
+            "the press waits for the dialog drawn at 26"
+        );
+        let (x, y) = find(&screen(&app), "[Cancel]");
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        assert!(!app.overlay_is_open(), "a press on Cancel as drawn cancels");
+        app.handle(Event::Resize(60, 30));
+        app.run(Command::CloseTab);
+        screen(&app);
+        key(&mut app, Key::Right);
+        assert!(screen(&app).text().contains("[Don't Save]"));
+        app.handle(Event::Resize(20, 30));
+        screen(&app);
+        app.handle(Event::Resize(60, 30));
+        enter(&mut app);
+        assert!(
+            app.overlay_is_open(),
+            "Enter waits for the dialog drawn at 60"
+        );
+        key(&mut app, Key::Esc);
+        app.run(Command::CloseTab);
+        assert!(app.overlay_is_open(), "the edit still there to ask about");
+        let on_disk = fs::read_to_string(dir.path().join("alpha.txt")).unwrap();
+        assert!(on_disk.starts_with("first line"), "and never saved");
+    }
+
+    /// A window cut short under a dialog leaves its buttons' row below the screen: none of
+    /// them is drawn, so no key answers with one, by its letter or by Enter (Codex's review
+    /// of a8cdda61, 2).
+    #[test]
+    fn buttons_below_the_window_take_no_keys() {
+        let (dir, mut app) = project();
+        dirty(&dir, &mut app);
+        app.run(Command::CloseTab);
+        screen(&app);
+        app.handle(Event::Resize(26, 4));
+        let grid = screen(&app);
+        assert!(!grid.text().contains("Save]"), "{}", grid.text());
+        for letter in ["n", "N", "d", "s", "y"] {
+            typed(&mut app, letter);
+            assert!(
+                app.overlay_is_open(),
+                "{letter} answered with a button not drawn"
+            );
+        }
+        for step in [Key::Right, Key::Left, Key::Tab] {
+            key(&mut app, step);
+            enter(&mut app);
+            assert!(app.overlay_is_open(), "{step:?} then Enter answered");
+        }
+        app.handle(Event::Resize(100, 30));
+        screen(&app);
+        key(&mut app, Key::Esc);
+        app.run(Command::CloseTab);
+        assert!(app.overlay_is_open(), "the edit still there to ask about");
+        let on_disk = fs::read_to_string(dir.path().join("alpha.txt")).unwrap();
+        assert!(on_disk.starts_with("first line"), "and never saved");
+    }
+
+    /// A letter names the same button at every width: a, Allow once, never grants Always
+    /// allow because Allow once was left out of a narrow row (Codex's review of a8cdda61, 3).
+    #[cfg(unix)]
+    #[test]
+    fn a_letter_never_grants_more_than_it_names() {
+        use browser_actions::terminal::Decision;
+        for project_too in [false, true] {
+            for w in 44..=70 {
+                let (_dir, mut app) = project();
+                app.handle(Event::Resize(w, 40));
+                let decided = app.ask_for_site_access(project_too);
+                let grid = screen(&app);
+                let once_drawn = grid.text().contains("[Allow once]");
+                typed(&mut app, "a");
+                match decided.try_recv() {
+                    Ok(decision) => assert!(
+                        decision == Decision::Once && once_drawn,
+                        "a at {w} columns answered {decision:?}"
+                    ),
+                    Err(_) => assert!(!once_drawn, "a at {w} answered nothing"),
+                }
+            }
+        }
+    }
+
+    /// n answers no: Don't Save where the question has it, else the safe answer. On "Discard
+    /// changes?", where Discard is the second button, n cancels and the untracked file it
+    /// would delete stays, at a width with room for both buttons and one without; d, the
+    /// first letter of an answer that loses work for good, picks nothing (Codex's review of
+    /// a8cdda61, 4).
+    #[test]
+    fn n_never_discards_where_the_question_has_no_dont() {
+        for w in [22, 23, 40, 100] {
+            let (dir, mut app) = project();
+            app.handle(Event::Resize(w, 30));
+            let path = PathBuf::from("beta.rs");
+            app.put_question(Confirm {
+                title: "Discard changes to beta.rs?".into(),
+                detail: "This file isn't in git, so it will be deleted.".into(),
+                buttons: vec![
+                    ("Cancel", Choice::Cancel),
+                    ("Discard", Choice::DiscardFile(path, true)),
+                ],
+                selected: 0,
+            });
+            screen(&app);
+            for letter in ["d", "D"] {
+                typed(&mut app, letter);
+                assert!(app.overlay_is_open(), "{letter} answered at {w}");
+                assert!(dir.path().join("beta.rs").exists(), "{letter} at {w}");
+            }
+            typed(&mut app, "n");
+            assert!(
+                dir.path().join("beta.rs").exists(),
+                "n deleted beta.rs at {w}"
+            );
+            assert!(!app.overlay_is_open(), "n cancels at {w}");
+        }
+    }
+
+    /// A question this window hasn't drawn answers no key, an arrow and Enter included:
+    /// Right then Enter before the Save question is drawn never picks Don't Save, nor Always
+    /// allow on a site's question; Escape still cancels (Codex's recheck of b57541d0, 1).
+    #[test]
+    fn a_dialog_not_drawn_yet_answers_no_key() {
+        let (dir, mut app) = project();
+        app.handle(Event::Resize(60, 30));
+        dirty(&dir, &mut app);
+        app.run(Command::CloseTab);
+        for step in [Key::Right, Key::Enter, Key::Right, Key::Enter] {
+            key(&mut app, step);
+        }
+        typed(&mut app, "n");
+        assert!(
+            app.overlay_is_open(),
+            "nothing answered before it was drawn"
+        );
+        screen(&app);
+        key(&mut app, Key::Esc);
+        app.run(Command::CloseTab);
+        assert!(app.overlay_is_open(), "the edit still there to ask about");
+        key(&mut app, Key::Esc);
+        #[cfg(unix)]
+        {
+            let decided = app.ask_for_site_access(false);
+            for step in [Key::Right, Key::Enter, Key::Right, Key::Enter] {
+                key(&mut app, step);
+            }
+            typed(&mut app, "a");
+            assert!(decided.try_recv().is_err(), "no access granted unseen");
+            screen(&app);
+            key(&mut app, Key::Esc);
+            assert_eq!(
+                decided.try_recv().ok(),
+                Some(browser_actions::terminal::Decision::Deny),
+                "Escape still answers"
+            );
+        }
+    }
+
+    /// An answer that loses work is taken only once its dialog's buttons have stood on the
+    /// window 300 ms: n sooner does nothing but dim Don't Save; Escape answers at once; and the
+    /// time starts again where the buttons moved (claude-2's rule for Codex's recheck of
+    /// ad643bff, 1, 2, 4 and 6).
+    #[test]
+    fn an_answer_that_loses_work_waits_until_its_dialog_has_stood() {
+        let (dir, mut app) = project();
+        let clock = app.stop_clock();
+        app.arm_dialogs();
+        dirty(&dir, &mut app);
+        app.run(Command::CloseTab);
+        screen(&app);
+        typed(&mut app, "n");
+        assert!(app.overlay_is_open(), "n answered a dialog shown no time");
+        let grid = screen(&app);
+        let (x, y) = (0..grid.height())
+            .find_map(|y| {
+                let row = grid.row_text(y);
+                let at = row.find("Don't Save")?;
+                Some((row[..at].chars().count() as u16, y))
+            })
+            .expect("Don't Save drawn");
+        assert_eq!(
+            grid.cell(x, y).style.fg,
+            app.view.theme.popup_dim,
+            "Don't Save dims"
+        );
+        clock.advance(DIALOG_ARM - std::time::Duration::from_millis(1));
+        typed(&mut app, "n");
+        assert!(app.overlay_is_open(), "n answered 1 ms early");
+        // Escape needs no time.
+        app.handle(Event::Key(KeyEvent {
+            key: Key::Esc,
+            mods: Mods::default(),
+        }));
+        assert!(!app.overlay_is_open(), "Escape answers at once");
+        // Asked again, at a new size: the buttons moved, so the time starts again.
+        app.run(Command::CloseTab);
+        screen(&app);
+        clock.advance(DIALOG_ARM);
+        app.handle(Event::Resize(app.view.size.0 - 10, app.view.size.1));
+        screen(&app);
+        typed(&mut app, "n");
+        assert!(
+            app.overlay_is_open(),
+            "n answered buttons that had just moved"
+        );
+        clock.advance(DIALOG_ARM);
+        let grid = screen(&app);
+        assert!(grid.text().contains("Don't Save"));
+        typed(&mut app, "n");
+        assert!(!app.overlay_is_open(), "n answers once they've stood");
+        assert!(
+            !std::fs::read_to_string(dir.path().join("alpha.txt"))
+                .unwrap()
+                .starts_with('x')
+        );
+    }
+
+    /// A letter answers only by itself: Ctrl+N, Alt+N or Ctrl+Y on a drawn Save question
+    /// answer nothing, where a plain n is Don't Save; and on the site question Ctrl+A and Alt+A
+    /// grant nothing (Codex's final recheck, 7).
+    #[test]
+    fn a_letter_with_a_modifier_answers_nothing() {
+        let (dir, mut app) = project();
+        dirty(&dir, &mut app);
+        app.run(Command::CloseTab);
+        screen(&app);
+        for mods in [
+            Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+            Mods {
+                alt: true,
+                ..Mods::default()
+            },
+        ] {
+            for c in ['n', 'y', 'c'] {
+                app.handle(Event::Key(KeyEvent {
+                    key: Key::Char(c),
+                    mods,
+                }));
+                assert!(app.overlay_is_open(), "{mods:?}+{c} answered");
+                screen(&app);
+            }
+        }
+        typed(&mut app, "n");
+        assert!(!app.overlay_is_open(), "a plain n is Don't Save");
+        #[cfg(unix)]
+        {
+            let decided = app.ask_for_site_access(false);
+            screen(&app);
+            for mods in [
+                Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                },
+                Mods {
+                    alt: true,
+                    ..Mods::default()
+                },
+            ] {
+                app.handle(Event::Key(KeyEvent {
+                    key: Key::Char('a'),
+                    mods,
+                }));
+                assert!(decided.try_recv().is_err(), "{mods:?}+a granted access");
+            }
+            key(&mut app, Key::Esc);
+        }
+    }
+
+    /// No letter answers with what can't be taken back: ending a review with its drafts,
+    /// writing over a file there, a paste or a received file replacing one, posting, stopping
+    /// what runs, undoing a turn, lasting site access. Each is asked in a wide window, drawn,
+    /// its first letter and y and n typed, and the question is still there; Enter on it, as
+    /// drawn picked, answers (Codex's recheck of b57541d0, 3).
+    #[test]
+    fn no_letter_answers_with_what_cant_be_taken_back() {
+        use crate::files::Conflict;
+        let path = || PathBuf::from("beta.rs");
+        let mut choices: Vec<(&'static str, Choice)> = vec![
+            ("End Review", Choice::EndReview("review".into())),
+            ("Replace", Choice::ExportWord(path())),
+            ("Replace", Choice::SaveReview(path())),
+            ("Replace", Choice::PasteFiles(path(), Conflict::Replace)),
+            (
+                "Replace",
+                Choice::ReceiveFile("a".into(), path(), Conflict::Replace),
+            ),
+            ("Overwrite", Choice::Overwrite),
+            ("Post", Choice::PostAll),
+            ("Stop and Quit", Choice::Stop),
+            ("Undo", Choice::UndoTurnOnly("turn".into(), None)),
+            ("Remove", Choice::RemoveAgent(0)),
+            ("Remove", Choice::Worktree(WorktreeChoice::Remove(path()))),
+            ("Delete", Choice::Delete(vec![path()])),
+            ("Discard", Choice::DiscardFile(path(), false)),
+            // Both write the export's TeX at once, and a build replaces its PDF (Codex's
+            // final recheck, 6).
+            ("Accept All in the PDF", Choice::ExportPdf(true)),
+            ("Show Them", Choice::ExportPdf(false)),
+        ];
+        #[cfg(unix)]
+        {
+            use browser_actions::terminal::Decision;
+            choices.push(("Always allow", Choice::Browser(Decision::Always)));
+            choices.push(("Allow for this project", Choice::Browser(Decision::Project)));
+        }
+        for (label, choice) in choices {
+            for first in [true, false] {
+                let (_dir, mut app) = project();
+                let cancel = ("Cancel", Choice::Cancel);
+                let mine = (label, choice.clone());
+                let (buttons, selected) = if first {
+                    (vec![mine, cancel], 1)
+                } else {
+                    (vec![cancel, mine], 0)
+                };
+                app.put_question(Confirm {
+                    title: "Are you sure?".into(),
+                    detail: "This can't be taken back.".into(),
+                    buttons,
+                    selected,
+                });
+                screen(&app);
+                let letter = label.chars().next().unwrap().to_string();
+                for typed_now in [letter.to_lowercase(), letter, "y".into(), "n".into()] {
+                    if typed_now == "n" || (typed_now == "y" && !first) {
+                        // n answers no, and y the first: Cancel, the safe one, either way.
+                        continue;
+                    }
+                    typed(&mut app, &typed_now);
+                    assert!(
+                        app.asking.is_some(),
+                        "{typed_now} answered {label} ({})",
+                        if first { "first" } else { "second" }
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -35135,6 +36186,121 @@ mod tests {
         shows(&mut app, "Installation cancelled");
         press(&mut app, "Not Now");
         assert!(!app.offering_browser());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_tab_that_is_emulating_says_so_on_the_bar_and_one_press_clears_it() {
+        use browser_actions::terminal;
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dir.path().to_owned(), (120, 30));
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+        assert!(!screen(&app).text().contains("Emulating"));
+        terminal::pretend_emulating(7);
+        terminal::pretend_emulating(8);
+        assert_eq!(
+            terminal::emulation_summary(Some(7)),
+            "390×844 · dark in actions",
+            "the terminal browser holds the scheme in actions only, and the bar says so"
+        );
+        app.terminal_driver
+            .note_emulation(Some(7), &terminal::emulation_summary(Some(7)));
+        let grid = screen(&app);
+        assert!(
+            grid.text()
+                .contains("Emulating 390×844 · dark in actions · Clear"),
+            "{}",
+            grid.text()
+        );
+        // The agent is driving as well: the emulation still shows, beside the status.
+        app.terminal_driver.pretend_driving();
+        let grid = screen(&app);
+        assert!(
+            grid.text().contains(
+                "Claude Code is driving · Take over · Emulating 390×844 · dark in actions · Clear"
+            ),
+            "{}",
+            grid.text()
+        );
+        let (start, end) = app
+            .view
+            .status_browser
+            .get()
+            .expect("the item is pressable");
+        let row = app.view.size.1 - 1;
+        // A press on the status takes over and leaves the emulation.
+        app.handle(mouse(MouseKind::Left, start + 1, row));
+        assert!(screen(&app).text().contains("Emulating"));
+        // A press on the emulation's words clears it, in this browser only.
+        let (_, end) = app.view.status_browser.get().unwrap_or((start, end));
+        app.handle(mouse(MouseKind::Left, end - 2, row));
+        assert!(!screen(&app).text().contains("Emulating"));
+        assert_eq!(
+            terminal::emulation_summary(Some(7)),
+            "",
+            "the clear reached the tab's state"
+        );
+        assert_eq!(
+            terminal::emulation_summary(Some(8)),
+            "390×844 · dark in actions",
+            "another browser's tabs are left alone"
+        );
+        terminal::clear_emulation(Some(8));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn on_a_cut_short_bar_take_over_keeps_its_cells() {
+        use browser_actions::terminal;
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dir.path().to_owned(), (62, 30));
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+        terminal::pretend_emulating(21);
+        app.terminal_driver
+            .note_emulation(Some(21), &terminal::emulation_summary(Some(21)));
+        app.terminal_driver.pretend_driving();
+        let text = screen(&app).text();
+        assert!(text.contains("Claude Code is driving"), "{text}");
+        assert!(
+            !text.contains("Clear"),
+            "the bar cuts the words short: {text}"
+        );
+        let (start, end) = app.view.status_browser.get().expect("pressable");
+        let row = app.view.size.1 - 1;
+        // A press on Take over's own words is Take over, not Clear.
+        let on = |app: &App, word: &str| {
+            let line = screen(app).text();
+            let line = line.lines().last().unwrap().to_owned();
+            // A column of cells, not a byte offset: the bar has words with wider characters.
+            let byte = line.find(word).expect(word);
+            u16::try_from(line[..byte].chars().count()).unwrap()
+        };
+        let at = on(&app, "Take over");
+        assert!(at >= start && at < end);
+        app.handle(mouse(MouseKind::Left, at + 1, row));
+        assert!(
+            !terminal::emulation_summary(Some(21)).is_empty(),
+            "Take over was pressed, so the emulation stays"
+        );
+        terminal::clear_emulation(Some(21));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_browser_that_exits_takes_its_kept_emulation_with_it() {
+        use browser_actions::terminal;
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dir.path().to_owned(), (120, 30));
+        terminal::pretend_emulating(9);
+        app.terminal_driver
+            .note_emulation(Some(9), &terminal::emulation_summary(Some(9)));
+        assert_eq!(
+            terminal::emulation_summary(Some(9)),
+            "390×844 · dark in actions"
+        );
+        // No browser session is open any more.
+        assert!(app.poll_terminal_action());
+        assert_eq!(terminal::emulation_summary(Some(9)), "");
     }
 
     #[cfg(unix)]
@@ -36955,6 +38121,8 @@ chmod +x terminal-browser"#,
                 click(&mut app, close, area.y);
                 assert!(screen(&app).text().contains("Stop Codex?"));
                 key(&mut app, Key::Right);
+                // Enter answers with the pick drawn.
+                screen(&app);
                 key(&mut app, Key::Enter);
                 assert_eq!(app.dock.sessions.len(), left);
                 assert_eq!(app.group_rects(), groups);
@@ -38156,6 +39324,609 @@ chmod +x terminal-browser"#,
             .unwrap();
         }
         notes
+    }
+
+    /// A terminal an earlier Cellix left running, from before hosts said who they are, is never
+    /// stopped without asking the person, though its shell waits at its prompt, and the
+    /// question says where it came from (noend d7a28be9 review, 1).
+    #[test]
+    #[cfg(unix)]
+    fn what_an_earlier_cellix_left_is_stopped_only_once_the_person_says() {
+        use std::io::{Read, Write};
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, mut app) = project();
+        let folder = crate::hold::folder_of(dir.path());
+        fs::create_dir_all(&folder).unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        let job = crate::hold::Job {
+            name: crate::agents::SHELL.0.to_string(),
+            argv: vec!["/bin/sh".to_string()],
+            env: Vec::new(),
+            folder: dir.path().to_path_buf(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: None,
+        };
+        fs::write(folder.join("9-9.json"), serde_json::to_vec(&job).unwrap()).unwrap();
+        // A host from before: it says nothing of who it is, shows a prompt and says the shell
+        // waits at it.
+        let listener = std::os::unix::net::UnixListener::bind(folder.join("9-9.sock")).unwrap();
+        let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let keeping = heard.clone();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut frames = vec![b'o', 0, 0, 0, 7];
+                frames.extend(b"$ ready");
+                frames.extend([b'p', 0, 0, 0, 1, 1]);
+                let _ = stream.write_all(&frames);
+                let keeping = keeping.clone();
+                std::thread::spawn(move || {
+                    let mut buffer = [0; 256];
+                    while let Ok(read) = stream.read(&mut buffer) {
+                        if read == 0 {
+                            break;
+                        }
+                        keeping.lock().unwrap().extend(&buffer[..read]);
+                    }
+                });
+            }
+        });
+        app.rejoin_sessions();
+        shows(&mut app, "$ ready");
+        let index = (app.dock.sessions.iter())
+            .position(|s| s.socket().is_some_and(|s| s.ends_with("9-9.sock")))
+            .expect("the terminal left running is joined");
+        let killed = |heard: &Arc<std::sync::Mutex<Vec<u8>>>| {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            heard.lock().unwrap().windows(5).any(|f| f == b"k\0\0\0\0")
+        };
+        app.close_session_tab(index);
+        let asking = app.asking.as_ref().expect("closing it asks first");
+        assert!(
+            asking.detail.contains("An earlier Cellix left it running"),
+            "{}",
+            asking.detail
+        );
+        assert!(!killed(&heard), "it was stopped before the person said");
+        let stop = (asking.buttons.iter())
+            .position(|(label, _)| *label == "Stop")
+            .expect("a Stop button");
+        app.answer(stop).unwrap();
+        assert!(killed(&heard), "Stop didn't stop it");
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    /// A host from before tokens in `dir`'s hold folder, as `9-9`, holding `job`: it says
+    /// nothing of who it is, shows a prompt and says the shell waits at it. What it's sent is
+    /// kept, and the word to stop is looked for in it (`killed`).
+    #[cfg(unix)]
+    fn earlier_host(dir: &Path, job: &crate::hold::Job) -> Arc<std::sync::Mutex<Vec<u8>>> {
+        use std::io::{Read, Write};
+        use std::os::unix::fs::PermissionsExt;
+        let folder = crate::hold::folder_of(dir);
+        fs::create_dir_all(&folder).unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(folder.join("9-9.json"), serde_json::to_vec(job).unwrap()).unwrap();
+        let listener = std::os::unix::net::UnixListener::bind(folder.join("9-9.sock")).unwrap();
+        let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let keeping = heard.clone();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut frames = vec![b'o', 0, 0, 0, 7];
+                frames.extend(b"$ ready");
+                frames.extend([b'p', 0, 0, 0, 1, 1]);
+                let _ = stream.write_all(&frames);
+                let keeping = keeping.clone();
+                std::thread::spawn(move || {
+                    let mut buffer = [0; 256];
+                    while let Ok(read) = stream.read(&mut buffer) {
+                        if read == 0 {
+                            break;
+                        }
+                        keeping.lock().unwrap().extend(&buffer[..read]);
+                    }
+                });
+            }
+        });
+        heard
+    }
+
+    /// Whether the host whose words are `heard` was told to stop, given a moment to hear it.
+    #[cfg(unix)]
+    fn killed(heard: &Arc<std::sync::Mutex<Vec<u8>>>) -> bool {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        heard.lock().unwrap().windows(5).any(|f| f == b"k\0\0\0\0")
+    }
+
+    /// Nothing ends what an earlier Cellix left running but the person closing its tab, which
+    /// asks: not `cellix server stop`, with or without `--yes`, nor Quit's Stop (both
+    /// `stop_sessions`), a task of its name run again, nor a move. Each says it runs on, in
+    /// words the person sees. Before, the server's Stop ended it though the CLI's look had
+    /// missed it, and a task named Terminal closed the Terminal tab (972979ce review, 1, 2
+    /// and 4).
+    #[test]
+    #[cfg(unix)]
+    fn what_an_earlier_cellix_left_runs_on_through_every_stop_but_the_persons() {
+        let (dir, mut app) = project();
+        let job = crate::hold::Job {
+            name: crate::agents::SHELL.0.to_string(),
+            argv: vec!["/bin/sh".to_string()],
+            env: Vec::new(),
+            folder: dir.path().to_path_buf(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: None,
+        };
+        let heard = earlier_host(dir.path(), &job);
+        app.rejoin_sessions();
+        shows(&mut app, "$ ready");
+        let left = |app: &App| {
+            (app.dock.sessions.iter())
+                .position(|s| s.socket().is_some_and(|s| s.ends_with("9-9.sock")))
+        };
+        assert!(left(&app).is_some(), "the terminal left running is joined");
+
+        // As `cellix server stop` ends the server's sessions, and Quit's Stop.
+        app.stop_sessions();
+        assert!(!killed(&heard), "the server's Stop ended it");
+        shows(&mut app, "Terminal runs on");
+
+        // A task called the same opens a tab of its own.
+        let tabs = app.dock.sessions.len();
+        app.run_task(crate::tasks::Task {
+            label: crate::agents::SHELL.0.to_string(),
+            command: "true".to_string(),
+            folder: dir.path().to_path_buf(),
+            source: crate::tasks::Source::Configured,
+            build: false,
+            default_build: false,
+        });
+        assert!(!killed(&heard), "a task of its name ended it");
+        assert!(left(&app).is_some(), "a task of its name closed its tab");
+        assert_eq!(
+            app.dock.sessions.len(),
+            tabs + 1,
+            "the task has a tab of its own"
+        );
+
+        // A move would stop it here, so it doesn't.
+        app.move_to_machine(left(&app).unwrap(), "elsewhere");
+        assert!(!killed(&heard), "a move ended it");
+        let text = screen(&app).text();
+        assert!(text.contains("left running by an earlier Cellix"), "{text}");
+
+        // The person closing its tab is asked, and only then is it stopped.
+        app.close_session_tab(left(&app).unwrap());
+        let stop = (app
+            .asking
+            .as_ref()
+            .expect("closing it asks first")
+            .buttons
+            .iter())
+        .position(|(label, _)| *label == "Stop")
+        .expect("a Stop button");
+        assert!(!killed(&heard), "it was stopped before the person said");
+        app.answer(stop).unwrap();
+        assert!(killed(&heard), "the person's Stop didn't stop it");
+        let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
+    }
+
+    /// Stop and Quit keeps aside to resume only what it stops: what an earlier Cellix left runs
+    /// on, so its record stays beside it, and the question says it keeps running. Kept aside,
+    /// its live socket had no notes, so it couldn't be joined again, and its card offered to
+    /// resume a second copy of the conversation it was still having (9502151b review, 2).
+    #[test]
+    #[cfg(unix)]
+    fn stop_and_quit_keeps_aside_only_what_it_stops() {
+        let (dir, mut app) = project();
+        let job = crate::hold::Job {
+            name: "Codex".to_string(),
+            argv: vec!["codex".to_string()],
+            env: Vec::new(),
+            folder: dir.path().to_path_buf(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: None,
+        };
+        let heard = earlier_host(dir.path(), &job);
+        let folder = crate::hold::folder_of(dir.path());
+        let word = serde_json::json!({"agent": "Codex", "session": "abc-123"});
+        fs::write(folder.join("9-9.agent"), word.to_string()).unwrap();
+        app.rejoin_sessions();
+        shows(&mut app, "$ ready");
+        app.run(Command::Quit);
+        let asking = app.asking.as_ref().expect("quitting asks first");
+        assert!(
+            asking.detail.contains("earlier Cellix"),
+            "the question didn't say what keeps running: {}",
+            asking.detail
+        );
+        let stop = (asking.buttons.iter())
+            .position(|(label, _)| *label == "Stop and Quit")
+            .expect("a Stop and Quit button");
+        app.answer(stop).unwrap();
+        assert!(!killed(&heard), "Stop and Quit ended it");
+        assert!(
+            folder.join("9-9.json").exists() && folder.join("9-9.agent").exists(),
+            "its record was kept aside though it runs on"
+        );
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    /// Discarding an agent's worktree where an earlier Cellix left something running stops
+    /// nothing at all: it closed the other tabs there first, then gave up on the discard, so
+    /// they were stopped for nothing (9502151b review, 7).
+    #[test]
+    #[cfg(unix)]
+    fn a_discard_that_cant_go_ahead_stops_nothing() {
+        let (dir, mut app) = project();
+        let root = app.workspace.root().to_path_buf();
+        let tree = dir.path().join("worktree");
+        fs::create_dir(&tree).unwrap();
+        let store = cellix_review::agent_branch::Store {
+            own_worktree: false,
+            agents: vec![cellix_review::agent_branch::Record {
+                agent: "Codex".to_string(),
+                program: "codex".to_string(),
+                branch: "agent/codex".to_string(),
+                path: tree.clone(),
+                into: "main".to_string(),
+            }],
+        };
+        cellix_review::agent_branch::save(&root, &store).unwrap();
+        let job = crate::hold::Job {
+            name: crate::agents::SHELL.0.to_string(),
+            argv: vec!["/bin/sh".to_string()],
+            env: Vec::new(),
+            folder: tree.clone(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: None,
+        };
+        let heard = earlier_host(dir.path(), &job);
+        app.rejoin_sessions();
+        shows(&mut app, "$ ready");
+        app.start_session("Shell", &["/bin/sh".to_string()], &[], &tree);
+        let current = app.dock.sessions.last().unwrap().local_id;
+        app.discard_branch_work(&tree);
+        assert!(
+            !killed(&heard),
+            "the discard ended what an earlier Cellix left"
+        );
+        assert!(
+            (app.dock.sessions.iter()).any(|s| s.local_id == current && !s.exited),
+            "a tab was stopped though the discard didn't go ahead"
+        );
+        assert!(
+            tree.exists(),
+            "the worktree went though something runs in it"
+        );
+        let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
+    }
+
+    /// Running a task again whose last run still runs asks, and once the person says Stop, the
+    /// task runs again, as asked: the tab closed and nothing ran (9502151b review, 6).
+    #[test]
+    #[cfg(unix)]
+    fn a_task_run_again_runs_once_the_person_agrees_to_stop_its_last_run() {
+        let (dir, mut app) = project();
+        let task = crate::tasks::Task {
+            label: "watch".to_string(),
+            command: "sleep 30".to_string(),
+            folder: dir.path().to_path_buf(),
+            source: crate::tasks::Source::Configured,
+            build: false,
+            default_build: false,
+        };
+        app.run_task(task.clone());
+        let first = app.dock.sessions.last().unwrap().local_id;
+        app.run_task(task);
+        let go = agree(&app);
+        app.answer(go).unwrap();
+        until(&mut app, "ran it again", |app| {
+            (app.dock.sessions.iter())
+                .any(|s| s.name == "watch" && s.local_id != first && !s.exited)
+        });
+    }
+
+    /// The press that goes ahead in the question asked: the one that isn't Cancel.
+    fn agree(app: &App) -> usize {
+        let asking = app.asking.as_ref().expect("a question");
+        (asking.buttons.iter())
+            .position(|(label, _)| *label != "Cancel")
+            .expect("a button that goes ahead")
+    }
+
+    /// A rerun goes with its own question: one replaced by another, as the tab's own Stop,
+    /// runs nothing, and that Stop agreed to only stops it. The waiting rerun was kept by the
+    /// tab's id, so any later Stop of that tab ran it (841266a5 review, 1).
+    #[test]
+    #[cfg(unix)]
+    fn a_rerun_goes_only_with_the_question_that_asked_it() {
+        let (dir, mut app) = project();
+        let task = crate::tasks::Task {
+            label: "watch".to_string(),
+            command: "sleep 30".to_string(),
+            folder: dir.path().to_path_buf(),
+            source: crate::tasks::Source::Configured,
+            build: false,
+            default_build: false,
+        };
+        app.run_task(task.clone());
+        app.run_task(task);
+        assert!(app.asking.is_some(), "running it again asks");
+        let index = app.dock.sessions.len() - 1;
+        app.close_session_tab(index);
+        let stop = agree(&app);
+        app.answer(stop).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+        while std::time::Instant::now() < deadline {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            !(app.dock.sessions.iter()).any(|s| s.name == "watch" && !s.exited),
+            "the tab's own Stop ran the task again"
+        );
+    }
+
+    /// A task runs again only once its last run is seen to end, never beside it: one that
+    /// outlives the hang-up a stop sends was still running as the next one started (841266a5
+    /// review, 2).
+    #[test]
+    #[cfg(unix)]
+    fn a_rerun_starts_only_once_its_last_run_is_seen_to_end() {
+        let (dir, mut app) = project();
+        // What only one run may hold at a time: a run started beside another finds it taken.
+        // The words it says are split in its command, which is shown first.
+        let held = dir.path().join("held");
+        let task = crate::tasks::Task {
+            label: "watch".to_string(),
+            command: format!(
+                "mkdir '{0}' 2>/dev/null || {{ echo beside; exit 9; }}; trap '' HUP; \
+                 echo hol''ding; sleep 1; rmdir '{0}'; echo al''one",
+                held.display()
+            ),
+            folder: dir.path().to_path_buf(),
+            source: crate::tasks::Source::Configured,
+            build: false,
+            default_build: false,
+        };
+        let printed = |app: &App, id: usize, words: &str| {
+            (app.dock.sessions.iter()).any(|s| {
+                s.local_id == id
+                    && (s.printed.as_deref())
+                        .is_some_and(|p| String::from_utf8_lossy(p).contains(words))
+            })
+        };
+        app.run_task(task.clone());
+        let first = app.dock.sessions.last().unwrap().local_id;
+        until(&mut app, "held it", |app| printed(app, first, "holding"));
+        app.run_task(task);
+        let go = agree(&app);
+        app.answer(go).unwrap();
+        until(&mut app, "ran it again", |app| {
+            (app.dock.sessions.iter()).any(|s| s.name == "watch" && s.local_id != first)
+        });
+        let second = (app.dock.sessions.iter())
+            .find(|s| s.name == "watch" && s.local_id != first)
+            .unwrap()
+            .local_id;
+        until(&mut app, "the second run ended", |app| {
+            (app.dock.sessions.iter()).any(|s| s.local_id == second && s.exited)
+        });
+        assert!(
+            printed(&app, second, "alone"),
+            "it ran again beside its last run, which still held what it holds"
+        );
+    }
+
+    /// When another window shows the workspace and all that runs is what an earlier Cellix
+    /// left, the question never says Stop Everywhere stops it: it runs on either way (841266a5
+    /// review, wording).
+    #[test]
+    #[cfg(unix)]
+    fn the_shared_quit_question_never_says_it_stops_what_runs_on() {
+        let (dir, mut app) = project();
+        let job = crate::hold::Job {
+            name: "Codex".to_string(),
+            argv: vec!["codex".to_string()],
+            env: Vec::new(),
+            folder: dir.path().to_path_buf(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: None,
+        };
+        let _heard = earlier_host(dir.path(), &job);
+        app.rejoin_sessions();
+        shows(&mut app, "$ ready");
+        let said = app.shared_quit_detail(false);
+        assert!(!said.contains("Stop Everywhere stops"), "{said}");
+        assert!(said.contains("keeps running either way"), "{said}");
+        let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
+    }
+
+    /// Discard where an earlier Cellix left something running says so at once, rather than
+    /// ask a question that says it stops (841266a5 review, wording).
+    #[test]
+    #[cfg(unix)]
+    fn discard_where_something_runs_on_says_so_rather_than_ask() {
+        let (dir, mut app) = project();
+        let tree = dir.path().join("worktree");
+        fs::create_dir(&tree).unwrap();
+        let record = cellix_review::agent_branch::Record {
+            agent: "Codex".to_string(),
+            program: "codex".to_string(),
+            branch: "agent/codex".to_string(),
+            path: tree.clone(),
+            into: "main".to_string(),
+        };
+        let job = crate::hold::Job {
+            name: crate::agents::SHELL.0.to_string(),
+            argv: vec!["/bin/sh".to_string()],
+            env: Vec::new(),
+            folder: tree.clone(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: None,
+        };
+        let _heard = earlier_host(dir.path(), &job);
+        app.rejoin_sessions();
+        shows(&mut app, "$ ready");
+        app.ask_discard(record);
+        assert!(app.asking.is_none(), "it asked though nothing can go");
+        let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
+    }
+
+    /// A task is a task whatever it's called: one called Browser, or Terminal, still running,
+    /// is asked about before it's run again, never stopped silently as an idle browser or a
+    /// shell at its prompt (9502151b review, 6).
+    #[test]
+    #[cfg(unix)]
+    fn a_task_called_like_a_browser_is_asked_about_before_it_runs_again() {
+        let (dir, mut app) = project();
+        let task = crate::tasks::Task {
+            label: "Browser".to_string(),
+            command: "sleep 30".to_string(),
+            folder: dir.path().to_path_buf(),
+            source: crate::tasks::Source::Configured,
+            build: false,
+            default_build: false,
+        };
+        app.run_task(task.clone());
+        let first = app.dock.sessions.last().unwrap().local_id;
+        app.run_task(task);
+        assert!(app.asking.is_some(), "running it again stopped it unasked");
+        assert!(
+            (app.dock.sessions.iter()).any(|s| s.local_id == first && !s.exited),
+            "its last run was stopped before the person said"
+        );
+    }
+
+    /// An agent an earlier Cellix left running runs on when the agent that started it ends,
+    /// and when an agent asks to stop it, and both say so (972979ce review, 1).
+    #[test]
+    #[cfg(unix)]
+    fn an_agent_an_earlier_cellix_left_runs_on_its_parents_end_and_an_agents_stop() {
+        let (dir, mut app) = project();
+        let job = crate::hold::Job {
+            name: "old".to_string(),
+            argv: vec!["/bin/sh".to_string()],
+            env: Vec::new(),
+            folder: dir.path().to_path_buf(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: Some(crate::hold::Member {
+                name: "old".to_string(),
+                kind: "command".to_string(),
+                parent: Some("gone".to_string()),
+                outlive: false,
+                away: None,
+            }),
+        };
+        let heard = earlier_host(dir.path(), &job);
+        app.rejoin_sessions();
+        // Its parent is gone, and it isn't ended with it.
+        shows(&mut app, "old runs on");
+        assert!(!killed(&heard), "it ended with the agent that started it");
+        let (reply, answer) = std::sync::mpsc::channel();
+        app.team_call(
+            cellix_agent::team::Asked {
+                from: cellix_agent::team::Caller::default(),
+                call: cellix_agent::team::Call::Stop {
+                    name: "old".to_string(),
+                },
+            },
+            reply,
+        );
+        app.poll();
+        let said = answer
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        assert!(said.contains("left running by an earlier Cellix"), "{said}");
+        assert!(!killed(&heard), "an agent's Stop ended it");
+        let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
+    }
+
+    /// A move stops its agent here through the host that holds it, reached first as the one its
+    /// notes name, before anything is kept aside, and goes on only once it's seen to end; one
+    /// that can't be reached, or doesn't end, runs on with everything as it was. Kept aside
+    /// first, the notes that prove the host weren't there, so it was never told, and ran on
+    /// while the move started it again elsewhere (972979ce review, 4).
+    #[test]
+    #[cfg(unix)]
+    fn a_move_goes_on_only_once_its_agent_is_seen_to_end_here() {
+        use std::io::{Read, Write};
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("held");
+        fs::create_dir_all(&folder).unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        let token = "0123456789abcdef0123456789abcdef";
+        let notes = |name: &str| {
+            let job = serde_json::json!({
+                "name": "Codex", "argv": ["codex"], "env": [], "folder": dir.path(),
+                "size": [80, 24], "pixels": [0, 0], "member": null, "id": token,
+            });
+            fs::write(folder.join(format!("{name}.json")), job.to_string()).unwrap();
+        };
+        // A host that says its token, and ends as it's told to, or doesn't.
+        let host = |name: &str, ends: bool| {
+            let listener =
+                std::os::unix::net::UnixListener::bind(folder.join(format!("{name}.sock")))
+                    .unwrap();
+            std::thread::spawn(move || {
+                for mut stream in listener.incoming().flatten() {
+                    std::thread::spawn(move || {
+                        let mut frame = vec![b'n'];
+                        frame.extend((token.len() as u32).to_be_bytes());
+                        frame.extend(token.as_bytes());
+                        let _ = stream.write_all(&frame);
+                        let mut heard: Vec<u8> = Vec::new();
+                        let mut buffer = [0; 256];
+                        while let Ok(read) = stream.read(&mut buffer) {
+                            if read == 0 {
+                                break;
+                            }
+                            heard.extend(&buffer[..read]);
+                            if ends && heard.windows(5).any(|f| f == b"k\0\0\0\0") {
+                                return;
+                            }
+                        }
+                    });
+                }
+            });
+        };
+        notes("1-1");
+        host("1-1", true);
+        let moved = super::handoff_ui::stop_kept(&folder.join("1-1.sock"), &folder);
+        assert!(
+            moved.is_ok(),
+            "an agent that ended here didn't move: {moved:?}"
+        );
+        assert!(
+            folder.join("stopped/1-1.json").exists(),
+            "what it ran wasn't kept to resume"
+        );
+
+        // No host to reach: nothing is stopped, nor kept aside.
+        notes("2-2");
+        let moved = super::handoff_ui::stop_kept(&folder.join("2-2.sock"), &folder);
+        assert!(moved.is_err(), "a move went on with its agent unreached");
+        assert!(
+            folder.join("2-2.json").exists(),
+            "what it runs was kept aside though it runs on"
+        );
+
+        // A host that doesn't end: it runs on, and what was kept aside is put back.
+        notes("3-3");
+        host("3-3", false);
+        let moved = super::handoff_ui::stop_kept(&folder.join("3-3.sock"), &folder);
+        assert!(moved.is_err(), "a move went on though its agent ran on");
+        assert!(
+            folder.join("3-3.json").exists() && !folder.join("stopped/3-3.json").exists(),
+            "what it runs wasn't put back"
+        );
     }
 
     /// One kept by Stop and Quit says so, rather than "without finishing", and closed, its
@@ -40375,7 +42146,7 @@ chmod +x terminal-browser"#,
         app.run(Command::Save);
         assert_eq!(fs::read_to_string(&path).unwrap(), "theirs\n", "it asks");
         assert!(screen(&app).text().contains("changed on disk"));
-        key(&mut app, Key::Char('o'));
+        app.press_button("Overwrite");
         assert!(app.nothing_over());
         assert!(fs::read_to_string(&path).unwrap().starts_with("mine"));
     }
@@ -40435,7 +42206,7 @@ chmod +x terminal-browser"#,
         app.welcome_back();
         assert!(!app.asking());
         app.run(Command::Quit);
-        key(&mut app, Key::Char('s'));
+        app.press_button("Stop and Quit");
         assert!(screen(&app).text().contains("Save changes"));
         app.welcome_back();
         assert!(!app.asking());
@@ -40452,6 +42223,8 @@ chmod +x terminal-browser"#,
         assert!(!app.quit);
         assert!(screen(&app).text().contains("Stand-in will stop"));
         key(&mut app, Key::Char('s'));
+        assert!(!app.quit, "no letter stops what runs");
+        app.press_button("Stop and Quit");
         assert!(app.nothing_over());
         assert!(app.quit);
     }
@@ -46884,7 +48657,14 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert!(!tab.iter().any(|t| t.contains("PDF")), "{tab:?}");
         assert!(screen(&app).text().contains("Reading the image…"));
         preview_read(&mut app);
-        let text = screen(&app).text();
+        // Its folder's name, which the Explorer shows, is random, and can hold "PDF".
+        let folder = dir
+            .path()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let text = screen(&app).text().replace(&folder, "");
         assert!(text.contains("This image can't be shown."), "{text}");
         assert!(!text.contains("PDF"), "{text}");
         // The Preview tab is as wide as what it paints, as the others are: its lead, its mark
@@ -52328,9 +54108,36 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         fs::create_dir_all(&bin).unwrap();
         for (name, body) in tools {
             let script = bin.join(name);
-            let count = format!("echo \"$@\" >> {name}.runs");
+            // A probe, below, starts it without counting a run.
+            let count =
+                format!("[ \"$1\" = --cellix-probe ] && exit 0\necho \"$@\" >> {name}.runs");
             fs::write(&script, format!("#!/bin/sh\n{count}\n{body}\n")).unwrap();
             fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        // On Linux a thread of another test that forks while a script is still open for
+        // writing holds it open in its child until that child's exec, and starting the script
+        // then fails with "Text file busy" (ETXTBSY), as pdflatex_runs_biber_for_biblatex's
+        // biber once did. Wait until each starts, as the CLI tests' spawn_copied does.
+        for (name, _) in tools {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                match std::process::Command::new(bin.join(name))
+                    .arg("--cellix-probe")
+                    .current_dir(dir)
+                    .status()
+                {
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::ExecutableFileBusy
+                            && std::time::Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                    started => {
+                        started.unwrap();
+                        break;
+                    }
+                }
+            }
         }
         vec![bin.join("pdflatex").display().to_string()]
     }
@@ -56555,20 +58362,27 @@ fn a_job_whose_host_launch_has_an_unknown_outcome_isnt_started_again() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("project");
     std::fs::create_dir(&root).unwrap();
-    // A host that's launched, counts itself, and never answers.
+    // A host that's launched, counts itself, takes its name's lock and says there that it may
+    // have started the program, as a real one does before it does, and never answers. One
+    // that never takes its lock in time is known to have run nothing, and its job is started
+    // here (noend 259c30a9 review, 2): the wait is long enough for this one to, under load.
     let host = dir.path().join("host");
+    let done = dir.path().join("done");
     std::fs::write(
         &host,
         format!(
-            "#!/bin/sh\necho launched >> '{}'\nsleep 2\n",
-            dir.path().join("launches").display()
+            "#!/bin/sh\necho launched >> '{}'\nperl -e 'use Fcntl qw(:flock); \
+             open(my $f, \">>\", $ARGV[0]) or exit 1; flock($f, LOCK_EX | LOCK_NB) or exit 1; \
+             syswrite($f, \"launched\\n\"); sleep 5' \"${{2%.sock}}.lock\"\ntouch '{}'\n",
+            dir.path().join("launches").display(),
+            done.display()
         ),
     )
     .unwrap();
     std::fs::set_permissions(&host, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut app = App::new(root.clone(), (100, 30));
     app.host_program = Some(host);
-    app.host_wait = std::time::Duration::from_millis(500);
+    app.host_wait = std::time::Duration::from_secs(3);
     let ran = dir.path().join("ran");
     let argv = vec![
         "sh".to_string(),
@@ -56595,4 +58409,32 @@ fn a_job_whose_host_launch_has_an_unknown_outcome_isnt_started_again() {
         "launched\n"
     );
     assert!(!ran.exists(), "the job was started again without its host");
+    // The stand-in host ends by itself: nothing is left running.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !done.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// What a restart would end is named as the person knows it: a program in a terminal no host
+/// holds is, by its tab, and a browser, which has nothing worth keeping, isn't, or every
+/// restart with a page open would ask (Codex's restart review, 3).
+#[cfg(all(test, unix))]
+#[test]
+fn what_ends_with_the_server_is_named_as_the_person_knows_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("project");
+    std::fs::create_dir(&root).unwrap();
+    let mut app = App::new(root.clone(), (100, 30));
+    app.host_program = None;
+    let argv = vec!["sleep".to_string(), "30".to_string()];
+    app.spawn_session(BROWSER, &argv, &[], &root, None).unwrap();
+    app.dock.sessions[0].browser = true;
+    assert_eq!(app.sessions_ending_with_server(), Vec::<String>::new());
+    app.spawn_session("Helper", &argv, &[], &root, None)
+        .unwrap();
+    assert_eq!(
+        app.sessions_ending_with_server(),
+        vec!["Helper".to_string()]
+    );
 }

@@ -408,9 +408,28 @@ impl Tunnel {
 
     /// Keep a reservation for every route this tunnel could still open.
     fn top_up(&mut self) {
+        self.top_up_with(|| Reservation::bind(0));
+    }
+
+    fn top_up_with(&mut self, mut bind: impl FnMut() -> std::io::Result<Reservation>) {
+        // A retired route whose port couldn't be held yet gets another try.
+        for retired in &mut self.retired {
+            if retired._hold.is_none() {
+                retired._hold = Reservation::bind(retired.route.port).ok();
+            }
+        }
         let used = self.routes.len() + self.stopping.len() + usize::from(self.pending.is_some());
-        while self.spare.len() + used < MAX_ROUTES {
-            match Reservation::bind(0) {
+        // Ports the allocator must not hand out again, whether or not they could be held.
+        let mut turned_away = Vec::new();
+        while self.spare.len() + used < MAX_ROUTES && turned_away.len() < 32 {
+            match bind() {
+                Ok(guard)
+                    if self.retired.iter().any(|r| r.route.port == guard.port)
+                        || self.in_use.contains(&guard.port) =>
+                {
+                    // Keep it bound for now so the next try gets a different number.
+                    turned_away.push(guard);
+                }
                 Ok(guard) => self.spare.push(guard),
                 Err(_) => break,
             }
@@ -733,6 +752,40 @@ pub(super) mod tests {
             tunnel.retired.len() <= MAX_RETIRED,
             "once the page is closed the old ports are let go again"
         );
+    }
+
+    #[test]
+    fn a_retired_port_whose_rebind_failed_is_still_kept_out_of_reuse() {
+        let mut tunnel = with_master(fine);
+        let page = open(&mut tunnel, "http://localhost:3000").unwrap();
+        let port = local_port(&page);
+        // Something else holds the port at the moment the stop settles, so the rebind fails.
+        let competitor = loop {
+            match Reservation::bind(port) {
+                Ok(held) => break held,
+                Err(_) => std::thread::sleep(Duration::from_millis(2)),
+            }
+        };
+        assert!(tunnel.stop(3000));
+        settled(&mut tunnel);
+        assert!(tunnel.retired[0]._hold.is_none(), "the rebind failed");
+        drop(competitor);
+        // The allocator is offered the retired port first.
+        let mut offered = vec![port];
+        tunnel.spare.clear();
+        tunnel.top_up_with(|| match offered.pop() {
+            Some(p) => Reservation::bind(p),
+            None => Reservation::bind(0),
+        });
+        assert!(
+            tunnel.spare.iter().all(|r| r.port != port),
+            "the retired port went to another service"
+        );
+        assert!(
+            tunnel.retired[0]._hold.is_some(),
+            "and the tunnel took the port back for the open page"
+        );
+        assert_eq!(tunnel.original(&page), "http://localhost:3000/");
     }
 
     fn slow_cancel_fails(_: &Route, op: &str) -> Result<(), String> {

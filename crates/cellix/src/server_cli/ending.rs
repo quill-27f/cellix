@@ -24,6 +24,9 @@ pub(super) trait Processes {
     fn pause(&self, wait: Duration);
     /// The user this runs as.
     fn me(&self) -> u32;
+    /// Whether any process has number `pid`, where the system says: what tells one that can't
+    /// be looked at from one that's gone.
+    fn alive(&self, pid: u32) -> Option<bool>;
 }
 
 /// The system's own processes.
@@ -85,6 +88,18 @@ impl Processes for System {
         // SAFETY: getuid only reads this process's user.
         unsafe { libc::getuid() }
     }
+
+    fn alive(&self, pid: u32) -> Option<bool> {
+        // SAFETY: signal 0 only asks whether the process is there.
+        if unsafe { libc::kill(pid as libc::pid_t, 0) } == 0 {
+            return Some(true);
+        }
+        match std::io::Error::last_os_error().raw_os_error() {
+            Some(libc::ESRCH) => Some(false),
+            Some(libc::EPERM) => Some(true),
+            _ => None,
+        }
+    }
 }
 
 /// Says why `target` isn't to be signalled as the folder's server: another user's, or not a
@@ -115,17 +130,30 @@ pub(super) fn bound(listener: Option<Ident>, said: Option<u32>) -> Result<Option
     }
 }
 
-/// Whether `target` is gone within `wait`: no process has its number, or another one does.
+/// Whether `target` is seen gone: another process has its number, or none does. None where
+/// that can't be told, as when a process has its number but can't be looked at: it may be
+/// `target` still (restart review, 5).
+fn seen_gone(procs: &impl Processes, target: &Ident) -> Option<bool> {
+    match procs.ident(target.pid) {
+        Some(now) => Some(now != *target),
+        None => match procs.alive(target.pid) {
+            Some(false) => Some(true),
+            _ => None,
+        },
+    }
+}
+
+/// Whether `target` is seen gone within `wait`: no process has its number, or another one does.
 pub(super) fn gone_within(procs: &impl Processes, target: &Ident, wait: Duration) -> bool {
     const STEP: Duration = Duration::from_millis(50);
     let steps = (wait.as_millis() / STEP.as_millis()).max(1);
     for _ in 0..steps {
-        if procs.ident(target.pid).as_ref() != Some(target) {
+        if seen_gone(procs, target) == Some(true) {
             return true;
         }
         procs.pause(STEP);
     }
-    procs.ident(target.pid).as_ref() != Some(target)
+    seen_gone(procs, target) == Some(true)
 }
 
 /// Ends `target`: asked to with SIGTERM, then made to with SIGKILL, each sent only while it's
@@ -140,8 +168,15 @@ pub(super) fn end(
     for signal in [libc::SIGTERM, libc::SIGKILL] {
         still()?;
         if !procs.signal(target, signal) {
-            // Gone already, or another process has its number now: nothing more is sent.
-            return Ok(procs.ident(target.pid).as_ref() != Some(target));
+            // Gone already, or another process has its number now: nothing more is sent. One
+            // that can't be looked at isn't taken for either.
+            return seen_gone(procs, target).ok_or_else(|| {
+                format!(
+                    "process {} can't be looked at, so it can't be told whether it ended; \
+                     nothing more was signalled",
+                    target.pid
+                )
+            });
         }
         if gone_within(procs, target, Duration::from_secs(5)) {
             return Ok(true);
@@ -182,8 +217,15 @@ pub(super) fn end_confirmed(
     use crate::server::Asked;
     const MOVED: &str = "another process listens on its socket now; nothing was signalled";
     // The question can stay open for long: it's looked at again first.
-    if procs.ident(target.pid).as_ref() != Some(target) {
-        return Ok(Went::Gone);
+    match seen_gone(procs, target) {
+        Some(true) => return Ok(Went::Gone),
+        Some(false) => {}
+        None => {
+            return Err(format!(
+                "process {} can't be looked at, so it was left alone",
+                target.pid
+            ));
+        }
     }
     let still = || match listening() {
         Ok(Some(pid)) if pid == target.pid => Ok(()),
@@ -199,7 +241,7 @@ pub(super) fn end_confirmed(
         match step_down() {
             Asked::Elsewhere => return Err(MOVED.into()),
             Asked::Went if gone_within(procs, target, step_wait) => return Ok(Went::SteppedDown),
-            Asked::Went | Asked::Not => {}
+            Asked::Went | Asked::Not | Asked::Staying(_) => {}
         }
     }
     if end(procs, target, still)? {
@@ -372,6 +414,8 @@ mod tests {
         table: RefCell<HashMap<u32, Ident>>,
         sent: RefCell<Vec<(u32, i32)>>,
         on_signal: RefCell<Vec<(i32, Option<Ident>)>>,
+        /// Processes that run but can't be looked at.
+        unseen: RefCell<std::collections::HashSet<u32>>,
     }
 
     impl Fake {
@@ -422,6 +466,10 @@ mod tests {
         fn me(&self) -> u32 {
             501
         }
+
+        fn alive(&self, pid: u32) -> Option<bool> {
+            Some(self.table.borrow().contains_key(&pid) || self.unseen.borrow().contains(&pid))
+        }
     }
 
     fn cellix(pid: u32, started: u64) -> Ident {
@@ -449,6 +497,29 @@ mod tests {
         assert_eq!(bound(Some(a.clone()), Some(a.pid)), Ok(Some(a.clone())));
         assert_eq!(bound(Some(a.clone()), None), Ok(Some(a)));
         assert_eq!(bound(None, Some(b.pid)), Ok(None));
+    }
+
+    /// A server that can't be looked at any more is never taken for ended: a signal that couldn't
+    /// be sent, then a look that couldn't say, read as its having ended, and its edits as lost
+    /// (restart review, 5).
+    #[test]
+    fn a_server_that_cant_be_looked_at_is_never_taken_for_ended() {
+        let hung = cellix(100, 1);
+        let fake = Fake::with(std::slice::from_ref(&hung));
+        fake.table.borrow_mut().remove(&100);
+        fake.unseen.borrow_mut().insert(100);
+        let went = end(&fake, &hung, || Ok(()));
+        assert!(went.is_err(), "{went:?}");
+        assert!(fake.sent.borrow().is_empty());
+        let went = end_confirmed(
+            &fake,
+            &hung,
+            || Ok(Some(100)),
+            || false,
+            not,
+            Duration::ZERO,
+        );
+        assert!(went.is_err(), "{went:?}");
     }
 
     /// Replaced while the question was open, by a process that took its number: nothing is

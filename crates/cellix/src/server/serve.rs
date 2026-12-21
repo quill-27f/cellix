@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use cellix_wire::{ClientMsg, ServerMsg, Stream, StreamOptions};
 
-use super::{Core, read_raw};
+use super::{Core, START_MOST, read_raw};
 use crate::App;
 
 /// How long the route has to let go of the socket once the server has ended.
@@ -269,10 +269,6 @@ pub fn connect(root: &Path) -> io::Result<(UnixStream, UnixStream)> {
 
 /// How long a client waits for an old broker to let the folder go.
 const START_TIME: Duration = Duration::from_secs(5);
-/// How long a client waits for a server it started that still runs, or for a server it's
-/// connected to to answer: a first start after an update, or on a busy machine, takes longer
-/// than the 5 s a client once gave it, and failed. Desktop gives a connection as long.
-pub const START_MOST: Duration = Duration::from_secs(60);
 /// After this, a client says the server is starting.
 const START_SAID: Duration = Duration::from_secs(1);
 /// How many times a server started here may end before answering: one ends at once when
@@ -475,7 +471,7 @@ pub fn step_down(root: &Path) -> bool {
 }
 
 /// What asking a server to end came to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Asked {
     /// It heard, and went: its end closed the connection.
     Went,
@@ -483,12 +479,30 @@ pub enum Asked {
     Not,
     /// Another process than the one meant listens on the socket now: nothing was asked of it.
     Elsewhere,
+    /// It stays, as these would end with it, in the person's words (1.29): asked to keep its
+    /// sessions, it can't keep them.
+    Staying(Vec<String>),
 }
 
 /// `step_down`, of the server that is process `pid`: asked only on a connection whose other end
 /// is that process. A socket bound again by another server since is left alone.
 pub fn step_down_of(root: &Path, pid: u32) -> Asked {
-    shutdown_at(&cellix_agent::socket_path(root), true, Some(pid), GO)
+    shutdown_at(
+        &cellix_agent::socket_path(root),
+        (true, false),
+        Some(pid),
+        GO,
+    )
+}
+
+/// `step_down_of`, ending what can't be kept, as the person said to once told what it is.
+pub fn step_down_ending_of(root: &Path, pid: u32) -> Asked {
+    shutdown_at(
+        &cellix_agent::socket_path(root),
+        (true, true),
+        Some(pid),
+        GO,
+    )
 }
 
 /// Asks `root`'s server to end, and what runs in it, and waits for it to go: `cellix server
@@ -498,7 +512,12 @@ pub fn stop(root: &Path) -> bool {
 }
 
 fn shutdown(root: &Path, keep_sessions: bool) -> bool {
-    shutdown_at(&cellix_agent::socket_path(root), keep_sessions, None, GO) == Asked::Went
+    shutdown_at(
+        &cellix_agent::socket_path(root),
+        (keep_sessions, false),
+        None,
+        GO,
+    ) == Asked::Went
 }
 
 /// How long a server that heard it's to end has to go: to write what it hadn't saved and leave.
@@ -514,7 +533,12 @@ const ASK: Duration = Duration::from_secs(5);
 /// connect to a hung server whose backlog is full waits for good, and restart waited with it.
 /// Once it heard, it has `go` in all to go: a server that keeps talking, or falls silent with
 /// the connection open, hasn't gone.
-fn shutdown_at(socket: &Path, keep_sessions: bool, meant: Option<u32>, go: Duration) -> Asked {
+fn shutdown_at(
+    socket: &Path,
+    (keep_sessions, end_unheld): (bool, bool),
+    meant: Option<u32>,
+    go: Duration,
+) -> Asked {
     let Ok(mut writer) = cellix_agent::route::connect_within(socket, ASK) else {
         return Asked::Not;
     };
@@ -540,7 +564,10 @@ fn shutdown_at(socket: &Path, keep_sessions: bool, meant: Option<u32>, go: Durat
         display: cellix_wire::Display::default(),
         caps: cellix_wire::Caps::default(),
     });
-    let shutdown = ClientMsg::Shutdown { keep_sessions };
+    let shutdown = ClientMsg::Shutdown {
+        keep_sessions,
+        end_unheld,
+    };
     let said = cellix_wire::write(&mut writer, &hello, false)
         .and_then(|_| cellix_wire::write(&mut writer, &shutdown, false))
         .and_then(|_| writer.flush());
@@ -565,14 +592,23 @@ fn shutdown_at(socket: &Path, keep_sessions: bool, meant: Option<u32>, go: Durat
     if !answered {
         return Asked::Not;
     }
-    // Then it goes: its end closes the connection. Only that says it went.
+    // Then it goes: its end closes the connection. Only that says it went; or it says it
+    // stays, and why.
     loop {
         match reader.fill_buf() {
             Ok([]) => return Asked::Went,
-            Ok(bytes) => {
-                let n = bytes.len();
-                reader.consume(n);
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::ConnectionReset => return Asked::Went,
+            Err(_) => return Asked::Not,
+        }
+        match cellix_wire::read(&mut reader) {
+            Ok(cellix_wire::Incoming::Msg(payload)) => {
+                if let Ok(ServerMsg::Staying { ending }) = cellix_wire::decode(&payload) {
+                    return Asked::Staying(ending);
+                }
             }
+            Ok(cellix_wire::Incoming::Bytes(_)) => {}
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Asked::Went,
             Err(e) if e.kind() == io::ErrorKind::ConnectionReset => return Asked::Went,
             Err(_) => return Asked::Not,
         }
@@ -634,7 +670,7 @@ mod tests {
         let (said, heard) = std::sync::mpsc::channel();
         let at = path.clone();
         std::thread::spawn(move || {
-            let _ = said.send(super::shutdown_at(&at, true, None, super::GO));
+            let _ = said.send(super::shutdown_at(&at, (true, false), None, super::GO));
         });
         let stepped = heard
             .recv_timeout(Duration::from_secs(20))
@@ -694,7 +730,7 @@ mod tests {
     fn a_step_down_asks_only_the_process_meant() {
         let (_dir, path, heard) = endpoint(|_| {});
         // The endpoint is this process; another is meant.
-        let asked = super::shutdown_at(&path, true, Some(1), Duration::from_secs(2));
+        let asked = super::shutdown_at(&path, (true, false), Some(1), Duration::from_secs(2));
         assert_eq!(asked, super::Asked::Elsewhere);
         let got = heard.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(got.is_empty(), "it was sent {} bytes", got.len());
@@ -702,7 +738,7 @@ mod tests {
         let (_dir, path, heard) = endpoint(|_| {});
         let asked = super::shutdown_at(
             &path,
-            true,
+            (true, false),
             Some(std::process::id()),
             Duration::from_secs(2),
         );
@@ -729,7 +765,7 @@ mod tests {
         let (said, done) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let began = std::time::Instant::now();
-            let asked = super::shutdown_at(&path, true, None, Duration::from_secs(2));
+            let asked = super::shutdown_at(&path, (true, false), None, Duration::from_secs(2));
             let _ = said.send((asked, began.elapsed()));
         });
         let (asked, took) = done
@@ -775,7 +811,7 @@ mod tests {
             let (said, done) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
                 let began = std::time::Instant::now();
-                let asked = super::shutdown_at(&path, true, None, Duration::from_secs(2));
+                let asked = super::shutdown_at(&path, (true, false), None, Duration::from_secs(2));
                 let _ = said.send((asked, began.elapsed()));
             });
             let (asked, took) = done
@@ -793,10 +829,10 @@ mod tests {
         let (_dir, path, _heard) = endpoint(|_| {
             std::thread::sleep(Duration::from_secs(5));
         });
-        let asked = super::shutdown_at(&path, true, None, Duration::from_secs(1));
+        let asked = super::shutdown_at(&path, (true, false), None, Duration::from_secs(1));
         assert_eq!(asked, super::Asked::Not);
         let (_dir, path, _heard) = endpoint(|_| {});
-        let asked = super::shutdown_at(&path, true, None, Duration::from_secs(2));
+        let asked = super::shutdown_at(&path, (true, false), None, Duration::from_secs(2));
         assert_eq!(asked, super::Asked::Went);
     }
 

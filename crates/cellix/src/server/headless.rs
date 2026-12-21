@@ -72,9 +72,15 @@ pub fn run_headless(
             // Back: should it go again, it's said again.
             said_before.clear();
         }
-        if STOPPED.load(Ordering::Relaxed) || route_done.load(Ordering::SeqCst) {
+        let stopped = STOPPED.load(Ordering::Relaxed);
+        // Its folder given up, it still serves the windows it has while what it runs itself
+        // runs: ending it would end them, and Cellix ends no session by itself.
+        let owns = core
+            .as_ref()
+            .is_some_and(|server| !server.app().sessions_ending_with_server().is_empty());
+        if stopped || (route_done.load(Ordering::SeqCst) && !owns) {
             if let Some(core) = &mut core {
-                let reason = if !STOPPED.load(Ordering::Relaxed) && core.clients() > 0 {
+                let reason = if !stopped && core.clients() > 0 {
                     ByeReason::Replaced
                 } else {
                     ByeReason::Shutdown
@@ -90,7 +96,7 @@ pub fn run_headless(
                 core = Some(workspace);
             }
             if let Some(server) = &mut core {
-                server.connect(Box::new(conn))?;
+                take(server, Box::new(conn))?;
             }
         }
         let look = Duration::from_secs(1);
@@ -111,6 +117,16 @@ pub fn run_headless(
             }
             return Err(error);
         }
+    }
+}
+
+/// Takes `conn` into `server`. One that comes after the server has ended, as a window's beside
+/// the step down that ended it, both taken in one look, is let go: the server ended as it was
+/// asked to, which is no failure. Taken for one, `cellix serve` exited 1 under load.
+pub(super) fn take(server: &mut Core, conn: cellix_wire::ServerConn) -> io::Result<()> {
+    match server.connect(conn) {
+        Err(_) if server.ended() => Ok(()),
+        taken => taken,
     }
 }
 

@@ -42,10 +42,19 @@ pub struct Caps {
     /// the workspace's data instead of taking frames (1.13, `state`).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub state: u16,
+    /// This window acknowledges a frame only once it's on the screen, so a key it sends was
+    /// decided under what that frame showed, and may answer a dialog drawn there (1.27).
+    /// Without it, a key answers no dialog but with Escape: its buttons still do.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub acks_shown: bool,
 }
 
 fn is_zero(n: &u16) -> bool {
     *n == 0
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// The first thing a client says. Frozen: its shape never changes in any version, so any
@@ -237,6 +246,9 @@ pub enum Key {
     PageUp,
     PageDown,
     F(u8),
+    /// A digit 1 to 9 with Control, as the terminal or window reported it (1.28). A peer
+    /// older than that cannot read it, so nothing is sent to one.
+    Number(u8),
 }
 
 /// Modifiers held. `cmd` is the Mac's Command, which the server takes as Ctrl with a press.
@@ -528,9 +540,23 @@ pub enum ClientMsg {
     /// The state window lost its place: a snapshot, please (1.13).
     Resync(crate::state::Resync),
     /// Asks the server to end: writing its state, telling its other clients, and keeping its
-    /// sessions running in their hosts or not. Frozen.
+    /// sessions running in their hosts or not. Frozen, but for `end_unheld`, which a peer from
+    /// before 1.29 doesn't send: keeping sessions, the server stays while any runs that no host
+    /// holds, as an ACP agent's conversation, and says which (`ServerMsg::Staying`), unless
+    /// it's asked to end those.
     Shutdown {
         keep_sessions: bool,
+        #[serde(default)]
+        end_unheld: bool,
+    },
+    /// Goes before an input: the dialog placement (`Frame::dialog`) the window had on the
+    /// screen as it read the input from the person's system, and for how long it had stood
+    /// there, seen, unmoved and uncovered. The server takes an answer that loses work only from
+    /// an input that comes after 300 ms of it, by the window's clock, so input queued or held
+    /// up on its way is never older than what it answers (1.27).
+    Seen {
+        dialog: u64,
+        ms: u32,
     },
     #[serde(other)]
     Unknown,
@@ -768,6 +794,12 @@ pub enum ServerMsg {
     Bye {
         reason: ByeReason,
     },
+    /// The answer to a `Shutdown` keeping sessions, while some can't be kept: the server stays.
+    /// What would end, in the person's words, such as "Claude Code's conversation in api", for
+    /// the asker to put to them; `end_unheld` asks again, ending those (1.29).
+    Staying {
+        ending: Vec<String>,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -790,6 +822,7 @@ fn key(key: Key) -> cellix_input::Key {
         Key::PageUp => cellix_input::Key::PageUp,
         Key::PageDown => cellix_input::Key::PageDown,
         Key::F(n) => cellix_input::Key::F(n),
+        Key::Number(n) => cellix_input::Key::Number(n),
     }
 }
 

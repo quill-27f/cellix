@@ -225,6 +225,7 @@ pub fn encode(
         paint,
         regions: (from.regions() != next.regions()).then(|| next.regions().to_vec()),
         meta,
+        dialog: None,
     };
     (frame, heads)
 }

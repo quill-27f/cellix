@@ -35,11 +35,17 @@ mod state;
 mod state_tree;
 #[cfg(unix)]
 pub use serve::{
-    AFTER, Asked, Reached, START_MOST, connect, launch, reach, reach_saying, run, run_after,
-    step_down, step_down_of, stop,
+    AFTER, Asked, Reached, connect, launch, reach, reach_saying, run, run_after, step_down,
+    step_down_ending_of, step_down_of, stop,
 };
 #[cfg(unix)]
 pub(crate) use serve::{Preparing, launch_after, launch_watched};
+
+/// How long a client waits for a server it started that still runs, or for a server it's
+/// connected to to answer: a first start after an update, or on a busy machine, takes longer
+/// than the 5 s a client once gave it, and failed. Desktop gives a connection as long. Kept
+/// outside what only Unix builds, as a window's own wait for a session's host is this one too.
+pub const START_MOST: std::time::Duration = std::time::Duration::from_secs(60);
 
 #[cfg(not(unix))]
 pub fn run(_root: &std::path::Path) -> io::Result<()> {
@@ -71,6 +77,9 @@ const TICK: Duration = Duration::from_millis(500);
 const SUMMARY_GAP: Duration = Duration::from_millis(500);
 /// How long a connection has to say who it is.
 const GREETING_TIME: Duration = Duration::from_secs(10);
+/// The minor from which a client reads `ServerMsg::Staying`.
+const STAYING_MINOR: u16 = 29;
+
 /// How long a refused connection is kept, for the `Shutdown` that may follow its `Hello`.
 const REFUSED_TIME: Duration = Duration::from_secs(2);
 /// How long with no client before the language servers are stopped.
@@ -146,6 +155,14 @@ struct Client {
     sender: grid::Sender,
     facts: Option<ViewFacts>,
     acked: u64,
+    /// The dialog layouts frames sent to it drew, as (the frame's number, the layout's): its
+    /// window shows one once it acknowledges that frame (`App::dialog_shown`).
+    dialogs: Vec<(u64, u64)>,
+    /// The question of the last dialog layout a frame carried to it: a new one needs a frame
+    /// of its own, even in the same pixels (Codex's final recheck, 2).
+    dialog_question: Option<u64>,
+    /// What the window said of its next input (`ClientMsg::Seen`).
+    seen: Option<(u64, u32)>,
     sent: ledger::Sent,
     /// Something changed since the last frame drawn for it.
     stale: bool,
@@ -235,6 +252,8 @@ impl Core {
         let runtime: Option<String> = None;
         // Drawn for clients, whose windows aren't this process's: nothing here blinks.
         app.view.in_front = true;
+        // And a dialog they're drawn is shown once they acknowledge the frame drawn with it.
+        app.shown_on_ack = true;
         Core {
             app,
             server,
@@ -421,6 +440,22 @@ impl Core {
         }
     }
 
+    /// Whether a `Shutdown` is refused: one keeping sessions, while something runs that would
+    /// end with this server, as an ACP agent's conversation or a terminal no host holds, and
+    /// the asker didn't say to end those. A restart then never ends them unasked (restart
+    /// review, 3). What would end, in the person's words, said in the windows and the log too.
+    fn stays(&mut self, keep_sessions: bool, end_unheld: bool) -> Option<Vec<String>> {
+        if !keep_sessions || end_unheld {
+            return None;
+        }
+        let ending = self.app.sessions_ending_with_server();
+        if ending.is_empty() {
+            return None;
+        }
+        self.app.note_staying(&ending);
+        Some(ending)
+    }
+
     /// Ends the server: the workspace's state is written, every client is told why, and its
     /// sessions are ended unless `keep_sessions`, which run on in their hosts for the next
     /// server to watch.
@@ -483,15 +518,25 @@ impl Core {
                                 }
                             }
                         }
-                        ClientMsg::Shutdown { keep_sessions } => {
-                            shutdown = Some(keep_sessions);
+                        ClientMsg::Shutdown {
+                            keep_sessions,
+                            end_unheld,
+                        } => {
+                            shutdown = Some((keep_sessions, end_unheld));
                             break;
                         }
                         _ => {}
                     }
                 }
             }
-            if let Some(keep) = shutdown {
+            if let Some((keep, end_unheld)) = shutdown {
+                // One that hasn't said who it is, or another major's, can't read why the server
+                // stays: it's let go, and the server's windows say why.
+                if self.stays(keep, end_unheld).is_some() {
+                    self.greetings.remove(index);
+                    self.uncount();
+                    return;
+                }
                 self.shutdown(
                     keep,
                     if keep {
@@ -625,6 +670,9 @@ impl Core {
             sender: grid::Sender::new(),
             facts: None,
             acked: 0,
+            dialogs: Vec::new(),
+            dialog_question: None,
+            seen: None,
             sent: ledger::Sent::new(hello.display.link),
             stale: true,
             echo: true,
@@ -639,6 +687,14 @@ impl Core {
             quit: QuitResult::Idle,
             reads: 0,
             state: link,
+        });
+        // A key from a window that acknowledges frames as it takes them may have been decided
+        // under anything: its buttons answer the question, and Escape (Codex's final recheck, 8).
+        let keys = hello.caps.acks_shown || self.clients.last().is_some_and(|c| c.state.is_some());
+        let stamps = hello.caps.acks_shown;
+        self.app.with_view(view, |app| {
+            app.view.keys_answer_dialogs = keys;
+            app.view.stamps_input = stamps;
         });
         self.tell_showing();
     }
@@ -778,6 +834,7 @@ impl Core {
             ClientMsg::Ack { seq } => {
                 let client = &mut self.clients[index];
                 client.acked = client.acked.max(seq.min(client.sender.seq()));
+                self.dialog_acked(index);
                 return;
             }
             ClientMsg::Watch(watch) => {
@@ -824,16 +881,32 @@ impl Core {
                 client.sender.restart();
                 client.facts = None;
                 client.sent.clear();
+                // Frames it lost show it nothing: only the whole one coming does.
+                client.dialogs.clear();
                 client.acked = client.sender.seq();
                 client.stale = true;
                 return;
             }
-            ClientMsg::Shutdown { keep_sessions } => {
+            ClientMsg::Shutdown {
+                keep_sessions,
+                end_unheld,
+            } => {
                 // A test's hung server: it answers nothing more, and doesn't go.
                 if std::env::var_os("CELLIX_SERVER_HANG_FOR_TEST").is_some() {
                     loop {
                         std::thread::sleep(Duration::from_secs(3600));
                     }
+                }
+                if let Some(ending) = self.stays(keep_sessions, end_unheld) {
+                    let client = &mut self.clients[index];
+                    if client.minor >= STAYING_MINOR {
+                        client.send(&ServerMsg::Staying { ending });
+                    } else {
+                        // A peer from before 1.29 reads nothing that says so, and waits for
+                        // the server to go: it's let go now, and the windows say why.
+                        client.disconnected = true;
+                    }
+                    return;
                 }
                 let reason = if keep_sessions {
                     ByeReason::Upgrading
@@ -856,16 +929,37 @@ impl Core {
                         ..
                     }
                 );
+                // How long the dialog had stood on the window as it read this input.
+                let seen = self.clients[index].seen.take();
                 for event in input::events(input, size) {
-                    self.app.with_view(view, |app| app.handle(event));
+                    self.app.with_view(view, |app| {
+                        app.view.seen = seen;
+                        app.handle(event);
+                        app.view.seen = None;
+                    });
                 }
                 self.clients[index].echo |= immediate;
+            }
+            ClientMsg::Seen { dialog, ms } => {
+                self.clients[index].seen = Some((dialog, ms));
             }
             ClientMsg::Resize(display) => {
                 self.clients[index]
                     .conn
                     .set_deflate(display.link == cellix_wire::Link::Remote);
                 self.app.set_display(view, &display);
+                // A new size, font or interface size moves what was drawn, even in the same
+                // cells: what the window took before shows nothing to answer, and its
+                // acknowledgements after this only give their credit back (Codex's final
+                // recheck, 5).
+                // And it shows the dialog again with a whole frame, even where its pixels
+                // are those it had (Codex's recheck of ad643bff, 5).
+                let client = &mut self.clients[index];
+                client.dialogs.clear();
+                client.dialog_question = None;
+                client.sender.restart();
+                client.stale = true;
+                self.app.with_view(view, App::forget_dialog_layouts);
             }
             ClientMsg::Focus(focused) => {
                 self.clients[index].focused = focused;
@@ -1335,7 +1429,39 @@ impl Core {
             client.send(&ServerMsg::View(facts.clone()));
             client.facts = Some(facts);
         }
-        let (frame, heads) = client.sender.frame_owned(next, scroll, &mut client.sent)?;
+        let mut made = client.sender.frame_owned(next, scroll, &mut client.sent);
+        let carried = self.app.dialog_drawn(view);
+        // The frame names the dialog placement it draws, for a window that times it.
+        if let (Some((frame, _)), Some((_, _, placement))) = (&mut made, carried)
+            && self.clients[index].caps.acks_shown
+        {
+            frame.dialog = Some(placement);
+        }
+        if carried.is_none() && made.is_some() {
+            // A frame without the dialog, as under a layer, hides what the window showed of
+            // it: only a frame with it shows it again, and an acknowledgement of this one
+            // shows none before it (Codex's recheck of ad643bff, 3).
+            self.clients[index].dialogs.clear();
+            self.app.with_view(view, App::forget_dialog_layouts);
+        }
+        if let Some((question, number, _)) = carried {
+            let client = &mut self.clients[index];
+            if made.is_some() {
+                // The frame just made carries it.
+                client.dialogs.push((client.sender.seq(), number));
+                client.dialog_question = Some(question);
+            } else if client.dialog_question != Some(question) {
+                // A new question in the pixels already sent: no frame carries it, so a whole
+                // one goes, and it's shown once that's acknowledged.
+                // It answers what changed the question, so it goes at once.
+                client.sender.restart();
+                client.stale = true;
+                client.echo = true;
+            }
+            self.dialog_acked(index);
+        }
+        let client = &mut self.clients[index];
+        let (frame, heads) = made?;
         let forget = client.sent.take_forget();
         let mut sent = true;
         if !forget.is_empty() {
@@ -1349,6 +1475,21 @@ impl Core {
             client.last_frame = Some(now);
         }
         None
+    }
+
+    /// Tells the workspace which dialog layout a frame window shows: the last drawn with a
+    /// frame it has acknowledged. Until then its keys and presses answer nothing (Codex's
+    /// recheck of b57541d0, 2).
+    fn dialog_acked(&mut self, index: usize) {
+        let client = &mut self.clients[index];
+        let acked = client.acked;
+        let Some(at) = client.dialogs.iter().rposition(|(seq, _)| *seq <= acked) else {
+            return;
+        };
+        let (_, number) = client.dialogs[at];
+        client.dialogs.drain(..=at);
+        let view = client.view;
+        self.app.dialog_shown(view, number);
     }
 
     /// Starts listing again the folders state clients watch, and looks at the workspace's

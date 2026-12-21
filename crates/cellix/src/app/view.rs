@@ -180,6 +180,18 @@ pub struct View {
     /// columns with their fractions, for a press on it to open its menu. Where it goes is
     /// the bar's to work out as it lays its details out, beside a message or not.
     pub(super) status_zoom: std::cell::Cell<Option<(f32, f32)>>,
+    /// The workspace's question as this window last drew it, which its keys and presses
+    /// answer against (`App::confirm_seen`).
+    pub(super) dialog_drawn: std::cell::RefCell<Option<super::DialogDrawn>>,
+    /// Its keys may answer the workspace's question: false for a window from before 1.27,
+    /// which acknowledges frames as it takes them (`Caps::acks_shown`), so its buttons do.
+    pub(crate) keys_answer_dialogs: bool,
+    /// Its window says, before each input, how long the dialog had stood on its screen as it
+    /// read it (`ClientMsg::Seen`, 1.27): an answer that loses work goes by that, not by when
+    /// the server took the input.
+    pub(crate) stamps_input: bool,
+    /// What the window said of the input being handled now.
+    pub(crate) seen: Option<(u64, u32)>,
     /// Desktop's bridge has no terminal window to draw its All Projects or
     /// Notifications page. Keep that page with just this client.
     pub(crate) direct_desktop: bool,
@@ -338,6 +350,10 @@ impl View {
             status_paint: std::cell::Cell::new((0, 0)),
             status_browser: std::cell::Cell::new(None),
             status_zoom: std::cell::Cell::new(None),
+            dialog_drawn: std::cell::RefCell::new(None),
+            keys_answer_dialogs: true,
+            stamps_input: false,
+            seen: None,
             direct_desktop: false,
             native_browser: false,
             browser_actions: false,
@@ -942,6 +958,8 @@ impl App {
     /// Asks the question of every window. The window that raised it lets go of what it had
     /// open, as a question has always taken that place; the others keep theirs under it.
     pub(super) fn put_question(&mut self, confirm: Confirm) {
+        // A rerun waits for nothing else: any question asked meanwhile drops it.
+        self.drop_rerun();
         self.view.overlay = Overlay::None;
         self.asking = Some(confirm);
         // Each question asked is a new one, even in the same words as the last, with the

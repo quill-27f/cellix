@@ -14,16 +14,31 @@
 # for its timeout leaves what each of its processes was doing, and a 3 s sample of each test
 # binary, in timeouts/ beside guard.log, so a hang can be told from a slow machine.
 #
-# Once the job ends, what it left running is ended and logged (harness/reap.py): programs built
-# in this worktree, started after the job began, still running a few seconds
-# (CELLIX_GUARD_REAP_GRACE, 10) after it. Not while another job runs in this worktree, as what
-# runs from here may be that job's.
+# Once the job ends, what it left running is found and logged, never signalled
+# (harness/reap.py): programs built in this worktree, started after the job began and still
+# running a few seconds (CELLIX_GUARD_REAP_GRACE, 10) after it. Each line has its pid, when it
+# started, its folder, what it ran, the test that started it where that's known, and the command
+# that ends it, for a person or agent to run deliberately: a process can be told apart from one
+# given its number since only up to the moment before a signal, and three rounds of reviews found
+# ways a guard that signalled leftovers could end one not the job's. One tied to the job (in its
+# process group while that is still the job's, naming the run's own folder, CELLIX_GUARD_OWN,
+# which harness/x sets, or under one of those) or that can't be told fails the job; one built
+# here that nothing ties to it, as a program a person started by hand, is logged and doesn't; one
+# in a running peer job's group, or under it, is logged as that job's, with no command, as its
+# job runs it still. A line gives no command for a process whose number may be another's now,
+# and a command it gives signals only while the number is the process that started then. The
+# job itself is still stopped for its timeout or budget, below. Where the guard's stdout or stderr
+# isn't a terminal, the job's goes through a file of the guard's own, so a leftover holding it
+# doesn't hold what reads the guard; a terminal stays the job's own.
 #
 # Exit codes: the command's own, or
-#   70  it passed but left programs built here running: each is in guard.log, ended
+#   70  it passed but left programs built here running, or may have: each is in guard.log with
+#       the command that ends it, while it's the process that started then
 #   75  never admitted: the machine stayed too busy for --wait seconds
 #   124 killed: --timeout
-#   137 killed: over the memory or GPU budget, or the system ran out of memory
+#   137 killed: over the memory or GPU budget, or the system ran out of memory. The budgets count
+#       all the job started; a stop ends its process group, and what it started apart from it,
+#       in a session of its own, is listed, with what it holds and its command, after a stop
 set -u
 
 mem_mb=${CELLIX_GUARD_MEM_MB:-8192}
@@ -68,8 +83,11 @@ load_limit() { awk -v c="$(sysctl -n hw.ncpu 2>/dev/null)" -v f="$slot_load" 'BE
 over() { awk -v l="${1:-0}" -v m="$2" 'BEGIN { exit !(l >= m) }'; }
 gpu_stat() { ioreg -r -d 1 -w 0 -c IOAccelerator 2>/dev/null | grep -o "\"$1\"=[0-9]*" | head -1 | cut -d= -f2; }
 
-# Prints "total_mb pid pid ..." for pid and all its descendants. Walks parents
-# rather than the process group so PTY children in their own session still count.
+# Prints "total_mb pid pid ..." for pid and all its descendants, by their parents, in a session of
+# their own or not: what the budgets count. The cellix a PTY test drives, and what Cellix starts
+# apart, as ACP agents and hooks, run outside the job's group, and a leak there is what a 137 is
+# for (claude-review of fb7c9285). A stop ends only the group; what of this survives it is listed
+# with what it holds (`apart`).
 tree() {
   ps -A -o pid=,ppid=,rss= | awk -v root="$1" '
     { ppid[$1] = $2; rss[$1] = $3 }
@@ -81,6 +99,48 @@ tree() {
       for (p in keep) if (p in rss) { total += rss[p]; list = list " " p }
       print int(total / 1024) list
     }'
+}
+
+# Prints "pid<TAB>start" for each of the job's descendants outside its group, $1, with its start
+# as `TZ=UTC LC_ALL=C ps -o lstart=` gives it: read before a stop, while their parents still
+# tie them to the job.
+apart() {
+  for p in $(ps -A -o pid=,ppid=,pgid= | awk -v root="$1" '
+    { ppid[$1] = $2; pgid[$1] = $3 }
+    END {
+      keep[root] = 1
+      do { grew = 0
+        for (p in ppid) if (!(p in keep) && (ppid[p] in keep)) { keep[p] = 1; grew = 1 }
+      } while (grew)
+      for (p in keep) if ((p in pgid) && pgid[p] != root) print p
+    }'); do
+    # Without the spaces ps pads it with.
+    began=$(TZ=UTC LC_ALL=C ps -o lstart= -p "$p" 2>/dev/null | sed 's/ *$//') &&
+      [ -n "$began" ] && printf '%s\t%s\n' "$p" "$began"
+  done
+}
+
+# Says each of `apart`'s, $1, that still runs as that process once the job's group has been
+# stopped, with what it holds and the command that ends it while it's that process: the guard
+# doesn't, as nothing ties a number to a process by the time a signal reaches it.
+said_apart() {
+  [ -n "$1" ] || return 0
+  printf '%s\n' "$1" | while IFS="$(printf '\t')" read -r pid began; do
+    [ "$(TZ=UTC LC_ALL=C ps -o lstart= -p "$pid" 2>/dev/null | sed 's/ *$//')" = "$began" ] ||
+      continue
+    kb=$(ps -o rss= -p "$pid" 2>/dev/null | tr -d ' ')
+    what=$(ps -o command= -p "$pid" 2>/dev/null)
+    line="still running apart from the job's group: pid $pid started $began UTC, holding $(( ${kb:-0} / 1024 )) MB, which stopping the job's group doesn't reach: $what; end it with: $(ending "$pid" "$began")"
+    printf '%s\t%s\t%s\t%s\n' "$(date '+%F %T')" "${label:-$job}" \
+      "$(pwd -P | sed 's|.*/||')" "$line" >> "$log"
+    echo "guard: $line" >&2
+  done
+}
+
+# The command that ends pid $1 only while it's the process that started at $2, as
+# `TZ=UTC LC_ALL=C ps -o lstart=` gives it: run from the log later, the number may be another's.
+ending() {
+  printf "LC_ALL=C TZ=UTC ps -o lstart= -p %s | grep -qx '%s *' && kill %s" "$1" "$2" "$1"
 }
 
 # Heavy runs (CELLIX_GUARD_SLOTS=1: verify, linux-check, tour, scenes) wait their turn in a
@@ -305,34 +365,120 @@ snapshot() {
   echo "$dir"
 }
 
-# Only ever signals real descendant pids. An empty tree must stay empty: `kill 0`
+# Stops the job by its process group, never by numbers read from a listing, which another
+# process may have by the time a signal reaches them (Codex's c4ee578d review, 6). The group's
+# leader is hold_group's, which waits out TERM, so the group has a member, and its number can't
+# be another's, until KILL; what the job started apart from its group, in a session of its own,
+# isn't stopped, and is said once the job has ended. Never `kill 0` or an empty number: that
 # would signal the guard's own process group, including whatever launched it.
-signal_tree() {
-  for p in $(tree "$child" | cut -s -d' ' -f2-); do
-    [ "$p" -gt 1 ] && [ "$p" != $$ ] && kill "$1" "$p" 2>/dev/null
-  done
-}
-
 stop_tree() {
-  signal_tree -TERM
+  [ -n "${child:-}" ] && [ "$child" -gt 1 ] && [ "$child" != $$ ] || return
+  # The group still there, just before: while any of it runs its number is the job's, though
+  # its leader may have ended since the job was last looked at (claude-review of fb7c9285, 1).
+  kill -0 -- "-$child" 2>/dev/null || return
+  kill -TERM -- "-$child" 2>/dev/null
   sleep 2
-  signal_tree -KILL
+  kill -KILL -- "-$child" 2>/dev/null
 }
 
-# Ends what the job left running and logs each one. Prints how many it ended, or "failed"
-# when the reaper couldn't look.
+# The job's output, where what reads the guard's isn't a terminal: into pipes of the guard's own,
+# which this copies on to the guard's own output until the job has ended. A leftover that kept
+# the job's output, as a program started with inherited stdio does, held a pipe the guard was
+# read through, as verify's tee, open until it ended, and verify waited on it for good once the
+# guard stopped ending leftovers (claude-review of 99f7baec, 1). Now it holds a pipe only this
+# reads. Copies `out` to its stdout and `err` to its stderr, each where there is one: a stream
+# that's a terminal stays the job's own, so cargo keeps its colours (the guard recheck, N3).
+# Each pass copies what a pipe held as it began, so a writer faster than the guard is read can't
+# keep one going, and the job's end unseen (the recheck, N1). Once `done` is in its folder it
+# copies what the pipes held then, the last of the job's own, says `copied`, and reads on without
+# copying until `reaped`: a leftover writing on isn't held up while the guard looks for it. Then
+# it leaves, and one that writes after that is told its reader has gone, as by any pipe's, where
+# a file would have grown, unseen, for as long as it ran (claude-2, on fb7c9285). It also leaves
+# once the guard has gone. `done` and `reaped` come, and `copied` goes back, as lines on the
+# pipes `ctl` and `ack`, made with the others before the job starts: files made for them then,
+# on a full disk, weren't, and the guard and the relay waited on each other for good
+# (claude-review of 2f523193, 1).
+relay='
+  use Fcntl;
+  my ($dir) = @ARGV;
+  my $parent = getppid();
+  my ($moved, @streams, %said);
+  sysopen(my $ctl, "$dir/ctl", O_RDONLY | O_NONBLOCK) or exit 1;
+  sysopen(my $ack, "$dir/ack", O_WRONLY | O_NONBLOCK) or exit 1;
+  # What the guard has said on `ctl`, by its lines.
+  sub heard { my ($word) = @_; while (sysread($ctl, my $buf, 512)) { $said{$_} = 1 for split /\n/, $buf } $said{$word} }
+  for (["out", *STDOUT], ["err", *STDERR]) {
+    my ($name, $to) = @$_;
+    next unless -e "$dir/$name";
+    sysopen(my $from, "$dir/$name", O_RDONLY | O_NONBLOCK) or exit 1;
+    push @streams, { from => $from, to => $to };
+  }
+  sub put { my ($fh, $data) = @_; while (length $data) { my $n = syswrite($fh, $data) // exit 0; substr($data, 0, $n) = "" } }
+  # What a pipe holds now, as FIONREAD says on macOS (a test asks with another request). Where
+  # it says nothing, reads of what is there, as far as more than a pipe holds: still a bound, and
+  # no output lost (claude-review of 2f523193, 2).
+  my $fionread = defined $ENV{CELLIX_GUARD_FIONREAD_FOR_TEST} ? $ENV{CELLIX_GUARD_FIONREAD_FOR_TEST} : 0x4004667f;
+  sub held { map { my $n = "\0" x 4; ioctl($_->{from}, $fionread, $n) ? unpack("i", $n) : 1 << 20 } @streams }
+  sub pass {
+    my ($s, $most, $keep) = @_;
+    while ($most > 0) {
+      my $n = sysread($s->{from}, my $buf, $most < 65536 ? $most : 65536);
+      last unless $n;
+      put($s->{to}, $buf) if $keep;
+      $most -= $n;
+      $moved = 1;
+    }
+  }
+  sub gone { getppid() != $parent }
+  while (1) {
+    my $done = heard("done") || gone();
+    my @held = held();
+    $moved = 0;
+    pass($streams[$_], $held[$_], 1) for 0 .. $#streams;
+    last if $done;
+    select(undef, undef, undef, 0.05) unless $moved;
+  }
+  syswrite($ack, "copied\n");
+  until (heard("reaped") || gone()) {
+    my @held = held();
+    $moved = 0;
+    pass($streams[$_], $held[$_], 0) for 0 .. $#streams;
+    select(undef, undef, undef, 0.05) unless $moved;
+  }
+'
+
+# The job's process group's leader: runs the job as its child and exits as it does, but once
+# asked to stop it waits, up to 30 s, for the guard's KILL, so the group isn't empty, and its
+# number free for another, between the guard's TERM and KILL.
+hold_group='
+  $SIG{TERM} = $SIG{INT} = $SIG{HUP} = sub { $stopping = 1 };
+  my $pid = fork() // die "guard: fork: $!\n";
+  if (!$pid) {
+    $SIG{TERM} = $SIG{INT} = $SIG{HUP} = "DEFAULT";
+    exec { $ARGV[0] } @ARGV;
+    print STDERR "guard: $ARGV[0]: $!\n";
+    exit 127;
+  }
+  1 while waitpid($pid, 0) != $pid && $!{EINTR};
+  my $status = $?;
+  my $until = time + 30;
+  sleep 1 while $stopping && time < $until;
+  exit($status & 127 ? 128 + ($status & 127) : $status >> 8);
+'
+
+# Finds what the job left running and logs each, with the command that ends it; signals
+# nothing. Prints how many count against the job, or "failed" when the reaper couldn't look.
 reap() {
   [ "${CELLIX_GUARD_REAP:-1}" = 1 ] || { echo 0; return; }
-  for other in "$state"/lock "$state"/lock.*; do
-    [ -d "$other" ] && [ "$other" != "$lock" ] || continue
-    holder=$(cat "$other/pid" 2>/dev/null)
-    if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null && [ "$(cat "$other/top" 2>/dev/null)" = "$top" ]; then
-      echo "guard: not looking for what the job left running: another job runs in this worktree" >&2
-      echo 0
-      return
-    fi
-  done
-  ended=$(python3 -I "$(dirname "$0")/reap.py" "$top" "$job_start" "${CELLIX_GUARD_REAP_GRACE:-10}")
+  # Even while another job runs in this worktree: what's this job's is told by its own group
+  # and folder, which a peer's aren't, and a peer's programs are said as not this job's. Not
+  # looking let a leak pass in either (claude-review of 99f7baec, 5).
+  # Whose each is: its process group, or what names the run's own folder (harness/x's), as a
+  # host started apart does.
+  found=$(python3 -I "$(dirname "$0")/reap.py" sweep --top "$top" --start "$job_start" \
+    --end "${job_end:-$(date +%s)}" --grace "${CELLIX_GUARD_REAP_GRACE:-10}" --group "$job_group" \
+    --leader-start "$job_leader_start" --own "${CELLIX_GUARD_OWN:-}" --state "$state" \
+    --lock "$lock")
   reaped=$?
   # A reaper that failed found nothing it could say: not the same as nothing left running.
   if [ "$reaped" != 0 ]; then
@@ -342,13 +488,29 @@ reap() {
     echo failed
     return
   fi
-  [ -n "$ended" ] || { echo 0; return; }
-  printf '%s\n' "$ended" | while IFS="$(printf '\t')" read -r pid cwd command; do
-    printf '%s\t%s\t%s\tleft running, ended: pid %s in %s: %s\n' "$(date '+%F %T')" "${label:-$job}" \
-      "$(pwd -P | sed 's|.*/||')" "$pid" "$cwd" "$command" >> "$log"
-    echo "guard: the job left this running, ended now: pid $pid in $cwd: $command" >&2
+  [ -n "$found" ] || { echo 0; return; }
+  printf '%s\n' "$found" | while IFS="$(printf '\t')" read -r what pid began cwd end command; do
+    case $what in
+      left) said="left running" ;;
+      unsure) said="left running, or may be: whose it is couldn't be told" ;;
+      peer) said="running, another guarded job's" ;;
+      *) said="running, not this job's" ;;
+    esac
+    # The command last, as it holds parentheses of its own.
+    if [ "$what" = peer ]; then
+      how="that job runs it still, so it isn't this job's to end"
+    elif [ "$end" = - ]; then
+      how="its number may be another's now, so check it's this one before ending it"
+    else
+      how="end it with: $end"
+    fi
+    line="$said: pid $pid started $began in $cwd: $command; $how"
+    printf '%s\t%s\t%s\t%s\n' "$(date '+%F %T')" "${label:-$job}" \
+      "$(pwd -P | sed 's|.*/||')" "$line" >> "$log"
+    echo "guard: $line" >&2
   done
-  printf '%s\n' "$ended" | wc -l | tr -d ' '
+  # What the job left counts, or may have; what nothing ties to it doesn't.
+  printf '%s\n' "$found" | grep -c -v -e '^unowned' -e '^peer' | tr -d ' '
 }
 
 peak=0
@@ -357,7 +519,7 @@ job=$1
 top=$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)
 acquire || { echo "guard: another guarded job held the lock for ${wait_s}s" >&2; exit 75; }
 gpu_lock=""
-trap 'rm -rf "$lock" ${gpu_lock:+"$gpu_lock"} ${ticket:+"$ticket"}' EXIT
+trap 'rm -rf "$lock" ${gpu_lock:+"$gpu_lock"} ${ticket:+"$ticket"} ${relay_dir:+"$relay_dir"}' EXIT
 # One job with windows at a time, whatever the slots. Both would take focus.
 if [ "$gpu" = 1 ]; then
   until mkdir "$state/gpu.lock" 2>/dev/null; do
@@ -397,11 +559,67 @@ recov_base=$(gpu_stat recoveryCount)
 SECONDS=0
 job_start=$(date +%s)
 
+relay_dir=""
+if [ ! -t 1 ] || [ ! -t 2 ]; then
+  relay_dir=$(mktemp -d "$state/out.XXXXXX") || exit 2
+  # A terminal stays the job's own; what isn't one goes through a file. Reopened, /dev/stdout
+  # is the guard's own stdout, as /dev/fd/1 is on macOS.
+  out_to=/dev/stdout err_to=/dev/stderr one=""
+  if [ ! -t 1 ]; then out_to=$relay_dir/out; mkfifo "$out_to" || exit 2; fi
+  if [ ! -t 2 ]; then
+    # One file when the two are one, so what's said keeps its order.
+    # By its exit, not its output, which $( ) would take for its own.
+    if [ ! -t 1 ] &&
+      perl -e 'exit(join(":", (stat STDOUT)[0, 1]) eq join(":", (stat STDERR)[0, 1]) ? 0 : 1)'; then
+      one=1
+    else
+      err_to=$relay_dir/err; mkfifo "$err_to" || exit 2
+    fi
+  fi
+  # Held both ways by the guard, so neither end's open waits on the other's.
+  mkfifo "$relay_dir/ctl" "$relay_dir/ack" || exit 2
+  exec 7<> "$relay_dir/ctl" 8<> "$relay_dir/ack" || exit 2
+  perl -e "$relay" "$relay_dir" 7>&- 8>&- &
+  relay_pid=$!
+fi
+# Once the job has ended: what it wrote is copied on, and nothing it left holds the guard's
+# output after the guard.
+relayed() {
+  [ -n "$relay_dir" ] || return 0
+  echo done >&7
+  local said=""
+  until [ "$said" = copied ]; do
+    read -r -t 1 -u 8 said && continue
+    kill -0 "$relay_pid" 2>/dev/null || return 0
+  done
+}
+# Once what the job left has been looked for: the job's pipes are let go.
+released() {
+  [ -n "$relay_dir" ] || return 0
+  echo reaped >&7
+  wait "$relay_pid" 2>/dev/null
+}
+
 set -m # the child gets its own process group, so ^C reaches the guard first
-CARGO_BUILD_JOBS=$jobs RUST_TEST_THREADS=$threads CELLIX_GPU=$gpu \
-  nice -n 10 taskpolicy -c utility "$@" < /dev/null &
+if [ -z "$relay_dir" ]; then
+  CARGO_BUILD_JOBS=$jobs RUST_TEST_THREADS=$threads CELLIX_GPU=$gpu \
+    nice -n 10 taskpolicy -c utility perl -e "$hold_group" -- "$@" < /dev/null &
+elif [ -n "$one" ]; then
+  CARGO_BUILD_JOBS=$jobs RUST_TEST_THREADS=$threads CELLIX_GPU=$gpu \
+    nice -n 10 taskpolicy -c utility perl -e "$hold_group" -- "$@" < /dev/null > "$out_to" 2>&1 7>&- 8>&- &
+else
+  CARGO_BUILD_JOBS=$jobs RUST_TEST_THREADS=$threads CELLIX_GPU=$gpu \
+    nice -n 10 taskpolicy -c utility perl -e "$hold_group" -- "$@" < /dev/null > "$out_to" 2> "$err_to" 7>&- 8>&- &
+fi
 child=$!
+job_group=$child
 set +m
+# Beside its lock, so a peer's look says what's in this group as this job's, with no command
+# for its reader to end it by.
+echo "$child" > "$lock/group"
+# Its start to the microsecond, which its number can't share with a process given it later:
+# what was the job's is told by it once the job has ended (harness/reap.py).
+job_leader_start=$(python3 -I "$(dirname "$0")/reap.py" started "$child" 2>/dev/null)
 
 killed=""
 tick=0
@@ -445,16 +663,24 @@ while kill -0 "$child" 2>/dev/null; do
         fi ;;
     esac
     echo "guard: stopping job: $killed" >&2
+    # Read while their parents still tie them to the job: the stop ends those.
+    away=$(apart "$child")
     stop_tree
     wait "$child" 2>/dev/null
+    relayed
+    job_end=$(python3 -I -c 'import time; print(time.time())')
     code=137; case $killed in timeout*) code=124 ;; esac
     record "$1" "$code" "$killed"
+    said_apart "$away"
     reap > /dev/null
+    released
     exit "$code"
   fi
 done
 wait "$child"
 code=$?
+relayed
+job_end=$(python3 -I -c 'import time; print(time.time())')
 child=""
 if [ "$gpu" = 1 ]; then
   record "$1" "$code" "peak GPU: $gpu_peak bytes${gpu_mode:+ (libproc)}"
@@ -462,14 +688,15 @@ else
   record "$1" "$code" ok
 fi
 left=$(reap)
+released
 if [ "$left" = failed ]; then
-  # Not a count: nothing was ended, and what's running is unknown.
+  # Not a count: what's running is unknown.
   if [ "$code" = 0 ]; then
     echo "guard: the job passed, but what it left running couldn't be looked for: failing it" >&2
     code=70
   fi
 elif [ "${left:-0}" -gt 0 ] && [ "$code" = 0 ]; then
-  echo "guard: the job passed but left $left program(s) built here running, ended now and listed in $log: a test that leaves one running is a bug" >&2
+  echo "guard: the job passed but left $left program(s) built here running, listed in $log with the command that ends each; nothing was signalled: a test that leaves one running is a bug, fixed where it starts" >&2
   code=70
 fi
 exit "$code"

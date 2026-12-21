@@ -266,7 +266,8 @@ pub fn warm_shell_path() {
 /// A test's workspace servers keep their sessions in a cache of the test's own, beside its
 /// project, gone when the test's thread ends: in the run's shared cache, a host a test left
 /// outlived the test's folder, holding a shell, until the guard ended it (18 December 2026).
-/// A host ends once its socket's folder goes, so one a test leaves now ends with the test.
+/// Before it goes, what it still holds is stopped through each host's own connection, since
+/// Cellix ends no session by itself and a host outlives its socket's folder.
 /// Only where the test hasn't chosen a cache: the run's is the one harness/x gives, the same
 /// folder as TMPDIR, and a test that sets its own (the finder's) keeps it.
 /// The test's name is kept beside the folder, as `<folder>.test` in the run's cache, which
@@ -301,19 +302,28 @@ pub(crate) mod test_cache {
         })
     }
 
-    /// A test's cache, removed when it ends until it's gone. What the test started may still
-    /// be writing in it as it goes (the server's state, mise in the shell), and one removal
-    /// stops at the first folder written to meanwhile, leaving the rest: `TempDir` drops that
-    /// error, so the folder outlived its test.
-    pub(crate) struct Own(tempfile::TempDir);
+    /// A test's cache: what it still holds is stopped through its hosts as the test ends,
+    /// then it's removed until it's gone. What the test started may still be writing in it as
+    /// it goes (the server's state, mise in the shell), and one removal stops at the first
+    /// folder written to meanwhile, leaving the rest: `TempDir` drops that error, so the folder
+    /// outlived its test.
+    pub(crate) struct Own(
+        tempfile::TempDir,
+        /// What it held as the test began (`crate::tests::Began`).
+        #[cfg(unix)]
+        Option<crate::tests::Began>,
+    );
 
     impl Own {
         pub(crate) fn new() -> Option<Own> {
-            tempfile::Builder::new()
-                .prefix(".cache")
-                .tempdir()
-                .ok()
-                .map(Own)
+            let dir = tempfile::Builder::new().prefix(".cache").tempdir().ok()?;
+            #[cfg(unix)]
+            let began = crate::tests::Began::now(dir.path());
+            Some(Own(
+                dir,
+                #[cfg(unix)]
+                began,
+            ))
         }
 
         pub(crate) fn path(&self) -> &std::path::Path {
@@ -321,65 +331,10 @@ pub(crate) mod test_cache {
         }
     }
 
-    impl Own {
-        /// Ends what the test left held in this cache: each program a host names beside its
-        /// socket, then each host serving a socket here, found by its command, which names the
-        /// socket. Cellix ends no host or program by itself, its socket gone or not, so the
-        /// test does, as a person would (`StopWhatRuns` in the pointer tests). Desktop has libc
-        /// only on macOS, and this builds on Linux too.
-        fn stop_what_it_holds(&self) {
-            let sessions = self.0.path().join("cellix/sessions");
-            let mut ended = false;
-            for file in std::fs::read_dir(&sessions)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
-            {
-                let path = file.path();
-                if path.extension().is_some_and(|e| e == "pid")
-                    && let Ok(pid) = std::fs::read_to_string(&path)
-                    && let Ok(pid) = pid.trim().parse::<u32>()
-                {
-                    let _ = std::process::Command::new("kill")
-                        .args(["-KILL", &pid.to_string()])
-                        .status();
-                    ended = true;
-                }
-            }
-            let Ok(listed) = std::process::Command::new("ps")
-                .args(["-A", "-o", "pid=,command="])
-                .output()
-            else {
-                return;
-            };
-            // By the cache's own folder, whose name is unique, since a host may name /tmp as
-            // /private/tmp.
-            let Some(own) = self.0.path().file_name() else {
-                return;
-            };
-            let here = format!("/{}/cellix/sessions/", own.to_string_lossy());
-            for line in String::from_utf8_lossy(&listed.stdout).lines() {
-                let line = line.trim_start();
-                if let Some((pid, command)) = line.split_once(' ')
-                    && command.contains(&here)
-                    && pid.parse::<u32>().is_ok_and(|p| p != std::process::id())
-                {
-                    let _ = std::process::Command::new("kill")
-                        .args(["-TERM", pid])
-                        .status();
-                    ended = true;
-                }
-            }
-            if ended {
-                std::thread::sleep(Duration::from_millis(100));
-            }
-        }
-    }
-
     impl Drop for Own {
         fn drop(&mut self) {
-            self.stop_what_it_holds();
+            #[cfg(unix)]
+            crate::tests::stop_held(self.0.path(), self.1.as_ref());
             let deadline = Instant::now() + Duration::from_secs(5);
             while let Err(e) = std::fs::remove_dir_all(self.0.path()) {
                 if e.kind() == std::io::ErrorKind::NotFound || Instant::now() > deadline {
@@ -895,6 +850,16 @@ impl Recovery {
 
     pub fn identity(&self) -> Option<&str> {
         self.identity.as_deref()
+    }
+
+    /// The folder this connects to, as its server named it once it was welcomed: the physical
+    /// folder, which a link in the bookmark's spelling may no longer lead to.
+    pub fn connected_folder(&self) -> Option<String> {
+        match &self.profile {
+            Profile::Local { directory, .. } => Some(directory.display().to_string()),
+            Profile::Ssh { directory, .. } => Some(directory.clone()),
+            _ => None,
+        }
     }
 
     pub fn label(&self) -> String {

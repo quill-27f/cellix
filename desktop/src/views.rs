@@ -169,20 +169,37 @@ impl Desktop {
             .backdrop_color(Color32::from_black_alpha(110))
             .show(ctx, |ui| {
                 ui.set_width(416.);
-                ui.heading("Workspace server isn’t answering");
-                ui.add_space(4.);
-                ui.label(format!(
-                    "{}’s server isn’t answering, so it can only be ended by force.",
-                    hung.entry.name
-                ));
+                if hung.ending {
+                    ui.heading(format!("Restart {}’s server?", hung.entry.name));
+                    ui.add_space(4.);
+                } else {
+                    ui.heading("Workspace server isn’t answering");
+                    ui.add_space(4.);
+                    ui.label(format!(
+                        "{}’s server isn’t answering, so it can only be ended by force.",
+                        hung.entry.name
+                    ));
+                }
                 ui.label(&hung.ends);
                 ui.add_space(12.);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    // Destructive, as Remove is.
-                    let end = RichText::new("End and Restart").color(ui.visuals().error_fg_color);
+                    // Destructive, as Remove is; Cancel is the default, which Return gives.
+                    let words = if hung.ending {
+                        "Restart Anyway"
+                    } else {
+                        "End and Restart"
+                    };
+                    let end = RichText::new(words).color(ui.visuals().error_fg_color);
+                    let cancel = RichText::new("Cancel").color(ui.visuals().window_fill);
+                    let returned =
+                        ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
                     if ui.button(end).clicked() {
                         Some(true)
-                    } else if ui.button("Cancel").clicked() {
+                    } else if ui
+                        .add(Button::new(cancel).fill(ui.visuals().hyperlink_color))
+                        .clicked()
+                        || returned
+                    {
                         Some(false)
                     } else {
                         None
@@ -277,7 +294,8 @@ impl Desktop {
         let (title, label) = match self.closing.scope {
             Scope::Workspace => ("Close workspace?", "Close workspace"),
             Scope::Machine => ("Close machine workspaces?", "Close workspaces"),
-            Scope::Window => ("Quit Cellix Desktop?", "Quit Cellix"),
+            // As macOS names it, under a title that already says what quits.
+            Scope::Window => ("Quit Cellix Desktop?", "Quit"),
         };
         ui.heading(title);
         let detail = match self.closing.scope {
@@ -299,16 +317,30 @@ impl Desktop {
                     }
                 });
         }
+        // Only a window's close quits Desktop: a workspace's or a machine's closes it.
+        let stop = if self.closing.scope == Scope::Window {
+            "Stop and Quit"
+        } else {
+            "Stop and Close"
+        };
+        // Named in a sentence, the button's words stay on one line.
+        let named = stop.replace(' ', "\u{a0}");
+        // What closes: Desktop, this workspace, or this machine's.
+        let closes = match self.closing.scope {
+            Scope::Window => "Cellix closes",
+            Scope::Workspace => "this workspace closes",
+            Scope::Machine => "these workspaces close",
+        };
         if keep {
             ui.label(if self.closing.scope == Scope::Window {
-                "Keep Running leaves sessions and their jobs running. Desktop reopens them, attached, next launch. Stop and Quit ends them."
+                format!("Keep Running leaves sessions and their jobs running. Desktop reopens them, attached, next launch. {named} ends them.")
             } else {
-                "Keep Running leaves Cellix sessions available to reconnect. Stop and Quit ends running jobs."
+                format!("Keep Running leaves Cellix sessions available to reconnect. {named} ends running jobs.")
             });
         } else if jobs {
-            ui.label(
-                "Some jobs cannot continue after Cellix closes. Stop and Quit ends running jobs.",
-            );
+            ui.label(format!(
+                "Some jobs cannot continue after {closes}. {named} ends running jobs."
+            ));
         }
         if !jobs && !keep && !states.is_empty() {
             ui.label("No jobs are running.");
@@ -327,7 +359,7 @@ impl Desktop {
             } else {
                 Color32::from_rgb(166, 44, 47)
             };
-            let label = if jobs || keep { "Stop and Quit" } else { label };
+            let label = if jobs || keep { stop } else { label };
             if ui
                 .add(Button::new(RichText::new(label).color(ui.visuals().window_fill)).fill(red))
                 .clicked()

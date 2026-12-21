@@ -94,6 +94,7 @@ fn golden_bytes() -> Vec<u8> {
             grid_history: true,
             regions: true,
             browser: true,
+            acks_shown: true,
             ..Caps::default()
         },
     });
@@ -192,6 +193,14 @@ fn golden_bytes() -> Vec<u8> {
     }]);
     cellix_wire::write(&mut out, &forwards, false).unwrap();
     cellix_wire::write(&mut out, &ServerMsg::StopForward(5173), false).unwrap();
+    // A restart keeping sessions, refused while what can't move runs, and asked again ending
+    // it (1.29).
+    for msg in restart_refused() {
+        match msg {
+            Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
+            Either::Server(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
+        };
+    }
     let mut grid = golden_grid();
     grid.tag_since(
         0,
@@ -199,7 +208,9 @@ fn golden_bytes() -> Vec<u8> {
         Bounds::cells(2., 1., 10., 3.),
         123,
     );
-    let (frame, heads) = sender.frame(&grid, None, &mut sent).unwrap();
+    let (mut frame, heads) = sender.frame(&grid, None, &mut sent).unwrap();
+    // The dialog placement it draws, which a window times (1.27).
+    frame.dialog = Some(123);
     for head in heads {
         let bytes = head.bytes.clone();
         cellix_wire::write(&mut out, &ServerMsg::Bitmap(head), false).unwrap();
@@ -211,6 +222,12 @@ fn golden_bytes() -> Vec<u8> {
     typed.cursor = Some((4, 0));
     let (frame, _) = sender.frame(&typed, None, &mut sent).unwrap();
     cellix_wire::write(&mut out, &ServerMsg::Frame(frame), false).unwrap();
+    // How long that placement had stood as the window read its next input (1.27).
+    let seen = ClientMsg::Seen {
+        dialog: 123,
+        ms: 320,
+    };
+    cellix_wire::write(&mut out, &seen, false).unwrap();
     for msg in golden_state()
         .into_iter()
         .chain(golden_tree())
@@ -227,6 +244,27 @@ fn golden_bytes() -> Vec<u8> {
 enum Either {
     Client(ClientMsg),
     Server(ServerMsg),
+}
+
+/// A restart that keeps sessions, the server's answer that it stays and what would end, and
+/// the restart asked again, ending them (1.29).
+fn restart_refused() -> Vec<Either> {
+    vec![
+        Either::Client(ClientMsg::Shutdown {
+            keep_sessions: true,
+            end_unheld: false,
+        }),
+        Either::Server(ServerMsg::Staying {
+            ending: vec![
+                "Claude Code's conversation in api".into(),
+                "the shell in Terminal 2".into(),
+            ],
+        }),
+        Either::Client(ClientMsg::Shutdown {
+            keep_sessions: true,
+            end_unheld: true,
+        }),
+    ]
 }
 
 /// A state window's conversation (1.13): its offer, the server's start and first snapshot,
@@ -485,7 +523,8 @@ fn golden_tree() -> Vec<Either> {
 
 #[test]
 fn the_state_conversation_reads_back_as_it_was_written() {
-    for msg in golden_state().into_iter().chain(golden_tree()) {
+    let all = golden_state().into_iter().chain(golden_tree());
+    for msg in all.chain(restart_refused()) {
         match msg {
             Either::Client(msg) => {
                 let bytes = cellix_wire::encode(&msg).unwrap();
@@ -573,6 +612,17 @@ fn a_newer_change_in_a_batch_reads_as_unknown_and_the_rest_stands() {
         panic!("a hello");
     };
     assert_eq!(hello.caps.state, 0);
+
+    // A 1.22 Hello's caps don't say its window acknowledges only what it shows: they read
+    // as not (1.27).
+    let old = include_bytes!("golden/wire-1.22.bin");
+    let Ok(cellix_wire::Incoming::Msg(payload)) = cellix_wire::read(&mut &old[..]) else {
+        panic!("a hello");
+    };
+    let ClientMsg::Hello(hello) = cellix_wire::decode::<ClientMsg>(&payload).unwrap() else {
+        panic!("a hello");
+    };
+    assert!(!hello.caps.acks_shown);
 }
 
 #[test]
@@ -930,4 +980,73 @@ fn a_question_reads_as_unknown_to_a_peer_that_doesnt_know_it() {
     let bytes = cellix_wire::encode(&cellix_wire::InboxKind::Question).unwrap();
     let read: KindBefore = cellix_wire::decode(&bytes).unwrap();
     assert_eq!(read, KindBefore::Unknown);
+}
+
+/// A digit pressed with Control (1.28) round-trips; a peer that reads 1.27 and older has no such
+/// key in its enum, so what a client sends it is decided by `NUMBER_KEYS_SINCE`, not by it.
+#[test]
+fn a_numbered_tabs_key_round_trips_and_is_new_in_1_28() {
+    const { assert!(cellix_wire::NUMBER_KEYS_SINCE == 28) };
+    const { assert!(cellix_wire::MINOR >= cellix_wire::NUMBER_KEYS_SINCE) };
+    for n in 1..=9 {
+        let msg = ClientMsg::Input(cellix_wire::Input::Key {
+            key: cellix_wire::Key::Number(n),
+            mods: cellix_wire::Mods {
+                ctrl: true,
+                ..Default::default()
+            },
+            repeat: false,
+        });
+        assert_eq!(
+            cellix_wire::decode::<ClientMsg>(&cellix_wire::encode(&msg).unwrap()).unwrap(),
+            msg
+        );
+        let event = cellix_wire::key_event(
+            cellix_wire::Key::Number(n),
+            cellix_wire::Mods {
+                ctrl: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(event.key, cellix_input::Key::Number(n));
+    }
+}
+
+/// A `Shutdown` from a peer before 1.29 has no `end_unheld`: it reads as not asking to end what
+/// can't move, which the server then stays for. And `Staying` reads as Unknown to a peer that
+/// doesn't know it, though the server never sends it one.
+#[test]
+fn a_shutdown_from_before_1_29_never_asks_to_end_what_cant_move() {
+    #[derive(Serialize)]
+    enum ClientBefore {
+        Shutdown { keep_sessions: bool },
+    }
+    let bytes = cellix_wire::encode(&ClientBefore::Shutdown {
+        keep_sessions: true,
+    })
+    .unwrap();
+    assert_eq!(
+        cellix_wire::decode::<ClientMsg>(&bytes).unwrap(),
+        ClientMsg::Shutdown {
+            keep_sessions: true,
+            end_unheld: false,
+        }
+    );
+
+    #[derive(serde::Deserialize, Debug, PartialEq)]
+    enum ServerBefore {
+        Bye {
+            reason: cellix_wire::ByeReason,
+        },
+        #[serde(other)]
+        Unknown,
+    }
+    let staying = ServerMsg::Staying {
+        ending: vec!["the shell in Terminal 2".into()],
+    };
+    let bytes = cellix_wire::encode(&staying).unwrap();
+    assert_eq!(
+        cellix_wire::decode::<ServerBefore>(&bytes).unwrap(),
+        ServerBefore::Unknown
+    );
 }

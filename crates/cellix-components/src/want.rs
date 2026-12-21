@@ -21,9 +21,9 @@ impl Want {
     /// as Desktop holds it). One it doesn't know is news, as done.
     pub fn of_kind(name: &str) -> Self {
         match name {
-            "Permission" | "permission" | "Plan" | "plan" | "Compass" | "compass" => Self::Approval,
-            "Question" | "question" => Self::Question,
-            "TestFailed" | "test_failed" | "Clash" | "clash" => Self::Failed,
+            "Permission" | "permission" | "Plan" | "plan" => Self::Approval,
+            "Question" | "question" | "Compass" | "compass" | "Clash" | "clash" => Self::Question,
+            "TestFailed" | "test_failed" => Self::Failed,
             _ => Self::Done,
         }
     }
@@ -32,7 +32,8 @@ impl Want {
     pub fn colour(self, theme: &Theme) -> Rgb {
         match self {
             Self::Approval => theme.approval,
-            Self::Question => theme.accent,
+            // Whatever needs the person is amber; a question has its shape and verb.
+            Self::Question => theme.approval,
             Self::Failed => theme.deleted(),
             Self::Done => theme.inserted(),
         }
@@ -141,13 +142,30 @@ mod tests {
         }
     }
 
+    /// Whatever needs the person is amber, a question as an approval is, told apart by its
+    /// shape and its verb; red is for a failure alone (the person, 2026-12-19).
+    #[test]
+    fn what_needs_the_person_is_amber_and_only_a_failure_is_red() {
+        for name in ["dark", "light"] {
+            let theme = Theme::named(Some(name));
+            assert_eq!(Want::Approval.colour(&theme), theme.approval);
+            assert_eq!(Want::Question.colour(&theme), theme.approval, "{name}");
+            assert_ne!(Want::Question.colour(&theme), Want::Failed.colour(&theme));
+            assert_ne!(Want::Question.icon(), Want::Approval.icon());
+            assert_ne!(Want::Question.verb(), Want::Approval.verb());
+        }
+    }
+
     #[test]
     fn kinds_on_the_wire_map_to_what_they_want() {
         assert_eq!(Want::of_kind("Permission"), Want::Approval);
         assert_eq!(Want::of_kind("Plan"), Want::Approval);
         assert_eq!(Want::of_kind("Question"), Want::Question);
         assert_eq!(Want::of_kind("TestFailed"), Want::Failed);
-        assert_eq!(Want::of_kind("Clash"), Want::Failed);
+        // Nothing has failed when two agents will clash, and a Compass decision is for the
+        // person to answer, not to approve: both are for them to decide, so ANSWER.
+        assert_eq!(Want::of_kind("Clash"), Want::Question);
+        assert_eq!(Want::of_kind("Compass"), Want::Question);
         assert_eq!(Want::of_kind("Finished"), Want::Done);
         assert_eq!(Want::of_kind("Reply"), Want::Done);
         assert_eq!(Want::of_kind("Unknown"), Want::Done);

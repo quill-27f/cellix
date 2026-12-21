@@ -15,6 +15,9 @@
 #   harness/x browser-store    public Store install/update/removal. --actions also tests popup focus
 #                              and dismissal and requires an unlocked Mac
 #   harness/x browser          check the Chromium profile, navigation and actions on macOS 14+
+#   harness/x browser-linux    the terminal browser on Linux, locally and over SSH, in Docker: its
+#                              input and emulation proofs (needs target/linux/debug/cellix, from
+#                              harness/linux/build.sh); logs only, no window on the Mac
 #   harness/x scenes [scene]...  Desktop's own scenes as PNGs in target/desktop-scenes, then the
 #                              air check (opens windows: through the guard's --gpu)
 #   harness/x mux              real tmux and Zellij tests (slower, ignored by check)
@@ -52,14 +55,19 @@ guard() { label=$1; shift; harness/guard.sh --label "$label" -- "$@"; }
 # what it leaves behind (workspaces it had open, programs still held by their hosts) would reach
 # the person's own Cellix: 25,000 such folders had built up by 0.11.0. Each run gets a folder
 # of its own under /tmp (a socket's path has to fit in about a hundred bytes), and when the run
-# ends, any host a test left running there is stopped and the folder removed.
+# ends, the folder is removed, and a host that still serves a socket there ends with it.
 own_cache() {
   cache=$(mktemp -d /tmp/cxc.XXXXXX) || exit 2
   export XDG_CACHE_HOME=$cache
   # Agent and browser sockets live in $TMPDIR/cellix-<uid>. A run's go under its own folder and
   # leave with it, not among the person's own (eighty stale ones had built up there).
   export TMPDIR=$cache
-  trap 'pkill -f "session-host $cache/" 2>/dev/null; rm -rf "$cache"' EXIT
+  # What names this folder is this run's, as a host started apart from its test is: the guard
+  # counts it against the job when it's left running (harness/reap.py).
+  export CELLIX_GUARD_OWN=$cache
+  # No pkill here, and the guard signals nothing a job left: it lists each with the command that
+  # ends it. A host whose socket goes with this folder ends by itself.
+  trap 'rm -rf "$cache"' EXIT
 }
 
 task=${1:-status}
@@ -182,6 +190,8 @@ case $task in
     guard build cargo build -q --manifest-path desktop/Cargo.toml --locked --features visual || exit $?
     harness/guard.sh --gpu --label browser -- python3 -I harness/live/scene_home.py python3 -I harness/live/browser.py || exit $?
     harness/guard.sh --gpu --label browser-flow -- python3 -I harness/live/scene_home.py python3 -I harness/live/browser_flow.py ;;
+  browser-linux)
+    harness/guard.sh --label browser-linux -- harness/linux/browser.sh "$@" ;;
   scenes)
     # Desktop's scenes, each a window of its own that eframe pictures and closes: real
     # processes on an isolated sample project, no network.
@@ -193,8 +203,8 @@ case $task in
       notifications inbox inbox-dark local-agents details close machine exit remove new-ssh new-machine
       connecting reconnecting connect-failed ssh-stopped ssh-retried ssh-stopped-details
       notices-shell-light notices-shell-dark notices-cellix-light notices-cellix-dark
-      restart-dark restart-light restart-menu restart-hung restart-done restart-failed quit-window-jobs-dark quit-window-idle-light quit-workspace-jobs-light quit-machine-nokeep-dark bar-hover-light bar-hover-dark tree-header-tiny-light tree-header-narrow-light tree-header-wide-light tree-header-hover-light tree-header-hover-dark ports-dark ports-light upload-dark upload-light native-menu-light offer-dark offer-hover-light offer-narrow-dark offer-again-dark}
-    if [ "$#" = 0 ] && [ "$(uname -s)" = Darwin ]; then scenes="$scenes browser browser-light browser-error browser-options browser-extensions browser-extensions-light browser-extensions-review browser-extensions-review-light browser-find-light browser-approval browser-approval-light browser-project-approval browser-project-approval-light browser-remote browser-remote-light saving-browser unsaved-browser-light offline-browser browser-inspect browser-network browser-elements"; fi
+      restart-dark restart-light restart-menu restart-hung restart-ending restart-done restart-failed quit-window-jobs-dark quit-window-idle-light quit-workspace-jobs-light quit-machine-nokeep-dark bar-hover-light bar-hover-dark tree-header-tiny-light tree-header-narrow-light tree-header-wide-light tree-header-hover-light tree-header-hover-dark ports-dark ports-light upload-dark upload-light native-menu-light offer-dark offer-hover-light offer-narrow-dark offer-again-dark}
+    if [ "$#" = 0 ] && [ "$(uname -s)" = Darwin ]; then scenes="$scenes browser browser-light browser-error browser-options browser-extensions browser-extensions-light browser-extensions-review browser-extensions-review-light browser-find-light browser-emulating browser-emulating-light browser-approval browser-approval-light browser-project-approval browser-project-approval-light browser-remote browser-remote-light saving-browser unsaved-browser-light offline-browser browser-inspect browser-network browser-elements"; fi
     status=0
     for scene in $scenes; do
       rm -f "$out/desktop-$scene.png"
@@ -244,6 +254,22 @@ case $task in
     mkdir -p "$state/verified.d"
     find "$state/verified.d" -type f -mtime +7 -delete 2>/dev/null
     log=$(git rev-parse --absolute-git-dir)/cellix-verify-run.log
+    # A merge can fuse two ledger entries into one object with repeated keys; JSON keeps the
+    # last, so the first goes uncounted and nothing else notices (claude-gate's 0595baaa).
+    python3 -I - "$features" <<'PY' || { echo "verify failed: $features has a repeated key or id"; exit 1; }
+import json, sys
+def once(pairs):
+    keys = [k for k, _ in pairs]
+    seen = {k for k in keys if keys.count(k) > 1}
+    if seen:
+        sys.exit(f"repeated key {sorted(seen)} in {dict(pairs).get('id', dict(pairs).get('test', '?'))}")
+    return dict(pairs)
+rows = json.load(open(sys.argv[1]), object_pairs_hook=once)
+ids = [r.get("id") for r in rows if isinstance(r, dict) and r.get("id")]
+twice = sorted({i for i in ids if ids.count(i) > 1})
+if twice:
+    sys.exit(f"repeated id {twice}")
+PY
     "$0" check 2>&1 | tee "$log"
     code=${PIPESTATUS[0]}
     [ "$code" = 0 ] || exit "$code"

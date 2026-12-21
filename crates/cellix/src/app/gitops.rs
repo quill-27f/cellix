@@ -1048,6 +1048,8 @@ mod tests {
         assert!(screen(&app).text().contains("Drop the stash"));
         assert_eq!(cellix_review::stashes(path).len(), 1);
         typed(&mut app, "d");
+        assert_eq!(cellix_review::stashes(path).len(), 1, "no letter drops it");
+        app.press_button("Drop");
         assert!(app.nothing_over());
         assert!(cellix_review::stashes(path).is_empty());
     }

@@ -328,6 +328,20 @@ fn category(kind: &str) -> &'static str {
     }
 }
 
+/// The height of a notification card's buttons: pills, as Open and Stop are.
+const CARD_BUTTON_H: f32 = 26.;
+
+/// The amber of what needs the person, in the theme the window is in.
+fn approval_colour(ui: &Ui) -> egui::Color32 {
+    let theme = cellix_components::theme::Theme::named(Some(if ui.visuals().dark_mode {
+        "dark"
+    } else {
+        "light"
+    }));
+    let cellix_render::Rgb(r, g, b) = theme.approval;
+    egui::Color32::from_rgb(r, g, b)
+}
+
 /// What a notification wants of the person as a pill of its colour, its shape and its verb in
 /// it, every pill as wide as the widest verb's so the titles line up, with more than 8 px of
 /// air before the shape and after the verb (#127, the person's pick C).
@@ -481,6 +495,8 @@ impl Desktop {
         let line = ui.visuals().widgets.noninteractive.bg_stroke;
         let count = self.alert_count();
         let finished = self.alerts.finished_count();
+        // What needs the person is amber, whatever the accent is (the person's rule, 2026-12-19).
+        let amber = approval_colour(ui);
         ui.add_space(12.);
         ui.horizontal_wrapped(|ui| {
             ui.heading("Notifications");
@@ -502,7 +518,7 @@ impl Desktop {
                     // Right to left: the first added stands at the right end.
                     if finished > 0
                         && ui
-                            .button("Clear finished")
+                            .add(Button::new("Clear finished").corner_radius(CARD_BUTTON_H / 2.))
                             .on_hover_text(
                                 "Remove finished turns and updates; what needs you stays",
                             )
@@ -510,7 +526,11 @@ impl Desktop {
                     {
                         self.alerts.clear_finished();
                     }
-                    if count > 0 && ui.button("Mark all as read").clicked() {
+                    if count > 0
+                        && ui
+                            .add(Button::new("Mark all as read").corner_radius(CARD_BUTTON_H / 2.))
+                            .clicked()
+                    {
                         self.alerts.mark_all_read();
                     }
                 });
@@ -585,8 +605,10 @@ impl Desktop {
                 (entry.machine_key(), &entry.directory, row.item.id.clone()),
                 |ui| {
                     let unread = !row.read && group < 2;
+                    // A card that needs the person wears amber; news keeps the accent.
+                    let mark = if row.item.needs { amber } else { accent };
                     let border = if unread {
-                        Stroke::new(1., accent.gamma_multiply(0.42))
+                        Stroke::new(1., mark.gamma_multiply(0.5))
                     } else {
                         line
                     };
@@ -624,7 +646,7 @@ impl Desktop {
                                     if unread {
                                         let (r, _) =
                                             ui.allocate_exact_size(vec2(8., 8.), Sense::hover());
-                                        ui.painter().circle_filled(r.center(), 3.5, accent);
+                                        ui.painter().circle_filled(r.center(), 3.5, mark);
                                     }
                                 });
                             });
@@ -646,20 +668,27 @@ impl Desktop {
                             });
                             ui.add_space(3.);
                             ui.horizontal_wrapped(|ui| {
+                                // The pills Open and Stop are on the Ports tab: one button
+                                // shape in Desktop, the first the accent's, the others quiet.
+                                ui.spacing_mut().interact_size.y = CARD_BUTTON_H;
+                                ui.spacing_mut().button_padding = vec2(12., 3.);
+                                let pill = CARD_BUTTON_H / 2.;
                                 let open =
                                     Button::new(RichText::new("Open workspace").color(accent))
                                         .fill(accent.gamma_multiply(0.12))
-                                        .corner_radius(7);
+                                        .corner_radius(pill);
                                 if ui.add(open).clicked() {
                                     row.mark_read();
                                     jump = Some(entry.clone());
                                 }
                                 if !row.read
-                                    && ui.add(Button::new("Mark read").frame(false)).clicked()
+                                    && ui
+                                        .add(Button::new("Mark read").corner_radius(pill))
+                                        .clicked()
                                 {
                                     row.mark_read();
                                 }
-                                if ui.add(Button::new("Dismiss").frame(false)).clicked() {
+                                if ui.add(Button::new("Dismiss").corner_radius(pill)).clicked() {
                                     row.dismiss();
                                 }
                             });
@@ -944,6 +973,82 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Every shape painted, with the ones a `Vec` holds flattened.
+    fn shapes_of(ctx: &Context, app: &mut Desktop) -> Vec<Shape> {
+        fn flat(shape: Shape, into: &mut Vec<Shape>) {
+            match shape {
+                Shape::Vec(inner) => inner.into_iter().for_each(|s| flat(s, into)),
+                other => into.push(other),
+            }
+        }
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(580., 850.))),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| app.notifications(ui));
+        output.textures_delta.clear();
+        let mut all = Vec::new();
+        for clipped in output.shapes {
+            flat(clipped.shape, &mut all);
+        }
+        all
+    }
+
+    /// A card that needs the person wears amber (its unread dot), not the accent, and its
+    /// three buttons are pills as Open and Stop are on the Ports tab (the tour's findings N4,
+    /// N5).
+    #[test]
+    fn a_needs_you_card_is_amber_and_its_buttons_are_pills() {
+        let ctx = Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = Desktop::load(dir.path().join("settings.json"), &ctx).unwrap();
+        app.page = crate::Page::Notifications;
+        let lab = bookmark("lab");
+        app.alerts
+            .sync(&lab, &[item("a", true)], Some(Instant::now()), true);
+        let amber = {
+            let cellix_render::Rgb(r, g, b) =
+                cellix_components::theme::Theme::named(Some("dark")).approval;
+            egui::Color32::from_rgb(r, g, b)
+        };
+        // Two frames: the first lays out, the second paints at rest.
+        shapes_of(&ctx, &mut app);
+        let shapes = shapes_of(&ctx, &mut app);
+        let dots: Vec<_> = shapes
+            .iter()
+            .filter_map(|s| match s {
+                Shape::Circle(c) if (c.radius - 3.5).abs() < 0.01 => Some(c.fill),
+                _ => None,
+            })
+            .collect();
+        assert!(dots.contains(&amber), "the unread dot is amber: {dots:?}");
+        for label in ["Open workspace", "Mark read", "Dismiss"] {
+            let text = shapes
+                .iter()
+                .find_map(|s| match s {
+                    Shape::Text(t) if t.galley.text() == label => {
+                        Some(t.pos + t.galley.size() * 0.5)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("no {label}"));
+            let button = shapes
+                .iter()
+                .filter_map(|s| match s {
+                    Shape::Rect(r) if r.rect.contains(text) && r.rect.width() < 220. => Some(r),
+                    _ => None,
+                })
+                .min_by(|a, b| a.rect.area().total_cmp(&b.rect.area()))
+                .unwrap_or_else(|| panic!("no button round {label}"));
+            let radius = button.corner_radius.nw as f32;
+            assert!(
+                (radius - button.rect.height() / 2.).abs() <= 1.,
+                "{label} is a pill: radius {radius} on {:?}",
+                button.rect.size()
+            );
+        }
     }
 
     #[test]

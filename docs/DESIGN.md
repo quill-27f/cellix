@@ -426,7 +426,11 @@ polled as well as signalled, because a resize during font loading is otherwise l
 The answers come on the input the keys come on, and one that comes after its wait (250 ms,
 three times that past tmux) has run out, over a slow link or on a loaded machine, is read by
 the loop. crossterm makes keys of what it doesn't know, so a late background answer was typed
-into the open file as `11;rgb:1010/1111/1414`. Everything the loop reads goes through
+into the open file as `11;rgb:1010/1111/1414`. A late cell size isn't dropped but used: the
+crossterm fork hands a whole `CSI 6 ; h ; w t` over as `Event::CellSize`, and the loop takes it
+as an answer in time, before the input read with it, so after a resize over a slow link a press
+in pixels lands by the size the terminal said, not by the window's pixels over its rows, two or
+three pixels too tall a row. Everything the loop reads goes through
 `cellix_term::Replies` first, before the clipboard's reader, which knows the shape of every
 answer the questions bring (the background's, the cell size, the modes' reports, the graphics',
 device attributes, past tmux or not) and drops it wherever it arrives: whole, in pieces across
@@ -2311,7 +2315,48 @@ and a row further down only on the terminal's line, where a button all but fills
 room a dialog ends with its buttons' row, and its parts are raised in their rows, by paint,
 so there's as much air over its title as under its buttons, about what its sides have (30 to
 33 px beside 34), and 24 px between its last line or control and its buttons
-(`measures::dialog_lifts`, `DIALOG_GAP`); a press lands where they're painted. With a row
+(`measures::dialog_lifts`, `DIALOG_GAP`); a press lands where they're painted. A press
+answers with the button drawn under it and nothing else: where a row can't hold all its
+buttons, the leftmost that aren't the safe answer (Cancel, or Don't allow where a site asks)
+go until it can, so none ever overlap, keys pick only among the buttons shown, and Enter on a
+pick left out answers with the safe one. With no safe answer, a row too narrow shows no button
+(Codex's batch 8 review, 2). Keys and presses answer against the dialog as that window shows
+it (`DialogDrawn`): a window this process draws shows what it draws, and a server's window shows
+a layout once its client acknowledges the frame that carried it. Layouts are numbered for the
+server's life, never from one again, so an acknowledgement of one question's layout can't name
+another's; a layout counts only with a frame that carried it, so a new question drawn in the
+pixels already sent gets a whole frame of its own at once. Every Resize, a font or interface
+size in the same cells too, leaves nothing shown, and an acknowledgement after it gives only its
+credit back. A letter answers only by itself, not with Ctrl or Alt. A window from before 1.27,
+which acknowledges as it takes frames (`Caps::acks_shown`), answers by its buttons and Escape
+alone, and its dialog says so. Before it shows the question no
+key but Escape answers, arrows included; a resize leaves what it showed stale until it shows the
+dialog at the new size; a row below the window has no button that answers; and Enter answers
+with the pick shown, or a safe one picked since, never with an answer moved to but not yet shown. A letter names the
+same button at every width: n the one that says Don't (Don't Save, Don't allow), else the safe
+one; y the first; another letter the first button it starts. No letter answers with what can't be
+taken back (`Choice::loses_work`, which names every choice so a new one is placed on purpose):
+deleting, discarding, removing, reloading, overwriting or replacing a file, ending a review
+with its drafts, posting, stopping what runs, undoing a turn, dropping a stash, abandoning a
+merge, lasting site access, exporting a PDF over its files, but n's Don't Save, which its button names; those take a press or
+Enter (Codex's review of a8cdda61 and its recheck of b57541d0). And an answer that loses work
+is taken only once the dialog's buttons have stood on the window, where they are, for 300 ms
+(`DIALOG_ARM`): a key or press sooner does nothing but dim its button until then, and Escape and
+Cancel answer at once. It closes every path by which a key sent before the dialog was seen
+could arrive after its frame was acknowledged (a terminal's input read in slices, a platform
+whose look at waiting keys misses some, Desktop's first frame, a resize and a press in one read)
+without a fix for each; browsers wait the same way on install and download dialogs. The time
+is the window's: a frame names the dialog placement it draws (`Frame::dialog`, the same number
+while the buttons stay put), the window starts its 300 ms when it has put that placement on the
+screen where the person sees it (presented, not behind another workspace or tab, not under a
+layer, not minimised) and starts again on a resize or a hide, and before each key or press it
+says how long the placement had stood as it read the input from the system (`ClientMsg::Seen`).
+The server takes an answer that loses work only where that placement is the one it shows and
+the time is 300 ms or more, so input held up on its way is never older than what it answers
+(Codex's recheck of 0163907a). A window from before 1.27 keeps the server's clock. A frame
+drawn without the dialog, as under the window's layer, hides what was shown of it, and a resize
+to the same display sends a whole frame so the dialog shows again (Codex's recheck of ad643bff).
+Unit tests run `App` with no wait unless they arm it; the binary always waits. With a row
 empty over the title and one under the buttons it had 65 px over and 54 under, and its buttons
 17 px under its words. A card in the window's corner, the
 logout notice or the offer to install a language's server, and the cards over the side pane
@@ -3037,8 +3082,18 @@ one a test leaves running is named in the guard's log (`harness/reap.py`); it ch
 else a host does. And a Local workspace a Desktop test opens keeps its sessions in a cache of the
 test's own, beside its project and gone when the test's thread ends (removed until it's gone,
 as what the test started may still be writing in it), unless the test chose a
-cache: in the run's shared cache, a host a test left outlived the test until the guard ended it,
-where in the test's own its socket's folder goes with the test and it ends, as any host does.
+cache: in the run's shared cache, a host a test left outlived the test. As the test's own goes,
+what it still holds is stopped first through each host's own connection, since a host outlives
+its socket's folder (Cellix ends no session by itself). The guard ends nothing a
+job left: it lists each, with the command that ends it while it's the process that started then,
+and fails the job (exit 70), since a
+process can be told apart from another given its number only up to the moment before a signal,
+and three rounds of review found ways a guard that signalled leftovers ended one not the job's.
+A leak is the test's bug, fixed where it starts. The budgets count all a job started, the cellix
+a PTY test drives in a session of its own too; a stop for a timeout or a budget ends the job's
+process group, which can't reach that, so what survives the stop is listed with what it holds.
+The job's output, where the guard's isn't a terminal, goes through pipes of the guard's own, let
+go once the guard has looked, so a leftover writing on is told its reader has gone.
 That cache's test name is kept beside the folder (`<folder>.test`, in the run's cache), so a host
 that ran on all the same is still named once the folder has gone; the reaper reads only the
 `.test` beside the socket and the one beside the test's cache folder, each only if it's a plain
@@ -3116,7 +3171,11 @@ greyed for an agent whose conversation Cellix doesn't know.
 
 Moving to another machine (a tab's Move to Machine) asks that machine first, as a plan sent there
 is (folder, branch, agent), and stops nothing until it says yes. The agent then stops here, kept
-to resume as Stop and Quit keeps it, so a move that fails after leaves Resume here; its
+to resume as Stop and Quit keeps it, so a move that fails after leaves Resume here. Its host is
+reached first, as the one its notes name, before anything is kept aside, and the move goes on
+only once that connection is seen to close: one that can't be reached, or doesn't end, runs on
+here with everything put back, and the move says why and doesn't start. What an earlier Cellix
+left running doesn't move at all. Its
 transcript, and for Claude Code the folder beside it with its helpers' transcripts and long tool
 output, goes after the work's header in the same SSH crossing, to where that agent keeps
 conversations there: under its own folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `~/.gemini`) at
@@ -4326,7 +4385,18 @@ own connection stays out of that count. This lets a terminal reopen the workspac
 left running when the last window went away. A request to open a file needs a window.
 
 `server::Core` polls the workspace once and draws each attached view separately. Each client
-has its own acknowledgement count and picture cache. At three outstanding frames the server
+has its own acknowledgement count and picture cache. A client acknowledges a frame once it has
+presented it, not when it takes it in, and after the input that came before it: the terminal
+client after writing a screen where no layer covers the workspace, once any keys already waiting
+have gone; Desktop as the update after the paint starts, once the paint's own update has sent
+its input. So a question or a dialog's buttons count as shown only when they are on the screen,
+and a key decided under the picture before never counts against the new one. Desktop polls
+every tab each update, so a view not painted since its last poll is behind, or its window
+minimised: it takes no keys, acknowledges frames as they come, and is current the moment it's
+shown. Where a dialog is up, the update it comes back in drops its input, sent before anyone
+saw the dialog; with none, a letter typed at that moment goes to the editor. A frame taken
+in at a size the window no longer has, in front or behind, is acknowledged after the resize,
+which leaves it nothing to answer, so its credit comes back. At three outstanding frames the server
 waits for that client to acknowledge one, then draws the latest state. Keys, clicks and
 wheel input can echo inside the usual 16 ms interval. A program visible in any window wakes
 the server when it prints. Output hidden from every window waits for the half-second tick
@@ -4626,17 +4696,97 @@ Cellix never ends a session by itself (decided 2026-12-18, after four rounds of 
 each sign that a shell was idle wrong somewhere: a prompt's mark printed by anything, a
 `read`, a stopped job, a startup file, an `exec`). Once its folder is deleted or moved away, a
 server ends nothing it holds and exits only once it holds no session at all, the folder looked
-at again then. A host never exits while its program runs, whatever happens to its socket, and
-removes its socket and the files beside it only while that path is still the socket it bound.
-One whose program has ended, waiting to tell someone, goes once its socket is known gone (not
-found, or another's): nothing runs to be ended.
-A look at what runs never removes or moves a host's socket on an error: only one known to be
-dead, nothing listening and its program gone, is put aside to be resumed. The person ends what
+at again then. A session holds it while its program runs: for an ACP agent's tab, while the agent
+or a command it had Cellix run does, not while its conversation is merely open. A server whose
+socket another has taken (a different file there, or none; a look that fails otherwise says
+nothing) still serves the windows it has while an ACP agent or a terminal no host holds runs,
+since those end with it. A host never exits while its program runs, whatever happens to its socket, and
+holds an exclusive lock on its name (`<name>.lock`, closed on exec so its program never holds it)
+for as long as it runs. A start takes the name first by making that lock, which only one can
+make, and passes over a name with anything at it, or where that can't be told. It keeps the lock
+open until it has seen how its host fared, and makes a token for it, kept in its notes. Every
+connection to a host is told that token first (an `n` frame, which a Cellix from before ignores),
+and a start takes a host that answers at the name for its own only when it says the start's
+token, and while the lock there is still that one: anything else at the path, another listening
+there or a link to another's host, is never sent a thing. When it gives up, it runs nothing
+itself only on proof that nothing ran or can: it holds the name's lock again, which no host
+then holds or can take before the name and its notes are let go, the lock says nothing
+started, and its notes, what a host that comes after would run, are seen gone. Any other end,
+notes that couldn't be taken away among them, a start that gave up waiting, a name that's another's by then, a host
+paused before it said a word or a look at whether it runs that couldn't tell, may have run its
+program, or still may, so it says so (`hold::launched`) and Cellix never starts it again itself
+in its place: the person chooses. The host then locks the name, binds its socket at a name
+beside it of its own making, which nobody can foresee, and links it at the socket's path, which
+fails rather than take another's place, takes away only the name it made, says in the lock which socket it bound, and does all that can fail (reading the notes and
+putting them back without the environment, the terminal and its ends, the log, opened without
+waiting, and the threads it serves with) before it listens. Each connection's threads are had
+the same way, and only then is it told who answered: one whose thread can't be had is let go,
+and the host and its program go on. A host that fails before it answers
+takes away only its own socket; the name, its notes and its lock are its start's. Before the
+program can start, the host says in the lock that it may have, and starts nothing if that can't
+be said; it takes that back only when the program couldn't be started. It then writes the
+program's pid beside the socket, without waiting or following a link, and only then listens: a
+start that reaches it reads that pid at once. If either of those fails, it ends the program
+through its own handle and waits for it before it goes. Only a look at the program that says it
+has ended, or that it's no child of the host's, is its end; a look that fails otherwise is made
+again. Every look at a hold folder, join, start, mark and stopped record keeps to one rule
+(`own_store`): the folder is this user's own all the way down from where the cache starts,
+each folder on the way a folder itself, never a link, and this user's. Where the cache starts
+may be a link the person made; a folder outside the cache, as a test's, starts at the folder
+it's in. A connection to a host (`Held::connect`) is only to a socket itself, never through a
+link, in a hold folder that keeps that rule, the workspace's own for a broker's, and is made and told the
+whole token within five seconds in all, however slowly it comes; the token must be the one the
+notes beside it name. Notes from before tokens (a host an earlier Cellix left running across an
+update) have no token at all, and refusing them would leave a program the person started with
+nobody to reach it, so that host is joined without one, but only where it can be nobody else's:
+a socket itself, of this user's, right in the workspace's own hold folder, private and this
+user's. Notes whose token is there but isn't one, `null` among them, are refused. Nothing ends
+such a host but the person closing its tab, which asks, saying an earlier Cellix left it,
+though its shell waits at its prompt (`Session::runs_on`). Every other way of stopping keeps
+that one rule, in `Session::stop` and `Dock::close`: `cellix server stop`, with or without
+`--yes`, and Quit's Stop leave it running, an agent's Stop is refused, its parent's end leaves
+it, a task of its name opens a tab of its own, as a task's own tab is found by the id it
+started with, never by its name, and a move doesn't start. Each says it runs on and how to stop
+it, on the status bar or in what `server stop` prints, where a host whose notes can't be read
+is listed as unknown, its notes unread, never passed over, and is asked about as what Stop stops: it may be a current host the server holds and stops, so it is never said to run on; only notes that say they have no token mark an earlier Cellix's. It signals its program only while it holds it unreaped, as a reaped one's
+number may be another's, and nothing waits for the program under the lock a signal takes. A
+program Cellix runs itself, with no host, is held the same way: its waiter looks and a stop
+signals in turn, and nothing is signalled once it's reaped. It removes its files only while
+that lock file is still the one it holds, and its socket and notes only while the socket there
+is the one it bound, or none: one bound there since is another's. One whose program has ended,
+waiting to tell someone, goes once its socket is known gone (not found, or another's): nothing
+runs to be ended.
+A look at what runs never removes or moves a host's socket on an error, and never waits on one:
+it connects without waiting, as a connect to a full queue waits for good on Linux. It never
+follows a link at a socket's path, or at the hold folder or the folder that holds it, which
+lead to another workspace's host, and reads notes, as
+everything that reads a host's files does, without waiting, never through a link, only from a
+plain file, and within a bound: a FIFO there held it up for good. Only an entry whose lock
+it can take, which the system lets go only as the host ends, and which says its host bound the
+very socket there, is put aside to be resumed, holding that lock until it's done; a lock that
+isn't a plain file (a FIFO would hold the look up) leaves the entry alone. A refused connect or a pid that's gone isn't proof: macOS refuses a
+connect when the backlog is full, and a host outlives its program until someone has seen it end.
+A socket with no lock, from a Cellix before 0.39.0, is left as it is; a file there that isn't a
+socket reaches nobody and goes, under a lock made for it. The person ends what
 runs with `cellix server stop`. How Cellix lists and stops what a gone folder left is a later,
 separate design.
 
 When an upgrade replaces the program, Cellix asks the old server to save and step down
 before falling back to SIGTERM.
+
+A restart keeping sessions moves only what a host keeps. An ACP agent's conversation and a
+program in a terminal no host holds run in the server itself and would end with it, so a
+restart never ends them unasked (decided 2026-12-19, Codex's restart review, 3). Asked to step
+down keeping sessions while any runs, the server stays and answers `Staying` with them in the
+person's words ("Claude Code's conversation", with its folder only when not the workspace's,
+"the shell in Terminal 2"); a browser, with nothing worth keeping, isn't named. `cellix server restart` then asks on a terminal, or exits 6
+with `{"ending":[…]}`, and `--anyway` asks again with `end_unheld`, which ends them. Desktop asks
+"Restart {name}'s server?", saying what can't move, that restarting ends it, and that everything
+else moves, with Cancel the default, Return answering it. A peer from before
+1.29 can't read `Staying`: it judges a restart by whether the server ends, so it's let go with
+nothing ended, and the server says why in its windows and in `server.log`. A window whose server
+runs in its own process asks with `end_unheld` as it ends: what no host holds ends with that
+process whatever is asked.
 
 Desktop can reach the same workspace through a child running `cellix attach --stdio`.
 The bridge reads the client's Hello before starting a server. A runtime in the greeting
@@ -6922,6 +7072,13 @@ The launcher groups session recovery, three primary ways to connect and saved
 bookmarks. The workspace sidebar groups projects by machine. Cmd+1 through Cmd+9
 (Ctrl+Shift on Windows and Linux) select open workspaces in that same order, top to
 bottom, skipping folders that are only saved or running elsewhere.
+Ctrl+1 through Ctrl+8 show the focused pane's tab with that number, and Ctrl+9 its last
+tab, as VS Code does on a Mac (the file's tabs, or the side pane's while it has the keys;
+a number past the last tab does nothing, and a shell or agent in front never gets the digit).
+In a terminal only a Ctrl+digit the terminal reports as itself counts (the Kitty keyboard
+protocol or CSI u, `Key::Number`, wire 1.28): legacy terminals send control bytes for some of
+them (Ctrl+3 is Esc, Ctrl+4 and Ctrl+7 are Ctrl+\\ and Ctrl+/), which keep their meaning. Each
+tab's hover names its key, and the palette lists View: Open Tab 1 to 8 and Open Last Tab.
 Desktop checks the matching remote CLI and lists running workspaces in the
 background when a machine is added or selected. Discovery never takes focus.
 It names the machine's home folder too, and a Cellix running there is listed
