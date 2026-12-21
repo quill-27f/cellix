@@ -17,7 +17,7 @@ use cellix_render::{Grid, Measure, Rect};
 use cellix_wire::state::{Action, SHELL};
 use cellix_wire::{Input, MouseKind};
 
-use crate::commands::{COMMANDS, id_of, on_workspace};
+use crate::commands::{COMMANDS, id_of, on_window, on_workspace};
 use crate::field::TextBox;
 use crate::palette::{self, Row, Shown, command_parts, command_rank};
 use crate::theme::Theme;
@@ -32,9 +32,10 @@ pub const RECENTLY_USED: &str = "RECENTLY USED";
 pub const OTHER_COMMANDS: &str = "OTHER COMMANDS";
 
 /// The commands a state window lists.
-fn offered(command: Command) -> bool {
+fn offered(command: Command, settings: bool) -> bool {
     use Command::*;
     on_workspace(command)
+        || (settings && on_window(command))
         || matches!(
             command,
             Save | CloseTab
@@ -98,6 +99,8 @@ enum Pressed {
 pub struct Palette {
     open: Option<Open>,
     used: Vec<Command>,
+    /// Whether the server sends the Settings page (1.37), so Open Settings is offered.
+    pub settings: bool,
 }
 
 impl Palette {
@@ -114,7 +117,7 @@ impl Palette {
             .map(|(label, command)| Entry::Command(label, command))
             .collect();
         let mut rest: Vec<&(&'static str, Command)> = (COMMANDS.iter())
-            .filter(|(_, command)| offered(*command) && !self.used.contains(command))
+            .filter(|(_, command)| offered(*command, self.settings) && !self.used.contains(command))
             .collect();
         rest.sort_by_cached_key(|(label, _)| label.to_lowercase());
         let mut items = Vec::new();
@@ -396,7 +399,7 @@ impl Window {
             }
             _ => match id_of(command) {
                 Some(id) => {
-                    let target = if on_workspace(command) {
+                    let target = if on_workspace(command) || on_window(command) {
                         SHELL
                     } else {
                         self.active().unwrap_or(SHELL)

@@ -30,6 +30,10 @@ pub const TREE: ObjectId = 2;
 /// Compass's identity (1.32): there is one per server, and its presses are acts on it.
 pub const COMPASS: ObjectId = 3;
 
+/// The Settings page's identity (1.37): one a window, while it's open there, and its presses
+/// are acts on it.
+pub const SETTINGS: ObjectId = 4;
+
 /// The server's choice of the state route, after Welcome. Binds what follows to its runtime
 /// and view; a new epoch means everything held before is gone.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -314,6 +318,8 @@ pub enum Object {
     },
     /// What Compass read and is doing, whole (1.32).
     Compass(Box<crate::compass::Shown>),
+    /// The Settings page open in this window, whole (1.37).
+    Settings(Box<crate::settings::Shown>),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
@@ -423,6 +429,8 @@ pub enum Change {
         typed: u32,
         items: Vec<Suggestion>,
     },
+    /// The Settings page, whole, as it changed (1.37); `Gone(SETTINGS)` once it's closed.
+    Settings(Box<crate::settings::Shown>),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
@@ -586,6 +594,8 @@ pub enum Action {
         index: u32,
         ms: u32,
     },
+    /// A press on the Settings page that changes something, on `SETTINGS` (1.37).
+    Settings(crate::settings::Press),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }

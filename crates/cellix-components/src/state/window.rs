@@ -15,6 +15,7 @@ mod pane;
 mod prediction;
 mod program;
 mod question;
+mod settings;
 mod side;
 mod suggesting;
 mod tree;
@@ -22,6 +23,7 @@ mod tree;
 use std::collections::HashMap;
 
 use cellix_render::{Bounds, Grid, Measure, Rect, Rgb, Style};
+use cellix_wire::settings::SETTINGS_MINOR;
 use cellix_wire::state::{Act, Action, Lines, ObjectId, Refused, Reply, SHELL, Token};
 use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind, Pointer};
 
@@ -33,6 +35,7 @@ pub use pane::{DocView, Pane, Place};
 pub use prediction::{Pending, Prediction};
 pub use program::{Named, ProgramPart, Said};
 pub use question::Asking;
+pub use settings::SettingsPart;
 pub use side::{Side, SideArea};
 pub use suggesting::Suggesting;
 pub use tree::{Item, Pressed, Tree};
@@ -94,6 +97,8 @@ pub enum Hit {
     Find,
     /// The list of words at the caret (1.33).
     Suggest,
+    /// The Settings page, where the files stand (1.37).
+    Settings,
 }
 
 /// What the window hands its client.
@@ -172,6 +177,8 @@ pub struct Window {
     pub finding: Option<Finding>,
     /// Words that complete the one being typed, while asked for or shown (1.33).
     pub suggesting: Option<Suggesting>,
+    /// The Settings page, while it's open in this window (1.37).
+    pub settings: Option<SettingsPart>,
     /// Where it stood on the server before, to stand there again once this one lists its
     /// tabs.
     kept: Option<Kept>,
@@ -259,6 +266,7 @@ impl Window {
             compass: CompassPart::default(),
             finding: None,
             suggesting: None,
+            settings: None,
             kept: None,
             waiting: Vec::new(),
             waiting_for: None,
@@ -506,6 +514,9 @@ impl Window {
         }
         if let Some(opened) = applied.opened {
             self.going = Some(opened);
+        }
+        if applied.settings {
+            self.take_settings(replica);
         }
         self.go(replica);
         self.found(replica, applied);
@@ -757,6 +768,9 @@ impl Window {
         };
         let (w, h) = self.size;
         *grid = Grid::new(w, h, theme.text);
+        // Rows of Cellix's own, taller than the terminal's line, as the frame route's grid
+        // says: a field or a button then stands in the middle of its row.
+        grid.roomy = crate::measures::roomy(measure);
         self.hits.clear();
         let layout = self.layout();
         let active = self.active();
@@ -764,9 +778,13 @@ impl Window {
         if let Some(area) = layout.tree {
             (self.tree).draw(look, replica, area, hover, grid, &mut self.hits);
         }
+        // Settings stands where the files do, alone on the tab row, while it's open (1.37),
+        // over Compass's page if that's open too: it was opened over it.
+        let settings = self.draw_settings(look, replica, layout.tabs, grid);
         // Compass's page, while it's open, is the tab in front and has the panes' room.
-        let compass = self.draw_compass(look, replica, &layout, grid);
-        if !compass {
+        let compass = !settings && self.draw_compass(look, replica, &layout, grid);
+        let page = settings || compass;
+        if !page {
             (self.chrome).draw_tabs(
                 look,
                 replica,
@@ -778,7 +796,7 @@ impl Window {
             );
         }
         for (i, area) in layout.panes.iter().enumerate() {
-            if compass {
+            if page {
                 self.panes[i].set_area(*area);
                 continue;
             }
@@ -828,7 +846,7 @@ impl Window {
         // As the frame route's status row: what's said at the left, where the caret is at the
         // right, and no path, which the tab names.
         let mut caret = String::new();
-        if active.is_some() && !compass {
+        if active.is_some() && !page {
             let view = self.panes[self.focus].view();
             let (line, column) = view.caret;
             // An edit the server hasn't answered yet.
@@ -921,6 +939,15 @@ impl Window {
                 }
             }
             Some(Hit::Text { .. }) => Pointer::Text,
+            // A hand over what a press on the page does, the arrow elsewhere on it.
+            Some(Hit::Settings) => {
+                let area = self.settings_area().unwrap_or_default();
+                let page = self.settings.as_ref().map(|part| &part.page);
+                match page.and_then(|page| page.control_at(area, x, y)) {
+                    Some(_) => Pointer::Pointer,
+                    None => Pointer::Default,
+                }
+            }
             Some(_) => Pointer::Pointer,
             None if over(layout.tabs)
                 || layout.tree.is_some_and(over)
@@ -1007,6 +1034,12 @@ impl Window {
         }
         if self.palette.is_open() {
             let mut out = self.palette_input(replica, input, measure);
+            out.extend(self.watch(replica));
+            return out;
+        }
+        // The Settings page's, where the files stand (1.37), over Compass's if that's open
+        // too; the side pane's keys and presses it leaves to the side pane.
+        if let Some(mut out) = self.settings_input(replica, input, measure) {
             out.extend(self.watch(replica));
             return out;
         }
@@ -1290,6 +1323,7 @@ impl Window {
         if command {
             return match key {
                 Key::Char('p' | 'P') if mods.shift => {
+                    self.palette.settings = replica.minor >= SETTINGS_MINOR;
                     self.palette.open();
                     Vec::new()
                 }
@@ -1323,6 +1357,7 @@ impl Window {
         }
         match key {
             Key::F(1) => {
+                self.palette.settings = replica.minor >= SETTINGS_MINOR;
                 self.palette.open();
                 Vec::new()
             }
@@ -1437,9 +1472,10 @@ impl Window {
                 }
                 // The side pane's own, which `side_input` took first, and the bar's, which
                 // `find_input` did.
-                Some(Hit::Program(_) | Hit::SideLine | Hit::Find | Hit::Suggest) | None => {
-                    Vec::new()
-                }
+                Some(
+                    Hit::Program(_) | Hit::SideLine | Hit::Find | Hit::Suggest | Hit::Settings,
+                )
+                | None => Vec::new(),
             },
             MouseKind::Drag => {
                 if let Some(Hit::Text { pane, line, column }) = self.hit(at.0, at.1)

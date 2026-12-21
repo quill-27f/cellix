@@ -5801,6 +5801,17 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   replays from the log and re-exports). The app's `Todos` derefs to it and keeps the reading
   of `.cellix/todos.jsonl`. A program's mark (`icon_colour`, `initial`, `paint_program_mark`)
   came along into `icons`, which the dock re-exports.
+- Settings opens in a state window (1.37). The server sends the page open in that window as
+  `Object::Settings`/`Change::Settings` (`cellix_wire::settings::Shown`: the values, what was
+  found on the machine, the person's agents, shortcuts and layouts, an install under way),
+  whole as it changes and `Gone(SETTINGS)` once it's put away; each window has its own page,
+  as each view has. The window draws it where the files stand, alone on its tab row, with the
+  page's own component. Where it stands on the page (a section, a scope, the filter) is the
+  window's: `SettingsPage::navigate`, which the frame route's presses use too. A press that
+  changes something goes back as `Action::Settings(Press)` on `SETTINGS`, and the server does
+  what the same press does in its own window. `opened` counts the times the app opened it at a
+  place (Desktop's gear), so the window goes there and keeps its own place otherwise. Open
+  Settings is a palette command a state window sends to the shell (`commands::on_window`).
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as

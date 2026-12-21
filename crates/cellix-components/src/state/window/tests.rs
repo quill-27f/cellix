@@ -3466,3 +3466,32 @@ fn typing_a_word_asks_the_server_what_completes_it_and_tab_puts_the_picked_one_i
     f.key(Key::Char('z'), false);
     assert_eq!(asks(&f).len(), asked_before + 1);
 }
+
+/// A measure with pictures whose rows are Cellix's own, taller than the terminal's line.
+struct Airy;
+
+impl cellix_render::Measure for Airy {
+    fn advances(&self, text: &str, font: cellix_render::Font) -> std::rc::Rc<Vec<f32>> {
+        CellMeasure.advances(text, font)
+    }
+
+    fn in_cells(&self) -> bool {
+        false
+    }
+
+    fn row_air(&self) -> f32 {
+        1.5
+    }
+}
+
+/// A window's grid says its rows are roomy where its measure's are, as the frame route's
+/// does, so a field or a button stands in the middle of its row rather than drawn for a
+/// terminal's short line: Settings' filter stood 4 px from its edge without it.
+#[test]
+fn a_window_grid_is_roomy_where_its_rows_are() {
+    let mut f = fixture("hello\n");
+    f.window.draw(&f.replica, &mut f.grid, &Airy);
+    assert!(f.grid.roomy, "rows of Cellix's own");
+    f.window.draw(&f.replica, &mut f.grid, &Pictures);
+    assert!(!f.grid.roomy, "the terminal's line");
+}

@@ -231,6 +231,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_search())
         .chain(golden_suggest())
         .chain(golden_answer_seen())
+        .chain(golden_settings())
     {
         match msg {
             Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
@@ -1086,6 +1087,111 @@ fn golden_answer_seen() -> Vec<Either> {
     }))]
 }
 
+/// Settings in a state window (1.37): the page the server sends, whole as it changed, a
+/// press on it that changes a setting, another with a word, its close, and that it went.
+fn golden_settings() -> Vec<Either> {
+    use cellix_wire::settings::{
+        CustomAgent, EditorView, Found, Plan, Press, Preview, Section, Shortcut, Shown, Values,
+    };
+    use cellix_wire::state::{Act, Action, Change, Delta, SETTINGS};
+    let act = |serial, action| {
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial,
+            target: SETTINGS,
+            revision: 0,
+            action,
+        }))
+    };
+    let delta = |seq, through, change| {
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: seq - 1,
+            seq,
+            through,
+            changes: vec![change],
+        }))
+    };
+    let shown = Shown {
+        values: Values {
+            theme: "dark".into(),
+            row_height: "standard".into(),
+            interface_size: 100,
+            font: cellix_render::CodeFont::default(),
+            side_pane: "right".into(),
+            keymap: "simple".into(),
+            smooth_scroll: true,
+            motion: true,
+            minimap: false,
+            view: EditorView {
+                bracket_pairs: true,
+                word_wrap: false,
+                sticky_scroll: true,
+            },
+            inlay_hints: true,
+            format_on_save: false,
+            reading_width: true,
+            cursor_blink: true,
+            auto_save: "off".into(),
+            notify: true,
+            default_agent: "auto".into(),
+            compass_summaries: "1".into(),
+            custom_agents: vec!["claude-ds".into()],
+        },
+        found: Found {
+            claude: true,
+            claude_installed: true,
+            servers: vec![true, false],
+            plans: vec![
+                Plan::Run {
+                    shell: "brew install marksman".into(),
+                    says: "Runs brew install marksman".into(),
+                },
+                Plan::Needs {
+                    says: "Needs .NET SDK".into(),
+                    copy: None,
+                },
+            ],
+            ..Found::default()
+        },
+        desktop: true,
+        browser: true,
+        agents: vec![CustomAgent {
+            name: "claude-ds".into(),
+            command: "claude-ds".into(),
+            like: "claude".into(),
+        }],
+        runners: vec![("codex-fast".into(), "codex".into())],
+        missing: Vec::new(),
+        disabled: vec!["gemini".into()],
+        shortcuts: vec![Shortcut {
+            name: "Preferences: Open Settings".into(),
+            keys: vec!["Ctrl+Shift+8".into()],
+            user: true,
+        }],
+        layouts: vec!["Two up".into()],
+        previews: vec![Preview {
+            panes: vec![cellix_render::Rect::new(0, 0, 4, 3)],
+            file: Some(cellix_render::Rect::new(0, 0, 4, 3)),
+        }],
+        layout_default: 0,
+        note: "Saved".into(),
+        installing: Some(Press::InstallServer(1)),
+        failed: None,
+        recording: None,
+        opened: 2,
+        section: Some(Section::Appearance),
+        scope: Some(cellix_wire::SettingsScope::Window),
+    };
+    vec![
+        delta(16, 5, Change::Settings(Box::new(shown))),
+        act(6, Action::Settings(Press::Minimap)),
+        act(7, Action::Settings(Press::Theme("light".into()))),
+        act(8, Action::Close),
+        delta(17, 8, Change::Gone(SETTINGS)),
+    ]
+}
+
 #[test]
 fn the_state_conversation_reads_back_as_it_was_written() {
     for msg in golden_state()
@@ -1098,6 +1204,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_search())
         .chain(golden_suggest())
         .chain(golden_answer_seen())
+        .chain(golden_settings())
     {
         match msg {
             Either::Client(msg) => {

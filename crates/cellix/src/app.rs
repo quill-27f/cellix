@@ -105,6 +105,7 @@ mod report;
 mod reviewer;
 mod roles_ui;
 mod serving;
+pub(crate) mod settings_state;
 mod setup_ui;
 mod side;
 mod start;
@@ -23493,6 +23494,63 @@ impl App {
         }
     }
 
+    /// The settings as the page draws them, to draw with or to send a window.
+    fn with_settings_values<R>(&self, f: impl FnOnce(&Values) -> R) -> R {
+        let (chosen, keymap, smooth_scroll, minimap, inlay_hints) = self.settings_values();
+        let auto_save = self.settings.auto_save.as_deref().unwrap_or("off");
+        let auto_save = match workflow::AutoSave::from_setting(Some(auto_save)) {
+            workflow::AutoSave::Off => "off",
+            workflow::AutoSave::AfterDelay => "after_delay",
+            workflow::AutoSave::OnFocusChange => "on_focus_change",
+        };
+        // The person's own runners that work, by name: the Default agent row offers
+        // each after the built-ins.
+        let custom_names: Vec<&str> = self
+            .agents
+            .installed_agents()
+            .iter()
+            .filter(|o| o.custom)
+            .map(|o| o.name.as_str())
+            .collect();
+        let values = Values {
+            theme: &chosen,
+            row_height: crate::settings::row_height_name(self.settings.row_height.as_deref()),
+            font: self.settings.code_font(),
+            interface_size: crate::settings::interface_size_percent(self.settings.interface_size),
+            side_pane: crate::settings::side_pane_name(self.settings.side_pane.as_deref()),
+            keymap: &keymap,
+
+            smooth_scroll,
+            motion: self.settings.motion != Some(false),
+            minimap,
+            view: self.editor_view(),
+            inlay_hints,
+            format_on_save: self.settings.format_on_save == Some(true),
+            reading_width: self.settings.reading_width != Some(false),
+            cursor_blink: self.settings.cursor_blink != Some(false),
+            auto_save,
+            notify: self.settings.notify != Some(false),
+            compass_summaries: crate::settings::compass_summaries_name(
+                self.settings.compass_summaries.as_deref(),
+            ),
+            default_agent: self
+                .settings
+                .ask_agent
+                .as_deref()
+                .filter(|set| {
+                    self.agents
+                        .installed_agents()
+                        .iter()
+                        .any(|o| o.custom && o.name == *set)
+                })
+                .unwrap_or(crate::settings::default_agent_name(
+                    self.settings.ask_agent.as_deref(),
+                )),
+            custom_agents: &custom_names,
+        };
+        f(&values)
+    }
+
     fn settings_values(&self) -> (String, String, bool, bool, bool) {
         let chosen = |value: &Option<String>, fallback: &str| {
             value.clone().unwrap_or_else(|| fallback.to_string())
@@ -23512,6 +23570,10 @@ impl App {
         }
         self.use_control(Control::ClearFilter);
         self.use_control(Control::Scope(scope));
+        // A state window goes where it's asked to, and keeps its own place otherwise.
+        if let Some(page) = &mut self.settings_page {
+            page.opened += 1;
+        }
     }
 
     fn settings_key(&mut self, key: KeyEvent) -> bool {
@@ -23606,39 +23668,9 @@ impl App {
         let mut note = String::new();
         let var = |name: &str| std::env::var(name).ok();
         match control.clone() {
-            Control::Scope(scope) => {
+            Control::Scope(_) | Control::Section(_) | Control::ClearFilter => {
                 if let Some(page) = &mut self.settings_page {
-                    page.scope = Some(scope);
-                    page.found_top = 0;
-                    page.focus = None;
-                }
-            }
-            Control::Section(section) => {
-                if let Some(page) = &mut self.settings_page {
-                    page.scope = None;
-                    // With a filter typed, a page that has rows among what it found is gone
-                    // to in that list; one that has none is opened, and the filter let go.
-                    match page.first_found_in(section).filter(|_| page.filtering()) {
-                        Some(first) => page.found_top = first,
-                        None => {
-                            page.filter.clear();
-                            page.found_top = 0;
-                            // A page opens at its top, however far the last one was scrolled.
-                            if page.section != section {
-                                page.top = 0;
-                            }
-                            page.section = section;
-                        }
-                    }
-                    page.focus = None;
-                }
-            }
-            Control::ClearFilter => {
-                if let Some(page) = &mut self.settings_page {
-                    page.scope = None;
-                    page.filter.clear();
-                    page.found_top = 0;
-                    page.focus = None;
+                    page.navigate(&control);
                 }
             }
             Control::Theme(_) if self.view.desktop => return,
@@ -24093,43 +24125,11 @@ impl App {
         grid.fill(Rect::new(main.x, main.y, main.w, 1), theme.tab);
         self.rule_under_tabs(grid, main);
         self.draw_tabs_button(grid, main);
-        let area = self.tabs_area();
-        let wide = self.view.measure.width(name, Font::default());
-        let width = self.tab_columns(wide);
-        let tab = Rect::new(area.x, area.y, width, 1);
-        let style = self.front_tab();
-        grid.fill(tab, style);
-        if self.view.measure.in_cells() {
-            let close = tab.right().saturating_sub(2);
-            let (x, y) = (area.x, area.y);
-            grid.label_at(f32::from(x) + 1.5, x + 2, y, name, style, close, 100);
-            grid.glyph(close as f32, area.y, Icon::Close, theme.tab.fg, "×", style);
-            return;
-        }
-        // The accent's line under it, as under every tab in front, and the anatomy every tab
-        // has: its mark (Settings' is the one it has on the rail), its name and its ×.
-        let top = tab.y as f32 + 1.0 - TAB_LINE;
-        let edge = Bounds::cells(tab.x as f32, top, tab.w as f32, TAB_LINE);
-        grid.panel(edge, 0, Some(theme.accent), None);
-        let third = (f32::from(width) - crate::measures::tab_painted(wide, 0.0)) / 3.0;
-        let lead = f32::from(tab.x) + third;
-        let mark = Bounds::cells(
-            lead + crate::measures::TAB_MARK,
-            f32::from(tab.y) + (1.0 - TAB_ICON_SIZE) / 2.0,
-            TAB_ICON_SIZE * 2.0,
-            TAB_ICON_SIZE,
-        );
-        grid.paint.push(cellix_render::Paint::Icon {
-            bounds: mark,
-            icon,
-            color: theme.tab.fg,
-        });
-        let last = tab.right().saturating_sub(1);
-        let at = lead + crate::measures::TAB_NAME;
-        grid.label_at(at, tab.x + 3, tab.y, name, style, last, 100);
-        let close = at + wide + crate::measures::TAB_CLOSE_AIR + third;
-        let at = (close, last);
-        grid.glyph_in(at, tab.y, (Icon::Close, theme.tab.fg), "×", style);
+        let look = cellix_components::look::Look {
+            theme,
+            measure: self.view.measure.as_ref(),
+        };
+        tabs::draw_page(grid, look, self.tabs_area(), name, icon);
     }
 
     fn click_explorer(&mut self, y: u16, mods: Mods) {
@@ -25057,68 +25057,16 @@ impl App {
         let page_hidden = drawer_over_main && self.compact();
         if let Some(page) = self.settings_page.as_ref().filter(|_| !page_hidden) {
             self.draw_settings_tab(grid);
-            let (chosen, keymap, smooth_scroll, minimap, inlay_hints) = self.settings_values();
-            let auto_save = self.settings.auto_save.as_deref().unwrap_or("off");
-            let auto_save = match workflow::AutoSave::from_setting(Some(auto_save)) {
-                workflow::AutoSave::Off => "off",
-                workflow::AutoSave::AfterDelay => "after_delay",
-                workflow::AutoSave::OnFocusChange => "on_focus_change",
-            };
-            // The person's own runners that work, by name: the Default agent row offers
-            // each after the built-ins.
-            let custom_names: Vec<&str> = self
-                .agents
-                .installed_agents()
-                .iter()
-                .filter(|o| o.custom)
-                .map(|o| o.name.as_str())
-                .collect();
-            let values = Values {
-                theme: &chosen,
-                row_height: crate::settings::row_height_name(self.settings.row_height.as_deref()),
-                font: self.settings.code_font(),
-                interface_size: crate::settings::interface_size_percent(
-                    self.settings.interface_size,
-                ),
-                side_pane: crate::settings::side_pane_name(self.settings.side_pane.as_deref()),
-                keymap: &keymap,
-
-                smooth_scroll,
-                motion: self.settings.motion != Some(false),
-                minimap,
-                view: self.editor_view(),
-                inlay_hints,
-                format_on_save: self.settings.format_on_save == Some(true),
-                reading_width: self.settings.reading_width != Some(false),
-                cursor_blink: self.settings.cursor_blink != Some(false),
-                auto_save,
-                notify: self.settings.notify != Some(false),
-                compass_summaries: crate::settings::compass_summaries_name(
-                    self.settings.compass_summaries.as_deref(),
-                ),
-                default_agent: self
-                    .settings
-                    .ask_agent
-                    .as_deref()
-                    .filter(|set| {
-                        self.agents
-                            .installed_agents()
-                            .iter()
-                            .any(|o| o.custom && o.name == *set)
-                    })
-                    .unwrap_or(crate::settings::default_agent_name(
-                        self.settings.ask_agent.as_deref(),
-                    )),
-                custom_agents: &custom_names,
-            };
             let area = self.sheet_area();
-            page.draw(
-                grid,
-                area,
-                &values,
-                (self.view.hover, &*self.view.measure),
-                theme,
-            );
+            self.with_settings_values(|values| {
+                page.draw(
+                    grid,
+                    area,
+                    values,
+                    (self.view.hover, &*self.view.measure),
+                    theme,
+                );
+            });
             self.draw_sheet_edges(grid);
             self.draw_status(grid);
             self.draw_pane_actions(grid);

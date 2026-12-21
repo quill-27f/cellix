@@ -1,0 +1,53 @@
+//! Settings on the state route (1.37): a window that reads it is sent the Settings page open
+//! in it, whole, first in its snapshot and again whenever it changed, and `Gone(SETTINGS)`
+//! once it's put away. Its presses that change something act on `SETTINGS`. Each window has
+//! its own page, as each view has, so this is read under the window's view.
+
+use cellix_wire::settings::Shown;
+use cellix_wire::state::{Change, Object, SETTINGS};
+
+use crate::App;
+
+/// What a state window was sent of its Settings page.
+#[derive(Debug, Default)]
+pub(crate) struct SettingsLink {
+    on: bool,
+    sent: Option<Shown>,
+}
+
+impl SettingsLink {
+    pub fn new(on: bool) -> Self {
+        Self { on, sent: None }
+    }
+
+    pub fn on(&self) -> bool {
+        self.on
+    }
+
+    /// The page, whole, for a snapshot, where it's open.
+    pub fn object(&mut self, app: &App) -> Option<Object> {
+        if !self.on {
+            return None;
+        }
+        self.sent = app.state_settings();
+        self.sent
+            .clone()
+            .map(|shown| Object::Settings(Box::new(shown)))
+    }
+
+    /// The page, whole, when it changed since it was last sent, or that it went.
+    pub fn change(&mut self, app: &App) -> Option<Change> {
+        if !self.on {
+            return None;
+        }
+        let now = app.state_settings();
+        if now == self.sent {
+            return None;
+        }
+        self.sent = now.clone();
+        Some(match now {
+            Some(shown) => Change::Settings(Box::new(shown)),
+            None => Change::Gone(SETTINGS),
+        })
+    }
+}

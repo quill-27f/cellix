@@ -23,6 +23,7 @@ pub mod ledger;
 mod msg;
 pub mod profile;
 pub mod review;
+pub mod settings;
 pub mod state;
 
 /// The MessagePack value an unknown state change carries.
@@ -48,7 +49,7 @@ pub use summary::{
 pub const MAJOR: u16 = 1;
 /// The protocol's minor version: an addition bumps it. 1.34 is claude-desk's #107, taken
 /// apart from this line of work.
-pub const MINOR: u16 = 35;
+pub const MINOR: u16 = 37;
 /// The first minor whose window reports its forwards and can be told to stop one (Ports).
 pub const FORWARDS_SINCE: u16 = 24;
 /// The first minor that reads `Key::Number`, a digit pressed with Control (Ctrl+1 to 9 show

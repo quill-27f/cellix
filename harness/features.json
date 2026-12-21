@@ -15896,5 +15896,12 @@
     "title": "A server older than 1.28 is sent no numbered tab key",
     "test": "a_numbered_tabs_key_is_sent_only_to_a_server_that_reads_it",
     "passes": true
+  },
+  {
+    "id": "state-settings",
+    "milestone": 17,
+    "title": "A state window opens Settings from the palette or at the scope Desktop's gear names, draws it where the files stand alone on its tab row, and a press there changes the setting on the server, which sends the page back as it stands; Esc puts it away; a window before 1.37 is never sent it (#115)",
+    "test": "settings_opens_in_a_state_window_and_its_presses_change_the_setting",
+    "passes": true
   }
 ]

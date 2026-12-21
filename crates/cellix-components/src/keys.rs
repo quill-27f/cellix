@@ -44,7 +44,7 @@ pub fn key_only_names() -> impl Iterator<Item = &'static str> {
 }
 
 /// Every command the page lists, by name.
-fn named() -> impl Iterator<Item = &'static (&'static str, Command)> {
+pub(crate) fn named() -> impl Iterator<Item = &'static (&'static str, Command)> {
     COMMANDS.iter().chain(KEYS_ONLY.iter())
 }
 

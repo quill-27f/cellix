@@ -105,6 +105,8 @@ EXPECT = {
     "108-state-suggest": "word",
     "108-state-suggest-light": "word",
     "108-frame-suggest": "word",
+    "108-terminal-state-settings": "Changes apply",
+    "108-terminal-state-settings-light": "Changes apply",
     "108-terminal-ask-hover": "FAILED",
     "108-terminal-find": "FAILED",
     "108-terminal-find-first": "1 of ",
@@ -5509,6 +5511,14 @@ with scene_home.tour_root(binary) as made:
             shoot(name, suggest, CODE_FILE, env={**in_shell(cache), "CELLIX_STATE": "on"}, **light)
     with tempfile.TemporaryDirectory(prefix="cx") as cache:
         shoot("108-frame-suggest", suggest, CODE_FILE, env=in_shell(cache))
+    # Settings in a window on the state route (1.37): the page the server sent, where the
+    # files stand and alone on its tab row, at 15-settings-appearance's size to set beside it.
+    for name, light in (("108-terminal-state-settings", {}),
+                        ("108-terminal-state-settings-light", {"background": "eff1f5"})):
+        with tempfile.TemporaryDirectory(prefix="cx") as cache:
+            shoot(name, [["until", "bounded queue"], *command("Open Settings"),
+                         ["until", "Changes apply"], ["wait", 0.5]],
+                  CODE_FILE, env={**in_shell(cache), "CELLIX_STATE": "on"}, **light)
     shoot("108-terminal-ask-hover", [*selected, ["move", *OUTPUT_ASK], ["wait", 0.4]], CODE_FILE,
           size="150x44", env=in_shell(caches[1]))
     # Find, with the keyboard in the terminal: what it printed is searched and marked.

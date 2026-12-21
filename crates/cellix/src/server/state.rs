@@ -11,12 +11,13 @@ use cellix_core::Buffer;
 use cellix_core::pattern::{Options, char_ranges};
 use cellix_wire::state::{
     Act, Action, COMPASS, Change, Chunk, Delta, Head, Lines, Match, Object, ObjectId, Outcome,
-    Refused, Reply, Run, Shell, Snapshot, Start, Suggestion, SuggestionKind, Token, VERSION, Watch,
-    break_ends,
+    Refused, Reply, Run, SETTINGS, Shell, Snapshot, Start, Suggestion, SuggestionKind, Token,
+    VERSION, Watch, break_ends,
 };
 
 use super::state_compass::CompassLink;
 use super::state_program::ProgramLink;
+use super::state_settings::SettingsLink;
 use super::state_tree::{Asking, Folders, TreeLink};
 use crate::App;
 use crate::app::state_surfaces::Stood;
@@ -36,6 +37,8 @@ pub(super) const OPEN_FROM_MINOR: u16 = 33;
 pub(super) const SEARCH_MINOR: u16 = 33;
 /// The first minor whose window asks what completes a word.
 pub(super) const SUGGEST_MINOR: u16 = 33;
+/// The first minor whose clients draw the Settings page.
+pub(super) const SETTINGS_MINOR: u16 = 37;
 
 /// What the server keeps for every state client together: who made which edits, the tree's
 /// folders and the workspace's question.
@@ -113,6 +116,8 @@ pub(super) struct Link {
     pub programs: ProgramLink,
     /// What it was sent of Compass (1.32).
     pub compass: CompassLink,
+    /// The Settings page open in this window (1.37).
+    pub settings: SettingsLink,
     /// Its client reads which document and lines a refusal is about (1.30).
     pub refusals_named: bool,
     /// Its client reads the colours of code (1.31).
@@ -357,6 +362,7 @@ impl Link {
             tree: TreeLink::default(),
             programs: ProgramLink::default(),
             compass: CompassLink::default(),
+            settings: SettingsLink::default(),
             refusals_named: false,
             colours: false,
             opens_from: false,
@@ -375,6 +381,9 @@ impl Link {
         }
         if self.compass.on() {
             kinds.push("Compass".into());
+        }
+        if self.settings.on() {
+            kinds.push("Settings".into());
         }
         Start {
             version: VERSION,
@@ -472,6 +481,7 @@ impl Link {
         ));
         objects.extend(self.programs.objects(app, &mut budget));
         objects.extend(self.compass.object(app, Instant::now()));
+        objects.extend(self.settings.object(app));
         self.seq += 1;
         // A snapshot starts the count again: nothing sent before it is waited for.
         self.acked = self.seq - 1;
@@ -720,6 +730,7 @@ impl Link {
         ));
         changes.extend(self.programs.changes(app, &mut budget));
         changes.extend(self.compass.change(app, Instant::now()));
+        changes.extend(self.settings.change(app));
         if changes.is_empty() && self.through == self.told_through {
             return None;
         }
@@ -760,6 +771,11 @@ impl Link {
                 }
             }
             Action::Save => app.state_save(id).map_err(|why| (Outcome::Rejected, why)),
+            // 1.37's Settings page, put away in the window that shows it.
+            Action::Close if self.settings.on() && id == SETTINGS => {
+                app.state_settings_close();
+                Ok(())
+            }
             Action::Close => app.state_close(id).map_err(|why| (Outcome::Rejected, why)),
             Action::Open(name) => app
                 .state_open(&name)
@@ -806,6 +822,10 @@ impl Link {
                 app.state_program_act(id, &act.action, &self.programs.sizes)
                     .map_err(|why| (Outcome::Rejected, why))
             }
+            // 1.37's presses on the Settings page, from a window that draws it.
+            Action::Settings(press) if self.settings.on() && id == SETTINGS => app
+                .state_settings_press(&press)
+                .map_err(|why| (Outcome::Rejected, why)),
             // 1.32's presses in Compass, from a window that reads it.
             Action::Compass(press) if self.compass.on() && id == COMPASS => {
                 self.compass.pressed();
@@ -874,6 +894,7 @@ impl Link {
             | Action::OpenFrom { .. }
             | Action::Search { .. }
             | Action::Suggest { .. }
+            | Action::Settings(_)
             | Action::Unknown(_) => {
                 Err((Outcome::Rejected, "Not something this server does".into()))
             }

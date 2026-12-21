@@ -34,6 +34,7 @@ mod serve;
 mod state;
 mod state_compass;
 mod state_program;
+mod state_settings;
 mod state_tree;
 #[cfg(unix)]
 pub(crate) use serve::{Preparing, launch_watched};
@@ -573,6 +574,7 @@ impl Core {
                 hello.display.link,
             );
             new.compass = state_compass::CompassLink::new(hello.minor >= state::COMPASS_MINOR);
+            new.settings = state_settings::SettingsLink::new(hello.minor >= state::SETTINGS_MINOR);
             let rows = hello.display.rows;
             let shared = &mut self.shared;
             let first = self.app.with_view(view, |app| new.first(app, shared, rows));
@@ -1718,6 +1720,8 @@ mod state_palette_tests;
 mod state_program_tests;
 #[cfg(test)]
 mod state_question_tests;
+#[cfg(test)]
+mod state_settings_tests;
 #[cfg(test)]
 mod state_tabs_tests;
 #[cfg(test)]
