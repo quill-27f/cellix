@@ -16,8 +16,15 @@ pub(super) fn evidence_file(root: &Path, link: &str) -> std::io::Result<(PathBuf
                 .map(|n| (file, Some(n)))
         })
         .unwrap_or((link, None));
-    let path = Path::new(path);
-    let invalid = || std::io::Error::other("This evidence is unavailable in the workspace.");
+    let file = inside(root, Path::new(path))
+        .map_err(|_| std::io::Error::other("This evidence is unavailable in the workspace."))?;
+    Ok((file, line))
+}
+
+/// The file at `path` from the folder `root`, where it is one inside it: a path of plain
+/// names, with no `..`, no root of its own, and no link that leads out of the folder.
+pub(super) fn inside(root: &Path, path: &Path) -> std::io::Result<PathBuf> {
+    let invalid = || std::io::Error::other("That file isn't inside the project's folder");
     if path.as_os_str().is_empty()
         || path
             .components()
@@ -30,7 +37,7 @@ pub(super) fn evidence_file(root: &Path, link: &str) -> std::io::Result<(PathBuf
     if !file.starts_with(root) || !file.is_file() {
         return Err(invalid());
     }
-    Ok((file, line))
+    Ok(file)
 }
 
 impl App {

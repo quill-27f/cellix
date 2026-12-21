@@ -229,8 +229,23 @@ pub fn take(
         Hit::AnswerAll(_) => not_here("Answering every note at once"),
         Hit::CatchUpTab => not_here("The catch-up's tab"),
         Hit::ManageHarness(_) => not_here("Manage harness"),
+        // The page's project's file, which the server opens in the workspace (1.38).
         Hit::OpenAt(..) | Hit::OpenArchitecture(_) => {
-            not_here("Opening a project's file from Compass")
+            let Some(root) = page.as_ref().and_then(|p| p.project.clone()) else {
+                return not_here("Opening a file from here");
+            };
+            let (file, line, evidence) = match hit {
+                Hit::OpenAt(file, line) => (file, line, false),
+                Hit::OpenArchitecture(file) => (file, None, true),
+                _ => unreachable!("matched above"),
+            };
+            let line = line.and_then(|n| u32::try_from(n).ok());
+            Then::send(Press::Open {
+                root,
+                file,
+                line,
+                evidence,
+            })
         }
         Hit::BriefSummarySettings => not_here("Settings"),
         Hit::BriefRefresh

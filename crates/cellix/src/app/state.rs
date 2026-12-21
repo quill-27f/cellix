@@ -37,6 +37,11 @@ impl App {
                 .unwrap_or_default(),
             branch: self.branch.clone(),
             programs: self.state_programs(),
+            // The view's, which Desktop's keyboard replaces (`use_keyboard`), in an order that
+            // encodes the same each time.
+            keybindings: (self.settings.keybindings.iter())
+                .map(|(name, keys)| (name.clone(), keys.clone()))
+                .collect(),
         }
     }
 

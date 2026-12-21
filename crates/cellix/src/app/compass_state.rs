@@ -20,6 +20,36 @@ impl App {
         self.compass.shown(&[self.workspace.root()])
     }
 
+    /// Opens `file` of the tracked project at `root` for a state window's Compass (1.38), as
+    /// this window's own Compass opens it: a Brief's evidence, which may end in `:line`, where
+    /// `evidence`, otherwise a path from the project's folder. Refused for a root that isn't a
+    /// tracked project's, and for a file outside its folder, by `..`, a root of its own or a
+    /// link out. Says which document it is, and the evidence's line.
+    pub(crate) fn state_compass_open(
+        &mut self,
+        root: &std::path::Path,
+        file: &str,
+        evidence: bool,
+    ) -> Result<(cellix_wire::state::ObjectId, Option<u32>), String> {
+        if !(self.compass.tracking.tracked.iter()).any(|t| t.folder == root) {
+            return Err("That isn't a project Compass tracks here".into());
+        }
+        let (path, line) = if evidence {
+            super::brief::evidence_file(root, file).map_err(|e| e.to_string())?
+        } else {
+            let path = super::brief::inside(root, std::path::Path::new(file))
+                .map_err(|e| format!("Couldn't open {file}: {e}"))?;
+            (path, None)
+        };
+        self.open(&path)
+            .map_err(|e| format!("Couldn't open {file}: {e}"))?;
+        let object = (self.editors.iter())
+            .find(|e| e.buffer.path() == Some(path.as_path()))
+            .map(|e| e.object)
+            .ok_or_else(|| format!("{file} isn't a text file"))?;
+        Ok((object, line.and_then(|n| u32::try_from(n).ok())))
+    }
+
     /// Does what a state window's Compass press asks.
     pub(crate) fn state_compass_press(&mut self, press: Press) -> Result<(), String> {
         let kind = |research| {
@@ -91,6 +121,8 @@ impl App {
                 self.brief_do(root, (preview, &selected), hit, None);
                 return Ok(());
             }
+            // Answered with the document it opened, which the server tells that window alone.
+            Press::Open { .. } => return Err("Not something this server does".into()),
             Press::Unknown(_) => return Err("Not something this server does".into()),
         };
         self.use_compass_hit(hit);

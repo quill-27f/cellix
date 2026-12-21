@@ -341,3 +341,99 @@ fn a_state_windows_compass_page_is_what_the_servers_compass_draws() {
     };
     assert_eq!(rows(&window), rows(&server));
 }
+
+/// Compass's Open (1.38): a state window's press on a tracked project's file opens it in the
+/// workspace, and the window, told which document alone, puts it in front at the line asked,
+/// or at the line a Brief's evidence names. The server refuses a root it doesn't track, and a
+/// file outside the project's folder by `..` or by a link that leads out; a window from
+/// before 1.38 that sent it anyway is refused too.
+#[test]
+fn compass_opens_a_tracked_projects_file_for_a_state_window_and_nothing_outside_it() {
+    let (_dir, mut core) = repository();
+    let root = core.app().workspace.root().to_path_buf();
+    std::fs::create_dir(root.join("docs")).unwrap();
+    std::fs::write(root.join("docs/PLAN.md"), "# Plan\n\nSync\nOver SSH\n").unwrap();
+    let away = tempfile::tempdir().unwrap();
+    std::fs::write(away.path().join("secret.md"), "not the project's\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(away.path().join("secret.md"), root.join("docs/out.md")).unwrap();
+    let mut client = StateClient::attach(&mut core, (100, 30));
+    settle(&mut core, &mut [&mut client]);
+    press(&mut client, 100, Press::Track { research: false });
+    settle_until(&mut core, &mut [&mut client], |c| {
+        held(c[0]).is_some_and(|s| s.tracked.iter().any(|t| t.folder == root))
+    });
+    let open =
+        |client: &mut StateClient, serial, root: &std::path::Path, file: &str, line, evidence| {
+            client.state.window.said = None;
+            press(
+                client,
+                serial,
+                Press::Open {
+                    root: root.to_path_buf(),
+                    file: file.into(),
+                    line,
+                    evidence,
+                },
+            );
+        };
+
+    open(&mut client, 101, &root, "docs/PLAN.md", Some(3), false);
+    settle_until(&mut core, &mut [&mut client], |c| {
+        c[0].label_of_active().as_deref() == Some("PLAN.md")
+    });
+    assert_eq!(client.state.window.panes[0].view().caret, (2, 0));
+    // A Brief's evidence names its line after the file.
+    open(&mut client, 102, &root, "docs/PLAN.md:4", None, true);
+    settle_until(&mut core, &mut [&mut client], |c| {
+        c[0].state.window.panes[0].view().caret == (3, 0)
+    });
+
+    let refused = |core: &mut Core, client: &mut StateClient, serial| {
+        settle_until(core, &mut [client], |c| {
+            c[0].replies.iter().any(|r| r.serial == serial)
+        });
+        let reply = (client.replies.iter())
+            .find(|r| r.serial == serial)
+            .unwrap();
+        assert_eq!(reply.outcome, Outcome::Rejected, "{reply:?}");
+        reply.correction.clone().unwrap_or_default()
+    };
+    open(&mut client, 103, away.path(), "secret.md", None, false);
+    assert_eq!(
+        refused(&mut core, &mut client, 103),
+        "That isn't a project Compass tracks here"
+    );
+    for (serial, file, evidence) in [
+        (104, "../secret.md", false),
+        (105, "docs/../../secret.md", true),
+        (106, "/etc/hosts", false),
+        #[cfg(unix)]
+        (107, "docs/out.md", false),
+        #[cfg(unix)]
+        (108, "docs/out.md", true),
+    ] {
+        open(&mut client, serial, &root, file, None, evidence);
+        let why = refused(&mut core, &mut client, serial);
+        assert!(
+            why.contains("isn't inside the project's folder")
+                || why.contains("unavailable in the workspace"),
+            "{file}: {why}"
+        );
+    }
+    assert_eq!(client.label_of_active().as_deref(), Some("PLAN.md"));
+    let tabs = core.app().state_shell().tabs;
+    assert!(
+        !tabs.iter().any(|t| t.path.ends_with("secret.md")),
+        "nothing outside the project was opened: {tabs:?}"
+    );
+
+    // A window from before 1.38 isn't served it.
+    let mut old = StateClient::attach_at(&mut core, (100, 30), state::COMPASS_OPEN_MINOR - 1);
+    settle(&mut core, &mut [&mut client, &mut old]);
+    open(&mut old, 200, &root, "docs/PLAN.md", None, false);
+    assert_eq!(
+        refused(&mut core, &mut old, 200),
+        "Not something this server does"
+    );
+}

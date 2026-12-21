@@ -1371,9 +1371,23 @@ pub enum Press {
     },
     /// Ask Compass about the window's project.
     Ask(String),
+    /// Open a file of the tracked project at `root` in the workspace, at `line` counting from
+    /// one (1.38): `file` as a Brief's evidence names it, a link that may end in `:line`,
+    /// where `evidence`, and otherwise a path from the project's folder. The server refuses a
+    /// root that isn't a tracked project's and a file outside its folder, and answers this
+    /// window alone with `Change::Opened`.
+    Open {
+        root: PathBuf,
+        file: String,
+        line: Option<u32>,
+        evidence: bool,
+    },
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
+
+/// The first minor whose server takes `Press::Open`.
+pub const OPEN_SINCE: u16 = 38;
 
 /// What a press in a Brief asks of the server (1.32).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
