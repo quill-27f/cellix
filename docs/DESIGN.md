@@ -4783,6 +4783,20 @@ separate design.
 When an upgrade replaces the program, Cellix asks the old server to save and step down
 before falling back to SIGTERM.
 
+A restart keeping sessions moves only what a host keeps. An ACP agent's conversation and a
+program in a terminal no host holds run in the server itself and would end with it, so a
+restart never ends them unasked (decided 2026-12-19, Codex's restart review, 3). Asked to step
+down keeping sessions while any runs, the server stays and answers `Staying` with them in the
+person's words ("Claude Code's conversation", with its folder only when not the workspace's,
+"the shell in Terminal 2"); a browser, with nothing worth keeping, isn't named. `cellix server restart` then asks on a terminal, or exits 6
+with `{"ending":[…]}`, and `--anyway` asks again with `end_unheld`, which ends them. Desktop asks
+"Restart {name}'s server?", saying what can't move, that restarting ends it, and that everything
+else moves, with Cancel the default, Return answering it. A peer from before
+1.29 can't read `Staying`: it judges a restart by whether the server ends, so it's let go with
+nothing ended, and the server says why in its windows and in `server.log`. A window whose server
+runs in its own process asks with `end_unheld` as it ends: what no host holds ends with that
+process whatever is asked.
+
 Desktop can reach the same workspace through a child running `cellix attach --stdio`.
 The bridge reads the client's Hello before starting a server. A runtime in the greeting
 or on the command line pins the connection to that identity. If both are given they
@@ -5636,6 +5650,16 @@ that changed since does nothing. The window's selection, what's expanded and Sho
 the window. Ask Compass carries its question. Give's menu of agents and Discuss, which open
 surfaces of their own, aren't sent yet.
 
+From 1.38 (`compass::OPEN_SINCE`) a press on a project's file in its page, a paper's section,
+a run's file or figure, or a configured architecture's source, is `Press::Open`: the project's
+root, the file, its line, and whether the file is a Brief's evidence link (which may end in
+`:line`). The server opens it in the workspace as its own window's Compass does, and tells that
+window alone which document with `Change::Opened`, as 1.33's `OpenFrom`, so it comes to the
+front at its line where the page stood. It refuses a root that isn't a tracked project's, and a
+file that isn't inside the project's folder: a path that isn't plain names (`..`, a root of its
+own) or that a link leads out of, checked on the canonical path (`brief::inside`). A window
+under a 1.33 to 1.37 server says it can't, and leaves the page up.
+
 ## Crates (proposed)
 
 | Crate | Role |
@@ -5803,6 +5827,27 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   replays from the log and re-exports). The app's `Todos` derefs to it and keeps the reading
   of `.cellix/todos.jsonl`. A program's mark (`icon_colour`, `initial`, `paint_program_mark`)
   came along into `icons`, which the dock re-exports.
+- Settings opens in a state window (1.37). The server sends the page open in that window as
+  `Object::Settings`/`Change::Settings` (`cellix_wire::settings::Shown`: the values, what was
+  found on the machine, the person's agents, shortcuts and layouts, an install under way),
+  whole as it changes and `Gone(SETTINGS)` once it's put away; each window has its own page,
+  as each view has. The window draws it where the files stand, alone on its tab row, with the
+  page's own component. Where it stands on the page (a section, a scope, the filter) is the
+  window's: `SettingsPage::navigate`, which the frame route's presses use too. A press that
+  changes something goes back as `Action::Settings(Press)` on `SETTINGS`, and the server does
+  what the same press does in its own window. `opened` counts the times the app opened it at a
+  place (Desktop's gear), so the window goes there and keeps its own place otherwise. Open
+  Settings is a palette command a state window sends to the shell (`commands::on_window`).
+- A state window's shortcuts are its view's key bindings (1.38). The server sends them in the
+  shell (`Shell::keybindings`, ordered so they encode the same each time): the view's
+  `settings.keybindings`, which Desktop's keyboard replaces (`WireCommand::Keyboard`, as on
+  frames), so what the person set or imported reaches the window that way, wherever it's drawn.
+  The window reads a Ctrl, Command, Alt or function key through `keys::Bindings::command` over
+  `cellix_wire::key_event`, as the frame App does: the person's keys first, then cellix-input's
+  defaults unless replaced, Command read as Ctrl. What a key is bound to it does itself (the
+  palette, Find, Complete, Save, Close, Copy, a numbered tab) or runs as the palette runs it
+  (`run_command`, the palette's own list); a command it doesn't list leaves the key as it was.
+  The palette shows the person's keys beside their commands.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as
@@ -5997,9 +6042,14 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   shape (`state::Client::pointer`), as a frame window's server sends `ServerMsg::Pointer`,
   by the frame route's rules (`App::pointer`): a bar over the editor's text and a program's,
   a hand over the tab rows and the tree, the two-way arrow on the side pane's line and while
-  it's dragged, and the arrow elsewhere and under a question or the palette. Clients read it
-  after each input: the terminal client sets it by OSC 22 as it does a frame's, and Desktop
-  sets its cursor.
+  it's dragged, and the arrow over a scrollbar, elsewhere and under a question or the
+  palette. Clients read it after each input: the terminal client sets it by OSC 22 as it does
+  a frame's, and Desktop sets its cursor.
+- **The scrollbar.** A press on a pane's scrollbar column brings the line that row of the
+  track stands for to the middle of the pane, as far as the file goes, and the drag that
+  follows is the scrollbar's until the button comes up, as the frame route's editor scrolls
+  (`Editor::scroll_to_row`); the caret stays. It moves the view only: the lines there are
+  asked for as the wheel's are, a jump past all asked asking a screen either side.
 - **Opening what a program's output names (1.33).** A Ctrl or Cmd press on the side pane's
   program opens what its output names there, as a Ctrl+press does on frames, even in a
   program that takes the mouse. The window reads the words (`ProgramPart::named_at`) with
@@ -6035,8 +6085,22 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   match's. Enter and Shift+Enter, Down and Up, and the bar's arrows go round them, a match out
   of view brought to the middle; Alt+C, Alt+W and Alt+R flip the switches. A press in the
   text gives the file the keyboard with the bar staying, and Esc closes it and stops the
-  server looking. The bar looks through whichever file is in front. It finds and doesn't
-  replace yet, so it has no chevron. A server before 1.33 says it can't find in files.
+  server looking. The bar looks through whichever file is in front. A server before 1.33 says
+  it can't find in files.
+- **Replace (1.39).** Ctrl+R, Replace in File in the palette, or the bar's chevron open its
+  replace row, as on frames; Tab goes between the two boxes. The server replaces, since it
+  holds the whole document and a regular expression's `$1` needs the words matched:
+  `Action::Replace { query, case, whole, regex, with, only }`. Enter in the replace box sends
+  the match the bar is on as `only`, bytes from and to at the act's revision; the server moves
+  it past others' edits as it moves an edit, and replaces it only where the query still
+  matches exactly there, or refuses ("find it again"). Alt+Enter, or Replace All, sends none:
+  every match, as one undo step, the text from the first to the last sent as one splice. Where
+  changes are tracked each is a suggestion (`changes::mark`), as the frame route's bar makes
+  them (`App::state_replace`). The window says "Replaced N" from its own count. Once the
+  server has found again after the edit, the bar goes on to the first match from where the
+  replaced one started, past the words put in where it can tell, round to the first past the
+  last, as the frame route's goes on. A window before 1.39 has no chevron; a server before
+  1.39 finds only, and Ctrl+R says it can't replace.
 - **Suggestions (1.33).** A letter, digit or underscore typed in a state window, Backspace
   while the list shows, a mark in a paper (`\ref{sec:`) and Complete (Ctrl+Space) ask the
   server what completes the word with `Action::Suggest { at, forced }`, the caret's byte placed
@@ -6052,8 +6116,29 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   a press elsewhere closes it. To keep a letter's cost to its edit's, it doesn't ask while
   typing into a word's start or middle, where the word would complete itself (Complete still
   does), and once nothing completes the word typed so far it doesn't ask again as the word
-  grows, since ranking matches its letters in order. The language server's words are the frame
-  route's alone yet.
+  grows, since ranking matches its letters in order. The language server is asked too, at the
+  window's caret, with a tag of its own (`Client::completion_for`, answered as
+  `LspEvent::CompletionFor`), so its answer goes to the window that asked and never to a frame
+  view's list. The server's own words go at once; when the language server answers the
+  window's last ask, while the document is as it was asked, the list is sent again with its
+  words ranked in, as a frame's grows when its language server answers. An answer that comes
+  after the document moved on is dropped: the window's next ask is answered instead. The
+  language server is asked as the frame route asks it: with Complete, or once a word is long
+  enough for a list. A window takes a later `Suggestions` for the ask it made. From 1.39 the
+  first says `more` while the language server hasn't answered, and a window stops asking as a
+  word grows only on none with no more to come, so a word only the language server knows,
+  typed on faster than it answers, still comes, as on frames; where the language server then
+  has nothing either, the server says so, none and no more, and the window stops asking.
+- **A link's menu in a program's output.** A plain secondary press on what a program's output
+  names opens the frame route's link menu under the pointer: Open Link and Copy Link on a web
+  address, Open File and Copy Path on a word that looks like a file. The menu is the frame
+  route's own: `Menu` and `Item` moved to `cellix_components::menu`, generic over what a row
+  does (`Choice`); the frame route's `Action` stays in `cellix`, which names
+  `Menu<Action>` as before. A state window's rows are `LinkPick`. Open goes to the server as a
+  Ctrl+press does (`OpenFrom`), so a name that is no file is refused and said then, as the
+  window can't ask beforehand; Copy Path copies the name as printed, where frames copy the
+  file's whole path. While it's open the menu takes every key and press, the pointer is the
+  arrow and nothing under it lights, as on frames. No wire change.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs, the text of plain documents and its
@@ -7384,6 +7469,25 @@ at launch. Settings can disable automatic updates. SSH, Vitrine and Linux
 connectors can provision the matching Linux CLI for the remote user. A generic
 interactive command never receives setup text. Reconnection still checks the
 original broker identity. See [the decision record](desktop/ARCHITECTURE.md).
+
+A workspace's server may be older than Desktop's CLI: one started before an update keeps
+running. A newer server's bar offers the Cellix installed since (#116), but an older one has
+no such offer, so Desktop draws it there itself (#109): "Cellix <Desktop's> is ready · Restart
+Server", naming the machine over SSH, in the bar's colours and font with Restart Server in the
+accent. It goes only on what the server left blank, just left of the items at the bar's right
+end as they're painted, and shortens to the version where there's less room. Where nothing
+fits, or the bar offers a restart itself, there's none. A press goes to Desktop, not the server,
+and runs Restart Workspace Server, which asks first where the server doesn't answer. Once the
+workspace follows the new server, which is Desktop's own, there's nothing more to offer. This
+works for any old server, since Desktop paints the grid it receives and needs nothing from it.
+The press's restart runs `cellix server restart --start`, which starts Desktop's server for the
+folder before it asks the old one to step down. That server waits on the folder's broker lock
+and takes it as soon as the old one lets go. An older Cellix's window reconnecting only tries the
+lock, so it finds it taken and joins Desktop's server. Without `--start`, with nothing kept running,
+the first window to reconnect chose the version. If an older server still comes back after the
+offer's restart, the bar says "An older Cellix window started <version> again" in the offer's
+place, with nothing to press, since pressing again would only race that window again. Servers
+began in 0.38.0, able to step down, so a server reporting an older version gets no offer.
 
 ### Desktop navigation
 

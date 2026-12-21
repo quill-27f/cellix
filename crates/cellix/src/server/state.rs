@@ -11,12 +11,13 @@ use cellix_core::Buffer;
 use cellix_core::pattern::{Options, char_ranges};
 use cellix_wire::state::{
     Act, Action, COMPASS, Change, Chunk, Delta, Head, Lines, Match, Object, ObjectId, Outcome,
-    Refused, Reply, Run, Shell, Snapshot, Start, Suggestion, SuggestionKind, Token, VERSION, Watch,
-    break_ends,
+    Refused, Reply, Run, SETTINGS, Shell, Snapshot, Start, Suggestion, SuggestionKind, Token,
+    VERSION, Watch, break_ends,
 };
 
 use super::state_compass::CompassLink;
 use super::state_program::ProgramLink;
+use super::state_settings::SettingsLink;
 use super::state_tree::{Asking, Folders, TreeLink};
 use crate::App;
 use crate::app::state_surfaces::Stood;
@@ -36,6 +37,12 @@ pub(super) const OPEN_FROM_MINOR: u16 = 33;
 pub(super) const SEARCH_MINOR: u16 = 33;
 /// The first minor whose window asks what completes a word.
 pub(super) const SUGGEST_MINOR: u16 = 33;
+/// The first minor whose clients draw the Settings page.
+pub(super) const SETTINGS_MINOR: u16 = 37;
+/// The first minor whose window opens a project's file from Compass, and is told which.
+pub(super) const COMPASS_OPEN_MINOR: u16 = cellix_wire::compass::OPEN_SINCE;
+/// The first minor whose window replaces what Find found.
+pub(super) const REPLACE_MINOR: u16 = 39;
 
 /// What the server keeps for every state client together: who made which edits, the tree's
 /// folders and the workspace's question.
@@ -113,6 +120,10 @@ pub(super) struct Link {
     pub programs: ProgramLink,
     /// What it was sent of Compass (1.32).
     pub compass: CompassLink,
+    /// The Settings page open in this window (1.37).
+    pub settings: SettingsLink,
+    /// Its client reads its view's key bindings in the shell (1.38).
+    pub bindings: bool,
     /// Its client reads which document and lines a refusal is about (1.30).
     pub refusals_named: bool,
     /// Its client reads the colours of code (1.31).
@@ -123,6 +134,26 @@ pub(super) struct Link {
     pub searches: bool,
     /// Its client asks what completes a word (1.33).
     pub suggests: bool,
+    /// Its client opens a project's file from Compass, and reads which document (1.38).
+    pub compass_opens: bool,
+    /// Its client replaces what Find found (1.39).
+    pub replaces: bool,
+    /// Its last such ask that the language server hasn't answered yet.
+    symbols_owed: Option<SymbolsOwed>,
+}
+
+/// A window's ask for what completes a word that the language server answers later: its words
+/// join the server's own, sent again, once it has, while the document is as it was asked.
+#[derive(Debug)]
+struct SymbolsOwed {
+    tag: u64,
+    id: ObjectId,
+    at: u64,
+    forced: bool,
+    revision: u64,
+    /// The server's own words were none: an answer with none from the language server too
+    /// is sent, so the window stops asking as the word grows (1.39).
+    none: bool,
 }
 
 /// The edits made through state clients' actions: revision of a document → (client key,
@@ -357,11 +388,16 @@ impl Link {
             tree: TreeLink::default(),
             programs: ProgramLink::default(),
             compass: CompassLink::default(),
+            settings: SettingsLink::default(),
+            bindings: false,
             refusals_named: false,
             colours: false,
             opens_from: false,
             searches: false,
             suggests: false,
+            compass_opens: false,
+            replaces: false,
+            symbols_owed: None,
         }
     }
 
@@ -375,6 +411,9 @@ impl Link {
         }
         if self.compass.on() {
             kinds.push("Compass".into());
+        }
+        if self.settings.on() {
+            kinds.push("Settings".into());
         }
         Start {
             version: VERSION,
@@ -413,6 +452,9 @@ impl Link {
         let mut shell = app.state_shell();
         if !self.programs.on() {
             shell.programs.clear();
+        }
+        if !self.bindings {
+            shell.keybindings.clear();
         }
         shell
     }
@@ -472,6 +514,7 @@ impl Link {
         ));
         objects.extend(self.programs.objects(app, &mut budget));
         objects.extend(self.compass.object(app, Instant::now()));
+        objects.extend(self.settings.object(app));
         self.seq += 1;
         // A snapshot starts the count again: nothing sent before it is waited for.
         self.acked = self.seq - 1;
@@ -719,7 +762,9 @@ impl Link {
             Instant::now(),
         ));
         changes.extend(self.programs.changes(app, &mut budget));
+        changes.extend(self.symbols_came(app));
         changes.extend(self.compass.change(app, Instant::now()));
+        changes.extend(self.settings.change(app));
         if changes.is_empty() && self.through == self.told_through {
             return None;
         }
@@ -733,6 +778,22 @@ impl Link {
             through: self.through,
             changes,
         })
+    }
+
+    /// The words of this window's last ask for what completes a word, the language server's
+    /// with the server's own, once the language server has answered it: as the list it was
+    /// sent at once, ranked again, no more to come. Where it had nothing to add, nothing, but
+    /// to a list that had none, which it now ends (1.39). Nothing where the document moved
+    /// on since, whose next ask is answered instead.
+    fn symbols_came(&mut self, app: &App) -> Option<Change> {
+        let words = app.state_symbols_for(self.symbols_owed.as_ref()?.tag)?;
+        let owed = self.symbols_owed.take()?;
+        let now = app.state_buffer(owed.id).map(Buffer::revision);
+        if (words.is_empty() && !owed.none) || now != Some(owed.revision) {
+            return None;
+        }
+        let (items, typed) = (app.state_suggest(owed.id, owed.at, owed.forced, words)).ok()?;
+        Some(suggestions(owed.id, items, typed, false))
     }
 
     /// Takes an action under this client's view. Edits are moved past others' edits made
@@ -760,6 +821,11 @@ impl Link {
                 }
             }
             Action::Save => app.state_save(id).map_err(|why| (Outcome::Rejected, why)),
+            // 1.37's Settings page, put away in the window that shows it.
+            Action::Close if self.settings.on() && id == SETTINGS => {
+                app.state_settings_close();
+                Ok(())
+            }
             Action::Close => app.state_close(id).map_err(|why| (Outcome::Rejected, why)),
             Action::Open(name) => app
                 .state_open(&name)
@@ -806,7 +872,30 @@ impl Link {
                 app.state_program_act(id, &act.action, &self.programs.sizes)
                     .map_err(|why| (Outcome::Rejected, why))
             }
+            // 1.37's presses on the Settings page, from a window that draws it.
+            Action::Settings(press) if self.settings.on() && id == SETTINGS => app
+                .state_settings_press(&press)
+                .map_err(|why| (Outcome::Rejected, why)),
             // 1.32's presses in Compass, from a window that reads it.
+            // 1.38's Open from Compass: what it opened goes to this window.
+            Action::Compass(cellix_wire::compass::Press::Open {
+                root,
+                file,
+                line,
+                evidence,
+            }) if self.compass.on() && id == COMPASS => {
+                if !self.compass_opens {
+                    Err((Outcome::Rejected, "Not something this server does".into()))
+                } else {
+                    self.compass.pressed();
+                    app.state_compass_open(&root, &file, evidence)
+                        .map(|(opened, at)| {
+                            let line = line.or(at);
+                            (self.programs.pending).push(Change::Opened { id: opened, line });
+                        })
+                        .map_err(|why| (Outcome::Rejected, why))
+                }
+            }
             Action::Compass(press) if self.compass.on() && id == COMPASS => {
                 self.compass.pressed();
                 app.state_compass_press(press)
@@ -840,23 +929,59 @@ impl Link {
                 None => Err((Outcome::Rejected, "That file isn't open here".into())),
             },
             // 1.33's suggestions, ranked as on frames, to this window alone. A word typed
-            // into an edit the server moved past others' is placed as that edit was.
+            // into an edit the server moved past others' is placed as that edit was. The
+            // language server is asked too, and its words follow when it answers.
             Action::Suggest { at, forced } if self.suggests => {
-                let found = rebase(app, origins, self.key, &act, at, 0)
-                    .and_then(|at| app.state_suggest(id, at, forced));
+                let at = rebase(app, origins, self.key, &act, at, 0);
+                let found = (at.clone()).and_then(|at| app.state_suggest(id, at, forced, &[]));
+                // Asked as the frame route asks it: with Complete, or once a word is long
+                // enough for a list, which a word too short for one shows as nothing typed.
+                self.symbols_owed = match (&found, at) {
+                    (Ok((items, typed)), Ok(at)) if forced || *typed > 0 => {
+                        (app.state_ask_symbols(id, at)).map(|(tag, revision)| SymbolsOwed {
+                            tag,
+                            id,
+                            at,
+                            forced,
+                            revision,
+                            none: items.is_empty(),
+                        })
+                    }
+                    _ => None,
+                };
                 let (items, typed, result) = match found {
                     Ok((items, typed)) => (items, typed, Ok(())),
                     Err(why) => (Vec::new(), 0, Err((Outcome::Rejected, why))),
                 };
-                let items = (items.into_iter())
-                    .map(|c| Suggestion {
-                        kind: kind_of(c.source),
-                        label: c.label,
-                    })
-                    .collect();
-                let typed = u32::try_from(typed).unwrap_or(u32::MAX);
-                (self.programs.pending).push(Change::Suggestions { id, typed, items });
+                let more = self.symbols_owed.is_some();
+                (self.programs.pending).push(suggestions(id, items, typed, more));
                 result
+            }
+            // 1.39's Replace: the match the bar is on, moved past others' edits as an edit is
+            // and replaced only where it still matches, or every match.
+            Action::Replace {
+                query,
+                case,
+                whole,
+                regex,
+                with,
+                only,
+            } if self.replaces => {
+                let options = cellix_core::pattern::Options { case, whole, regex };
+                let only = match only {
+                    Some((from, to)) => {
+                        let length = to.saturating_sub(from);
+                        (rebase(app, origins, self.key, &act, from, length))
+                            .map(|at| Some((at, at + length)))
+                            .map_err(|why| (Outcome::Conflict, why))
+                    }
+                    None => Ok(None),
+                };
+                only.and_then(|only| {
+                    (app.state_replace(id, (&query, options), &with, only))
+                        .map(|_| ())
+                        .map_err(|why| (Outcome::Rejected, why))
+                })
             }
             Action::Find(query) if self.programs.on() => app
                 .state_program_find(id, &query)
@@ -874,6 +999,8 @@ impl Link {
             | Action::OpenFrom { .. }
             | Action::Search { .. }
             | Action::Suggest { .. }
+            | Action::Settings(_)
+            | Action::Replace { .. }
             | Action::Unknown(_) => {
                 Err((Outcome::Rejected, "Not something this server does".into()))
             }
@@ -895,6 +1022,30 @@ impl Link {
 /// lands in the document as it is now: moved past every edit since by anyone else, each
 /// first moved past the client's own edits after it. Overlapping one is a conflict.
 /// Where a suggested word came from, as the wire says it.
+/// Words that complete the one before the caret in document `id`, as a window's list takes
+/// them, how many characters before the caret a picked one takes the place of, and whether a
+/// language server may still add some.
+fn suggestions(
+    id: ObjectId,
+    items: Vec<cellix_lang::complete::Candidate>,
+    typed: usize,
+    more: bool,
+) -> Change {
+    let items = (items.into_iter())
+        .map(|c| Suggestion {
+            kind: kind_of(c.source),
+            label: c.label,
+        })
+        .collect();
+    let typed = u32::try_from(typed).unwrap_or(u32::MAX);
+    Change::Suggestions {
+        id,
+        typed,
+        items,
+        more,
+    }
+}
+
 fn kind_of(source: cellix_lang::complete::Source) -> SuggestionKind {
     use cellix_lang::complete::Source;
     match source {

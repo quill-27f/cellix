@@ -374,13 +374,19 @@ fn own_below(start: &Path, below: &Path, followed: bool) -> bool {
 
 /// Starts a host for `job`, and connects to it. `program` is Cellix itself.
 pub fn start(program: &Path, folder: &Path, job: &Job) -> io::Result<Held> {
+    start_within(program, folder, job, crate::server::START_MOST)
+}
+
+/// `start`, waiting `wait` for the host to answer. A start whose host may have run its program
+/// says so (`launched`): the job may be running, and is never started again another way.
+pub fn start_within(program: &Path, folder: &Path, job: &Job, wait: Duration) -> io::Result<Held> {
     let id = std::process::id();
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.subsec_nanos());
     let names = std::iter::once(format!("{id}-{stamp}"))
         .chain((1..).map(move |n| format!("{id}-{stamp}-{n}")));
-    start_named(program, folder, job, names)
+    start_named_within(program, folder, job, names, wait)
 }
 
 /// `start`, at the first of `names` nobody has. A name is taken by making its lock, which only

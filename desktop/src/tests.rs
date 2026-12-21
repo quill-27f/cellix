@@ -1,7 +1,11 @@
 use super::*;
 use egui::{Event, RawInput, Rect, Shape, pos2, vec2};
 
-fn headless(ctx: &Context, input: RawInput, draw: impl FnMut(&mut Ui)) -> egui::FullOutput {
+pub(crate) fn headless(
+    ctx: &Context,
+    input: RawInput,
+    draw: impl FnMut(&mut Ui),
+) -> egui::FullOutput {
     let mut output = ctx.run_ui(input, draw);
     // Inspect paint shapes without uploading the glyph atlas to a GPU.
     output.textures_delta.clear();
@@ -706,6 +710,10 @@ fn current_cli_paints_file_contents_through_the_terminal_widget() {
     let dir = tempfile::tempdir().unwrap();
     let marker = "CELLIXEMBEDMARKER";
     std::fs::write(dir.path().join("sample.txt"), format!("{marker}\n")).unwrap();
+    let _served = Served::new(&cli, &[dir.path()])
+        .clear_env()
+        .env("HOME", dir.path())
+        .env("PATH", "/usr/bin:/bin");
     let profile = Profile::Custom {
         executable: "/usr/bin/env".into(),
         args: vec![
@@ -881,6 +889,7 @@ fn embedded_client_stays_in_its_workspace_through_resize() {
         .canonicalize()
         .unwrap();
     std::fs::write(dir.path().join("local-proof.txt"), "hello").unwrap();
+    let _served = Served::new(&bin, &[dir.path()]);
     let ctx = Context::default();
     // Exercise the universal cell fallback independently of the graphics test.
     let mut term = Terminal::with_pixels(
@@ -1144,6 +1153,7 @@ fn exiting_the_dock_twice_keeps_the_same_live_editor_and_workspace() {
     let ctx = Context::default();
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
+    let _served = Served::new(&repo_cli(), &[&root]);
     let mut app = Desktop::load(root.join("settings.json"), &ctx).unwrap();
     let client = Terminal::new(
         Profile::Local {
@@ -1580,6 +1590,10 @@ export HOME="$base" XDG_CONFIG_HOME="$base/.config" XDG_CACHE_HOME="$base/.cache
 exec "$base/cellix" "$@"
 "#,
     );
+    let _served = Served::new(&repo_cli(), &[&project, &tracked, &dir.join("second")])
+        .env("HOME", &dir)
+        .env("XDG_CONFIG_HOME", dir.join(".config"))
+        .env("XDG_CACHE_HOME", dir.join(".cache"));
     // Both workspaces' servers, through the same isolated CLI.
     let _stop = StopWhatRuns::new(
         dir.join("isolated"),
@@ -1687,6 +1701,7 @@ exec "$base/cellix" "$@"
 #[cfg(all(unix, feature = "cli-smoke"))]
 fn a_missing_local_runtime_can_be_reopened_from_the_banner() {
     let dir = tempfile::tempdir().unwrap();
+    let _served = Served::new(&repo_cli(), &[dir.path()]);
     let ctx = Context::default();
     let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
     let folder = dir.path().canonicalize().unwrap();
@@ -2630,7 +2645,7 @@ fn the_update_dialog_can_wait_and_launches_only_after_a_click() {
     assert!(!marker.exists());
     app.updates
         .installed("Cellix Desktop", semver::Version::new(99, 2, 0));
-    let pos = button(&mut app, "Restart now");
+    let pos = button(&mut app, "Restart Now");
     press(&mut app, &ctx, pos);
     // The shell makes the file before it writes the line: wait for the line.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
@@ -2639,6 +2654,118 @@ fn the_update_dialog_can_wait_and_launches_only_after_a_click() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert!(app.updates.prompt().is_none());
+}
+
+/// The update dialog's buttons stand as tall as the close dialogs', under the same hairline,
+/// and Restart Now is in Title Case as their buttons are (ui-expert's review of the restart
+/// scenes, 2026-12-21).
+#[test]
+fn the_update_dialog_has_the_close_dialogs_buttons_and_hairline() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("desktop.json"), &ctx).unwrap();
+    app.updates
+        .installed("Cellix CLI", semver::Version::new(99, 1, 0));
+    let input = || RawInput {
+        screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(1024., 720.))),
+        ..Default::default()
+    };
+    headless(&ctx, input(), |ui| app.draw(ui));
+    let shapes: Vec<_> = headless(&ctx, input(), |ui| app.draw(ui))
+        .shapes
+        .into_iter()
+        .map(|s| s.shape)
+        .collect();
+    let text = |label: &str| {
+        shapes.iter().find_map(|s| match s {
+            Shape::Text(t) if t.galley.text() == label => {
+                Some(t.pos + t.galley.rect.center().to_vec2())
+            }
+            _ => None,
+        })
+    };
+    let restart = text("Restart Now").expect("Restart Now, in Title Case");
+    let body = text("Cellix CLI 99.1.0 is installed.").expect("the body");
+    // A button's frame: the smallest rectangle painted under its words.
+    let frame = |at: egui::Pos2| {
+        (shapes.iter())
+            .filter_map(|s| match s {
+                Shape::Rect(r) if r.rect.contains(at) && r.rect.height() < 100. => Some(r.rect),
+                _ => None,
+            })
+            .min_by(|a, b| a.area().total_cmp(&b.area()))
+            .expect("a button's frame")
+    };
+    for label in ["Restart Now", "Later"] {
+        let height = frame(text(label).unwrap()).height();
+        assert_eq!(height, 32., "{label} is {height} px tall");
+    }
+    let hairline = shapes.iter().any(|s| match s {
+        Shape::LineSegment { points, .. } => {
+            points[0].y == points[1].y
+                && points[0].y > body.y
+                && points[0].y < restart.y
+                && (points[1].x - points[0].x).abs() > 300.
+        }
+        _ => false,
+    });
+    assert!(hairline, "no hairline between the words and the buttons");
+}
+
+/// Closing a machine's workspaces names the machine once, under the title, and each
+/// workspace by its name alone (ui-expert's review of the quit scenes, 2026-12-21).
+#[test]
+fn closing_a_machine_names_the_machine_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("desktop.json"), &ctx).unwrap();
+    for name in ["Orchard", "Cider press"] {
+        app.tabs.push(Tab {
+            entry: Bookmark {
+                name: name.into(),
+                directory: dir.path().display().to_string(),
+                space: app.space.clone(),
+                ..Default::default()
+            },
+            client: Terminal::new(
+                Profile::Shell {
+                    executable: "/bin/sh".into(),
+                    directory: dir.path().to_owned(),
+                },
+                None,
+            ),
+            shell: None,
+            in_shell: false,
+            shell_focus: false,
+            disconnected: false,
+        });
+    }
+    app.select(0);
+    app.ask_close(closing::Scope::Machine);
+    painted(&mut app, &ctx, vec![]);
+    let shown: Vec<String> = painted(&mut app, &ctx, vec![])
+        .into_iter()
+        .map(|(text, _)| text)
+        .collect();
+    let destination = app.tabs[0].entry.destination();
+    assert!(
+        shown
+            .iter()
+            .any(|t| t == &format!("{destination}   ·   2 open")),
+        "the machine, under the title: {shown:?}"
+    );
+    for name in ["Orchard", "Cider press"] {
+        assert!(
+            !shown
+                .iter()
+                .any(|t| t == &format!("{name}   ·   {destination}")),
+            "{name} names the machine again: {shown:?}"
+        );
+    }
+    assert!(
+        shown.iter().filter(|t| *t == "Cider press").count() >= 2,
+        "Cider press is listed in the dialog as well as the sidebar: {shown:?}"
+    );
 }
 
 #[test]
@@ -2783,6 +2910,10 @@ esac"#,
         ),
     );
     bootstrap::TEST_VITRINE.with(|v| *v.borrow_mut() = Some(dir.join("vitrine")));
+    // Its server runs as the guest's home says.
+    let _served = Served::new(&bin, &[&project])
+        .env("HOME", dir)
+        .env("XDG_CACHE_HOME", dir.join("cache"));
     let entry = Bookmark {
         name: "maven".into(),
         space: "Personal".into(),
@@ -2825,6 +2956,192 @@ esac"#,
     );
     assert!(app.tabs[0].client.identity().is_some());
     app.tabs[0].client.disconnect();
+}
+
+/// The servers a test starts with the real CLI, stopped when it ends. Made once the test's
+/// folders are named and before its windows, so it's dropped after them and before the
+/// folders: it stops each folder's server (`cellix server stop --yes`, run as the server was),
+/// then waits until nothing runs from the folder or its sessions folder. Left to end by
+/// themselves, a server still in a git call and a session host outlived their tests, which
+/// verify's guard counts as left running.
+/// The CLI this checkout built.
+#[cfg(all(unix, feature = "cli-smoke"))]
+pub(crate) fn repo_cli() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../target/debug/cellix")
+        .canonicalize()
+        .unwrap()
+}
+
+#[cfg(all(unix, feature = "cli-smoke"))]
+pub(crate) struct Served {
+    cli: PathBuf,
+    projects: Vec<PathBuf>,
+    env: Vec<(String, std::ffi::OsString)>,
+    clear: bool,
+    /// A home whose every served folder is stopped, as a guest's picker chose them.
+    under: Option<PathBuf>,
+}
+
+#[cfg(all(unix, feature = "cli-smoke"))]
+impl Served {
+    pub(crate) fn new(cli: &std::path::Path, projects: &[&std::path::Path]) -> Served {
+        Served {
+            cli: cli.to_owned(),
+            projects: projects.iter().map(|p| p.to_path_buf()).collect(),
+            env: Vec::new(),
+            clear: false,
+            under: None,
+        }
+    }
+
+    /// Every folder served under `home`, the server running with `home` as its home.
+    pub(crate) fn under(cli: &std::path::Path, home: &std::path::Path) -> Served {
+        let mut served = Served::new(cli, &[]).env("HOME", home);
+        served.under = Some(home.to_owned());
+        served
+    }
+
+    /// The server ran with this set, as a guest's or a test's own home.
+    pub(crate) fn env(mut self, name: &str, value: impl AsRef<std::ffi::OsStr>) -> Served {
+        self.env.push((name.into(), value.as_ref().to_owned()));
+        self
+    }
+
+    /// The server ran with nothing else of the test's environment.
+    pub(crate) fn clear_env(mut self) -> Served {
+        self.clear = true;
+        self
+    }
+
+    fn var(&self, name: &str) -> Option<std::ffi::OsString> {
+        let set = self.env.iter().rev().find(|(n, _)| n == name);
+        match set {
+            Some((_, value)) => Some(value.clone()),
+            None if self.clear => None,
+            None => std::env::var_os(name),
+        }
+    }
+
+    /// Where the server keeps the folder's sessions, as `cellix` finds it: the folder under
+    /// the sessions base whose `project` names it.
+    fn sessions_of(&self, project: &std::path::Path) -> Option<PathBuf> {
+        let named = project.display().to_string();
+        (self.served().into_iter()).find_map(|(folder, p)| (p == named).then_some(folder))
+    }
+
+    /// Each sessions folder the server keeps, with the folder it's for, as its `project` says.
+    fn served(&self) -> Vec<(PathBuf, String)> {
+        let cache = (self.var("XDG_CACHE_HOME").map(PathBuf::from))
+            .or_else(|| {
+                self.var("HOME")
+                    .map(|home| PathBuf::from(home).join(".cache"))
+            })
+            .unwrap_or_else(std::env::temp_dir);
+        let base = cache.join("cellix").join("sessions");
+        let Ok(folders) = std::fs::read_dir(base) else {
+            return Vec::new();
+        };
+        (folders.flatten().map(|entry| entry.path()))
+            .filter_map(|folder| {
+                let project = std::fs::read_to_string(folder.join("project")).ok()?;
+                Some((folder, project))
+            })
+            .collect()
+    }
+}
+
+#[cfg(all(unix, feature = "cli-smoke"))]
+impl Drop for Served {
+    fn drop(&mut self) {
+        use std::time::{Duration, Instant};
+        if let Some(home) = &self.under {
+            // A server with no session keeps no sessions folder: each is found as it runs.
+            let home = home.display().to_string();
+            let found = (serving().into_iter()).filter(|folder| folder.starts_with(&home));
+            self.projects
+                .extend(found.map(PathBuf::from).collect::<Vec<_>>());
+        }
+        let projects: Vec<PathBuf> = (self.projects.iter())
+            .map(|p| p.canonicalize().unwrap_or_else(|_| p.clone()))
+            .collect();
+        let mut within: Vec<PathBuf> = self.under.iter().cloned().collect();
+        within.extend(projects.iter().filter_map(|p| self.sessions_of(p)));
+        within.extend(projects.iter().cloned());
+        within.extend(self.projects.iter().cloned());
+        let mut said = Vec::new();
+        self.stop(&projects, &mut said);
+        // A server still stopping, as one in a git call or told by another already, says it
+        // didn't stop: it's asked again once, and only what still runs at the end fails.
+        let again = Instant::now() + Duration::from_secs(10);
+        let end = Instant::now() + Duration::from_secs(30);
+        let mut asked_again = false;
+        while let Some(left) = running_from(&within) {
+            if !asked_again && Instant::now() > again {
+                asked_again = true;
+                self.stop(&projects, &mut said);
+            }
+            if Instant::now() > end {
+                if !std::thread::panicking() {
+                    panic!(
+                        "still running from the test's folders:\n{left}\nstopped:\n{}",
+                        said.join("\n")
+                    );
+                }
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+#[cfg(all(unix, feature = "cli-smoke"))]
+impl Served {
+    /// `cellix server stop --yes` on each of `projects`, as the server ran, saying what each
+    /// answered into `said`.
+    fn stop(&self, projects: &[PathBuf], said: &mut Vec<String>) {
+        for project in projects {
+            let mut command = std::process::Command::new(&self.cli);
+            if self.clear {
+                command.env_clear();
+            }
+            command
+                .args(["server", "stop", "--yes"])
+                .arg(project)
+                .envs(self.env.iter().map(|(n, v)| (n, v)))
+                .stdin(std::process::Stdio::null());
+            let stopped = command.output();
+            said.push(format!("{}: {stopped:?}", project.display()));
+        }
+    }
+}
+
+/// The folder of each `cellix serve` running, as `ps` lists it.
+#[cfg(all(unix, feature = "cli-smoke"))]
+fn serving() -> Vec<String> {
+    let Ok(out) = std::process::Command::new("ps")
+        .args(["-axo", "command="])
+        .output()
+    else {
+        return Vec::new();
+    };
+    (String::from_utf8_lossy(&out.stdout).lines())
+        .filter_map(|line| Some(line.split_once("cellix serve ")?.1.to_string()))
+        .collect()
+}
+
+/// What still runs from any of `within`, as `ps` lists it, or None.
+#[cfg(all(unix, feature = "cli-smoke"))]
+fn running_from(within: &[PathBuf]) -> Option<String> {
+    let out = std::process::Command::new("ps")
+        .args(["-axo", "pid=,command="])
+        .output()
+        .ok()?;
+    let within: Vec<String> = within.iter().map(|p| p.display().to_string()).collect();
+    let left: Vec<&str> = (std::str::from_utf8(&out.stdout).ok()?.lines())
+        .filter(|line| within.iter().any(|w| line.contains(w.as_str())))
+        .collect();
+    (!left.is_empty()).then(|| left.join("\n"))
 }
 
 #[test]

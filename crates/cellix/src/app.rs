@@ -105,6 +105,7 @@ mod report;
 mod reviewer;
 mod roles_ui;
 mod serving;
+pub(crate) mod settings_state;
 mod setup_ui;
 mod side;
 mod start;
@@ -134,6 +135,9 @@ use worktree::{NewWorktree, WorktreeChoice};
 /// Settings isn't a view: it's over every workspace, and stands on the bar at the foot.
 const VIEW_STEP: u16 = 3;
 const VIEW_INSET: u16 = 1;
+/// The language servers' answers to state windows' asks kept for their links to take: one
+/// each for a few windows asking at once, an older one being for a word typed since.
+const STATE_SYMBOLS_KEPT: usize = 16;
 /// What's behind an icon there under the pointer, in columns and rows, and the line under
 /// the view in front: how far in from its three columns' ends, and how thick, in rows.
 const VIEW_PILL: (f32, f32) = (2.5, 0.89);
@@ -2029,6 +2033,11 @@ pub struct App {
     neovim_line: String,
     /// The language server's latest answer, kept to rank against each new letter.
     server_words: Vec<String>,
+    /// The language servers' answers to state windows' asks, by the tag each was asked with,
+    /// newest last, the last few kept for each window's link to take its own (1.33).
+    pub(crate) state_symbols: VecDeque<(u64, Vec<String>)>,
+    /// The tag of the last of those asks.
+    state_symbols_asked: u64,
     /// Set when suggestions were asked for, so an empty prefix still gets them.
     suggest_asked: bool,
     /// Whether the agents on this machine were looked for, for the welcome page to offer them.
@@ -2108,6 +2117,8 @@ pub struct App {
     /// What the last look saw, as `DiskLook::print`: a look that saw the same is taken in at
     /// the loop's next wake, and only one that saw something new wakes it.
     disk_seen: Arc<std::sync::atomic::AtomicU64>,
+    /// The Cellix a restart starts, and a newer version of it once one is installed (#116).
+    installed: installed::Installed,
     /// The commit and files the open files' committed text was last read for.
     committed_at: Option<ReadAt>,
     search: Search,
@@ -2266,6 +2277,8 @@ pub struct App {
     sync_result: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     /// What runs sessions so they can outlive Cellix: Cellix itself, away from tests.
     host_program: Option<PathBuf>,
+    /// How long a host started for a session is waited for.
+    host_wait: std::time::Duration,
     /// Whether another Cellix opened this folder since this one did, and so serves its agents.
     pub agents_elsewhere: bool,
     /// The session on screen printed, and sessions out of sight did, since the loop asked.
@@ -2476,6 +2489,7 @@ impl App {
             kernel_command: None,
             pane_explained: false,
             host_program: std::env::current_exe().ok().filter(|_| !cfg!(test)),
+            host_wait: crate::server::START_MOST,
             agents_elsewhere: false,
             printed: false,
             behind: false,
@@ -2546,6 +2560,8 @@ impl App {
             agents_looked: false,
             vscode_found: false,
             server_words: Vec::new(),
+            state_symbols: VecDeque::new(),
+            state_symbols_asked: 0,
             suggest_asked: false,
             ide: None,
             proposal: None,
@@ -2584,6 +2600,7 @@ impl App {
             source_age: 0,
             disk_look: None,
             disk_seen: Arc::default(),
+            installed: installed::Installed::default(),
             committed_at: None,
             search,
             workflow: workflow::State::default(),
@@ -4469,7 +4486,9 @@ impl App {
         }
         let scrolled = self.step_autoscroll(std::time::Instant::now());
         let clashed = self.poll_clashes() | self.poll_ports();
-        let changed = self.poll_rest() || scrolled || pdf || turns || clashed || loaded;
+        let installed = self.installed.poll();
+        let changed =
+            self.poll_rest() || scrolled || pdf || turns || clashed || loaded || installed;
         // A program that has just asked to hear of focus hears where the keyboard is at once.
         self.tell_keys();
         changed
@@ -5095,6 +5114,12 @@ impl App {
             LspEvent::Completion(labels) => {
                 self.server_words = labels;
                 self.rank_suggestions();
+            }
+            LspEvent::CompletionFor(tag, labels) => {
+                self.state_symbols.push_back((tag, labels));
+                if self.state_symbols.len() > STATE_SYMBOLS_KEPT {
+                    self.state_symbols.pop_front();
+                }
             }
             LspEvent::References(places) => self.show_references(places),
             LspEvent::Formatted(path, edits) => {
@@ -7019,6 +7044,10 @@ impl App {
             }
         }
         self.ticks += 1;
+        // The Cellix a restart starts is noted at once, as the one this server came from.
+        if self.ticks == 1 || self.ticks.is_multiple_of(EXPLORER_REFRESH_TICKS) {
+            self.installed.look();
+        }
         if self.ticks.is_multiple_of(EXPLORER_REFRESH_TICKS) {
             self.look_at_disk();
             self.follow_transcripts();
@@ -13198,7 +13227,7 @@ impl App {
         #[cfg(unix)]
         {
             let root = self.workspace.root().to_path_buf();
-            let started = crate::hold::own_program().and_then(|program| {
+            let started = self.installed.program().and_then(|program| {
                 crate::apart::start(
                     &program,
                     &[
@@ -13360,7 +13389,7 @@ impl App {
                 };
                 let sessions = crate::hold::folder_of(self.workspace.root());
                 crate::hold::mark_project(self.workspace.root());
-                crate::hold::start(&program, &sessions, &job)
+                crate::hold::start_within(&program, &sessions, &job, self.host_wait)
             });
         let mut session = match held {
             Some(Ok(held)) => Session::join(name, held, size, self.cell_size()),
@@ -21932,6 +21961,12 @@ impl App {
             if mouse.kind == MouseKind::Left && on_workspaces {
                 self.run(Command::ShowWorkspaces);
             }
+            let on_update = self
+                .status_update()
+                .is_some_and(|(at, end)| x >= at && x < end);
+            if mouse.kind == MouseKind::Left && on_update {
+                self.run(Command::RestartServer);
+            }
             let on_settings = self
                 .status_settings()
                 .is_some_and(|(at, end)| x >= at && x < end);
@@ -23493,6 +23528,63 @@ impl App {
         }
     }
 
+    /// The settings as the page draws them, to draw with or to send a window.
+    fn with_settings_values<R>(&self, f: impl FnOnce(&Values) -> R) -> R {
+        let (chosen, keymap, smooth_scroll, minimap, inlay_hints) = self.settings_values();
+        let auto_save = self.settings.auto_save.as_deref().unwrap_or("off");
+        let auto_save = match workflow::AutoSave::from_setting(Some(auto_save)) {
+            workflow::AutoSave::Off => "off",
+            workflow::AutoSave::AfterDelay => "after_delay",
+            workflow::AutoSave::OnFocusChange => "on_focus_change",
+        };
+        // The person's own runners that work, by name: the Default agent row offers
+        // each after the built-ins.
+        let custom_names: Vec<&str> = self
+            .agents
+            .installed_agents()
+            .iter()
+            .filter(|o| o.custom)
+            .map(|o| o.name.as_str())
+            .collect();
+        let values = Values {
+            theme: &chosen,
+            row_height: crate::settings::row_height_name(self.settings.row_height.as_deref()),
+            font: self.settings.code_font(),
+            interface_size: crate::settings::interface_size_percent(self.settings.interface_size),
+            side_pane: crate::settings::side_pane_name(self.settings.side_pane.as_deref()),
+            keymap: &keymap,
+
+            smooth_scroll,
+            motion: self.settings.motion != Some(false),
+            minimap,
+            view: self.editor_view(),
+            inlay_hints,
+            format_on_save: self.settings.format_on_save == Some(true),
+            reading_width: self.settings.reading_width != Some(false),
+            cursor_blink: self.settings.cursor_blink != Some(false),
+            auto_save,
+            notify: self.settings.notify != Some(false),
+            compass_summaries: crate::settings::compass_summaries_name(
+                self.settings.compass_summaries.as_deref(),
+            ),
+            default_agent: self
+                .settings
+                .ask_agent
+                .as_deref()
+                .filter(|set| {
+                    self.agents
+                        .installed_agents()
+                        .iter()
+                        .any(|o| o.custom && o.name == *set)
+                })
+                .unwrap_or(crate::settings::default_agent_name(
+                    self.settings.ask_agent.as_deref(),
+                )),
+            custom_agents: &custom_names,
+        };
+        f(&values)
+    }
+
     fn settings_values(&self) -> (String, String, bool, bool, bool) {
         let chosen = |value: &Option<String>, fallback: &str| {
             value.clone().unwrap_or_else(|| fallback.to_string())
@@ -23512,6 +23604,10 @@ impl App {
         }
         self.use_control(Control::ClearFilter);
         self.use_control(Control::Scope(scope));
+        // A state window goes where it's asked to, and keeps its own place otherwise.
+        if let Some(page) = &mut self.settings_page {
+            page.opened += 1;
+        }
     }
 
     fn settings_key(&mut self, key: KeyEvent) -> bool {
@@ -23606,39 +23702,9 @@ impl App {
         let mut note = String::new();
         let var = |name: &str| std::env::var(name).ok();
         match control.clone() {
-            Control::Scope(scope) => {
+            Control::Scope(_) | Control::Section(_) | Control::ClearFilter => {
                 if let Some(page) = &mut self.settings_page {
-                    page.scope = Some(scope);
-                    page.found_top = 0;
-                    page.focus = None;
-                }
-            }
-            Control::Section(section) => {
-                if let Some(page) = &mut self.settings_page {
-                    page.scope = None;
-                    // With a filter typed, a page that has rows among what it found is gone
-                    // to in that list; one that has none is opened, and the filter let go.
-                    match page.first_found_in(section).filter(|_| page.filtering()) {
-                        Some(first) => page.found_top = first,
-                        None => {
-                            page.filter.clear();
-                            page.found_top = 0;
-                            // A page opens at its top, however far the last one was scrolled.
-                            if page.section != section {
-                                page.top = 0;
-                            }
-                            page.section = section;
-                        }
-                    }
-                    page.focus = None;
-                }
-            }
-            Control::ClearFilter => {
-                if let Some(page) = &mut self.settings_page {
-                    page.scope = None;
-                    page.filter.clear();
-                    page.found_top = 0;
-                    page.focus = None;
+                    page.navigate(&control);
                 }
             }
             Control::Theme(_) if self.view.desktop => return,
@@ -24093,43 +24159,11 @@ impl App {
         grid.fill(Rect::new(main.x, main.y, main.w, 1), theme.tab);
         self.rule_under_tabs(grid, main);
         self.draw_tabs_button(grid, main);
-        let area = self.tabs_area();
-        let wide = self.view.measure.width(name, Font::default());
-        let width = self.tab_columns(wide);
-        let tab = Rect::new(area.x, area.y, width, 1);
-        let style = self.front_tab();
-        grid.fill(tab, style);
-        if self.view.measure.in_cells() {
-            let close = tab.right().saturating_sub(2);
-            let (x, y) = (area.x, area.y);
-            grid.label_at(f32::from(x) + 1.5, x + 2, y, name, style, close, 100);
-            grid.glyph(close as f32, area.y, Icon::Close, theme.tab.fg, "×", style);
-            return;
-        }
-        // The accent's line under it, as under every tab in front, and the anatomy every tab
-        // has: its mark (Settings' is the one it has on the rail), its name and its ×.
-        let top = tab.y as f32 + 1.0 - TAB_LINE;
-        let edge = Bounds::cells(tab.x as f32, top, tab.w as f32, TAB_LINE);
-        grid.panel(edge, 0, Some(theme.accent), None);
-        let third = (f32::from(width) - crate::measures::tab_painted(wide, 0.0)) / 3.0;
-        let lead = f32::from(tab.x) + third;
-        let mark = Bounds::cells(
-            lead + crate::measures::TAB_MARK,
-            f32::from(tab.y) + (1.0 - TAB_ICON_SIZE) / 2.0,
-            TAB_ICON_SIZE * 2.0,
-            TAB_ICON_SIZE,
-        );
-        grid.paint.push(cellix_render::Paint::Icon {
-            bounds: mark,
-            icon,
-            color: theme.tab.fg,
-        });
-        let last = tab.right().saturating_sub(1);
-        let at = lead + crate::measures::TAB_NAME;
-        grid.label_at(at, tab.x + 3, tab.y, name, style, last, 100);
-        let close = at + wide + crate::measures::TAB_CLOSE_AIR + third;
-        let at = (close, last);
-        grid.glyph_in(at, tab.y, (Icon::Close, theme.tab.fg), "×", style);
+        let look = cellix_components::look::Look {
+            theme,
+            measure: self.view.measure.as_ref(),
+        };
+        tabs::draw_page(grid, look, self.tabs_area(), name, icon);
     }
 
     fn click_explorer(&mut self, y: u16, mods: Mods) {
@@ -25057,68 +25091,16 @@ impl App {
         let page_hidden = drawer_over_main && self.compact();
         if let Some(page) = self.settings_page.as_ref().filter(|_| !page_hidden) {
             self.draw_settings_tab(grid);
-            let (chosen, keymap, smooth_scroll, minimap, inlay_hints) = self.settings_values();
-            let auto_save = self.settings.auto_save.as_deref().unwrap_or("off");
-            let auto_save = match workflow::AutoSave::from_setting(Some(auto_save)) {
-                workflow::AutoSave::Off => "off",
-                workflow::AutoSave::AfterDelay => "after_delay",
-                workflow::AutoSave::OnFocusChange => "on_focus_change",
-            };
-            // The person's own runners that work, by name: the Default agent row offers
-            // each after the built-ins.
-            let custom_names: Vec<&str> = self
-                .agents
-                .installed_agents()
-                .iter()
-                .filter(|o| o.custom)
-                .map(|o| o.name.as_str())
-                .collect();
-            let values = Values {
-                theme: &chosen,
-                row_height: crate::settings::row_height_name(self.settings.row_height.as_deref()),
-                font: self.settings.code_font(),
-                interface_size: crate::settings::interface_size_percent(
-                    self.settings.interface_size,
-                ),
-                side_pane: crate::settings::side_pane_name(self.settings.side_pane.as_deref()),
-                keymap: &keymap,
-
-                smooth_scroll,
-                motion: self.settings.motion != Some(false),
-                minimap,
-                view: self.editor_view(),
-                inlay_hints,
-                format_on_save: self.settings.format_on_save == Some(true),
-                reading_width: self.settings.reading_width != Some(false),
-                cursor_blink: self.settings.cursor_blink != Some(false),
-                auto_save,
-                notify: self.settings.notify != Some(false),
-                compass_summaries: crate::settings::compass_summaries_name(
-                    self.settings.compass_summaries.as_deref(),
-                ),
-                default_agent: self
-                    .settings
-                    .ask_agent
-                    .as_deref()
-                    .filter(|set| {
-                        self.agents
-                            .installed_agents()
-                            .iter()
-                            .any(|o| o.custom && o.name == *set)
-                    })
-                    .unwrap_or(crate::settings::default_agent_name(
-                        self.settings.ask_agent.as_deref(),
-                    )),
-                custom_agents: &custom_names,
-            };
             let area = self.sheet_area();
-            page.draw(
-                grid,
-                area,
-                &values,
-                (self.view.hover, &*self.view.measure),
-                theme,
-            );
+            self.with_settings_values(|values| {
+                page.draw(
+                    grid,
+                    area,
+                    values,
+                    (self.view.hover, &*self.view.measure),
+                    theme,
+                );
+            });
             self.draw_sheet_edges(grid);
             self.draw_status(grid);
             self.draw_pane_actions(grid);
@@ -29634,6 +29616,11 @@ impl App {
         if let Some(chip) = self.zoom_chip(y) {
             item(grid, first, chip, "Zoom");
         }
+        if let Some(spot) = self.status_update() {
+            let first = grid.painted_so_far();
+            let chip = self.draw_status_update(grid, spot, y);
+            item(grid, first, chip, "Restart Server");
+        }
         if let Some(spot) = self.status_workspaces() {
             let first = grid.painted_so_far();
             let chip = self.draw_status_workspaces(grid, spot, y);
@@ -29946,6 +29933,82 @@ impl App {
         Some((end.saturating_sub(SETTINGS_WIDTH), end))
     }
 
+    /// Watches `program` as the Cellix a restart starts, as a test's stand-in.
+    #[cfg(test)]
+    pub(crate) fn watch_installed(&mut self, program: PathBuf) {
+        self.installed.program = Some(program);
+    }
+
+    /// The offer to restart this workspace's server for a newer Cellix installed, as #95's
+    /// Desktop offers for its own, in the brief's words: what's installed, and what a press
+    /// restarts, since a bare Restart could be the window's or the machine's. Shorter in a
+    /// narrow window. None while there's none newer.
+    fn update_words(&self) -> Option<(String, &'static str)> {
+        let version = self.installed.newer.as_ref()?;
+        let said = if self.compact() {
+            format!("{version} · ")
+        } else {
+            format!("Cellix {version} installed · ")
+        };
+        Some((said, "Restart Server"))
+    }
+
+    /// Where the offer sits in the status bar, as (start, end) columns: first of the items at
+    /// its right end, which the file's details and a message stop short of.
+    pub(crate) fn status_update(&self) -> Option<(u16, u16)> {
+        let (said, press) = self.update_words()?;
+        let next = self
+            .status_workspaces()
+            .or_else(|| self.status_compass())
+            .or_else(|| self.status_bell())
+            .or_else(|| self.status_settings());
+        let end = match next {
+            Some((at, _)) => at.saturating_sub(1),
+            None => self.status_last(),
+        };
+        // Measured as one, as it's painted: by its parts, each rounded up, it kept up to two
+        // columns more than it needs before the icons.
+        let width = self.status_span(&format!("{said}{press}")) + 2;
+        Some((end.saturating_sub(width), end))
+    }
+
+    /// The offer: what's installed in the bar's words, and Restart Server in the accent, as a
+    /// button.
+    fn draw_status_update(&self, grid: &mut Grid, (at, end): (u16, u16), y: u16) -> Bounds {
+        let theme = &self.view.theme;
+        let bar = theme.status;
+        let hovered = self
+            .view
+            .hover
+            .is_some_and(|h| h.1 == y && h.0 >= at && h.0 < end);
+        let Some((said, press)) = self.update_words() else {
+            return Bounds::cells(at as f32, y as f32, 0.0, 0.0);
+        };
+        // Fitted to its words, with as much air after Restart as before Cellix: by the
+        // columns kept for it, the chip ran on past the word.
+        let words = self.view.measure.width(&said, STATUS_FONT)
+            + self.view.measure.width(press, STATUS_FONT);
+        let (top, bottom) = status_chip(self.view.measure.as_ref());
+        let left = at as f32 + 0.4;
+        let right = (at as f32 + 1.0 + words + 0.7).min(end as f32 - 0.4);
+        let chip = Bounds::cells(left, y as f32 + top, right - left, bottom - top);
+        if let Some(fill) = self.status_fill(hovered, false) {
+            grid.panel(chip, 22, Some(fill), None);
+        }
+        let style = Style {
+            fg: if hovered { theme.text.fg } else { bar.fg },
+            ..bar
+        };
+        let cell = grid.label_at(f32::from(at + 1), at + 1, y, &said, style, end, 90);
+        let x = f32::from(at + 1) + self.view.measure.width(&said, STATUS_FONT);
+        let accent = Style {
+            fg: theme.accent,
+            ..bar
+        };
+        grid.label_at(x, cell, y, press, accent, end, 90);
+        chip
+    }
+
     /// Settings' button: the sliders, the bell's size and in its kind of chip, on the tint
     /// and in the accent while the page is open, and the gear where there are no pictures.
     fn draw_status_settings(&self, grid: &mut Grid, (at, end): (u16, u16), y: u16) -> Bounds {
@@ -30083,6 +30146,9 @@ impl App {
                     .status_workspaces()
                     .is_some_and(|(at, end)| x >= at && x < end)
                 || self
+                    .status_update()
+                    .is_some_and(|(at, end)| x >= at && x < end)
+                || self
                     .status_settings()
                     .is_some_and(|(at, end)| x >= at && x < end)
                 || self
@@ -30174,7 +30240,9 @@ impl App {
         let compass = self.status_compass().map_or(0, |(at, end)| end - at + 1);
         // And the button that opens the layer on every workspace.
         let workspaces = self.status_workspaces().map_or(0, |(at, end)| end - at + 1);
-        branch + text + WAIT_ROOM + 3 + bell + settings + compass + workspaces
+        // And the offer to restart for a newer Cellix, while there is one.
+        let update = self.status_update().map_or(0, |(at, end)| end - at + 1);
+        branch + text + WAIT_ROOM + 3 + bell + settings + compass + workspaces + update
     }
 
     /// Where the status bar's own words start: a column in, or after the workspaces where
@@ -30729,6 +30797,9 @@ mod give_tests;
 mod glance_tests;
 #[cfg(test)]
 mod icon_names_tests;
+mod installed;
+#[cfg(test)]
+mod installed_tests;
 #[cfg(test)]
 mod interface_size_tests;
 #[cfg(test)]
@@ -48021,7 +48092,14 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert!(!tab.iter().any(|t| t.contains("PDF")), "{tab:?}");
         assert!(screen(&app).text().contains("Reading the image…"));
         preview_read(&mut app);
-        let text = screen(&app).text();
+        // Its folder's name, which the Explorer shows, is random, and can hold "PDF".
+        let folder = dir
+            .path()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let text = screen(&app).text().replace(&folder, "");
         assert!(text.contains("This image can't be shown."), "{text}");
         assert!(!text.contains("PDF"), "{text}");
         // The Preview tab is as wide as what it paints, as the others are: its lead, its mark
@@ -57708,4 +57786,90 @@ while True:
             status_line(&app)
         );
     }
+}
+
+/// A host launched for a job that never answers leaves the job's outcome unknown: it isn't
+/// started again another way, which could run it twice (batch 5 review, 9).
+#[cfg(all(test, unix))]
+#[test]
+fn a_job_whose_host_launch_has_an_unknown_outcome_isnt_started_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("project");
+    std::fs::create_dir(&root).unwrap();
+    // A host that's launched, counts itself, takes its name's lock and says there that it may
+    // have started the program, as a real one does before it does, and never answers. One
+    // that never takes its lock in time is known to have run nothing, and its job is started
+    // here (noend 259c30a9 review, 2): the wait is long enough for this one to, under load.
+    let host = dir.path().join("host");
+    let done = dir.path().join("done");
+    std::fs::write(
+        &host,
+        format!(
+            "#!/bin/sh\necho launched >> '{}'\nperl -e 'use Fcntl qw(:flock); \
+             open(my $f, \">>\", $ARGV[0]) or exit 1; flock($f, LOCK_EX | LOCK_NB) or exit 1; \
+             syswrite($f, \"launched\\n\"); sleep 5' \"${{2%.sock}}.lock\"\ntouch '{}'\n",
+            dir.path().join("launches").display(),
+            done.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&host, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut app = App::new(root.clone(), (100, 30));
+    app.host_program = Some(host);
+    app.host_wait = std::time::Duration::from_secs(3);
+    let ran = dir.path().join("ran");
+    let argv = vec![
+        "sh".to_string(),
+        "-c".to_string(),
+        format!("echo ran >> '{}'", ran.display()),
+    ];
+    let started = app.spawn_session("Helper", &argv, &[], &root, None);
+    assert!(
+        started.as_ref().is_err_and(crate::hold::launched),
+        "{:?}",
+        started.map(|_| ())
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !dir.path().join("launches").exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the host was never launched"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("launches")).unwrap(),
+        "launched\n"
+    );
+    assert!(!ran.exists(), "the job was started again without its host");
+    // The stand-in host ends by itself: nothing is left running.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !done.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// What a restart would end is named as the person knows it: a program in a terminal no host
+/// holds is, by its tab, and a browser, which has nothing worth keeping, isn't, or every
+/// restart with a page open would ask (Codex's restart review, 3).
+#[cfg(all(test, unix))]
+#[test]
+fn what_ends_with_the_server_is_named_as_the_person_knows_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("project");
+    std::fs::create_dir(&root).unwrap();
+    let mut app = App::new(root.clone(), (100, 30));
+    app.host_program = None;
+    let argv = vec!["sleep".to_string(), "30".to_string()];
+    app.spawn_session(BROWSER, &argv, &[], &root, None).unwrap();
+    app.dock.sessions[0].browser = true;
+    assert_eq!(app.sessions_ending_with_server(), Vec::<String>::new());
+    app.spawn_session("Helper", &argv, &[], &root, None)
+        .unwrap();
+    assert_eq!(
+        app.sessions_ending_with_server(),
+        vec!["Helper".to_string()]
+    );
 }

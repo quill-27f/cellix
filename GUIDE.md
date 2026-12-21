@@ -1742,3 +1742,8 @@ Open Font License, and [Twemoji](crates/cellix-render/fonts/LICENSE-Twemoji.txt)
 Mozilla ([twemoji-colr](https://github.com/mozilla/twemoji-colr) 0.7.0, unchanged): the emoji are
 by Twitter and other contributors, under [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/),
 and the font's build is under the Apache 2.0 license.
+
+Cellix embeds [axe-core](crates/cellix-components/src/cdp/LICENSE-axe-core.txt) 4.11.4 from Deque
+Systems, unmodified, under the Mozilla Public License 2.0 (source:
+[axe-core on npm](https://registry.npmjs.org/axe-core/-/axe-core-4.11.4.tgz)); `cellix browser audit axe`
+runs it in the page you are checking.

@@ -827,7 +827,8 @@ fn a_file_pressed_in_the_tree_opens_in_front() {
 }
 
 /// A file still opening isn't put in front once the person has chosen another since: a file
-/// already open pressed in the tree, or a tab pressed. The open arrives behind what they chose.
+/// already open pressed in the tree, a tab pressed, or Ctrl+1 for the first tab. The open
+/// arrives behind what they chose.
 #[test]
 fn a_file_still_opening_gives_way_to_a_later_choice() {
     let listed = Shell {
@@ -842,11 +843,18 @@ fn a_file_still_opening_gives_way_to_a_later_choice() {
         let tabs = f.window.layout().tabs;
         (tabs.x + 2, tabs.y)
     };
-    for (how, again) in [("a.txt in the tree", (4, 2)), ("a.txt's tab", tab_a)] {
+    for (how, again) in [
+        ("a.txt in the tree", Some((4, 2))),
+        ("a.txt's tab", Some(tab_a)),
+        ("Ctrl+1", None),
+    ] {
         let mut f = with_tree();
         f.press(4, 3);
         let serial = f.acts().last().expect("an act").serial;
-        f.press(again.0, again.1);
+        match again {
+            Some((x, y)) => f.press(x, y),
+            None => f.key(Key::Number(1), true),
+        }
         assert_eq!(f.window.active(), Some(A), "{how}");
         f.batch(serial, vec![Change::Shell(listed.clone())]);
         assert_eq!(f.window.active(), Some(A), "b.txt stayed behind {how}");
@@ -3409,6 +3417,121 @@ fn find_asks_the_server_and_marks_and_goes_round_its_matches() {
     assert_eq!(searches(&f).last(), Some(&(B, "x".to_string(), false)));
 }
 
+/// Find's Replace (1.39): Ctrl+R opens the bar with its replace row, Tab takes the keyboard
+/// into its box, and Enter there sends the match the bar is on, in bytes, for the server to
+/// replace. Once the server has found again after its edit, the bar goes on from where the
+/// match was, round to the first past the last, as the frame route's does; matches found
+/// before the edit don't move it. Alt+Enter replaces every one and says how many, and the
+/// chevron hides the row. A server before 1.39 finds only, and says it can't replace.
+#[test]
+fn replace_sends_the_match_the_bar_is_on_and_goes_on_from_it() {
+    use cellix_wire::state::Match;
+    let mut f = fixture("one fn\ntwo\nfn three fn\nfour");
+    let out = f.window.resize(&mut f.replica, (80, 10));
+    f.take(out);
+    type Sent = (String, String, Option<(u64, u64)>);
+    let replaces = |f: &Fixture| -> Vec<Sent> {
+        (f.acts().into_iter())
+            .filter_map(|act| match &act.action {
+                Action::Replace {
+                    query, with, only, ..
+                } => Some((query.clone(), with.clone(), *only)),
+                _ => None,
+            })
+            .collect()
+    };
+    let m = |from: (u32, u32), to: (u32, u32)| Match { from, to };
+    let found = vec![m((0, 4), (0, 6)), m((2, 0), (2, 2)), m((2, 9), (2, 11))];
+    let matches = |f: &mut Fixture, through: u64, matches: Vec<Match>| {
+        let revision = f.revision;
+        f.batch(
+            through,
+            vec![Change::Matches {
+                id: A,
+                revision,
+                matches,
+                invalid: None,
+            }],
+        );
+    };
+    let current = |f: &Fixture| f.window.finding.as_ref().unwrap().current;
+
+    // Before 1.39 the bar finds only.
+    f.replica.minor = 38;
+    f.key(Key::Char('r'), true);
+    assert_eq!(
+        f.window.said.as_deref(),
+        Some("This server can't replace in files")
+    );
+    let finding = f.window.finding.as_ref().unwrap();
+    assert!(finding.find.replace.is_none() && !finding.find.replaces());
+    f.key(Key::Esc, false);
+
+    f.replica.minor = 39;
+    f.key(Key::Char('r'), true);
+    let bar = f.window.find_area().unwrap();
+    assert_eq!(bar.h, 2, "with its replace row");
+    assert!(f.row(bar.y + 1).contains("Replace"), "{}", f.row(bar.y + 1));
+    f.input(Input::Text("fn".into()));
+    let asked = f.acts().last().unwrap().serial;
+    matches(&mut f, asked, found.clone());
+    assert!(f.row(bar.y).contains("1 of 3"), "{}", f.row(bar.y));
+    // Shift+Enter goes round to the last.
+    f.input(Input::Key {
+        key: Key::Enter,
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+        repeat: false,
+    });
+    assert_eq!(current(&f), 2);
+
+    // Tab takes the keyboard to the replace box: what's typed goes there.
+    f.key(Key::Tab, false);
+    f.input(Input::Text("go".into()));
+    let finding = f.window.finding.as_ref().unwrap();
+    assert_eq!(finding.find.query.text(), "fn");
+    assert!(f.row(bar.y + 1).contains("go"), "{}", f.row(bar.y + 1));
+    assert!(replaces(&f).is_empty());
+    f.key(Key::Enter, false);
+    assert_eq!(
+        replaces(&f),
+        vec![("fn".to_string(), "go".to_string(), Some((20, 22)))]
+    );
+    let serial = f.acts().last().unwrap().serial;
+    // Matches from before the edit leave the bar where it is.
+    matches(&mut f, serial, found.clone());
+    assert_eq!(current(&f), 2);
+    // The server's edit, then its matches after it: past the last, the bar goes round.
+    let edit = f.splice(20, 2, "go", 0);
+    f.batch(serial, vec![edit]);
+    matches(&mut f, serial, found[..2].to_vec());
+    assert_eq!(current(&f), 0);
+    assert_eq!(f.window.panes[0].selection(), Some(((0, 4), (0, 6))));
+    assert!(f.row(bar.y).contains("1 of 2"), "{}", f.row(bar.y));
+
+    // Alt+Enter replaces every one, and says how many.
+    f.input(Input::Key {
+        key: Key::Enter,
+        mods: Mods {
+            alt: true,
+            ..Mods::default()
+        },
+        repeat: false,
+    });
+    assert_eq!(
+        replaces(&f).last(),
+        Some(&("fn".to_string(), "go".to_string(), None))
+    );
+    assert_eq!(f.window.said.as_deref(), Some("Replaced 2"));
+
+    // The chevron hides the row.
+    f.press(bar.x + 1, bar.y);
+    assert!(f.window.finding.as_ref().unwrap().find.replace.is_none());
+    assert_eq!(f.window.find_area().unwrap().h, 1);
+}
+
 #[test]
 fn typing_a_word_asks_the_server_what_completes_it_and_tab_puts_the_picked_one_in() {
     use cellix_wire::state::{Suggestion, SuggestionKind};
@@ -3459,6 +3582,7 @@ fn typing_a_word_asks_the_server_what_completes_it_and_tab_puts_the_picked_one_i
             id: A,
             typed: 3,
             items,
+            more: false,
         });
         f.batch(through, changes);
     };
@@ -3571,4 +3695,442 @@ fn typing_a_word_asks_the_server_what_completes_it_and_tab_puts_the_picked_one_i
     f.key(Key::Home, false);
     f.key(Key::Char('z'), false);
     assert_eq!(asks(&f).len(), asked_before + 1);
+}
+
+/// The scrollbar, pressed and dragged as the frame route's: a press on its column brings the
+/// place of the file it stands for to the middle of the pane, a drag follows the pointer up
+/// and down it, and the caret stays where it was. Over it the pointer is the arrow.
+#[test]
+fn a_press_and_drag_on_the_scrollbar_scroll_through_the_file() {
+    use cellix_wire::Pointer;
+    let text: String = (0..300).map(|n| format!("line {n}\n")).collect();
+    let mut f = fixture(&text);
+    let out = f.window.resize(&mut f.replica, (80, 12));
+    f.take(out);
+    let focus = f.window.focus;
+    let area = f.window.panes[focus].area();
+    let x = area.right() - 1;
+    let mouse = |f: &mut Fixture, kind: MouseKind, x: u16, y: u16| {
+        f.input(Input::Mouse {
+            kind,
+            steps: 1,
+            x: f32::from(x) + 0.5,
+            y: f32::from(y) + 0.5,
+            mods: Mods::default(),
+        });
+    };
+    let top = |f: &Fixture| f.window.panes[focus].view().top;
+    let (lines, rows) = (301, u32::from(area.h));
+    // Where a press on row `y` of the track puts the view's top, as the frame route's.
+    let expected = |y: u16| {
+        let line = u32::from(y - area.y) * lines / rows;
+        line.saturating_sub(rows / 2).min(lines - rows)
+    };
+    let caret = f.window.panes[focus].view().caret;
+
+    mouse(&mut f, MouseKind::Left, x, area.y + area.h / 2);
+    assert_eq!(top(&f), expected(area.y + area.h / 2));
+    assert!(top(&f) > 100, "about the middle of the file: {}", top(&f));
+    // Its first row is that line's, though its text isn't here yet.
+    let number = (top(&f) + 1).to_string();
+    let row = f.row(area.y);
+    assert!(row.trim_start().starts_with(&number), "{row}");
+    // A drag follows the pointer down the track, and up to its top.
+    mouse(&mut f, MouseKind::Drag, x, area.bottom() - 1);
+    assert_eq!(top(&f), expected(area.bottom() - 1));
+    mouse(&mut f, MouseKind::Drag, x, area.y);
+    assert_eq!(top(&f), 0);
+    mouse(&mut f, MouseKind::Up, x, area.y);
+    assert_eq!(f.window.panes[focus].view().caret, caret, "the caret stays");
+    assert_eq!(f.window.panes[focus].selection(), None);
+
+    // Once let go, a drag is the text's again.
+    mouse(&mut f, MouseKind::Drag, x, area.bottom() - 1);
+    assert_eq!(top(&f), 0);
+
+    // The arrow over it, the text bar over the code.
+    mouse(&mut f, MouseKind::Move, x, area.y + 2);
+    assert_eq!(f.window.pointer(&f.replica), Pointer::Default);
+    mouse(&mut f, MouseKind::Move, area.x + 8, area.y + 2);
+    assert_eq!(f.window.pointer(&f.replica), Pointer::Text);
+}
+
+/// While a language server may still answer (1.39), an answer with no words neither stops the
+/// window asking as the word grows nor closes a list asked for before a word: the language
+/// server may know words no file here has. Once one comes with no more to come, it does.
+#[test]
+fn a_language_server_still_to_answer_keeps_the_window_asking() {
+    let mut f = fixture("let counter = 1;\nc");
+    let out = f.window.resize(&mut f.replica, (80, 12));
+    f.take(out);
+    f.replica.minor = 39;
+    let asks = |f: &Fixture| {
+        (f.acts().into_iter())
+            .filter(|act| matches!(act.action, Action::Suggest { .. }))
+            .count()
+    };
+    let last = |f: &Fixture| f.acts().last().unwrap().serial;
+    // The server's answer, after the splices of the edits it took before the ask.
+    let mut confirmed = 0;
+    let mut answer = |f: &mut Fixture, typed: u32, more: bool| {
+        let through = f.acts().last().unwrap().serial;
+        let taken: Vec<(u64, u64, u64, String)> = (f.acts().into_iter())
+            .filter(|act| act.serial > confirmed && act.serial <= through)
+            .filter_map(|act| match &act.action {
+                Action::Edit { at, remove, insert } => {
+                    Some((act.serial, *at, *remove, insert.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        confirmed = confirmed.max(through);
+        let mut changes: Vec<Change> = (taken.into_iter())
+            .map(|(serial, at, remove, insert)| f.splice(at, remove, &insert, serial))
+            .collect();
+        changes.push(Change::Suggestions {
+            id: A,
+            typed,
+            items: Vec::new(),
+            more,
+        });
+        f.batch(through, changes);
+    };
+    f.key(Key::Down, false);
+    f.key(Key::End, false);
+
+    // None yet, with more to come: the next letter asks again.
+    f.key(Key::Char('q'), false);
+    assert_eq!(asks(&f), 1);
+    answer(&mut f, 2, true);
+    f.key(Key::Char('z'), false);
+    assert_eq!(asks(&f), 2, "a language server may still know it");
+    // None, and no more to come: typing on doesn't ask.
+    answer(&mut f, 3, false);
+    f.key(Key::Char('z'), false);
+    assert_eq!(asks(&f), 2);
+
+    // Asked for with Ctrl+Space before a word, none yet keeps the list waiting; none and no
+    // more closes it.
+    f.key(Key::Home, false);
+    f.key(Key::Char(' '), true);
+    assert_eq!(asks(&f), 3);
+    let asked = last(&f);
+    answer(&mut f, 0, true);
+    assert!(
+        f.window.suggesting.is_some(),
+        "waits for the language server"
+    );
+    assert!(f.window.suggest_area().is_none(), "nothing to show yet");
+    assert_eq!(last(&f), asked);
+    answer(&mut f, 0, false);
+    assert!(f.window.suggesting.is_none());
+}
+
+/// A measure with pictures whose rows are Cellix's own, taller than the terminal's line.
+struct Airy;
+
+impl cellix_render::Measure for Airy {
+    fn advances(&self, text: &str, font: cellix_render::Font) -> std::rc::Rc<Vec<f32>> {
+        CellMeasure.advances(text, font)
+    }
+
+    fn in_cells(&self) -> bool {
+        false
+    }
+
+    fn row_air(&self) -> f32 {
+        1.5
+    }
+}
+
+/// A window's grid says its rows are roomy where its measure's are, as the frame route's
+/// does, so a field or a button stands in the middle of its row rather than drawn for a
+/// terminal's short line: Settings' filter stood 4 px from its edge without it.
+#[test]
+fn a_window_grid_is_roomy_where_its_rows_are() {
+    let mut f = fixture("hello\n");
+    f.window.draw(&f.replica, &mut f.grid, &Airy);
+    assert!(f.grid.roomy, "rows of Cellix's own");
+    f.window.draw(&f.replica, &mut f.grid, &Pictures);
+    assert!(!f.grid.roomy, "the terminal's line");
+}
+
+/// Ctrl and a reported digit shows that tab of the row, Ctrl+9 the last, past the last
+/// nothing, by the default keymap the window reads its keys through (#139, 1.38).
+#[test]
+fn ctrl_and_a_digit_shows_that_tab() {
+    let mut f = fixture("a\n");
+    assert_eq!(f.window.active(), Some(A));
+    f.key(Key::Number(2), true);
+    assert_eq!(f.window.active(), Some(B));
+    f.key(Key::Number(1), true);
+    assert_eq!(f.window.active(), Some(A));
+    f.key(Key::Number(9), true);
+    assert_eq!(f.window.active(), Some(B));
+    f.key(Key::Number(5), true);
+    assert_eq!(f.window.active(), Some(B), "past the last");
+}
+
+/// The keys the shell carries for the window's view are its keys (1.38): one the person
+/// bound runs its command, the default it replaced no longer does, and the palette shows the
+/// person's key beside the command, as a frame window's does.
+#[test]
+fn the_views_bindings_are_the_windows_keys() {
+    let mut f = fixture("one\ntwo\n");
+    let out = f.window.resize(&mut f.replica, (80, 24));
+    f.take(out);
+    let serial = f.window.serial;
+    let mut keybindings = std::collections::BTreeMap::new();
+    keybindings.insert("Edit: Undo".to_string(), vec!["Ctrl+Shift+8".to_string()]);
+    f.batch(
+        serial,
+        vec![Change::Shell(Shell {
+            revision: 3,
+            tabs: f.replica.shell.tabs.clone(),
+            active: Some(A),
+            keybindings,
+            ..Shell::default()
+        })],
+    );
+    let undo = |f: &Fixture| {
+        (f.acts().iter())
+            .filter(|a| matches!(&a.action, Action::Command(id) if id == "undo"))
+            .count()
+    };
+    let ctrl = |shift| Mods {
+        ctrl: true,
+        shift,
+        ..Mods::default()
+    };
+    let press = |f: &mut Fixture, key, mods| {
+        f.input(Input::Key {
+            key,
+            mods,
+            repeat: false,
+        })
+    };
+    press(&mut f, Key::Char('8'), ctrl(true));
+    assert_eq!(undo(&f), 1, "the person's key");
+    press(&mut f, Key::Char('z'), ctrl(false));
+    assert_eq!(undo(&f), 1, "the default it replaced");
+    press(&mut f, Key::Char('p'), ctrl(true));
+    f.input(Input::Text("undo".into()));
+    let shown = (0..24).map(|y| f.row(y)).collect::<Vec<_>>().join("\n");
+    assert!(
+        shown.contains("Edit: Undo") && shown.contains("Ctrl+Shift+8"),
+        "{shown}"
+    );
+    assert!(!shown.contains("Ctrl+Z"), "{shown}");
+}
+
+/// Compass's Open (1.38): a press on a project's file in its page, here a section of the
+/// paper, asks the server to open it from that project's folder at the section's line, and
+/// the page makes way for the file, which comes to the front as the server says (as 1.33's
+/// `Opened`). A server before 1.38 can't, and the window says so, leaving the page up.
+#[test]
+fn a_projects_file_pressed_in_compass_is_opened_by_the_server() {
+    use cellix_wire::WireCommand;
+    use cellix_wire::compass::{Kind, Press, Research, Section};
+    use cellix_wire::state::COMPASS;
+
+    let mut f = fixture("alpha\nbeta\n");
+    let out = f.window.resize(&mut f.replica, (120, 70));
+    f.take(out);
+    let (mut shown, root) = crate::compass::tests::shown();
+    shown.projects[0].kind = Kind::Research;
+    shown.projects[0].research = Some(Research {
+        paper: Some("paper/main.md".into()),
+        manuscript: vec![Section {
+            title: "Method".into(),
+            file: "paper/main.md".into(),
+            line: 12,
+            words: 300,
+            todo: false,
+            empty: false,
+            out_of_date: false,
+        }],
+        ..Research::default()
+    });
+    f.batch(0, vec![Change::Compass(Box::new(shown))]);
+    let foot = 69;
+    let open_page = |f: &mut Fixture| {
+        let button = at_words(f, foot, "Compass").expect("the button");
+        f.press(button, foot);
+        let y = (2..foot)
+            .find(|y| f.row(*y).trim_start().starts_with("sync"))
+            .unwrap_or_else(|| panic!("a row for sync: {}", f.grid.text()));
+        let x = at_words(f, y, "sync").unwrap();
+        f.press(x + 1, y);
+        // The paper is in the Research view.
+        let tabs = (2..foot)
+            .find(|y| f.row(*y).contains("Brief") && f.row(*y).contains("Research"))
+            .unwrap_or_else(|| panic!("the views: {}", f.grid.text()));
+        let x = at_words(f, tabs, "Research").unwrap();
+        f.press(x + 1, tabs);
+        (2..foot)
+            .find(|y| f.row(*y).contains("› Method"))
+            .unwrap_or_else(|| panic!("the paper's section: {}", f.grid.text()))
+    };
+    let opens = |f: &Fixture| -> Vec<Press> {
+        (f.acts().into_iter())
+            .filter(|a| a.target == COMPASS)
+            .filter_map(|a| match &a.action {
+                Action::Compass(press @ Press::Open { .. }) => Some(press.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // Before 1.38 it says it can't, and the page stays.
+    f.replica.minor = 33;
+    let y = open_page(&mut f);
+    let x = at_words(&f, y, "Method").unwrap();
+    f.press(x, y);
+    assert!(opens(&f).is_empty());
+    assert!(
+        f.grid
+            .text()
+            .contains("isn't in this window with this server yet"),
+        "{}",
+        f.grid.text()
+    );
+    assert!(f.row(0).contains("Compass: sync"), "{:?}", f.row(0));
+    f.key(Key::Esc, false);
+
+    f.sent.clear();
+    f.replica.minor = cellix_wire::compass::OPEN_SINCE;
+    let y = open_page(&mut f);
+    let x = at_words(&f, y, "Method").unwrap();
+    f.press(x, y);
+    assert_eq!(
+        opens(&f),
+        [Press::Open {
+            root,
+            file: "paper/main.md".into(),
+            line: Some(12),
+            evidence: false,
+        }]
+    );
+    assert_eq!(
+        commands(&f),
+        [
+            WireCommand::ShowCompass(true),
+            WireCommand::ShowCompass(false)
+        ]
+    );
+    assert!(
+        f.row(0).contains("a.txt"),
+        "the file's tabs: {:?}",
+        f.row(0)
+    );
+}
+
+/// A secondary press on a web address in a program's output opens the frame route's menu under
+/// the pointer, with Open Link and Copy Link, as on frames; on what looks like a file, Open
+/// File and Copy Path. Open Link asks the server to open it, as a Ctrl+press does, and Copy
+/// Link puts it on the clipboard. While it's open the menu takes the keys: Down and Enter pick,
+/// Esc closes it. A secondary press on a plain word opens none.
+#[test]
+fn a_secondary_press_on_a_link_in_a_programs_output_opens_its_menu() {
+    use cellix_wire::state::program::{Line, Row, Span};
+    let mut f = with_program();
+    f.replica.minor = 33;
+    let generation = (f.sent.iter().rev())
+        .find_map(|m| match m {
+            ClientMsg::Watch(w) if w.id == PROGRAM => Some(w.generation),
+            _ => None,
+        })
+        .unwrap();
+    let line = |at, text: &str| Line {
+        at,
+        row: Row {
+            spans: vec![Span {
+                text: text.into(),
+                ..Span::default()
+            }],
+        },
+    };
+    f.batch(
+        0,
+        vec![Change::Lines {
+            id: PROGRAM,
+            generation,
+            lines: vec![
+                line(1, "see https://example.com/term/a now"),
+                line(2, "error at src/b.txt:3 here"),
+            ],
+        }],
+    );
+    let body = f.window.layout().side.unwrap().body;
+    let at = |column: u16, line: u16| (body.x + column, body.y + line);
+    let mouse = |f: &mut Fixture, kind, (x, y): (u16, u16)| {
+        f.input(Input::Mouse {
+            kind,
+            steps: 1,
+            x: f32::from(x) + 0.5,
+            y: f32::from(y) + 0.5,
+            mods: Mods::default(),
+        });
+    };
+    let labels = |f: &Fixture| f.window.menu.as_ref().map(|m| m.labels());
+
+    mouse(&mut f, MouseKind::Right, at(10, 1));
+    assert_eq!(
+        labels(&f),
+        Some(vec!["Open Link".to_string(), "Copy Link".to_string()])
+    );
+    f.draw();
+    let area = f.window.menu.as_ref().unwrap().area();
+    assert_eq!(area.y, at(10, 1).1 + 1, "under the pointer");
+    assert!(f.row(area.y).contains("Open Link"), "{}", f.row(area.y));
+    assert!(f.row(area.y + 1).contains("Copy Link"));
+    mouse(&mut f, MouseKind::Move, (area.x + 2, area.y));
+    assert_eq!(
+        f.window.pointer(&f.replica),
+        cellix_wire::Pointer::Default,
+        "the arrow, as over a frame's menu"
+    );
+
+    // A press on Copy Link.
+    mouse(&mut f, MouseKind::Left, (area.x + 2, area.y + 1));
+    assert_eq!(
+        f.copied.last().map(String::as_str),
+        Some("https://example.com/term/a")
+    );
+    assert!(f.window.menu.is_none());
+    assert_eq!(f.window.said.as_deref(), Some("Copied the link"));
+
+    // Down and Enter on Open Link: the server opens it, as for a Ctrl+press.
+    mouse(&mut f, MouseKind::Right, at(10, 1));
+    let sent = f.acts().len();
+    f.key(Key::Down, false);
+    f.key(Key::Enter, false);
+    let act = f.acts().last().copied().cloned().unwrap();
+    assert_eq!(f.acts().len(), sent + 1);
+    assert_eq!(
+        (act.target, act.action),
+        (
+            PROGRAM,
+            Action::OpenFrom {
+                name: "https://example.com/term/a".into(),
+                line: None
+            }
+        )
+    );
+    assert!(f.window.menu.is_none());
+
+    // A file's name, and Esc.
+    mouse(&mut f, MouseKind::Right, at(12, 2));
+    assert_eq!(
+        labels(&f),
+        Some(vec!["Open File".to_string(), "Copy Path".to_string()])
+    );
+    let sent = f.acts().len();
+    f.key(Key::Esc, false);
+    assert!(f.window.menu.is_none());
+    assert_eq!(f.acts().len(), sent, "Esc only closes it");
+
+    // A plain word.
+    mouse(&mut f, MouseKind::Right, at(1, 1));
+    assert!(f.window.menu.is_none());
 }

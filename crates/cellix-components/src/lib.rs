@@ -16,6 +16,7 @@ pub mod links;
 pub mod look;
 pub mod markdown;
 pub mod measures;
+pub mod menu;
 pub mod palette;
 pub mod ports;
 pub mod remote;

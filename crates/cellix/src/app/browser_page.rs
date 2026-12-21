@@ -188,7 +188,51 @@ mod tests {
         app.view.browser_actions = true;
         app.view.browser_computer = true;
         app.view.browser_checks = true;
+        app.view.browser_audits = true;
         assert!(ask(&mut app, emulate()).is_none());
         assert!(app.take_outgoing(0).browser_action.is_some());
+    }
+
+    #[test]
+    fn a_desktop_before_the_audits_is_told_so_at_once() {
+        use cellix_wire::browser::{
+            Action, Verb,
+            computer::{Audit, Input},
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let ask = |app: &mut App, audit| {
+            let (reply, got) = std::sync::mpsc::channel();
+            let json = serde_json::to_string(&Action {
+                tab: None,
+                verb: Verb::Computer {
+                    input: Input::Audit { audit },
+                },
+            })
+            .unwrap();
+            app.browser_action(&json, Instant::now() + Duration::from_secs(60), reply);
+            got.try_recv().ok()
+        };
+        let mut app = App::new(dir.path().to_owned(), (100, 30));
+        app.view.native_browser = true;
+        app.view.browser_actions = true;
+        app.view.browser_computer = true;
+        app.view.browser_checks = true;
+        let refused = ask(&mut app, Audit::Layout).expect("answered without waiting");
+        assert!(
+            refused.contains("Update Desktop to audit pages"),
+            "{refused}"
+        );
+        assert!(app.take_outgoing(0).browser_action.is_none());
+        // One action is in flight at a time, so each audit gets its own window.
+        for audit in [Audit::Failures, Audit::Layout, Audit::Axe] {
+            let mut app = App::new(dir.path().to_owned(), (100, 30));
+            app.view.native_browser = true;
+            app.view.browser_actions = true;
+            app.view.browser_computer = true;
+            app.view.browser_checks = true;
+            app.view.browser_audits = true;
+            assert!(ask(&mut app, audit).is_none());
+            assert!(app.take_outgoing(0).browser_action.is_some());
+        }
     }
 }

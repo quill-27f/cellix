@@ -10,11 +10,14 @@
 mod chrome;
 mod compass;
 mod finding;
+mod link_menu;
 mod palette;
 mod pane;
 mod prediction;
 mod program;
 mod question;
+mod scrollbar;
+mod settings;
 mod side;
 mod suggesting;
 mod tree;
@@ -22,18 +25,22 @@ mod tree;
 use std::collections::HashMap;
 
 use cellix_render::{Bounds, Grid, Measure, Rect, Rgb, Style};
+use cellix_wire::settings::SETTINGS_MINOR;
 use cellix_wire::state::{Act, Action, Lines, ObjectId, Refused, Reply, SHELL, Token};
 use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind, Pointer};
 
 pub use chrome::Chrome;
 pub use compass::CompassPart;
 pub use finding::Finding;
+pub use link_menu::LinkPick;
 pub use palette::Palette;
 pub use pane::{DocView, Pane, Place};
 pub use prediction::{Pending, Prediction};
 pub use program::{Named, ProgramPart, Said};
 pub use question::Asking;
 pub use question::WAIT as QUESTION_WAIT;
+pub use settings::SettingsPart;
+
 pub use side::{Side, SideArea};
 pub use suggesting::Suggesting;
 pub use tree::{Item, Pressed, Tree};
@@ -95,6 +102,8 @@ pub enum Hit {
     Find,
     /// The list of words at the caret (1.33).
     Suggest,
+    /// The Settings page, where the files stand (1.37).
+    Settings,
 }
 
 /// What the window hands its client.
@@ -171,8 +180,20 @@ pub struct Window {
     pub compass: CompassPart,
     /// Find in the file in front, while its bar shows (1.33).
     pub finding: Option<Finding>,
+    /// The pane whose scrollbar a press started a drag on, until the button comes up.
+    scrolling: Option<usize>,
     /// Words that complete the one being typed, while asked for or shown (1.33).
     pub suggesting: Option<Suggesting>,
+    /// The Settings page, while it's open in this window (1.37).
+    pub settings: Option<SettingsPart>,
+    /// What its keys do: the view's bindings the shell carries (1.38), over cellix-input's
+    /// defaults, as the frame App reads its keys.
+    pub bindings: crate::keys::Bindings,
+    /// The bindings `bindings` was made from, to make it again only when they change.
+    bound: std::collections::BTreeMap<String, Vec<String>>,
+    /// The menu a secondary press opened on what a program's output names, while it's open.
+    pub menu: Option<crate::menu::Menu<LinkPick>>,
+
     /// Where it stood on the server before, to stand there again once this one lists its
     /// tabs.
     kept: Option<Kept>,
@@ -259,7 +280,13 @@ impl Window {
             palette: Palette::default(),
             compass: CompassPart::default(),
             finding: None,
+            scrolling: None,
             suggesting: None,
+            settings: None,
+            bindings: crate::keys::Bindings::default(),
+            bound: std::collections::BTreeMap::new(),
+            menu: None,
+
             kept: None,
             waiting: Vec::new(),
             waiting_for: None,
@@ -503,6 +530,14 @@ impl Window {
                 self.opening = None;
             }
             self.resume(replica);
+            if self.bound != replica.shell.keybindings {
+                self.bound = replica.shell.keybindings.clone();
+                let set = (self.bound.iter())
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect();
+                self.bindings = crate::keys::Bindings::new(&set);
+                self.palette.keybindings = set;
+            }
             self.side.take_programs(&replica.shell.programs);
             let programs = &replica.shell.programs;
             self.programs
@@ -515,6 +550,9 @@ impl Window {
         }
         if let Some(opened) = applied.opened {
             self.going = Some(opened);
+        }
+        if applied.settings {
+            self.take_settings(replica);
         }
         self.go(replica);
         self.found(replica, applied);
@@ -766,6 +804,9 @@ impl Window {
         };
         let (w, h) = self.size;
         *grid = Grid::new(w, h, theme.text);
+        // Rows of Cellix's own, taller than the terminal's line, as the frame route's grid
+        // says: a field or a button then stands in the middle of its row.
+        grid.roomy = crate::measures::roomy(measure);
         self.hits.clear();
         let layout = self.layout();
         let active = self.active();
@@ -773,9 +814,13 @@ impl Window {
         if let Some(area) = layout.tree {
             (self.tree).draw(look, replica, area, hover, grid, &mut self.hits);
         }
+        // Settings stands where the files do, alone on the tab row, while it's open (1.37),
+        // over Compass's page if that's open too: it was opened over it.
+        let settings = self.draw_settings(look, replica, layout.tabs, grid);
         // Compass's page, while it's open, is the tab in front and has the panes' room.
-        let compass = self.draw_compass(look, replica, &layout, grid);
-        if !compass {
+        let compass = !settings && self.draw_compass(look, replica, &layout, grid);
+        let page = settings || compass;
+        if !page {
             (self.chrome).draw_tabs(
                 look,
                 replica,
@@ -787,7 +832,7 @@ impl Window {
             );
         }
         for (i, area) in layout.panes.iter().enumerate() {
-            if compass {
+            if page {
                 self.panes[i].set_area(*area);
                 continue;
             }
@@ -837,7 +882,7 @@ impl Window {
         // As the frame route's status row: what's said at the left, where the caret is at the
         // right, and no path, which the tab names.
         let mut caret = String::new();
-        if active.is_some() && !compass {
+        if active.is_some() && !page {
             let view = self.panes[self.focus].view();
             let (line, column) = view.caret;
             // An edit the server hasn't answered yet.
@@ -883,6 +928,10 @@ impl Window {
             crate::suggest::draw(grid, area, list, self.hover, &theme);
             self.hits.insert(0, (area, Hit::Suggest));
         }
+        // A link's menu, over everything but the palette and the question, as on frames.
+        if let Some(menu) = &self.menu {
+            menu.draw(grid, menu.pointer, &theme);
+        }
         let hover = self.hover.map(|(x, _)| (x, self.pointer.1));
         let screen = self.palette_screen(measure);
         (self.palette).draw(grid, screen, hover, (measure, &theme));
@@ -894,7 +943,7 @@ impl Window {
     /// The pointer for what's under it, as the frame route's (`App::pointer`): a bar over the
     /// editor's text and a program's, a hand over what a press acts on (the tab rows and the
     /// tree), the two-way arrow on the side pane's line and while it's dragged, and the arrow
-    /// elsewhere and while a question or the palette stands over the window. Clients ask for
+    /// elsewhere and while a question, the palette or a menu stands over the window. Clients ask for
     /// it after each input.
     pub fn pointer(&self, replica: &Replica) -> Pointer {
         if self.side.dragging {
@@ -903,7 +952,7 @@ impl Window {
         let Some((x, y)) = self.hover else {
             return Pointer::Default;
         };
-        if question::asked(replica).is_some() || self.palette.is_open() {
+        if question::asked(replica).is_some() || self.palette.is_open() || self.menu.is_some() {
             return Pointer::Default;
         }
         let layout = self.layout();
@@ -922,14 +971,28 @@ impl Window {
             // as the frame route's.
             Some(Hit::Find) => {
                 let area = self.find_area().unwrap_or_default();
-                let (field, switches, ..) = crate::find::layout(area, false);
-                if field.contains(x, y) && x < switches {
+                let find = self.finding.as_ref().map(|f| &f.find);
+                let chevron = find.is_some_and(crate::find::Find::replaces);
+                let (field, switches, ..) = crate::find::layout(area, chevron);
+                // The replace row's box is as wide as the query's, straight under it.
+                let replacing = find.is_some_and(|f| f.replace.is_some());
+                let with = Rect::new(field.x, area.y + 1, field.w, 1);
+                if (field.contains(x, y) && x < switches) || (replacing && with.contains(x, y)) {
                     Pointer::Text
                 } else {
                     Pointer::Default
                 }
             }
             Some(Hit::Text { .. }) => Pointer::Text,
+            // A hand over what a press on the page does, the arrow elsewhere on it.
+            Some(Hit::Settings) => {
+                let area = self.settings_area().unwrap_or_default();
+                let page = self.settings.as_ref().map(|part| &part.page);
+                match page.and_then(|page| page.control_at(area, x, y)) {
+                    Some(_) => Pointer::Pointer,
+                    None => Pointer::Default,
+                }
+            }
             Some(_) => Pointer::Pointer,
             None if over(layout.tabs)
                 || layout.tree.is_some_and(over)
@@ -941,6 +1004,8 @@ impl Window {
             None if self.compass.is_open() && Self::compass_area(&layout).is_some_and(over) => {
                 Pointer::Default
             }
+            // The arrow over a scrollbar, as over the frame route's.
+            None if self.scrollbar_at(x, y).is_some() => Pointer::Default,
             None if layout.panes.iter().any(|p| over(*p))
                 || layout.side.is_some_and(|s| over(s.body)) =>
             {
@@ -1025,13 +1090,24 @@ impl Window {
             out.extend(self.watch(replica));
             return out;
         }
+        // A link's menu takes every key and press while it's open.
+        if let Some(mut out) = self.menu_input(replica, input) {
+            out.extend(self.watch(replica));
+            return out;
+        }
+        // The Settings page's, where the files stand (1.37), over Compass's if that's open
+        // too; the side pane's keys and presses it leaves to the side pane.
+        if let Some(mut out) = self.settings_input(replica, input, measure) {
+            out.extend(self.watch(replica));
+            return out;
+        }
         // Compass's page's, while it's open: its keys never edit the file under it.
         if let Some(mut out) = self.compass_input(replica, input, measure) {
             out.extend(self.watch(replica));
             return out;
         }
         // The side pane's, after the question's and the palette's, before the editor's.
-        if let Some(mut out) = self.side_input(replica, input) {
+        if let Some(mut out) = self.side_input(replica, input, measure) {
             self.lay_out();
             self.clamp(replica);
             out.extend(self.watch(replica));
@@ -1140,7 +1216,12 @@ impl Window {
     /// there; keys while it has the keyboard; and presses,
     /// the wheel and drags over it, or on the line beside it. A press elsewhere gives the
     /// keyboard back to the editor. None for what's the editor's.
-    fn side_input(&mut self, replica: &mut Replica, input: &Input) -> Option<Vec<Out>> {
+    fn side_input(
+        &mut self,
+        replica: &mut Replica,
+        input: &Input,
+        measure: &dyn Measure,
+    ) -> Option<Vec<Out>> {
         if let Input::Key {
             key: Key::Char('j'),
             mods,
@@ -1190,6 +1271,12 @@ impl Window {
                             Some(named) => self.open_from(replica, named),
                             None => Vec::new(),
                         })
+                    }
+                    // On what the output names, its menu, as a secondary press on frames.
+                    MouseKind::Right
+                        if over_body && self.open_link_menu(replica, (*x, *y), measure) =>
+                    {
+                        Some(Vec::new())
                     }
                     MouseKind::Left => match self.hit(at.0, at.1) {
                         Some(Hit::SideLine) => {
@@ -1305,46 +1392,20 @@ impl Window {
     }
 
     fn key(&mut self, replica: &mut Replica, key: Key, mods: Mods) -> Vec<Out> {
-        let command = mods.ctrl || mods.cmd;
-        if command {
-            return match key {
-                Key::Char('p' | 'P') if mods.shift => {
-                    self.palette.open();
-                    Vec::new()
-                }
-                Key::Char('f' | 'F') => self.open_find(replica),
-                // Complete, as on frames.
-                Key::Char(' ') if mods.ctrl => self.ask_suggestions(replica, true),
-                Key::Char('s') => self.act(replica, Action::Save),
-                Key::Char('w') => self.act(replica, Action::Close),
-                Key::Char('c') => self.copy(replica).into_iter().collect(),
-                Key::Char('a') => {
-                    match self.active().map(|id| self.shown(replica, id)) {
-                        Some(Some(doc)) if doc.known => self.panes[self.focus].select_all(&doc),
-                        // Its head isn't here yet: Select All waits for it, as typing does.
-                        Some(_) => self.blocked = true,
-                        None => {}
-                    }
-                    Vec::new()
-                }
-                Key::PageDown | Key::Tab => {
-                    let next = self.chrome.step(self.active(), 1);
-                    self.pick(next.or(self.active()));
-                    Vec::new()
-                }
-                Key::PageUp | Key::BackTab => {
-                    let next = self.chrome.step(self.active(), -1);
-                    self.pick(next.or(self.active()));
-                    Vec::new()
-                }
-                _ => Vec::new(),
-            };
+        // What a shortcut does is the view's bindings' say (1.38), as the frame App reads
+        // its keys: the person's first, then cellix-input's defaults unless they replaced them.
+        if mods.ctrl || mods.cmd || mods.alt || matches!(key, Key::F(_)) {
+            let event = cellix_wire::key_event(key, mods);
+            if let Some(command) = self.bindings.command(event)
+                && let Some(out) = self.key_command(replica, command)
+            {
+                return out;
+            }
+        }
+        if mods.ctrl || mods.cmd {
+            return Vec::new();
         }
         match key {
-            Key::F(1) => {
-                self.palette.open();
-                Vec::new()
-            }
             Key::Char(c) => self.type_text(replica, &c.to_string()),
             Key::Enter => self.type_text(replica, "\n"),
             Key::Tab => self.type_text(replica, "    "),
@@ -1370,6 +1431,36 @@ impl Window {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// A command a key is bound to, done here or sent as the palette sends it; None for one
+    /// a state window doesn't do, so the key goes on as it is.
+    fn key_command(
+        &mut self,
+        replica: &mut Replica,
+        command: cellix_input::Command,
+    ) -> Option<Vec<Out>> {
+        use cellix_input::Command;
+        Some(match command {
+            Command::CommandPalette => {
+                self.palette.settings = replica.minor >= SETTINGS_MINOR;
+                self.palette.open();
+                Vec::new()
+            }
+            Command::FindInFile => self.open_find(replica),
+            // Complete, as on frames.
+            Command::Complete => self.ask_suggestions(replica, true),
+            Command::Save => self.act(replica, Action::Save),
+            Command::CloseTab => self.act(replica, Action::Close),
+            Command::Copy => self.copy(replica).into_iter().collect(),
+            Command::ShowTab(n) => {
+                if let Some(id) = self.chrome.nth(n) {
+                    self.pick(Some(id));
+                }
+                Vec::new()
+            }
+            _ => self.run_command(replica, command)?,
+        })
     }
 
     fn total(&self, replica: &Replica, pane: usize) -> u32 {
@@ -1428,6 +1519,21 @@ impl Window {
                 self.panes[pane].scroll(total, lines);
                 Vec::new()
             }
+            // The scrollbar's, as the frame route's: the pane scrolls, and the drag that
+            // follows is the scrollbar's until the button comes up.
+            MouseKind::Left if let Some(pane) = self.scrollbar_at(at.0, at.1) => {
+                self.scrolling = Some(pane);
+                self.scroll_to_row(replica, pane, at.1);
+                Vec::new()
+            }
+            MouseKind::Drag if let Some(pane) = self.scrolling => {
+                self.scroll_to_row(replica, pane, at.1);
+                Vec::new()
+            }
+            MouseKind::Up => {
+                self.scrolling = None;
+                Vec::new()
+            }
             MouseKind::Left => match self.hit(at.0, at.1) {
                 Some(Hit::Tab(id)) => {
                     self.pick(Some(id));
@@ -1456,9 +1562,10 @@ impl Window {
                 }
                 // The side pane's own, which `side_input` took first, and the bar's, which
                 // `find_input` did.
-                Some(Hit::Program(_) | Hit::SideLine | Hit::Find | Hit::Suggest) | None => {
-                    Vec::new()
-                }
+                Some(
+                    Hit::Program(_) | Hit::SideLine | Hit::Find | Hit::Suggest | Hit::Settings,
+                )
+                | None => Vec::new(),
             },
             MouseKind::Drag => {
                 if let Some(Hit::Text { pane, line, column }) = self.hit(at.0, at.1)

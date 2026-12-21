@@ -1178,6 +1178,39 @@ impl Desktop {
                                 self.open(b, None);
                             }
                         }
+                        // An open workspace's server can be started again from its row,
+                        // as when it's hung and its own palette can't answer (#116).
+                        if let Some(i) = index
+                            && !shell
+                            && self.can_restart_server(i)
+                        {
+                            let mut restart = false;
+                            let menu = |ui: &mut Ui| {
+                                if ui.button("Restart Workspace Server").clicked() {
+                                    restart = true;
+                                    ui.close();
+                                }
+                            };
+                            if self.open_row_menu {
+                                // A scene's: the same menu, in egui's menu frame and style,
+                                // where a right press on the row's name opens it. A popup's
+                                // first frame only sizes it, and a scene's picture is of its
+                                // first frame.
+                                egui::Area::new(egui::Popup::default_response_id(&response))
+                                    .order(egui::Order::Foreground)
+                                    .fixed_pos(response.rect.left_center() + vec2(34., 4.))
+                                    .fade_in(false)
+                                    .show(ui.ctx(), |ui| {
+                                        egui::containers::menu::menu_style(ui.style_mut());
+                                        egui::Frame::menu(ui.style()).show(ui, menu);
+                                    });
+                            } else {
+                                response.context_menu(menu);
+                            }
+                            if restart {
+                                self.restart_workspace_server(i, None);
+                            }
+                        }
                     }
                 }
             });

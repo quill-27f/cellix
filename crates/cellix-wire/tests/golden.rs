@@ -138,7 +138,7 @@ fn golden_bytes() -> Vec<u8> {
     cellix_wire::write(&mut out, &view, false).unwrap();
     use cellix_wire::browser::{
         Action, Task, Verb,
-        computer::{Capture, Emulation, Input as Computer},
+        computer::{Audit, Capture, Emulation, Input as Computer},
     };
     for (id, input) in [
         (
@@ -159,6 +159,12 @@ fn golden_bytes() -> Vec<u8> {
                 capture: Capture::Element {
                     selector: "main".into(),
                 },
+            },
+        ),
+        (
+            3,
+            Computer::Audit {
+                audit: Audit::Layout,
             },
         ),
     ] {
@@ -193,6 +199,14 @@ fn golden_bytes() -> Vec<u8> {
     }]);
     cellix_wire::write(&mut out, &forwards, false).unwrap();
     cellix_wire::write(&mut out, &ServerMsg::StopForward(5173), false).unwrap();
+    // A restart keeping sessions, refused while what can't move runs, and asked again ending
+    // it (1.29).
+    for msg in restart_refused() {
+        match msg {
+            Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
+            Either::Server(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
+        };
+    }
     let mut grid = golden_grid();
     grid.tag_since(
         0,
@@ -231,6 +245,10 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_search())
         .chain(golden_suggest())
         .chain(golden_answer_seen())
+        .chain(golden_settings())
+        .chain(golden_bindings())
+        .chain(golden_compass_open())
+        .chain(golden_replace())
     {
         match msg {
             Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
@@ -243,6 +261,27 @@ fn golden_bytes() -> Vec<u8> {
 enum Either {
     Client(ClientMsg),
     Server(ServerMsg),
+}
+
+/// A restart that keeps sessions, the server's answer that it stays and what would end, and
+/// the restart asked again, ending them (1.29).
+fn restart_refused() -> Vec<Either> {
+    vec![
+        Either::Client(ClientMsg::Shutdown {
+            keep_sessions: true,
+            end_unheld: false,
+        }),
+        Either::Server(ServerMsg::Staying {
+            ending: vec![
+                "Claude Code's conversation in api".into(),
+                "the shell in Terminal 2".into(),
+            ],
+        }),
+        Either::Client(ClientMsg::Shutdown {
+            keep_sessions: true,
+            end_unheld: true,
+        }),
+    ]
 }
 
 /// A state window's conversation (1.13): its offer, the server's start and first snapshot,
@@ -455,6 +494,7 @@ fn golden_tree() -> Vec<Either> {
                     root: "golden".into(),
                     branch: Some("main".into()),
                     programs: Vec::new(),
+                    keybindings: Default::default(),
                 }),
                 Change::Folder(Folder {
                     id: TREE,
@@ -921,6 +961,52 @@ fn golden_compass() -> Vec<Either> {
     ]
 }
 
+/// Compass's Open (1.38): a project's file at a line, and a Brief's evidence, and the
+/// document the server opened, to this window.
+fn golden_compass_open() -> Vec<Either> {
+    use cellix_wire::compass::Press;
+    use cellix_wire::state::{Act, Action, COMPASS, Change, Delta};
+    let act = |serial, press| {
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial,
+            target: COMPASS,
+            revision: 0,
+            action: Action::Compass(press),
+        }))
+    };
+    vec![
+        act(
+            1,
+            Press::Open {
+                root: "/work/atlas".into(),
+                file: "docs/PLAN.md".into(),
+                line: Some(4),
+                evidence: false,
+            },
+        ),
+        act(
+            2,
+            Press::Open {
+                root: "/work/atlas".into(),
+                file: "src/sync.rs:18".into(),
+                line: None,
+                evidence: true,
+            },
+        ),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 13,
+            seq: 14,
+            through: 1,
+            changes: vec![Change::Opened {
+                id: 8,
+                line: Some(4),
+            }],
+        })),
+    ]
+}
+
 /// A Ctrl+press on what a program's output names (1.33): a file at a line and a web address,
 /// and the document the server opened for the first, to this window.
 fn golden_open_from() -> Vec<Either> {
@@ -1002,6 +1088,7 @@ fn golden_suggest() -> Vec<Either> {
                     item("count_of", SuggestionKind::Symbol),
                     item("sec:intro", SuggestionKind::Key),
                 ],
+                more: false,
             },
         ),
         act(7, 22, true),
@@ -1012,6 +1099,19 @@ fn golden_suggest() -> Vec<Either> {
                 id: 7,
                 typed: 0,
                 items: Vec::new(),
+                more: false,
+            },
+        ),
+        // None yet, and a language server still to answer (1.39).
+        act(8, 23, false),
+        delta(
+            18,
+            8,
+            Change::Suggestions {
+                id: 7,
+                typed: 2,
+                items: Vec::new(),
+                more: true,
             },
         ),
     ]
@@ -1116,6 +1216,163 @@ fn golden_answer_seen() -> Vec<Either> {
     ]
 }
 
+/// Find's Replace on the match the bar is on, and Replace All (1.39).
+fn golden_replace() -> Vec<Either> {
+    use cellix_wire::state::{Act, Action};
+    let replace = |serial, only| {
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial,
+            target: 31,
+            revision: 4,
+            action: Action::Replace {
+                query: "c(o+)unt".into(),
+                case: true,
+                whole: false,
+                regex: true,
+                with: "t$1tal".into(),
+                only,
+            },
+        }))
+    };
+    vec![replace(4, Some((12, 18))), replace(5, None)]
+}
+
+/// The view's key bindings in the shell (1.38): what the person set or imported, each
+/// command's title with its keys, in place of the defaults.
+fn golden_bindings() -> Vec<Either> {
+    use cellix_wire::state::{Change, Delta, Shell, Tab};
+    let mut keybindings = std::collections::BTreeMap::new();
+    keybindings.insert(
+        "Preferences: Open Settings".to_string(),
+        vec!["Ctrl+Shift+8".to_string()],
+    );
+    keybindings.insert("Edit: Undo".to_string(), Vec::new());
+    vec![Either::Server(ServerMsg::Delta(Delta {
+        epoch: 9,
+        base: 17,
+        seq: 18,
+        through: 8,
+        changes: vec![Change::Shell(Shell {
+            revision: 6,
+            tabs: vec![Tab {
+                id: 7,
+                label: "main.rs".into(),
+                path: "src/main.rs".into(),
+                ..Tab::default()
+            }],
+            active: Some(7),
+            keybindings,
+            ..Shell::default()
+        })],
+    }))]
+}
+
+/// Settings in a state window (1.37): the page the server sends, whole as it changed, a
+/// press on it that changes a setting, another with a word, its close, and that it went.
+fn golden_settings() -> Vec<Either> {
+    use cellix_wire::settings::{
+        CustomAgent, EditorView, Found, Plan, Press, Preview, Section, Shortcut, Shown, Values,
+    };
+    use cellix_wire::state::{Act, Action, Change, Delta, SETTINGS};
+    let act = |serial, action| {
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial,
+            target: SETTINGS,
+            revision: 0,
+            action,
+        }))
+    };
+    let delta = |seq, through, change| {
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: seq - 1,
+            seq,
+            through,
+            changes: vec![change],
+        }))
+    };
+    let shown = Shown {
+        values: Values {
+            theme: "dark".into(),
+            row_height: "standard".into(),
+            interface_size: 100,
+            font: cellix_render::CodeFont::default(),
+            side_pane: "right".into(),
+            keymap: "simple".into(),
+            smooth_scroll: true,
+            motion: true,
+            minimap: false,
+            view: EditorView {
+                bracket_pairs: true,
+                word_wrap: false,
+                sticky_scroll: true,
+            },
+            inlay_hints: true,
+            format_on_save: false,
+            reading_width: true,
+            cursor_blink: true,
+            auto_save: "off".into(),
+            notify: true,
+            default_agent: "auto".into(),
+            compass_summaries: "1".into(),
+            custom_agents: vec!["claude-ds".into()],
+        },
+        found: Found {
+            claude: true,
+            claude_installed: true,
+            servers: vec![true, false],
+            plans: vec![
+                Plan::Run {
+                    shell: "brew install marksman".into(),
+                    says: "Runs brew install marksman".into(),
+                },
+                Plan::Needs {
+                    says: "Needs .NET SDK".into(),
+                    copy: None,
+                },
+            ],
+            ..Found::default()
+        },
+        desktop: true,
+        browser: true,
+        agents: vec![CustomAgent {
+            name: "claude-ds".into(),
+            command: "claude-ds".into(),
+            like: "claude".into(),
+        }],
+        runners: vec![("codex-fast".into(), "codex".into())],
+        missing: Vec::new(),
+        disabled: vec!["gemini".into()],
+        shortcuts: vec![Shortcut {
+            name: "Preferences: Open Settings".into(),
+            keys: vec!["Ctrl+Shift+8".into()],
+            user: true,
+        }],
+        layouts: vec!["Two up".into()],
+        previews: vec![Preview {
+            panes: vec![cellix_render::Rect::new(0, 0, 4, 3)],
+            file: Some(cellix_render::Rect::new(0, 0, 4, 3)),
+        }],
+        layout_default: 0,
+        note: "Saved".into(),
+        installing: Some(Press::InstallServer(1)),
+        failed: None,
+        recording: None,
+        opened: 2,
+        section: Some(Section::Appearance),
+        scope: Some(cellix_wire::SettingsScope::Window),
+    };
+    vec![
+        delta(16, 5, Change::Settings(Box::new(shown))),
+        act(6, Action::Settings(Press::Minimap)),
+        act(7, Action::Settings(Press::Theme("light".into()))),
+        act(8, Action::Close),
+        delta(17, 8, Change::Gone(SETTINGS)),
+    ]
+}
+
 #[test]
 fn the_state_conversation_reads_back_as_it_was_written() {
     for msg in golden_state()
@@ -1128,6 +1385,11 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_search())
         .chain(golden_suggest())
         .chain(golden_answer_seen())
+        .chain(golden_settings())
+        .chain(golden_bindings())
+        .chain(golden_compass_open())
+        .chain(golden_replace())
+        .chain(restart_refused())
     {
         match msg {
             Either::Client(msg) => {
@@ -1265,6 +1527,10 @@ fn the_encoding_of_the_golden_grid_is_unchanged() {
     replay(include_bytes!("golden/wire-1.31.bin"), true);
     replay(include_bytes!("golden/wire-1.32.bin"), true);
     replay(include_bytes!("golden/wire-1.33.bin"), true);
+    replay(include_bytes!("golden/wire-1.35.bin"), true);
+    replay(include_bytes!("golden/wire-1.36.bin"), true);
+    replay(include_bytes!("golden/wire-1.37.bin"), true);
+    replay(include_bytes!("golden/wire-1.38.bin"), true);
 }
 
 fn replay(held: &[u8], regions: bool) {
@@ -1422,8 +1688,8 @@ struct OldShell {
     active: Option<u64>,
 }
 
-/// 1.16's facts on a tab and the shell, and 1.30's programs, are fields a 1.13 window passes
-/// over, and a 1.13 server's shell reads on 1.30 with them at their defaults: neither side
+/// 1.16's facts on a tab and the shell, 1.30's programs and 1.38's key bindings are fields a
+/// 1.13 window passes over, and a 1.13 server's shell reads on 1.30 with them at their defaults: neither side
 /// needs the other's version to read the shell.
 #[test]
 fn a_shell_reads_across_1_13_and_1_16_both_ways() {
@@ -1457,6 +1723,11 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
             mark: None,
             acp: false,
         }],
+        keybindings: [(
+            "Preferences: Open Settings".to_string(),
+            vec!["Ctrl+Shift+8".to_string()],
+        )]
+        .into(),
     };
     let old: OldShell = rmp_serde::from_slice(&rmp_serde::to_vec_named(&new).unwrap()).unwrap();
     assert_eq!(
@@ -1484,6 +1755,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
             root: String::new(),
             branch: None,
             programs: Vec::new(),
+            keybindings: Default::default(),
             ..new
         }
     );
@@ -1626,6 +1898,7 @@ fn a_start_from_before_1_33_reads_as_minor_0() {
     assert_eq!(starts(include_bytes!("golden/wire-1.32.bin")), vec![0]);
     assert_eq!(starts(include_bytes!("golden/wire-1.33.bin")), vec![33]);
     assert_eq!(starts(include_bytes!("golden/wire-1.35.bin")), vec![35]);
+    assert_eq!(starts(include_bytes!("golden/wire-1.39.bin")), vec![39]);
 }
 
 /// A digit pressed with Control (1.28) round-trips; a peer that reads 1.27 and older has no such
@@ -1656,4 +1929,43 @@ fn a_numbered_tabs_key_round_trips_and_is_new_in_1_28() {
         );
         assert_eq!(event.key, cellix_input::Key::Number(n));
     }
+}
+
+/// A `Shutdown` from a peer before 1.29 has no `end_unheld`: it reads as not asking to end what
+/// can't move, which the server then stays for. And `Staying` reads as Unknown to a peer that
+/// doesn't know it, though the server never sends it one.
+#[test]
+fn a_shutdown_from_before_1_29_never_asks_to_end_what_cant_move() {
+    #[derive(Serialize)]
+    enum ClientBefore {
+        Shutdown { keep_sessions: bool },
+    }
+    let bytes = cellix_wire::encode(&ClientBefore::Shutdown {
+        keep_sessions: true,
+    })
+    .unwrap();
+    assert_eq!(
+        cellix_wire::decode::<ClientMsg>(&bytes).unwrap(),
+        ClientMsg::Shutdown {
+            keep_sessions: true,
+            end_unheld: false,
+        }
+    );
+
+    #[derive(serde::Deserialize, Debug, PartialEq)]
+    enum ServerBefore {
+        Bye {
+            reason: cellix_wire::ByeReason,
+        },
+        #[serde(other)]
+        Unknown,
+    }
+    let staying = ServerMsg::Staying {
+        ending: vec!["the shell in Terminal 2".into()],
+    };
+    let bytes = cellix_wire::encode(&staying).unwrap();
+    assert_eq!(
+        cellix_wire::decode::<ServerBefore>(&bytes).unwrap(),
+        ServerBefore::Unknown
+    );
 }

@@ -1,6 +1,6 @@
 //! Drive the same command boundary both Chromium transports use.
 use super::*;
-use cellix_wire::browser::computer::{Capture, Emulation};
+use cellix_wire::browser::computer::{Audit, Capture, Emulation};
 
 #[derive(Default)]
 struct Tab {
@@ -21,6 +21,14 @@ struct Tab {
     /// What the live DevTools session holds right now: the last value of each override that
     /// is not back to the browser's own.
     live: std::collections::BTreeMap<&'static str, Value>,
+    /// What the page's layout measurement answers, less its `limit`, which it is asked for.
+    layout: Value,
+    /// The requests the page's record holds that failed.
+    failed: Value,
+    /// What the axe wrapper answers.
+    axe: Value,
+    /// A page whose console and log hold nothing.
+    quiet: bool,
 }
 
 impl Transport for Tab {
@@ -40,6 +48,29 @@ impl Transport for Tab {
                         json!([900, 600, 2, 5, 170])
                     }
                     _ if self.private => json!({"error":"private"}),
+                    "document.documentElement.clientWidth" => json!(900),
+                    e if e.contains("layout-shift") => {
+                        assert_eq!(params["awaitPromise"], true);
+                        let limit: f64 = e
+                            .rsplit('(')
+                            .next()
+                            .unwrap()
+                            .trim_end_matches(')')
+                            .parse()
+                            .unwrap();
+                        let mut m = self.layout.clone();
+                        m["limit"] = json!(limit);
+                        m
+                    }
+                    e if e.contains("axe.run") => {
+                        assert_eq!(params["awaitPromise"], true);
+                        assert!(
+                            e.contains("axe v4."),
+                            "the vendored library is part of what is run"
+                        );
+                        self.axe.clone()
+                    }
+                    e if e.contains("responseStatus") => self.failed.clone(),
                     e if e.contains("\"measure\":true") => json!({"box":[10.0,20.0,110.0,70.0]}),
                     _ => json!({"x":44,"y":56}),
                 };
@@ -92,6 +123,28 @@ impl Transport for Tab {
                         self.live.insert(key, params);
                     }
                 }
+                json!({})
+            }
+            "Runtime.enable" if self.quiet => json!({}),
+            "Log.enable" if self.quiet => json!({}),
+            "Runtime.enable" => {
+                let mut feed = |data: Value| self.console.event(&data);
+                feed(
+                    json!({"method":"Runtime.executionContextCreated","params":{"context":{"id":7,"auxData":{"frameId":"root","isDefault":true}}}}),
+                );
+                feed(
+                    json!({"method":"Runtime.consoleAPICalled","params":{"type":"log","executionContextId":7,"args":[{"value":"hello"}]}}),
+                );
+                feed(
+                    json!({"method":"Runtime.consoleAPICalled","params":{"type":"error","executionContextId":7,"args":[{"value":"boom"}]}}),
+                );
+                feed(
+                    json!({"method":"Runtime.exceptionThrown","params":{"exceptionDetails":{"executionContextId":7,"text":"Uncaught","exception":{"description":"TypeError: x is undefined"}}}}),
+                );
+                json!({})
+            }
+            "Log.enable" => {
+                self.console.event(&json!({"method":"Log.entryAdded","params":{"entry":{"level":"error","source":"network","text":"Failed to load resource: 404","url":"https://example.org/x.css"}}}));
                 json!({})
             }
             "Page.getLayoutMetrics" => {
@@ -773,5 +826,141 @@ fn a_browser_that_does_not_keep_the_scheme_between_actions_does_not_say_it_does(
         e.summary_for(false),
         "390×844 · dark in actions · reduced motion in actions · CPU ÷4",
         "size and CPU hold between actions; the media settings do not"
+    );
+}
+
+fn audit(tab: &mut Tab, audit: Audit) -> String {
+    computer(tab, Input::Audit { audit }).unwrap()
+}
+
+fn phone_with_content(width: u32) -> Tab {
+    let mut tab = Tab {
+        layout: json!({"content":width,"inner":width,"offenders":[["main > table.wide",10,width]],
+            "shift":120,"shifts":2,"worst":[[90,"main > img.hero"]],
+            "timing":{"ttfb":12,"dom":300,"load":410,"fcp":150,"lcp":220}}),
+        ..Tab::default()
+    };
+    tab.media.viewport = Some((390, 844, 300, true, true));
+    tab
+}
+
+#[test]
+fn overflow_is_measured_against_the_emulated_width_not_the_pages_own() {
+    // A phone layout is as wide as the content, so the page reports `inner` = 520 and would
+    // see nothing wrong; the audit compares with the 390 the tab is emulating.
+    let said = audit(&mut phone_with_content(520), Audit::Layout);
+    assert!(
+        said.contains("Overflow: the content is 520 px wide in 390 px"),
+        "{said}"
+    );
+    assert!(said.contains("main > table.wide  10 to 520 px"), "{said}");
+    assert!(said.contains("Layout shift: 0.120 in 2 shifts"), "{said}");
+    assert!(said.contains("0.090  main > img.hero"), "{said}");
+    assert!(said.contains("first byte 12 ms, first paint 150 ms, largest paint 220 ms, DOM ready 300 ms, load 410 ms"), "{said}");
+}
+
+#[test]
+fn content_that_fits_the_emulated_width_is_no_overflow() {
+    let said = audit(&mut phone_with_content(390), Audit::Layout);
+    assert!(
+        said.starts_with("No overflow: the content is 390 px wide in 390 px"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_tab_that_isnt_emulating_is_measured_against_its_own_window() {
+    let mut tab = phone_with_content(1000);
+    tab.media.viewport = None;
+    let said = audit(&mut tab, Audit::Layout);
+    assert!(
+        said.contains("Overflow: the content is 1000 px wide in 900 px"),
+        "{said}"
+    );
+}
+
+#[test]
+fn failures_are_the_console_errors_exceptions_and_requests_that_did_not_answer() {
+    let mut tab = Tab {
+        failed: json!([[404, "/x.css"], ["no answer", "/api"]]),
+        ..Tab::default()
+    };
+    let said = audit(&mut tab, Audit::Failures);
+    assert!(said.starts_with("5 failures"), "{said}");
+    for line in [
+        "error  boom",
+        "exception  TypeError: x is undefined",
+        "log-error  Failed to load resource: 404 https://example.org/x.css",
+        "request  404  /x.css",
+        "request  no answer  /api",
+    ] {
+        assert!(said.contains(line), "{line} missing: {said}");
+    }
+    assert!(
+        !said.contains("hello"),
+        "a plain log is not a failure: {said}"
+    );
+}
+
+#[test]
+fn a_page_with_no_failures_says_so() {
+    let mut tab = Tab {
+        failed: json!([]),
+        quiet: true,
+        ..Tab::default()
+    };
+    assert_eq!(
+        audit(&mut tab, Audit::Failures),
+        "No failures: no console errors, exceptions or failed requests"
+    );
+}
+
+#[test]
+fn axe_findings_come_with_the_boxes_of_the_elements() {
+    let mut tab = Tab {
+        axe: json!({"version":"4.11.4","violations":[
+            {"id":"color-contrast","impact":"serious","help":"Elements must have sufficient color contrast","total":7,
+             "nodes":[{"target":"main > p.faint","box":[10,200,300,24],"why":"Element has insufficient color contrast of 2.1"}]},
+            {"id":"image-alt","impact":"critical","help":"Images must have alternative text","total":1,
+             "nodes":[{"target":"img.hero","box":null,"why":""}]}]}),
+        ..Tab::default()
+    };
+    let said = audit(&mut tab, Audit::Axe);
+    assert!(said.starts_with("axe 4.11.4: 2 violations"), "{said}");
+    assert!(
+        said.contains(
+            "serious  color-contrast  7 elements  Elements must have sufficient color contrast"
+        ),
+        "{said}"
+    );
+    assert!(
+        said.contains(
+            "  main > p.faint  [10 200 300 24]\n    Element has insufficient color contrast of 2.1"
+        ),
+        "{said}"
+    );
+    assert!(
+        said.ends_with("\n  img.hero"),
+        "an element with no box says no place: {said}"
+    );
+}
+
+#[test]
+fn a_page_axe_finds_nothing_wrong_with_says_so() {
+    let mut tab = Tab {
+        axe: json!({"version":"4.11.4","violations":[]}),
+        ..Tab::default()
+    };
+    assert_eq!(audit(&mut tab, Audit::Axe), "axe 4.11.4: no violations");
+}
+
+#[test]
+fn the_vendored_axe_is_the_unmodified_release_with_its_licence() {
+    let source = include_str!("axe.min.js");
+    assert!(
+        source.starts_with("/*! axe v4.11.4\n * Copyright (c) 2015 - 2026 Deque Systems, Inc.")
+    );
+    assert!(
+        include_str!("LICENSE-axe-core.txt").starts_with("Mozilla Public License, version 2.0")
     );
 }
