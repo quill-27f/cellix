@@ -61,20 +61,14 @@ fn desktop_starts_the_approved_project_lead_in_local_and_ssh_workspaces() {
 home="$(dirname "$0")"
 exec env -i HOME="$home" PATH="$home:/usr/bin:/bin" XDG_CACHE_HOME="$home/cache" SHELL=/bin/sh CELLIX_SHELL_PATH=read "$home/program" "$@""#,
         );
-        // Its server is stopped as the person stops one, once the test is done or failed:
-        // Cellix ends nothing by itself, and a server stays a moment after its folder goes.
-        struct Stop(std::path::PathBuf, std::path::PathBuf);
-        impl Drop for Stop {
-            fn drop(&mut self) {
-                let _ = std::process::Command::new(&self.0)
-                    .args(["server", "stop"])
-                    .arg(&self.1)
-                    .arg("--yes")
-                    .stdin(std::process::Stdio::null())
-                    .output();
-            }
-        }
-        let _stop = Stop(home.join("cellix"), root.clone());
+        // Cellix ends nothing by itself, so the test ends what it started before its home goes,
+        // done or failed: the folder's server, and the leads in it. Removed while that server
+        // still wrote to its cache, the home stayed with `done` gone, and a lead waited for it
+        // for good, its server with it (seen under a full run's load: only `cache` was left).
+        // The home is named too, as what runs from it is waited for: the leads run from there.
+        #[cfg(feature = "cli-smoke")]
+        let served = crate::tests::Served::new(&home.join("cellix"), &[&root, &home])
+            .env("XDG_CACHE_HOME", home.join("cache"));
         let profile = if ssh {
             executable(
                 &home,
@@ -158,43 +152,10 @@ exec /bin/sh -c "$remote""#,
             .send(&ClientMsg::Command(WireCommand::Detach));
         t.disconnect();
         drop(t);
-        // Cellix ends nothing by itself, so the test ends what it started before its home goes:
-        // the folder's server, and the leads in it. Removed while that server still wrote to
-        // its cache, the home stayed with `done` gone, and a lead waited for it for good, its
-        // server with it (seen under a full run's load: only `cache` was left).
-        let stopped = std::process::Command::new(home.join("cellix"))
-            .args(["server", "stop", "--yes"])
-            .arg(home.join("project"))
-            .stdin(std::process::Stdio::null())
-            .output()
-            .unwrap();
-        // Stopped, or none ran by then: nothing serves the folder either way.
-        assert!(matches!(stopped.status.code(), Some(0 | 3)), "{stopped:?}");
-        let end = Instant::now() + Duration::from_secs(30);
-        while let Some(left) = running_from(&home) {
-            assert!(
-                Instant::now() < end,
-                "still running from the test's home:\n{left}"
-            );
-            thread::sleep(Duration::from_millis(50));
-        }
+        #[cfg(feature = "cli-smoke")]
+        drop(served);
         TEST_SSH_PATH.with(|p| *p.borrow_mut() = None);
         drop(dir);
         assert!(!home.exists(), "the test's home outlived it");
     }
-}
-
-/// What still runs from `home`, as `ps` lists it, or None.
-fn running_from(home: &std::path::Path) -> Option<String> {
-    let out = std::process::Command::new("ps")
-        .args(["-axo", "pid=,command="])
-        .output()
-        .ok()?;
-    let home = home.display().to_string();
-    let left: Vec<&str> = std::str::from_utf8(&out.stdout)
-        .ok()?
-        .lines()
-        .filter(|line| line.contains(&home))
-        .collect();
-    (!left.is_empty()).then(|| left.join("\n"))
 }
