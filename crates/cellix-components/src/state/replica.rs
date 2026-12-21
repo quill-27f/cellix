@@ -102,6 +102,8 @@ pub struct Doc {
     held: Vec<Held>,
     /// Lines the newest watch asked for that haven't come yet.
     coming: Vec<Lines>,
+    /// What the newest watch looks at: an older watch's answer is kept only inside it.
+    ranges: Vec<Lines>,
     /// How held lines are coloured, by line, as the server's highlighter read them: only
     /// lines held, so the server, which knows what it sent, knows what's kept.
     colours: BTreeMap<u32, Vec<Run>>,
@@ -125,6 +127,7 @@ impl Doc {
             generation: 0,
             held: Vec::new(),
             coming: Vec::new(),
+            ranges: Vec::new(),
             colours: BTreeMap::new(),
             searched: None,
         }
@@ -372,15 +375,7 @@ impl Doc {
         let new = Held::new(chunk);
         let (first, last) = (new.chunk.first, new.last());
         // What came is no longer on its way.
-        self.coming = (self.coming.iter())
-            .flat_map(|c| {
-                [
-                    Lines::new(c.start, c.end.min(first)),
-                    Lines::new(c.start.max(last), c.end),
-                ]
-            })
-            .filter(|c| c.start < c.end)
-            .collect();
+        self.coming = without(&self.coming, &[Lines::new(first, last)]);
         // What it overlaps is replaced line for line: the lines held before and after it stay.
         let held = std::mem::take(&mut self.held);
         for h in held {
@@ -723,6 +718,7 @@ impl Replica {
             ranges.iter().flat_map(|r| doc.missing(*r)).collect()
         };
         doc.coming = need.clone();
+        doc.ranges = ranges.clone();
         Watch {
             id,
             generation: doc.generation,
@@ -950,14 +946,26 @@ impl Replica {
                     let Some(doc) = staged(&mut work, &self.docs, id) else {
                         continue;
                     };
-                    if generation < doc.generation {
-                        // An answer to an older watch.
-                        continue;
+                    // An answer to an older watch is kept where the newest one looks, as the
+                    // server keeps what it owed there, so a window asking again as it scrolls,
+                    // sooner than an answer comes back, still gets its lines. Elsewhere, or
+                    // of another revision, it's dropped, as before.
+                    let older = generation < doc.generation;
+                    if older {
+                        let lines = Lines::new(chunk.first, chunk.first + chunk.lines());
+                        if revision != doc.head.revision || within(&[lines], &doc.ranges).is_empty()
+                        {
+                            continue;
+                        }
                     }
                     if revision != doc.head.revision {
                         return Err(bad(id, "a chunk of another revision"));
                     }
                     doc.take(chunk).map_err(|why| bad(id, &why))?;
+                    if older {
+                        let keep = doc.ranges.clone();
+                        doc.evict(&keep);
+                    }
                     if !applied.docs.contains(&id) {
                         applied.docs.push(id);
                     }
@@ -1176,3 +1184,39 @@ fn staged<'a, T: Clone>(
 
 #[cfg(test)]
 mod tests;
+
+/// The parts of `lines` inside `ranges`, in order.
+fn within(lines: &[Lines], ranges: &[Lines]) -> Vec<Lines> {
+    let mut out: Vec<Lines> = (lines.iter())
+        .flat_map(|l| {
+            ranges.iter().filter_map(|r| {
+                let (start, end) = (l.start.max(r.start), l.end.min(r.end));
+                (start < end).then(|| Lines::new(start, end))
+            })
+        })
+        .collect();
+    out.sort_by_key(|l| l.start);
+    out
+}
+
+/// The parts of `lines` outside `taken`.
+fn without(lines: &[Lines], taken: &[Lines]) -> Vec<Lines> {
+    let mut out = Vec::new();
+    for l in lines {
+        let mut cuts: Vec<&Lines> = (taken.iter())
+            .filter(|t| t.start < l.end && l.start < t.end)
+            .collect();
+        cuts.sort_by_key(|t| t.start);
+        let mut at = l.start;
+        for t in cuts {
+            if t.start > at {
+                out.push(Lines::new(at, t.start));
+            }
+            at = at.max(t.end);
+        }
+        if at < l.end {
+            out.push(Lines::new(at, l.end));
+        }
+    }
+    out
+}

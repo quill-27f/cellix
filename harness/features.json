@@ -15721,5 +15721,12 @@
     "title": "Over a Desktop state window the pointer is the window's own shape for where the mouse is (text over a file's words, a hand over its tab and the tree), at once over a link 300 ms slow each way (#111)",
     "test": "desktop_state_window_takes_its_pointer_from_the_window_at_once",
     "passes": true
+  },
+  {
+    "id": "state-older-watch-answer-kept",
+    "milestone": 17,
+    "title": "A state window that asks again as it scrolls, sooner than its link answers, keeps the older watch's answer where the newest watch still looks, and drops it elsewhere, after an edit, or across a snapshot (#111)",
+    "test": "an_older_watchs_answer_is_kept_where_the_newest_still_looks",
+    "passes": true
   }
 ]

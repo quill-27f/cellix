@@ -749,3 +749,154 @@ fn colours_are_kept_only_with_held_lines_and_move_past_an_edit_not_held() {
     assert_eq!(replica.doc(DOC).unwrap().line(42), Some("fn f40"));
     assert_eq!(coloured(&replica), (42..62).collect::<Vec<_>>());
 }
+
+/// A replica told of `text` at revision 1, holding none of it yet.
+fn told(text: &str) -> Replica {
+    let mut replica = start();
+    replica
+        .snapshot(Snapshot {
+            epoch: 4,
+            seq: 1,
+            objects: vec![Object::Document {
+                id: DOC,
+                head: head(text, 1),
+                generation: 0,
+                chunks: Vec::new(),
+            }],
+            through: 0,
+        })
+        .unwrap();
+    replica
+}
+
+/// Lines `from..to` of `text` as a chunk, in an answer to watch `generation` at `revision`.
+fn answer(text: &str, generation: u32, revision: u64, from: u32, to: u32) -> Change {
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
+    Change::Chunk {
+        id: DOC,
+        generation,
+        revision,
+        chunk: Chunk {
+            first: from,
+            start: starts[from as usize] as u64,
+            text: text[starts[from as usize]..starts[to as usize]].into(),
+        },
+    }
+}
+
+/// A window scrolling asks again sooner than an answer comes back over a slow link (#111):
+/// when the older watch's answer comes, after the newer watch, it's kept where the newer one
+/// still looks. It was passed over, and every answer was an older watch's until the wheel
+/// stopped.
+#[test]
+fn an_older_watchs_answer_is_kept_where_the_newest_still_looks() {
+    let text: String = (0..10).map(|n| format!("line {n}\n")).collect();
+    let mut replica = told(&text);
+    replica.watch(DOC, vec![Lines::new(0, 4)]);
+    replica.watch(DOC, vec![Lines::new(1, 6)]);
+    replica
+        .delta(delta(
+            1,
+            vec![answer(&text, 1, 1, 0, 4), answer(&text, 2, 1, 4, 6)],
+        ))
+        .unwrap();
+    let doc = replica.doc(DOC).unwrap();
+    assert_eq!(doc.line(0), None, "outside the newest watch");
+    assert_eq!(
+        doc.line(1),
+        Some("line 1"),
+        "the older answer, where it still looks"
+    );
+    assert_eq!(doc.line(5), Some("line 5"));
+    assert_eq!(doc.held(), [Lines::new(1, 6)]);
+    assert!(!doc.coming(2) && !doc.coming(5), "nothing left on its way");
+    // The newer watch's own answer to the same lines, after it, changes nothing.
+    replica
+        .delta(delta(2, vec![answer(&text, 2, 1, 1, 4)]))
+        .unwrap();
+    assert_eq!(
+        lines(&replica)[1..6],
+        ["line 1", "line 2", "line 3", "line 4", "line 5"]
+    );
+}
+
+/// An edit the server made after its older answer can't be under it: an answer of an older
+/// revision is dropped, never put over the newer text, and one to the newest watch of another
+/// revision is a problem, as it was.
+#[test]
+fn an_older_answer_of_an_older_revision_is_dropped_not_taken_over_an_edit() {
+    let text: String = (0..10).map(|n| format!("line {n}\n")).collect();
+    let mut replica = told(&text);
+    replica.watch(DOC, vec![Lines::new(0, 4)]);
+    replica.watch(DOC, vec![Lines::new(0, 6)]);
+    let edited = format!("X{text}");
+    replica
+        .delta(delta(
+            1,
+            vec![
+                splice(1, 0, 0, 11, "X"),
+                answer(&text, 1, 1, 0, 4),
+                answer(&edited, 2, 2, 0, 6),
+            ],
+        ))
+        .unwrap();
+    let doc = replica.doc(DOC).unwrap();
+    assert_eq!(doc.line(0), Some("Xline 0"), "the newer text");
+    assert_eq!(doc.line(3), Some("line 3"));
+    let wrong = replica.delta(delta(2, vec![answer(&text, 2, 1, 6, 8)]));
+    assert!(
+        wrong.is_err(),
+        "the newest watch's answer of another revision"
+    );
+}
+
+/// After a snapshot, which the replica takes as asked for again, nothing of a watch before it
+/// is taken: the window watches again first.
+#[test]
+fn after_a_snapshot_no_older_watchs_answer_is_taken() {
+    let text: String = (0..10).map(|n| format!("line {n}\n")).collect();
+    let mut replica = told(&text);
+    replica.watch(DOC, vec![Lines::new(0, 4)]);
+    replica.watch(DOC, vec![Lines::new(0, 6)]);
+    replica
+        .snapshot(Snapshot {
+            epoch: 4,
+            seq: 2,
+            objects: vec![Object::Document {
+                id: DOC,
+                head: head(&text, 1),
+                generation: 1,
+                chunks: Vec::new(),
+            }],
+            through: 0,
+        })
+        .unwrap();
+    replica
+        .delta(delta(2, vec![answer(&text, 1, 1, 0, 4)]))
+        .unwrap();
+    let doc = replica.doc(DOC).unwrap();
+    assert_eq!(doc.generation, 2);
+    assert_eq!(doc.line(0), None);
+    assert!(doc.held().is_empty());
+}
+
+/// A line asked for that never comes (refused, or let go by the server) doesn't wait for good:
+/// the next watch asks for every line it looks at that isn't held, on its way or not, and the
+/// answer that comes twice is taken twice, the same.
+#[test]
+fn a_line_that_never_comes_is_asked_for_again_by_the_next_watch() {
+    let text: String = (0..10).map(|n| format!("line {n}\n")).collect();
+    let mut replica = told(&text);
+    replica.watch(DOC, vec![Lines::new(0, 4)]);
+    let second = replica.watch(DOC, vec![Lines::new(0, 6)]);
+    assert_eq!(second.need, [Lines::new(0, 6)]);
+    replica
+        .delta(delta(
+            1,
+            vec![answer(&text, 1, 1, 0, 4), answer(&text, 2, 1, 0, 6)],
+        ))
+        .unwrap();
+    assert_eq!(replica.doc(DOC).unwrap().held(), [Lines::new(0, 6)]);
+}
