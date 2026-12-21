@@ -6173,3 +6173,8 @@ Done:
 - claude-ports' verify on 2c3f52d4 failed a job that passed (exit 70): "reading pid 40987's program failed, errno 2". One of this user's processes, started during the job, was listed and read, then ended before its program was read. A process that is exiting fails `proc_pidpath` (and the folder read) with ENOENT, not ESRCH, and the reaper took any errno but ESRCH or EPERM as a read it couldn't trust.
 - `MacOS._failed` now reads the process again on any other errno. Gone, or a zombie, it is gone, as ESRCH already was. Still running, it is unsure as before, so a live process whose program can't be read stays unproven. The details read itself isn't read again.
 - Red first: new `Vanished` tests in `harness/test_guard_reap.py`. A stand-in libproc ends the process inside `proc_pidpath` (or the folder read) and fails with ENOENT. The program read, the folder read and a whole look (`snapshot`) failed on the old reaper, as in claude-ports' log; the fix passes them 5 runs of 5. A process still running that gives ENOENT stays Unsure. The whole reap suite passes, 50 tests.
+
+## 2026-12-21 · The image preview's test reads the preview, not the folder's name (0.39)
+
+- `the_preview_is_called_preview_and_says_image_for_an_image` failed a verify of claude-dstate's: the Explorer showed its tempdir as `.TMPDFDELK`, and the test asserted the screen held no "PDF". int-039 already took the folder's name out of the screen's text, but the Explorer shows it in capitals, so `.tmpDFdelk` stayed in as `.TMPDFDELK`.
+- The test now reads the preview's own area. Its folder is named `.tmpDF…`, so every run has a name that shows "PDF" (red with the earlier check; green three runs in a row). Its sibling, which looks for "PDF   Page 1 of 2", needs nothing.

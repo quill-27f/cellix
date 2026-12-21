@@ -48637,7 +48637,8 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
 
     #[test]
     fn the_preview_is_called_preview_and_says_image_for_an_image() {
-        let dir = tempfile::tempdir().unwrap();
+        // A folder whose name the Explorer shows as ".TMPDF…", every run, not one in many.
+        let dir = tempfile::Builder::new().prefix(".tmpDF").tempdir().unwrap();
         fs::write(dir.path().join("broken.png"), b"not a picture").unwrap();
         let mut app = App::new(dir.path().to_path_buf(), (150, 44));
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
@@ -48657,14 +48658,17 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert!(!tab.iter().any(|t| t.contains("PDF")), "{tab:?}");
         assert!(screen(&app).text().contains("Reading the image…"));
         preview_read(&mut app);
-        // Its folder's name, which the Explorer shows, is random, and can hold "PDF".
-        let folder = dir
-            .path()
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
-        let text = screen(&app).text().replace(&folder, "");
+        // The preview's own words: the Explorer shows its folder's random name, in capitals,
+        // which can hold "PDF" (".tmpDFdelk" shows as ".TMPDFDELK"), so not the whole screen.
+        let grid = screen(&app);
+        let text: String = (area.y..area.bottom())
+            .map(|y| {
+                let row: String = (area.x..area.right())
+                    .map(|x| grid.cell(x, y).symbol.as_str())
+                    .collect();
+                row + "\n"
+            })
+            .collect();
         assert!(text.contains("This image can't be shown."), "{text}");
         assert!(!text.contains("PDF"), "{text}");
         // The Preview tab is as wide as what it paints, as the others are: its lead, its mark
