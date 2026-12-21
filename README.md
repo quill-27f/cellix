@@ -47,7 +47,10 @@ Run `cellix` in your project folder or `cellix src/main.rs` to open a file.
 
 An agent that asks says what in a line at the top of its pane, and each agent's tab tip says
 Running, Needs you, Done or Failed. The bell opens **Notifications**, where every count of what needs you agrees,
-a question goes to the exact tab that asked, and Cellix's own asks take **Allow** or **Deny**. The
+a question goes to the exact tab that asked, and Cellix's own asks take **Allow** or **Deny**. Each
+notification wears a pill that says what it wants: amber **APPROVE** or **ANSWER**, red **FAILED**,
+green **DONE**. Whatever needs you is amber and red means a failure only. Every agent's helpers
+have their own rows in the Agents list, in the terminal and in Desktop, and a press opens one. The
 Agents list shows each agent's context and tokens, Cellix warns before a context compacts, and Blame
 and the Timeline name the agent that made a change.
 
@@ -84,7 +87,11 @@ Desktop or another machine keeps its conversation. Any agent that speaks the
 
 Cellix runs each folder as a server that every window attaches to: two terminal windows on one
 folder share unsaved edits and agents, and closing or losing a window leaves the workspace
-running for the next one.
+running for the next one. After an update, `cellix server restart` (or **Server: Restart Workspace
+Server** in the palette) moves a folder to the new Cellix and keeps its agents and unsaved edits;
+`cellix server ls` shows what runs on the machine, and a hung server is replaced once you confirm.
+The state route, where a window draws from the workspace's data, is opt-in in 0.39 with
+`CELLIX_STATE=on`.
 
 Use **Ctrl+Shift+P** to find commands. In supported graphical terminals,
 **Settings → Appearance → Interface size** scales text, icons and controls from 80% to 200%.
@@ -121,11 +128,25 @@ Quitting Desktop, by its close button, **Cmd+Q** or the Dock, asks **Stop and Qu
 Kept workspaces reopen attached to their running agents at the next launch. Agents run apart from the
 app or terminal that started them, so quitting a terminal leaves them for Desktop to pick up, and the other way round.
 Desktop draws workspaces itself, on this Mac and over SSH, with native buttons, menus and
-dialogs. On a Mac, Desktop has a full browser beside your file (**Cmd+Shift+B**): tabs, sign-ins that persist,
-find, zoom and downloads, on an SSH machine's `localhost` too. Comment on an element and send it to an agent, or attach a
-screenshot as evidence; agents open, read and click through pages with `cellix browser` once you approve the site. An ACP agent's conversation can sit beside the
+dialogs. On a Mac, Desktop has a Chromium browser beside your file (**Cmd+Shift+B**): tabs, sign-ins that persist,
+find, zoom, downloads and Chrome extensions in local workspaces, on an SSH machine's `localhost` too, where its sign-ins and downloads stay on
+that machine. Chromium needs a fresh sign-in the first time, and extensions are off in remote workspaces. Comment on an element and send it to an agent, or attach a
+screenshot as evidence; agents open, read and click through pages with `cellix browser` once you approve the site, and can
+emulate a device and capture a whole page or one element while you watch their cursor and can interrupt it. An ACP agent's conversation can sit beside the
 file, with its edits shown inline to keep or discard.
 Desktop checks for updates on launch and, after one, offers to restart with your workspaces and agents still running. Manage updates in **Settings**.
+
+**Ports.** For an SSH workspace, the **Ports** tab lists what it forwards to this Mac, with **Open** (dimmed, with
+its reason, until something listens) and **Stop** on each.
+
+**Files on your computer.** In a workspace on another machine, right-click a file or folder in the Explorer for
+**Reveal in Finder**, **Open with Default App**, **Open in Browser** or **Download…**. Cellix copies it here with a progress
+banner and **Cancel**, and what it opens is a read-only copy that says so; scripts and installers are shown, never run.
+Drop files from this computer onto the workspace to upload them, one at a time, to the folder the Explorer is on.
+`Ctrl+click` or `Cmd+click` on a path or address in Desktop's shell panel opens it.
+
+When a workspace's server is an older Cellix than Desktop's own, Desktop's bar offers its Cellix, and one press
+restarts the server into it, keeping your sessions.
 
 [Desktop setup and shortcuts](desktop/README.md) · [Working over SSH](GUIDE.md#over-ssh)
 
