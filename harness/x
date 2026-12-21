@@ -204,15 +204,18 @@ case $task in
       notifications inbox inbox-dark local-agents details close machine exit remove new-ssh new-machine
       connecting reconnecting connect-failed ssh-stopped ssh-retried ssh-stopped-details
       notices-shell-light notices-shell-dark notices-cellix-light notices-cellix-dark
-      restart-dark restart-light quit-window-jobs-dark quit-window-idle-light quit-workspace-jobs-light quit-machine-nokeep-dark bar-hover-light bar-hover-dark tree-header-tiny-light tree-header-narrow-light tree-header-wide-light tree-header-hover-light tree-header-hover-dark ports-dark ports-light upload-dark upload-light native-menu-light}
+      restart-dark restart-light restart-menu restart-hung restart-ending restart-done restart-failed quit-window-jobs-dark quit-window-idle-light quit-workspace-jobs-light quit-machine-nokeep-dark bar-hover-light bar-hover-dark tree-header-tiny-light tree-header-narrow-light tree-header-wide-light tree-header-hover-light tree-header-hover-dark ports-dark ports-light upload-dark upload-light native-menu-light offer-dark offer-hover-light offer-narrow-dark offer-again-dark}
     if [ "$#" = 0 ] && [ "$(uname -s)" = Darwin ]; then scenes="$scenes browser browser-light browser-error browser-options browser-extensions browser-extensions-light browser-extensions-review browser-extensions-review-light browser-find-light browser-emulating browser-emulating-light browser-approval browser-approval-light browser-project-approval browser-project-approval-light browser-remote browser-remote-light saving-browser unsaved-browser-light offline-browser browser-inspect browser-network browser-elements"; fi
     status=0
     for scene in $scenes; do
       rm -f "$out/desktop-$scene.png" "$out/desktop-$scene.scale"
       # Compass reads and updates the user's tracking file as soon as its page opens.
       capture=EFRAME_SCREENSHOT_TO
-      case "$scene" in browser|browser-*|bar-hover-*|tree-header-hover-*) capture=CELLIX_SCENE_CAPTURE ;; esac
-      env "$capture=$out/desktop-$scene.png" harness/guard.sh --gpu --label scenes --timeout 120 -- \
+      case "$scene" in browser|browser-*|bar-hover-*|tree-header-hover-*|offer-hover-*) capture=CELLIX_SCENE_CAPTURE ;; esac
+      # Its server says it's an older Cellix, whose bar Desktop offers its own on (#109).
+      old=""
+      case "$scene" in offer-*) old=CELLIX_VERSION_FOR_TEST=0.38.0 ;; esac
+      env ${old:+"$old"} "$capture=$out/desktop-$scene.png" harness/guard.sh --gpu --label scenes --timeout 120 -- \
         python3 -I harness/live/scene_home.py \
         desktop/target/debug/cellix-desktop --visual="$scene" > "$out/desktop-$scene.log" 2>&1
       code=$?

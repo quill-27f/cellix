@@ -852,6 +852,16 @@ impl Recovery {
         self.identity.as_deref()
     }
 
+    /// The folder this connects to, as its server named it once it was welcomed: the physical
+    /// folder, which a link in the bookmark's spelling may no longer lead to.
+    pub fn connected_folder(&self) -> Option<String> {
+        match &self.profile {
+            Profile::Local { directory, .. } => Some(directory.display().to_string()),
+            Profile::Ssh { directory, .. } => Some(directory.clone()),
+            _ => None,
+        }
+    }
+
     pub fn label(&self) -> String {
         if self.state == State::Retrying
             && let Some(deadline) = self.deadline
@@ -1013,6 +1023,21 @@ impl Recovery {
         self.brokerless = false;
         self.transition(State::Retrying);
         // As Reopen opens the folder: an automatic start reattaches only to an identity.
+        self.start(false)
+    }
+
+    /// Its server was ended by force, at the person's word, after it stopped answering: no
+    /// goodbye came, so the workspace asked again for the server it had and was refused, or
+    /// found its session ended. It joins the folder's new server instead, without the old
+    /// identity, as after a restart (#116).
+    pub(super) fn join_new_server(&mut self) -> Option<Action> {
+        if !matches!(self.state, State::Blocked(_)) {
+            return None;
+        }
+        self.record("its server was ended by force");
+        self.identity = None;
+        self.brokerless = false;
+        self.transition(State::Retrying);
         self.start(false)
     }
 

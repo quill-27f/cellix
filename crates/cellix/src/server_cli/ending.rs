@@ -24,6 +24,9 @@ pub(super) trait Processes {
     fn pause(&self, wait: Duration);
     /// The user this runs as.
     fn me(&self) -> u32;
+    /// Whether any process has number `pid`, where the system says: what tells one that can't
+    /// be looked at from one that's gone.
+    fn alive(&self, pid: u32) -> Option<bool>;
 }
 
 /// The system's own processes.
@@ -85,6 +88,18 @@ impl Processes for System {
         // SAFETY: getuid only reads this process's user.
         unsafe { libc::getuid() }
     }
+
+    fn alive(&self, pid: u32) -> Option<bool> {
+        // SAFETY: signal 0 only asks whether the process is there.
+        if unsafe { libc::kill(pid as libc::pid_t, 0) } == 0 {
+            return Some(true);
+        }
+        match std::io::Error::last_os_error().raw_os_error() {
+            Some(libc::ESRCH) => Some(false),
+            Some(libc::EPERM) => Some(true),
+            _ => None,
+        }
+    }
 }
 
 /// Says why `target` isn't to be signalled as the folder's server: another user's, or not a
@@ -115,33 +130,64 @@ pub(super) fn bound(listener: Option<Ident>, said: Option<u32>) -> Result<Option
     }
 }
 
-/// Whether `target` is gone within `wait`: no process has its number, or another one does.
+/// Whether `target` is seen gone: another process has its number, or none does. None where
+/// that can't be told, as when a process has its number but can't be looked at: it may be
+/// `target` still (restart review, 5).
+fn seen_gone(procs: &impl Processes, target: &Ident) -> Option<bool> {
+    match procs.ident(target.pid) {
+        Some(now) => Some(now != *target),
+        None => match procs.alive(target.pid) {
+            Some(false) => Some(true),
+            _ => None,
+        },
+    }
+}
+
+/// Whether `target` is seen gone within `wait`: no process has its number, or another one does.
 pub(super) fn gone_within(procs: &impl Processes, target: &Ident, wait: Duration) -> bool {
     const STEP: Duration = Duration::from_millis(50);
     let steps = (wait.as_millis() / STEP.as_millis()).max(1);
     for _ in 0..steps {
-        if procs.ident(target.pid).as_ref() != Some(target) {
+        if seen_gone(procs, target) == Some(true) {
             return true;
         }
         procs.pause(STEP);
     }
-    procs.ident(target.pid).as_ref() != Some(target)
+    seen_gone(procs, target) == Some(true)
 }
 
 /// Ends `target`: asked to with SIGTERM, then made to with SIGKILL, each sent only while it's
-/// still that process. Says whether it's gone.
-pub(super) fn end(procs: &impl Processes, target: &Ident) -> bool {
+/// still that process and `still` says it's still the one meant, as its socket's listener:
+/// looked at again before the kill, as the socket can be bound again during the grace the
+/// term gives. Says whether it's gone, or why nothing more was sent.
+pub(super) fn end(
+    procs: &impl Processes,
+    target: &Ident,
+    still: impl Fn() -> Result<(), String>,
+) -> Result<bool, String> {
     for signal in [libc::SIGTERM, libc::SIGKILL] {
+        still()?;
         if !procs.signal(target, signal) {
-            // Gone already, or another process has its number now: nothing more is sent.
-            return procs.ident(target.pid).as_ref() != Some(target);
+            // Gone already, or another process has its number now: nothing more is sent. One
+            // that can't be looked at isn't taken for either.
+            return seen_gone(procs, target).ok_or_else(|| {
+                format!(
+                    "process {} can't be looked at, so it can't be told whether it ended; \
+                     nothing more was signalled",
+                    target.pid
+                )
+            });
         }
         if gone_within(procs, target, Duration::from_secs(5)) {
-            return true;
+            return Ok(true);
         }
     }
-    false
+    Ok(false)
 }
+
+/// What a look at the folder's socket says listens on it: a process, none, or why it can't
+/// be told.
+pub(super) type Look = Result<Option<u32>, String>;
 
 /// How a hung server went, once it was confirmed.
 #[derive(Debug, PartialEq, Eq)]
@@ -155,26 +201,86 @@ pub(super) enum Went {
 }
 
 /// Ends `target`, the folder's server that doesn't answer, now that ending it is confirmed:
-/// not if it's gone or another process has its number, and gracefully if it answers again.
+/// not if it's gone or another process has its number, gracefully if it answers again, and
+/// only while its socket's listener is still it (`listening`), looked at again before every
+/// action: the step-down, the term and the kill. Another process listening, as a server
+/// started since does, none, or a look that can't tell, as two listening sockets after a
+/// rebind can't, each stops it there (batch 5 review, 5): unknown is never taken for fine.
 pub(super) fn end_confirmed(
     procs: &impl Processes,
     target: &Ident,
+    listening: impl Fn() -> Look,
     answers: impl Fn() -> bool,
-    step_down: impl Fn() -> bool,
+    step_down: impl Fn() -> crate::server::Asked,
     step_wait: Duration,
 ) -> Result<Went, String> {
+    use crate::server::Asked;
+    const MOVED: &str = "another process listens on its socket now; nothing was signalled";
     // The question can stay open for long: it's looked at again first.
-    if procs.ident(target.pid).as_ref() != Some(target) {
-        return Ok(Went::Gone);
+    match seen_gone(procs, target) {
+        Some(true) => return Ok(Went::Gone),
+        Some(false) => {}
+        None => {
+            return Err(format!(
+                "process {} can't be looked at, so it was left alone",
+                target.pid
+            ));
+        }
     }
-    if answers() && step_down() && gone_within(procs, target, step_wait) {
-        return Ok(Went::SteppedDown);
+    let still = || match listening() {
+        Ok(Some(pid)) if pid == target.pid => Ok(()),
+        Ok(Some(_)) => Err(MOVED.to_string()),
+        Ok(None) => Err("nothing listens on its socket now; nothing more was signalled".into()),
+        Err(why) => Err(format!(
+            "it can't be told which process listens on its socket ({why}); nothing more was \
+             signalled"
+        )),
+    };
+    still()?;
+    if answers() {
+        match step_down() {
+            Asked::Elsewhere => return Err(MOVED.into()),
+            Asked::Went if gone_within(procs, target, step_wait) => return Ok(Went::SteppedDown),
+            Asked::Went | Asked::Not | Asked::Staying(_) => {}
+        }
     }
-    if end(procs, target) {
+    if end(procs, target, still)? {
         Ok(Went::Ended)
     } else {
         Err(format!("process {} didn't end", target.pid))
     }
+}
+
+/// The process a restart may act on: its socket's listener, known for certain, and agreeing
+/// with what the server said of itself. None is never taken for the answering server: asking
+/// whatever answers to step down could ask another (batch 5 review, 5). Not running where
+/// nothing listens and nothing answers.
+pub(super) fn target_of(
+    listener: Result<Option<Ident>, String>,
+    answering: bool,
+    said: Option<u32>,
+) -> Result<Ident, TargetError> {
+    match listener {
+        Ok(Some(listener)) => match bound(Some(listener), said) {
+            Ok(Some(target)) => Ok(target),
+            Ok(None) => Err(TargetError::Unknown(
+                "no process could be found listening on its socket".into(),
+            )),
+            Err(why) => Err(TargetError::Unknown(why)),
+        },
+        Ok(None) if !answering => Err(TargetError::NotRunning),
+        Ok(None) => Err(TargetError::Unknown(
+            "it answers, but no process could be found listening on its socket".into(),
+        )),
+        Err(why) => Err(TargetError::Unknown(why)),
+    }
+}
+
+/// Why a restart has no process to act on.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum TargetError {
+    NotRunning,
+    Unknown(String),
 }
 
 /// The process listening on the folder's socket, for a server that doesn't answer or says
@@ -292,7 +398,13 @@ fn listening(list: &str, socket: &Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::server::Asked;
     use std::cell::RefCell;
+
+    /// A step-down that isn't taken.
+    fn not() -> Asked {
+        Asked::Not
+    }
     use std::collections::HashMap;
 
     /// A process table that records signals rather than sending them. `on_signal` changes the
@@ -302,6 +414,8 @@ mod tests {
         table: RefCell<HashMap<u32, Ident>>,
         sent: RefCell<Vec<(u32, i32)>>,
         on_signal: RefCell<Vec<(i32, Option<Ident>)>>,
+        /// Processes that run but can't be looked at.
+        unseen: RefCell<std::collections::HashSet<u32>>,
     }
 
     impl Fake {
@@ -352,6 +466,10 @@ mod tests {
         fn me(&self) -> u32 {
             501
         }
+
+        fn alive(&self, pid: u32) -> Option<bool> {
+            Some(self.table.borrow().contains_key(&pid) || self.unseen.borrow().contains(&pid))
+        }
     }
 
     fn cellix(pid: u32, started: u64) -> Ident {
@@ -381,13 +499,36 @@ mod tests {
         assert_eq!(bound(None, Some(b.pid)), Ok(None));
     }
 
+    /// A server that can't be looked at any more is never taken for ended: a signal that couldn't
+    /// be sent, then a look that couldn't say, read as its having ended, and its edits as lost
+    /// (restart review, 5).
+    #[test]
+    fn a_server_that_cant_be_looked_at_is_never_taken_for_ended() {
+        let hung = cellix(100, 1);
+        let fake = Fake::with(std::slice::from_ref(&hung));
+        fake.table.borrow_mut().remove(&100);
+        fake.unseen.borrow_mut().insert(100);
+        let went = end(&fake, &hung, || Ok(()));
+        assert!(went.is_err(), "{went:?}");
+        assert!(fake.sent.borrow().is_empty());
+        let went = end_confirmed(
+            &fake,
+            &hung,
+            || Ok(Some(100)),
+            || false,
+            not,
+            Duration::ZERO,
+        );
+        assert!(went.is_err(), "{went:?}");
+    }
+
     /// Replaced while the question was open, by a process that took its number: nothing is
     /// signalled.
     #[test]
     fn a_server_replaced_while_asking_is_not_signalled() {
         let asked = cellix(100, 1);
         let fake = Fake::with(&[cellix(100, 2)]);
-        let went = end_confirmed(&fake, &asked, || false, || false, Duration::ZERO);
+        let went = end_confirmed(&fake, &asked, || Ok(None), || false, not, Duration::ZERO);
         assert_eq!(went, Ok(Went::Gone));
         assert!(fake.sent.borrow().is_empty());
     }
@@ -400,7 +541,14 @@ mod tests {
         let fake = Fake::with(std::slice::from_ref(&hung));
         fake.when(libc::SIGTERM, Some(cellix(100, 2)));
         assert_eq!(
-            end_confirmed(&fake, &hung, || false, || false, Duration::ZERO),
+            end_confirmed(
+                &fake,
+                &hung,
+                || Ok(Some(100)),
+                || false,
+                not,
+                Duration::ZERO
+            ),
             Ok(Went::Ended)
         );
         assert_eq!(*fake.sent.borrow(), [(100, libc::SIGTERM)]);
@@ -413,7 +561,14 @@ mod tests {
         let fake = Fake::with(std::slice::from_ref(&hung));
         fake.when(libc::SIGKILL, None);
         assert_eq!(
-            end_confirmed(&fake, &hung, || false, || false, Duration::ZERO),
+            end_confirmed(
+                &fake,
+                &hung,
+                || Ok(Some(100)),
+                || false,
+                not,
+                Duration::ZERO
+            ),
             Ok(Went::Ended)
         );
         assert_eq!(
@@ -430,13 +585,56 @@ mod tests {
         let fake = Fake::with(std::slice::from_ref(&hung));
         let step_down = || {
             fake.table.borrow_mut().remove(&100);
-            true
+            Asked::Went
         };
         assert_eq!(
-            end_confirmed(&fake, &hung, || true, step_down, Duration::from_secs(10)),
+            end_confirmed(
+                &fake,
+                &hung,
+                || Ok(Some(100)),
+                || true,
+                step_down,
+                Duration::from_secs(10)
+            ),
             Ok(Went::SteppedDown)
         );
         assert!(fake.sent.borrow().is_empty());
+    }
+
+    /// The socket was bound again by server B while the question was open, A still hung: B
+    /// isn't asked to step down, and A isn't signalled (batch 3 review, 3.5).
+    #[test]
+    fn a_socket_bound_again_while_asking_leaves_both_servers_alone() {
+        let hung = cellix(100, 1);
+        let fake = Fake::with(&[hung.clone(), cellix(200, 1)]);
+        let asked = std::cell::Cell::new(0);
+        let step_down = || {
+            asked.set(asked.get() + 1);
+            Asked::Went
+        };
+        let went = end_confirmed(
+            &fake,
+            &hung,
+            || Ok(Some(200)),
+            || true,
+            step_down,
+            Duration::ZERO,
+        );
+        assert!(went.unwrap_err().contains("another process listens"));
+        assert_eq!(asked.get(), 0, "B was asked to step down");
+        assert!(fake.sent.borrow().is_empty(), "A was signalled");
+        // Bound again between the look and the step-down: the step-down's own connection
+        // says so, and A still isn't signalled.
+        let went = end_confirmed(
+            &fake,
+            &hung,
+            || Ok(Some(100)),
+            || true,
+            || Asked::Elsewhere,
+            Duration::ZERO,
+        );
+        assert!(went.unwrap_err().contains("another process listens"));
+        assert!(fake.sent.borrow().is_empty(), "A was signalled");
     }
 
     /// Only this user's Cellix is ended as a folder's server.
@@ -482,5 +680,74 @@ mod tests {
         assert_eq!(listening(&list, path), ["51200", "9999"]);
         let unbound = "0000000000000000: 00000002 00000000 00010000 0001 01 51500\n";
         assert!(listening(&format!("{head}{unbound}"), path).is_empty());
+    }
+
+    /// A second look at its socket that can't tell who listens, as two listening sockets after
+    /// a rebind with a full backlog can't, signals nothing; nor does one that finds none.
+    #[test]
+    fn a_look_that_cant_tell_who_listens_signals_nothing() {
+        let hung = cellix(100, 1);
+        let fake = Fake::with(std::slice::from_ref(&hung));
+        let looks = std::cell::Cell::new(0);
+        let listening = || {
+            looks.set(looks.get() + 1);
+            if looks.get() == 1 {
+                Ok(Some(100))
+            } else {
+                Err("two processes hold its socket".to_string())
+            }
+        };
+        // Answering again, it's asked to step down first; then the look before the term.
+        let went = end_confirmed(&fake, &hung, listening, || true, not, Duration::ZERO);
+        assert!(went.unwrap_err().contains("two processes"));
+        assert!(fake.sent.borrow().is_empty(), "{:?}", fake.sent.borrow());
+        let went = end_confirmed(&fake, &hung, || Ok(None), || false, not, Duration::ZERO);
+        assert!(went.unwrap_err().contains("nothing listens"));
+        assert!(fake.sent.borrow().is_empty());
+    }
+
+    /// Its socket bound again by another server during the grace the term gives: no kill.
+    #[test]
+    fn a_socket_bound_again_during_the_terms_grace_gets_no_kill() {
+        let hung = cellix(100, 1);
+        let fake = Fake::with(&[hung.clone(), cellix(200, 1)]);
+        let listening = || {
+            if fake.sent.borrow().is_empty() {
+                Ok(Some(100))
+            } else {
+                Ok(Some(200))
+            }
+        };
+        let went = end_confirmed(&fake, &hung, listening, || false, not, Duration::ZERO);
+        assert!(went.unwrap_err().contains("another process listens"));
+        assert_eq!(*fake.sent.borrow(), [(100, libc::SIGTERM)]);
+    }
+
+    /// Without its listener known for certain, a restart acts on nothing: an answering server
+    /// isn't asked to step down by whatever answers, which could be another.
+    #[test]
+    fn a_restart_acts_only_on_a_listener_known_for_certain() {
+        let a = cellix(100, 1);
+        assert_eq!(
+            target_of(Err("two processes hold its socket".into()), true, None),
+            Err(TargetError::Unknown("two processes hold its socket".into()))
+        );
+        assert!(matches!(
+            target_of(Ok(None), true, Some(100)),
+            Err(TargetError::Unknown(_))
+        ));
+        assert_eq!(
+            target_of(Ok(None), false, None),
+            Err(TargetError::NotRunning)
+        );
+        assert!(matches!(
+            target_of(Ok(Some(a.clone())), true, Some(200)),
+            Err(TargetError::Unknown(_))
+        ));
+        assert_eq!(
+            target_of(Ok(Some(a.clone())), true, Some(100)),
+            Ok(a.clone())
+        );
+        assert_eq!(target_of(Ok(Some(a.clone())), false, None), Ok(a));
     }
 }

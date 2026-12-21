@@ -317,6 +317,7 @@ fn a_refused_client_may_still_ask_the_server_to_step_down() {
     newer
         .send(&ClientMsg::Shutdown {
             keep_sessions: true,
+            end_unheld: false,
         })
         .unwrap();
     let step = core.step(Instant::now());
@@ -1854,6 +1855,18 @@ fn a_new_question_in_the_same_pixels_waits_for_a_frame_of_its_own() {
         .send(&ClientMsg::Input(cellix_wire::Input::Text("abc".into())))
         .unwrap();
     settle(&mut core, &mut client, &mut held, &mut now);
+    // The Timeline reads git off the main thread: what it says is in the pixels compared
+    // below, so it's let finish first, as a loaded machine took long enough for the second
+    // look to find it changed.
+    let reading = std::time::Instant::now();
+    while text_of(held.mirror.grid()).contains("Reading…") {
+        assert!(
+            reading.elapsed() < Duration::from_secs(20),
+            "the Timeline never read"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+        settle(&mut core, &mut client, &mut held, &mut now);
+    }
     client.send(&ctrl('w', false)).unwrap();
     settle(&mut core, &mut client, &mut held, &mut now);
     let shown = text_of(held.mirror.grid());
@@ -2358,6 +2371,55 @@ fn windows_see_each_other_come_and_go() {
     assert!(!text_of(held.mirror.grid()).contains("Also open"));
 }
 
+/// A stand-in for the Cellix a restart starts, saying it's `version`: a new file each time, as
+/// an installer leaves.
+fn install(program: &std::path::Path, version: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let fresh = program.with_extension("new");
+    std::fs::write(&fresh, format!("#!/bin/sh\necho 'cellix {version}'\n")).unwrap();
+    std::fs::set_permissions(&fresh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::rename(&fresh, program).unwrap();
+}
+
+/// Once a newer Cellix is installed, every window on the server offers to restart it (#116).
+#[test]
+fn a_newer_cellix_installed_is_offered_in_every_window() {
+    let (_dir, mut core) = core();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let program = elsewhere.path().join("cellix");
+    install(&program, env!("CARGO_PKG_VERSION"));
+    core.app.watch_installed(program.clone());
+    let mut wide = attach(&mut core, (140, 30));
+    let mut narrow = attach(&mut core, (120, 30));
+    let (mut held_wide, mut held_narrow) = (Held::default(), Held::default());
+    let mut now = Instant::now();
+    let mut step = |core: &mut Core| {
+        now += TICK;
+        core.step(now);
+    };
+    // Noted as the one this server came from.
+    for _ in 0..3 {
+        step(&mut core);
+    }
+    install(&program, "99.0.0");
+    let offer = "Cellix 99.0.0 installed · Restart Server";
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        step(&mut core);
+        held_wide.take(&mut wide, true);
+        held_narrow.take(&mut narrow, true);
+        let (a, b) = (
+            text_of(held_wide.mirror.grid()),
+            text_of(held_narrow.mirror.grid()),
+        );
+        if a.contains(offer) && b.contains(offer) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "never offered:\n{a}\n{b}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// A window's connection that comes beside the step down that ended its server, both taken in
 /// one look, is let go: the server ended as it was asked to, which is no failure. It was
 /// taken for one, and `cellix serve` said "the workspace's server has ended" and exited 1,
@@ -2375,6 +2437,7 @@ fn a_connection_that_comes_as_its_server_ends_is_let_go_and_fails_nothing() {
     client
         .send(&ClientMsg::Shutdown {
             keep_sessions: true,
+            end_unheld: false,
         })
         .unwrap();
     core.connect(server).unwrap();

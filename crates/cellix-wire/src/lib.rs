@@ -44,7 +44,7 @@ pub use summary::{
 /// different majors don't talk past the handshake.
 pub const MAJOR: u16 = 1;
 /// The protocol's minor version: an addition bumps it.
-pub const MINOR: u16 = 28;
+pub const MINOR: u16 = 29;
 /// The first minor whose window reports its forwards and can be told to stop one (Ports).
 pub const FORWARDS_SINCE: u16 = 24;
 /// The first minor that reads `Key::Number`, a digit pressed with Control (Ctrl+1 to 9 show

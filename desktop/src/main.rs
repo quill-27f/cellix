@@ -18,6 +18,8 @@ mod preferences;
 mod quit;
 pub mod recovery;
 mod remote_sessions;
+mod restart;
+mod servers;
 #[cfg(any(test, target_os = "macos"))]
 mod store;
 // The CLI's own: how the person's login shell is asked for its PATH, shared by its path.
@@ -83,6 +85,8 @@ fn main() -> eframe::Result {
                     Some("--visual=settings-notifications") => [1024., 880.],
                     Some("--visual=launcher" | "--visual=profile") => [938., 760.],
                     Some("--visual=local-agents" | "--visual=guest-editors") => [1480., 920.],
+                    // A bar too narrow for the offer's whole words (#109).
+                    Some("--visual=offer-narrow-dark") => [720., 520.],
                     _ => [1024., 640.],
                 }
             } else {
@@ -356,6 +360,15 @@ struct Desktop {
     // A window opened from the terminal must leave the main window's
     // restore list and Keep Running state alone.
     browser_window: bool,
+    /// Workspace servers being restarted on their machines (`restart`).
+    restarting: Vec<restart::Restarting>,
+    /// Restarts that found their server not answering, each waiting for the person's answer,
+    /// asked in turn.
+    hung: Vec<restart::Hung>,
+    /// Workspaces whose server was ended by force, to open their folder again (`restart`).
+    following: Vec<restart::Following>,
+    /// A scene's: each open workspace's row shows its menu, as a right press opens it.
+    open_row_menu: bool,
     library: Library,
     saved: Library,
     tabs: Vec<Tab>,
@@ -415,6 +428,10 @@ impl Desktop {
             remote: Default::default(),
             path,
             browser_window: browser.is_some(),
+            restarting: Vec::new(),
+            hung: Vec::new(),
+            following: Vec::new(),
+            open_row_menu: false,
             space: library.spaces[0].clone(),
             saved: library.clone(),
             previous: library.tabs.clone(),
@@ -988,6 +1005,8 @@ impl Desktop {
             && !matches!(self.page, Page::Close | Page::Diagnostics | Page::Edit);
         if restart {
             self.restart_dialog(ui.ctx());
+        } else if !self.hung.is_empty() {
+            self.hung_dialog(ui.ctx());
         } else if removing {
             self.removal_dialog(ui.ctx());
         } else if self.picker.is_none() && !self.saving_browser() {
@@ -1276,7 +1295,12 @@ impl eframe::App for Desktop {
             tab.tick(ctx);
             tab.client.update_keyboard(&mut self.library);
         }
+        self.take_offers();
         self.reopen_ended();
+        self.take_restarts();
+        if !self.restarting.is_empty() || !self.following.is_empty() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
         self.accept_guest_folders();
         self.dismiss_finished_shells();
         self.notify(ctx);

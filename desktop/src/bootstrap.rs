@@ -253,6 +253,22 @@ pub fn remote_path(directory: &str) -> String {
     }
 }
 
+/// `cellix server ARGS [FOLDER]` on another machine, through the install its sessions go
+/// through, so it's Desktop's own version of Cellix that answers (#107, #116).
+pub fn server_command(args: &[&str], folder: Option<&str>) -> String {
+    let mut words: Vec<String> = std::iter::once("server")
+        .chain(args.iter().copied())
+        .map(quote)
+        .collect();
+    // After `--`, so a folder named like a flag (`--all`) is only a folder; a Cellix there from
+    // before it refuses `--` rather than take the folder for a flag.
+    if let Some(folder) = folder {
+        words.push(quote("--"));
+        words.push(remote_path(folder));
+    }
+    install_command(&words.join(" "), "", false)
+}
+
 pub fn command(mode: &[&str], theme: &str, directory: &str) -> Option<String> {
     Some(install_command(
         &arguments(mode, theme, directory)?,
@@ -409,6 +425,10 @@ matches() {
     # An old CLI treats an unknown flag as a path and opens the editor.
     if [ "$mode" = --desktop-sessions ] || [ "$mode" = --desktop-pick ]; then
         printf '%s\n' "$help" | grep -F -- "$mode" >/dev/null || return 1
+    fi
+    # One from before `cellix server` opens `server` and `restart` as files.
+    if [ "$mode" = server ]; then
+        printf '%s\n' "$help" | grep -F -- 'cellix server restart' >/dev/null || return 1
     fi
 }
 launch() {

@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use cellix_wire::{ClientMsg, ServerMsg, Stream, StreamOptions};
 
-use super::{Core, read_raw};
+use super::{Core, START_MOST, read_raw};
 use crate::App;
 
 /// How long the route has to let go of the socket once the server has ended.
@@ -114,6 +114,12 @@ fn workspace(root: &Path) -> io::Result<Core> {
 
 /// Runs the server for `root` until it ends. Returns at once if another holds the folder.
 pub fn run(root: &Path) -> io::Result<()> {
+    run_after(root, None)
+}
+
+/// `run`, but where another server holds the folder, it waits up to `wait` for that one to let
+/// go, and serves it from then (`launch_after`).
+pub fn run_after(root: &Path, wait: Option<Duration>) -> io::Result<()> {
     super::start_headless()?;
     let root = dunce::canonicalize(root)?;
     // Connections handed over and not yet gone: the route lives while any is.
@@ -154,10 +160,20 @@ pub fn run(root: &Path) -> io::Result<()> {
     let route = {
         let (root, route_done) = (root.clone(), route_done.clone());
         std::thread::spawn(move || {
-            let served = cellix_agent::route::serve(&root, busy, Some(desk), move |windows| {
-                start_desk(windows);
-                let _ = bound.send(());
-            });
+            // One in line for the folder ends when it's asked to, as at a logout or a Stop,
+            // rather than hold them up for as long as it waits (#109 review).
+            let given_up = super::headless::stopped;
+            let served = cellix_agent::route::serve_after(
+                &root,
+                wait,
+                given_up,
+                busy,
+                Some(desk),
+                move |windows| {
+                    start_desk(windows);
+                    let _ = bound.send(());
+                },
+            );
             route_done.store(true, Ordering::SeqCst);
             crate::wake::poke();
             served
@@ -218,6 +234,38 @@ pub(crate) fn launch_watched(root: &Path) -> io::Result<crate::apart::Started> {
     Ok(started)
 }
 
+/// How long a server `launch_after` started waits for the one before it to let the folder go:
+/// as long as that one has to step down, or to be ended once it hasn't, and more.
+pub const AFTER: Duration = Duration::from_secs(30);
+
+/// Starts this Cellix's server for `root`, as `launch` does, to serve it once the server that
+/// holds it now lets it go: as that one steps down, the folder is this one's, before a window
+/// of an older Cellix starts that Cellix's again as it reconnects (#109). It waits `AFTER` at
+/// most, and ends then if the folder is still held.
+pub fn launch_after(root: &Path) -> io::Result<crate::apart::Started> {
+    let program = crate::hold::own_program()?;
+    let _ = std::fs::remove_file(cellix_agent::socket_path(root).with_extension("after"));
+    let (_, started) = crate::apart::start_watched(
+        &program,
+        &[
+            std::ffi::OsStr::new("serve"),
+            std::ffi::OsStr::new("--after"),
+            root.as_os_str(),
+        ],
+        root,
+        "broker",
+    )?;
+    // In line for the folder before the server that holds it is asked to go.
+    let began = Instant::now();
+    while !cellix_agent::route::waiting(root)
+        && started.running() != Some(false)
+        && began.elapsed() < START_TIME
+    {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    Ok(started)
+}
+
 /// Connects to `root`'s server as a client: the folder's socket, `view 1`, and the binary
 /// protocol from there. Gives the two halves, for a `Stream` or a bridge.
 pub fn connect(root: &Path) -> io::Result<(UnixStream, UnixStream)> {
@@ -230,10 +278,6 @@ pub fn connect(root: &Path) -> io::Result<(UnixStream, UnixStream)> {
 
 /// How long a client waits for an old broker to let the folder go.
 const START_TIME: Duration = Duration::from_secs(5);
-/// How long a client waits for a server it started that still runs, or for a server it's
-/// connected to to answer: a first start after an update, or on a busy machine, takes longer
-/// than the 5 s a client once gave it, and failed. Desktop gives a connection as long.
-pub const START_MOST: Duration = Duration::from_secs(60);
 /// After this, a client says the server is starting.
 const START_SAID: Duration = Duration::from_secs(1);
 /// How many times a server started here may end before answering: one ends at once when
@@ -435,6 +479,41 @@ pub fn step_down(root: &Path) -> bool {
     shutdown(root, true)
 }
 
+/// What asking a server to end came to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Asked {
+    /// It heard, and went: its end closed the connection.
+    Went,
+    /// It didn't answer, or didn't go in time.
+    Not,
+    /// Another process than the one meant listens on the socket now: nothing was asked of it.
+    Elsewhere,
+    /// It stays, as these would end with it, in the person's words (1.29): asked to keep its
+    /// sessions, it can't keep them.
+    Staying(Vec<String>),
+}
+
+/// `step_down`, of the server that is process `pid`: asked only on a connection whose other end
+/// is that process. A socket bound again by another server since is left alone.
+pub fn step_down_of(root: &Path, pid: u32) -> Asked {
+    shutdown_at(
+        &cellix_agent::socket_path(root),
+        (true, false),
+        Some(pid),
+        GO,
+    )
+}
+
+/// `step_down_of`, ending what can't be kept, as the person said to once told what it is.
+pub fn step_down_ending_of(root: &Path, pid: u32) -> Asked {
+    shutdown_at(
+        &cellix_agent::socket_path(root),
+        (true, true),
+        Some(pid),
+        GO,
+    )
+}
+
 /// Asks `root`'s server to end, and what runs in it, and waits for it to go: `cellix server
 /// stop`. Says whether a server took it.
 pub fn stop(root: &Path) -> bool {
@@ -442,25 +521,47 @@ pub fn stop(root: &Path) -> bool {
 }
 
 fn shutdown(root: &Path, keep_sessions: bool) -> bool {
-    shutdown_at(&cellix_agent::socket_path(root), keep_sessions)
+    shutdown_at(
+        &cellix_agent::socket_path(root),
+        (keep_sessions, false),
+        None,
+        GO,
+    ) == Asked::Went
 }
+
+/// How long a server that heard it's to end has to go: to write what it hadn't saved and leave.
+const GO: Duration = Duration::from_secs(10);
 
 /// How long asking a server to end waits on each step: to connect, to be heard, and for its
 /// answer.
 const ASK: Duration = Duration::from_secs(5);
 
-/// `shutdown`, of the server listening at `socket`. Each step is bounded: on Linux a connect to
-/// a hung server whose backlog is full waits for good, and restart waited with it.
-fn shutdown_at(socket: &Path, keep_sessions: bool) -> bool {
+/// `shutdown`, of the server listening at `socket`, asked only if that's process `meant`, where
+/// one is meant: the connection's own other end is looked at before a word is written, as the
+/// path can have been bound again by another server since. Each step is bounded: on Linux a
+/// connect to a hung server whose backlog is full waits for good, and restart waited with it.
+/// Once it heard, it has `go` in all to go: a server that keeps talking, or falls silent with
+/// the connection open, hasn't gone.
+fn shutdown_at(
+    socket: &Path,
+    (keep_sessions, end_unheld): (bool, bool),
+    meant: Option<u32>,
+    go: Duration,
+) -> Asked {
     let Ok(mut writer) = cellix_agent::route::connect_within(socket, ASK) else {
-        return false;
+        return Asked::Not;
     };
+    if let Some(meant) = meant
+        && cellix_agent::route::stream_peer(&writer) != Some(meant)
+    {
+        return Asked::Elsewhere;
+    }
     let _ = writer.set_write_timeout(Some(ASK));
     if writeln!(writer, "{}", cellix_wire::GREETING).is_err() {
-        return false;
+        return Asked::Not;
     }
     let Ok(reader) = writer.try_clone() else {
-        return false;
+        return Asked::Not;
     };
     let _ = reader.set_read_timeout(Some(ASK));
     let hello = ClientMsg::Hello(cellix_wire::Hello {
@@ -472,14 +573,23 @@ fn shutdown_at(socket: &Path, keep_sessions: bool) -> bool {
         display: cellix_wire::Display::default(),
         caps: cellix_wire::Caps::default(),
     });
-    let shutdown = ClientMsg::Shutdown { keep_sessions };
+    let shutdown = ClientMsg::Shutdown {
+        keep_sessions,
+        end_unheld,
+    };
     let said = cellix_wire::write(&mut writer, &hello, false)
         .and_then(|_| cellix_wire::write(&mut writer, &shutdown, false))
         .and_then(|_| writer.flush());
     if said.is_err() {
-        return false;
+        return Asked::Not;
     }
-    let mut reader = BufReader::new(reader);
+    // One deadline for all of it, the answer's first frame too: read by read, a server
+    // sending a little now and then held the asking for good (batch 5 review, 6).
+    let until = Instant::now() + go;
+    let mut reader = BufReader::new(Until {
+        stream: reader,
+        until,
+    });
     // Its answer to the hello says it's a server; a broker of before closes it unanswered.
     let answered = match cellix_wire::read(&mut reader) {
         Ok(cellix_wire::Incoming::Msg(payload)) => matches!(
@@ -489,14 +599,58 @@ fn shutdown_at(socket: &Path, keep_sessions: bool) -> bool {
         _ => false,
     };
     if !answered {
-        return false;
+        return Asked::Not;
     }
-    // Then it goes: its end closes the connection.
-    while reader.fill_buf().is_ok_and(|b| !b.is_empty()) {
-        let n = reader.buffer().len();
-        reader.consume(n);
+    // Then it goes: its end closes the connection. Only that says it went; or it says it
+    // stays, and why.
+    loop {
+        match reader.fill_buf() {
+            Ok([]) => return Asked::Went,
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::ConnectionReset => return Asked::Went,
+            Err(_) => return Asked::Not,
+        }
+        match cellix_wire::read(&mut reader) {
+            Ok(cellix_wire::Incoming::Msg(payload)) => {
+                if let Ok(ServerMsg::Staying { ending }) = cellix_wire::decode(&payload) {
+                    return Asked::Staying(ending);
+                }
+            }
+            Ok(cellix_wire::Incoming::Bytes(_)) => {}
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Asked::Went,
+            Err(e) if e.kind() == io::ErrorKind::ConnectionReset => return Asked::Went,
+            Err(_) => return Asked::Not,
+        }
     }
-    true
+}
+
+/// A stream read against one deadline in all: each read waits only what's left, and a read
+/// that waits past it says TimedOut, however little comes before.
+struct Until {
+    stream: std::os::unix::net::UnixStream,
+    until: Instant,
+}
+
+impl io::Read for Until {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let left = self.until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            let _ = self.stream.set_read_timeout(Some(left.min(ASK)));
+            match io::Read::read(&mut self.stream, into) {
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock
+                            | io::ErrorKind::TimedOut
+                            | io::ErrorKind::Interrupted
+                    ) => {}
+                read => return read,
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -525,13 +679,170 @@ mod tests {
         let (said, heard) = std::sync::mpsc::channel();
         let at = path.clone();
         std::thread::spawn(move || {
-            let _ = said.send(super::shutdown_at(&at, true));
+            let _ = said.send(super::shutdown_at(&at, (true, false), None, super::GO));
         });
         let stepped = heard
             .recv_timeout(Duration::from_secs(20))
             .expect("the step-down waited on its connection");
-        assert!(!stepped);
+        assert_eq!(stepped, super::Asked::Not);
         drop(listener);
+    }
+
+    /// A server that answers what's asked of it as a test says, recording what it was sent.
+    fn endpoint(
+        then: impl FnOnce(&mut std::os::unix::net::UnixStream) + Send + 'static,
+    ) -> (
+        tempfile::TempDir,
+        std::path::PathBuf,
+        std::sync::mpsc::Receiver<Vec<u8>>,
+    ) {
+        use std::io::{Read, Write};
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let path = dir.path().join("server.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let (sent, heard) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            // What came before it answered: the view's greeting, the hello and the request.
+            stream
+                .set_read_timeout(Some(Duration::from_millis(300)))
+                .unwrap();
+            // All of it, until the line falls quiet: answering and closing after the first
+            // part would fail the rest of the asking's writes, not its read.
+            let mut got = Vec::new();
+            let mut chunk = [0u8; 4096];
+            while let Ok(n @ 1..) = stream.read(&mut chunk) {
+                got.extend_from_slice(&chunk[..n]);
+            }
+            let heard_any = !got.is_empty();
+            let _ = sent.send(got);
+            if heard_any {
+                let refused = cellix_wire::ServerMsg::Refused(cellix_wire::Refused {
+                    reason: cellix_wire::RefuseReason::TooOld,
+                    major: 1,
+                    minor: 0,
+                    version: "test".into(),
+                });
+                let _ = cellix_wire::write(&mut stream, &refused, false);
+                let _ = stream.flush();
+                then(&mut stream);
+            }
+        });
+        (dir, path, heard)
+    }
+
+    /// Asked of the process meant only: a socket bound again by another since gets nothing, not
+    /// even the greeting (batch 3 review, 3.5).
+    #[test]
+    fn a_step_down_asks_only_the_process_meant() {
+        let (_dir, path, heard) = endpoint(|_| {});
+        // The endpoint is this process; another is meant.
+        let asked = super::shutdown_at(&path, (true, false), Some(1), Duration::from_secs(2));
+        assert_eq!(asked, super::Asked::Elsewhere);
+        let got = heard.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(got.is_empty(), "it was sent {} bytes", got.len());
+        // The one meant is asked.
+        let (_dir, path, heard) = endpoint(|_| {});
+        let asked = super::shutdown_at(
+            &path,
+            (true, false),
+            Some(std::process::id()),
+            Duration::from_secs(2),
+        );
+        assert_eq!(asked, super::Asked::Went);
+        assert!(
+            !heard
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    /// A server that answers and then keeps talking hasn't gone, whatever it says: asking gives
+    /// up at its deadline (batch 3 review, 3.12).
+    #[test]
+    fn a_step_down_to_a_server_that_keeps_talking_gives_up_by_its_deadline() {
+        let (_dir, path, _heard) = endpoint(|stream| {
+            use std::io::Write;
+            // A frame now and then, for good.
+            while stream.write_all(&[0u8; 16]).is_ok() {
+                std::thread::sleep(Duration::from_millis(300));
+            }
+        });
+        let (said, done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let began = std::time::Instant::now();
+            let asked = super::shutdown_at(&path, (true, false), None, Duration::from_secs(2));
+            let _ = said.send((asked, began.elapsed()));
+        });
+        let (asked, took) = done
+            .recv_timeout(Duration::from_secs(20))
+            .expect("asking never gave up");
+        assert_eq!(asked, super::Asked::Not);
+        assert!(took < Duration::from_secs(5), "{took:?}");
+    }
+
+    /// A server that sends a little now and then before it answers, frames this Cellix doesn't
+    /// know or an answer a byte at a time, is given up on by the same deadline (batch 5
+    /// review, 6).
+    #[test]
+    fn a_step_down_to_a_server_that_trickles_before_answering_gives_up_by_its_deadline() {
+        use std::io::{Read, Write};
+        let trickle = |bytes: Vec<u8>| {
+            let dir = tempfile::tempdir_in("/tmp").unwrap();
+            let path = dir.path().join("server.sock");
+            let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+            std::thread::spawn(move || {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
+                stream
+                    .set_read_timeout(Some(Duration::from_millis(300)))
+                    .unwrap();
+                let mut chunk = [0u8; 4096];
+                while let Ok(1..) = stream.read(&mut chunk) {}
+                for byte in bytes.iter().cycle() {
+                    if stream.write_all(&[*byte]).is_err() {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+            });
+            (dir, path)
+        };
+        // Frames of a kind it doesn't know, and an answer's head that promises more.
+        let unknown = vec![0xee, 0, 0, 0, 1, 0];
+        let begun = vec![1, 0, 0, 1, 0, b'{'];
+        for bytes in [unknown, begun] {
+            let (_dir, path) = trickle(bytes);
+            let (said, done) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let began = std::time::Instant::now();
+                let asked = super::shutdown_at(&path, (true, false), None, Duration::from_secs(2));
+                let _ = said.send((asked, began.elapsed()));
+            });
+            let (asked, took) = done
+                .recv_timeout(Duration::from_secs(20))
+                .expect("asking never gave up");
+            assert_eq!(asked, super::Asked::Not);
+            assert!(took < Duration::from_secs(5), "{took:?}");
+        }
+    }
+
+    /// One that answers and falls silent with the connection open hasn't gone either; one that
+    /// answers and closes it has (batch 3 review, 3.12).
+    #[test]
+    fn only_the_end_of_its_connection_says_a_server_went() {
+        let (_dir, path, _heard) = endpoint(|_| {
+            std::thread::sleep(Duration::from_secs(5));
+        });
+        let asked = super::shutdown_at(&path, (true, false), None, Duration::from_secs(1));
+        assert_eq!(asked, super::Asked::Not);
+        let (_dir, path, _heard) = endpoint(|_| {});
+        let asked = super::shutdown_at(&path, (true, false), None, Duration::from_secs(2));
+        assert_eq!(asked, super::Asked::Went);
     }
 
     /// Gone only when its lookup says it isn't there and the nearest folder above it is on the

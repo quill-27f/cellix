@@ -678,6 +678,12 @@
   "326-also-open": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
   },
+  "326-server-update": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
+  },
+  "327-server-update-hover-light": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 1
+  },
   "33-hover-branch": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2,
     "'⎇ main' above a line": 6,
@@ -3924,6 +3930,10 @@
   },
   "desktop-remove": {
     "ink at 1472x448 right of a line": 0
+  },
+  "desktop-restart-hung": {
+    "ink at 1280x832 below a line": 0,
+    "ink at 1376x832 below a line": 0
   },
   "font-picker": {
     "ink at 2144x672 below a line": 0,

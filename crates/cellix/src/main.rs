@@ -189,9 +189,10 @@ Usage: cellix [--wait] [files]
   cellix ls                 What's running in Cellix on this machine, by folder
   cellix server ls [--json] Each workspace server: folder, version, process, windows,
                             agents, memory, CPU and uptime
-  cellix server restart [FOLDER | --all]
+  cellix server restart [FOLDER | --all] [--force]
                             Starts the server again from the installed Cellix, keeping
-                            unsaved edits and running agents
+                            unsaved edits and running agents; --force ends one that
+                            doesn't answer, losing what it hadn't saved
   cellix server stop [FOLDER | --all] [--yes]
                             Ends the server and what runs in it
 
@@ -1735,7 +1736,10 @@ fn main() -> ExitCode {
             };
         }
         // Older windows launch the server by the broker's old name.
-        ["serve" | "workspace-broker", root] => {
+        // `--after`: a server `cellix server restart --start` starts, to take the folder once
+        // the one that holds it goes.
+        ["serve" | "workspace-broker", root] | ["serve", "--after", root] => {
+            let after = words.len() == 3;
             if let Some(start) = std::env::var("CELLIX_LAUNCH_NS_FOR_TEST")
                 .ok()
                 .and_then(|v| v.parse::<u128>().ok())
@@ -1763,7 +1767,8 @@ fn main() -> ExitCode {
                     "ending as it starts, as the test asked",
                 ))
             } else {
-                cellix::server::run(std::path::Path::new(root))
+                let wait = after.then_some(cellix::server::AFTER);
+                cellix::server::run_after(std::path::Path::new(root), wait)
             };
             cellix::apart::release();
             return match ran {

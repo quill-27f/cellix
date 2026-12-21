@@ -5353,6 +5353,40 @@ Each finding was shown by a test that failed first, then fixed.
 - `harness/test_guard_reap.py`'s `test_what_runs_under_a_leftover_is_named_and_ended_with_it` failed in two verifies at once (2026-12-19): it looked once, machine-wide, for its `sleep 121` just after the guard's reaper returned, and the reaper's last signal is a kill it doesn't wait on. Its child now has a duration of its own (`121.<pid>`), and the test waits up to 10 s for it to go. Twelve runs of the old test, four at a time, didn't fail, so which of the two it was isn't shown.
 - Not done: listing and stopping what a gone folder left (a later item, designed first). A gone folder's server can't be named by its old path in `cellix server stop`, nor is it among `--all`'s: the person puts the folder back to stop it.
 
+
+## 2026-12-18 · Restart Workspace Server from Desktop (#116)
+
+- Desktop restarts a workspace's server from the workspace row's menu (right press) and from Connection details (Restart Server), by running `cellix server restart` on the workspace's machine over Desktop's own connection there: the CLI beside Desktop, or on another machine the Cellix Desktop installs there (`desktop/src/servers.rs`, which #107's server list builds on; the install now also checks that the CLI there has `cellix server restart`). It works while the server is hung and its own palette can't answer. The workspace follows the new server by itself, here and over SSH (`desktops_restart_replaces_a_workspaces_server_and_it_follows`, `over_ssh_desktops_restart_replaces_a_workspaces_server_and_it_follows`, through the same ssh stand-in as Desktop's SSH tests).
+- A server that doesn't answer (the CLI's exit 5) isn't ended unasked: Desktop says that ending it loses the edits it hadn't saved, and what keeps running, as the machine's Cellix said it, and asks (Cancel, End and Restart). Ended by force, the server says no goodbye, so the workspace is refused when it asks for that server again, or finds its session ended; Desktop then joins the folder's new server, without the old identity (`Recovery::join_new_server`; `desktop_asks_before_ending_a_server_that_doesnt_answer`).
+- The workspace's banner says what came of it: restarting, done (with what was lost and what kept running), or why it couldn't, with the command that does it on that machine and Copy Command (`a_restart_that_fails_says_why_and_the_command_that_does_it`). Where no server ran, the workspace starts one.
+- Scenes: restart-menu, restart-hung, restart-done, restart-failed, and details; air passed. A real right press opens the menu at the pointer; the scene draws the same menu under the row, as a popup's first frame only sizes it.
+- ui-expert reviewed the pictures. Fixed: both banners cut off what they existed to say (now short, without the folder, the next step kept beside Copy Command); End and Restart looked safe (now styled as Remove is); the question's wording ("Unsaved edits in Orchard will be lost"). Left as they are, being the existing patterns every banner and dialog shares: no severity icon on banners, the light Connection details in the light-theme scene, the banner's right edge.
+- Verify failed once on `terminal::pictures::tests::a_pasted_picture_is_offered_then_sent_only_to_its_password`: the test took the password after the first `pw=` in an offer, and a base64 password can itself end in `pw==` (about one in 256), so it read with half a password and was refused. It now finds the field by its name, as the product does.
+- Not done yet: the offer to restart servers when a newer Cellix is installed (#95's offer extended), next.
+
+## 2026-12-18 · Restart asks only the server it means, and a step-down's wait has an end (#116, batch 3 review 3.5 and 3.12)
+
+- 3.5: between restart's look at the socket and its step-down, the socket can be bound again by another server, which the step-down then asked to stop. The step-down now checks the peer of its own connection before writing anything (`a_step_down_asks_only_the_process_meant`, with an endpoint that records what it was sent), and restart looks at the listener again after the prompt and right before the first signal; a socket bound again gives "another process listens on its socket now; nothing was signalled" and nobody is asked or signalled (`a_socket_bound_again_while_asking_leaves_both_servers_alone`, a fake process table that records signals).
+- 3.12: the drain after the server's answer waited read by read, so a server that kept talking held it for good, and a read that timed out counted as gone. It now has an overall deadline (10 s), and only end of file or a reset says the server went (`a_step_down_to_a_server_that_keeps_talking_gives_up_by_its_deadline`, `only_the_end_of_its_connection_says_a_server_went`).
+- Red first: with the peer check and the old drain put back, all three serve tests failed (Went where Elsewhere and Not were wanted, and asking never gave up); with restart's second look taken out, the process-table test failed. All pass with the change, three runs in a row, and the real restart tests (`server_restart_*`) pass.
+- The endpoint stand-in first answered after its first read and closed, which failed the asking's later writes now and then: it reads until the line falls quiet.
+## 2026-12-18 · Every action on a server needs its process known for certain, and every wait has an end (#116, batch 5 review 5, 6 and 9)
+
+- Finding 5: an unknown no longer counts as fine. Ending a hung server looks at its socket's listener before the step-down, the term and the kill (`ending::end` takes a `still` check). It stops there if another process listens, none does, or the look can't tell (`Look = Result<Option<u32>, String>`). A restart acts only on a listener known for certain that agrees with what the server says of itself (`ending::target_of`). The unrestricted `step_down(folder)`, used when no listener was found, is gone, since whatever answered could be another server.
+- Finding 6: a step-down has one deadline over its first frame and its going (`Until`, a reader whose reads wait only what's left). Before, the first frame had none, so a server sending unknown frames or an answer a byte at a time held the asking for good.
+- Finding 9: a host that's launched but doesn't answer in time, or ends as it starts, is a launch of unknown outcome (`hold::Launched`, `start_within`). The App no longer starts the job directly after one, which could run it twice; it says why instead.
+- Tests: `a_look_that_cant_tell_who_listens_signals_nothing`, `a_socket_bound_again_during_the_terms_grace_gets_no_kill`, `a_restart_acts_only_on_a_listener_known_for_certain` (fake process table), `a_step_down_to_a_server_that_trickles_before_answering_gives_up_by_its_deadline` (a socket that trickles bytes), and `a_job_whose_host_launch_has_an_unknown_outcome_isnt_started_again` (a host that's launched and never answers).
+
+## 2026-12-18 · Desktop ends only the server the person was asked about, asks about each in turn, and follows only a real forced end (#116, batch 5 review B)
+
+- B1: `cellix server restart` names a server that doesn't answer when it exits 5: `{"hung":{"pid","started","socket","id"}}` on standard output, where `id` is `PID-STARTED-INODE` (the socket file's inode, made anew by each server that binds it). `--force --expect=ID` ends it only while it's still that one. It refuses another before asking it anything, and looks again right before the end; the socket made again since also stops it. Desktop carries the id from the question to the end it asks for. A Cellix there that names none gets no End button, only the command.
+- B2: the questions queue (`Desktop.hung` is a list), one per restart, each with its own id, dialog and answer. Answering one leaves the rest waiting, and a later question for the same workspace takes the place of its earlier one.
+- B3: the banner's copied command is the plain `cellix server restart FOLDER`, which asks there before ending (`ssh -t` over SSH, so it can), never `--force`. The banner names the machine as Desktop's list does (`machine_label`), not its host string.
+- B4: a follow starts only when the CLI says its server was ended by force, holds the runtime the workspace had when asked, joins the new server only once refused on that runtime, and is retired once the workspace is on another.
+- Tests: `a_forced_restart_ends_only_the_server_it_was_asked_about` (CLI, a real hung server; refusing only after a step-down's wait took 258 s, which is why the identity is now checked first), `hung_questions_wait_in_turn_and_each_end_names_its_server` (Desktop with a stand-in CLI), `a_hung_server_is_asked_about_by_the_identity_its_machine_gave`, `only_a_real_forced_end_is_followed`, `a_follow_acts_only_on_the_runtime_that_was_ended` and `a_failed_restart_names_the_command_that_does_it_there`.
+- Unverified: the dialog and banner look the same, so no scenes were retaken. `desktop_asks_before_ending_a_server_that_doesnt_answer` (now answering by id) runs in verify, with a pty.
+- `hung_questions_wait_in_turn_and_each_end_names_its_server` failed once under load: its two restarts run at once and are asked about in the order their machines answer, which the test had taken as the order they were asked. It now finds each question by its workspace (8 runs in a row pass).
+- Built on "Cellix ends no session by itself" (80ef762d), so none of the shell ending that (B) was first written beside (fe310e06, 38621f14, 63c33431) is here: `restart` keeps int-039's folders as given, and the tests and PROGRESS sections of that ending were left out.
 ## 2026-12-19 · Batch 7 into noend: its tests end their hosts through their own connection
 
 - Batch 7's `.test` beside a host joins the files a host removes as it finishes, and `Stopped::forget`'s; the host writes it once its name is held. Its two tests assumed a host ends once its socket's folder goes, which noend removed (Cellix ends no session by itself): `a_host_keeps_the_name_of_the_test_that_started_it` now checks the name, stops the host through a connection of its own (`Held::kill`) and asserts the host and its program ended; Desktop's `test_cache::Own` stops what it still holds through each host (`tests::stop_held`, out of `StopWhatRuns`) before it removes the folder, so `a_test_workspace_keeps_its_own_cache` holds as written.
@@ -5734,6 +5768,126 @@ two-way old/new Hello, Resize and Summary fixtures. Neither was asked for this b
 
 - `a_pasted_picture_is_offered_then_sent_only_to_its_password` failed once in a full verify, the read with the second password refused with EPERM (claude-ports' run, pictures.rs:617). Put down to two runs sharing the pasteboard, it was the test: it took an offer's password with `split("pw=").nth(1)`, and a password is base64 of 16 random bytes, ending in `==` after one of A, Q, g or w, so one in 256 ends in `pw==` and was cut at its own `pw=`. The read then named another password. Desktop's tests never touch the system pasteboard (`copied_picture` and `copied_files` are a thread-local stand-in under test; the AppKit test uses a pasteboard of its own).
 - The tests take the `pw` pair as `read_of` takes a key, cut at its first `=` only; `read_of` itself was right. Test: `a_password_ending_in_pw_is_read_whole`, red with the old parsing ("AAAA…" for "AAAA…pw==").
+## 2026-12-18 · Cellix ends no session by itself (#116, batch 5 and orphans reviews)
+
+- Four rounds of review found each sign that a shell was idle wrong somewhere, and each fix of the listing and stopping that followed grew the change (Codex's orphans review held 4cee62ee with 13 findings). So, for 0.39 (claude-2), the smallest safe step: nothing ends a session automatically, and listing and stopping stay as they were. The design for what a gone folder leaves (Codex's orphans findings 3 to 6, 8, 9 and 12) is a later item. 804633bc and 4cee62ee don't land.
+- Server: once its folder is gone it ends nothing (b9f61afd's `end_idle_sessions`, which ended idle agents and shells at their prompt, is gone). It exits only once it holds no session at all (`App::sessions_running`: any whose program runs, a browser's too), and only if the folder, looked at again then, is still gone; a folder back clears "gone", which no longer latches. It says what it stays for in its windows and `server.log`.
+- Host (orphans findings 1, 2): it no longer exits when its socket's path looks gone (`Path::exists` is false on any error too). `finish` takes away the socket and the files beside it only while the path is still the socket it bound (its device and inode), so a host bound there since keeps its own. `left_running`, which every look at what runs goes through (the broker's, `cellix ls`, `server ls`), puts a host aside only when it's known dead: nothing listens (or the path isn't a socket) and the program it ran is gone. Any other connect error leaves the socket and its files.
+- A host whose program has ended, waiting to tell someone how, goes once its socket is known gone (not found, or another file in its place); any other failed look leaves it. Without this it waited for good once its socket's folder was cleared, which Desktop's Finder test showed (`a_host_whose_program_ended_unseen_goes_once_its_socket_is_gone`, red without it).
+- Desktop's pointer tests stop what their workspace started when they end (`StopWhatRuns`: `cellix server stop`, then the program each host left in their cache names, by its pid).
+- Orphans findings 7, 10 and 11 go with the rule: no session is told apart by its name, and one whose program still runs keeps the server, a finished ACP tab and a shell running an agent included.
+- Tests, each red on int-039's code: `held_programs_run_on_through_a_rename_a_failed_lookup_and_a_failed_connect` (Codex's fixtures as held shells: a marked idle prompt, an unmarked one, a `read` with no mark since its prompt, a startup file that prints a mark and reads, a stopped job, an `exec`, and a script; their folder renamed, where they're held unreadable for four looks, each socket refusing connections during a look; all answer after, and stop when stopped), `a_host_runs_on_when_its_socket_is_gone` (replacing `a_host_whose_socket_is_gone_ends_its_program`), `a_host_ending_leaves_a_socket_bound_again_at_its_path`, and `a_gone_folder_ends_nothing_and_its_server_stays_while_it_holds_sessions` (replacing b9f61afd's test: idle and working agents run on with no window, the server stays and says so, and `server stop` ends them once the folder is back).
+- Tests that leaned on automatic ending now stop what they start, as the person would: `the_host_names_the_program_in_front_of_a_shell` stops its shell, `pty_an_acp_agent_is_started_asked_and_allowed_in_its_tab` runs `cellix server stop` (its server runs the ACP agent), and `a_host_that_dies_with_the_machine_leaves_what_resumes_it` ends its host and program by their exact processes rather than `pkill -f` on a path (orphans finding 13).
+- PTY tests whose Cellix quit or was killed with sessions running (the ACP agent, three resumed agents, Copilot and Cursor stand-ins, a lead and reviewer in two harness tests, the font test's shell and agent) relied on their temp folders going to end them. A `StopServer` guard, made after the folders, stops each when the test ends or fails: `cellix server stop` with the test's own environment, then each host still answering in its cache by its own socket. The older `pkill -f <cache>` lines already on int-039 (three agent tests, three rejoin tests and a Desktop one) aren't touched here.
+- The tests' `alive` counts a zombie as ended: a server restart ended stayed one until launchd reaped it, which made `server_restart_ends_a_stopped_server_whose_backlog_is_full` fail now and then (batch 5).
+- `harness/test_guard_reap.py`'s `test_what_runs_under_a_leftover_is_named_and_ended_with_it` failed in two verifies at once (2026-12-19): it looked once, machine-wide, for its `sleep 121` just after the guard's reaper returned, and the reaper's last signal is a kill it doesn't wait on. Its child now has a duration of its own (`121.<pid>`), and the test waits up to 10 s for it to go. Twelve runs of the old test, four at a time, didn't fail, so which of the two it was isn't shown.
+- Not done: listing and stopping what a gone folder left (a later item, designed first). A gone folder's server can't be named by its old path in `cellix server stop`, nor is it among `--all`'s: the person puts the folder back to stop it.
+
+
+## 2026-12-18 · Restart Workspace Server from Desktop (#116)
+
+- Desktop restarts a workspace's server from the workspace row's menu (right press) and from Connection details (Restart Server), by running `cellix server restart` on the workspace's machine over Desktop's own connection there: the CLI beside Desktop, or on another machine the Cellix Desktop installs there (`desktop/src/servers.rs`, which #107's server list builds on; the install now also checks that the CLI there has `cellix server restart`). It works while the server is hung and its own palette can't answer. The workspace follows the new server by itself, here and over SSH (`desktops_restart_replaces_a_workspaces_server_and_it_follows`, `over_ssh_desktops_restart_replaces_a_workspaces_server_and_it_follows`, through the same ssh stand-in as Desktop's SSH tests).
+- A server that doesn't answer (the CLI's exit 5) isn't ended unasked: Desktop says that ending it loses the edits it hadn't saved, and what keeps running, as the machine's Cellix said it, and asks (Cancel, End and Restart). Ended by force, the server says no goodbye, so the workspace is refused when it asks for that server again, or finds its session ended; Desktop then joins the folder's new server, without the old identity (`Recovery::join_new_server`; `desktop_asks_before_ending_a_server_that_doesnt_answer`).
+- The workspace's banner says what came of it: restarting, done (with what was lost and what kept running), or why it couldn't, with the command that does it on that machine and Copy Command (`a_restart_that_fails_says_why_and_the_command_that_does_it`). Where no server ran, the workspace starts one.
+- Scenes: restart-menu, restart-hung, restart-done, restart-failed, and details; air passed. A real right press opens the menu at the pointer; the scene draws the same menu under the row, as a popup's first frame only sizes it.
+- ui-expert reviewed the pictures. Fixed: both banners cut off what they existed to say (now short, without the folder, the next step kept beside Copy Command); End and Restart looked safe (now styled as Remove is); the question's wording ("Unsaved edits in Orchard will be lost"). Left as they are, being the existing patterns every banner and dialog shares: no severity icon on banners, the light Connection details in the light-theme scene, the banner's right edge.
+- Verify failed once on `terminal::pictures::tests::a_pasted_picture_is_offered_then_sent_only_to_its_password`: the test took the password after the first `pw=` in an offer, and a base64 password can itself end in `pw==` (about one in 256), so it read with half a password and was refused. It now finds the field by its name, as the product does.
+- Not done yet: the offer to restart servers when a newer Cellix is installed (#95's offer extended), next.
+
+## 2026-12-18 · Restart asks only the server it means, and a step-down's wait has an end (#116, batch 3 review 3.5 and 3.12)
+
+- 3.5: between restart's look at the socket and its step-down, the socket can be bound again by another server, which the step-down then asked to stop. The step-down now checks the peer of its own connection before writing anything (`a_step_down_asks_only_the_process_meant`, with an endpoint that records what it was sent), and restart looks at the listener again after the prompt and right before the first signal; a socket bound again gives "another process listens on its socket now; nothing was signalled" and nobody is asked or signalled (`a_socket_bound_again_while_asking_leaves_both_servers_alone`, a fake process table that records signals).
+- 3.12: the drain after the server's answer waited read by read, so a server that kept talking held it for good, and a read that timed out counted as gone. It now has an overall deadline (10 s), and only end of file or a reset says the server went (`a_step_down_to_a_server_that_keeps_talking_gives_up_by_its_deadline`, `only_the_end_of_its_connection_says_a_server_went`).
+- Red first: with the peer check and the old drain put back, all three serve tests failed (Went where Elsewhere and Not were wanted, and asking never gave up); with restart's second look taken out, the process-table test failed. All pass with the change, three runs in a row, and the real restart tests (`server_restart_*`) pass.
+- The endpoint stand-in first answered after its first read and closed, which failed the asking's later writes now and then: it reads until the line falls quiet.
+## 2026-12-18 · Every action on a server needs its process known for certain, and every wait has an end (#116, batch 5 review 5, 6 and 9)
+
+- Finding 5: an unknown no longer counts as fine. Ending a hung server looks at its socket's listener before the step-down, the term and the kill (`ending::end` takes a `still` check). It stops there if another process listens, none does, or the look can't tell (`Look = Result<Option<u32>, String>`). A restart acts only on a listener known for certain that agrees with what the server says of itself (`ending::target_of`). The unrestricted `step_down(folder)`, used when no listener was found, is gone, since whatever answered could be another server.
+- Finding 6: a step-down has one deadline over its first frame and its going (`Until`, a reader whose reads wait only what's left). Before, the first frame had none, so a server sending unknown frames or an answer a byte at a time held the asking for good.
+- Finding 9: a host that's launched but doesn't answer in time, or ends as it starts, is a launch of unknown outcome (`hold::Launched`, `start_within`). The App no longer starts the job directly after one, which could run it twice; it says why instead.
+- Tests: `a_look_that_cant_tell_who_listens_signals_nothing`, `a_socket_bound_again_during_the_terms_grace_gets_no_kill`, `a_restart_acts_only_on_a_listener_known_for_certain` (fake process table), `a_step_down_to_a_server_that_trickles_before_answering_gives_up_by_its_deadline` (a socket that trickles bytes), and `a_job_whose_host_launch_has_an_unknown_outcome_isnt_started_again` (a host that's launched and never answers).
+
+## 2026-12-18 · Desktop ends only the server the person was asked about, asks about each in turn, and follows only a real forced end (#116, batch 5 review B)
+
+- B1: `cellix server restart` names a server that doesn't answer when it exits 5: `{"hung":{"pid","started","socket","id"}}` on standard output, where `id` is `PID-STARTED-INODE` (the socket file's inode, made anew by each server that binds it). `--force --expect=ID` ends it only while it's still that one. It refuses another before asking it anything, and looks again right before the end; the socket made again since also stops it. Desktop carries the id from the question to the end it asks for. A Cellix there that names none gets no End button, only the command.
+- B2: the questions queue (`Desktop.hung` is a list), one per restart, each with its own id, dialog and answer. Answering one leaves the rest waiting, and a later question for the same workspace takes the place of its earlier one.
+- B3: the banner's copied command is the plain `cellix server restart FOLDER`, which asks there before ending (`ssh -t` over SSH, so it can), never `--force`. The banner names the machine as Desktop's list does (`machine_label`), not its host string.
+- B4: a follow starts only when the CLI says its server was ended by force, holds the runtime the workspace had when asked, joins the new server only once refused on that runtime, and is retired once the workspace is on another.
+- Tests: `a_forced_restart_ends_only_the_server_it_was_asked_about` (CLI, a real hung server; refusing only after a step-down's wait took 258 s, which is why the identity is now checked first), `hung_questions_wait_in_turn_and_each_end_names_its_server` (Desktop with a stand-in CLI), `a_hung_server_is_asked_about_by_the_identity_its_machine_gave`, `only_a_real_forced_end_is_followed`, `a_follow_acts_only_on_the_runtime_that_was_ended` and `a_failed_restart_names_the_command_that_does_it_there`.
+- Unverified: the dialog and banner look the same, so no scenes were retaken. `desktop_asks_before_ending_a_server_that_doesnt_answer` (now answering by id) runs in verify, with a pty.
+- `hung_questions_wait_in_turn_and_each_end_names_its_server` failed once under load: its two restarts run at once and are asked about in the order their machines answer, which the test had taken as the order they were asked. It now finds each question by its workspace (8 runs in a row pass).
+- Built on "Cellix ends no session by itself" (80ef762d), so none of the shell ending that (B) was first written beside (fe310e06, 38621f14, 63c33431) is here: `restart` keeps int-039's folders as given, and the tests and PROGRESS sections of that ending were left out.
+
+## 2026-12-18 · A newer Cellix installed is offered on the bar: Cellix <new> installed · Restart Server (#116)
+
+- The server watches the Cellix a restart starts (`hold::own_program`: its own file, or `cellix` on PATH once an upgrade took that file away). It notes the file at its first tick and every 2 s after. It asks `--version`, off the loop, only when the file has changed (another inode, size or time). When that version is higher, number by number, than the one it runs, every window on it shows "Cellix <new> installed · Restart Server" as the first of the bar's right-hand items, or "<new> · Restart Server" in a compact window. A press runs the palette's Restart Server, which starts `cellix server restart <root>` from that same Cellix.
+- Tests:
+  - `a_newer_cellix_installed_is_offered_and_restarts_the_server` (App): a stand-in Cellix replaced by the same version and by an older one offers nothing. Replaced by a newer one, it is offered with the hand cursor, the details stop short of it, and a press starts the stand-in with `server restart <root>`.
+  - `a_newer_cellix_installed_is_offered_in_every_window`: two windows on one server through the real codec.
+  - `only_a_higher_version_is_newer`.
+- Tour: 326-server-update, 327-server-update-hover-light and 328-server-update-narrow run a real server whose stand-in Cellix (`CELLIX_INSTALLED_FOR_TEST`) is replaced while the window runs. The hover chip first ran past "Restart" by the columns kept for it, and is now fitted to the words. The air findings are the scene's own: the code line at the window's edge, which 321 has too, and the long folder name in the Explorer header.
+- ui-expert reviewed the pictures. Fixed:
+  - A bare Restart didn't say what restarts, so it now uses the brief's "Restart Server".
+  - The hover chip had 12 px of air on one side and 10 on the other, and is now even.
+  - The columns kept for the item came from two rounded-up widths plus two, which left 80 px before the icons against 40 after the machine's name. The words are now measured in one piece.
+  - Left as it is: the hover fill in the light theme is faint (1.05:1 against the bar). That is the bar's shared `row_hover`, the same for every item, and is raised separately.
+- Verify caught `global_compass_reads_the_machine_tracking_file_and_escape_restores_the_editor` (Desktop) leaving its workspace's server and a session running, now that nothing ends by itself. Desktop's tests share a `StopWhatRuns` guard (`desktop/src/tests.rs`) that stops each folder's server through the test's own CLI and then the program each host left in its cache, by its pid with `kill`; that test makes one for both its workspaces.
+- Taken again on adb02b7e (2026-12-19): the three scenes read as before. Their one air finding, the sample's long comment against the change marker at the window's right edge, is the one accepted across the scenes showing that file (02-code, 100-workspaces), and is accepted for these too.
+- Not covered: a Homebrew that keeps the old version's folder leaves the running server's own file in place. That file is what a restart would start, so nothing is offered, and a restart would bring back the same version. #95's Desktop "Restart now" doesn't yet restart the servers too (the brief's last line).
+
+## 2026-12-20 · #109: Desktop offers its own Cellix on an older server's bar
+
+- A workspace whose server an older Cellix started gets "Cellix <Desktop's> is ready · Restart Server" on its bar, "is ready on <machine>" over SSH, drawn by Desktop on the cells the server left blank, just left of the bar's items as they're painted (`desktop/src/cellix_view/offer.rs`). A press goes to Desktop, not the server, and runs Restart Workspace Server (#116's flow, which asks first where the server doesn't answer). The offer pauses while the restart runs and is gone once the workspace follows Desktop's own server.
+- The CLI takes `CELLIX_VERSION_FOR_TEST`, so a test's server can say it's older.
+- Tests, red first: placement on blank cells, with a bar that has nothing at its right end (was placed before the left words), and with painted items over their cells (stood 25 columns too far left); Desktop end to end, here and over SSH: the offer drawn, a press restarts the server, the new one is Desktop's version and nothing more is offered. Live: `harness/live/old-server.sh` starts Linux in Docker with the 0.38.0 release's server on `~/work` (its own window left open, since a 0.38.0 server ends with its last window) and this build as `cellix`; `live_over_ssh_an_old_release_is_offered_desktops_cellix_and_keeps_an_edit` (ignored, needs that fixture) opened notes.txt, typed an unsaved edit, saw the offer naming the machine, pressed it, followed the new 0.38.3 server with the edit still shown, the file on disk unchanged, and no offer after. Passed twice.
+- Scenes `offer-dark` and `offer-hover-light` (the scene's server says 0.1.0); ui-expert: baseline, size, wording and contrast fine; the gap to the items was about twice theirs, now about 31 px against their 22–24, with the hover chip 18 px clear of the next item; the chip's padding is #116's own (0.4 column out, 0.7 after), kept so the two offers match. Air: no new findings.
+- Unverified: claude-life's final restart branch (Staying, wire 1.26) isn't merged yet, so the Staying question on a press is untested here; the press goes through `restart_workspace_server`, which that branch changes. Windows and Linux Desktop by hand.
+
+## 2026-12-20 · The lead test ends what it started before its home goes
+
+Done:
+- `desktop_starts_the_approved_project_lead_in_local_and_ssh_workspaces` (claude-desk's) left its server, a session host and a lead stand-in running in two full Desktop runs in a row (guard exit 70). Each time, only `cache/` was left of its temporary home.
+- What happened:
+  - Cellix ends nothing by itself, so after the test wrote `done` and detached, the folder's server ran on until its leads ended.
+  - The test then dropped its home at once. Removal took `done` with everything else, but couldn't remove `cache`, which the server was still writing to.
+  - The lead stand-in found `$HOME` still there and no `done`, and waited for good, with its server.
+- The fix: the test now ends its connection, stops the folder's server with `cellix server stop --yes` (which ends the leads in it), and waits until nothing runs from its home. Only then is the home dropped, and the test checks the home is really gone.
+- Red first: the old ending with these end checks failed 3/3 run alone, either with the home still there or with the server, its host and the lead still running 5 s later. The new ending passes 4/4.
+
+Next: claude-desk is told what changed in its test.
+
+## 2026-12-20 · #109 review: the offer's restart starts Desktop's Cellix, and says when an older window won
+
+Done:
+- claude-review on 5502b0af raised one medium. With nothing kept running, `cellix server restart` started no server, so the first window to reconnect picked the version. An older window left open could start 0.38 again, and the offer came straight back with no reason given.
+  - The offer's press now runs `cellix server restart --start`.
+  - `--start` launches `cellix serve --after FOLDER` before asking the old server to step down. It waits up to 30 s on the folder's broker lock, a blocking flock where windows only try.
+  - The restart asks the old server to step down only once the new one says it's in line, by writing `<socket>.after` just before it waits. The lock passes to it as the old one lets go.
+  - An older window reconnecting finds the lock taken and joins it.
+  - The CLI then waits for the new server to answer and says its version.
+- If an older server still comes back after the offer's restart (for example, Desktop's server ended idle before anything joined it), the bar says "An older Cellix window started <v> again" in the offer's place. It names the machine over SSH and shortens to "Cellix <v> started again". It has nothing to press.
+- Lows:
+  - Servers began in 0.38.0, able to step down, so a server reporting an older version isn't offered a restart (`offer::STEPS_DOWN`). The tests and scenes now pose as 0.38.0 rather than 0.1.0.
+  - Dev builds over SSH: the offer is drawn only on a wire connection, which runs Desktop's own CLI on the machine (the bootstrap installs it or finds it matching). The legacy fallback, when Desktop's version can't be installed, is a PTY with no Desktop bar. So nothing is offered that can't be installed.
+  - The accent: `Theme::named` knows only light and dark, and Desktop gives the server the same one. The offer's accent is already the workspace's.
+  - New scene `offer-narrow-dark` (a 720-point window) shows the short words.
+  - New tests: paused and stale (`the_offer_waits_while_the_server_restarts_and_while_the_link_is_stale`, plus a Running check inside the offer test).
+- Tests:
+  - `server_restart_start_takes_the_folder_before_an_older_window_starts_its_own`: an older window starts its own server whenever nothing serves the folder. It was red with `--start` parsed but not acted on: the restart left the old window's 0.1.0.
+  - `an_older_server_back_after_the_offers_restart_is_said_not_offered_again`: red before, because the offer came back.
+  - `a_server_from_before_servers_stepped_down_isnt_offered_a_restart`.
+  - `a_note_in_the_offers_place_has_nothing_to_press`.
+
+- ui-expert on the four offer scenes (offer-dark, offer-hover-light, offer-narrow-dark, and the new offer-again-dark, the note):
+  - The gap to the first item was 33 px, against 25 px between the bar's own items, and it changed with each picture. The offer was placed by whole columns.
+  - It's now placed from the first item's painted left edge, minus the bar's own gap: the details are joined by three spaces. Red first in `the_offer_stands_by_the_items_as_painted_not_their_cells` (90.5, wanted 91.0).
+  - Measured ink to ink, it's now 20 px in every picture (22 for the note), with the items at 24–25. The rest looks like the difference between Desktop's measure of the server's words and their ink, so it isn't tuned.
+  - The hover brightening the words past Restart Server was left as it is: #116's own offer does the same (`fg: if hovered { theme.text.fg }`), and the offer matches the server's.
+  - The short form "0.38.3 · Restart Server" is #116's own short form.
+
+Unverified: the live Docker check against the 0.38.0 release wasn't rerun. Its windows are 0.38.0's own, which reconnect by trying the lock, so they should join the waiting server.
+
+Next: redo the merge onto claude-life's final restart branch.
 
 ## 2026-12-20 · Merge int-039 (b302b2b3) into claude-life-noend, and a server that ended lets a late window go
 
@@ -5885,6 +6039,40 @@ Done:
   - An old reap test failed after 120 s.
   - With the fakes, the queue tests (17) and the reap tests pass under that same 5 GB disk, and on the real one.
 
+## 2026-12-20 · A Cellix that runs on after a stop says where it is (claude-2: pty flake in claude-dstate's verify)
+
+`a_stop_as_the_terminal_closes_still_ends_cellix` failed once under load in claude-dstate's verify, with "attempt 2: still running". The test gives Cellix 6 s to end after a stop and the terminal closing.
+- **Measured here:** it ends about 0.2 s after the stop alone, and 0.24 s at background priority (`taskpolicy -b`). Cellix's own watch thread ends it 2 s after any stop, and no lock was found that the watch could wait on.
+- **So it was stuck, not slow.** Raising the clock would only hide that, and it would weaken a test of Cellix's promise to end.
+- **What changed:** the test keeps its 6 s. Before it kills a Cellix that ran on, it prints what each thread was doing: `sample` on macOS, each thread's state and wait channel on Linux. The next failure will name the block.
+- **Unverified:** the cause itself. It hasn't recurred here.
+## 2026-12-20 · Desktop's tests stop the servers they start before they return (claude-desk)
+
+Two Desktop tests left a server behind under load, and batch 10's guard failed verify on them:
+`bare_prompt_starts_the_workspace_on_the_console_without_a_legacy_launch` returned while its
+`cellix serve` was still in a git call, and `a_missing_local_runtime_can_be_reopened_from_the_banner`
+left a session host. Every Desktop test that opens a workspace with the real CLI only
+disconnected at its end, so each could. They now hold a `tests::Served`, made once the test's
+folders are named and before its windows, so it's dropped after them and before the folders.
+It stops each folder's server with `cellix server stop --yes`, run with the environment the
+server ran in (a guest's home, a cleared environment, a TMPDIR of the test's own), then waits up
+to 30 s until nothing runs from the folders or their sessions folders (`ps`), and fails the
+test if something still does. `Served::under` does the same for each server running under a
+guest's home, found from `ps`, for the console tests whose picker chooses the folder. 22 tests
+hold one: in `tests.rs`, `closing.rs`, `terminal.rs` and `grid_paint.rs`.
+With noend in int-039 a server no longer ends by itself, and `StopWhatRuns` stops some of the
+same tests' servers first: a stop that says the server didn't stop (still stopping, or told
+already) is recorded and asked again once after 10 s, and only what still runs at 30 s fails
+the test. The compass test holds both.
+
+All passed under the guard with no leftovers named. The first try missed the compass test's
+second folder and the console tests' servers, which have no sessions folder; the guard named
+both, which is how they were found. Not shown red: the leftovers depended on load.
+`terminal/lead.rs`'s test is left to claude-harness's own fix (e7e54934), not yet in int-039.
+## 2026-12-20 · A dialog test that raced the Timeline (claude-surfaces, for batch 11b)
+
+- `a_new_question_in_the_same_pixels_waits_for_a_frame_of_its_own` compared the whole screen before and after a question asked again, and under load the Timeline's git read, off the main thread, finished between the two looks ("Reading…", then "Not committed yet"): it failed a loaded verify of the 0.40 merge and passed alone six times out of six. It now waits for the Timeline to read before the question is asked, so both looks see the same Timeline; what it checks is unchanged. Not reproduced red on demand: the race needs a read slower than the test's steps.
+
 ## 2026-12-20 · The Linux check proves Desktop was really checked
 
 Done:
@@ -5933,6 +6121,52 @@ Done:
 - The pill's height was stored under `egui::Id::unique`, which is a new id each call, so Cancel never got it (a6b8c903 kept it in a thread-local); and it was read from the last paint, so the first frame lacked it. `CellixView::pill_height` now works it out from the cell's size (`lay_out` and `button_in_row`), before any paint. The upload banner's Cancel in `harness/x scenes upload-dark` is about 38 px (Ports pills 34 px; the outline adds the rest), was 46.
 - Unverified: no unit test holds it (the picture does); the banner geometry tests were not changed. This commit is merged with int-039 7b2a9c1d (batch 11a).
 
+## 2026-12-19 · A restart never ends what can't move unasked (Codex's restart review, 3)
+
+- `cellix server restart` keeping sessions ended an ACP agent's conversation and any program in a terminal no host holds, with no word: both run in the server itself. Now the server stays and answers `Staying{ending}` (wire 1.29, after #139's 1.28 in batch 11b; golden file added) naming them in the person's words; the CLI asks on a terminal or exits 6 with `{"ending":[…]}`, and `--anyway` (`Shutdown.end_unheld`) restarts, ending them. Desktop asks "Restart {name}'s server?" ("Claude Code’s conversation and the shell in Terminal 2 can’t move to the new server, so restarting ends them. Everything else moves.") with Restart Anyway in red and Cancel the default, Return answering Cancel; ui-expert reviewed it. A browser isn't named: it has nothing worth keeping.
+- A peer from before 1.29 judges a restart by whether the server ends, and can't read `Staying`: it's let go with nothing ended, and the server notes why in its windows and `server.log`. That older CLI still reports the restart as hung; it can't be told more.
+- Tests, red first (the server's refusal and Desktop's exit-6 handling turned off; the browser filter left out): `a_restart_never_ends_what_cant_move_unasked` (real server, a stand-in ACP agent and a held shell: exit 6 naming only the conversation, a 1.22 peer let go with no Bye and nothing ended, `--anyway` ends the old server and the agent), `what_ends_with_the_server_is_named_as_the_person_knows_it` (an unheld terminal named by its tab, a browser not), `a_restart_that_would_end_what_cant_move_asks_and_return_cancels` (Desktop, stand-in CLI), `what_ends_reads_as_desktops_own_words` (Desktop's apostrophes), `a_shutdown_from_before_1_26_never_asks_to_end_what_cant_move` (wire). Scenes `restart-ending`, `restart-hung`.
+- Unverified: a real ACP agent (Claude Code over ACP) through a Desktop restart on SSH; the integration test proves an unheld terminal only at the app level, since every terminal in a server test has a host.
+
+## 2026-12-21 · The close dialog says Close where nothing quits, and the restart scene names one product (review of the restart branch, Q1 and R1)
+
+- **Q1.** The close dialog's red button said "Stop and Quit" for every scope, though only closing the window quits Desktop. A workspace or a machine now says "Stop and Close".
+  - The sentence above the buttons names the same label, held on one line by no-break spaces.
+  - It also names what closes: "this workspace closes", "these workspaces close", or "Cellix closes" for the window.
+  - The idle window's button is "Quit", under "Quit Cellix Desktop?", as macOS has it.
+- **R1.** The restart scene said "Cellix CLI" in light and "Cellix Desktop" in dark, at 0.38.1, older than the build. Both now name the Cellix CLI at one minor above the build.
+- **ui-expert reviewed the six quit and restart scenes.**
+  - The wording is right.
+  - Its first air findings came from three pictures taken at 1x, while the baseline is 2x, so they were not accepted.
+  - Three more, older than this change and left for later: the restart dialog's buttons are shorter than the close dialogs' and it has no hairline; "Restart now" isn't Title Case; the machine scope repeats the machine in each row.
+- **Already in place, from the same review list:** the Restart Workspace Server scene (`restart-menu`); recovery's `Own` ending only what it recorded, through `Began` (noend); `StopWhatRuns` with `--features visual` alone.
+- **Before this (d14f443d), restart item 3 was brought onto int-039 2c3f52d4:**
+  - wire 1.29 over #139's 1.28, golden re-blessed;
+  - the older-peer test at 1.28;
+  - an int-039 core test's `Shutdown` given `end_unheld: false`;
+  - the restart test now stops its restarted server and waits for it to end, after the guard named it as left running.
+
+## 2026-12-21 · A server left in line for the folder ends when it's asked to (#109 review, claude-harness)
+
+- With restart review 3 merged under #109, `restart --start` can leave this Cellix's server in line for the folder while the old one stays for what can't move; it waits on for a confirmed `--anyway` and ends itself after `AFTER` (30 s). It ignored SIGTERM meanwhile, since `start_headless`'s handler only sets a flag, so a logout or a Stop waited out those 30 s.
+- `serve_after` takes a `given_up` check, and `Lock::wait` waits in 50 ms steps asking it; the server passes `headless::stopped`. The check sits in the wait itself, not around `run_after`'s, so the `.after` marker is taken away on the way out and a later `launch_after` doesn't take a stale one for a server in line. `serve` passes one that never gives up.
+- Test, red first (still running 5 s after SIGTERM): `a_server_waiting_in_line_for_the_folder_ends_when_asked_to` (a real server holds the folder; one in line gets SIGTERM, ends with 0 within 5 s, leaves no marker, and the folder's own server is untouched).
+
+## 2026-12-21 · The lead test stops what it started through tests::Served (#109, claude-harness)
+
+- `desktop_starts_the_approved_project_lead_in_local_and_ssh_workspaces` had its own `Stop` guard, a second stop at its end and its own wait on `ps` (e7e54934). With claude-desk-serve's `tests::Served` merged, it makes one after its home is named and drops it after the window and before the home: the project's server is stopped as it ran (`XDG_CACHE_HOME` under the home), and what runs from the project, its sessions folder or the home, where the leads run, is waited for, asked again at 10 s and failed at 30 s, also when the test fails first.
+- Unverified: nothing new; the test was run alone and in verify.
+## 2026-12-21 · The restart dialog has the close dialogs' buttons, and a machine's close names the machine once (ui-expert's review of the quit and restart scenes)
+
+- **The restart dialog** ("Restart Cellix Desktop?") had 28 px buttons and no hairline. It now has the close dialogs' measures: 32 px buttons, their item spacing, and a hairline over the buttons. Its button reads "Restart Now", in Title Case as theirs do.
+- **Closing a machine's workspaces** says the machine once, under the title ("Local · 2 open"). Each workspace is listed by its name alone; before, each row ended "· Local" too.
+- **Tests, red first:**
+  - `the_update_dialog_has_the_close_dialogs_buttons_and_hairline` failed first on the case, then at 28 px.
+  - `closing_a_machine_names_the_machine_once` failed on "Orchard · Local".
+- **Unverified:** the 2x air check on these scenes. Tonight's captures are 1x, as the screen is locked, and the 2x baseline can't judge them. The recapture is noted in RESUME.
+### 2026-12-20 claude-browser: the browser PTY tests wait by their state, not 4 to 6 seconds
+- `pty_browser_button_owns_its_terminal_and_retries_*` and `pty_browser_startup_failures_keep_the_reason_and_retry_in_the_pane` waited 4 to 6 s for "Missing browser runtime", "Install terminal-browser?" and the steps after; at load 18 to 23 the pane took longer and they failed, then passed alone. Each `until` now allows 30 s and still returns the moment it sees its words, so a quiet machine loses nothing. Not reproduced under load here; the three pass alone.
+- Test `a_notices_buttons_are_the_pill_height_on_the_first_frame` (red first: with the old height the buttons are 24 points, the pill 21.84 at the test's cell size); the banner geometry tests were not changed. This commit is merged with int-039 7b2a9c1d (batch 11a).
 ## 2026-12-21 · The reaper skips a process that ends while it's read
 
 Done:
