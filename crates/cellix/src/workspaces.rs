@@ -1094,8 +1094,10 @@ impl Workspaces {
     fn machine_x(&self) -> Option<f32> {
         // In the status bar's row it stands before Compass and the bell.
         let edge = f32::from(self.size.0) - 1.0;
-        let end = match self.space().status_tail() {
-            Some(tail) if self.one_bar() => f32::from(tail) - 1.0,
+        // The bar's one gap before its items, where they're placed by pixels.
+        let end = match (self.space().status_words_end(), self.space().status_tail()) {
+            (Some(words), Some(_)) if self.one_bar() => words,
+            (_, Some(tail)) if self.one_bar() => f32::from(tail) - 1.0,
             _ => edge,
         };
         let x = end - self.text_width(&self.machine);
@@ -2056,7 +2058,13 @@ impl Workspaces {
         grid.button(quit.x, quit.y, &cells, QUIT, quiet, style);
         if let Some(cell) = self.quit_button() {
             let on_it = self.hover.is_some_and(|(x, y)| cell.contains(x, y));
-            crate::app::draw_quit(grid, cell, on_it || leaving, (theme, measure.as_ref()));
+            crate::app::draw_quit(
+                grid,
+                cell,
+                on_it || leaving,
+                (theme, measure.as_ref()),
+                None,
+            );
         }
         // What the pointer is on says what it does, where the keys are named otherwise.
         let hint = if leaving {

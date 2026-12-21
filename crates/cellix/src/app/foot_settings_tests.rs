@@ -85,11 +85,13 @@ fn settings_stand_on_the_foot_between_the_bell_and_quit() {
     let (at, end) = app.status_settings().expect("on the foot");
     let (_, bell_end) = app.status_bell().expect("the bell");
     let quit = app.quit_button().expect("the button that quits");
-    assert_eq!(bell_end + 1, at, "after the bell, as the bar's items are");
-    assert_eq!(
-        end + QUIT_LEAD,
-        quit.x,
-        "before the line and the power mark"
+    // Placed by pixels, one gap from the bell's ink and the line's (`STATUS_ITEM_GAP`,
+    // measured in the_bar_items_lit_chip_shows_and_fits_what_it_holds): after the bell's
+    // cells, and before the line and the power mark's.
+    assert!(bell_end <= at, "after the bell: {bell_end} {at}");
+    assert!(
+        end + 1 < quit.x,
+        "before the line and the power mark: {end} {quit:?}"
     );
     let grid = screen(&app);
     let drawn = sliders(&grid);

@@ -4438,7 +4438,18 @@ workspace, with the bar at the foot still under it (approved in Claude Design, b
 - **The bar under it**: the workspace it was opened from is outlined and the others dimmed. The
   bar's right end opens it: a workspaces button (`Icon::Workspaces`, four squares, the bell's
   size) on Workspaces, Compass's item on All projects, the bell on Notifications; pressing the
-  item of the tab in front puts it away. The button counts in the room the status bar keeps
+  item of the tab in front puts it away. That item stands lit on `Theme::status_lit`: the tint,
+  deepened toward the accent to 1.35 to 1 on the bar (`STATUS_LIT`), since the light theme's
+  tint was 1.14, no more than the hover's. Where there are pixels, the bar's items at its
+  right end are placed from the power mark leftward (`App::end_items`): Settings, the bell,
+  Compass's item and the Workspaces button, each chip fitted to its ink with 8 px either side
+  (`LINE_AIR`) and all one height, the height Compass's count needs for the tail of "you"
+  (`item_chip`), and one gap between each one's ink and the next's, `STATUS_ITEM_GAP`, 40 px;
+  the line before the power mark stands that gap from the ink either side, and the words
+  before the items (the machine's name, or the file's details) end that gap before the first.
+  By their cells they stood 38 to 58 px apart, with chips of 39 and 42 px and 8 to 14 px of
+  air. A press finds each by the cells its chip covers. On the cell tier they keep their
+  cells. The button counts in the room the status bar keeps
   where it shares the workspaces' row (`status_full_room`), as Compass's item does. A press on
   anything else at the foot puts the layer away first, since what it does is in a workspace; so
   does any command's key but the layer's own, which then runs. The palette has View: Show
