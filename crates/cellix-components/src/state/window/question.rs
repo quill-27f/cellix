@@ -4,6 +4,8 @@
 //! answers, so one asked again in other words is never answered by a press meant for the
 //! first.
 
+use std::time::Instant;
+
 use cellix_render::{Grid, Measure, Rect};
 use cellix_wire::Key;
 use cellix_wire::state::{ObjectId, Question};
@@ -29,6 +31,10 @@ pub struct Asking {
     /// on the screen. Keys and presses answer only that one, there, so input meant for one
     /// question never answers the next, nor a layout moved since (Codex's batch 8 review, 6).
     presented: Option<(ObjectId, Rect)>,
+    /// Since when that question has stood on the screen as presented, unmoved and
+    /// uncovered: an answer says how long, so the server takes one that loses work only
+    /// after 300 ms of it (1.35, #149).
+    since: Option<Instant>,
 }
 
 /// The question up, the first of those waiting, as a frame window shows the one asked.
@@ -118,9 +124,27 @@ impl Asking {
         true
     }
 
-    /// What was last drawn is on the screen now.
-    pub fn presented(&mut self) {
+    /// What was last drawn is on the screen now, at `now`: a question new to it, or moved,
+    /// starts its time there.
+    pub fn presented(&mut self, now: Instant) {
+        if self.presented != self.drawn || self.since.is_none() {
+            self.since = self.drawn.map(|_| now);
+        }
         self.presented = self.drawn;
+    }
+
+    /// The screen shows none of this window now, behind another or covered: its question
+    /// is answered only once it's presented again, and its time starts again then.
+    pub fn unseen(&mut self) {
+        self.presented = None;
+        self.since = None;
+    }
+
+    /// How long the question has stood on the screen, read now, in ms.
+    pub fn stood(&self) -> u32 {
+        (self.since).map_or(0, |since| {
+            u32::try_from(since.elapsed().as_millis()).unwrap_or(u32::MAX)
+        })
     }
 
     /// The question up, if it's the one presented on `screen`: input in the meantime, between

@@ -1020,6 +1020,71 @@ fn only_the_question_on_the_screen_is_answered() {
     );
 }
 
+/// To a server of 1.35 an answer says how long its question had stood on the screen as the
+/// key came, by this window's clock: from when it was first presented, and from the start
+/// again once resized or behind another, so the server takes one that loses work only after
+/// 300 ms of it (#149). To an older server it says nothing.
+#[test]
+fn an_answer_says_how_long_the_question_had_stood_on_the_screen() {
+    use cellix_wire::state::{Button, Question};
+    use std::time::{Duration, Instant};
+    let mut f = with_tree();
+    f.replica.minor = 35;
+    let question = Question {
+        id: 50,
+        title: "Save changes to a.txt?".into(),
+        detail: "Your changes are lost if you don't save them.".into(),
+        buttons: ["Save", "Don't Save", "Cancel"]
+            .map(|label| Button {
+                label: label.into(),
+                destructive: false,
+            })
+            .to_vec(),
+        default: Some(0),
+        cancel: Some(2),
+    };
+    f.batch(1, vec![Change::Question(question)]);
+    let n = |f: &mut Fixture| -> Vec<Action> {
+        f.sent.clear();
+        let out = f
+            .window
+            .input(&mut f.replica, &Input::Text("n".into()), &CellMeasure);
+        f.take(out);
+        f.acts().iter().map(|a| a.action.clone()).collect()
+    };
+    let stood = |answers: Vec<Action>| match answers[..] {
+        [Action::AnswerSeen { index: 1, ms }] => ms,
+        _ => panic!("one Don't Save with its time: {answers:?}"),
+    };
+    let ago = Instant::now() - Duration::from_secs(5);
+
+    f.draw_only();
+    f.window.presented_at(ago);
+    // Presented again since, unmoved: its time stands from the first.
+    f.draw();
+    assert!(stood(n(&mut f)) >= 5_000, "from its first presenting");
+
+    // Resized: its buttons moved, and their time starts again as they're shown.
+    let (w, h) = f.window.size;
+    let _ = f.window.resize(&mut f.replica, (w - 4, h));
+    f.draw();
+    assert!(stood(n(&mut f)) < 5_000, "from the new size");
+
+    // Behind another: nothing answers it until it's shown, and its time starts again then.
+    f.window.unseen();
+    f.draw_only();
+    f.window.presented_at(ago);
+    assert!(stood(n(&mut f)) >= 5_000, "shown 5 s ago");
+    f.window.unseen();
+    assert!(n(&mut f).is_empty(), "unseen: no answer");
+    f.draw();
+    assert!(stood(n(&mut f)) < 5_000, "from its showing again");
+
+    // An older server reads no time: the answer goes as before.
+    f.replica.minor = 33;
+    assert_eq!(n(&mut f), [Action::Answer(1)]);
+}
+
 /// Enter and Esc answer as the frame window's dialog does, by what the server names: Enter
 /// its default (Cancel on Delete, Keep control), Esc its cancel (Keep control, OK), never the
 /// first button for being first. From a server that names neither, Enter answers only once

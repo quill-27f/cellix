@@ -17,6 +17,7 @@ use super::state_compass::CompassLink;
 use super::state_program::ProgramLink;
 use super::state_tree::{Asking, Folders, TreeLink};
 use crate::App;
+use crate::app::state_surfaces::Stood;
 
 /// The first minor whose clients read folders and questions.
 pub(super) const TREE_MINOR: u16 = 16;
@@ -699,7 +700,12 @@ impl Link {
                 .map(|_| ())
                 .map_err(|why| (Outcome::Rejected, why)),
             // 1.16's actions, from a window that reads 1.16's kinds alone.
-            Action::Command(_) | Action::Discard | Action::Answer(_) if !self.tree.on() => {
+            Action::Command(_)
+            | Action::Discard
+            | Action::Answer(_)
+            | Action::AnswerSeen { .. }
+                if !self.tree.on() =>
+            {
                 Err((Outcome::Rejected, "Not something this server does".into()))
             }
             Action::Command(command) => app
@@ -708,8 +714,17 @@ impl Link {
             Action::Discard => app
                 .state_discard(id, act.revision)
                 .map_err(|why| (Outcome::Rejected, why)),
+            // Timed by the server's clock from when this window was told of the question.
             Action::Answer(index) => app
-                .state_answer(id, index)
+                .state_answer(id, index, Stood::SentAt(self.tree.sent(id)))
+                .map_err(|why| (Outcome::Rejected, why)),
+            // Timed by the window's own clock, as it read the key or press (1.35).
+            Action::AnswerSeen { index, ms } => app
+                .state_answer(
+                    id,
+                    index,
+                    Stood::Window(std::time::Duration::from_millis(u64::from(ms))),
+                )
                 .map_err(|why| (Outcome::Rejected, why)),
             // 1.30's input to a program, from a window that reads programs.
             Action::Key { .. }

@@ -169,6 +169,8 @@ pub struct Window {
 
 /// The first minor whose server takes `OpenFrom`.
 const OPEN_FROM_MINOR: u16 = 33;
+/// The first minor whose server takes `AnswerSeen`.
+const ANSWER_SEEN_MINOR: u16 = 35;
 
 /// The most input that waits for lines; past it, it's dropped and the window says so.
 const WAITING_MOST: usize = 4096;
@@ -866,7 +868,18 @@ impl Window {
     /// Takes the person's input, placed with the client's `measure`, as the window was drawn.
     /// What was last drawn is on the person's screen now: a question in it can be answered.
     pub fn presented(&mut self) {
-        self.asking.presented();
+        self.presented_at(std::time::Instant::now());
+    }
+
+    /// What was last drawn went on the person's screen at `now` (`presented`).
+    pub fn presented_at(&mut self, now: std::time::Instant) {
+        self.asking.presented(now);
+    }
+
+    /// The screen shows none of this window now, behind another or covered: a question in
+    /// it waits to be presented again.
+    pub fn unseen(&mut self) {
+        self.asking.unseen();
     }
 
     /// Text pasted: typed into the file, but never an answer to the question, as a frame
@@ -1153,6 +1166,12 @@ impl Window {
             },
         };
         match answer {
+            // Read now: how long the question had stood, for a server that times it (1.35).
+            Some((id, index)) if replica.minor >= ANSWER_SEEN_MINOR => {
+                let ms = self.asking.stood();
+                let index = index as u32;
+                self.act_on(replica, id, Action::AnswerSeen { index, ms })
+            }
             Some((id, index)) => self.act_on(replica, id, Action::Answer(index as u32)),
             None => Vec::new(),
         }

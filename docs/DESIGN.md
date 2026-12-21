@@ -5641,8 +5641,12 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   each layout drawn and shown (`DialogDrawn`), which keys and presses answer against, and the
   300 ms an answer that loses work waits, whose refused button the dialog draws dimmed
   (`Dialog::dimmed`). The dialog's layout leaves out a row below the window on both routes, so
-  none of its buttons answers. A state window doesn't yet wait the 300 ms or say how long it
-  has shown a question (#149).
+  none of its buttons answers. A state window waits the 300 ms too (#149, wire 1.35): its
+  question's time starts when it's first presented and again on a resize or once it's behind
+  or covered, and its answer says how long it had stood as the key or press came
+  (`Action::AnswerSeen`), so the server takes one that loses work only after 300 ms of it. A
+  window before 1.35 sends `Answer` with no time, and the server times it from when it told
+  that window of the question, by its own clock, as it does an older frame window's.
 - Review is a component too (`cellix_components::review::View`): the changed files' column,
   the title row, the hunks' cards with their buttons, suggestions and notes, and where a press
   lands. The app's `review::Review` holds a `View` (through `Deref`) and fills it from git: it

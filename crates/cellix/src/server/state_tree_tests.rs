@@ -1047,3 +1047,59 @@ fn a_late_gone_never_closes_a_folder_opened_again() {
     settle_at(&mut core, &mut [&mut a], clock.next());
     assert_eq!(a.names(again), ["lib.rs"]);
 }
+
+/// A state window's answer that loses work is taken only once the window says it had shown
+/// the question 300 ms when it read the key or press, by its own clock (1.35), as a frame
+/// window's `Seen` says: a key typed for what was there before never answers it (#149).
+#[test]
+fn a_state_answer_that_loses_work_waits_until_the_window_has_shown_it_300_ms() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = core_in(dir.path());
+    core.app_mut().stop_clock();
+    core.app_mut().arm_dialogs();
+    let mut a = Raw::attach(&mut core);
+    let (_, _, question) = close_a_beside_b(&mut core, &mut a);
+    assert_eq!(question.buttons[1].label, "Don't Save");
+    let dont = |ms| Action::AnswerSeen { index: 1, ms };
+
+    a.act(question.id, dont(299));
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(labels(&core), ["a.txt", "b.txt"], "too soon: still asked");
+    let reply = a.replies.pop().expect("refused");
+    assert_eq!(reply.outcome, cellix_wire::state::Outcome::Rejected);
+    assert_eq!(a.replica.questions.len(), 1);
+
+    a.act(question.id, dont(300));
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(labels(&core), ["b.txt"], "a.txt closed unsaved");
+    assert!(a.replica.questions.is_empty());
+}
+
+/// A window before 1.35 says nothing of how long it showed the question: its answer that
+/// loses work is timed by the server's clock from when it was told of the question, as an
+/// older frame window's is.
+#[test]
+fn an_older_state_window_s_answer_that_loses_work_waits_300_ms_from_when_it_was_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = core_in(dir.path());
+    let clock = core.app_mut().stop_clock();
+    core.app_mut().arm_dialogs();
+    // 1.33: before `AnswerSeen`.
+    let mut old = Raw::attach_at(&mut core, 33);
+    let (_, _, question) = close_a_beside_b(&mut core, &mut old);
+    assert_eq!(question.buttons[1].label, "Don't Save");
+
+    old.act(question.id, Action::Answer(1));
+    settle(&mut core, &mut [&mut old]);
+    assert_eq!(labels(&core), ["a.txt", "b.txt"], "at once: still asked");
+    clock.advance(Duration::from_millis(299));
+    old.act(question.id, Action::Answer(1));
+    settle(&mut core, &mut [&mut old]);
+    assert_eq!(labels(&core), ["a.txt", "b.txt"], "at 299 ms: still asked");
+    assert_eq!(old.replies.len(), 2, "both refused: {:?}", old.replies);
+
+    clock.advance(Duration::from_millis(1));
+    old.act(question.id, Action::Answer(1));
+    settle(&mut core, &mut [&mut old]);
+    assert_eq!(labels(&core), ["b.txt"], "a.txt closed unsaved");
+}

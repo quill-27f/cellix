@@ -15625,6 +15625,27 @@
     "passes": true
   },
   {
+    "id": "state-answer-waits-300ms",
+    "milestone": 17,
+    "title": "A state window's answer that loses work is taken only once the window says it had shown the question 300 ms (wire 1.35)",
+    "test": "a_state_answer_that_loses_work_waits_until_the_window_has_shown_it_300_ms",
+    "passes": true
+  },
+  {
+    "id": "state-answer-waits-300ms-older-window",
+    "milestone": 17,
+    "title": "A state window before 1.35 has its answer that loses work timed by the server's clock from when it was told of the question",
+    "test": "an_older_state_window_s_answer_that_loses_work_waits_300_ms_from_when_it_was_told",
+    "passes": true
+  },
+  {
+    "id": "state-answer-says-how-long",
+    "milestone": 17,
+    "title": "A state window's answer says how long its question had stood on the screen, from its first presenting and again after a resize or a hide",
+    "test": "an_answer_says_how_long_the_question_had_stood_on_the_screen",
+    "passes": true
+  },
+  {
     "id": "state-question-default-never-a-loss",
     "milestone": 17,
     "title": "A question that would start on an answer that can't be taken back starts on its safe answer, or with no Cancel the first that loses nothing",

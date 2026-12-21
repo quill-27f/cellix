@@ -742,6 +742,7 @@ impl CellixView {
         // Not painted since the last poll: behind, or minimised. Nothing of it is seen.
         if !shown {
             self.seen_dialog = None;
+            self.state_unseen();
         }
         if let Some(seq) = ack {
             self.unacked = Some(seq);

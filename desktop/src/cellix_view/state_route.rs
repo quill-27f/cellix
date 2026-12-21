@@ -187,6 +187,14 @@ impl CellixView {
         }
     }
 
+    /// Not painted since the last poll, behind or minimised: a state window's question in it
+    /// stands unseen, its time starting again at the next paint.
+    pub(super) fn state_unseen(&mut self) {
+        if let Some(client) = &mut self.route.client {
+            client.unseen();
+        }
+    }
+
     pub(super) fn draw_state(&mut self) {
         // A view on frames never makes a measure.
         if !self.drawing_state() {

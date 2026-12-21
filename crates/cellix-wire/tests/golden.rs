@@ -228,6 +228,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_colours())
         .chain(golden_compass())
         .chain(golden_open_from())
+        .chain(golden_answer_seen())
     {
         match msg {
             Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
@@ -955,6 +956,18 @@ fn golden_open_from() -> Vec<Either> {
     ]
 }
 
+/// An answer to a question with how long the window had shown it (1.35).
+fn golden_answer_seen() -> Vec<Either> {
+    use cellix_wire::state::{Act, Action};
+    vec![Either::Client(ClientMsg::Act(Act {
+        epoch: 9,
+        serial: 3,
+        target: 31,
+        revision: 0,
+        action: Action::AnswerSeen { index: 1, ms: 412 },
+    }))]
+}
+
 #[test]
 fn the_state_conversation_reads_back_as_it_was_written() {
     for msg in golden_state()
@@ -964,6 +977,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_colours())
         .chain(golden_compass())
         .chain(golden_open_from())
+        .chain(golden_answer_seen())
     {
         match msg {
             Either::Client(msg) => {
@@ -1100,6 +1114,7 @@ fn the_encoding_of_the_golden_grid_is_unchanged() {
     replay(include_bytes!("golden/wire-1.30.bin"), true);
     replay(include_bytes!("golden/wire-1.31.bin"), true);
     replay(include_bytes!("golden/wire-1.32.bin"), true);
+    replay(include_bytes!("golden/wire-1.33.bin"), true);
 }
 
 fn replay(held: &[u8], regions: bool) {
@@ -1460,4 +1475,5 @@ fn a_start_from_before_1_33_reads_as_minor_0() {
     };
     assert_eq!(starts(include_bytes!("golden/wire-1.32.bin")), vec![0]);
     assert_eq!(starts(include_bytes!("golden/wire-1.33.bin")), vec![33]);
+    assert_eq!(starts(include_bytes!("golden/wire-1.35.bin")), vec![35]);
 }

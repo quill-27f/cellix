@@ -95,6 +95,9 @@ impl Space {
     pub fn unseen(&mut self) {
         if let Self::Remote(remote) = self {
             remote.seen_dialog = None;
+            if let Some(state) = remote.state.get_mut() {
+                state.unseen();
+            }
         }
     }
 
