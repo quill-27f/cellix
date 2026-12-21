@@ -4,7 +4,7 @@
     "'● Update(src/queue.rs)' right of a line": 7
   },
   "02-code": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "02-code-other-terminal": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2

@@ -718,7 +718,10 @@ impl Default for Theme {
             line: hover(sheet),
             number_active: text,
             guide: hairline(sheet),
-            scrollbar: strong(sheet),
+            // White at 20% over the sheet, 1.9 to 1: VS Code's thumb is 1.68 on its editor,
+            // but ours is a 0.4-column bar where its is 14 px, and at the strong wash (1.57)
+            // the narrower bar read faint.
+            scrollbar: mix(sheet, white, 0.2),
             error: red,
             heading: text,
             // The light theme's blue, raised to read on a picked row in the sidebar (4.7 to 1)
@@ -991,6 +994,19 @@ mod tests {
             let ratio = contrast(theme.ignored, ground);
             assert!(ratio >= 4.5, "{name}: ignored is {ratio:.2} to 1");
         }
+    }
+
+    /// The dark theme's scrollbar thumb reads on the sheet at least as well as VS Code's
+    /// does on its editor (#79797966 on #1e1e1e, 1.68 to 1), being the narrower bar: at the
+    /// line's strong wash it was 1.56. What shares that wash keeps it.
+    #[test]
+    fn the_dark_scrollbar_thumb_reads_on_the_sheet() {
+        let dark = Theme::default();
+        let sheet = dark.text.bg;
+        let ratio = contrast(dark.scrollbar, sheet);
+        assert!(ratio >= 1.8, "the thumb is {ratio:.2} to 1");
+        assert_eq!(dark.minimap_view, dark.page_edge, "unchanged beside it");
+        assert!(contrast(dark.minimap_view, sheet) < 1.6);
     }
 
     /// A PDF's page stands off its white face in both themes: the light theme's border was

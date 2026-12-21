@@ -1595,6 +1595,12 @@ place in the list, since every worktree shares one list and agents push and pop 
 its background with OSC 11 and takes the matching theme, staying dark if nothing answers.
 Dark is herdr's graphite and light is Catppuccin Latte's surfaces (under Look).
 
+A scrollbar's thumb in the dark theme is white at 20% over the sheet, 1.9 to 1 (from
+21 December 2026). It had been the strong wash the minimap's view and a page's edge still
+share, 1.57 to 1: below VS Code's dark thumb (1.68 on its editor), and ours is a bar
+0.4 of a column wide where VS Code's is 14 px, so it read faint. The light theme's is
+unchanged.
+
 ## Quit, at the foot
 
 The button that quits Cellix is the power mark at the far end of the status bar, after the
