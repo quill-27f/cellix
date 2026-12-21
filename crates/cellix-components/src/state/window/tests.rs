@@ -3364,12 +3364,37 @@ fn a_wheel_run_faster_than_the_link_looks_further_ahead() {
     );
 }
 
+/// How many lines each watch of `id` sent so far asked for.
+fn asked_widths(f: &Fixture, id: ObjectId) -> Vec<u32> {
+    (f.sent.iter())
+        .filter_map(|m| match m {
+            ClientMsg::Watch(w) if w.id == id => {
+                Some(w.ranges.iter().map(|r| r.end - r.start).sum())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Ten notches down over a link that hasn't answered: the pane outruns it, and looks further
+/// ahead than a screen.
+fn outrun(f: &mut Fixture) {
+    f.sent.clear();
+    for _ in 0..10 {
+        f.wheel(true);
+    }
+    let widths = asked_widths(f, A);
+    assert!(widths.iter().any(|w| *w > 18 + 3), "{widths:?}");
+}
+
 /// A jump past everything asked for, as the scrollbar or Find makes, isn't a wheel outrunning
-/// the link: what's asked for there is a screen either side, not `MOST_AHEAD` screens.
+/// the link: what's asked for there is a screen either side, not `MOST_AHEAD` screens, even
+/// after a wheel run that did outrun it.
 #[test]
 fn a_jump_far_away_asks_for_a_screen_either_side() {
     let text: String = (0..2000).map(|n| format!("line {n}\n")).collect();
     let mut f = fixture(&text);
+    outrun(&mut f);
     let focus = f.window.focus;
     f.window.panes[focus].set_view(
         A,
@@ -3381,16 +3406,58 @@ fn a_jump_far_away_asks_for_a_screen_either_side() {
     );
     f.sent.clear();
     f.wheel(true);
-    let asked: Vec<Watch> = (f.sent.iter())
-        .filter_map(|m| match m {
-            ClientMsg::Watch(w) if w.id == A => Some(w.clone()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(asked.len(), 1, "{asked:?}");
-    let widest: u32 = asked[0].ranges.iter().map(|r| r.end - r.start).sum();
-    assert!(widest <= 18 + 3, "{:?}", asked[0].ranges);
+    let widths = asked_widths(&f, A);
+    assert_eq!(widths.len(), 1, "{widths:?}");
+    assert!(widths[0] <= 18 + 3, "{widths:?}");
     assert_eq!(f.shown(0).trim(), "…", "not here yet");
+}
+
+/// How far a pane looks ahead is its own in each document: one it outran the link in doesn't
+/// make it ask further ahead, or the same way, in the next it shows (claude-state's review
+/// of 9822c3af).
+#[test]
+fn a_pane_looks_ahead_in_each_document_by_its_own_pace() {
+    let text: String = (0..2000).map(|n| format!("line {n}\n")).collect();
+    let f = fixture(&text);
+    let doc = f.replica.doc(A).unwrap();
+    assert!(
+        doc.line(11).is_some() && doc.line(12).is_none(),
+        "held: 0 to 12"
+    );
+    let mut pane = Pane::showing(Some(A));
+    pane.set_area(Rect {
+        x: 0,
+        y: 1,
+        w: 40,
+        h: 6,
+    });
+    let asked = [Lines::new(0, 12)];
+    let at = |pane: &mut Pane, top| {
+        pane.set_view(
+            A,
+            DocView {
+                top,
+                ..DocView::default()
+            },
+        );
+    };
+    // Down past what's here: it outran the link, and looks `MOST_AHEAD` screens down.
+    at(&mut pane, 4);
+    pane.pace(doc, Some(&asked));
+    at(&mut pane, 10);
+    pane.pace(doc, Some(&asked));
+    let (wanted, _) = pane.wanted(2000);
+    assert_eq!(wanted, Lines::new(4, 10 + 6 + MOST_AHEAD * 6), "in A");
+    // In B it looks a screen either side.
+    pane.doc = Some(B);
+    pane.set_view(
+        B,
+        DocView {
+            top: 100,
+            ..DocView::default()
+        },
+    );
+    assert_eq!(pane.wanted(2000).0, Lines::new(94, 112), "in B");
 }
 
 #[test]

@@ -45,8 +45,17 @@ pub struct Pane {
     /// while the new server has no tab of that path: renamed or deleted meanwhile, which it
     /// says in its place.
     pub gone: Option<(String, DocView)>,
-    /// Screens it looks ahead the way it's going: one, doubled each time it outruns the link,
-    /// and one fewer each time it keeps well ahead of it (#111).
+    /// How far it looks ahead, in the document it last paced (#111).
+    pace: Pace,
+}
+
+/// How far a pane looks ahead in one document, and what it noted there since it last asked
+/// (#111). Another document, or a jump, starts afresh.
+#[derive(Clone, Copy, Debug, Default)]
+struct Pace {
+    doc: Option<ObjectId>,
+    /// Screens it looks ahead the way it's going: one, `MOST_AHEAD` when it outruns the
+    /// link, and one fewer each time it keeps well ahead of it.
     ahead: u32,
     /// Where it stood when it last asked again, and whether it has gone down since.
     asked_at: Option<u32>,
@@ -107,8 +116,9 @@ impl Pane {
     /// and those within which it needn't ask again: half that either side.
     pub fn wanted(&self, lines: u32) -> (Lines, Lines) {
         let (top, rows) = (self.view().top, self.rows());
-        let ahead = self.ahead.max(1) * rows;
-        let (before, after) = if self.down {
+        let pace = self.pace_here();
+        let ahead = pace.ahead.max(1) * rows;
+        let (before, after) = if pace.down {
             (rows, ahead)
         } else {
             (ahead, rows)
@@ -127,14 +137,17 @@ impl Pane {
     /// the link, and looks `MOST_AHEAD` screens ahead, so a spin of the wheel waits a round
     /// trip once, not once for each doubling; one that stayed a screen more than a quarter of
     /// its reach ahead of them all the while can spare that screen, still a quarter ahead
-    /// without it, and looks a screen less far; otherwise as far as before. A first ask, or a jump past all it asked for, as the scrollbar makes, outran
-    /// nothing. Clockless: a link that answers before the next notch never comes close, and
-    /// stays at a screen.
+    /// without it, and looks a screen less far; otherwise as far as before. A first ask, or a
+    /// jump past all it asked for, as the scrollbar makes, outran nothing, and goes back to a
+    /// screen either side; so does another document, which has its own pace. Clockless: a
+    /// link that answers before the next notch never comes close, and stays at a screen.
     pub fn pace(&mut self, doc: &Doc, asked: Option<&[Lines]>) {
         let (rows, top, lines) = (self.rows(), self.view().top, doc.head.lines);
-        let ahead = self.ahead.max(1);
+        self.pace = self.pace_here();
+        let pace = &mut self.pace;
+        let ahead = pace.ahead.max(1);
         let reach = ahead * rows;
-        let margin = if self.down {
+        let margin = if pace.down {
             let from = (top + rows).min(lines);
             let to = (from + reach).min(lines);
             (doc.missing(Lines::new(from, to)).first()).map_or(to - from, |m| m.start - from)
@@ -143,7 +156,7 @@ impl Pane {
             let from = to.saturating_sub(reach);
             (doc.missing(Lines::new(from, to)).last()).map_or(to - from, |m| to - m.end)
         };
-        self.least = Some(self.least.map_or(margin, |least| least.min(margin)));
+        pace.least = Some(pace.least.map_or(margin, |least| least.min(margin)));
         let (_, comfortable) = self.wanted(lines);
         let inside = |ranges: &[Lines]| {
             (ranges.iter()).any(|r| r.start <= comfortable.start && comfortable.end <= r.end)
@@ -151,26 +164,46 @@ impl Pane {
         if asked.is_some_and(inside) {
             return;
         }
-        // Nothing asked for yet, or a view past all of it: no outrunning to learn from.
+        let pace = &mut self.pace;
+        // Nothing asked for yet, or a view past all of it: no outrunning to learn from, and a
+        // screen either side, however far it looked before.
         let fresh = asked
             .is_none_or(|ranges| !(ranges.iter()).any(|r| r.start < top + rows && top < r.end));
-        if let Some(at) = self.asked_at
+        if fresh {
+            *pace = Pace {
+                doc: pace.doc,
+                asked_at: Some(top),
+                ..Pace::default()
+            };
+            return;
+        }
+        if let Some(at) = pace.asked_at
             && at != top
         {
-            self.down = top > at;
+            pace.down = top > at;
         }
-        self.asked_at = Some(top);
-        let least = self.least.take().unwrap_or(0);
+        pace.asked_at = Some(top);
+        let least = pace.least.take().unwrap_or(0);
         let shown = Lines::new(top, (top + rows).min(lines));
-        self.ahead = if fresh {
-            ahead
-        } else if !doc.missing(shown).is_empty() {
+        pace.ahead = if !doc.missing(shown).is_empty() {
             MOST_AHEAD
         } else if least >= rows + reach / 4 {
             (ahead - 1).max(1)
         } else {
             ahead
         };
+    }
+
+    /// Its pace in the document it shows: what it noted in another doesn't count here.
+    fn pace_here(&self) -> Pace {
+        if self.pace.doc == self.doc {
+            self.pace
+        } else {
+            Pace {
+                doc: self.doc,
+                ..Pace::default()
+            }
+        }
     }
 
     /// Keeps the scroll, caret and selection inside the document.

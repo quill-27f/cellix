@@ -5705,7 +5705,7 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   view not here yet looks 8 screens ahead, and one that kept a screen more than a quarter of
   its reach ahead of every missing line looks a screen less far, down to one. It has no clock: a link that
   answers between notches never comes close. A first ask or a jump past all asked (the
-  scrollbar, Find) looks a screen either side. An answer to an older watch is kept where
+  scrollbar, Find) goes back to a screen either side, and each document has its own pace. An answer to an older watch is kept where
   the newest watch still looks. A state connection's
   messages share each direction's zlib stream on a remote link, as frames do on the frame
   route.

@@ -6423,3 +6423,10 @@ Done:
 ### 2026-12-21 claude-browser: `PERF_DUMP` shows what a binary wrote, by action (0.40)
 - `harness/x perf` with `PERF_DUMP=dir` keeps each binary's output over the measured window, a marker before every sampled input; `python3 -I harness/live/perf_dump.py dir [action]` prints the bytes per action and per kind of sequence, and the image sizes sent. It found where 0.39's hidden-case bytes came from: `c9cdd2c5`'s code font makes each painted row a taller, larger image (1275×50 → 1235×57 px), with the same frames, tiles and placements. To-do #150 is a cheaper encoding.
 - Test `harness/live/test_perf_dump.py` (in `harness/x check`'s Python tests); red seen with the cycle count doubled.
+
+## 2026-12-21 · A jump and another document reset a state window's read-ahead (#111)
+
+- claude-state's review of 9822c3af found two faults. (1) A jump kept the reach it had: after a fast wheel run left it at 8 screens, a scrollbar jump asked 8 screens one way, not a screen either side as the commit and DESIGN said. (2) The pace was the pane's, not the document's, so the first ask in the next file read the last file's direction, margin and reach.
+- `Pane` now keeps a `Pace` (reach, where it last asked, which way, least room), and the `Pace` names its document. `wanted()` uses it only in that document. `pace()` starts it afresh for another document and on a fresh ask (a first ask, or a view past everything asked).
+- Tests, both red on 9822c3af's `pane.rs`: `a_jump_far_away_asks_for_a_screen_either_side` now outruns the link first and then jumps (60 lines asked before the fix, at most 21 now); `a_pane_looks_ahead_in_each_document_by_its_own_pace` outruns the link in A at the pane, then shows B (94..154 before the fix, 94..112 now). A first version switched with Ctrl+Tab, but the window lets B go while A shows, so B's next ask was fresh and didn't test the per-document state.
+- The trace: notch 239 B plain, 39 B remote amortized (50 at HEAD before #111, 46 after 9822c3af). Desktop's wheel run is unchanged: 100 ms waits 8 frames at the start, at most 159 ms; 300 ms waits 22 frames in one stretch, at most 765 ms; none after the ramp.
