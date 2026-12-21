@@ -915,6 +915,20 @@ impl Window {
     }
 
     /// Takes the person's input, placed with the client's `measure`, as the window was drawn.
+    /// What was last drawn is on the person's screen now: a question in it can be answered.
+    pub fn presented(&mut self) {
+        self.asking.presented();
+    }
+
+    /// Text pasted: typed into the file, but never an answer to the question, as a frame
+    /// window's dialog takes no paste (Codex's batch 8 review, 6).
+    pub fn paste(&mut self, replica: &mut Replica, text: &str, measure: &dyn Measure) -> Vec<Out> {
+        if question::asked(replica).is_some() {
+            return Vec::new();
+        }
+        self.input(replica, &Input::Text(text.to_string()), measure)
+    }
+
     pub fn input(
         &mut self,
         replica: &mut Replica,

@@ -876,7 +876,7 @@ enum Choice {
 
 impl Choice {
     /// Whether it throws work away for good, which its button says in the error colour.
-    fn destroys(&self) -> bool {
+    pub(crate) fn destroys(&self) -> bool {
         matches!(
             self,
             Choice::Worktree(WorktreeChoice::Discard(_) | WorktreeChoice::RemoveAnyway(_))
@@ -886,7 +886,7 @@ impl Choice {
     /// Whether it loses nothing and allows nothing, as Cancel, Keep control and OK do, and
     /// Don't allow where a site asks: what Esc answers, and the button a dialog too narrow
     /// for all of them keeps.
-    fn is_safe(&self) -> bool {
+    pub(crate) fn is_safe(&self) -> bool {
         #[cfg(unix)]
         if matches!(
             self,
@@ -40689,6 +40689,71 @@ chmod +x terminal-browser"#,
         app.press_button("Overwrite");
         assert!(app.nothing_over());
         assert!(fs::read_to_string(&path).unwrap().starts_with("mine"));
+    }
+
+    /// A question asked again because its file changed since it was asked says so once,
+    /// however often: a second Reload Theirs on a file changed again doesn't stack the warning
+    /// on the first (Codex's batch 8 review, 1).
+    #[test]
+    fn a_question_asked_again_twice_says_it_changed_once() {
+        let (dir, mut app) = project();
+        let path = dir.path().join("alpha.txt");
+        app.open(&path).unwrap();
+        typed(&mut app, "mine ");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(&path, "theirs\n").unwrap();
+        app.handle(Event::Tick);
+        app.run(Command::Save);
+        assert!(screen(&app).text().contains("changed on disk"));
+        let object = app.editors[app.active()].object;
+        let reload = (app.asking.as_ref().unwrap().buttons.iter())
+            .position(|(_, choice)| matches!(choice, Choice::Reload))
+            .unwrap();
+        for letter in ["a", "b"] {
+            app.state_edit(object, 0, 0, letter).unwrap();
+            assert!(app.answer(reload).is_err(), "asked again");
+        }
+        let detail = &app.asking.as_ref().expect("still asked").detail;
+        assert_eq!(
+            detail.matches("changed since you were asked").count(),
+            1,
+            "{detail}"
+        );
+        assert!(detail.contains("Saving replaces that edit"), "{detail}");
+    }
+
+    /// A question that starts on an answer that throws work away goes to a state window with
+    /// its safe answer as Enter's, so Enter there never loses the edits (claude-review on
+    /// ad94bb84).
+    #[test]
+    fn a_question_starting_on_a_loss_defaults_to_its_safe_answer() {
+        let (_dir, mut app) = project();
+        app.put_question(Confirm {
+            title: "Close without saving?".into(),
+            detail: String::new(),
+            buttons: vec![
+                ("Don't Save", Choice::Discard(Leaving::CloseTab)),
+                ("Cancel", Choice::Cancel),
+            ],
+            selected: 0,
+        });
+        let asked = app.state_question().expect("asked");
+        assert_eq!((asked.default, asked.cancel), (1, Some(1)));
+
+        // With no Cancel, the first answer that loses nothing.
+        app.asking = None;
+        app.raised = None;
+        app.put_question(Confirm {
+            title: "An agent is running".into(),
+            detail: String::new(),
+            buttons: vec![
+                ("Stop", Choice::Stop),
+                ("Keep Running", Choice::KeepRunning),
+            ],
+            selected: 0,
+        });
+        let asked = app.state_question().expect("asked");
+        assert_eq!((asked.default, asked.cancel), (1, None));
     }
 
     #[test]

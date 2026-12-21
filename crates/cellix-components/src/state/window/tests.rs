@@ -139,7 +139,14 @@ impl Fixture {
         });
     }
 
+    /// Draws the window and puts it on the screen, as a client does.
     fn draw(&mut self) {
+        self.draw_only();
+        self.window.presented();
+    }
+
+    /// Draws the window, not yet on the screen.
+    fn draw_only(&mut self) {
         self.window
             .draw(&self.replica, &mut self.grid, &CellMeasure);
     }
@@ -160,7 +167,8 @@ impl Fixture {
         self.seq += 1;
         let out = self.window.applied(&mut self.replica, &applied);
         self.take(out);
-        self.draw();
+        // Drawn as the client draws what came, on the screen at its next present.
+        self.draw_only();
     }
 
     /// A splice of one line's text, which leaves the line count as it is.
@@ -940,6 +948,169 @@ fn the_question_takes_the_window_s_keys_and_answers_by_its_id() {
         [(40, Action::Answer(1)), (40, Action::Answer(2))],
         "Don't Save, then Cancel"
     );
+}
+
+/// Input answers only the question on the screen: a question that came after the last one
+/// shown, not drawn yet or drawn but not yet presented, takes keys and presses but answers
+/// nothing, nor after a resize until it's shown at the new size; and a pasted n is never an
+/// answer (Codex's batch 8 review, 6).
+#[test]
+fn only_the_question_on_the_screen_is_answered() {
+    use cellix_wire::state::{Button, Question};
+    let mut f = with_tree();
+    let ask = |id, title: &str| Question {
+        id,
+        title: title.into(),
+        detail: "Your changes are lost if you don't save them.".into(),
+        buttons: ["Save", "Don't Save", "Cancel"]
+            .map(|label| Button {
+                label: label.into(),
+                destructive: false,
+            })
+            .to_vec(),
+        default: Some(0),
+        cancel: Some(2),
+    };
+    f.batch(1, vec![Change::Question(ask(50, "Save changes to a.txt?"))]);
+    f.draw();
+    f.sent.clear();
+    let answers = |f: &mut Fixture| -> Vec<(ObjectId, Action)> {
+        let out = (f.acts().iter())
+            .map(|a| (a.target, a.action.clone()))
+            .collect();
+        f.sent.clear();
+        out
+    };
+    // Input alone, nothing drawn after it.
+    let n = |f: &mut Fixture| {
+        let out = f
+            .window
+            .input(&mut f.replica, &Input::Text("n".into()), &CellMeasure);
+        f.take(out);
+    };
+    // The first answered elsewhere, the second come, nothing drawn since.
+    f.batch(
+        2,
+        vec![
+            Change::Gone(50),
+            Change::Question(ask(51, "Save changes to b.txt?")),
+        ],
+    );
+    n(&mut f);
+    assert!(answers(&mut f).is_empty(), "the second, unseen, answered");
+    f.draw_only();
+    n(&mut f);
+    assert!(answers(&mut f).is_empty(), "drawn, not on the screen yet");
+    // A paste of n is text, never an answer.
+    f.window.presented();
+    let pasted = f.window.paste(&mut f.replica, "n", &CellMeasure);
+    assert!(pasted.is_empty(), "{pasted:?}");
+    assert_eq!(f.window.pending(), 0, "nothing typed under the question");
+    // Resized: its buttons may stand elsewhere until shown again.
+    let (w, h) = f.window.size;
+    let _ = f.window.resize(&mut f.replica, (w - 4, h));
+    n(&mut f);
+    assert!(answers(&mut f).is_empty(), "a layout not seen yet");
+    f.draw();
+    n(&mut f);
+    assert_eq!(
+        answers(&mut f),
+        [(51, Action::Answer(1))],
+        "shown: n answers"
+    );
+}
+
+/// Enter and Esc answer as the frame window's dialog does, by what the server names: Enter
+/// its default (Cancel on Delete, Keep control), Esc its cancel (Keep control, OK), never the
+/// first button for being first. From a server that names neither, Enter answers only once
+/// the pick has moved, and Esc only a Cancel (Codex's batch 8 review, 4).
+#[test]
+fn enter_and_esc_answer_with_the_question_s_default_and_cancel() {
+    use cellix_wire::state::{Button, Question};
+    let mut f = with_tree();
+    let button = |label: &str, destructive| Button {
+        label: label.into(),
+        destructive,
+    };
+    // Each in place of the one before.
+    let ask = |f: &mut Fixture, seq, id: ObjectId, buttons, default, cancel| {
+        f.batch(
+            seq,
+            vec![
+                Change::Gone(id - 1),
+                Change::Question(Question {
+                    id,
+                    title: "Asked".into(),
+                    detail: "Answer it.".into(),
+                    buttons,
+                    default,
+                    cancel,
+                }),
+            ],
+        );
+        f.draw();
+        f.sent.clear();
+    };
+    let answers = |f: &mut Fixture| -> Vec<(ObjectId, Action)> {
+        let out = (f.acts().iter())
+            .map(|a| (a.target, a.action.clone()))
+            .collect();
+        f.sent.clear();
+        out
+    };
+    // Delete, picked at Cancel.
+    ask(
+        &mut f,
+        1,
+        41,
+        vec![button("Delete", true), button("Cancel", false)],
+        Some(1),
+        Some(1),
+    );
+    f.key(Key::Enter, false);
+    assert_eq!(
+        answers(&mut f),
+        [(41, Action::Answer(1))],
+        "Enter is Cancel"
+    );
+    // The browser handed back: Keep control is the pick and Esc's.
+    ask(
+        &mut f,
+        2,
+        42,
+        vec![
+            button("Let agent drive", false),
+            button("Keep control", false),
+            button("Reset access", false),
+        ],
+        Some(1),
+        Some(1),
+    );
+    f.key(Key::Esc, false);
+    assert_eq!(
+        answers(&mut f),
+        [(42, Action::Answer(1))],
+        "Esc keeps control"
+    );
+    // A notice's one OK.
+    ask(&mut f, 3, 43, vec![button("OK", false)], Some(0), Some(0));
+    f.key(Key::Esc, false);
+    assert_eq!(answers(&mut f), [(43, Action::Answer(0))], "Esc is OK");
+    // From an older server: Enter waits for a pick the keys made.
+    ask(
+        &mut f,
+        4,
+        44,
+        vec![button("Allow once", false), button("Don't allow", false)],
+        None,
+        None,
+    );
+    f.key(Key::Enter, false);
+    f.key(Key::Esc, false);
+    assert!(answers(&mut f).is_empty(), "nothing picked, no Cancel");
+    f.key(Key::Right, false);
+    f.key(Key::Enter, false);
+    assert_eq!(answers(&mut f), [(44, Action::Answer(1))], "the pick moved");
 }
 
 /// A restart of the server feels like nothing happened: the window keeps the tab in front, its

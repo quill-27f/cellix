@@ -279,7 +279,7 @@ impl App {
             Act::UndoTurn => self.use_task_hit(Hit::UndoTurn),
             Act::UndoFromHere => self.use_task_hit(Hit::UndoFromHere),
             Act::Split => {
-                let event = self.task_page.as_ref().and_then(TaskPage::split_here);
+                let event = self.task_page.as_ref().and_then(|page| page.split_here());
                 if let Some(TaskEvent::Split { at, session }) = &event {
                     let id = format!("{session}@{at}");
                     self.log_task_event(event.clone().into_iter().collect());
