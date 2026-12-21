@@ -166,6 +166,9 @@ pub struct Workspaces {
     layout_top: usize,
     size: (u16, u16),
     hover: Option<(u16, u16)>,
+    /// Whether the bar's last move was on what a press there acts on: a tile, New Workspace
+    /// or Resume.
+    pointed: bool,
     /// Quitting goes through each workspace in turn, so each asks about its own work. It
     /// holds the folder of the one asked last.
     quitting: Option<PathBuf>,
@@ -239,6 +242,7 @@ impl Workspaces {
             layout_top: 0,
             size,
             hover: None,
+            pointed: false,
             quitting: None,
             closing: None,
             quit: false,
@@ -551,6 +555,22 @@ impl Workspaces {
         }
         self.settle();
         true
+    }
+
+    /// The pointer's shape for what's under it: on the bar, which takes the moves there, a
+    /// hand over what a press acts on and the arrow between, as over the status bar's own
+    /// items; elsewhere the workspace in front's.
+    pub fn pointer(&self) -> &'static str {
+        match self.hover {
+            Some((_, y)) if !self.choosing && self.on_bar(y) => {
+                if self.pointed {
+                    "pointer"
+                } else {
+                    "default"
+                }
+            }
+            _ => self.space().pointer(),
+        }
     }
 
     pub fn handle(&mut self, event: Event) {
@@ -1185,6 +1205,7 @@ impl Workspaces {
     fn bar_mouse(&mut self, mouse: MouseEvent) {
         self.hover = Some((mouse.x, mouse.y));
         let hit = self.bar_hit(&mouse);
+        self.pointed = hit.is_some();
         match (mouse.kind, hit) {
             (MouseKind::Left, Some(BarHit::Tile(index))) => self.switch(index),
             (MouseKind::Left, Some(BarHit::Close(index)))
@@ -3421,6 +3442,60 @@ mod tests {
             mods: Mods::default(),
         }));
         assert_eq!(chip(&spaces), theme.secondary(bar, true), "pointed at");
+    }
+
+    /// The pointer is a hand over what a press on the bar acts on, a workspace's tile, New
+    /// Workspace and Resume, as over the status bar's own items: the bar takes the move there,
+    /// so the workspace in front kept saying what was under the pointer before it, the bar
+    /// over the text in a file. Between them it's the arrow, and off the bar the workspace's
+    /// own again.
+    #[test]
+    fn the_pointer_is_a_hand_over_the_bars_tiles() {
+        let (_dir, first, second) = projects();
+        let mut spaces = spaces();
+        spaces.open(first.clone());
+        spaces.open(second);
+        spaces.handle(Event::Resize(90, 30));
+        spaces.app_mut().open(&first.join("notes.txt")).ok();
+        let moved = |spaces: &mut Workspaces, x: f32, y: u16| {
+            spaces.handle(Event::Mouse(MouseEvent {
+                kind: MouseKind::Move,
+                x: x as u16,
+                y,
+                fine_x: x + 0.5,
+                fine_y: f32::from(y) + 0.5,
+                mods: Mods::default(),
+            }));
+            spaces.pointer()
+        };
+        // In the file, right of the sidebar and under the tabs.
+        let code = (60.0, 6);
+        assert_eq!(moved(&mut spaces, code.0, code.1), "text", "over the file");
+        let y = spaces.size().1 - 1;
+        let (spans, _) = spaces.spans();
+        let tile = spans[0].start + 1.0;
+        assert_eq!(moved(&mut spaces, tile, y), "pointer", "a workspace's tile");
+        let (new, _) = spaces.new_button();
+        assert_eq!(moved(&mut spaces, new + 1.0, y), "pointer", "New Workspace");
+        let between = (spans[1].end + new) / 2.0;
+        assert!(
+            spaces
+                .bar_hit(&MouseEvent {
+                    kind: MouseKind::Move,
+                    x: between as u16,
+                    y,
+                    fine_x: between + 0.5,
+                    fine_y: f32::from(y) + 0.5,
+                    mods: Mods::default(),
+                })
+                .is_none()
+        );
+        assert_eq!(moved(&mut spaces, between, y), "default", "between them");
+        assert_eq!(
+            moved(&mut spaces, code.0, code.1),
+            "text",
+            "the file's again"
+        );
     }
 
     /// A worktree made for an agent opens as a workspace of its own, in front, with the

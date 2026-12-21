@@ -2460,7 +2460,7 @@ pub fn run(options: Options) -> io::Result<()> {
                     out.write_all(packet.as_bytes())?;
                 }
                 // The terminal's own idea of the pointer drifts, so it's told each time.
-                let pointer = spaces.space().pointer();
+                let pointer = spaces.pointer();
                 if shape != Some(pointer) {
                     write!(out, "\x1b]22;{pointer}\x1b\\")?;
                     shape = Some(pointer);

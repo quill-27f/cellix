@@ -1237,6 +1237,10 @@ words in the row below its own, as its change bar does. The caret's line is brig
 
 Cellix tells the terminal which pointer to show with OSC 22: a hand on what can be pressed, a bar on
 text, an arrow elsewhere. Left to itself a terminal picks one from its own state, which can stick.
+The workspaces' bar at the foot says its own, since it takes the moves over it (`Workspaces::pointer`):
+a hand over a workspace's tile, New Workspace and Resume, the arrow between them, and the workspace
+in front's off it, on either route. Until 21 December 2026 it said nothing, and the pointer kept
+the shape of what it was over before, the text bar coming off a file.
 
 A link takes the hand: on a page or in a terminal while Ctrl is held, since that's what a press
 there needs, and on a comment's card, where a plain press opens it. Ctrl held is learnt from the

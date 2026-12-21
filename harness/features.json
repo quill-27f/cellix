@@ -15800,6 +15800,13 @@
     "passes": true
   },
   {
+    "id": "bar-tiles-pointer-hand",
+    "milestone": 17,
+    "title": "The pointer is a hand over the workspaces' bar's tiles, New Workspace and Resume, the arrow between them, and the workspace's own off the bar, on either route",
+    "test": "the_pointer_is_a_hand_over_the_bars_tiles",
+    "passes": true
+  },
+  {
     "id": "theme-dark-scrollbar-contrast",
     "milestone": 17,
     "title": "The dark theme's scrollbar thumb reads on the sheet at 1.8 to 1 or better, past VS Code's, its bar being narrower; what shared its wash keeps it",
