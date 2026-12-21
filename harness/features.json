@@ -15793,6 +15793,20 @@
     "passes": true
   },
   {
+    "id": "state-window-suggest-more",
+    "milestone": 17,
+    "title": "While a language server may still answer (wire 1.39), a state window keeps asking as the word grows on an answer with none, and keeps a list asked for before a word open; none with no more to come stops it",
+    "test": "a_language_server_still_to_answer_keeps_the_window_asking",
+    "passes": true
+  },
+  {
+    "id": "state-server-suggest-more",
+    "milestone": 17,
+    "title": "Through the server, a word only the language server knows comes to a state window's list though typed on past an empty list before the language server answered",
+    "test": "a_word_only_the_language_server_knows_comes_though_typed_on_before_it_answers",
+    "passes": true
+  },
+  {
     "id": "state-server-open-file-at-line",
     "milestone": 17,
     "title": "A file a state window's client opens by name and line (OpenFile, as Desktop's Ctrl+click in its shell panel sends) comes to the front of that window with its caret on the line, the server telling it which document; a window before 1.33 isn't told",

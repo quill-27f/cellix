@@ -140,6 +140,9 @@ struct SymbolsOwed {
     at: u64,
     forced: bool,
     revision: u64,
+    /// The server's own words were none: an answer with none from the language server too
+    /// is sent, so the window stops asking as the word grows (1.39).
+    none: bool,
 }
 
 /// The edits made through state clients' actions: revision of a document → (client key,
@@ -757,17 +760,18 @@ impl Link {
 
     /// The words of this window's last ask for what completes a word, the language server's
     /// with the server's own, once the language server has answered it: as the list it was
-    /// sent at once, ranked again. Nothing where it had nothing to add, or where the document
-    /// moved on since, whose next ask is answered instead.
+    /// sent at once, ranked again, no more to come. Where it had nothing to add, nothing, but
+    /// to a list that had none, which it now ends (1.39). Nothing where the document moved
+    /// on since, whose next ask is answered instead.
     fn symbols_came(&mut self, app: &App) -> Option<Change> {
         let words = app.state_symbols_for(self.symbols_owed.as_ref()?.tag)?;
         let owed = self.symbols_owed.take()?;
         let now = app.state_buffer(owed.id).map(Buffer::revision);
-        if words.is_empty() || now != Some(owed.revision) {
+        if (words.is_empty() && !owed.none) || now != Some(owed.revision) {
             return None;
         }
         let (items, typed) = (app.state_suggest(owed.id, owed.at, owed.forced, words)).ok()?;
-        Some(suggestions(owed.id, items, typed))
+        Some(suggestions(owed.id, items, typed, false))
     }
 
     /// Takes an action under this client's view. Edits are moved past others' edits made
@@ -880,14 +884,17 @@ impl Link {
             Action::Suggest { at, forced } if self.suggests => {
                 let at = rebase(app, origins, self.key, &act, at, 0);
                 let found = (at.clone()).and_then(|at| app.state_suggest(id, at, forced, &[]));
+                // Asked as the frame route asks it: with Complete, or once a word is long
+                // enough for a list, which a word too short for one shows as nothing typed.
                 self.symbols_owed = match (&found, at) {
-                    (Ok(_), Ok(at)) => {
+                    (Ok((items, typed)), Ok(at)) if forced || *typed > 0 => {
                         (app.state_ask_symbols(id, at)).map(|(tag, revision)| SymbolsOwed {
                             tag,
                             id,
                             at,
                             forced,
                             revision,
+                            none: items.is_empty(),
                         })
                     }
                     _ => None,
@@ -896,7 +903,8 @@ impl Link {
                     Ok((items, typed)) => (items, typed, Ok(())),
                     Err(why) => (Vec::new(), 0, Err((Outcome::Rejected, why))),
                 };
-                (self.programs.pending).push(suggestions(id, items, typed));
+                let more = self.symbols_owed.is_some();
+                (self.programs.pending).push(suggestions(id, items, typed, more));
                 result
             }
             // 1.39's Replace: the match the bar is on, moved past others' edits as an edit is
@@ -964,8 +972,14 @@ impl Link {
 /// first moved past the client's own edits after it. Overlapping one is a conflict.
 /// Where a suggested word came from, as the wire says it.
 /// Words that complete the one before the caret in document `id`, as a window's list takes
-/// them, and how many characters before the caret a picked one takes the place of.
-fn suggestions(id: ObjectId, items: Vec<cellix_lang::complete::Candidate>, typed: usize) -> Change {
+/// them, how many characters before the caret a picked one takes the place of, and whether a
+/// language server may still add some.
+fn suggestions(
+    id: ObjectId,
+    items: Vec<cellix_lang::complete::Candidate>,
+    typed: usize,
+    more: bool,
+) -> Change {
     let items = (items.into_iter())
         .map(|c| Suggestion {
             kind: kind_of(c.source),
@@ -973,7 +987,12 @@ fn suggestions(id: ObjectId, items: Vec<cellix_lang::complete::Candidate>, typed
         })
         .collect();
     let typed = u32::try_from(typed).unwrap_or(u32::MAX);
-    Change::Suggestions { id, typed, items }
+    Change::Suggestions {
+        id,
+        typed,
+        items,
+        more,
+    }
 }
 
 fn kind_of(source: cellix_lang::complete::Source) -> SuggestionKind {

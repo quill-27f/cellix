@@ -885,10 +885,11 @@ fn suggestions_are_ranked_by_the_server_from_every_open_file_and_a_papers_keys()
     assert_eq!(text.lines().nth(2), Some("See \\ref{sec:intro"));
 }
 
-/// A stand-in language server that offers one word wherever it's asked, and says which line
-/// and column it was asked at in a file beside it.
+/// A stand-in language server that offers two words wherever it's asked, says which line and
+/// column it was asked at in a file beside it, and answers after the seconds `delay.txt`
+/// beside it says, if it's there.
 const OFFERING_SERVER: &str = r#"
-import json, sys, os
+import json, sys, os, time
 def read():
     n = 0
     while True:
@@ -909,9 +910,12 @@ while True:
         send({"jsonrpc": "2.0", "id": i, "result": {"capabilities": {}}})
     elif method == "textDocument/completion":
         p = m["params"]["position"]
-        with open(os.path.join(os.path.dirname(__file__), "asked.txt"), "a") as f:
+        here = os.path.dirname(__file__)
+        with open(os.path.join(here, "asked.txt"), "a") as f:
             f.write("%d:%d\n" % (p["line"], p["character"]))
-        send({"jsonrpc": "2.0", "id": i, "result": [{"label": "count_of_rows"}]})
+        if os.path.exists(os.path.join(here, "delay.txt")):
+            time.sleep(float(open(os.path.join(here, "delay.txt")).read()))
+        send({"jsonrpc": "2.0", "id": i, "result": [{"label": "count_of_rows"}, {"label": "qzx_rows"}]})
     elif i is not None:
         send({"jsonrpc": "2.0", "id": i, "result": None})
 "#;
@@ -990,6 +994,52 @@ fn a_language_servers_words_join_a_state_windows_suggestions() {
     let id = client.state.window.active().unwrap();
     let text = core.app().state_buffer(id).unwrap().text();
     assert_eq!(text.lines().nth(2), Some("count_of_rows}"));
+}
+
+/// A word only the language server knows, typed on before it answers (1.39): the server's
+/// own words are none, so before 1.39 the window stopped asking as the word grew, and the
+/// language server's answer, about the word as it was, was dropped. Now the first answer
+/// says more may come, the next letter asks again, and its answer brings the word.
+#[test]
+fn a_word_only_the_language_server_knows_comes_though_typed_on_before_it_answers() {
+    use cellix_wire::state::SuggestionKind;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    std::fs::write(root.join("server.py"), OFFERING_SERVER).unwrap();
+    std::fs::write(root.join("delay.txt"), "0.5").unwrap();
+    std::fs::create_dir(root.join(".cellix")).unwrap();
+    let settings = serde_json::json!({"language_servers": {
+        "Rust": ["python3", "-I", root.join("server.py")]
+    }});
+    std::fs::write(root.join(".cellix/settings.json"), settings.to_string()).unwrap();
+    std::fs::write(root.join("main.rs"), "fn main() {\n    let x = 1;\n}\n").unwrap();
+    let mut app = App::new(root.clone(), (100, 30));
+    app.open(&root.join("main.rs")).unwrap();
+    let mut core = Core::new(app, None);
+    let mut client = StateClient::attach(&mut core, (80, 12));
+    settle(&mut core, &mut [&mut client]);
+    let area = client.state.window.layout().panes[0];
+    client.input(Input::Mouse {
+        kind: MouseKind::Left,
+        steps: 1,
+        x: f32::from(area.x + 5) + 0.5,
+        y: f32::from(area.y + 2) + 0.5,
+        mods: Mods::default(),
+    });
+    client.typed("qz");
+    // The server's own answer, none, is in well before the language server's.
+    settle(&mut core, &mut [&mut client]);
+    assert!(
+        (client.state.window.suggesting.as_ref()).is_some_and(|s| s.items.is_empty()),
+        "none of the server's own"
+    );
+    client.typed("x");
+    settle_until(&mut core, &mut [&mut client], |c| {
+        (c[0].state.window.suggesting.as_ref()).is_some_and(|s| !s.items.is_empty())
+    });
+    let items = &client.state.window.suggesting.as_ref().unwrap().items;
+    assert_eq!(items[0].label, "qzx_rows");
+    assert_eq!(items[0].kind, SuggestionKind::Symbol);
 }
 
 /// Find's Replace in a state window, through the server (1.39): Ctrl+R, the words, Tab into

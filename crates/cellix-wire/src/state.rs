@@ -422,6 +422,12 @@ pub enum Change {
         id: ObjectId,
         typed: u32,
         items: Vec<Suggestion>,
+        /// A language server was asked too and hasn't answered (1.39): the window asks again
+        /// as the word grows, even with none, until an answer without it comes. Before 1.39 a
+        /// window stopped asking once none came, so a word only the language server knew,
+        /// typed on faster than it answered, never came.
+        #[serde(default, skip_serializing_if = "is_false")]
+        more: bool,
     },
     #[serde(untagged)]
     Unknown(rmpv::Value),

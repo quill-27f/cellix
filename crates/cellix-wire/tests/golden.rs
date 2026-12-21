@@ -999,6 +999,7 @@ fn golden_suggest() -> Vec<Either> {
                     item("count_of", SuggestionKind::Symbol),
                     item("sec:intro", SuggestionKind::Key),
                 ],
+                more: false,
             },
         ),
         act(7, 22, true),
@@ -1009,6 +1010,19 @@ fn golden_suggest() -> Vec<Either> {
                 id: 7,
                 typed: 0,
                 items: Vec::new(),
+                more: false,
+            },
+        ),
+        // None yet, and a language server still to answer (1.39).
+        act(8, 23, false),
+        delta(
+            18,
+            8,
+            Change::Suggestions {
+                id: 7,
+                typed: 2,
+                items: Vec::new(),
+                more: true,
             },
         ),
     ]

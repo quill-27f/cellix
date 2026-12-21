@@ -3468,6 +3468,7 @@ fn typing_a_word_asks_the_server_what_completes_it_and_tab_puts_the_picked_one_i
             id: A,
             typed: 3,
             items,
+            more: false,
         });
         f.batch(through, changes);
     };
@@ -3580,6 +3581,77 @@ fn typing_a_word_asks_the_server_what_completes_it_and_tab_puts_the_picked_one_i
     f.key(Key::Home, false);
     f.key(Key::Char('z'), false);
     assert_eq!(asks(&f).len(), asked_before + 1);
+}
+
+/// While a language server may still answer (1.39), an answer with no words neither stops the
+/// window asking as the word grows nor closes a list asked for before a word: the language
+/// server may know words no file here has. Once one comes with no more to come, it does.
+#[test]
+fn a_language_server_still_to_answer_keeps_the_window_asking() {
+    let mut f = fixture("let counter = 1;\nc");
+    let out = f.window.resize(&mut f.replica, (80, 12));
+    f.take(out);
+    f.replica.minor = 39;
+    let asks = |f: &Fixture| {
+        (f.acts().into_iter())
+            .filter(|act| matches!(act.action, Action::Suggest { .. }))
+            .count()
+    };
+    let last = |f: &Fixture| f.acts().last().unwrap().serial;
+    // The server's answer, after the splices of the edits it took before the ask.
+    let mut confirmed = 0;
+    let mut answer = |f: &mut Fixture, typed: u32, more: bool| {
+        let through = f.acts().last().unwrap().serial;
+        let taken: Vec<(u64, u64, u64, String)> = (f.acts().into_iter())
+            .filter(|act| act.serial > confirmed && act.serial <= through)
+            .filter_map(|act| match &act.action {
+                Action::Edit { at, remove, insert } => {
+                    Some((act.serial, *at, *remove, insert.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        confirmed = confirmed.max(through);
+        let mut changes: Vec<Change> = (taken.into_iter())
+            .map(|(serial, at, remove, insert)| f.splice(at, remove, &insert, serial))
+            .collect();
+        changes.push(Change::Suggestions {
+            id: A,
+            typed,
+            items: Vec::new(),
+            more,
+        });
+        f.batch(through, changes);
+    };
+    f.key(Key::Down, false);
+    f.key(Key::End, false);
+
+    // None yet, with more to come: the next letter asks again.
+    f.key(Key::Char('q'), false);
+    assert_eq!(asks(&f), 1);
+    answer(&mut f, 2, true);
+    f.key(Key::Char('z'), false);
+    assert_eq!(asks(&f), 2, "a language server may still know it");
+    // None, and no more to come: typing on doesn't ask.
+    answer(&mut f, 3, false);
+    f.key(Key::Char('z'), false);
+    assert_eq!(asks(&f), 2);
+
+    // Asked for with Ctrl+Space before a word, none yet keeps the list waiting; none and no
+    // more closes it.
+    f.key(Key::Home, false);
+    f.key(Key::Char(' '), true);
+    assert_eq!(asks(&f), 3);
+    let asked = last(&f);
+    answer(&mut f, 0, true);
+    assert!(
+        f.window.suggesting.is_some(),
+        "waits for the language server"
+    );
+    assert!(f.window.suggest_area().is_none(), "nothing to show yet");
+    assert_eq!(last(&f), asked);
+    answer(&mut f, 0, false);
+    assert!(f.window.suggesting.is_none());
 }
 
 /// A secondary press on a web address in a program's output opens the frame route's menu under

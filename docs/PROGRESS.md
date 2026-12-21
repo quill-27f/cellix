@@ -6437,3 +6437,11 @@ Done:
   - `replace_in_a_state_window_replaces_on_the_server_one_match_or_all` (server, through the codec, with another client's edit before the match; ledger `state-server-replace`): red with the server's arm off.
   - `a_state_windows_replace_puts_groups_in_refuses_a_moved_match_and_marks_tracked_changes` (the app; ledger `state-app-replace`).
 - Tour: 108-state-replace and -light, and 108-frame-replace to compare. Air: the same findings as the Find scenes already accepted (code in the match marks, code under the bar's edge).
+
+## 2026-12-21 · A state window keeps asking while a language server may answer (wire 1.39, claude-state)
+
+- Closes the limit left by 579abe2c: a window stopped asking as a word grew once an answer had none (`dry`), so a word only the language server knew, typed on faster than it answered, never came on the state route. A frame window has no such gap, and claude-2 asked for it in 0.40.
+- `Change::Suggestions` gains `more` (1.39, with Replace: one minor, `wire-1.39.bin` blessed again, red first): the server sets it on the answer it sends at once while it has asked the language server. The window stops asking only on none with no more to come, and a list asked for with Complete before a word stays open, empty, for the language server. When the language server answers with nothing for a list that had none, the server sends none with no more, so the window stops asking as before. `Applied.suggested` carries it (`replica.rs`, the Suggestions arm only; claude-dstate told first).
+- The server now asks the language server as the frame route does: with Complete, or once a word is long enough for a list. It asked at every letter before.
+- Tests: `a_language_server_still_to_answer_keeps_the_window_asking` (the window; ledger `state-window-suggest-more`), red with the flag ignored; `a_word_only_the_language_server_knows_comes_though_typed_on_before_it_answers` (server, a stand-in language server that answers after 0.5 s; ledger `state-server-suggest-more`), red with the flag never sent.
+- A language server that never answers keeps a window asking at each letter, as a frame window asks it at each letter.
