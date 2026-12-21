@@ -6417,3 +6417,9 @@ Done:
 ### 2026-12-21 claude-browser: `PERF_DUMP` shows what a binary wrote, by action (0.40)
 - `harness/x perf` with `PERF_DUMP=dir` keeps each binary's output over the measured window, a marker before every sampled input; `python3 -I harness/live/perf_dump.py dir [action]` prints the bytes per action and per kind of sequence, and the image sizes sent. It found where 0.39's hidden-case bytes came from: `c9cdd2c5`'s code font makes each painted row a taller, larger image (1275×50 → 1235×57 px), with the same frames, tiles and placements. To-do #150 is a cheaper encoding.
 - Test `harness/live/test_perf_dump.py` (in `harness/x check`'s Python tests); red seen with the cycle count doubled.
+
+## 2026-12-21 · A file still opening gives way to a later choice (finding 7, claude-surfaces)
+
+- A state window kept the file a tree press asked the server to open (`Window.opening`) until the shell listed it, and then put it in front, even when the person had chosen another tab meanwhile. Now a choice of the person's goes through `Window::pick`, which drops the pending open, and the pending go-to from a program's output, before it changes the front tab. Those choices are a tab press, Ctrl+Tab, Ctrl+PageUp or Ctrl+PageDown, the palette's next and previous tab, and a tree press on a file already open. What the server lists by itself goes on as before.
+- Test, red first (b.txt was put in front after a.txt was chosen): `a_file_still_opening_gives_way_to_a_later_choice`, with a.txt pressed in the tree, then its tab.
+- Not covered: Ctrl+1 to 9, which aren't on the state route yet.

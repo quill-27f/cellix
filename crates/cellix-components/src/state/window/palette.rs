@@ -391,7 +391,7 @@ impl Window {
             Command::NextTab | Command::PreviousTab => {
                 let by = if command == Command::NextTab { 1 } else { -1 };
                 let next = self.chrome.step(self.active(), by);
-                self.set_active(next.or(self.active()));
+                self.pick(next.or(self.active()));
                 Vec::new()
             }
             _ => match id_of(command) {

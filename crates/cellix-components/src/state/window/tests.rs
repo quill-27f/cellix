@@ -826,6 +826,33 @@ fn a_file_pressed_in_the_tree_opens_in_front() {
     assert!(f.acts().is_empty(), "{:?}", f.acts());
 }
 
+/// A file still opening isn't put in front once the person has chosen another since: a file
+/// already open pressed in the tree, or a tab pressed. The open arrives behind what they chose.
+#[test]
+fn a_file_still_opening_gives_way_to_a_later_choice() {
+    let listed = Shell {
+        revision: 2,
+        tabs: vec![tab(A, "a.txt", false), tab(B, "b.txt", false)],
+        active: Some(A),
+        root: "project".into(),
+        ..Shell::default()
+    };
+    let tab_a = {
+        let f = with_tree();
+        let tabs = f.window.layout().tabs;
+        (tabs.x + 2, tabs.y)
+    };
+    for (how, again) in [("a.txt in the tree", (4, 2)), ("a.txt's tab", tab_a)] {
+        let mut f = with_tree();
+        f.press(4, 3);
+        let serial = f.acts().last().expect("an act").serial;
+        f.press(again.0, again.1);
+        assert_eq!(f.window.active(), Some(A), "{how}");
+        f.batch(serial, vec![Change::Shell(listed.clone())]);
+        assert_eq!(f.window.active(), Some(A), "b.txt stayed behind {how}");
+    }
+}
+
 /// A refused open says why, and the file the server lists later isn't put in front for it.
 #[test]
 fn a_refused_open_from_the_tree_says_why() {

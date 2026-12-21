@@ -15653,6 +15653,13 @@
     "passes": true
   },
   {
+    "id": "state-later-choice-beats-a-late-open",
+    "milestone": 17,
+    "title": "A state window doesn't put a file still opening in front once the person has chosen another tab since: the open arrives behind what they chose",
+    "test": "a_file_still_opening_gives_way_to_a_later_choice",
+    "passes": true
+  },
+  {
     "id": "state-question-default-never-a-loss",
     "milestone": 17,
     "title": "A question that would start on an answer that can't be taken back starts on its safe answer, or with no Cancel the first that loses nothing",

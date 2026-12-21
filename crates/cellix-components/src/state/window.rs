@@ -392,6 +392,14 @@ impl Window {
         self.panes.get(self.focus).and_then(|p| p.doc)
     }
 
+    /// The person puts a tab in front: a file still opening, or one a program's output named,
+    /// doesn't take its place when the server lists it later.
+    fn pick(&mut self, id: Option<ObjectId>) {
+        self.opening = None;
+        self.going = None;
+        self.set_active(id);
+    }
+
     fn set_active(&mut self, id: Option<ObjectId>) {
         if let Some(pane) = self.panes.get_mut(self.focus) {
             if id.is_some() {
@@ -1321,12 +1329,12 @@ impl Window {
                 }
                 Key::PageDown | Key::Tab => {
                     let next = self.chrome.step(self.active(), 1);
-                    self.set_active(next.or(self.active()));
+                    self.pick(next.or(self.active()));
                     Vec::new()
                 }
                 Key::PageUp | Key::BackTab => {
                     let next = self.chrome.step(self.active(), -1);
-                    self.set_active(next.or(self.active()));
+                    self.pick(next.or(self.active()));
                     Vec::new()
                 }
                 _ => Vec::new(),
@@ -1422,7 +1430,7 @@ impl Window {
             }
             MouseKind::Left => match self.hit(at.0, at.1) {
                 Some(Hit::Tab(id)) => {
-                    self.set_active(Some(id));
+                    self.pick(Some(id));
                     Vec::new()
                 }
                 Some(Hit::Close(id)) => self.act_on(replica, id, Action::Close),
@@ -1568,7 +1576,7 @@ impl Window {
     /// Puts a file in front: at once where a tab has it, or once the server has opened it.
     fn open(&mut self, replica: &Replica, path: String) -> Vec<Out> {
         if let Some(tab) = replica.shell.tabs.iter().find(|t| t.path == path) {
-            self.set_active(Some(tab.id));
+            self.pick(Some(tab.id));
             return Vec::new();
         }
         let out = self.act_on(replica, SHELL, Action::Open(path.clone()));
