@@ -15646,6 +15646,13 @@
     "passes": true
   },
   {
+    "id": "state-answer-too-soon-dimmed",
+    "milestone": 17,
+    "title": "A state window doesn't send a button that can't be taken back pressed before its question stood 300 ms: it dims it, and draws it lit when it can be pressed",
+    "test": "a_button_that_waits_pressed_too_soon_is_dimmed_until_it_can_be_pressed",
+    "passes": true
+  },
+  {
     "id": "state-question-default-never-a-loss",
     "milestone": 17,
     "title": "A question that would start on an answer that can't be taken back starts on its safe answer, or with no Cancel the first that loses nothing",
@@ -15765,6 +15772,27 @@
     "passes": true
   },
   {
+    "id": "state-window-replace",
+    "milestone": 17,
+    "title": "Ctrl+R in a state window opens the Find bar with its replace row (wire 1.39); Tab goes into its box, Enter sends the match the bar is on in bytes for the server to replace and the bar goes on from it once the server has found again, Alt+Enter replaces every one and says how many, the chevron hides the row, and a server before 1.39 finds only",
+    "test": "replace_sends_the_match_the_bar_is_on_and_goes_on_from_it",
+    "passes": true
+  },
+  {
+    "id": "state-server-replace",
+    "milestone": 17,
+    "title": "Through the server, a state window's Replace replaces the match the bar is on, moved past another client's edit, then the rest with Replace All, and a window before 1.39 is refused",
+    "test": "replace_in_a_state_window_replaces_on_the_server_one_match_or_all",
+    "passes": true
+  },
+  {
+    "id": "state-app-replace",
+    "milestone": 17,
+    "title": "A state window's Replace puts a regular expression's groups in, refuses a match that isn't where it was, replaces every match as one undo step, and makes each a suggestion where changes are tracked",
+    "test": "a_state_windows_replace_puts_groups_in_refuses_a_moved_match_and_marks_tracked_changes",
+    "passes": true
+  },
+  {
     "id": "state-window-suggest",
     "milestone": 17,
     "title": "Typing a word in a state window asks the server what completes it (wire 1.33) and shows the frame route's list at the caret, waits out answers to an earlier ask, goes round it with Up and Down, puts the picked word in place of what's typed with Tab, Enter outside prose or a press, closes on Esc, a move or an empty answer, asks with fewer letters on Ctrl+Space, and doesn't ask a server before 1.33",
@@ -15779,6 +15807,13 @@
     "passes": true
   },
   {
+    "id": "state-server-suggest-language-server",
+    "milestone": 17,
+    "title": "A state window's suggestions take in the language server's words when it answers, asked at that window's caret with a tag of its own so no frame view takes them, and Tab puts one in",
+    "test": "a_language_servers_words_join_a_state_windows_suggestions",
+    "passes": true
+  },
+  {
     "id": "state-server-open-file-at-line",
     "milestone": 17,
     "title": "A file a state window's client opens by name and line (OpenFile, as Desktop's Ctrl+click in its shell panel sends) comes to the front of that window with its caret on the line, the server telling it which document; a window before 1.33 isn't told",
@@ -15790,6 +15825,20 @@
     "milestone": 17,
     "title": "Over a Desktop state window the pointer is the window's own shape for where the mouse is (text over a file's words, a hand over its tab and the tree), at once over a link 300 ms slow each way (#111)",
     "test": "desktop_state_window_takes_its_pointer_from_the_window_at_once",
+    "passes": true
+  },
+  {
+    "id": "state-window-link-menu",
+    "milestone": 17,
+    "title": "A secondary press on a web address or a file's name in a state window's program opens the frame route's link menu under the pointer (Open Link and Copy Link, Open File and Copy Path), which takes the keys and the pointer while it's open: Open asks the server as a Ctrl+press does, Copy puts it on the clipboard, Esc closes it",
+    "test": "a_secondary_press_on_a_link_in_a_programs_output_opens_its_menu",
+    "passes": true
+  },
+  {
+    "id": "state-server-link-menu",
+    "milestone": 17,
+    "title": "Through the server, a secondary press on an address a real program printed shows Open Link and Copy Link in a state window; Copy Link copies it and Open Link opens it without a refusal",
+    "test": "a_secondary_press_on_a_programs_link_opens_its_menu",
     "passes": true
   },
   {
@@ -15909,6 +15958,76 @@
     "milestone": 17,
     "title": "A server older than 1.28 is sent no numbered tab key",
     "test": "a_numbered_tabs_key_is_sent_only_to_a_server_that_reads_it",
+    "passes": true
+  },
+  {
+    "id": "browser-audit-overflow-vs-emulated-width",
+    "milestone": 17,
+    "title": "The layout audit measures overflow against the width the tab is emulating, not the page's own innerWidth (a phone layout is as wide as its content), and lists the outermost elements past it (#117)",
+    "test": "overflow_is_measured_against_the_emulated_width_not_the_pages_own",
+    "passes": true
+  },
+  {
+    "id": "browser-audit-fits",
+    "milestone": 17,
+    "title": "The layout audit says there is no overflow when the content fits the emulated width (#117)",
+    "test": "content_that_fits_the_emulated_width_is_no_overflow",
+    "passes": true
+  },
+  {
+    "id": "browser-audit-unemulated-window",
+    "milestone": 17,
+    "title": "A tab that isn't emulating is measured against its own window (#117)",
+    "test": "a_tab_that_isnt_emulating_is_measured_against_its_own_window",
+    "passes": true
+  },
+  {
+    "id": "browser-audit-failures",
+    "milestone": 17,
+    "title": "The failures audit lists console errors, exceptions, the browser's failed loads and requests that answered 400 or more or not at all, and not plain logs (#117)",
+    "test": "failures_are_the_console_errors_exceptions_and_requests_that_did_not_answer",
+    "passes": true
+  },
+  {
+    "id": "browser-audit-no-failures",
+    "milestone": 17,
+    "title": "The failures audit says so when the page has none (#117)",
+    "test": "a_page_with_no_failures_says_so",
+    "passes": true
+  },
+  {
+    "id": "browser-audit-axe",
+    "milestone": 17,
+    "title": "The axe audit runs the vendored axe-core and lists each violation with its impact, count, and the elements' selectors and boxes (#117)",
+    "test": "axe_findings_come_with_the_boxes_of_the_elements",
+    "passes": true
+  },
+  {
+    "id": "browser-audit-axe-clean",
+    "milestone": 17,
+    "title": "The axe audit says so when axe finds nothing (#117)",
+    "test": "a_page_axe_finds_nothing_wrong_with_says_so",
+    "passes": true
+  },
+  {
+    "id": "browser-audit-axe-vendored",
+    "milestone": 17,
+    "title": "The vendored axe-core is the unmodified 4.11.4 release with its MPL-2.0 licence beside it (#117)",
+    "test": "the_vendored_axe_is_the_unmodified_release_with_its_licence",
+    "passes": true
+  },
+  {
+    "id": "browser-audit-cli",
+    "milestone": 17,
+    "title": "cellix browser audit failures, layout and axe reach the wire's Audit verb and nothing else is an audit (#117)",
+    "test": "audit_commands_become_the_wire_verbs",
+    "passes": true
+  },
+  {
+    "id": "browser-audit-older-desktop",
+    "milestone": 17,
+    "title": "A Desktop before wire 1.36 is told at once that it can't audit pages, and a current one gets each audit (#117)",
+    "test": "a_desktop_before_the_audits_is_told_so_at_once",
     "passes": true
   }
 ]

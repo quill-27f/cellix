@@ -134,6 +134,9 @@ use worktree::{NewWorktree, WorktreeChoice};
 /// Settings isn't a view: it's over every workspace, and stands on the bar at the foot.
 const VIEW_STEP: u16 = 3;
 const VIEW_INSET: u16 = 1;
+/// The language servers' answers to state windows' asks kept for their links to take: one
+/// each for a few windows asking at once, an older one being for a word typed since.
+const STATE_SYMBOLS_KEPT: usize = 16;
 /// What's behind an icon there under the pointer, in columns and rows, and the line under
 /// the view in front: how far in from its three columns' ends, and how thick, in rows.
 const VIEW_PILL: (f32, f32) = (2.5, 0.89);
@@ -2029,6 +2032,11 @@ pub struct App {
     neovim_line: String,
     /// The language server's latest answer, kept to rank against each new letter.
     server_words: Vec<String>,
+    /// The language servers' answers to state windows' asks, by the tag each was asked with,
+    /// newest last, the last few kept for each window's link to take its own (1.33).
+    pub(crate) state_symbols: VecDeque<(u64, Vec<String>)>,
+    /// The tag of the last of those asks.
+    state_symbols_asked: u64,
     /// Set when suggestions were asked for, so an empty prefix still gets them.
     suggest_asked: bool,
     /// Whether the agents on this machine were looked for, for the welcome page to offer them.
@@ -2546,6 +2554,8 @@ impl App {
             agents_looked: false,
             vscode_found: false,
             server_words: Vec::new(),
+            state_symbols: VecDeque::new(),
+            state_symbols_asked: 0,
             suggest_asked: false,
             ide: None,
             proposal: None,
@@ -5095,6 +5105,12 @@ impl App {
             LspEvent::Completion(labels) => {
                 self.server_words = labels;
                 self.rank_suggestions();
+            }
+            LspEvent::CompletionFor(tag, labels) => {
+                self.state_symbols.push_back((tag, labels));
+                if self.state_symbols.len() > STATE_SYMBOLS_KEPT {
+                    self.state_symbols.pop_front();
+                }
             }
             LspEvent::References(places) => self.show_references(places),
             LspEvent::Formatted(path, edits) => {

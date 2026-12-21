@@ -5758,7 +5758,9 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   or covered, and its answer says how long it had stood as the key or press came
   (`Action::AnswerSeen`), so the server takes one that loses work only after 300 ms of it. A
   window before 1.35 sends `Answer` with no time, and the server times it from when it told
-  that window of the question, by its own clock, as it does an older frame window's.
+  that window of the question, by its own clock, as it does an older frame window's. The
+  question's buttons say which wait (`Button::waits`), so a 1.35 window doesn't send one
+  pressed too soon but dims it, and draws again when it can be pressed (`Window::wake`).
 - Review is a component too (`cellix_components::review::View`): the changed files' column,
   the title row, the hunks' cards with their buttons, suggestions and notes, and where a press
   lands. The app's `review::Review` holds a `View` (through `Deref`) and fills it from git: it
@@ -6043,8 +6045,22 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   match's. Enter and Shift+Enter, Down and Up, and the bar's arrows go round them, a match out
   of view brought to the middle; Alt+C, Alt+W and Alt+R flip the switches. A press in the
   text gives the file the keyboard with the bar staying, and Esc closes it and stops the
-  server looking. The bar looks through whichever file is in front. It finds and doesn't
-  replace yet, so it has no chevron. A server before 1.33 says it can't find in files.
+  server looking. The bar looks through whichever file is in front. A server before 1.33 says
+  it can't find in files.
+- **Replace (1.39).** Ctrl+R, Replace in File in the palette, or the bar's chevron open its
+  replace row, as on frames; Tab goes between the two boxes. The server replaces, since it
+  holds the whole document and a regular expression's `$1` needs the words matched:
+  `Action::Replace { query, case, whole, regex, with, only }`. Enter in the replace box sends
+  the match the bar is on as `only`, bytes from and to at the act's revision; the server moves
+  it past others' edits as it moves an edit, and replaces it only where the query still
+  matches exactly there, or refuses ("find it again"). Alt+Enter, or Replace All, sends none:
+  every match, as one undo step, the text from the first to the last sent as one splice. Where
+  changes are tracked each is a suggestion (`changes::mark`), as the frame route's bar makes
+  them (`App::state_replace`). The window says "Replaced N" from its own count. Once the
+  server has found again after the edit, the bar goes on to the first match from where the
+  replaced one started, past the words put in where it can tell, round to the first past the
+  last, as the frame route's goes on. A window before 1.39 has no chevron; a server before
+  1.39 finds only, and Ctrl+R says it can't replace.
 - **Suggestions (1.33).** A letter, digit or underscore typed in a state window, Backspace
   while the list shows, a mark in a paper (`\ref{sec:`) and Complete (Ctrl+Space) ask the
   server what completes the word with `Action::Suggest { at, forced }`, the caret's byte placed
@@ -6060,8 +6076,25 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   a press elsewhere closes it. To keep a letter's cost to its edit's, it doesn't ask while
   typing into a word's start or middle, where the word would complete itself (Complete still
   does), and once nothing completes the word typed so far it doesn't ask again as the word
-  grows, since ranking matches its letters in order. The language server's words are the frame
-  route's alone yet.
+  grows, since ranking matches its letters in order. The language server is asked too, at the
+  window's caret, with a tag of its own (`Client::completion_for`, answered as
+  `LspEvent::CompletionFor`), so its answer goes to the window that asked and never to a frame
+  view's list. The server's own words go at once; when the language server answers the
+  window's last ask, while the document is as it was asked, the list is sent again with its
+  words ranked in, as a frame's grows when its language server answers. An answer that comes
+  after the document moved on is dropped: the window's next ask is answered instead. So a word
+  only the language server knows, typed on past an empty list faster than it answers, comes
+  with Complete. No wire change: a window takes a later `Suggestions` for the ask it made.
+- **A link's menu in a program's output.** A plain secondary press on what a program's output
+  names opens the frame route's link menu under the pointer: Open Link and Copy Link on a web
+  address, Open File and Copy Path on a word that looks like a file. The menu is the frame
+  route's own: `Menu` and `Item` moved to `cellix_components::menu`, generic over what a row
+  does (`Choice`); the frame route's `Action` stays in `cellix`, which names
+  `Menu<Action>` as before. A state window's rows are `LinkPick`. Open goes to the server as a
+  Ctrl+press does (`OpenFrom`), so a name that is no file is refused and said then, as the
+  window can't ask beforehand; Copy Path copies the name as printed, where frames copy the
+  file's whole path. While it's open the menu takes every key and press, the pointer is the
+  arrow and nothing under it lights, as on frames. No wire change.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs, the text of plain documents and its

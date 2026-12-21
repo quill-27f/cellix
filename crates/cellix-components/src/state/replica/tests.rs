@@ -538,6 +538,7 @@ fn a_question_comes_changes_and_goes() {
         buttons: vec![Button {
             label: "OK".into(),
             destructive: false,
+            waits: false,
         }],
         default: None,
         cancel: None,

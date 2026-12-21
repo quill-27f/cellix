@@ -545,6 +545,8 @@ impl Core {
             app.view.browser_actions = app.view.native_browser && hello.minor >= 6;
             app.view.browser_computer = app.view.native_browser && hello.minor >= 11;
             app.view.browser_checks = app.view.native_browser && hello.minor >= 22;
+            app.view.browser_audits =
+                app.view.native_browser && hello.minor >= cellix_wire::AUDITS_SINCE;
             app.view.terminal_clipboard = hello.caps.clipboard_read
         });
         welcome.view = view;
@@ -569,6 +571,7 @@ impl Core {
             new.searches = hello.minor >= state::SEARCH_MINOR;
             new.suggests = hello.minor >= state::SUGGEST_MINOR;
             new.compass_opens = hello.minor >= state::COMPASS_OPEN_MINOR;
+            new.replaces = hello.minor >= state::REPLACE_MINOR;
             new.programs = state_program::ProgramLink::new(
                 hello.minor >= state::PROGRAM_MINOR,
                 hello.display.link,

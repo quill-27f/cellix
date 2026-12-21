@@ -3,7 +3,7 @@
 use base64::Engine;
 use cellix_wire::browser::{
     Action, Verb,
-    computer::{Button, Capture, Emulation, Input, modifiers},
+    computer::{Audit, Button, Capture, Emulation, Input, modifiers},
 };
 use std::io::Write;
 use std::process::ExitCode;
@@ -21,6 +21,7 @@ cellix browser [--tab ID] emulate motion|forced-colors|print on|off | cpu N | of
 cellix browser [--tab ID] emulate network LATENCY_MS DOWN_BPS UP_BPS | geo LAT LON
 cellix browser [--tab ID] emulate timezone ID | locale TAG | reset
 cellix browser [--tab ID] capture full PATH | capture element SELECTOR PATH
+cellix browser [--tab ID] audit failures | layout | axe
 cellix browser sweep URL --out DIR [--sizes 390x844,768x1024,1280x800] [--schemes light,dark]
 cellix browser [--tab ID] read | tree [--interactive] | find TEXT | console | network
 cellix browser [--tab ID] click REF | type REF TEXT | form-input REF TEXT
@@ -29,6 +30,9 @@ Take a screenshot, act in viewport CSS pixels, then check the next screenshot.
 Emulation stays on the tab, through clicks and scrolls, until reset or the tab closes; the
 tab shows an Emulating line with a Clear button. Sweep opens a tab, takes a full-page picture
 per size and scheme, writes DIR/manifest.json, and reports a failed cell alone.
+Audit failures lists console errors, exceptions and failed requests; audit layout says what
+sticks out past the emulated width, the layout shift and the load timings, and audit axe
+runs axe-core and gives each finding's place on the page.
 Use a reference from tree or find when needed. Type appends and form-input replaces.
 A tab ID comes from tabs or open. Without one you act on the visible tab.
 Preview runs the command here until it exits. Use Ctrl+C to stop it.
@@ -227,6 +231,13 @@ fn computer<'a>(args: &[&'a str], path: &mut Option<&'a str>) -> Result<Input, &
                 },
             }
         }
+        ["audit", "failures"] => Input::Audit {
+            audit: Audit::Failures,
+        },
+        ["audit", "layout"] => Input::Audit {
+            audit: Audit::Layout,
+        },
+        ["audit", "axe"] => Input::Audit { audit: Audit::Axe },
         _ => return Err(HELP),
     })
 }
@@ -545,6 +556,25 @@ mod tests {
         ] {
             assert!(parse(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn audit_commands_become_the_wire_verbs() {
+        for (word, audit) in [
+            ("failures", Audit::Failures),
+            ("layout", Audit::Layout),
+            ("axe", Audit::Axe),
+        ] {
+            let (action, path) = parse(&["audit", word]).unwrap();
+            assert_eq!(path, None);
+            assert_eq!(
+                action.verb,
+                Verb::Computer {
+                    input: Input::Audit { audit }
+                }
+            );
+        }
+        assert!(parse(&["audit", "axe-everything"]).is_err());
     }
 
     #[test]

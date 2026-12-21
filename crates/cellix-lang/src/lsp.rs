@@ -80,6 +80,9 @@ pub enum LspEvent {
     Diagnostics(PathBuf, Vec<Diagnostic>),
     Definition(PathBuf, usize, usize),
     Completion(Vec<String>),
+    /// What completes the word at a place asked with `completion_for`, with its tag, so the
+    /// answer goes to whoever asked and not to what the editor in front shows.
+    CompletionFor(u64, Vec<String>),
     Rename(Vec<(PathBuf, Vec<TextEdit>)>),
     /// Everywhere a symbol is used, as (file, line, column).
     References(Vec<(PathBuf, usize, usize)>),
@@ -109,7 +112,8 @@ pub enum LspEvent {
 enum Pending {
     Initialize,
     Definition,
-    Completion,
+    /// The tag `completion_for` asked with, if it was.
+    Completion(Option<u64>),
     Rename,
     References,
     Formatting(PathBuf),
@@ -488,13 +492,13 @@ fn parse_references(result: &Value) -> LspEvent {
     LspEvent::References(found.collect())
 }
 
-fn parse_completion(result: &Value) -> LspEvent {
+fn parse_completion(result: &Value) -> Vec<String> {
     let items = if result.is_array() {
         result
     } else {
         &result["items"]
     };
-    let labels = items
+    items
         .as_array()
         .into_iter()
         .flatten()
@@ -505,8 +509,7 @@ fn parse_completion(result: &Value) -> LspEvent {
                 .or_else(|| item["label"].as_str())
                 .map(str::to_string)
         })
-        .collect();
-    LspEvent::Completion(labels)
+        .collect()
 }
 
 fn parse_rename(result: &Value) -> LspEvent {
@@ -698,7 +701,10 @@ fn read_loop(
             Some(Pending::InlayHints(path, tag)) => {
                 Some(LspEvent::InlayHints(path, tag, parse_inlay_hints(result)))
             }
-            Some(Pending::Completion) => Some(parse_completion(result)),
+            Some(Pending::Completion(None)) => Some(LspEvent::Completion(parse_completion(result))),
+            Some(Pending::Completion(Some(tag))) => {
+                Some(LspEvent::CompletionFor(tag, parse_completion(result)))
+            }
             Some(Pending::Rename) => Some(parse_rename(result)),
             Some(Pending::References) => Some(parse_references(result)),
             Some(Pending::Formatting(path)) => Some(LspEvent::Formatted(path, text_edits(result))),
@@ -957,7 +963,17 @@ impl Client {
 
     pub fn completion(&mut self, path: &Path, line: usize, column: usize) {
         let params = Self::at(path, line, column);
-        self.request("textDocument/completion", params, Pending::Completion);
+        self.request("textDocument/completion", params, Pending::Completion(None));
+    }
+
+    /// Asks what completes the word at a place, answered as `CompletionFor` with `tag`.
+    pub fn completion_for(&mut self, path: &Path, line: usize, column: usize, tag: u64) {
+        let params = Self::at(path, line, column);
+        self.request(
+            "textDocument/completion",
+            params,
+            Pending::Completion(Some(tag)),
+        );
     }
 
     pub fn references(&mut self, path: &Path, line: usize, column: usize) {

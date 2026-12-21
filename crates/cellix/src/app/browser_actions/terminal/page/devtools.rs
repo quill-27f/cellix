@@ -178,9 +178,9 @@ impl Page {
                 }
                 return Ok(data["result"].take());
             }
-            // Runtime.enable replays buffered messages from subframes too.
-            // Only the default world in the approved top frame may speak.
-            if method != "Runtime.enable" {
+            // Runtime.enable replays buffered messages from subframes too, and Log.enable the
+            // browser's own log. Only the default world in the approved top frame may speak.
+            if method != "Runtime.enable" && method != "Log.enable" {
                 continue;
             }
             self.console.event(&data);

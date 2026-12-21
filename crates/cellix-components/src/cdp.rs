@@ -9,7 +9,7 @@ pub use document::{Console, Context, Document, act, current};
 mod tree;
 use cellix_wire::browser::{
     Verb,
-    computer::{Button, Capture, Emulation, Input},
+    computer::{Audit, Button, Capture, Emulation, Input},
     site,
 };
 use serde_json::{Value, json};
@@ -291,6 +291,77 @@ impl<'a, T: Transport> Page<'a, T> {
             "Runtime.evaluate",
             json!({"expression":expression,"contextId":self.context,"returnByValue":true}),
         )?)
+    }
+
+    /// Like `evaluate`, for an expression that answers with a promise.
+    fn evaluate_awaited(&mut self, expression: String) -> Result<Value, String> {
+        Self::result(self.send(
+            "Runtime.evaluate",
+            json!({"expression":expression,"contextId":self.context,"returnByValue":true,"awaitPromise":true}),
+        )?)
+    }
+
+    /// What sticks out past the width the tab is emulating, then layout shifts and timings.
+    /// The yardstick is the emulated width: a phone layout is made as wide as the content, so
+    /// the page's own `innerWidth` would call every overflow fine.
+    fn layout_audit(&mut self) -> Result<String, String> {
+        let limit = match self.transport.emulated().viewport {
+            Some((width, ..)) => json!(width),
+            None => self.evaluate("document.documentElement.clientWidth".into())?,
+        };
+        let m = self.evaluate_awaited(format!("({})({limit})", include_str!("cdp/layout.js")))?;
+        Ok(layout_report(&m))
+    }
+
+    /// What axe-core finds, run in the isolated world. The library is vendored unmodified
+    /// (axe-core 4.11.4, https://registry.npmjs.org/axe-core/-/axe-core-4.11.4.tgz, MPL-2.0, its
+    /// licence beside it); `axe.js` is our wrapper, which asks for the violations and the boxes.
+    fn axe_audit(&mut self) -> Result<String, String> {
+        let m = self.evaluate_awaited(format!(
+            "{}\n;{}",
+            include_str!("cdp/axe.min.js"),
+            include_str!("cdp/axe.js")
+        ))?;
+        Ok(axe_report(&m))
+    }
+
+    /// Console errors, exceptions and requests that failed, from the page's own record.
+    fn failures_audit(&mut self, frame: &str) -> Result<String, String> {
+        self.transport.console().begin(frame);
+        self.send("Runtime.enable", json!({}))?;
+        self.send("Log.enable", json!({}))?;
+        let mut out: Vec<String> = self
+            .transport
+            .console()
+            .lines()
+            .iter()
+            .filter(|l| {
+                ["error", "assert", "exception", "log-error"]
+                    .iter()
+                    .any(|k| l.split("  ").next() == Some(k))
+            })
+            .cloned()
+            .collect();
+        let requests = self.evaluate(
+            r#"performance.getEntriesByType('resource')
+            .filter(e => /^https?:/.test(e.name) && (e.responseStatus >= 400 ||
+                (e.responseStatus === 0 && e.transferSize === 0 && e.decodedBodySize === 0 && e.duration > 0)))
+            .slice(-50).map(e => [e.responseStatus || 'no answer', new URL(e.name).pathname.slice(0, 200)])"#
+                .into(),
+        )?;
+        for r in requests.as_array().into_iter().flatten() {
+            out.push(format!(
+                "request  {}  {}",
+                r[0].as_str()
+                    .map_or_else(|| r[0].to_string(), str::to_owned),
+                r[1].as_str().unwrap_or("")
+            ));
+        }
+        Ok(if out.is_empty() {
+            "No failures: no console errors, exceptions or failed requests".into()
+        } else {
+            format!("{} failures{}{}", out.len(), '\n', out.join("\n"))
+        })
     }
 
     fn inspect(&mut self, action: Value) -> Result<Value, String> {
@@ -734,10 +805,102 @@ impl<'a, T: Transport> Page<'a, T> {
             Input::Zoom { from, to } => self.capture(Some((*from, *to))),
             Input::Emulate { emulation } => self.emulate(emulation),
             Input::Capture { capture } => self.capture_beyond(capture),
+            Input::Audit { audit } => match audit {
+                Audit::Layout => self.layout_audit(),
+                Audit::Axe => self.axe_audit(),
+                Audit::Failures => Err("Failures are read with the document".into()),
+            },
             Input::Back | Input::Forward => self.history(matches!(input, Input::Forward)),
             Input::InteractiveTree => self.tree(None, true),
         }
     }
+}
+
+/// The words of a layout audit: overflow against the emulated width first, since that is
+/// what a phone-sized check is for.
+fn layout_report(m: &Value) -> String {
+    let n = |k: &str| m[k].as_f64().unwrap_or(0.);
+    let (content, limit) = (n("content"), n("limit"));
+    let mut out = vec![];
+    if content > limit {
+        out.push(format!(
+            "Overflow: the content is {content} px wide in {limit} px",
+        ));
+        for o in m["offenders"].as_array().into_iter().flatten() {
+            out.push(format!(
+                "  {}  {} to {} px",
+                o[0].as_str().unwrap_or(""),
+                o[1],
+                o[2]
+            ));
+        }
+    } else {
+        out.push(format!(
+            "No overflow: the content is {content} px wide in {limit} px"
+        ));
+    }
+    out.push(format!(
+        "Layout shift: {:.3} in {} shifts",
+        n("shift") / 1000.,
+        n("shifts")
+    ));
+    for w in m["worst"].as_array().into_iter().flatten() {
+        out.push(format!(
+            "  {:.3}  {}",
+            w[0].as_f64().unwrap_or(0.) / 1000.,
+            w[1].as_str().unwrap_or("")
+        ));
+    }
+    if let Some(t) = m["timing"].as_object() {
+        let say = |k: &str, name: &str| {
+            t.get(k)
+                .and_then(Value::as_f64)
+                .map(|v| format!("{name} {v} ms"))
+        };
+        let words: Vec<_> = [
+            say("ttfb", "first byte"),
+            say("fcp", "first paint"),
+            say("lcp", "largest paint"),
+            say("dom", "DOM ready"),
+            say("load", "load"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        out.push(format!("Timing: {}", words.join(", ")));
+    }
+    out.join("\n")
+}
+
+/// The words of an axe run: each violation with its impact, how many elements, and the
+/// first few with their boxes (left, top, width, height in viewport CSS pixels).
+fn axe_report(m: &Value) -> String {
+    let violations = m["violations"].as_array().map_or(&[][..], Vec::as_slice);
+    let version = m["version"].as_str().unwrap_or("");
+    if violations.is_empty() {
+        return format!("axe {version}: no violations");
+    }
+    let mut out = vec![format!("axe {version}: {} violations", violations.len())];
+    for v in violations {
+        out.push(format!(
+            "{}  {}  {} elements  {}",
+            v["impact"].as_str().unwrap_or("minor"),
+            v["id"].as_str().unwrap_or(""),
+            v["total"],
+            v["help"].as_str().unwrap_or("")
+        ));
+        for n in v["nodes"].as_array().into_iter().flatten() {
+            let at = match n["box"].as_array() {
+                Some(b) if b.len() == 4 => format!("  [{} {} {} {}]", b[0], b[1], b[2], b[3]),
+                _ => String::new(),
+            };
+            out.push(format!("  {}{at}", n["target"].as_str().unwrap_or("")));
+            if let Some(why) = n["why"].as_str().filter(|w| !w.is_empty()) {
+                out.push(format!("    {why}"));
+            }
+        }
+    }
+    out.join("\n")
 }
 
 #[cfg(test)]
