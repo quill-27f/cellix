@@ -99,11 +99,16 @@ class MacOS:
         self.lib = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
         self.libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
 
-    def _failed(self, pid, what):
+    def _failed(self, pid, what, again=True):
         # Gone, or another user's (nothing of theirs is the job's), is
-        # None; anything else can't be told.
+        # None; anything else can't be told. A process ending as it's read fails a read of its
+        # program or folder with ENOENT, not ESRCH: one gone, or a zombie, when read again is
+        # gone (claude-ports' verify, "reading pid 40987's program failed, errno 2"), and one
+        # still there is unsure as before.
         errno = self.c.get_errno()
         if errno in (self.ESRCH, self.EPERM):
+            return None
+        if again and self.info(pid) is None:
             return None
         raise Unsure(f"reading pid {pid}'s {what} failed, errno {errno}")
 
@@ -122,7 +127,7 @@ class MacOS:
         buf = self.c.create_string_buffer(self.BSDINFO)
         n = self.lib.proc_pidinfo(pid, self.PIDTBSDINFO, self.c.c_uint64(0), buf, self.BSDINFO)
         if n <= 0:
-            return self._failed(pid, "details")
+            return self._failed(pid, "details", again=False)
         if n != self.BSDINFO:
             raise Unsure(f"reading pid {pid} gave {n} bytes")
         f = struct.unpack_from("<12I16s32s5Ii2Q", buf.raw)

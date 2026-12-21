@@ -748,6 +748,63 @@ def proc(ppid=1, pgid=10, start=(150, 0), exe=BUILT, **more):
     return {"ppid": ppid, "pgid": pgid, "start": start, "exe": exe, **more}
 
 
+class Vanished(unittest.TestCase):
+    """A process that ends between being listed and being read is gone, not unsure.
+    claude-ports' verify on 2c3f52d4 failed a job that passed: one of this user's processes,
+    started during the job and listed, ended before its program was read, and proc_pidpath
+    said ENOENT ("reading pid 40987's program failed, errno 2", exit 70)."""
+
+    ENOENT = 2
+
+    def setUp(self):
+        self.reap = load_reap()
+        self.system = reap = self.reap.MacOS()
+        self.proc = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(lambda: self.proc.poll() is None and (self.proc.kill(), self.proc.wait()))
+
+    def failing(self, name, flavor=None, end=True):
+        """libproc whose `name` call, for the stand-in process (and `flavor` where given), ends
+        that process first if `end`, then fails with ENOENT as an exiting process's read does."""
+        real, system, proc, enoent = self.system.lib, self.system, self.proc, self.ENOENT
+
+        class Lib:
+            def __getattr__(self, attr):
+                return getattr(real, attr)
+
+        def call(pid, *rest):
+            if pid == proc.pid and (flavor is None or rest[0] == flavor):
+                if end and proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+                system.c.set_errno(enoent)
+                return 0
+            return getattr(real, name)(pid, *rest)
+        lib = Lib()
+        setattr(lib, name, call)
+        system.lib = lib
+
+    def test_a_program_read_after_the_process_ended_is_none(self):
+        self.failing("proc_pidpath")
+        self.assertIsNone(self.system.exe(self.proc.pid))
+
+    def test_a_folder_read_after_the_process_ended_is_none(self):
+        self.failing("proc_pidinfo", flavor=self.system.PIDVNODEPATHINFO)
+        self.assertIsNone(self.system.cwd(self.proc.pid))
+
+    def test_a_program_that_cant_be_read_of_one_still_running_is_unsure(self):
+        self.failing("proc_pidpath", end=False)
+        with self.assertRaises(self.reap.Unsure):
+            self.system.exe(self.proc.pid)
+        self.assertIsNone(self.proc.poll())
+
+    def test_a_look_doesnt_count_one_that_ended_while_it_was_read(self):
+        self.failing("proc_pidpath")
+        first = self.system.info(self.proc.pid)
+        snap = self.reap.snapshot(self.system, os.getuid(), self.reap.started(first) - 1)
+        self.assertNotIn(self.proc.pid, snap.unsure)
+        self.assertNotIn(self.proc.pid, snap.procs)
+
+
 class Report(unittest.TestCase):
     """What a job left is found and said, each with the command that ends it, and never
     signalled, whatever is or isn't proven of it (claude-2, on Codex's reviews of 608d6aa6 and

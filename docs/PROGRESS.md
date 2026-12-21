@@ -5932,3 +5932,10 @@ Done:
 
 - The pill's height was stored under `egui::Id::unique`, which is a new id each call, so Cancel never got it (a6b8c903 kept it in a thread-local); and it was read from the last paint, so the first frame lacked it. `CellixView::pill_height` now works it out from the cell's size (`lay_out` and `button_in_row`), before any paint. The upload banner's Cancel in `harness/x scenes upload-dark` is about 38 px (Ports pills 34 px; the outline adds the rest), was 46.
 - Unverified: no unit test holds it (the picture does); the banner geometry tests were not changed. This commit is merged with int-039 7b2a9c1d (batch 11a).
+
+## 2026-12-21 · The reaper skips a process that ends while it's read
+
+Done:
+- claude-ports' verify on 2c3f52d4 failed a job that passed (exit 70): "reading pid 40987's program failed, errno 2". One of this user's processes, started during the job, was listed and read, then ended before its program was read. A process that is exiting fails `proc_pidpath` (and the folder read) with ENOENT, not ESRCH, and the reaper took any errno but ESRCH or EPERM as a read it couldn't trust.
+- `MacOS._failed` now reads the process again on any other errno. Gone, or a zombie, it is gone, as ESRCH already was. Still running, it is unsure as before, so a live process whose program can't be read stays unproven. The details read itself isn't read again.
+- Red first: new `Vanished` tests in `harness/test_guard_reap.py`. A stand-in libproc ends the process inside `proc_pidpath` (or the folder read) and fails with ENOENT. The program read, the folder read and a whole look (`snapshot`) failed on the old reaper, as in claude-ports' log; the fix passes them 5 runs of 5. A process still running that gives ENOENT stays Unsure. The whole reap suite passes, 50 tests.
