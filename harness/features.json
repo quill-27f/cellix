@@ -15646,6 +15646,13 @@
     "passes": true
   },
   {
+    "id": "state-answer-too-soon-dimmed",
+    "milestone": 17,
+    "title": "A state window doesn't send a button that can't be taken back pressed before its question stood 300 ms: it dims it, and draws it lit when it can be pressed",
+    "test": "a_button_that_waits_pressed_too_soon_is_dimmed_until_it_can_be_pressed",
+    "passes": true
+  },
+  {
     "id": "state-question-default-never-a-loss",
     "milestone": 17,
     "title": "A question that would start on an answer that can't be taken back starts on its safe answer, or with no Cancel the first that loses nothing",
@@ -15751,6 +15758,27 @@
     "passes": true
   },
   {
+    "id": "state-window-replace",
+    "milestone": 17,
+    "title": "Ctrl+R in a state window opens the Find bar with its replace row (wire 1.39); Tab goes into its box, Enter sends the match the bar is on in bytes for the server to replace and the bar goes on from it once the server has found again, Alt+Enter replaces every one and says how many, the chevron hides the row, and a server before 1.39 finds only",
+    "test": "replace_sends_the_match_the_bar_is_on_and_goes_on_from_it",
+    "passes": true
+  },
+  {
+    "id": "state-server-replace",
+    "milestone": 17,
+    "title": "Through the server, a state window's Replace replaces the match the bar is on, moved past another client's edit, then the rest with Replace All, and a window before 1.39 is refused",
+    "test": "replace_in_a_state_window_replaces_on_the_server_one_match_or_all",
+    "passes": true
+  },
+  {
+    "id": "state-app-replace",
+    "milestone": 17,
+    "title": "A state window's Replace puts a regular expression's groups in, refuses a match that isn't where it was, replaces every match as one undo step, and makes each a suggestion where changes are tracked",
+    "test": "a_state_windows_replace_puts_groups_in_refuses_a_moved_match_and_marks_tracked_changes",
+    "passes": true
+  },
+  {
     "id": "state-window-suggest",
     "milestone": 17,
     "title": "Typing a word in a state window asks the server what completes it (wire 1.33) and shows the frame route's list at the caret, waits out answers to an earlier ask, goes round it with Up and Down, puts the picked word in place of what's typed with Tab, Enter outside prose or a press, closes on Esc, a move or an empty answer, asks with fewer letters on Ctrl+Space, and doesn't ask a server before 1.33",
@@ -15765,6 +15793,13 @@
     "passes": true
   },
   {
+    "id": "state-server-suggest-language-server",
+    "milestone": 17,
+    "title": "A state window's suggestions take in the language server's words when it answers, asked at that window's caret with a tag of its own so no frame view takes them, and Tab puts one in",
+    "test": "a_language_servers_words_join_a_state_windows_suggestions",
+    "passes": true
+  },
+  {
     "id": "state-server-open-file-at-line",
     "milestone": 17,
     "title": "A file a state window's client opens by name and line (OpenFile, as Desktop's Ctrl+click in its shell panel sends) comes to the front of that window with its caret on the line, the server telling it which document; a window before 1.33 isn't told",
@@ -15776,6 +15811,20 @@
     "milestone": 17,
     "title": "Over a Desktop state window the pointer is the window's own shape for where the mouse is (text over a file's words, a hand over its tab and the tree), at once over a link 300 ms slow each way (#111)",
     "test": "desktop_state_window_takes_its_pointer_from_the_window_at_once",
+    "passes": true
+  },
+  {
+    "id": "state-window-link-menu",
+    "milestone": 17,
+    "title": "A secondary press on a web address or a file's name in a state window's program opens the frame route's link menu under the pointer (Open Link and Copy Link, Open File and Copy Path), which takes the keys and the pointer while it's open: Open asks the server as a Ctrl+press does, Copy puts it on the clipboard, Esc closes it",
+    "test": "a_secondary_press_on_a_link_in_a_programs_output_opens_its_menu",
+    "passes": true
+  },
+  {
+    "id": "state-server-link-menu",
+    "milestone": 17,
+    "title": "Through the server, a secondary press on an address a real program printed shows Open Link and Copy Link in a state window; Copy Link copies it and Open Link opens it without a refusal",
+    "test": "a_secondary_press_on_a_programs_link_opens_its_menu",
     "passes": true
   },
   {
@@ -15895,6 +15944,314 @@
     "milestone": 17,
     "title": "A server older than 1.28 is sent no numbered tab key",
     "test": "a_numbered_tabs_key_is_sent_only_to_a_server_that_reads_it",
+    "passes": true
+  },
+  {
+    "id": "browser-audit-overflow-vs-emulated-width",
+    "milestone": 17,
+    "title": "The layout audit measures overflow against the width the tab is emulating, not the page's own innerWidth (a phone layout is as wide as its content), and lists the outermost elements past it (#117)",
+    "test": "overflow_is_measured_against_the_emulated_width_not_the_pages_own",
+    "passes": true
+  },
+  {
+    "id": "browser-audit-fits",
+    "milestone": 17,
+    "title": "The layout audit says there is no overflow when the content fits the emulated width (#117)",
+    "test": "content_that_fits_the_emulated_width_is_no_overflow",
+    "passes": true
+  },
+  {
+    "id": "browser-audit-unemulated-window",
+    "milestone": 17,
+    "title": "A tab that isn't emulating is measured against its own window (#117)",
+    "test": "a_tab_that_isnt_emulating_is_measured_against_its_own_window",
+    "passes": true
+  },
+  {
+    "id": "browser-audit-failures",
+    "milestone": 17,
+    "title": "The failures audit lists console errors, exceptions, the browser's failed loads and requests that answered 400 or more or not at all, and not plain logs (#117)",
+    "test": "failures_are_the_console_errors_exceptions_and_requests_that_did_not_answer",
+    "passes": true
+  },
+  {
+    "id": "browser-audit-no-failures",
+    "milestone": 17,
+    "title": "The failures audit says so when the page has none (#117)",
+    "test": "a_page_with_no_failures_says_so",
+    "passes": true
+  },
+  {
+    "id": "browser-audit-axe",
+    "milestone": 17,
+    "title": "The axe audit runs the vendored axe-core and lists each violation with its impact, count, and the elements' selectors and boxes (#117)",
+    "test": "axe_findings_come_with_the_boxes_of_the_elements",
+    "passes": true
+  },
+  {
+    "id": "browser-audit-axe-clean",
+    "milestone": 17,
+    "title": "The axe audit says so when axe finds nothing (#117)",
+    "test": "a_page_axe_finds_nothing_wrong_with_says_so",
+    "passes": true
+  },
+  {
+    "id": "browser-audit-axe-vendored",
+    "milestone": 17,
+    "title": "The vendored axe-core is the unmodified 4.11.4 release with its MPL-2.0 licence beside it (#117)",
+    "test": "the_vendored_axe_is_the_unmodified_release_with_its_licence",
+    "passes": true
+  },
+  {
+    "id": "browser-audit-cli",
+    "milestone": 17,
+    "title": "cellix browser audit failures, layout and axe reach the wire's Audit verb and nothing else is an audit (#117)",
+    "test": "audit_commands_become_the_wire_verbs",
+    "passes": true
+  },
+  {
+    "id": "browser-audit-older-desktop",
+    "milestone": 17,
+    "title": "A Desktop before wire 1.36 is told at once that it can't audit pages, and a current one gets each audit (#117)",
+    "test": "a_desktop_before_the_audits_is_told_so_at_once",
+    "passes": true
+  },
+  {
+    "id": "server-restart-keeps-what-cant-move",
+    "milestone": 17,
+    "title": "A restart never ends an ACP agent's conversation or a terminal no host holds unasked: the server stays and names them, an older peer is let go, and --anyway restarts",
+    "test": "a_restart_never_ends_what_cant_move_unasked",
+    "passes": true
+  },
+  {
+    "id": "server-offers-restart-for-installed-update",
+    "milestone": 17,
+    "title": "Once a newer Cellix is installed, every window on an older server offers Cellix <new> installed · Restart Server on the bar, and a press restarts the workspace's server from it",
+    "test": "a_newer_cellix_installed_is_offered_and_restarts_the_server",
+    "passes": true
+  },
+  {
+    "id": "installed-version-compared-by-number",
+    "milestone": 17,
+    "title": "Only a higher version, compared number by number, counts as a newer Cellix installed",
+    "test": "only_a_higher_version_is_newer",
+    "passes": true
+  },
+  {
+    "id": "installed-update-offered-in-every-window",
+    "milestone": 17,
+    "title": "A newer Cellix installed is offered in every window attached to the older server",
+    "test": "a_newer_cellix_installed_is_offered_in_every_window",
+    "passes": true
+  },
+  {
+    "id": "server-step-down-asks-only-the-listener-meant",
+    "milestone": 17,
+    "title": "A step-down asks only the process restart meant: a socket bound again by another since is sent nothing",
+    "test": "a_step_down_asks_only_the_process_meant",
+    "passes": true
+  },
+  {
+    "id": "server-step-down-total-deadline",
+    "milestone": 17,
+    "title": "A step-down to a server that answers and keeps talking gives up by an overall deadline",
+    "test": "a_step_down_to_a_server_that_keeps_talking_gives_up_by_its_deadline",
+    "passes": true
+  },
+  {
+    "id": "server-step-down-went-only-on-close",
+    "milestone": 17,
+    "title": "Only the end of its connection says a server stepped down, not a read that timed out",
+    "test": "only_the_end_of_its_connection_says_a_server_went",
+    "passes": true
+  },
+  {
+    "id": "restart-leaves-a-rebound-socket-alone",
+    "milestone": 17,
+    "title": "Restart signals no one when the folder's socket is bound again by another process while it asks",
+    "test": "a_socket_bound_again_while_asking_leaves_both_servers_alone",
+    "passes": true
+  },
+  {
+    "id": "desktop-restart-workspace-server",
+    "milestone": 17,
+    "title": "Desktop's Restart Workspace Server runs the restart on the workspace's machine, and the workspace follows the new server",
+    "test": "desktops_restart_replaces_a_workspaces_server_and_it_follows",
+    "passes": true
+  },
+  {
+    "id": "desktop-restart-over-ssh",
+    "milestone": 17,
+    "title": "Over SSH, Desktop restarts a workspace's server over its own connection there, and the workspace follows the new server",
+    "test": "over_ssh_desktops_restart_replaces_a_workspaces_server_and_it_follows",
+    "passes": true
+  },
+  {
+    "id": "desktop-restart-asks-for-hung",
+    "milestone": 17,
+    "title": "Desktop asks before ending a workspace server that doesn't answer, saying what is lost, then joins the new server",
+    "test": "desktop_asks_before_ending_a_server_that_doesnt_answer",
+    "passes": true
+  },
+  {
+    "id": "desktop-restart-says-next-step",
+    "milestone": 17,
+    "title": "A restart Desktop couldn't do says why on the workspace's banner, with the command that does it on that machine",
+    "test": "a_restart_that_fails_says_why_and_the_command_that_does_it",
+    "passes": true
+  },
+  {
+    "id": "restart-acts-only-on-a-certain-listener",
+    "milestone": 17,
+    "title": "A restart acts only on its socket's listener known for certain and agreeing with what the server says of itself: a look that can't tell, or none found while it answers, leaves it alone, and nothing else is asked to step down",
+    "test": "a_restart_acts_only_on_a_listener_known_for_certain",
+    "passes": true
+  },
+  {
+    "id": "hung-end-looks-again-before-each-signal",
+    "milestone": 17,
+    "title": "Ending a hung server looks at its socket's listener again before the step-down, the term and the kill: a look that can't tell, or finds none, signals nothing",
+    "test": "a_look_that_cant_tell_who_listens_signals_nothing",
+    "passes": true
+  },
+  {
+    "id": "hung-end-no-kill-after-rebind",
+    "milestone": 17,
+    "title": "A socket bound again by another server during the term's grace gets no kill",
+    "test": "a_socket_bound_again_during_the_terms_grace_gets_no_kill",
+    "passes": true
+  },
+  {
+    "id": "step-down-first-frame-deadline",
+    "milestone": 17,
+    "title": "Asking a server to step down has one deadline over its first frame and its going: one that trickles bytes, unknown frames or an answer a byte at a time, is given up on in time",
+    "test": "a_step_down_to_a_server_that_trickles_before_answering_gives_up_by_its_deadline",
+    "passes": true
+  },
+  {
+    "id": "host-launch-unknown-not-retried",
+    "milestone": 17,
+    "title": "A job whose host was launched but never answered isn't started again another way, which could run it twice",
+    "test": "a_job_whose_host_launch_has_an_unknown_outcome_isnt_started_again",
+    "passes": true
+  },
+  {
+    "id": "restart-expect-ends-only-named-server",
+    "milestone": 17,
+    "title": "A server that doesn't answer is named by restart's exit 5 on standard output (process, start time, socket inode); restart --force --expect=ID ends it only while it's still that one, and refuses another before asking it anything",
+    "test": "a_forced_restart_ends_only_the_server_it_was_asked_about",
+    "passes": true
+  },
+  {
+    "id": "desktop-hung-asked-by-identity",
+    "milestone": 17,
+    "title": "Desktop asks about a server that doesn't answer by the identity its machine's Cellix gave it, and offers no end where none was given; only digits and dashes go on to the machine's shell",
+    "test": "a_hung_server_is_asked_about_by_the_identity_its_machine_gave",
+    "passes": true
+  },
+  {
+    "id": "desktop-hung-questions-queue",
+    "milestone": 17,
+    "title": "Desktop's questions about servers that don't answer wait in turn, each with its own controls: an answer reaches only its own, and an end goes to the server it named with --force --expect",
+    "test": "hung_questions_wait_in_turn_and_each_end_names_its_server",
+    "passes": true
+  },
+  {
+    "id": "desktop-follows-only-forced-end",
+    "milestone": 17,
+    "title": "Desktop follows a restart only where its server was really ended by force",
+    "test": "only_a_real_forced_end_is_followed",
+    "passes": true
+  },
+  {
+    "id": "desktop-follow-tied-to-runtime",
+    "milestone": 17,
+    "title": "A forced end's follow acts only on the runtime that was ended, and is retired once the workspace is on another",
+    "test": "a_follow_acts_only_on_the_runtime_that_was_ended",
+    "passes": true
+  },
+  {
+    "id": "desktop-restart-plain-command",
+    "milestone": 17,
+    "title": "A restart Desktop couldn't do gives the plain, asking restart command for the workspace's machine, never the forced one, and names the machine as Desktop does",
+    "test": "a_failed_restart_names_the_command_that_does_it_there",
+    "passes": true
+  },
+  {
+    "id": "desktop-offers-its-cellix-on-an-old-bar",
+    "milestone": 17,
+    "title": "An older server's bar offers Desktop's own Cellix, on what the bar left blank; a press restarts the workspace's server through Restart Workspace Server and the offer is gone",
+    "test": "an_older_servers_bar_offers_desktops_cellix_and_a_press_restarts_into_it",
+    "passes": true
+  },
+  {
+    "id": "desktop-offers-its-cellix-over-ssh",
+    "milestone": 17,
+    "title": "Over SSH, an older server's bar offers the Cellix Desktop installs on the machine, naming the machine, and a press restarts the server there",
+    "test": "over_ssh_an_older_servers_bar_offers_desktops_cellix_and_a_press_restarts_into_it",
+    "passes": true
+  },
+  {
+    "id": "offer-stands-by-the-painted-items",
+    "milestone": 17,
+    "title": "The offer stands just left of the bar's items as they're painted, not the cells their letters would take",
+    "test": "the_offer_stands_by_the_items_as_painted_not_their_cells",
+    "passes": true
+  },
+  {
+    "id": "offer-only-on-blank",
+    "milestone": 17,
+    "title": "The offer stands only on what the bar left blank, shortens to the version, and isn't drawn where the bar offers a restart itself",
+    "test": "the_offer_stands_only_on_what_the_bar_left_blank",
+    "passes": true
+  },
+  {
+    "id": "restart-start-takes-the-folder-first",
+    "milestone": 17,
+    "title": "`cellix server restart --start` starts this Cellix's server in line for the folder before the old one steps down, so an older window reconnecting finds it taken and joins it",
+    "test": "server_restart_start_takes_the_folder_before_an_older_window_starts_its_own",
+    "passes": true
+  },
+  {
+    "id": "a-server-in-line-ends-when-asked",
+    "milestone": 17,
+    "title": "A server `cellix server restart --start` left in line for the folder ends at SIGTERM, as at a logout or a Stop, and takes its word that it's in line with it",
+    "test": "a_server_waiting_in_line_for_the_folder_ends_when_asked_to",
+    "passes": true
+  },
+  {
+    "id": "offer-says-an-older-window-won",
+    "milestone": 17,
+    "title": "Once the offer's restart is done, an older server back is said to be an older window's, in the offer's place, with nothing to press",
+    "test": "an_older_server_back_after_the_offers_restart_is_said_not_offered_again",
+    "passes": true
+  },
+  {
+    "id": "offer-waits-while-restarting-or-stale",
+    "milestone": 17,
+    "title": "The offer isn't drawn while the workspace's server restarts or while the link to it is stale",
+    "test": "the_offer_waits_while_the_server_restarts_and_while_the_link_is_stale",
+    "passes": true
+  },
+  {
+    "id": "offer-only-to-servers-that-step-down",
+    "milestone": 17,
+    "title": "A server that says it's older than 0.38.0, when servers began stepping down, isn't offered a restart",
+    "test": "a_server_from_before_servers_stepped_down_isnt_offered_a_restart",
+    "passes": true
+  },
+  {
+    "id": "offer-note-has-nothing-to-press",
+    "milestone": 17,
+    "title": "The note in the offer's place has no Restart Server and no region to press, and shortens where the bar is narrow",
+    "test": "a_note_in_the_offers_place_has_nothing_to_press",
+    "passes": true
+  },
+  {
+    "id": "notice-buttons-pill-height-first-frame",
+    "milestone": 17,
+    "title": "A notice's buttons are the Ports pill's height on the very first frame",
+    "test": "a_notices_buttons_are_the_pill_height_on_the_first_frame",
     "passes": true
   },
   {

@@ -61,6 +61,17 @@ impl App {
         {
             return refuse(reply, "Update Desktop to check pages at other sizes");
         }
+        if self.view.native_browser
+            && !self.view.browser_audits
+            && matches!(
+                &action.verb,
+                cellix_wire::browser::Verb::Computer {
+                    input: cellix_wire::browser::computer::Input::Audit { .. }
+                }
+            )
+        {
+            return refuse(reply, "Update Desktop to audit pages");
+        }
         let now = Instant::now();
         if deadline.saturating_duration_since(now) < Duration::from_secs(52) {
             return refuse(reply, "The browser request expired");

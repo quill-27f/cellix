@@ -138,7 +138,7 @@ fn golden_bytes() -> Vec<u8> {
     cellix_wire::write(&mut out, &view, false).unwrap();
     use cellix_wire::browser::{
         Action, Task, Verb,
-        computer::{Capture, Emulation, Input as Computer},
+        computer::{Audit, Capture, Emulation, Input as Computer},
     };
     for (id, input) in [
         (
@@ -159,6 +159,12 @@ fn golden_bytes() -> Vec<u8> {
                 capture: Capture::Element {
                     selector: "main".into(),
                 },
+            },
+        ),
+        (
+            3,
+            Computer::Audit {
+                audit: Audit::Layout,
             },
         ),
     ] {
@@ -193,6 +199,14 @@ fn golden_bytes() -> Vec<u8> {
     }]);
     cellix_wire::write(&mut out, &forwards, false).unwrap();
     cellix_wire::write(&mut out, &ServerMsg::StopForward(5173), false).unwrap();
+    // A restart keeping sessions, refused while what can't move runs, and asked again ending
+    // it (1.29).
+    for msg in restart_refused() {
+        match msg {
+            Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
+            Either::Server(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
+        };
+    }
     let mut grid = golden_grid();
     grid.tag_since(
         0,
@@ -231,6 +245,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_search())
         .chain(golden_suggest())
         .chain(golden_answer_seen())
+        .chain(golden_replace())
     {
         match msg {
             Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
@@ -243,6 +258,27 @@ fn golden_bytes() -> Vec<u8> {
 enum Either {
     Client(ClientMsg),
     Server(ServerMsg),
+}
+
+/// A restart that keeps sessions, the server's answer that it stays and what would end, and
+/// the restart asked again, ending them (1.29).
+fn restart_refused() -> Vec<Either> {
+    vec![
+        Either::Client(ClientMsg::Shutdown {
+            keep_sessions: true,
+            end_unheld: false,
+        }),
+        Either::Server(ServerMsg::Staying {
+            ending: vec![
+                "Claude Code's conversation in api".into(),
+                "the shell in Terminal 2".into(),
+            ],
+        }),
+        Either::Client(ClientMsg::Shutdown {
+            keep_sessions: true,
+            end_unheld: true,
+        }),
+    ]
 }
 
 /// A state window's conversation (1.13): its offer, the server's start and first snapshot,
@@ -407,10 +443,12 @@ fn golden_tree() -> Vec<Either> {
             Button {
                 label: "Save".into(),
                 destructive: false,
+                waits: false,
             },
             Button {
                 label: "Discard".into(),
                 destructive: true,
+                waits: false,
             },
         ],
         default: None,
@@ -741,10 +779,12 @@ fn golden_program() -> Vec<Either> {
                     Button {
                         label: "Allow".into(),
                         destructive: false,
+                        waits: false,
                     },
                     Button {
                         label: "Don't allow".into(),
                         destructive: false,
+                        waits: false,
                     },
                 ],
                 default: Some(1),
@@ -1074,16 +1114,64 @@ fn golden_search() -> Vec<Either> {
     ]
 }
 
-/// An answer to a question with how long the window had shown it (1.35).
+/// A question whose answer that can't be taken back waits, and an answer to it with how long
+/// the window had shown it (1.35).
 fn golden_answer_seen() -> Vec<Either> {
+    use cellix_wire::state::{Act, Action, Button, Change, Delta, Question};
+    let button = |label: &str, waits| Button {
+        label: label.into(),
+        destructive: false,
+        waits,
+    };
+    vec![
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 15,
+            seq: 16,
+            through: 5,
+            changes: vec![Change::Question(Question {
+                id: 31,
+                title: "Save changes to a.txt?".into(),
+                detail: "Your changes are lost if you don't save them.".into(),
+                buttons: vec![
+                    button("Save", false),
+                    button("Don't Save", true),
+                    button("Cancel", false),
+                ],
+                default: Some(0),
+                cancel: Some(2),
+            })],
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 6,
+            target: 31,
+            revision: 0,
+            action: Action::AnswerSeen { index: 1, ms: 412 },
+        })),
+    ]
+}
+
+/// Find's Replace on the match the bar is on, and Replace All (1.39).
+fn golden_replace() -> Vec<Either> {
     use cellix_wire::state::{Act, Action};
-    vec![Either::Client(ClientMsg::Act(Act {
-        epoch: 9,
-        serial: 3,
-        target: 31,
-        revision: 0,
-        action: Action::AnswerSeen { index: 1, ms: 412 },
-    }))]
+    let replace = |serial, only| {
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial,
+            target: 31,
+            revision: 4,
+            action: Action::Replace {
+                query: "c(o+)unt".into(),
+                case: true,
+                whole: false,
+                regex: true,
+                with: "t$1tal".into(),
+                only,
+            },
+        }))
+    };
+    vec![replace(4, Some((12, 18))), replace(5, None)]
 }
 
 #[test]
@@ -1098,6 +1186,8 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_search())
         .chain(golden_suggest())
         .chain(golden_answer_seen())
+        .chain(golden_replace())
+        .chain(restart_refused())
     {
         match msg {
             Either::Client(msg) => {
@@ -1235,6 +1325,8 @@ fn the_encoding_of_the_golden_grid_is_unchanged() {
     replay(include_bytes!("golden/wire-1.31.bin"), true);
     replay(include_bytes!("golden/wire-1.32.bin"), true);
     replay(include_bytes!("golden/wire-1.33.bin"), true);
+    replay(include_bytes!("golden/wire-1.35.bin"), true);
+    replay(include_bytes!("golden/wire-1.36.bin"), true);
 }
 
 fn replay(held: &[u8], regions: bool) {
@@ -1596,6 +1688,7 @@ fn a_start_from_before_1_33_reads_as_minor_0() {
     assert_eq!(starts(include_bytes!("golden/wire-1.32.bin")), vec![0]);
     assert_eq!(starts(include_bytes!("golden/wire-1.33.bin")), vec![33]);
     assert_eq!(starts(include_bytes!("golden/wire-1.35.bin")), vec![35]);
+    assert_eq!(starts(include_bytes!("golden/wire-1.39.bin")), vec![39]);
 }
 
 /// A digit pressed with Control (1.28) round-trips; a peer that reads 1.27 and older has no such
@@ -1626,4 +1719,43 @@ fn a_numbered_tabs_key_round_trips_and_is_new_in_1_28() {
         );
         assert_eq!(event.key, cellix_input::Key::Number(n));
     }
+}
+
+/// A `Shutdown` from a peer before 1.29 has no `end_unheld`: it reads as not asking to end what
+/// can't move, which the server then stays for. And `Staying` reads as Unknown to a peer that
+/// doesn't know it, though the server never sends it one.
+#[test]
+fn a_shutdown_from_before_1_29_never_asks_to_end_what_cant_move() {
+    #[derive(Serialize)]
+    enum ClientBefore {
+        Shutdown { keep_sessions: bool },
+    }
+    let bytes = cellix_wire::encode(&ClientBefore::Shutdown {
+        keep_sessions: true,
+    })
+    .unwrap();
+    assert_eq!(
+        cellix_wire::decode::<ClientMsg>(&bytes).unwrap(),
+        ClientMsg::Shutdown {
+            keep_sessions: true,
+            end_unheld: false,
+        }
+    );
+
+    #[derive(serde::Deserialize, Debug, PartialEq)]
+    enum ServerBefore {
+        Bye {
+            reason: cellix_wire::ByeReason,
+        },
+        #[serde(other)]
+        Unknown,
+    }
+    let staying = ServerMsg::Staying {
+        ending: vec!["the shell in Terminal 2".into()],
+    };
+    let bytes = cellix_wire::encode(&staying).unwrap();
+    assert_eq!(
+        cellix_wire::decode::<ServerBefore>(&bytes).unwrap(),
+        ServerBefore::Unknown
+    );
 }

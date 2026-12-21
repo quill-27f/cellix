@@ -105,6 +105,12 @@ EXPECT = {
     "108-state-suggest": "word",
     "108-state-suggest-light": "word",
     "108-frame-suggest": "word",
+    "108-state-replace": " of ",
+    "108-state-replace-light": " of ",
+    "108-frame-replace": " of ",
+    "108-state-link-menu": "Copy Link",
+    "108-state-link-menu-light": "Copy Link",
+    "108-frame-link-menu": "Copy Link",
     "108-terminal-ask-hover": "FAILED",
     "108-terminal-find": "FAILED",
     "108-terminal-find-first": "1 of ",
@@ -972,19 +978,40 @@ def two_clients(scratch):
 def server_notices(scratch):
     """Use a separate folder for each server, with the same project in each."""
     only = os.environ.get("TOUR_ONLY")
-    for number, name, extra, steps, expect in [
-        (320, "server-version", {"CELLIX_WIRE_MAJOR_FOR_TEST": "0"}, [], "Restart Workspace"),
+    # A stand-in for the Cellix a restart starts, which says its version: replaced while the
+    # window runs by a newer one, as `brew upgrade` replaces it (#116).
+    installed = f"{scratch}/installed/cellix"
+    os.makedirs(os.path.dirname(installed), exist_ok=True)
+
+    def stand_in(version):
+        return f"printf '#!/bin/sh\\necho cellix {version}\\n' > {installed}.new && " \
+               f"chmod +x {installed}.new && mv {installed}.new {installed}"
+
+    subprocess.run(stand_in("0.0.1"), shell=True, check=True)
+    upgraded = [["until", "queue.rs"], ["wait", 2.5], ["run", stand_in("0.99.0")],
+                ["until", "0.99.0"]]
+    update = {"CELLIX_INSTALLED_FOR_TEST": installed}
+    for number, name, extra, steps, expect, size, background in [
+        (320, "server-version", {"CELLIX_WIRE_MAJOR_FOR_TEST": "0"}, [], "Restart Workspace",
+         "150x44", DARK),
         (321, "server-stopped", {"CELLIX_SERVER_PANIC_FOR_TEST": "1"},
          [["until", "queue.rs"], ["wait", 0.8], ["keys", "x"],
           ["until", "Restarted"],
-          ["keys", "x"]], "It stopped again"),
+          ["keys", "x"]], "It stopped again", "150x44", DARK),
+        (326, "server-update", update, upgraded, "0.99.0", "150x44", DARK),
+        (327, "server-update-hover-light", update,
+         [*upgraded, ["move", ["0.99.0"]], ["wait", 0.5]], "0.99.0",
+         "150x44", "eff1f5"),
+        (328, "server-update-narrow", update, upgraded, "0.99.0", "90x30", DARK),
     ]:
         scene = f"{number}-{name}"
         if only and scene not in only.split(","):
             continue
         root = f"{scratch}/{name}"
         project(root)
-        shoot(scene, steps, CODE_FILE, cwd=root, expect=expect, size="150x44",
+        if extra is update:
+            subprocess.run(stand_in("0.0.1"), shell=True, check=True)
+        shoot(scene, steps, CODE_FILE, cwd=root, expect=expect, size=size, background=background,
               env={"CELLIX_SERVER": "process", "CELLIX_APART": "session", **extra})
 
 
@@ -5509,6 +5536,30 @@ with scene_home.tour_root(binary) as made:
             shoot(name, suggest, CODE_FILE, env={**in_shell(cache), "CELLIX_STATE": "on"}, **light)
     with tempfile.TemporaryDirectory(prefix="cx") as cache:
         shoot("108-frame-suggest", suggest, CODE_FILE, env=in_shell(cache))
+    # Find's Replace (1.39): Ctrl+R opens the bar with its replace row, the words found and
+    # what they become typed into it, on the state route as on frames.
+    replace = [["until", "VecDeque"], ["wait", 0.3], ["keys", CTRL("r")], ["wait", 0.4],
+               ["keys", "item"], ["until", " of "], ["keys", "\t"], ["keys", "slot"], ["wait", 0.5]]
+    for name, light in (("108-state-replace", {}),
+                        ("108-state-replace-light", {"background": "eff1f5"})):
+        with tempfile.TemporaryDirectory(prefix="cx") as cache:
+            shoot(name, replace, CODE_FILE, env={**in_shell(cache), "CELLIX_STATE": "on"}, **light)
+    with tempfile.TemporaryDirectory(prefix="cx") as cache:
+        shoot("108-frame-replace", replace, CODE_FILE, env=in_shell(cache))
+    # A secondary press on a web address a terminal printed: the link's menu under the
+    # pointer, Open Link and Copy Link, on the state route as on frames. The command spells
+    # the address apart, so only the output names it whole.
+    link_menu = [["keys", CTRL("j")], ["wait", 1.5],
+                 ["keys", "printf 'see https://%s now\\n' example.com/term/a\r"],
+                 ["until", "https://example.com/term/a"],
+                 ["right", ["https://example.com/term/a", 6]], ["until", "Copy Link"], ["wait", 0.5]]
+    for name, light in (("108-state-link-menu", {}),
+                        ("108-state-link-menu-light", {"background": "eff1f5"})):
+        with tempfile.TemporaryDirectory(prefix="cx") as cache:
+            shoot(name, link_menu, CODE_FILE, size="150x44",
+                  env={**in_shell(cache), "CELLIX_STATE": "on"}, **light)
+    with tempfile.TemporaryDirectory(prefix="cx") as cache:
+        shoot("108-frame-link-menu", link_menu, CODE_FILE, size="150x44", env=in_shell(cache))
     shoot("108-terminal-ask-hover", [*selected, ["move", *OUTPUT_ASK], ["wait", 0.4]], CODE_FILE,
           size="150x44", env=in_shell(caches[1]))
     # Find, with the keyboard in the terminal: what it printed is searched and marked.

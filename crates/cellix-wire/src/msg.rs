@@ -540,9 +540,14 @@ pub enum ClientMsg {
     /// The state window lost its place: a snapshot, please (1.13).
     Resync(crate::state::Resync),
     /// Asks the server to end: writing its state, telling its other clients, and keeping its
-    /// sessions running in their hosts or not. Frozen.
+    /// sessions running in their hosts or not. Frozen, but for `end_unheld`, which a peer from
+    /// before 1.29 doesn't send: keeping sessions, the server stays while any runs that no host
+    /// holds, as an ACP agent's conversation, and says which (`ServerMsg::Staying`), unless
+    /// it's asked to end those.
     Shutdown {
         keep_sessions: bool,
+        #[serde(default)]
+        end_unheld: bool,
     },
     /// Goes before an input: the dialog placement (`Frame::dialog`) the window had on the
     /// screen as it read the input from the person's system, and for how long it had stood
@@ -788,6 +793,12 @@ pub enum ServerMsg {
     /// The server is going. Frozen.
     Bye {
         reason: ByeReason,
+    },
+    /// The answer to a `Shutdown` keeping sessions, while some can't be kept: the server stays.
+    /// What would end, in the person's words, such as "Claude Code's conversation in api", for
+    /// the asker to put to them; `end_unheld` asks again, ending those (1.29).
+    Staying {
+        ending: Vec<String>,
     },
     #[serde(other)]
     Unknown,

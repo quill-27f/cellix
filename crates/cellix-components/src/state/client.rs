@@ -143,9 +143,19 @@ impl Client {
         self.window.presented();
     }
 
+    /// What the window last drew went on the screen at `now` (`Window::presented_at`).
+    pub fn presented_at(&mut self, now: std::time::Instant) {
+        self.window.presented_at(now);
+    }
+
     /// The screen shows none of this window now (`Window::unseen`).
     pub fn unseen(&mut self) {
         self.window.unseen();
+    }
+
+    /// When the window wants drawing again by itself (`Window::wake`).
+    pub fn wake(&self) -> Option<std::time::Instant> {
+        self.window.wake()
     }
 
     /// The pointer's shape over what's under it, as the frame route's server would say it.

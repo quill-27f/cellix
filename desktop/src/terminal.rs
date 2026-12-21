@@ -12,6 +12,8 @@ mod pointer_tests;
 #[cfg(all(test, unix))]
 mod reconnect;
 #[cfg(all(test, unix, feature = "cli-smoke"))]
+mod restart_tests;
+#[cfg(all(test, unix, feature = "cli-smoke"))]
 mod start_tests;
 mod wire;
 use crate::recovery::{Action, Failure, Profile, Recovery, State};
@@ -445,6 +447,9 @@ impl ConsolePrompt {
 }
 
 pub struct Terminal {
+    /// Which this is, of all opened since Desktop started: a bookmark closed and opened again
+    /// is another, which what was asked of this one never reaches.
+    instance: u64,
     graphics: crate::graphics::Graphics,
     pixels: bool,
     inbox: Snapshot,
@@ -464,6 +469,8 @@ pub struct Terminal {
     focus: bool,
     light: bool,
     warning: Option<String>,
+    /// What Restart Workspace Server came to, on the workspace's banner.
+    pub(super) restart: Option<Restart>,
     offered: Option<String>,
     requested_copy: Option<std::time::Instant>,
     wheel: f32,
@@ -594,7 +601,9 @@ impl Terminal {
         let local = matches!(profile, Profile::Local { .. });
         let recovery = Recovery::new(profile, identity);
         let view = None;
+        static OPENED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self {
+            instance: OPENED.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             pixels: client && use_pixels,
             graphics: Default::default(),
             inbox: Snapshot::default(),
@@ -614,6 +623,7 @@ impl Terminal {
             focus: true,
             light: false,
             warning: None,
+            restart: None,
             offered: None,
             requested_copy: None,
             wheel: 0.,
@@ -1163,6 +1173,13 @@ impl Terminal {
         self.focus = true;
         self.act(a);
     }
+    /// `Recovery::join_new_server`, once the workspace has stopped on the server that was
+    /// ended by force.
+    pub(super) fn join_new_server(&mut self) {
+        self.recovery.sharing = self.link.active();
+        let a = self.recovery.join_new_server();
+        self.act(a);
+    }
     pub(super) fn reopen_folder(&mut self) {
         self.recovery.sharing = self.link.active();
         let a = self.recovery.reopen_folder();
@@ -1175,6 +1192,11 @@ impl Terminal {
     }
     pub(super) fn connection_state(&self) -> State {
         self.recovery.state()
+    }
+
+    /// Which this is (`Terminal::instance`).
+    pub(crate) fn instance(&self) -> u64 {
+        self.instance
     }
     fn signing_in(&self) -> bool {
         (self.connection_state() == State::Console || self.login.is_some())
@@ -1246,6 +1268,10 @@ impl Terminal {
 
     pub fn identity(&self) -> Option<&str> {
         self.recovery.identity()
+    }
+
+    pub fn connected_folder(&self) -> Option<String> {
+        self.recovery.connected_folder()
     }
     pub fn diagnostics(&self) -> String {
         self.recovery.diagnostics()
@@ -1529,6 +1555,40 @@ impl Terminal {
         let bracket = self.screen.mode().contains(TermMode::BRACKETED_PASTE);
         self.input(paste_bytes(text, bracket));
     }
+    /// Says where the workspace is, for its bar's offer of a newer Cellix, and whether its server
+    /// is being restarted, when there's none (#109).
+    pub(super) fn offer_restart(&mut self, machine: Option<String>, restarting: bool) {
+        if let Some(view) = &mut self.view {
+            view.offer_machine = machine;
+            view.offer_paused = restarting;
+        }
+    }
+
+    /// Whether the bar's offer of a newer Cellix was pressed since this was last asked: the
+    /// restart it asks for is the offer's from then (`offered_restart`).
+    pub(super) fn take_restart_asked(&mut self) -> bool {
+        self.view.as_mut().is_some_and(|view| {
+            let asked = std::mem::take(&mut view.restart_asked);
+            view.offer_restarting |= asked;
+            asked
+        })
+    }
+
+    /// Whether the restart asked for is the offer's, which starts Desktop's own Cellix as the
+    /// old server goes (`cellix server restart --start`, #109).
+    pub(super) fn offered_restart(&self) -> bool {
+        self.view.as_ref().is_some_and(|view| view.offer_restarting)
+    }
+
+    /// A restart ended, `done` or not: an older server after the offer's, done, is said to be
+    /// an older window's (`offer::again`).
+    pub(super) fn offer_finished(&mut self, done: bool) {
+        if let Some(view) = &mut self.view {
+            view.offer_restarted |= done && view.offer_restarting;
+            view.offer_restarting = false;
+        }
+    }
+
     pub(super) fn update_keyboard(&mut self, library: &mut crate::Library) {
         if let Some(view) = &mut self.view {
             view.update_keyboard(library);
@@ -2179,6 +2239,31 @@ impl Terminal {
             banner(ui, &mut |ui| {
                 if notice(ui, &message, &["Dismiss"]).is_some() {
                     self.warning = None;
+                }
+            });
+        }
+        if let Some(restart) = self.restart.clone() {
+            banner(ui, &mut |ui| match &restart {
+                Restart::Running => {
+                    ui.label("Restarting the workspace server…");
+                }
+                Restart::Done(said) => {
+                    if notice(ui, said, &["Dismiss"]).is_some() {
+                        self.restart = None;
+                    }
+                }
+                Restart::Failed {
+                    reason,
+                    command,
+                    on,
+                } => {
+                    // Short, so the next step fits beside Copy Command.
+                    let message = format!("Couldn't restart · {reason} · Run the command {on}");
+                    match notice(ui, &message, &["Copy Command", "Dismiss"]) {
+                        Some(0) => ui.ctx().copy_text(command.clone()),
+                        Some(_) => self.restart = None,
+                        None => {}
+                    }
                 }
             });
         }
@@ -3027,6 +3112,21 @@ fn banner_frame(ui: &mut Ui, dark: bool, inset: (f32, f32), add: &mut dyn FnMut(
         });
 }
 
+/// What Restart Workspace Server came to, as the workspace's banner says it (#116).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Restart {
+    Running,
+    /// What the restart said came of it: what was lost, what kept running.
+    Done(String),
+    /// Why it couldn't, the command that does it on the workspace's machine, and where it's
+    /// run: "in a terminal", or "on" the machine.
+    Failed {
+        reason: String,
+        command: String,
+        on: String,
+    },
+}
+
 /// A notice's words, cut short to fit, then its actions at the row's end, as
 /// VS Code's banners read. With more than one action, the first is the
 /// filled, primary one. Returns the index of the action pressed.
@@ -3325,6 +3425,7 @@ fn desktop_pixels_render_resize_and_copy_the_file_opened_by_mouse() {
         .canonicalize()
         .unwrap();
     std::fs::write(dir.path().join("proof.txt"), "desktop selection proof").unwrap();
+    let _served = crate::tests::Served::new(&cli, &[dir.path()]);
     let mut term = Terminal::with_pixels(
         Profile::Local {
             executable: cli,
@@ -3432,6 +3533,7 @@ fn paste_over_ssh(direct: bool) {
         .join("../target/debug/cellix")
         .canonicalize()
         .unwrap();
+    let _served = crate::tests::Served::new(&cli, &[&project]);
     let mut term = Terminal::pending(
         Profile::Ssh {
             alias: "far".into(),
@@ -3602,6 +3704,56 @@ fn paste_over_ssh(direct: bool) {
     wait_for(&mut term, &finder, "the Finder file on Cmd+V");
     pictures::CLIPBOARD.with(|c| *c.borrow_mut() = Default::default());
     term.disconnect();
+}
+
+/// A notice's buttons are the Ports pill from the very first frame, worked out from the
+/// cell's size: before the view has painted once, they were the bar's 24-point tiles, a
+/// Cancel nearly half as tall again as Open and Stop beside it.
+#[test]
+#[cfg(unix)]
+fn a_notices_buttons_are_the_pill_height_on_the_first_frame() {
+    let ctx = Context::default();
+    // A Retina display, as the scenes are taken on.
+    ctx.set_pixels_per_point(2.);
+    let mut term = Terminal::silent_client(
+        r#"{"can_keep":true,"has_jobs":false,"dirty":false,"quit_result":"idle"}"#,
+    );
+    term.offered = Some("text".to_string());
+    term.view = Some(crate::cellix_view::CellixView::new(
+        Some("dark".into()),
+        true,
+    ));
+    let pill = term
+        .view
+        .as_ref()
+        .expect("a client has its view")
+        .pill_height(ctx.pixels_per_point(), cell_size(15.));
+    assert!(pill < BANNER_BUTTON_H - 1., "{pill}");
+    let input = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(pos2(0., 50.), vec2(900., 600.))),
+        ..Default::default()
+    };
+    // The first frame: the view has painted nothing yet.
+    assert!(term.view.as_ref().unwrap().layout().is_none());
+    let mut out = ctx.run_ui(input, |ui| term.show(ui, 15.));
+    out.textures_delta.clear();
+    let buttons: Vec<f32> = out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r)
+                if r.rect.width() > 40. && r.rect.width() < 300. && r.rect.height() < 40. =>
+            {
+                Some(r.rect.height())
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(!buttons.is_empty(), "no button was drawn");
+    assert!(
+        buttons.iter().all(|h| *h <= pill + 0.5),
+        "a button is taller than the pill, {pill} points: {buttons:?}"
+    );
 }
 
 #[test]
@@ -3965,6 +4117,7 @@ fn desktop_text_fields_keep_option_navigation_and_word_deletion() {
 #[cfg(all(unix, feature = "cli-smoke"))]
 fn desktop_repaints_the_same_graphical_session_in_both_directions() {
     let dir = tempfile::tempdir().unwrap();
+    let _served = crate::tests::Served::new(&crate::tests::repo_cli(), &[dir.path()]);
     let mut term = Terminal::with_pixels(
         Profile::Local {
             executable: std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -4301,6 +4454,9 @@ exec sh -c "$1"
 fn signed_in_guest_picker_completes_the_path_and_starts_the_selected_editor() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().canonicalize().unwrap();
+    // The guest's console runs the repository's CLI with this home.
+    let _served = crate::tests::Served::under(&crate::tests::repo_cli(), &home)
+        .env("XDG_CONFIG_HOME", home.join(".config"));
     let project = home.join("development").join("orchard");
     std::fs::create_dir_all(&project).unwrap();
     let ctx = Context::default();
@@ -4334,6 +4490,9 @@ fn signed_in_guest_picker_completes_the_path_and_starts_the_selected_editor() {
 fn cancelling_the_guest_picker_removes_the_temporary_tab_without_saving_home() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().canonicalize().unwrap();
+    // The guest's console runs the repository's CLI with this home.
+    let _served = crate::tests::Served::under(&crate::tests::repo_cli(), &home)
+        .env("XDG_CONFIG_HOME", home.join(".config"));
     let ctx = Context::default();
     let mut app = crate::Desktop::load(home.join("desktop.json"), &ctx).unwrap();
     let machine = crate::Machine {
@@ -4395,6 +4554,9 @@ fn one_guest_console_keeps_two_editors_alive_across_picker_and_shell_exits() {
 
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().canonicalize().unwrap();
+    // The guest's console runs the repository's CLI with this home.
+    let _served = crate::tests::Served::under(&crate::tests::repo_cli(), &home)
+        .env("XDG_CONFIG_HOME", home.join(".config"));
     let ctx = Context::default();
     let mut app = crate::Desktop::load(home.join("desktop.json"), &ctx).unwrap();
     let machine = crate::Machine {
@@ -4669,6 +4831,13 @@ fn finder_lists_agents_and_attaches_to_a_terminal_agent_after_hangup() {
         let bin = home.join(".local/bin");
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::create_dir(&project).unwrap();
+        // The run below ends its servers by nothing of its own: stopped here, as it ran.
+        let _served = crate::tests::Served::new(&crate::tests::repo_cli(), &[&project])
+            .clear_env()
+            .env("HOME", &home)
+            .env("XDG_CACHE_HOME", home.join("cache"))
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
         for program in ["codex", "claude"] {
             crate::bootstrap::tests::executable(
                 &bin,
@@ -4977,6 +5146,7 @@ fn desktop_resizes_a_workspace_over_the_stdio_bridge() {
         .join("../target/debug/cellix")
         .canonicalize()
         .unwrap();
+    let _served = crate::tests::Served::new(&executable, &[&folder]);
     let profile = Profile::Local {
         executable,
         directory: folder.clone(),
@@ -5187,6 +5357,7 @@ fn direct_workspace_retries_the_original_folder_after_its_link_moves() {
     let link = dir.path().join("alias");
     std::fs::create_dir(&real).unwrap();
     std::os::unix::fs::symlink(&real, &link).unwrap();
+    let _served = crate::tests::Served::new(&crate::tests::repo_cli(), &[&real]);
     let profile = Profile::Local {
         executable: std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../target/debug/cellix")
@@ -5307,6 +5478,12 @@ fn restart_saves_before_launch_and_rejoins_the_same_running_agent() {
         .join("../target/debug/cellix")
         .canonicalize()
         .unwrap();
+    // Its server runs as the stand-in's environment says.
+    let _served = crate::tests::Served::new(&cli, &[&project])
+        .env("HOME", &home)
+        .env("TMPDIR", &home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("XDG_CACHE_HOME", home.join("cache"));
     crate::bootstrap::tests::executable(
         &bin,
         "codex",

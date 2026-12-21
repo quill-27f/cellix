@@ -885,6 +885,211 @@ fn suggestions_are_ranked_by_the_server_from_every_open_file_and_a_papers_keys()
     assert_eq!(text.lines().nth(2), Some("See \\ref{sec:intro"));
 }
 
+/// A stand-in language server that offers one word wherever it's asked, and says which line
+/// and column it was asked at in a file beside it.
+const OFFERING_SERVER: &str = r#"
+import json, sys, os
+def read():
+    n = 0
+    while True:
+        h = sys.stdin.buffer.readline()
+        if not h: sys.exit()
+        h = h.strip()
+        if not h: break
+        if h.lower().startswith(b"content-length:"): n = int(h.split(b":")[1])
+    return json.loads(sys.stdin.buffer.read(n))
+def send(m):
+    b = json.dumps(m).encode()
+    sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n" % len(b) + b)
+    sys.stdout.buffer.flush()
+while True:
+    m = read()
+    method, i = m.get("method"), m.get("id")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": i, "result": {"capabilities": {}}})
+    elif method == "textDocument/completion":
+        p = m["params"]["position"]
+        with open(os.path.join(os.path.dirname(__file__), "asked.txt"), "a") as f:
+            f.write("%d:%d\n" % (p["line"], p["character"]))
+        send({"jsonrpc": "2.0", "id": i, "result": [{"label": "count_of_rows"}]})
+    elif i is not None:
+        send({"jsonrpc": "2.0", "id": i, "result": None})
+"#;
+
+/// The language server's words come to a state window's list as they do to a frame's: the
+/// window asks once, the server's own words come at once, and the language server's join them
+/// when it answers, asked at the window's caret, not at another view's (1.33).
+#[test]
+fn a_language_servers_words_join_a_state_windows_suggestions() {
+    use cellix_wire::state::SuggestionKind;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    std::fs::write(root.join("server.py"), OFFERING_SERVER).unwrap();
+    std::fs::create_dir(root.join(".cellix")).unwrap();
+    let settings = serde_json::json!({"language_servers": {
+        "Rust": ["python3", "-I", root.join("server.py")]
+    }});
+    std::fs::write(root.join(".cellix/settings.json"), settings.to_string()).unwrap();
+    std::fs::write(
+        root.join("main.rs"),
+        "fn main() {\n    let counter = 1;\n}\n",
+    )
+    .unwrap();
+    let mut app = App::new(root.clone(), (100, 30));
+    app.open(&root.join("main.rs")).unwrap();
+    let mut core = Core::new(app, None);
+    let mut client = StateClient::attach(&mut core, (80, 12));
+    settle(&mut core, &mut [&mut client]);
+    let shown = |client: &StateClient| {
+        (client.state.window.suggesting.as_ref()).map(|s| {
+            (s.items.iter())
+                .map(|i| (i.label.clone(), i.kind))
+                .collect::<Vec<_>>()
+        })
+    };
+    let area = client.state.window.layout().panes[0];
+    client.input(Input::Mouse {
+        kind: MouseKind::Left,
+        steps: 1,
+        x: f32::from(area.x + 5) + 0.5,
+        y: f32::from(area.y + 2) + 0.5,
+        mods: Mods::default(),
+    });
+    client.typed("cou");
+    settle_until(&mut core, &mut [&mut client], |c| {
+        shown(c[0]).is_some_and(|s| s.iter().any(|(_, k)| *k == SuggestionKind::Symbol))
+    });
+    let items = shown(&client).unwrap();
+    assert!(
+        items.contains(&("count_of_rows".into(), SuggestionKind::Symbol)),
+        "{items:?}"
+    );
+    assert!(
+        items.contains(&("counter".into(), SuggestionKind::Word)),
+        "{items:?}"
+    );
+    let grid = text_of(&client.grid);
+    assert!(
+        grid.contains("count_of_rows") && grid.contains("symbol"),
+        "{grid}"
+    );
+    // Asked where the window's caret is, after "cou" on the third line.
+    let asked = std::fs::read_to_string(root.join("asked.txt")).unwrap();
+    assert_eq!(asked.lines().last(), Some("2:3"), "{asked}");
+
+    // Tab puts it in, on the server too.
+    let at = items
+        .iter()
+        .position(|(l, _)| l == "count_of_rows")
+        .unwrap();
+    for _ in 0..at {
+        client.key(Key::Down, false);
+    }
+    client.key(Key::Tab, false);
+    settle(&mut core, &mut [&mut client]);
+    let id = client.state.window.active().unwrap();
+    let text = core.app().state_buffer(id).unwrap().text();
+    assert_eq!(text.lines().nth(2), Some("count_of_rows}"));
+}
+
+/// Find's Replace in a state window, through the server (1.39): Ctrl+R, the words, Tab into
+/// the replace box and Enter replace the match the bar is on, and the bar goes on to the next
+/// once the server has found again; Alt+Enter replaces the rest. Another client's edit before
+/// the match moves it as an edit is moved. A window before 1.39 is refused.
+#[test]
+fn replace_in_a_state_window_replaces_on_the_server_one_match_or_all() {
+    use cellix_wire::state::Action;
+    let (_dir, mut core) = core_with(&[("a.txt", "one fn\ntwo\nfn three fn\nfour\n")]);
+    let mut client = StateClient::attach(&mut core, (80, 12));
+    settle(&mut core, &mut [&mut client]);
+    let id = client.state.window.active().unwrap();
+    let text = |core: &Core| core.app().state_buffer(id).unwrap().text();
+    let count = |c: &StateClient| (c.state.window.finding.as_ref()).map_or(0, |f| f.matches.len());
+
+    client.key(Key::Char('r'), true);
+    client.typed("fn");
+    settle_until(&mut core, &mut [&mut client], |c| count(c[0]) == 3);
+    client.key(Key::Tab, false);
+    client.typed("go");
+    client.key(Key::Enter, false);
+    settle_until(&mut core, &mut [&mut client], |c| count(c[0]) == 2);
+    assert_eq!(text(&core), "one go\ntwo\nfn three fn\nfour\n");
+    assert_eq!(
+        client.state.window.panes[0].selection(),
+        Some(((2, 0), (2, 2))),
+        "on to the next"
+    );
+    let grid = text_of(&client.grid);
+    assert!(grid.contains("1 of 2"), "{grid}");
+
+    // Another client types before the match the bar is on: it's moved past that edit.
+    let mut other = StateClient::attach(&mut core, (80, 12));
+    settle(&mut core, &mut [&mut client, &mut other]);
+    let at = text(&core).find("fn three").unwrap() as u64;
+    let replica = &client.state.replica;
+    let revision = replica.doc(id).unwrap().head.revision;
+    let replace = Action::Replace {
+        query: "fn".into(),
+        case: false,
+        whole: false,
+        regex: false,
+        with: "go".into(),
+        only: Some((at, at + 2)),
+    };
+    let out = client.state.window.act_on(replica, id, replace);
+    let edit = Action::Edit {
+        at: 0,
+        remove: 0,
+        insert: "> ".into(),
+    };
+    let out_other = other.state.window.act_on(&other.state.replica, id, edit);
+    other.out(out_other);
+    settle(&mut core, &mut [&mut other]);
+    assert_ne!(core.app().state_buffer(id).unwrap().revision(), revision);
+    client.out(out);
+    settle_until(&mut core, &mut [&mut client, &mut other], |c| {
+        count(c[0]) == 1
+    });
+    assert_eq!(text(&core), "> one go\ntwo\ngo three fn\nfour\n");
+
+    // Alt+Enter replaces every one left.
+    client.input(Input::Key {
+        key: Key::Enter,
+        mods: Mods {
+            alt: true,
+            ..Mods::default()
+        },
+        repeat: false,
+    });
+    settle_until(&mut core, &mut [&mut client, &mut other], |c| {
+        count(c[0]) == 0
+    });
+    assert_eq!(text(&core), "> one go\ntwo\ngo three go\nfour\n");
+    assert_eq!(client.state.window.said.as_deref(), Some("Replaced 1"));
+
+    // A window from before 1.39 is refused.
+    let mut old = StateClient::attach_at(&mut core, (80, 12), state::REPLACE_MINOR - 1);
+    settle(&mut core, &mut [&mut client, &mut other, &mut old]);
+    let replace = Action::Replace {
+        query: "go".into(),
+        case: false,
+        whole: false,
+        regex: false,
+        with: "fn".into(),
+        only: None,
+    };
+    let out = old.state.window.act_on(&old.state.replica, id, replace);
+    old.out(out);
+    settle_until(&mut core, &mut [&mut client, &mut other, &mut old], |c| {
+        c[2].state.window.said.is_some()
+    });
+    assert_eq!(
+        old.state.window.said.as_deref(),
+        Some("Not something this server does")
+    );
+    assert_eq!(text(&core), "> one go\ntwo\ngo three go\nfour\n");
+}
+
 /// A file the client names by path and line (Desktop's Ctrl+click on `docs/plan.txt:2` in its
 /// shell panel sends `WireCommand::OpenFile`) comes to the front of that state window with its
 /// caret on the line, as on frames: the server says which document it opened, to that window

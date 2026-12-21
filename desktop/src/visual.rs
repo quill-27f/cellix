@@ -422,12 +422,21 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         | "focus"
         | "dock"
         | "details"
+        | "restart-menu"
+        | "restart-hung"
+        | "restart-ending"
+        | "restart-done"
+        | "restart-failed"
         | "close"
         | "machine"
         | "exit"
         | "remove"
         | "bar-hover-light"
         | "bar-hover-dark"
+        | "offer-dark"
+        | "offer-hover-light"
+        | "offer-narrow-dark"
+        | "offer-again-dark"
         | "tree-header-hover-light"
         | "tree-header-hover-dark"
         | "tree-header-narrow-light"
@@ -453,11 +462,17 @@ if __name__ == "__main__":
         print(f"Ready to pick · {block}")
 "#,
             )?;
-            if scene.starts_with("bar-hover") || scene.starts_with("tree-header") {
+            if scene.starts_with("bar-hover")
+                || scene.starts_with("tree-header")
+                || scene == "offer-narrow-dark"
+            {
                 // The person's pictures: a branch named mainline, nothing open, the pointer
-                // on the branch (to-do 121); a long folder's header (122).
+                // on the branch (to-do 121); a long folder's header (122); a long branch that
+                // leaves the offer room only for its version (#109).
                 let branch = if scene.starts_with("tree-header") {
                     "feature/harvest-planning-by-orchard-block"
+                } else if scene == "offer-narrow-dark" {
+                    "feature/harvest-planning-q3"
                 } else {
                     "mainline"
                 };
@@ -784,6 +799,18 @@ if __name__ == "__main__":
             } else {
                 None
             };
+            // The offer of a newer Cellix is Desktop's, drawn over the server's bar as it's
+            // shown, so there's no item of the server's to wait for (#109).
+            if scene == "offer-hover-light" {
+                *POINT_AT.lock().unwrap() = Some(crate::cellix_view::offer::PRESS);
+            }
+            // After the offer's restart, an older window started its Cellix's server again:
+            // said in the offer's place.
+            if scene == "offer-again-dark"
+                && let Some(view) = app.tabs[0].client.visual_view()
+            {
+                view.offer_restarted = true;
+            }
             if let Some(label) = point {
                 *POINT_AT.lock().unwrap() = Some(label);
                 let tab = &mut app.tabs[0];
@@ -805,14 +832,11 @@ if __name__ == "__main__":
             }
             match scene {
                 "restart-dark" | "restart-light" => {
-                    app.updates.installed(
-                        if scene.ends_with("-light") {
-                            "Cellix CLI"
-                        } else {
-                            "Cellix Desktop"
-                        },
-                        semver::Version::new(0, 38, 1),
-                    );
+                    // An update to the CLI, newer than this build, whichever the theme.
+                    let built = semver::Version::parse(env!("CARGO_PKG_VERSION"))
+                        .map_err(std::io::Error::other)?;
+                    let newer = semver::Version::new(built.major, built.minor + 1, 0);
+                    app.updates.installed("Cellix CLI", newer);
                 }
                 "compass" => {
                     // Show the machine switcher using a second isolated local CLI.
@@ -882,6 +906,43 @@ if __name__ == "__main__":
                 "close" => app.page = Page::Close,
                 "remove" => app.removing = Some(app.library.bookmarks[1].clone()),
                 "details" => app.page = Page::Diagnostics,
+                // Restart Workspace Server (#116): the row's menu, the question for a server
+                // that doesn't answer, and what the workspace's banner says after.
+                "restart-menu" => app.open_row_menu = true,
+                "restart-hung" => {
+                    app.hung = vec![crate::restart::Hung::new(
+                        app.tabs[0].entry.clone(),
+                        "Unsaved edits in Orchard will be lost, and so will any agent’s \
+                         conversation or terminal that runs in the server itself; claude-1 keeps \
+                         running."
+                            .into(),
+                        "4242-1797500000-88".into(),
+                    )];
+                }
+                // A restart that would end what can't move to a new server (restart review, 3).
+                "restart-ending" => {
+                    app.hung = vec![crate::restart::Hung::ending(
+                        app.tabs[0].entry.clone(),
+                        &[
+                            "Claude Code's conversation".into(),
+                            "the shell in Terminal 2".into(),
+                        ],
+                    )];
+                }
+                "restart-done" => {
+                    app.tabs[0].client.restart = Some(crate::terminal::Restart::Done(
+                        "Workspace server restarted · Unsaved edits were lost; claude-1 kept \
+                         running"
+                            .into(),
+                    ));
+                }
+                "restart-failed" => {
+                    app.tabs[0].client.restart = Some(crate::terminal::Restart::Failed {
+                        reason: "The server didn't step down".into(),
+                        command: crate::restart::next_step(&app.tabs[0].entry),
+                        on: "in a terminal".into(),
+                    });
+                }
                 "machine" => {
                     // Show the sample location, keeping the real transport in its private folder.
                     let saved = Bookmark {
@@ -1025,12 +1086,17 @@ if __name__ == "__main__":
                 )),
                 ..Default::default()
             },
-            |_| {
+            |ui| {
                 if matches!(scene, "saving-browser" | "unsaved-browser-light") {
                     #[cfg(target_os = "macos")]
                     app.advance_close(&scratch);
                 } else if scene == "local-folder" {
                     app.picker.as_mut().unwrap().show(&scratch);
+                } else if matches!(scene, "restart-hung" | "restart-ending") {
+                    app.hung_dialog(&scratch);
+                } else if scene == "restart-menu" {
+                    // The menu's area, measured in a whole frame of its own.
+                    app.draw(ui);
                 } else if scene.starts_with("restart-") {
                     app.restart_dialog(&scratch);
                 } else if scene == "remove" {
@@ -1041,6 +1107,20 @@ if __name__ == "__main__":
             },
         );
         output.textures_delta.clear();
+        if scene == "restart-menu" {
+            // A menu's first frame only sizes it, unseen: a second shows it.
+            let mut again = scratch.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1024., 640.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.draw(ui),
+            );
+            again.textures_delta.clear();
+        }
         let areas = scratch.memory(|m| m.areas().clone());
         ctx.memory_mut(|m| *m.areas_mut() = areas);
     }
@@ -1236,22 +1316,33 @@ pub(super) fn rest_pointer(ctx: &Context, app: &mut Desktop, raw: &mut egui::Raw
         return;
     };
     let Some((r, drop)) = view.grid().and_then(|grid| {
-        let r = grid
-            .regions()
-            .iter()
-            .find(|r| r.label.as_deref() == Some(label))?;
+        // The offer of a newer Cellix, which Desktop draws on the bar it shows (#109).
+        let offer = (label == crate::cellix_view::offer::PRESS)
+            .then(|| view.offer_drawn())
+            .flatten()
+            .map(|(_, y, at, end)| {
+                cellix_render::Bounds::cells(f32::from(at), f32::from(y), f32::from(end - at), 1.)
+            });
+        let bounds = match offer {
+            Some(bounds) => bounds,
+            None => {
+                grid.regions()
+                    .iter()
+                    .find(|r| r.label.as_deref() == Some(label))?
+                    .bounds
+            }
+        };
         // The foot's rows stand lower, in the pixels under the grid, as Desktop finds them.
-        let row = (r.bounds.y / cellix_render::UNIT).clamp(0, i32::from(grid.height()) - 1);
+        let row = (bounds.y / cellix_render::UNIT).clamp(0, i32::from(grid.height()) - 1);
         let (_, drop) =
             crate::grid_paint::stand(grid.height(), grid.foot, layout.under, row as u16);
-        Some((r.clone(), drop))
+        Some((bounds, drop))
     }) else {
         return;
     };
     let unit = cellix_render::UNIT as f32;
-    let x = (r.bounds.x as f32 + r.bounds.w as f32 / 2.0) / unit * layout.cell.width as f32;
-    let y =
-        (r.bounds.y as f32 + r.bounds.h as f32 / 2.0) / unit * layout.cell.row as f32 + drop as f32;
+    let x = (r.x as f32 + r.w as f32 / 2.0) / unit * layout.cell.width as f32;
+    let y = (r.y as f32 + r.h as f32 / 2.0) / unit * layout.cell.row as f32 + drop as f32;
     let at = layout.origin + egui::vec2(x, y) / layout.scale;
     raw.events.push(egui::Event::PointerMoved(at));
     // eframe's own capture comes on the second pass, before the grid has been laid out and

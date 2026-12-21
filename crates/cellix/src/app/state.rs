@@ -238,6 +238,65 @@ impl App {
         Ok(())
     }
 
+    /// Find's Replace in document `id` (1.39), as the frame route's bar replaces: where `query`
+    /// matches with `options`, the words become `with`, a regular expression's groups put in.
+    /// `only`, bytes from and to as they are now, is replaced only where the query still
+    /// matches exactly there; None replaces every match, as one undo step, the text from the
+    /// first to the last sent as one splice. Where changes are tracked, each is a suggestion.
+    /// Says how many it replaced.
+    pub(crate) fn state_replace(
+        &mut self,
+        id: ObjectId,
+        (query, options): (&str, cellix_core::pattern::Options),
+        with: &str,
+        only: Option<(u64, u64)>,
+    ) -> Result<usize, String> {
+        let index = self.state_index(id).ok_or("That file was closed")?;
+        let matcher = options.matcher(query)?;
+        let editor = &self.editors[index];
+        let text = editor.buffer.text();
+        let tracking = editor.tracking.then(|| editor.change_syntax());
+        let becomes = |found: &str| {
+            let new = options.replacement(&matcher, found, with);
+            match tracking {
+                Some(syntax) => cellix_doc::changes::mark(found, &new, syntax),
+                None => new,
+            }
+        };
+        let (from, to, insert, count) = match only {
+            Some((from, to)) => {
+                let (from, to) = (from as usize, to as usize);
+                let gone = || "That isn't there any more: find it again".to_string();
+                if to > text.len() || !text.is_char_boundary(from) || !text.is_char_boundary(to) {
+                    return Err(gone());
+                }
+                let hit = (matcher.find_at(&text, from))
+                    .filter(|hit| hit.start() == from && hit.end() == to && from < to)
+                    .ok_or_else(gone)?;
+                (from, to, becomes(hit.as_str()), 1)
+            }
+            None => {
+                let hits: Vec<_> = (matcher.find_iter(&text))
+                    .filter(|hit| hit.start() < hit.end())
+                    .collect();
+                let (Some(first), Some(last)) = (hits.first(), hits.last()) else {
+                    return Ok(0);
+                };
+                let (from, to) = (first.start(), last.end());
+                let mut insert = String::with_capacity(to - from);
+                let mut at = from;
+                for hit in &hits {
+                    insert.push_str(&text[at..hit.start()]);
+                    insert.push_str(&becomes(hit.as_str()));
+                    at = hit.end();
+                }
+                (from, to, insert, hits.len())
+            }
+        };
+        self.state_edit(id, from as u64, (to - from) as u64, &insert)?;
+        Ok(count)
+    }
+
     /// Saves document `id` as Save does in a window: through the same writer, its checks and
     /// what follows a save. The current view's pane shows it for that moment only.
     pub(crate) fn state_save(&mut self, id: ObjectId) -> Result<(), String> {
@@ -317,12 +376,13 @@ impl App {
     /// What completes the word before byte `at` of document `id`, as typing there on frames
     /// suggests, and how many characters before `at` a picked one takes the place of (1.33).
     /// A state window shows no page, so prose suggests as its text does on frames; `forced`
-    /// is Complete's ask.
+    /// is Complete's ask, and `symbols` the language server's words, once it has answered.
     pub(crate) fn state_suggest(
         &self,
         id: ObjectId,
         at: u64,
         forced: bool,
+        symbols: &[String],
     ) -> Result<(Vec<cellix_lang::complete::Candidate>, usize), String> {
         let index = self.state_index(id).ok_or("That file was closed")?;
         let buffer = &self.editors[index].buffer;
@@ -332,11 +392,49 @@ impl App {
             return Err("That place isn't in the file any more".into());
         }
         let head = rope.byte_to_char(at);
-        let Some((items, from)) = self.suggestions_at(index, head, (forced, false), &[]) else {
+        let Some((items, from)) = self.suggestions_at(index, head, (forced, false), symbols) else {
             return Ok((Vec::new(), 0));
         };
         let start = from.unwrap_or_else(|| buffer.word_at(head).0).min(head);
         Ok((items, head - start))
+    }
+
+    /// Asks the language server of document `id`'s language what completes the word before
+    /// byte `at`, as a frame's typing does, with the text as it is now: the answer comes as
+    /// `state_symbols` under the tag returned, with the document's revision it was asked at.
+    /// None where no server runs for it.
+    pub(crate) fn state_ask_symbols(&mut self, id: ObjectId, at: u64) -> Option<(u64, u64)> {
+        let index = self.state_index(id)?;
+        let editor = &mut self.editors[index];
+        if editor.large() {
+            return None;
+        }
+        let path = editor.buffer.path()?.to_path_buf();
+        let client = Registry::language_name(&path).and_then(|l| self.servers.get_mut(l))?;
+        let rope = editor.buffer.rope();
+        let at = usize::try_from(at)
+            .ok()
+            .filter(|at| *at <= rope.len_bytes())?;
+        let head = rope.byte_to_char(at);
+        let line = rope.char_to_line(head);
+        let column = head - rope.line_to_char(line);
+        // The server answers about the text it holds: the letter just typed goes first.
+        let revision = editor.buffer.revision();
+        if editor.synced != revision {
+            client.change(&path, &editor.buffer.text());
+            editor.synced = revision;
+        }
+        self.state_symbols_asked += 1;
+        let tag = self.state_symbols_asked;
+        client.completion_for(&path, line, column, tag);
+        Some((tag, revision))
+    }
+
+    /// The language server's words for the ask tagged `tag`, once they've come.
+    pub(crate) fn state_symbols_for(&self, tag: u64) -> Option<&[String]> {
+        (self.state_symbols.iter())
+            .find(|(t, _)| *t == tag)
+            .map(|(_, words)| words.as_slice())
     }
 
     /// Opens a file from the workspace's folder, and says which document it is.
@@ -393,5 +491,52 @@ mod tests {
             .map(|t| (t.label.as_str(), t.path.as_str()))
             .collect();
         assert_eq!(tabs, [("untitled", "untitled"), ("untitled", "")]);
+    }
+
+    /// Find's Replace for a state window (1.39), as the frame route's bar replaces: a regular
+    /// expression's groups go in, a match that isn't where it was any more is refused, every
+    /// match goes as one undo step, and where changes are tracked each is a suggestion.
+    #[test]
+    fn a_state_windows_replace_puts_groups_in_refuses_a_moved_match_and_marks_tracked_changes() {
+        use cellix_core::pattern::Options;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("a.md"), "two three\nthree two\n").unwrap();
+        let mut app = App::new(root.clone(), (80, 20));
+        app.open(&root.join("a.md")).unwrap();
+        let id = app.state_id_of(&root.join("a.md")).unwrap();
+        let text = |app: &App| app.state_buffer(id).unwrap().text();
+        let regex = Options {
+            regex: true,
+            case: true,
+            ..Options::default()
+        };
+
+        // One match, its group put in.
+        let one = app.state_replace(id, ("t(wo|hree)", regex), "T$1", Some((4, 9)));
+        assert_eq!(one, Ok(1));
+        assert_eq!(text(&app), "two Three\nthree two\n");
+        // Where it no longer matches, nothing changes.
+        let moved = app.state_replace(id, ("t(wo|hree)", regex), "T$1", Some((4, 9)));
+        assert!(moved.is_err(), "{moved:?}");
+        let half = app.state_replace(id, ("t(wo|hree)", regex), "T$1", Some((0, 2)));
+        assert!(half.is_err(), "part of a match: {half:?}");
+        assert_eq!(text(&app), "two Three\nthree two\n");
+
+        // Every match, as one undo step.
+        let all = app.state_replace(id, ("t(wo|hree)", regex), "T$1", None);
+        assert_eq!(all, Ok(3));
+        assert_eq!(text(&app), "Two Three\nThree Two\n");
+        let revision = app.state_buffer(id).unwrap().revision();
+        app.state_command(id, "undo", revision).unwrap();
+        assert_eq!(text(&app), "two Three\nthree two\n");
+
+        // Tracked, each is a suggestion to accept or reject.
+        let index = app.state_index(id).unwrap();
+        app.editors[index].tracking = true;
+        let plain = Options::default();
+        let tracked = app.state_replace(id, ("two", plain), "2", None);
+        assert_eq!(tracked, Ok(2));
+        assert_eq!(text(&app), "{~~two~>2~~} Three\nthree {~~two~>2~~}\n");
     }
 }

@@ -70,8 +70,10 @@ pub struct Find {
     pub rows: Vec<String>,
     /// Which screen `listed` looks through.
     pub looked: Looked,
-    /// It only finds: a state window's, whose server finds but doesn't replace yet.
+    /// It only finds: a state window's, whose server finds but doesn't replace (before 1.39).
     pub finds_only: bool,
+    /// Neither box has the keyboard: a state window's bar while the file has it.
+    pub idle: bool,
     /// How many of `rows` each part of that screen has: a part scrolls on its own, as the
     /// Task page's two columns do.
     pub parts: Vec<usize>,
@@ -244,7 +246,7 @@ pub fn query_input<'a>(find: &'a Find, line: Rect, switches: u16, theme: &Theme)
     Input {
         text: &find.query,
         hint: "Find",
-        focused: !find.in_replace,
+        focused: !find.in_replace && !find.idle,
         behind: theme.popup,
         caret: find.caret(),
         kept: line.right().saturating_sub(switches),
@@ -257,7 +259,7 @@ pub fn replacement_input<'a>(find: &'a Find, theme: &Theme) -> Option<Input<'a>>
     Some(Input {
         text: find.replace.as_deref()?,
         hint: "Replace",
-        focused: find.in_replace,
+        focused: find.in_replace && !find.idle,
         behind: theme.popup,
         caret: find.replace_caret(),
         kept: 0,

@@ -1060,6 +1060,8 @@ fn a_state_answer_that_loses_work_waits_until_the_window_has_shown_it_300_ms() {
     let mut a = Raw::attach(&mut core);
     let (_, _, question) = close_a_beside_b(&mut core, &mut a);
     assert_eq!(question.buttons[1].label, "Don't Save");
+    let waits: Vec<bool> = question.buttons.iter().map(|b| b.waits).collect();
+    assert_eq!(waits, [false, true, false], "only Don't Save waits");
     let dont = |ms| Action::AnswerSeen { index: 1, ms };
 
     a.act(question.id, dont(299));

@@ -61,20 +61,14 @@ fn desktop_starts_the_approved_project_lead_in_local_and_ssh_workspaces() {
 home="$(dirname "$0")"
 exec env -i HOME="$home" PATH="$home:/usr/bin:/bin" XDG_CACHE_HOME="$home/cache" SHELL=/bin/sh CELLIX_SHELL_PATH=read "$home/program" "$@""#,
         );
-        // Its server is stopped as the person stops one, once the test is done or failed:
-        // Cellix ends nothing by itself, and a server stays a moment after its folder goes.
-        struct Stop(std::path::PathBuf, std::path::PathBuf);
-        impl Drop for Stop {
-            fn drop(&mut self) {
-                let _ = std::process::Command::new(&self.0)
-                    .args(["server", "stop"])
-                    .arg(&self.1)
-                    .arg("--yes")
-                    .stdin(std::process::Stdio::null())
-                    .output();
-            }
-        }
-        let _stop = Stop(home.join("cellix"), root.clone());
+        // Cellix ends nothing by itself, so the test ends what it started before its home goes,
+        // done or failed: the folder's server, and the leads in it. Removed while that server
+        // still wrote to its cache, the home stayed with `done` gone, and a lead waited for it
+        // for good, its server with it (seen under a full run's load: only `cache` was left).
+        // The home is named too, as what runs from it is waited for: the leads run from there.
+        #[cfg(feature = "cli-smoke")]
+        let served = crate::tests::Served::new(&home.join("cellix"), &[&root, &home])
+            .env("XDG_CACHE_HOME", home.join("cache"));
         let profile = if ssh {
             executable(
                 &home,
@@ -156,6 +150,12 @@ exec /bin/sh -c "$remote""#,
             .as_mut()
             .unwrap()
             .send(&ClientMsg::Command(WireCommand::Detach));
+        t.disconnect();
+        drop(t);
+        #[cfg(feature = "cli-smoke")]
+        drop(served);
         TEST_SSH_PATH.with(|p| *p.borrow_mut() = None);
+        drop(dir);
+        assert!(!home.exists(), "the test's home outlived it");
     }
 }

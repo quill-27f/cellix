@@ -38,6 +38,8 @@ fn offered(command: Command) -> bool {
         || matches!(
             command,
             Save | CloseTab
+                | FindInFile
+                | ReplaceInFile
                 | Undo
                 | Redo
                 | SelectAll
@@ -382,6 +384,8 @@ impl Window {
             return Vec::new();
         };
         match command {
+            Command::FindInFile => self.open_find(replica),
+            Command::ReplaceInFile => self.open_replace(replica),
             Command::SelectAll => {
                 if let Some(doc) = self.active().and_then(|id| self.shown(replica, id)) {
                     self.panes[self.focus].select_all(&doc);

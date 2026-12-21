@@ -14,7 +14,8 @@ use serde::{Deserialize, Serialize};
 #[cfg(unix)]
 mod host;
 pub use host::{
-    Held, Keys, bring_back, keep_to_resume, launched, left_running, serve, start, stopped,
+    Held, Keys, bring_back, keep_to_resume, launched, left_running, serve, start, start_within,
+    stopped,
 };
 #[cfg(unix)]
 pub use host::{UNREAD, left_by_earlier, said_earlier, start_named, start_named_within};
@@ -602,6 +603,15 @@ mod host {
     }
 
     pub fn start(_program: &Path, _folder: &Path, _job: &Job) -> io::Result<Held> {
+        Err(unsupported())
+    }
+
+    pub fn start_within(
+        _program: &Path,
+        _folder: &Path,
+        _job: &Job,
+        _wait: std::time::Duration,
+    ) -> io::Result<Held> {
         Err(unsupported())
     }
 

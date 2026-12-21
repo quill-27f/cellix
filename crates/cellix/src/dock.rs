@@ -1506,6 +1506,33 @@ impl Session {
         }
     }
 
+    /// What it is, in the words a question about ending it uses: "Claude Code's conversation",
+    /// "Codex's conversation in api" (a folder other than the workspace's, `root`), "the shell
+    /// in Terminal 2", "cargo in Terminal 3", never a session's id.
+    pub fn in_words(&self, root: &Path) -> String {
+        let label = self.label();
+        if self.acp.is_some() {
+            let folder = (self.folder.as_deref())
+                .filter(|folder| *folder != root)
+                .and_then(Path::file_name);
+            return match folder {
+                Some(folder) => format!(
+                    "{}'s conversation in {}",
+                    self.name,
+                    folder.to_string_lossy()
+                ),
+                None => format!("{}'s conversation", self.name),
+            };
+        }
+        if self.shell {
+            return match self.running_program() {
+                Some(program) => format!("{program} in {label}"),
+                None => format!("the shell in {label}"),
+            };
+        }
+        label
+    }
+
     /// Whether a host of its own holds its program, which runs on whatever this Cellix does.
     pub fn held(&self) -> bool {
         matches!(self.link, Link::Held(_))

@@ -451,10 +451,15 @@ relay='
 # asked to stop it waits, up to 30 s, for the guard's KILL, so the group isn't empty, and its
 # number free for another, between the guard's TERM and KILL.
 hold_group='
+  use POSIX ();
+  # A group of its own, made here rather than by bash: bash asked for one with `set -m`, and
+  # now and then said "child setpgid ... Operation not permitted" into every log (claude-2).
+  POSIX::setpgid(0, 0) or die "guard: setpgid: $!\n";
   $SIG{TERM} = $SIG{INT} = $SIG{HUP} = sub { $stopping = 1 };
   my $pid = fork() // die "guard: fork: $!\n";
   if (!$pid) {
-    $SIG{TERM} = $SIG{INT} = $SIG{HUP} = "DEFAULT";
+    # As with job control on, where bash ignores neither in a job it starts apart.
+    $SIG{TERM} = $SIG{INT} = $SIG{HUP} = $SIG{QUIT} = "DEFAULT";
     exec { $ARGV[0] } @ARGV;
     print STDERR "guard: $ARGV[0]: $!\n";
     exit 127;
@@ -600,7 +605,8 @@ released() {
   wait "$relay_pid" 2>/dev/null
 }
 
-set -m # the child gets its own process group, so ^C reaches the guard first
+# The job's leader makes a process group of its own (`hold_group`), so ^C reaches the guard
+# first.
 if [ -z "$relay_dir" ]; then
   CARGO_BUILD_JOBS=$jobs RUST_TEST_THREADS=$threads CELLIX_GPU=$gpu \
     nice -n 10 taskpolicy -c utility perl -e "$hold_group" -- "$@" < /dev/null &
@@ -613,7 +619,8 @@ else
 fi
 child=$!
 job_group=$child
-set +m
+# Its group made before it's named anywhere, or signalled by it.
+while ! kill -0 -- "-$child" 2>/dev/null && kill -0 "$child" 2>/dev/null; do sleep 0.01; done
 # Beside its lock, so a peer's look says what's in this group as this job's, with no command
 # for its reader to end it by.
 echo "$child" > "$lock/group"

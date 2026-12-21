@@ -10,6 +10,7 @@
 mod chrome;
 mod compass;
 mod finding;
+mod link_menu;
 mod palette;
 mod pane;
 mod prediction;
@@ -28,11 +29,13 @@ use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind, Pointer};
 pub use chrome::Chrome;
 pub use compass::CompassPart;
 pub use finding::Finding;
+pub use link_menu::LinkPick;
 pub use palette::Palette;
 pub use pane::{DocView, Pane, Place};
 pub use prediction::{Pending, Prediction};
 pub use program::{Named, ProgramPart, Said};
 pub use question::Asking;
+pub use question::WAIT as QUESTION_WAIT;
 pub use side::{Side, SideArea};
 pub use suggesting::Suggesting;
 pub use tree::{Item, Pressed, Tree};
@@ -172,6 +175,8 @@ pub struct Window {
     pub finding: Option<Finding>,
     /// Words that complete the one being typed, while asked for or shown (1.33).
     pub suggesting: Option<Suggesting>,
+    /// The menu a secondary press opened on what a program's output names, while it's open.
+    pub menu: Option<crate::menu::Menu<LinkPick>>,
     /// Where it stood on the server before, to stand there again once this one lists its
     /// tabs.
     kept: Option<Kept>,
@@ -259,6 +264,7 @@ impl Window {
             compass: CompassPart::default(),
             finding: None,
             suggesting: None,
+            menu: None,
             kept: None,
             waiting: Vec::new(),
             waiting_for: None,
@@ -882,6 +888,10 @@ impl Window {
             crate::suggest::draw(grid, area, list, self.hover, &theme);
             self.hits.insert(0, (area, Hit::Suggest));
         }
+        // A link's menu, over everything but the palette and the question, as on frames.
+        if let Some(menu) = &self.menu {
+            menu.draw(grid, menu.pointer, &theme);
+        }
         let hover = self.hover.map(|(x, _)| (x, self.pointer.1));
         let screen = self.palette_screen(measure);
         (self.palette).draw(grid, screen, hover, (measure, &theme));
@@ -893,7 +903,7 @@ impl Window {
     /// The pointer for what's under it, as the frame route's (`App::pointer`): a bar over the
     /// editor's text and a program's, a hand over what a press acts on (the tab rows and the
     /// tree), the two-way arrow on the side pane's line and while it's dragged, and the arrow
-    /// elsewhere and while a question or the palette stands over the window. Clients ask for
+    /// elsewhere and while a question, the palette or a menu stands over the window. Clients ask for
     /// it after each input.
     pub fn pointer(&self, replica: &Replica) -> Pointer {
         if self.side.dragging {
@@ -902,7 +912,7 @@ impl Window {
         let Some((x, y)) = self.hover else {
             return Pointer::Default;
         };
-        if question::asked(replica).is_some() || self.palette.is_open() {
+        if question::asked(replica).is_some() || self.palette.is_open() || self.menu.is_some() {
             return Pointer::Default;
         }
         let layout = self.layout();
@@ -921,8 +931,13 @@ impl Window {
             // as the frame route's.
             Some(Hit::Find) => {
                 let area = self.find_area().unwrap_or_default();
-                let (field, switches, ..) = crate::find::layout(area, false);
-                if field.contains(x, y) && x < switches {
+                let find = self.finding.as_ref().map(|f| &f.find);
+                let chevron = find.is_some_and(crate::find::Find::replaces);
+                let (field, switches, ..) = crate::find::layout(area, chevron);
+                // The replace row's box is as wide as the query's, straight under it.
+                let replacing = find.is_some_and(|f| f.replace.is_some());
+                let with = Rect::new(field.x, area.y + 1, field.w, 1);
+                if (field.contains(x, y) && x < switches) || (replacing && with.contains(x, y)) {
                     Pointer::Text
                 } else {
                     Pointer::Default
@@ -978,6 +993,12 @@ impl Window {
         self.asking.unseen();
     }
 
+    /// When the window wants drawing again by itself: its question's button refused for
+    /// coming too soon can be pressed then.
+    pub fn wake(&self) -> Option<std::time::Instant> {
+        self.asking.wake()
+    }
+
     /// Text pasted: typed into the file, but never an answer to the question, as a frame
     /// window's dialog takes no paste (Codex's batch 8 review, 6).
     pub fn paste(&mut self, replica: &mut Replica, text: &str, measure: &dyn Measure) -> Vec<Out> {
@@ -1018,13 +1039,18 @@ impl Window {
             out.extend(self.watch(replica));
             return out;
         }
+        // A link's menu takes every key and press while it's open.
+        if let Some(mut out) = self.menu_input(replica, input) {
+            out.extend(self.watch(replica));
+            return out;
+        }
         // Compass's page's, while it's open: its keys never edit the file under it.
         if let Some(mut out) = self.compass_input(replica, input, measure) {
             out.extend(self.watch(replica));
             return out;
         }
         // The side pane's, after the question's and the palette's, before the editor's.
-        if let Some(mut out) = self.side_input(replica, input) {
+        if let Some(mut out) = self.side_input(replica, input, measure) {
             self.lay_out();
             self.clamp(replica);
             out.extend(self.watch(replica));
@@ -1133,7 +1159,12 @@ impl Window {
     /// there; keys while it has the keyboard; and presses,
     /// the wheel and drags over it, or on the line beside it. A press elsewhere gives the
     /// keyboard back to the editor. None for what's the editor's.
-    fn side_input(&mut self, replica: &mut Replica, input: &Input) -> Option<Vec<Out>> {
+    fn side_input(
+        &mut self,
+        replica: &mut Replica,
+        input: &Input,
+        measure: &dyn Measure,
+    ) -> Option<Vec<Out>> {
         if let Input::Key {
             key: Key::Char('j'),
             mods,
@@ -1183,6 +1214,12 @@ impl Window {
                             Some(named) => self.open_from(replica, named),
                             None => Vec::new(),
                         })
+                    }
+                    // On what the output names, its menu, as a secondary press on frames.
+                    MouseKind::Right
+                        if over_body && self.open_link_menu(replica, (*x, *y), measure) =>
+                    {
+                        Some(Vec::new())
                     }
                     MouseKind::Left => match self.hit(at.0, at.1) {
                         Some(Hit::SideLine) => {
@@ -1284,6 +1321,10 @@ impl Window {
         match answer {
             // Read now: how long the question had stood, for a server that times it (1.35).
             Some((id, index)) if replica.minor >= ANSWER_SEEN_MINOR => {
+                // One that can't be taken back, too soon: dimmed, and not sent.
+                if self.asking.too_soon(replica, index) {
+                    return Vec::new();
+                }
                 let ms = self.asking.stood();
                 let index = index as u32;
                 self.act_on(replica, id, Action::AnswerSeen { index, ms })
@@ -1302,6 +1343,7 @@ impl Window {
                     Vec::new()
                 }
                 Key::Char('f' | 'F') => self.open_find(replica),
+                Key::Char('r' | 'R') => self.open_replace(replica),
                 // Complete, as on frames.
                 Key::Char(' ') if mods.ctrl => self.ask_suggestions(replica, true),
                 Key::Char('s') => self.act(replica, Action::Save),

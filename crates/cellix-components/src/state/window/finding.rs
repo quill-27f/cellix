@@ -1,7 +1,9 @@
 //! Find in the file in front of a state window (1.33): the frame route's bar at the top
 //! right of the pane, with the same keys, and the server finding the words through the whole
 //! document, which the window holds only part of. The server says where they are again after
-//! each edit, so the marks follow the text as the frame route's do.
+//! each edit, so the marks follow the text as the frame route's do. From 1.39 it replaces
+//! too: the server does, since it holds the whole document and a regular expression's groups
+//! need the words matched.
 
 use cellix_core::pattern::Options;
 use cellix_render::{Grid, Measure, Rect};
@@ -16,11 +18,13 @@ use crate::state::replica::{Applied, Replica};
 
 /// The first minor whose server finds in a document.
 pub(super) const SEARCH_MINOR: u16 = 33;
+/// The first minor whose server replaces what it found.
+pub(super) const REPLACE_MINOR: u16 = 39;
 
 /// The bar while it shows, and what the server found.
 #[derive(Debug, Default)]
 pub struct Finding {
-    /// The bar's words and switches. It finds and doesn't replace, so it has no chevron.
+    /// The bar's words, switches and, from 1.39, what matches become.
     pub find: Find,
     /// The document it looks through: the one in front.
     pub id: ObjectId,
@@ -37,6 +41,10 @@ pub struct Finding {
     fresh: bool,
     /// The bar has the keyboard; a press in the text gives it back to the file.
     pub focused: bool,
+    /// A match the bar was on was replaced, at the document's revision then: once the server
+    /// has found again after it, the bar goes to the first match from this place on, as the
+    /// frame route's goes on to the next.
+    replaced: Option<(u64, (u32, usize))>,
 }
 
 impl Finding {
@@ -65,13 +73,90 @@ impl Window {
         let finding = self.finding.get_or_insert_with(Finding::default);
         finding.id = id;
         finding.focused = true;
-        finding.find.finds_only = true;
+        finding.find.finds_only = replica.minor < REPLACE_MINOR;
         if let Some(words) = selected {
             finding.find.query = TextBox::new(words);
         }
         let end = finding.find.query.text().len();
         finding.find.query.select(0, end);
         self.search(replica)
+    }
+
+    /// Ctrl+R, or Replace in File: the bar with its replace row, the keyboard in it where
+    /// there are words to find, as the frame route's opens. A server before 1.39 finds only.
+    pub(super) fn open_replace(&mut self, replica: &Replica) -> Vec<Out> {
+        let out = self.open_find(replica);
+        if replica.minor < SEARCH_MINOR {
+            return out;
+        }
+        if replica.minor < REPLACE_MINOR {
+            self.said = Some("This server can't replace in files".into());
+            return out;
+        }
+        if let Some(finding) = &mut self.finding {
+            finding.find.replace = Some(TextBox::default());
+            finding.find.in_replace = !finding.find.query.is_empty();
+        }
+        out
+    }
+
+    /// Replace, on the match the bar is on, or Replace All: the server replaces, and finds
+    /// again after it, so the marks and the count follow.
+    fn replace_found(&mut self, replica: &Replica, all: bool) -> Vec<Out> {
+        let Some(finding) = &self.finding else {
+            return Vec::new();
+        };
+        let Some(with) = finding.find.replace.as_ref().map(|w| w.text().to_string()) else {
+            return Vec::new();
+        };
+        let (id, options) = (finding.id, finding.find.options);
+        let query = finding.find.query.text().to_string();
+        let count = finding.matches.len();
+        let current = finding.matches.get(finding.current).copied();
+        let (Some(doc), false) = (replica.doc(id), query.is_empty() || count == 0) else {
+            return Vec::new();
+        };
+        let revision = doc.head.revision;
+        let only = match current {
+            _ if all => None,
+            None => return Vec::new(),
+            Some(m) => {
+                let from = doc.byte_at(m.from.0, m.from.1 as usize);
+                let to = doc.byte_at(m.to.0, m.to.1 as usize);
+                // Not held here, which a match the bar is on always is: nothing to say where.
+                let (Some(from), Some(to)) = (from, to) else {
+                    return Vec::new();
+                };
+                Some((from, to))
+            }
+        };
+        // Where the bar goes on from: past what went in where it can tell, as the frame
+        // route's does, or just past where the match started.
+        let after = current.map(|m| {
+            let one_line = !options.regex && !with.contains('\n');
+            let past = if one_line { with.chars().count() } else { 1 };
+            (m.from.0, m.from.1 as usize + past)
+        });
+        let action = Action::Replace {
+            query,
+            case: options.case,
+            whole: options.whole,
+            regex: options.regex,
+            with,
+            only,
+        };
+        let out = self.act_on(replica, id, action);
+        if let Some(finding) = &mut self.finding {
+            finding.replaced = if all {
+                None
+            } else {
+                after.map(|a| (revision, a))
+            };
+        }
+        if all {
+            self.said = Some(format!("Replaced {count}"));
+        }
+        out
     }
 
     /// Sends the bar's search where it isn't what the server has: the words, the switches or
@@ -172,10 +257,17 @@ impl Window {
         let Some(searched) = replica.doc(finding.id).and_then(|d| d.searched.clone()) else {
             return;
         };
+        let revision = searched.revision;
         finding.matches = searched.matches;
         finding.invalid = searched.invalid;
         let last = finding.matches.len().saturating_sub(1);
-        if std::mem::take(&mut finding.fresh) {
+        if let Some((_, after)) = finding.replaced.filter(|(at, _)| revision > *at) {
+            finding.replaced = None;
+            finding.current = (finding.matches.iter())
+                .position(|m| (m.from.0, m.from.1 as usize) >= after)
+                .unwrap_or(0);
+            self.show_match();
+        } else if std::mem::take(&mut finding.fresh) {
             let pane = &self.panes[self.focus];
             let from = pane.selection().map_or(pane.view().caret, |(from, _)| from);
             finding.current = (finding.matches.iter())
@@ -221,7 +313,8 @@ impl Window {
     pub(super) fn find_area(&self) -> Option<Rect> {
         self.finding.as_ref()?;
         let pane = *self.layout().panes.get(self.focus)?;
-        Some(find::bar_area(pane, 1, false))
+        let replacing = self.finding.as_ref()?.find.replace.is_some();
+        Some(find::bar_area(pane, 1, replacing))
     }
 
     pub(super) fn draw_find(&self, look: Look, grid: &mut Grid) {
@@ -230,13 +323,10 @@ impl Window {
         };
         let count = finding.count();
         let mut find = &finding.find;
-        // Its field shows the caret only while it has the keyboard.
+        // Its fields show the caret only while it has the keyboard.
         let unfocused;
         if !finding.focused {
-            unfocused = Find {
-                in_replace: true,
-                ..clone_of(find)
-            };
+            unfocused = clone_of(find);
             find = &unfocused;
         }
         let hover = self.hover;
@@ -288,8 +378,27 @@ impl Window {
                 Some(match part {
                     Part::Query(at) => {
                         finding.find.query.set_caret(at);
+                        finding.find.in_replace = false;
                         Vec::new()
                     }
+                    Part::Replacement(at) => {
+                        finding.find.in_replace = true;
+                        if let Some(with) = &mut finding.find.replace {
+                            with.set_caret(at);
+                        }
+                        Vec::new()
+                    }
+                    // The chevron shows the replace row, or hides it.
+                    Part::Toggle => {
+                        let find = &mut finding.find;
+                        find.replace = match find.replace {
+                            Some(_) => None,
+                            None => Some(TextBox::default()),
+                        };
+                        find.in_replace = find.replace.is_some() && !find.query.is_empty();
+                        Vec::new()
+                    }
+                    Part::Replace(all) => self.replace_found(replica, all),
                     Part::Switch(index) => {
                         finding.find.options.flip(index);
                         self.search(replica)
@@ -303,9 +412,7 @@ impl Window {
                         Vec::new()
                     }
                     Part::Close => self.close_find(replica),
-                    Part::Toggle | Part::Replacement(_) | Part::Replace(_) | Part::Bar => {
-                        Vec::new()
-                    }
+                    Part::Bar => Vec::new(),
                 })
             }
             // A drag or the wheel over the bar does nothing, and nothing under it.
@@ -321,12 +428,25 @@ impl Window {
 
     /// A key while the bar has the keyboard: Enter and Shift+Enter, or Down and Up, go from
     /// match to match, Alt+C, Alt+W and Alt+R flip the switches, Ctrl+F selects the words,
-    /// and the rest edit them as in any box. The window's own chords (saving, closing, the
-    /// tabs and the palette) go on to the window.
+    /// and the rest edit them as in any box. Ctrl+R shows the replace row, Tab goes between
+    /// its box and the query's, and in it Enter replaces the match the bar is on and Alt+Enter
+    /// every one, as on frames. The window's own chords (saving, closing, the tabs and the
+    /// palette) go on to the window.
     fn find_key(&mut self, replica: &Replica, key: Key, mods: Mods) -> Option<Vec<Out>> {
         let command = mods.ctrl || mods.cmd;
         let finding = self.finding.as_mut()?;
         match key {
+            Key::Enter if finding.find.in_replace => {
+                return Some(self.replace_found(replica, mods.alt));
+            }
+            Key::Char('r' | 'R') if command && finding.find.replaces() => {
+                let find = &mut finding.find;
+                find.replace = Some(find.replace.take().unwrap_or_default());
+                find.in_replace = !find.query.is_empty();
+            }
+            Key::Tab | Key::BackTab if !command && finding.find.replace.is_some() => {
+                finding.find.in_replace = !finding.find.in_replace;
+            }
             Key::Enter if mods.shift => self.step_find(-1),
             Key::Enter | Key::Down => self.step_find(1),
             Key::Up => self.step_find(-1),
@@ -368,12 +488,16 @@ fn stop() -> Action {
     }
 }
 
-/// The bar's state as drawn without the keyboard: its words and switches, nothing else.
+/// The bar's state as drawn without the keyboard: its words, switches and replace row, no
+/// caret in either box.
 fn clone_of(find: &Find) -> Find {
     Find {
         query: find.query.clone(),
         options: find.options,
         finds_only: find.finds_only,
+        replace: find.replace.clone(),
+        in_replace: find.in_replace,
+        idle: true,
         ..Find::default()
     }
 }
