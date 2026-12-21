@@ -563,6 +563,9 @@ pub enum Event {
     /// An resize event with new dimensions after resize (columns, rows).
     /// **Note** that resize events can occur in batches.
     Resize(u16, u16),
+    /// The terminal's report of a cell's size in pixels (width, height), `CSI 6 ; h ; w t`,
+    /// read as input: one that came after the question's own wait had stopped (Cellix).
+    CellSize(u16, u16),
 }
 
 impl Event {
@@ -927,6 +930,10 @@ bitflags! {
         ///
         /// **Note:** this is set for the initial press of Num Lock itself.
         const NUM_LOCK = 0b0000_0100;
+        /// The key was reported by a `CSI … u` sequence (the Kitty keyboard protocol or fixterms'
+        /// CSI u), which names the key itself: a control byte that stands for two keys (Ctrl+3
+        /// and Esc) is not one of those.
+        const CSI_U = 0b0000_1000;
         const NONE = 0b0000_0000;
     }
 }

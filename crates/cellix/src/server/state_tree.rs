@@ -345,9 +345,25 @@ pub(super) struct TreeLink {
     /// Folders it watches, with the revision it holds, none until sent.
     watched: HashMap<ObjectId, Option<u64>>,
     question: Option<ObjectId>,
+    /// When it was told of that question, by the workspace's clock: a window before 1.35
+    /// says nothing of how long it showed it, so its answer is timed from here (#149).
+    question_sent: Option<Instant>,
 }
 
 impl TreeLink {
+    /// When this client was told of question `id`, if it was.
+    pub fn sent(&self, id: ObjectId) -> Option<Instant> {
+        self.question_sent.filter(|_| self.question == Some(id))
+    }
+
+    /// Question `id` is told to the client now, unless it already was.
+    fn told(&mut self, app: &App, id: ObjectId) {
+        if self.question != Some(id) || self.question_sent.is_none() {
+            self.question_sent = Some(app.state_clock());
+        }
+        self.question = Some(id);
+    }
+
     pub fn new(on: bool) -> Self {
         Self {
             on,
@@ -409,10 +425,12 @@ impl TreeLink {
                 }
             }
         }
-        self.question = None;
-        if let Some(question) = asking.now(app) {
-            self.question = Some(question.id);
-            out.push(Object::Question(question.clone()));
+        match asking.now(app).cloned() {
+            Some(question) => {
+                self.told(app, question.id);
+                out.push(Object::Question(question));
+            }
+            None => (self.question, self.question_sent) = (None, None),
         }
         out
     }
@@ -471,10 +489,11 @@ impl TreeLink {
         let now_asked = asking.now(app).cloned();
         if now_asked.as_ref().map(|q| q.id) != self.question {
             if let Some(old) = self.question.take() {
+                self.question_sent = None;
                 out.push(Change::Gone(old));
             }
             if let Some(question) = now_asked {
-                self.question = Some(question.id);
+                self.told(app, question.id);
                 out.push(Change::Question(question));
             }
         }

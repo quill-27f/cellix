@@ -1534,7 +1534,8 @@ fn a_pane_tabs_tip_stands_inside_the_pane_from_the_tabs_start() {
         output: 1_000,
         model: "claude-opus-5-5".to_string(),
     };
-    let said = usage.describe();
+    // The first tab: its key, Ctrl+1, ends the last line after a " · ".
+    let said = format!("{} · Ctrl+1", usage.describe());
     app.dock.sessions[index].usage = Some(usage);
     let area = app.dock_area().expect("the pane");
     let title = app.title_of(area);

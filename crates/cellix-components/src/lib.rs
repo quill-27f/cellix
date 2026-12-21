@@ -25,6 +25,7 @@ pub mod settings;
 pub mod settings_page;
 pub mod sidebar;
 pub mod state;
+pub mod suggest;
 pub mod support;
 pub mod tabs;
 pub mod terminal;

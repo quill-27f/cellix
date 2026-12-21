@@ -56,30 +56,32 @@ fn folder_gone(root: &Path, device: u64) -> bool {
     }
 }
 
-/// Sets `went` once the folder has been gone (`folder_gone`) at two looks in a row: a project
+/// Keeps `went` set while the folder is gone (`folder_gone`) at two looks in a row: a project
 /// deleted or moved away, or a test's folder removed as the test ended. The server then ends
-/// what's idle, and itself once nothing's kept (`run_headless`). Its windows and agents kept
-/// it otherwise, and it looked at a folder that wasn't there, git and all, for hours.
-fn end_when_folder_goes(root: PathBuf, went: Arc<AtomicBool>) {
-    let Some(on) = device(&root) else {
-        return;
-    };
-    std::thread::spawn(move || {
-        let mut missing = 0;
-        loop {
-            std::thread::sleep(FOLDER_LOOK);
-            if !folder_gone(&root, on) {
-                missing = 0;
-                continue;
+/// once it holds no session (`run_headless`), as otherwise its windows kept it, looking at a
+/// folder that wasn't there, git and all, for hours. A folder that comes back clears it. Gives
+/// what tells whether the folder is gone now, asked again right before the server ends.
+fn end_when_folder_goes(root: PathBuf, went: Arc<AtomicBool>) -> impl Fn() -> bool {
+    let on = device(&root);
+    let looked = root.clone();
+    if let Some(on) = on {
+        std::thread::spawn(move || {
+            let mut missing = 0;
+            loop {
+                std::thread::sleep(FOLDER_LOOK);
+                if !folder_gone(&looked, on) {
+                    missing = 0;
+                    went.store(false, Ordering::SeqCst);
+                    continue;
+                }
+                missing += 1;
+                if missing >= 2 && !went.swap(true, Ordering::SeqCst) {
+                    crate::wake::poke();
+                }
             }
-            missing += 1;
-            if missing >= 2 {
-                went.store(true, Ordering::SeqCst);
-                crate::wake::poke();
-                return;
-            }
-        }
-    });
+        });
+    }
+    move || on.is_some_and(|on| folder_gone(&root, on))
 }
 
 /// The workspace's App, made as a window makes it, attached to this process's own route as a
@@ -168,12 +170,20 @@ pub fn run(root: &Path) -> io::Result<()> {
             .map_err(|_| io::Error::other("workspace route panicked"))?;
     }
     let went = Arc::new(AtomicBool::new(false));
-    end_when_folder_goes(root.clone(), went.clone());
-    let ran = super::run_headless(incoming, count, &running, &route_done, &went, || {
-        let mut core = workspace(&root)?;
-        core.showing = Some(showing);
-        Ok(core)
-    });
+    let still_gone = end_when_folder_goes(root.clone(), went.clone());
+    let ran = super::run_headless(
+        incoming,
+        count,
+        &running,
+        &route_done,
+        &went,
+        still_gone,
+        || {
+            let mut core = workspace(&root)?;
+            core.showing = Some(showing);
+            Ok(core)
+        },
+    );
     // The route lets the socket go with the server, whoever is still attached to it.
     stop.store(true, Ordering::SeqCst);
     let deadline = Instant::now() + LET_GO;

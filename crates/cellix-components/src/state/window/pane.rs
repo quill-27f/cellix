@@ -293,6 +293,16 @@ impl Pane {
         Some((line, usize::from(x - self.text_left)))
     }
 
+    /// The cell the caret is in, as last drawn, while it's in view.
+    pub fn caret_cell(&self) -> Option<(u16, u16)> {
+        self.doc?;
+        let view = self.view();
+        let row = view.caret.0.checked_sub(view.top)?;
+        let x = self.text_left as usize + view.caret.1;
+        (row < self.rows() && x < usize::from(self.text_right))
+            .then(|| (x as u16, self.area.y + row as u16))
+    }
+
     pub fn scroll(&mut self, total: u32, lines: i64) {
         let rows = self.rows();
         let most = total.saturating_sub(rows.min(total));

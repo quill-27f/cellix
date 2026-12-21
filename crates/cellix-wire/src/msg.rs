@@ -246,6 +246,9 @@ pub enum Key {
     PageUp,
     PageDown,
     F(u8),
+    /// A digit 1 to 9 with Control, as the terminal or window reported it (1.28). A peer
+    /// older than that cannot read it, so nothing is sent to one.
+    Number(u8),
 }
 
 /// Modifiers held. `cmd` is the Mac's Command, which the server takes as Ctrl with a press.
@@ -808,6 +811,7 @@ fn key(key: Key) -> cellix_input::Key {
         Key::PageUp => cellix_input::Key::PageUp,
         Key::PageDown => cellix_input::Key::PageDown,
         Key::F(n) => cellix_input::Key::F(n),
+        Key::Number(n) => cellix_input::Key::Number(n),
     }
 }
 

@@ -101,36 +101,36 @@ impl App {
         self.dock.stop_all();
     }
 
-    /// Ends what the side pane holds once the workspace's folder was deleted or moved away:
-    /// shells at their prompt, and agents idle, waiting on the person, or done. A shell running
-    /// a command, or an agent at work, is kept until it finishes or goes idle: a moved folder
-    /// still takes its work, which ending it would lose. Gives the names of those kept.
-    pub(crate) fn end_idle_sessions(&mut self) -> Vec<String> {
-        let mut kept = Vec::new();
-        for index in 0..self.dock.sessions.len() {
-            let session = &self.dock.sessions[index];
-            if session.exited || session.browser {
-                continue;
-            }
-            let busy = if session.shell && session.member.is_none() {
-                session.busy()
-            } else {
-                self.doing(index).working()
-            };
-            if busy {
-                kept.push(self.dock.sessions[index].name.clone());
-            } else {
-                self.dock.sessions[index].stop();
-            }
-        }
-        kept
+    /// What the side pane holds once the workspace's folder was deleted or moved away, by
+    /// name: every session whose program still runs, a browser's too. None is ended: Cellix
+    /// never ends a session by itself, as four rounds of review found every sign that one was
+    /// idle wrong somewhere (batch 5 review). The server stays while any runs.
+    pub(crate) fn sessions_running(&self) -> Vec<String> {
+        self.dock
+            .sessions
+            .iter()
+            .filter(|session| session.running())
+            .map(|session| session.name.clone())
+            .collect()
     }
 
-    /// Says what's kept running once the folder went, in the windows and in `server.log`
-    /// beside the folder's sessions, where it's read after the server has ended.
+    /// What runs that ends with this server, by name: an ACP agent and its commands, and a
+    /// program in a terminal no host holds. A server that gives its folder up to another stays
+    /// while any runs, as it can't hand them over.
+    pub(crate) fn sessions_ending_with_server(&self) -> Vec<String> {
+        self.dock
+            .sessions
+            .iter()
+            .filter(|session| session.running() && !session.held())
+            .map(|session| session.name.clone())
+            .collect()
+    }
+
+    /// Says what still runs once the folder went, which the server stays for, in the windows
+    /// and in `server.log` beside the folder's sessions.
     pub(crate) fn note_kept(&self, kept: &[String]) {
         let text = format!(
-            "{} went away; kept until it finishes or goes idle: {}",
+            "{} went away; the server stays while these run: {}",
             self.workspace.root().display(),
             kept.join(", ")
         );

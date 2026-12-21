@@ -951,6 +951,15 @@ fn server_ls(place: &Place) -> Vec<serde_json::Value> {
     serde_json::from_slice(&out.stdout).unwrap()
 }
 
+/// Stops the place's server and what it runs, as the person does: Cellix ends nothing by
+/// itself, so an agent a test started runs on after it otherwise.
+fn stop_server(place: &Place, helper: u32) {
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let stopped = server(place, &["stop", &folder.display().to_string(), "--yes"]);
+    assert!(stopped.status.success(), "{stopped:?}");
+    wait_until("the agent outlived its server's stop", || !alive(helper));
+}
+
 fn server(place: &Place, args: &[&str]) -> std::process::Output {
     place
         .cellix()
@@ -1010,6 +1019,7 @@ fn server_restart_keeps_unsaved_edits_and_the_agent_running() {
     assert_eq!(after[0]["running"], serde_json::json!(["helper"]));
     assert!(alive(helper), "the agent ran on through the restart");
     assert_eq!(again.detach(), 0);
+    stop_server(&place, helper);
 }
 
 /// A server whose workspace folder is removed ends by itself, though a window is still
@@ -1034,54 +1044,91 @@ fn a_server_ends_when_its_folder_is_gone() {
     let _ = client.detach();
 }
 
-/// Once its folder is moved away, a server ends an agent that's idle at once, and keeps one at
-/// work until it goes idle: moved, the folder still takes its work. Then it ends that one, and
-/// itself, and its log says what it kept.
+/// Once its folder is moved away, a server ends nothing it holds, an agent idle or at work
+/// (batch 5 review), with no window attached. It stays while they run and says so. With the
+/// folder back, the person stops it and them.
 #[test]
-fn a_gone_folder_ends_an_idle_agent_and_keeps_a_working_one_until_its_idle() {
+fn a_gone_folder_ends_nothing_and_its_server_stays_while_it_holds_sessions() {
     let place = Place::new();
     let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
     client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
-    // Each says how it is as an agent's hooks would (OSC 7501), and the busy one says it's
-    // done once told to, by a file outside the folder.
-    let go = place.tmp.join("go");
+    // Each says how it is as an agent's hooks would (OSC 7501).
     let idle = start_program(
         &mut client,
         &place,
         "idle",
         r#"echo "helper-ready-$$"; printf '\033]7501;state=done\007'; while read -r l; do :; done"#,
     );
-    let busy_script = format!(
-        r#"echo "helper-ready-$$"; printf '\033]7501;state=working\007'
-until [ -f {go} ]; do sleep 0.1; done
-printf '\033]7501;state=done\007'; while read -r l; do :; done"#,
-        go = go.display()
+    let busy = start_program(
+        &mut client,
+        &place,
+        "busy",
+        r#"echo "helper-ready-$$"; printf '\033]7501;state=working\007'; while read -r l; do :; done"#,
     );
-    let busy = start_program(&mut client, &place, "busy", &busy_script);
     wait_until("the agents never said how they are", || {
         agent_state(&place, "idle") == "done" && agent_state(&place, "busy") == "working"
     });
     let pid = server_ls(&place)[0]["pid"].as_u64().unwrap() as u32;
-    std::fs::rename(&place.root, place.root.with_file_name("moved")).unwrap();
-    wait_until("the idle agent outlived its folder", || !alive(idle));
-    // Kept while it works, and said so.
-    let log = std::fs::read_dir(place.home.join(".cache/cellix/sessions"))
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let _ = client.detach();
+    let moved = place.root.with_file_name("moved");
+    std::fs::rename(&place.root, &moved).unwrap();
+    let log: Vec<_> = std::fs::read_dir(place.home.join(".cache/cellix/sessions"))
         .unwrap()
         .flatten()
-        .map(|folder| folder.path().join("server.log"));
-    let log: Vec<_> = log.collect();
-    wait_until("it never said what it kept", || {
+        .map(|folder| folder.path().join("server.log"))
+        .collect();
+    wait_until("it never said what it stays for", || {
         log.iter().any(|path| {
             std::fs::read_to_string(path)
-                .is_ok_and(|said| said.contains("kept until it finishes or goes idle: busy"))
+                .is_ok_and(|said| said.contains("the server stays while these run: idle, busy"))
         })
     });
+    assert!(alive(idle), "the idle agent was ended");
     assert!(alive(busy), "the working agent was ended");
-    assert!(alive(pid), "the server ended with an agent at work");
-    std::fs::write(&go, "").unwrap();
-    wait_until("the agent outlived its folder once idle", || !alive(busy));
-    wait_until("the server outlived its folder", || !alive(pid));
+    assert!(alive(pid), "the server ended while it held agents");
+    std::fs::rename(&moved, &place.root).unwrap();
+    let stopped = server(&place, &["stop", &folder.display().to_string(), "--yes"]);
+    assert!(stopped.status.success(), "{stopped:?}");
+    wait_until("the stop left something running", || {
+        !alive(idle) && !alive(busy) && !alive(pid)
+    });
+}
+
+/// A look at the workspace's socket that fails says nothing about whether another took it: one
+/// error reading it (here, its folder shut for a moment) once counted as a replacement, and the
+/// server stepped down, ending what it ran itself (Codex's noend review, 5).
+#[test]
+fn a_failed_look_at_its_socket_leaves_the_server_running() {
+    let place = Place::new();
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    let pid = server_ls(&place)[0]["pid"].as_u64().unwrap() as u32;
+    // SAFETY: getuid has no preconditions.
+    let sockets = place
+        .tmp
+        .join(format!("cellix-{}", unsafe { libc::getuid() }));
+    let mode = |bits: u32| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&sockets, std::fs::Permissions::from_mode(bits)).unwrap();
+    };
+    mode(0o000);
+    // Four of the broker's looks.
+    std::thread::sleep(Duration::from_millis(1000));
+    mode(0o700);
+    std::thread::sleep(Duration::from_millis(1000));
+    assert!(
+        alive(pid),
+        "the server ended on a failed look at its socket"
+    );
+    let mut again = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    again.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    let _ = again.detach();
     let _ = client.detach();
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let stopped = server(&place, &["stop", &folder.display().to_string(), "--yes"]);
+    assert!(stopped.status.success(), "{stopped:?}");
+    wait_until("the stop left the server running", || !alive(pid));
 }
 
 /// What `cellix agent ls` says agent `name` is doing.
@@ -1209,6 +1256,7 @@ fn server_restart_ends_a_stopped_server_and_its_agent_answers_from_the_new_one()
     });
     assert_eq!(again.detach(), 0);
     drop(client);
+    stop_server(&place, helper);
 }
 
 /// A hung server whose backlog is full, as when windows kept knocking: no connection can be
@@ -1537,6 +1585,7 @@ fn server_restart_ends_a_hung_server_and_the_agent_runs_on() {
             .is_some_and(|p| p != before)
     });
     assert_eq!(again.detach(), 0);
+    stop_server(&place, helper);
 }
 
 /// Points at the row of `port`, waits for its button `label`, and presses it.
