@@ -44,6 +44,7 @@ fn fixture(text: &str) -> Fixture {
         version: VERSION,
         epoch: 2,
         kinds: Vec::new(),
+        minor: 0,
     });
     let applied = replica
         .snapshot(Snapshot {
@@ -138,7 +139,14 @@ impl Fixture {
         });
     }
 
+    /// Draws the window and puts it on the screen, as a client does.
     fn draw(&mut self) {
+        self.draw_only();
+        self.window.presented();
+    }
+
+    /// Draws the window, not yet on the screen.
+    fn draw_only(&mut self) {
         self.window
             .draw(&self.replica, &mut self.grid, &CellMeasure);
     }
@@ -159,7 +167,8 @@ impl Fixture {
         self.seq += 1;
         let out = self.window.applied(&mut self.replica, &applied);
         self.take(out);
-        self.draw();
+        // Drawn as the client draws what came, on the screen at its next present.
+        self.draw_only();
     }
 
     /// A splice of one line's text, which leaves the line count as it is.
@@ -697,6 +706,7 @@ fn with_tree() -> Fixture {
         version: VERSION,
         epoch: 2,
         kinds: vec!["Shell".into(), "Document".into(), "Folder".into()],
+        minor: 0,
     });
     let applied = replica
         .snapshot(Snapshot {
@@ -940,6 +950,169 @@ fn the_question_takes_the_window_s_keys_and_answers_by_its_id() {
     );
 }
 
+/// Input answers only the question on the screen: a question that came after the last one
+/// shown, not drawn yet or drawn but not yet presented, takes keys and presses but answers
+/// nothing, nor after a resize until it's shown at the new size; and a pasted n is never an
+/// answer (Codex's batch 8 review, 6).
+#[test]
+fn only_the_question_on_the_screen_is_answered() {
+    use cellix_wire::state::{Button, Question};
+    let mut f = with_tree();
+    let ask = |id, title: &str| Question {
+        id,
+        title: title.into(),
+        detail: "Your changes are lost if you don't save them.".into(),
+        buttons: ["Save", "Don't Save", "Cancel"]
+            .map(|label| Button {
+                label: label.into(),
+                destructive: false,
+            })
+            .to_vec(),
+        default: Some(0),
+        cancel: Some(2),
+    };
+    f.batch(1, vec![Change::Question(ask(50, "Save changes to a.txt?"))]);
+    f.draw();
+    f.sent.clear();
+    let answers = |f: &mut Fixture| -> Vec<(ObjectId, Action)> {
+        let out = (f.acts().iter())
+            .map(|a| (a.target, a.action.clone()))
+            .collect();
+        f.sent.clear();
+        out
+    };
+    // Input alone, nothing drawn after it.
+    let n = |f: &mut Fixture| {
+        let out = f
+            .window
+            .input(&mut f.replica, &Input::Text("n".into()), &CellMeasure);
+        f.take(out);
+    };
+    // The first answered elsewhere, the second come, nothing drawn since.
+    f.batch(
+        2,
+        vec![
+            Change::Gone(50),
+            Change::Question(ask(51, "Save changes to b.txt?")),
+        ],
+    );
+    n(&mut f);
+    assert!(answers(&mut f).is_empty(), "the second, unseen, answered");
+    f.draw_only();
+    n(&mut f);
+    assert!(answers(&mut f).is_empty(), "drawn, not on the screen yet");
+    // A paste of n is text, never an answer.
+    f.window.presented();
+    let pasted = f.window.paste(&mut f.replica, "n", &CellMeasure);
+    assert!(pasted.is_empty(), "{pasted:?}");
+    assert_eq!(f.window.pending(), 0, "nothing typed under the question");
+    // Resized: its buttons may stand elsewhere until shown again.
+    let (w, h) = f.window.size;
+    let _ = f.window.resize(&mut f.replica, (w - 4, h));
+    n(&mut f);
+    assert!(answers(&mut f).is_empty(), "a layout not seen yet");
+    f.draw();
+    n(&mut f);
+    assert_eq!(
+        answers(&mut f),
+        [(51, Action::Answer(1))],
+        "shown: n answers"
+    );
+}
+
+/// Enter and Esc answer as the frame window's dialog does, by what the server names: Enter
+/// its default (Cancel on Delete, Keep control), Esc its cancel (Keep control, OK), never the
+/// first button for being first. From a server that names neither, Enter answers only once
+/// the pick has moved, and Esc only a Cancel (Codex's batch 8 review, 4).
+#[test]
+fn enter_and_esc_answer_with_the_question_s_default_and_cancel() {
+    use cellix_wire::state::{Button, Question};
+    let mut f = with_tree();
+    let button = |label: &str, destructive| Button {
+        label: label.into(),
+        destructive,
+    };
+    // Each in place of the one before.
+    let ask = |f: &mut Fixture, seq, id: ObjectId, buttons, default, cancel| {
+        f.batch(
+            seq,
+            vec![
+                Change::Gone(id - 1),
+                Change::Question(Question {
+                    id,
+                    title: "Asked".into(),
+                    detail: "Answer it.".into(),
+                    buttons,
+                    default,
+                    cancel,
+                }),
+            ],
+        );
+        f.draw();
+        f.sent.clear();
+    };
+    let answers = |f: &mut Fixture| -> Vec<(ObjectId, Action)> {
+        let out = (f.acts().iter())
+            .map(|a| (a.target, a.action.clone()))
+            .collect();
+        f.sent.clear();
+        out
+    };
+    // Delete, picked at Cancel.
+    ask(
+        &mut f,
+        1,
+        41,
+        vec![button("Delete", true), button("Cancel", false)],
+        Some(1),
+        Some(1),
+    );
+    f.key(Key::Enter, false);
+    assert_eq!(
+        answers(&mut f),
+        [(41, Action::Answer(1))],
+        "Enter is Cancel"
+    );
+    // The browser handed back: Keep control is the pick and Esc's.
+    ask(
+        &mut f,
+        2,
+        42,
+        vec![
+            button("Let agent drive", false),
+            button("Keep control", false),
+            button("Reset access", false),
+        ],
+        Some(1),
+        Some(1),
+    );
+    f.key(Key::Esc, false);
+    assert_eq!(
+        answers(&mut f),
+        [(42, Action::Answer(1))],
+        "Esc keeps control"
+    );
+    // A notice's one OK.
+    ask(&mut f, 3, 43, vec![button("OK", false)], Some(0), Some(0));
+    f.key(Key::Esc, false);
+    assert_eq!(answers(&mut f), [(43, Action::Answer(0))], "Esc is OK");
+    // From an older server: Enter waits for a pick the keys made.
+    ask(
+        &mut f,
+        4,
+        44,
+        vec![button("Allow once", false), button("Don't allow", false)],
+        None,
+        None,
+    );
+    f.key(Key::Enter, false);
+    f.key(Key::Esc, false);
+    assert!(answers(&mut f).is_empty(), "nothing picked, no Cancel");
+    f.key(Key::Right, false);
+    f.key(Key::Enter, false);
+    assert_eq!(answers(&mut f), [(44, Action::Answer(1))], "the pick moved");
+}
+
 /// A restart of the server feels like nothing happened: the window keeps the tab in front, its
 /// scroll, caret and selection, found again by path since a new server gives new ids, and a
 /// file renamed or deleted meanwhile is said where it was shown, not left a blank pane. It
@@ -955,6 +1128,7 @@ fn a_window_keeps_its_place_by_path_when_the_server_restarts() {
             version: VERSION,
             epoch,
             kinds: Vec::new(),
+            minor: 0,
         })
     };
     let snapshot = |epoch, seq, tabs: Vec<Tab>, docs: Vec<ObjectId>| {
@@ -1103,6 +1277,7 @@ fn a_restored_window_takes_only_unambiguous_paths_and_steps_on_from_a_gone_file(
             version: VERSION,
             epoch,
             kinds: Vec::new(),
+            minor: 0,
         })
     };
     let snapshot = |epoch, seq, tabs: Vec<Tab>, docs: Vec<ObjectId>| {
@@ -1880,6 +2055,42 @@ fn the_palette_runs_a_command_on_the_file_in_front() {
     assert!(f.acts().is_empty(), "{:?}", f.acts());
 }
 
+/// The palette offers what works on the workspace, as the agents and the terminal, and sends
+/// those to the shell even with a file in front: a window with no file sent them nowhere, and
+/// didn't list them (Desktop's restart and reconnect tests found no "Open Codex").
+#[test]
+fn the_palette_sends_the_agents_and_the_terminal_to_the_shell() {
+    use cellix_wire::state::SHELL;
+    let mut f = fixture("one\n");
+    let out = f.window.resize(&mut f.replica, (80, 24));
+    f.take(out);
+    f.draw();
+    for (typed, id) in [
+        ("Open Codex", "open_codex"),
+        ("Open Claude Code", "open_claude"),
+        ("New Terminal", "new_terminal"),
+    ] {
+        f.input(Input::Key {
+            key: Key::Char('p'),
+            mods: Mods {
+                ctrl: true,
+                shift: true,
+                ..Mods::default()
+            },
+            repeat: false,
+        });
+        f.input(Input::Text(typed.into()));
+        let shown = (0..24).map(|y| f.row(y)).collect::<Vec<_>>().join("\n");
+        assert!(shown.contains(typed), "{shown}");
+        f.sent.clear();
+        f.key(Key::Enter, false);
+        let sent: Vec<(ObjectId, Action)> = (f.acts().iter())
+            .map(|a| (a.target, a.action.clone()))
+            .collect();
+        assert_eq!(sent, [(SHELL, Action::Command(id.into()))], "{typed}");
+    }
+}
+
 /// A refusal that says what it's about (1.30) drops only what waited for those lines of that
 /// document under that watch: typing, Save and a copy waiting in another file, or for other
 /// lines, go on once their lines come (Codex's batch 7 review, 5).
@@ -2264,6 +2475,88 @@ fn the_side_pane_takes_the_keyboard_when_pressed_and_ctrl_j_puts_it_away() {
 /// The line between the editor and the side pane is dragged to size it, each side keeping
 /// its least, and the program is sized again to fit; a question over the window still takes
 /// the keys before the side pane does.
+/// The pointer says what a press does where it is, as the frame route's (`App::pointer`): a
+/// bar over text, the editor's and a program's, a hand over tabs and the tree's rows, and the
+/// two-way arrow on the side pane's line and while it's dragged. Desktop and the terminal ask
+/// it after each input.
+#[test]
+fn the_pointer_says_what_a_press_does_where_it_is() {
+    use cellix_wire::Pointer;
+    let mut f = with_program();
+    let side = f.window.layout().side.unwrap();
+    let moved = |f: &mut Fixture, x: u16, y: u16| {
+        f.input(Input::Mouse {
+            kind: MouseKind::Move,
+            steps: 1,
+            x: f32::from(x) + 0.5,
+            y: f32::from(y) + 0.5,
+            mods: Mods::default(),
+        });
+        f.window.pointer(&f.replica)
+    };
+    assert_eq!(
+        f.window.pointer(&f.replica),
+        Pointer::Default,
+        "not moved yet"
+    );
+    let editor_tab = f.row(0).find("a.txt").unwrap() as u16;
+    assert_eq!(
+        moved(&mut f, editor_tab, 0),
+        Pointer::Pointer,
+        "the editor's tab"
+    );
+    assert_eq!(moved(&mut f, 10, 2), Pointer::Text, "the code");
+    assert_eq!(
+        moved(&mut f, side.divider.x, 5),
+        Pointer::EwResize,
+        "the line"
+    );
+    let program_tab = side.tabs.x as usize + f.row(0)[side.tabs.x as usize..].find("zsh").unwrap();
+    assert_eq!(
+        moved(&mut f, program_tab as u16, 0),
+        Pointer::Pointer,
+        "the program's tab"
+    );
+    assert_eq!(
+        moved(&mut f, side.body.x + 2, side.body.y + 1),
+        Pointer::Text,
+        "its screen"
+    );
+    let foot = f.window.layout().status.y;
+    assert_eq!(moved(&mut f, 1, foot), Pointer::Default, "the foot");
+    // Dragged, the arrow stays with it off the line.
+    f.press(side.divider.x, 5);
+    f.input(Input::Mouse {
+        kind: MouseKind::Drag,
+        steps: 1,
+        x: 80.5,
+        y: 5.5,
+        mods: Mods::default(),
+    });
+    assert_eq!(f.window.pointer(&f.replica), Pointer::EwResize);
+    f.input(Input::Mouse {
+        kind: MouseKind::Up,
+        steps: 1,
+        x: 80.5,
+        y: 5.5,
+        mods: Mods::default(),
+    });
+    let line = f.window.layout().side.unwrap().divider.x;
+    assert_eq!(
+        moved(&mut f, line - 3, 5),
+        Pointer::Text,
+        "let go, the code again"
+    );
+
+    let mut f = with_tree();
+    let tree = f.window.layout().tree.expect("the tree shows");
+    assert_eq!(
+        moved(&mut f, tree.x + 2, tree.y + 1),
+        Pointer::Pointer,
+        "a row of the tree"
+    );
+}
+
 #[test]
 fn the_side_panes_line_is_dragged_and_a_question_comes_first() {
     use cellix_wire::state::{Button, Question};
@@ -2596,4 +2889,349 @@ fn compass_opens_from_the_status_row_as_the_windows_own_tab() {
     f.key(Key::Esc, false);
     assert!(!f.grid.text().contains("All projects"));
     assert_eq!(commands(&f), [WireCommand::ShowCompass(false)]);
+}
+
+/// A Ctrl or Cmd press on what a program's output names opens it, as on frames (1.33): a file
+/// and its line go to the server as `OpenFrom` on the program, which reads it from the
+/// program's folder, and the document it says it opened comes to the front with its caret on
+/// that line, the keys with it. A path the program printed past the row's edge is read whole,
+/// and a web address goes the same way. With Ctrl held the pointer is a hand over them, and
+/// not over a word that names nothing. A server before 1.33 is asked to open the file from
+/// the workspace's folder instead, without the line.
+#[test]
+fn a_ctrl_press_on_a_path_in_a_programs_output_opens_it_at_its_line() {
+    use cellix_wire::Pointer;
+    use cellix_wire::state::program::{Line, Row, Span};
+    let mut f = with_program();
+    f.replica.minor = 33;
+    let generation = (f.sent.iter().rev())
+        .find_map(|m| match m {
+            ClientMsg::Watch(w) if w.id == PROGRAM => Some(w.generation),
+            _ => None,
+        })
+        .unwrap();
+    let line = |at, text: String| Line {
+        at,
+        row: Row {
+            spans: vec![Span {
+                text,
+                ..Span::default()
+            }],
+        },
+    };
+    // The program is 50 columns wide: the third line fills its row and runs on.
+    let long = format!("{} src/lo", "a".repeat(43));
+    assert_eq!(long.len(), 50);
+    f.batch(
+        0,
+        vec![Change::Lines {
+            id: PROGRAM,
+            generation,
+            lines: vec![
+                line(1, "error at src/b.txt:3:7 here".into()),
+                line(2, "see https://example.com/docs now".into()),
+                line(3, long),
+                line(4, "ng.rs:9 done".into()),
+            ],
+        }],
+    );
+    let body = f.window.layout().side.unwrap().body;
+    let at = |column: u16, line: u16| (body.x + column, body.y + line);
+    let mouse = |f: &mut Fixture, kind, (x, y): (u16, u16), ctrl: bool| {
+        f.input(Input::Mouse {
+            kind,
+            steps: 1,
+            x: f32::from(x) + 0.5,
+            y: f32::from(y) + 0.5,
+            mods: Mods {
+                ctrl,
+                ..Mods::default()
+            },
+        });
+    };
+    let last = |f: &Fixture| {
+        let act = f.acts().last().copied().cloned().unwrap();
+        (act.target, act.action)
+    };
+
+    // The hand, with Ctrl held, over a path and an address; not over a plain word.
+    mouse(&mut f, MouseKind::Move, at(12, 1), false);
+    assert_eq!(f.window.pointer(&f.replica), Pointer::Text, "no Ctrl");
+    mouse(&mut f, MouseKind::Move, at(12, 1), true);
+    assert_eq!(f.window.pointer(&f.replica), Pointer::Pointer, "a path");
+    mouse(&mut f, MouseKind::Move, at(25, 1), true);
+    assert_eq!(f.window.pointer(&f.replica), Pointer::Text, "a word");
+    mouse(&mut f, MouseKind::Move, at(8, 2), true);
+    assert_eq!(f.window.pointer(&f.replica), Pointer::Pointer, "a link");
+
+    // A file and its line, read from the program's folder by the server.
+    mouse(&mut f, MouseKind::Left, at(12, 1), true);
+    assert_eq!(
+        last(&f),
+        (
+            PROGRAM,
+            Action::OpenFrom {
+                name: "src/b.txt".into(),
+                line: Some(3)
+            }
+        )
+    );
+    assert_eq!(
+        f.window.active(),
+        Some(A),
+        "nothing moves before the server says"
+    );
+    let serial = f.window.serial;
+    f.batch(
+        serial,
+        vec![Change::Opened {
+            id: B,
+            line: Some(3),
+        }],
+    );
+    assert_eq!(f.window.active(), Some(B));
+    assert_eq!(f.window.panes[0].view().caret, (2, 0), "on its third line");
+    assert!(!f.window.side.focused, "the keys go to the file");
+
+    // A web address, and a path run on past the row's edge.
+    mouse(&mut f, MouseKind::Left, at(8, 2), true);
+    assert_eq!(
+        last(&f),
+        (
+            PROGRAM,
+            Action::OpenFrom {
+                name: "https://example.com/docs".into(),
+                line: None
+            }
+        )
+    );
+    mouse(&mut f, MouseKind::Left, at(1, 4), true);
+    assert_eq!(
+        last(&f),
+        (
+            PROGRAM,
+            Action::OpenFrom {
+                name: "src/long.rs".into(),
+                line: Some(9)
+            }
+        )
+    );
+
+    // A document not listed yet comes to the front once it is.
+    let serial = f.window.serial;
+    f.batch(serial, vec![Change::Opened { id: 40, line: None }]);
+    assert_eq!(f.window.active(), Some(B), "not listed yet");
+    f.batch(
+        serial,
+        vec![Change::Shell(Shell {
+            revision: 3,
+            tabs: vec![
+                tab(A, "a.txt", false),
+                tab(B, "b.txt", false),
+                tab(40, "src/long.rs", false),
+            ],
+            programs: f.replica.shell.programs.clone(),
+            active: Some(A),
+            ..Shell::default()
+        })],
+    );
+    assert_eq!(f.window.active(), Some(40));
+
+    // A server before 1.33 opens the file from the workspace's folder, at its top.
+    f.replica.minor = 32;
+    mouse(&mut f, MouseKind::Left, at(12, 1), true);
+    assert_eq!(last(&f), (SHELL, Action::Open("src/b.txt".into())));
+}
+
+/// Find in a file (1.33): Ctrl+F opens the bar over the pane with the keyboard, the words
+/// typed go to the server as a search, and the matches it sends are marked, the one after
+/// the caret selected and counted; Enter and Shift+Enter go round them. Matches the server
+/// sent before it took the search are of the last one and wait. A press in the text gives
+/// the keyboard back to the file, Esc closes the bar and stops the search, a selection opens
+/// it with its words, the file in front is the one looked through, and a server before 1.33
+/// says it can't.
+#[test]
+fn find_asks_the_server_and_marks_and_goes_round_its_matches() {
+    use cellix_wire::Pointer;
+    use cellix_wire::state::Match;
+    let mut f = fixture("one fn\ntwo\nfn three fn\nfour");
+    let out = f.window.resize(&mut f.replica, (80, 10));
+    f.take(out);
+    let searches = |f: &Fixture| -> Vec<(ObjectId, String, bool)> {
+        (f.acts().into_iter())
+            .filter_map(|act| match &act.action {
+                Action::Search { query, case, .. } => Some((act.target, query.clone(), *case)),
+                _ => None,
+            })
+            .collect()
+    };
+    let m = |from: (u32, u32), to: (u32, u32)| Match { from, to };
+    let found = vec![m((0, 4), (0, 6)), m((2, 0), (2, 2)), m((2, 9), (2, 11))];
+    let matches = |f: &mut Fixture, through: u64, matches: Vec<Match>| {
+        let revision = f.revision;
+        f.batch(
+            through,
+            vec![Change::Matches {
+                id: A,
+                revision,
+                matches,
+                invalid: None,
+            }],
+        );
+    };
+    let bg = |f: &Fixture, line: u16, column: u16| f.grid.cell(5 + column, 1 + line).style.bg;
+
+    // A server before 1.33 has no Find.
+    f.key(Key::Char('f'), true);
+    assert_eq!(
+        f.window.said.as_deref(),
+        Some("This server can't find in files")
+    );
+    assert!(f.window.finding.is_none() && searches(&f).is_empty());
+    f.replica.minor = 33;
+
+    f.key(Key::Down, false);
+    f.key(Key::Char('f'), true);
+    assert!(f.window.finding.as_ref().is_some_and(|f| f.focused));
+    assert!(searches(&f).is_empty(), "nothing to look for yet");
+    f.input(Input::Text("fn".into()));
+    assert_eq!(searches(&f), vec![(A, "fn".to_string(), false)]);
+    // The bar has the keyboard, so the caret is in its field, and the caret's line in the
+    // file stays marked, as on the frame route.
+    assert_eq!(bg(&f, 1, 0), f.window.theme.line);
+    assert_ne!(f.grid.cursor, Some((5, 2)), "not at the file's caret");
+    let asked = f.acts().last().unwrap().serial;
+    let bar = f.window.find_area().unwrap();
+    assert_eq!(bar.y, 2, "over the pane's top right");
+    let row = f.row(bar.y);
+    assert!(row.contains("fn") && row.contains("No results"), "{row}");
+
+    // Matches of the search before wait; those of this one come and are marked.
+    matches(&mut f, asked - 1, vec![m((3, 0), (3, 1))]);
+    assert!(f.row(bar.y).contains("No results"));
+    matches(&mut f, asked, found.clone());
+    assert!(f.row(bar.y).contains("2 of 3"), "{}", f.row(bar.y));
+    assert_eq!(f.window.panes[0].selection(), Some(((2, 0), (2, 2))));
+    let theme = f.window.theme;
+    assert_eq!(bg(&f, 2, 0), theme.current_match());
+    assert_eq!(bg(&f, 2, 9), theme.found);
+    assert_eq!(bg(&f, 0, 4), theme.found);
+    assert_ne!(bg(&f, 0, 2), theme.found);
+    // Where there are pixels it's ringed in the focus colour, as the frame route rings it.
+    let rings = |f: &mut Fixture| -> Vec<cellix_render::Bounds> {
+        f.window.draw(&f.replica, &mut f.grid, &Pictures);
+        (f.grid.paint.iter())
+            .filter_map(|p| match p {
+                cellix_render::Paint::Panel {
+                    bounds,
+                    fill: None,
+                    border: Some(ring),
+                    ..
+                } if *ring == theme.focus => Some(*bounds),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(
+        rings(&mut f),
+        [cellix_render::Bounds::cells(5.0, 3.0, 2.0, 1.0)]
+    );
+    f.draw();
+    assert!(f.grid.paint.iter().all(|p| !matches!(p,
+        cellix_render::Paint::Panel { border: Some(ring), fill: None, .. } if *ring == theme.focus)));
+
+    // Enter goes on, Shift+Enter back, and round past the ends.
+    f.key(Key::Enter, false);
+    assert_eq!(f.window.panes[0].selection(), Some(((2, 9), (2, 11))));
+    assert_eq!(bg(&f, 2, 9), theme.current_match());
+    assert_eq!(bg(&f, 2, 0), theme.found);
+    f.key(Key::Enter, false);
+    assert!(f.row(bar.y).contains("1 of 3"));
+    f.input(Input::Key {
+        key: Key::Enter,
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+        repeat: false,
+    });
+    assert!(f.row(bar.y).contains("3 of 3"));
+
+    // Alt+C asks again with case; found again after an edit, it stays where it was.
+    f.input(Input::Key {
+        key: Key::Char('c'),
+        mods: Mods {
+            alt: true,
+            ..Mods::default()
+        },
+        repeat: false,
+    });
+    assert_eq!(searches(&f).last(), Some(&(A, "fn".to_string(), true)));
+    let asked = f.acts().last().unwrap().serial;
+    matches(&mut f, asked, found.clone());
+    let on = f.window.finding.as_ref().unwrap().current;
+    matches(&mut f, asked, found[1..].to_vec());
+    assert_eq!(f.window.finding.as_ref().unwrap().current, on.min(1));
+
+    // The pointer: a bar over its words, the arrow over its buttons.
+    let (field, ..) = crate::find::layout(bar, false);
+    f.input(Input::Mouse {
+        kind: MouseKind::Move,
+        steps: 1,
+        x: f32::from(field.x) + 1.5,
+        y: f32::from(bar.y) + 0.5,
+        mods: Mods::default(),
+    });
+    assert_eq!(f.window.pointer(&f.replica), Pointer::Text);
+    f.input(Input::Mouse {
+        kind: MouseKind::Move,
+        steps: 1,
+        x: f32::from(bar.right()) - 1.5,
+        y: f32::from(bar.y) + 0.5,
+        mods: Mods::default(),
+    });
+    assert_eq!(f.window.pointer(&f.replica), Pointer::Default);
+
+    // A press in the text gives the file the keyboard, the bar staying.
+    let sent = f.acts().len();
+    f.press(5, 4);
+    f.input(Input::Text("x".into()));
+    assert!(f.window.finding.as_ref().is_some_and(|f| !f.focused));
+    assert!(
+        matches!(&f.acts()[sent..], [act] if matches!(act.action, Action::Edit { .. })),
+        "typed into the file"
+    );
+
+    // Esc closes it, and the server stops looking; the marks go with it.
+    f.key(Key::Esc, false);
+    assert!(f.window.finding.is_none());
+    assert_eq!(searches(&f).last(), Some(&(A, String::new(), false)));
+    assert_ne!(bg(&f, 2, 9), theme.found);
+
+    // Opened again on a selection it looks for those words, through the file in front,
+    // which follows the tabs.
+    f.key(Key::Home, false);
+    f.input(Input::Key {
+        key: Key::Right,
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+        repeat: false,
+    });
+    f.key(Key::Char('f'), true);
+    let words = f
+        .window
+        .finding
+        .as_ref()
+        .unwrap()
+        .find
+        .query
+        .text()
+        .to_string();
+    assert_eq!(words, "x", "of the line typed into, now xfour");
+    assert_eq!(searches(&f).last(), Some(&(A, "x".to_string(), false)));
+    f.key(Key::PageDown, true);
+    assert_eq!(f.window.active(), Some(B));
+    assert_eq!(searches(&f).last(), Some(&(B, "x".to_string(), false)));
 }

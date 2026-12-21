@@ -697,6 +697,7 @@ dependencies = [
  "cellix-render",
  "cellix-wire",
  "emojis",
+ "libc",
  "serde",
  "serde_json",
  "sha2",

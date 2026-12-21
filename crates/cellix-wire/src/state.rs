@@ -38,9 +38,17 @@ pub struct Start {
     pub epoch: u64,
     /// The kinds of object the server can send, as `Object`'s arms are named.
     pub kinds: Vec<String>,
+    /// The server's minor version (1.33), so the window sends only what it reads; 0 from a
+    /// server before 1.33.
+    #[serde(default, skip_serializing_if = "is_zero16")]
+    pub minor: u16,
 }
 
 fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+fn is_zero16(n: &u16) -> bool {
     *n == 0
 }
 
@@ -394,8 +402,29 @@ pub enum Change {
     },
     /// Compass, whole, as it changed (1.32).
     Compass(Box<crate::compass::Shown>),
+    /// The document this window's `OpenFrom` opened, to put in front with its caret on
+    /// `line`, counting from one, where the output named one (1.33).
+    Opened { id: ObjectId, line: Option<u32> },
+    /// Where Find found the words in a document at `revision`, for the `Search` this window
+    /// asked last, and again each time the document changes until it asks for another
+    /// (1.33). A regular expression that doesn't parse finds nothing, and `invalid` says why.
+    Matches {
+        id: ObjectId,
+        revision: u64,
+        matches: Vec<Match>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        invalid: Option<String>,
+    },
     #[serde(untagged)]
     Unknown(rmpv::Value),
+}
+
+/// Words Find found in a document, from a line and column to another, columns in chars and
+/// the end's one past its last letter (1.33).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Match {
+    pub from: (u32, u32),
+    pub to: (u32, u32),
 }
 
 /// Bytes `start..end` of a line's text, of one kind of code.
@@ -479,6 +508,24 @@ pub enum Action {
     Find(String),
     /// What the person pressed in Compass, on `COMPASS` (1.32).
     Compass(crate::compass::Press),
+    /// A Ctrl or Cmd press on what a program's output names, on the program (1.33): a web
+    /// address, opened as a page, or a file read from the program's folder, then the one it
+    /// started in, then the workspace's, at `line` counting from one. The server says which
+    /// document it opened with `Change::Opened`, to this window alone.
+    OpenFrom {
+        name: String,
+        line: Option<u32>,
+    },
+    /// Find these words in a document, with Find's three switches: upper and lower case
+    /// differ, only whole words, a regular expression (1.33). The server answers with
+    /// `Change::Matches` to this window alone, and again as the document changes; an empty
+    /// query stops it.
+    Search {
+        query: String,
+        case: bool,
+        whole: bool,
+        regex: bool,
+    },
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }

@@ -280,6 +280,34 @@ impl App {
         Ok(())
     }
 
+    /// Opens what program `program`'s output names, as a Ctrl+press there does on frames: a
+    /// web address as a page, or a file read from the folder the program is in, then the one
+    /// it started in, then the workspace's. Says which document a file is.
+    pub(crate) fn state_open_from(
+        &mut self,
+        program: ObjectId,
+        name: &str,
+    ) -> Result<Option<ObjectId>, String> {
+        let folders = (self.state_session(program))
+            .ok_or("That program has closed")?
+            .folders();
+        if name.starts_with("http://") || name.starts_with("https://") {
+            self.open_page(name.to_string());
+            return Ok(None);
+        }
+        let found = (folders.iter())
+            .find_map(|folder| self.file_named_from(name, folder))
+            .or_else(|| self.file_named(name))
+            .ok_or_else(|| format!("No file called {name} here"))?;
+        let path = found.0;
+        self.open(&path)
+            .map_err(|e| format!("Could not open {name}: {e}"))?;
+        (self.editors.iter())
+            .find(|e| e.buffer.path() == Some(path.as_path()))
+            .map(|e| Some(e.object))
+            .ok_or_else(|| format!("{name} isn't a text file"))
+    }
+
     /// Opens a file from the workspace's folder, and says which document it is.
     pub(crate) fn state_open(&mut self, name: &str) -> Result<ObjectId, String> {
         let path = self.workspace.root().join(name);

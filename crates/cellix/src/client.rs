@@ -857,6 +857,16 @@ impl Space {
         }
     }
 
+    /// The screen just written shows this workspace's window, uncovered: a state window's
+    /// question in it can be answered now.
+    pub fn presented_state(&mut self) {
+        if let Self::Remote(remote) = self
+            && let Some(state) = remote.state.get_mut()
+        {
+            state.presented();
+        }
+    }
+
     /// What goes to the terminal as it is: kitty's file transfer, a clipboard read.
     pub fn take_terminal(&mut self) -> Vec<String> {
         match self {
@@ -1483,19 +1493,21 @@ impl Remote {
         if !self.drawing_state() {
             return Some(msg);
         }
-        let input = match msg {
-            ClientMsg::Input(input) => input,
-            ClientMsg::Paste(wire::Paste::Text(text)) => wire::Input::Text(text),
-            other => return Some(other),
-        };
         let measure = self.measure.clone();
-        let out = self
-            .state
-            .get_mut()
-            .as_mut()
-            .map(|state| state.input(&input, measure.as_ref()))
+        let out =
+            match msg {
+                ClientMsg::Input(input) => (self.state.get_mut().as_mut())
+                    .map(|state| state.input(&input, measure.as_ref())),
+                ClientMsg::Paste(wire::Paste::Text(text)) => (self.state.get_mut().as_mut())
+                    .map(|state| state.paste(&text, measure.as_ref())),
+                other => return Some(other),
+            }
             .unwrap_or_default();
         self.state_out(out);
+        // The window says its pointer, where a frame window's server would send it.
+        if let Some(state) = self.state.get_mut().as_ref() {
+            self.pointer = state.pointer();
+        }
         self.changed = true;
         None
     }
@@ -3042,6 +3054,29 @@ mod tests {
         until_drawn(&mut space, "row 70");
     }
 
+    /// A state window takes the pointer's moves itself, so it says the pointer's shape, as a
+    /// frame window's server does: the terminal sets it by OSC 22 as it does a frame's.
+    #[test]
+    fn a_state_window_says_its_pointer_over_the_file_and_the_tree() {
+        let text: String = (1..=20).map(|n| format!("row {n}\n")).collect();
+        let (_dir, _core, mut space) = state_window(&text);
+        until_drawn(&mut space, "row 5");
+        let moved = |space: &mut Space, x: u16, y: u16| {
+            space.handle(Event::Mouse(MouseEvent {
+                kind: MouseKind::Move,
+                x,
+                y,
+                fine_x: f32::from(x) + 0.5,
+                fine_y: f32::from(y) + 0.5,
+                mods: Default::default(),
+            }));
+            space.pointer()
+        };
+        // Over the file, after the tree at the left, then over the tree's rows.
+        assert_eq!(moved(&mut space, 50, 4), "text", "{}", drawn(&space));
+        assert_eq!(moved(&mut space, 3, 2), "pointer", "{}", drawn(&space));
+    }
+
     /// Typing just after the window is made shorter lands where the caret is, scrolled
     /// down a file: the restart PTY test lost "small " typed after its resize now and then.
     #[test]
@@ -3241,6 +3276,7 @@ mod tests {
                 version: wire::state::VERSION,
                 epoch: 1,
                 kinds: vec!["Shell".into()],
+                minor: 0,
             }))
             .unwrap();
         server.send(&snapshot(1, unknown())).unwrap();

@@ -949,6 +949,11 @@ impl CellixView {
         } else if let Some(next) = self.next_change(grid) {
             ui.ctx().request_repaint_after(next);
         }
+        // Painted where the person sees it: a state window's question in it can be answered
+        // (Codex's batch 8 review, 6).
+        if !self.stale {
+            self.state_presented();
+        }
         // Painted: the frame it shows is acknowledged as the next update starts, once this
         // update's input has gone.
         self.painted = true;

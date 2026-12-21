@@ -6,8 +6,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cellix_wire::state::{
-    Change, Chunk, Delta, Folder, Head, Lines, Object, ObjectId, Question, Run, Shell, Snapshot,
-    Start, Watch, break_ends, ends_with_break, without_break,
+    Change, Chunk, Delta, Folder, Head, Lines, Match, Object, ObjectId, Question, Run, Shell,
+    Snapshot, Start, Watch, break_ends, ends_with_break, without_break,
 };
 
 mod folders;
@@ -105,6 +105,16 @@ pub struct Doc {
     /// How held lines are coloured, by line, as the server's highlighter read them: only
     /// lines held, so the server, which knows what it sent, knows what's kept.
     colours: BTreeMap<u32, Vec<Run>>,
+    /// Where Find found its words, as the server last said (1.33).
+    pub searched: Option<Searched>,
+}
+
+/// What Find found in a document at a revision, or why a regular expression found nothing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Searched {
+    pub revision: u64,
+    pub matches: Vec<Match>,
+    pub invalid: Option<String>,
 }
 
 impl Doc {
@@ -116,6 +126,7 @@ impl Doc {
             held: Vec::new(),
             coming: Vec::new(),
             colours: BTreeMap::new(),
+            searched: None,
         }
     }
 
@@ -517,6 +528,8 @@ pub struct Replica {
     /// The last `Act` serial the server has taken in.
     pub through: u64,
     pub kinds: Vec<String>,
+    /// The server's minor version, from its start: 0 from one before 1.33.
+    pub minor: u16,
     pub shell: Shell,
     docs: HashMap<ObjectId, Doc>,
     /// The tree's folders this window opened and has been sent (1.16).
@@ -559,6 +572,11 @@ pub struct Applied {
     pub copies: Vec<(ObjectId, String)>,
     /// Compass came or changed (1.32).
     pub compass: bool,
+    /// The document this window's `OpenFrom` opened, and the line to put its caret on
+    /// (1.33).
+    pub opened: Option<(ObjectId, Option<u32>)>,
+    /// Documents whose Find matches came (1.33).
+    pub searched: Vec<ObjectId>,
     /// The batch's splices in order, for the window's own unconfirmed edits to follow.
     pub splices: Vec<Splice>,
 }
@@ -579,6 +597,7 @@ impl Replica {
         Self {
             epoch: start.epoch,
             kinds: start.kinds.clone(),
+            minor: start.minor,
             started: true,
             ..Self::default()
         }
@@ -1052,6 +1071,25 @@ impl Replica {
                     }
                 }
                 Change::Copy { id, text } => applied.copies.push((id, text)),
+                Change::Opened { id, line } => applied.opened = Some((id, line)),
+                Change::Matches {
+                    id,
+                    revision,
+                    matches,
+                    invalid,
+                } => {
+                    if let Some(doc) = staged(&mut work, &self.docs, id) {
+                        doc.searched = Some(Searched {
+                            revision,
+                            matches,
+                            invalid,
+                        });
+                        applied.searched.push(id);
+                        if !applied.docs.contains(&id) {
+                            applied.docs.push(id);
+                        }
+                    }
+                }
                 Change::Colours {
                     id,
                     revision,

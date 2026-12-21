@@ -133,6 +133,21 @@ impl Client {
         self.window.input(&mut self.replica, input, measure)
     }
 
+    /// Text pasted (`Window::paste`).
+    pub fn paste(&mut self, text: &str, measure: &dyn Measure) -> Vec<Out> {
+        self.window.paste(&mut self.replica, text, measure)
+    }
+
+    /// What the window last drew is on the person's screen now (`Window::presented`).
+    pub fn presented(&mut self) {
+        self.window.presented();
+    }
+
+    /// The pointer's shape over what's under it, as the frame route's server would say it.
+    pub fn pointer(&self) -> cellix_wire::Pointer {
+        self.window.pointer(&self.replica)
+    }
+
     /// The window's new size, and the lines it now wants.
     pub fn resize(&mut self, size: (u16, u16)) -> Vec<Out> {
         if self.window.size == size {

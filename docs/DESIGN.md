@@ -5642,14 +5642,20 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   filled and one that loses work in the error colour. A state window draws the first question
   the server sent over everything and, while it's up, gives it every key and press, as a frame
   window does. Each answer is an `Answer` act aimed at the question's id, so a press meant for
-  one question never answers another asked in its place. Esc answers with the button labelled
-  Cancel, since a state window has only the question's buttons to send.
-  `state_question_tests` checks both routes side by side. The frame route draws through it
-  too, and keeps on top what 0.39 made of a frame window's dialog: the record of each layout
-  drawn and shown (`DialogDrawn`), which keys and presses answer against, and the 300 ms an
-  answer that loses work waits, whose refused button the dialog draws dimmed (`Dialog::dimmed`).
-  The dialog's layout leaves out a row below the window on both routes, so none of its buttons
-  answers. A state window doesn't yet wait the 300 ms or say how long it has shown a question.
+  one question never answers another asked in its place. Its pick starts at the question's
+  `default`, the frame dialog's own starting pick, and Esc answers with its `cancel`, the button
+  that loses and allows nothing (Cancel, Keep control, OK, Don't allow); from a server before
+  1.30, which names neither, Enter waits for a pick the keys made and Esc takes only a Cancel.
+  Keys and presses answer only the question the client has put on the screen, at the size it
+  was drawn: one that came since, drawn but not yet presented, or a layout a resize moved,
+  takes the input and answers nothing. A paste is never an answer (Codex's batch 8 review, 4
+  and 6). `state_question_tests` checks both routes side by side. The frame route draws
+  through it too, and keeps on top what 0.39 made of a frame window's dialog: the record of
+  each layout drawn and shown (`DialogDrawn`), which keys and presses answer against, and the
+  300 ms an answer that loses work waits, whose refused button the dialog draws dimmed
+  (`Dialog::dimmed`). The dialog's layout leaves out a row below the window on both routes, so
+  none of its buttons answers. A state window doesn't yet wait the 300 ms or say how long it
+  has shown a question (#149).
 - Review is a component too (`cellix_components::review::View`): the changed files' column,
   the title row, the hunks' cards with their buttons, suggestions and notes, and where a press
   lands. The app's `review::Review` holds a `View` (through `Deref`) and fills it from git: it
@@ -5687,6 +5693,14 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   the language servers and their ways to install (`servers`; installing stays in the app's
   `install`), the agents Cellix knows (`agents`), and the person's own agents, the choices a
   setting can name and which file each setting is saved in (`settings`).
+- The Task page is a component (`cellix_components::agent_task::View`): the timeline, the
+  step's side with its plan, prompt, changed files, tests, comments and decisions, the
+  context bar, where a press lands and how each side scrolls. It draws from values: the tasks
+  (`cellix_wire::review::tasks`, which cellix-review works out from the log and re-exports),
+  what each turn changed and how full each session's context was. The app's `TaskPage` derefs
+  to it and keeps the reading: the log, git off the main thread and the agent's transcript.
+  What an agent is doing (`AgentState`, `AgentEvent`) is in `cellix_wire::agent`, which
+  cellix-agent re-exports.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as
@@ -5699,7 +5713,10 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   open the palette takes every key and press, under the question. A command picked goes as
   `Action::Command` by its id to the file in front. Select All and the next or previous tab
   are the window's own and send nothing. A state window lists only the commands whose work it
-  can show: those that edit or save the file in front and those it does itself. The rest open
+  can show: those that edit or save the file in front, those it does itself, and those that
+  work on the workspace (`commands::on_workspace`: the agents and the terminal, whose programs
+  its side pane shows). Those go to the shell, which runs them with or without a file open:
+  sent to the file in front, an empty window had nowhere to send Open Codex. The rest open
   surfaces of the server's own view, or act on its process, as Quit would. It can't know what
   the server can run now, so it lists those commands whether or not the file takes them, and
   the server's refusal is said on the status row. The commands picked lately are the window's
@@ -5720,7 +5737,9 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   in the next egui frame, with nothing asked of the server on the way. A reconnect keeps the
   last grid shown, stale, until the new link draws. A program's pictures come as the frame
   route's bitmaps: both windows put the pixels they hold into the drawn grid by id
-  (`Held::fill`), and Desktop draws again when a bitmap comes or is let go of.
+  (`Held::fill`), and Desktop draws again when a bitmap comes or is let go of. The pointer's shape
+  is the window's (`Client::pointer`), read after each input it takes, since the server never
+  hears a state window's moves.
 - A program's screen travels as rows of runs of one look (`state::program`), with colours as
   the program named them, so the window's theme decides what they look like.
   `cellix_components::terminal::draw_rows` is the one painter of terminal rows; the frame
@@ -5872,6 +5891,47 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   side pane is the frame, the side sheet starting half way into it, a gap as the frame
   route's. The side pane's program stands a column clear of the window's edge as well as of
   its line. On cells there are no sheets: the line between them stays a hairline.
+- **The pointer.** A state window takes the pointer's moves itself, so it says the pointer's
+  shape (`state::Client::pointer`), as a frame window's server sends `ServerMsg::Pointer`,
+  by the frame route's rules (`App::pointer`): a bar over the editor's text and a program's,
+  a hand over the tab rows and the tree, the two-way arrow on the side pane's line and while
+  it's dragged, and the arrow elsewhere and under a question or the palette. Clients read it
+  after each input: the terminal client sets it by OSC 22 as it does a frame's, and Desktop
+  sets its cursor.
+- **Opening what a program's output names (1.33).** A Ctrl or Cmd press on the side pane's
+  program opens what its output names there, as a Ctrl+press does on frames, even in a
+  program that takes the mouse. The window reads the words (`ProgramPart::named_at`) with
+  the frame route's own finders, now in `cellix_components::links`: the cell's own link
+  (OSC 8), then a web address, then a file and its line. A path printed past the row's edge
+  is read whole: the wire marks no wrap, so a row that fills every column is taken to run
+  on. It sends `Action::OpenFrom { name, line }` on the program. The server opens a web
+  address as a page, as frames do, and reads a file from the program's folder, then the
+  one it started in, then the workspace's (`App::state_open_from`, as `session_file`). It
+  tells the window which document it opened with `Change::Opened { id, line }`, to that
+  window alone, because only the server knows which file the name meant. The window puts it
+  in front, once the shell lists it, with its caret on the line, a line out of view
+  brought to the middle, and the keys go to it. A name that is no file is refused and said.
+  With Ctrl or Cmd held the pointer is a hand over a web address or a word that looks like
+  a file (a folder, a line or an ending). The window can't ask whether the file is there,
+  as frames do, so the server's refusal says so instead. `Start.minor` (1.33) tells the
+  window the server's minor, 0 from an older one. A window under a server before 1.33 asks
+  for the file to open from the workspace's folder (`Action::Open`), without the line, and
+  says it can't open links.
+- **Find in a file (1.33).** Ctrl+F (Cmd+F) opens the frame route's Find bar at the top right
+  of the pane with the keyboard, holding the selection's words where they're on one line. Its
+  state and drawing are `cellix_components::find`, which the frame route draws through too, so
+  the two bars are one. A state window holds only the lines it shows, so the server finds:
+  the words and switches go as `Action::Search` on the document, and the server answers that
+  window alone with `Change::Matches { revision, matches, invalid }`, each match from a line
+  and column in chars to another, and again after each edit, as the frame route finds again
+  (`Watched.search`). Matches it sent before it took the search are of the one before, so
+  the window waits for a batch that took it. The first at or after the caret is selected and
+  counted, "2 of 3", the others marked in the found colour, the one it's on in the current
+  match's. Enter and Shift+Enter, Down and Up, and the bar's arrows go round them, a match out
+  of view brought to the middle; Alt+C, Alt+W and Alt+R flip the switches. A press in the
+  text gives the file the keyboard with the bar staying, and Esc closes it and stops the
+  server looking. The bar looks through whichever file is in front. It finds and doesn't
+  replace yet, so it has no chevron. A server before 1.33 says it can't find in files.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs, the text of plain documents and its
