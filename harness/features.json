@@ -15595,5 +15595,12 @@
     "title": "A server older than 1.28 is sent no numbered tab key",
     "test": "a_numbered_tabs_key_is_sent_only_to_a_server_that_reads_it",
     "passes": true
+  },
+  {
+    "id": "server-ends-its-git-helpers",
+    "milestone": 17,
+    "title": "A git Cellix reads with never outlives what asked: a file's history past its time is ended with what it started, and a server ends every git it started as it stops, and starts no more",
+    "test": "a_git_never_outlives_what_asked_for_it",
+    "passes": true
   }
 ]

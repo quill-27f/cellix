@@ -200,6 +200,9 @@ pub fn run_after(root: &Path, wait: Option<Duration>) -> io::Result<()> {
             Ok(core)
         },
     );
+    // Nothing it started runs on once it has stopped: a git reading a file's history, slow on
+    // a loaded machine, ran on 30 s after (claude-2, 0.39).
+    cellix_review::end_helpers();
     // The route lets the socket go with the server, whoever is still attached to it.
     stop.store(true, Ordering::SeqCst);
     let deadline = Instant::now() + LET_GO;

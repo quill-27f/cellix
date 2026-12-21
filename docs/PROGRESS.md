@@ -6173,3 +6173,18 @@ Done:
 - claude-ports' verify on 2c3f52d4 failed a job that passed (exit 70): "reading pid 40987's program failed, errno 2". One of this user's processes, started during the job, was listed and read, then ended before its program was read. A process that is exiting fails `proc_pidpath` (and the folder read) with ENOENT, not ESRCH, and the reaper took any errno but ESRCH or EPERM as a read it couldn't trust.
 - `MacOS._failed` now reads the process again on any other errno. Gone, or a zombie, it is gone, as ESRCH already was. Still running, it is unsure as before, so a live process whose program can't be read stays unproven. The details read itself isn't read again.
 - Red first: new `Vanished` tests in `harness/test_guard_reap.py`. A stand-in libproc ends the process inside `proc_pidpath` (or the folder read) and fails with ENOENT. The program read, the folder read and a whole look (`snapshot`) failed on the old reaper, as in claude-ports' log; the fix passes them 5 runs of 5. A process still running that gives ENOENT stays Unsure. The whole reap suite passes, 50 tests.
+
+## 2026-12-21 · A server's git helpers never outlive it (claude-desk, 0.39 release fix)
+
+claude-harness' verify of 11c failed `current_cli_paints_file_contents_through_the_terminal_widget`
+in Desktop: `Served`'s drop found `git -C <tmp> log --follow --name-only ... -- sample.txt`
+still running 30 s after its server said it had stopped, under load 6 with swap near full. The
+Timeline reads a file's history on a thread of its own, and nothing ended its git. Now each git
+`cellix-review` runs is in a process group of its own and registered while it runs; a file's
+history has 20 s (`HISTORY_MOST`), past which its group is ended and the file shows none; and
+`end_helpers`, which `cellix serve` calls as soon as its server has stopped, ends every group
+still running and starts no git after. Red first with a stand-in git that sleeps:
+`a_git_never_outlives_what_asked_for_it` (the read waited 30 s). Not covered: Windows, whose
+children aren't in a group to end (paused); git run once for a person's action (commit, push,
+stash, conflicts), which isn't through this helper; and a Cellix running without a server,
+which doesn't end its gits as it quits.

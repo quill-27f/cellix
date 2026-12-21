@@ -1572,7 +1572,10 @@ and one where there are pixels, where a hairline is a stroke: two lanes there pu
 three columns in, not five, and the space the graph takes from a narrow sidebar's words is
 what the user asked about on 27 November 2026. A commit opens to its files under it; a file
 opens the diff view against the commit's first parent. The open file's commits are the
-Explorer's Timeline.
+Explorer's Timeline. Every git Cellix reads with runs in a process group of its own, and a
+file's history is given 20 s: past that it's ended, with what it started, and the file shows
+none. A server ends every git it started as it stops, and starts no more, so none outlives it
+(a slow `git log --follow` ran on 30 s after one said it had stopped).
 
 The branches and tags at a commit stand before its message as chips, as VS Code's graph has
 them: each name in its commit's lane colour on a wash of it, in a chip's words and at a

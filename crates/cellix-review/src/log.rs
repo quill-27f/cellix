@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::git::{Change, git, parse_name_status};
+use crate::git::{Change, git, git_within, parse_name_status};
 
 /// One commit, as a history list shows it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -93,6 +93,21 @@ pub fn log(root: &Path, limit: usize, all: bool) -> Vec<Commit> {
 
 /// Commits that changed one file, newest first, following it through renames.
 pub fn file_history(root: &Path, path: &Path, limit: usize) -> Vec<Commit> {
+    file_history_within(root, path, limit, HISTORY_MOST)
+}
+
+/// How long a file's history may take to read: `--follow` walks every commit, and one that
+/// takes longer is ended, and the file shows none, rather than run on beside what asked.
+pub const HISTORY_MOST: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// `file_history`, given at most `most`.
+#[doc(hidden)]
+pub fn file_history_within(
+    root: &Path,
+    path: &Path,
+    limit: usize,
+    most: std::time::Duration,
+) -> Vec<Commit> {
     let format = format!("--format=%x1e{FIELDS}");
     let count = format!("-n{limit}");
     let file = path.to_string_lossy();
@@ -105,7 +120,7 @@ pub fn file_history(root: &Path, path: &Path, limit: usize) -> Vec<Commit> {
         "--",
         &file,
     ];
-    git(root, &args).map_or_else(Vec::new, |o| parse(&o))
+    git_within(root, &args, Some(most)).map_or_else(Vec::new, |o| parse(&o))
 }
 
 /// The files a commit changed, against its first parent.
