@@ -1,0 +1,130 @@
+//! The menu a secondary press opens on what a program's output names, as on frames: Open Link
+//! and Copy Link on a web address, Open File and Copy Path on a file's name. It is the frame
+//! route's own menu (`crate::menu`), drawn over the window and taking its keys and presses
+//! while it's open.
+
+use cellix_input::{Key, KeyEvent};
+use cellix_render::{Measure, Rect};
+use cellix_wire::{Input, MouseKind};
+
+use super::{Named, Out, Window};
+use crate::menu::{Choice, Item, Menu, Outcome};
+use crate::state::replica::Replica;
+
+/// What a row of a link's menu does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LinkPick {
+    /// Opens it, as a Ctrl+press on it does.
+    Open(Named),
+    /// Puts these words on the clipboard, saying so.
+    Copy(String, &'static str),
+    /// A link's menu has none; what a submenu's row would hold.
+    Submenu,
+}
+
+impl Choice for LinkPick {
+    fn submenu() -> Self {
+        LinkPick::Submenu
+    }
+
+    fn is_submenu(&self) -> bool {
+        matches!(self, LinkPick::Submenu)
+    }
+}
+
+/// A link's menu: its two rows, as the frame route's `link_items`.
+fn items(named: Named) -> Vec<Item<LinkPick>> {
+    let (open, copy, words, copied) = match &named {
+        Named::Web(address) => ("Open Link", "Copy Link", address.clone(), "Copied the link"),
+        Named::File(file, _) => ("Open File", "Copy Path", file.clone(), "Copied the path"),
+    };
+    vec![
+        Item::new(open, LinkPick::Open(named)),
+        Item::new(copy, LinkPick::Copy(words, copied)),
+    ]
+}
+
+impl Window {
+    /// A secondary press at `(x, y)` on the side pane's program: on what its output names, a
+    /// web address or what looks like a file, its menu opens under the pointer, as on frames.
+    /// Whether a file is there is the server's to say, when it's opened. False elsewhere.
+    pub(super) fn open_link_menu(
+        &mut self,
+        replica: &Replica,
+        (x, y): (f32, f32),
+        measure: &dyn Measure,
+    ) -> bool {
+        let Some(named) = self.named_at(replica, x, y).filter(Named::looks_openable) else {
+            return false;
+        };
+        let screen = Rect::new(0, 0, self.size.0, self.size.1);
+        let at = (x.max(0.0) as u16, y.max(0.0) as u16 + 1);
+        self.menu = Some(Menu::new(at, items(named), measure, screen));
+        true
+    }
+
+    /// Input while a link's menu is open: it takes every key and press, as a frame window's
+    /// does. A press on a row, or Enter on the one picked, does what it says; Esc, or a press
+    /// outside, closes it. Another secondary press closes it and is taken afresh.
+    pub(super) fn menu_input(&mut self, replica: &Replica, input: &Input) -> Option<Vec<Out>> {
+        let menu = self.menu.as_mut()?;
+        let outcome = match input {
+            Input::Mouse {
+                kind: MouseKind::Move,
+                x,
+                y,
+                ..
+            } => {
+                // A menu takes the pointer: nothing under it is lit by it, as on frames.
+                menu.hover(x.max(0.0) as u16, *y);
+                self.hover = None;
+                return Some(Vec::new());
+            }
+            Input::Mouse {
+                kind: MouseKind::Left,
+                x,
+                y,
+                ..
+            } => menu.click(x.max(0.0) as u16, *y),
+            Input::Mouse {
+                kind: MouseKind::Right,
+                ..
+            } => {
+                self.menu = None;
+                return None;
+            }
+            Input::Mouse { .. } => return Some(Vec::new()),
+            Input::Key { key, mods, .. } => {
+                let KeyEvent { key, .. } = cellix_wire::key_event(*key, *mods);
+                menu.key(key)
+            }
+            // A row's own key picks it, as a typed letter.
+            Input::Text(text) => match text.chars().collect::<Vec<_>>()[..] {
+                [c] if !c.is_control() => menu.key(Key::Char(c)),
+                _ => Outcome::Stay,
+            },
+        };
+        Some(match outcome {
+            Outcome::Chose(pick) => {
+                self.menu = None;
+                self.pick_from_menu(replica, pick)
+            }
+            Outcome::Stay => Vec::new(),
+            Outcome::Outside => {
+                self.menu = None;
+                Vec::new()
+            }
+        })
+    }
+
+    fn pick_from_menu(&mut self, replica: &Replica, pick: LinkPick) -> Vec<Out> {
+        match pick {
+            LinkPick::Open(named) => self.open_from(replica, named),
+            LinkPick::Copy(words, copied) => {
+                self.said = Some(copied.into());
+                vec![Out::Clipboard(words)]
+            }
+            LinkPick::Submenu => Vec::new(),
+        }
+    }
+}

@@ -649,3 +649,68 @@ fn the_palette_starts_a_terminal_in_a_window_with_no_file() {
     });
     assert_eq!(core.app().state_shell().programs.len(), 1);
 }
+
+/// A plain secondary press on a web address a program printed opens the link's menu under the
+/// pointer, Open Link and Copy Link, as on frames (Desktop's pointer tests on the state route
+/// waited for it). Copy Link puts the address on the clipboard; Open Link has the server open
+/// it, as a Ctrl+press does.
+#[test]
+fn a_secondary_press_on_a_programs_link_opens_its_menu() {
+    use cellix_wire::{Input, Mods, MouseKind};
+
+    let (_dir, mut core) = two_files();
+    core.app_mut().start_stand_in(
+        "Codex",
+        "echo 'see https://example.com/term/a now'; sleep 60",
+    );
+    // Wide enough for the side pane to show the whole line.
+    let mut client = StateClient::attach(&mut core, (160, 30));
+    let address = "https://example.com/term/a";
+    settle_until(&mut core, &mut [&mut client], |c| {
+        text_of(&c[0].grid).contains(address)
+    });
+    let shown = text_of(&client.grid);
+    let (y, row) = (shown.lines().enumerate())
+        .find(|(_, row)| row.contains(address))
+        .unwrap();
+    let x = row[..row.find(address).unwrap()].chars().count() + 4;
+    let mouse = |client: &mut StateClient, kind, (x, y): (usize, usize)| {
+        client.input(Input::Mouse {
+            kind,
+            steps: 1,
+            x: x as f32 + 0.5,
+            y: y as f32 + 0.5,
+            mods: Mods::default(),
+        });
+    };
+
+    mouse(&mut client, MouseKind::Right, (x, y));
+    settle(&mut core, &mut [&mut client]);
+    let shown = text_of(&client.grid);
+    assert!(
+        shown.contains("Open Link") && shown.contains("Copy Link"),
+        "{shown}"
+    );
+    let menu = client.state.window.menu.as_ref().unwrap().area();
+    mouse(
+        &mut client,
+        MouseKind::Left,
+        (usize::from(menu.x) + 2, usize::from(menu.y) + 1),
+    );
+    assert_eq!(client.copied.last().map(String::as_str), Some(address));
+    assert!(client.state.window.menu.is_none());
+
+    mouse(&mut client, MouseKind::Right, (x, y));
+    let menu = client.state.window.menu.as_ref().unwrap().area();
+    mouse(
+        &mut client,
+        MouseKind::Left,
+        (usize::from(menu.x) + 2, usize::from(menu.y)),
+    );
+    settle(&mut core, &mut [&mut client]);
+    assert!(
+        client.state.window.said.is_none(),
+        "{:?}",
+        client.state.window.said
+    );
+}

@@ -5939,6 +5939,16 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   does), and once nothing completes the word typed so far it doesn't ask again as the word
   grows, since ranking matches its letters in order. The language server's words are the frame
   route's alone yet.
+- **A link's menu in a program's output.** A plain secondary press on what a program's output
+  names opens the frame route's link menu under the pointer: Open Link and Copy Link on a web
+  address, Open File and Copy Path on a word that looks like a file. The menu is the frame
+  route's own: `Menu` and `Item` moved to `cellix_components::menu`, generic over what a row
+  does (`Choice`); the frame route's `Action` stays in `cellix`, which names
+  `Menu<Action>` as before. A state window's rows are `LinkPick`. Open goes to the server as a
+  Ctrl+press does (`OpenFrom`), so a name that is no file is refused and said then, as the
+  window can't ask beforehand; Copy Path copies the name as printed, where frames copy the
+  file's whole path. While it's open the menu takes every key and press, the pointer is the
+  arrow and nothing under it lights, as on frames. No wire change.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs, the text of plain documents and its

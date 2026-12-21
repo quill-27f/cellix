@@ -3294,3 +3294,113 @@ fn typing_a_word_asks_the_server_what_completes_it_and_tab_puts_the_picked_one_i
     f.key(Key::Char('z'), false);
     assert_eq!(asks(&f).len(), asked_before + 1);
 }
+
+/// A secondary press on a web address in a program's output opens the frame route's menu under
+/// the pointer, with Open Link and Copy Link, as on frames; on what looks like a file, Open
+/// File and Copy Path. Open Link asks the server to open it, as a Ctrl+press does, and Copy
+/// Link puts it on the clipboard. While it's open the menu takes the keys: Down and Enter pick,
+/// Esc closes it. A secondary press on a plain word opens none.
+#[test]
+fn a_secondary_press_on_a_link_in_a_programs_output_opens_its_menu() {
+    use cellix_wire::state::program::{Line, Row, Span};
+    let mut f = with_program();
+    f.replica.minor = 33;
+    let generation = (f.sent.iter().rev())
+        .find_map(|m| match m {
+            ClientMsg::Watch(w) if w.id == PROGRAM => Some(w.generation),
+            _ => None,
+        })
+        .unwrap();
+    let line = |at, text: &str| Line {
+        at,
+        row: Row {
+            spans: vec![Span {
+                text: text.into(),
+                ..Span::default()
+            }],
+        },
+    };
+    f.batch(
+        0,
+        vec![Change::Lines {
+            id: PROGRAM,
+            generation,
+            lines: vec![
+                line(1, "see https://example.com/term/a now"),
+                line(2, "error at src/b.txt:3 here"),
+            ],
+        }],
+    );
+    let body = f.window.layout().side.unwrap().body;
+    let at = |column: u16, line: u16| (body.x + column, body.y + line);
+    let mouse = |f: &mut Fixture, kind, (x, y): (u16, u16)| {
+        f.input(Input::Mouse {
+            kind,
+            steps: 1,
+            x: f32::from(x) + 0.5,
+            y: f32::from(y) + 0.5,
+            mods: Mods::default(),
+        });
+    };
+    let labels = |f: &Fixture| f.window.menu.as_ref().map(|m| m.labels());
+
+    mouse(&mut f, MouseKind::Right, at(10, 1));
+    assert_eq!(
+        labels(&f),
+        Some(vec!["Open Link".to_string(), "Copy Link".to_string()])
+    );
+    f.draw();
+    let area = f.window.menu.as_ref().unwrap().area();
+    assert_eq!(area.y, at(10, 1).1 + 1, "under the pointer");
+    assert!(f.row(area.y).contains("Open Link"), "{}", f.row(area.y));
+    assert!(f.row(area.y + 1).contains("Copy Link"));
+    mouse(&mut f, MouseKind::Move, (area.x + 2, area.y));
+    assert_eq!(
+        f.window.pointer(&f.replica),
+        cellix_wire::Pointer::Default,
+        "the arrow, as over a frame's menu"
+    );
+
+    // A press on Copy Link.
+    mouse(&mut f, MouseKind::Left, (area.x + 2, area.y + 1));
+    assert_eq!(
+        f.copied.last().map(String::as_str),
+        Some("https://example.com/term/a")
+    );
+    assert!(f.window.menu.is_none());
+    assert_eq!(f.window.said.as_deref(), Some("Copied the link"));
+
+    // Down and Enter on Open Link: the server opens it, as for a Ctrl+press.
+    mouse(&mut f, MouseKind::Right, at(10, 1));
+    let sent = f.acts().len();
+    f.key(Key::Down, false);
+    f.key(Key::Enter, false);
+    let act = f.acts().last().copied().cloned().unwrap();
+    assert_eq!(f.acts().len(), sent + 1);
+    assert_eq!(
+        (act.target, act.action),
+        (
+            PROGRAM,
+            Action::OpenFrom {
+                name: "https://example.com/term/a".into(),
+                line: None
+            }
+        )
+    );
+    assert!(f.window.menu.is_none());
+
+    // A file's name, and Esc.
+    mouse(&mut f, MouseKind::Right, at(12, 2));
+    assert_eq!(
+        labels(&f),
+        Some(vec!["Open File".to_string(), "Copy Path".to_string()])
+    );
+    let sent = f.acts().len();
+    f.key(Key::Esc, false);
+    assert!(f.window.menu.is_none());
+    assert_eq!(f.acts().len(), sent, "Esc only closes it");
+
+    // A plain word.
+    mouse(&mut f, MouseKind::Right, at(1, 1));
+    assert!(f.window.menu.is_none());
+}

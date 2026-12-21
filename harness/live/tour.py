@@ -105,6 +105,9 @@ EXPECT = {
     "108-state-suggest": "word",
     "108-state-suggest-light": "word",
     "108-frame-suggest": "word",
+    "108-state-link-menu": "Copy Link",
+    "108-state-link-menu-light": "Copy Link",
+    "108-frame-link-menu": "Copy Link",
     "108-terminal-ask-hover": "FAILED",
     "108-terminal-find": "FAILED",
     "108-terminal-find-first": "1 of ",
@@ -5488,6 +5491,20 @@ with scene_home.tour_root(binary) as made:
             shoot(name, suggest, CODE_FILE, env={**in_shell(cache), "CELLIX_STATE": "on"}, **light)
     with tempfile.TemporaryDirectory(prefix="cx") as cache:
         shoot("108-frame-suggest", suggest, CODE_FILE, env=in_shell(cache))
+    # A secondary press on a web address a terminal printed: the link's menu under the
+    # pointer, Open Link and Copy Link, on the state route as on frames. The command spells
+    # the address apart, so only the output names it whole.
+    link_menu = [["keys", CTRL("j")], ["wait", 1.5],
+                 ["keys", "printf 'see https://%s now\\n' example.com/term/a\r"],
+                 ["until", "https://example.com/term/a"],
+                 ["right", ["https://example.com/term/a", 6]], ["until", "Copy Link"], ["wait", 0.5]]
+    for name, light in (("108-state-link-menu", {}),
+                        ("108-state-link-menu-light", {"background": "eff1f5"})):
+        with tempfile.TemporaryDirectory(prefix="cx") as cache:
+            shoot(name, link_menu, CODE_FILE, size="150x44",
+                  env={**in_shell(cache), "CELLIX_STATE": "on"}, **light)
+    with tempfile.TemporaryDirectory(prefix="cx") as cache:
+        shoot("108-frame-link-menu", link_menu, CODE_FILE, size="150x44", env=in_shell(cache))
     shoot("108-terminal-ask-hover", [*selected, ["move", *OUTPUT_ASK], ["wait", 0.4]], CODE_FILE,
           size="150x44", env=in_shell(caches[1]))
     # Find, with the keyboard in the terminal: what it printed is searched and marked.

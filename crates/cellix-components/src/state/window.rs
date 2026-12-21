@@ -9,6 +9,7 @@
 
 mod chrome;
 mod finding;
+mod link_menu;
 mod palette;
 mod pane;
 mod prediction;
@@ -26,6 +27,7 @@ use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind, Pointer};
 
 pub use chrome::Chrome;
 pub use finding::Finding;
+pub use link_menu::LinkPick;
 pub use palette::Palette;
 pub use pane::{DocView, Pane, Place};
 pub use prediction::{Pending, Prediction};
@@ -161,6 +163,8 @@ pub struct Window {
     pub finding: Option<Finding>,
     /// Words that complete the one being typed, while asked for or shown (1.33).
     pub suggesting: Option<Suggesting>,
+    /// The menu a secondary press opened on what a program's output names, while it's open.
+    pub menu: Option<crate::menu::Menu<LinkPick>>,
     /// Where it stood on the server before, to stand there again once this one lists its
     /// tabs.
     kept: Option<Kept>,
@@ -245,6 +249,7 @@ impl Window {
             palette: Palette::default(),
             finding: None,
             suggesting: None,
+            menu: None,
             kept: None,
             waiting: Vec::new(),
             waiting_for: None,
@@ -839,6 +844,10 @@ impl Window {
             crate::suggest::draw(grid, area, list, self.hover, &theme);
             self.hits.insert(0, (area, Hit::Suggest));
         }
+        // A link's menu, over everything but the palette and the question, as on frames.
+        if let Some(menu) = &self.menu {
+            menu.draw(grid, menu.pointer, &theme);
+        }
         let hover = self.hover.map(|(x, _)| (x, self.pointer.1));
         let screen = self.palette_screen(measure);
         (self.palette).draw(grid, screen, hover, (measure, &theme));
@@ -850,7 +859,7 @@ impl Window {
     /// The pointer for what's under it, as the frame route's (`App::pointer`): a bar over the
     /// editor's text and a program's, a hand over what a press acts on (the tab rows and the
     /// tree), the two-way arrow on the side pane's line and while it's dragged, and the arrow
-    /// elsewhere and while a question or the palette stands over the window. Clients ask for
+    /// elsewhere and while a question, the palette or a menu stands over the window. Clients ask for
     /// it after each input.
     pub fn pointer(&self, replica: &Replica) -> Pointer {
         if self.side.dragging {
@@ -859,7 +868,7 @@ impl Window {
         let Some((x, y)) = self.hover else {
             return Pointer::Default;
         };
-        if question::asked(replica).is_some() || self.palette.is_open() {
+        if question::asked(replica).is_some() || self.palette.is_open() || self.menu.is_some() {
             return Pointer::Default;
         }
         let layout = self.layout();
@@ -960,8 +969,13 @@ impl Window {
             out.extend(self.watch(replica));
             return out;
         }
+        // A link's menu takes every key and press while it's open.
+        if let Some(mut out) = self.menu_input(replica, input) {
+            out.extend(self.watch(replica));
+            return out;
+        }
         // The side pane's, after the question's and the palette's, before the editor's.
-        if let Some(mut out) = self.side_input(replica, input) {
+        if let Some(mut out) = self.side_input(replica, input, measure) {
             self.lay_out();
             self.clamp(replica);
             out.extend(self.watch(replica));
@@ -1070,7 +1084,12 @@ impl Window {
     /// there; keys while it has the keyboard; and presses,
     /// the wheel and drags over it, or on the line beside it. A press elsewhere gives the
     /// keyboard back to the editor. None for what's the editor's.
-    fn side_input(&mut self, replica: &mut Replica, input: &Input) -> Option<Vec<Out>> {
+    fn side_input(
+        &mut self,
+        replica: &mut Replica,
+        input: &Input,
+        measure: &dyn Measure,
+    ) -> Option<Vec<Out>> {
         if let Input::Key {
             key: Key::Char('j'),
             mods,
@@ -1120,6 +1139,12 @@ impl Window {
                             Some(named) => self.open_from(replica, named),
                             None => Vec::new(),
                         })
+                    }
+                    // On what the output names, its menu, as a secondary press on frames.
+                    MouseKind::Right
+                        if over_body && self.open_link_menu(replica, (*x, *y), measure) =>
+                    {
+                        Some(Vec::new())
                     }
                     MouseKind::Left => match self.hit(at.0, at.1) {
                         Some(Hit::SideLine) => {

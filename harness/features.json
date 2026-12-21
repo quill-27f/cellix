@@ -15742,5 +15742,19 @@
     "title": "Over a Desktop state window the pointer is the window's own shape for where the mouse is (text over a file's words, a hand over its tab and the tree), at once over a link 300 ms slow each way (#111)",
     "test": "desktop_state_window_takes_its_pointer_from_the_window_at_once",
     "passes": true
+  },
+  {
+    "id": "state-window-link-menu",
+    "milestone": 17,
+    "title": "A secondary press on a web address or a file's name in a state window's program opens the frame route's link menu under the pointer (Open Link and Copy Link, Open File and Copy Path), which takes the keys and the pointer while it's open: Open asks the server as a Ctrl+press does, Copy puts it on the clipboard, Esc closes it",
+    "test": "a_secondary_press_on_a_link_in_a_programs_output_opens_its_menu",
+    "passes": true
+  },
+  {
+    "id": "state-server-link-menu",
+    "milestone": 17,
+    "title": "Through the server, a secondary press on an address a real program printed shows Open Link and Copy Link in a state window; Copy Link copies it and Open Link opens it without a refusal",
+    "test": "a_secondary_press_on_a_programs_link_opens_its_menu",
+    "passes": true
   }
 ]
