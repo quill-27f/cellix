@@ -20,6 +20,8 @@ GUARD = os.path.join(HERE, "guard.sh")
 # A quiet machine (guard-fakes/README.md): the guard admits a job at once whatever the real
 # machine's memory, load and disk, and these tests check its reaper, not its queue.
 QUIET = os.path.join(HERE, "guard-fakes")
+# A `ps` that says one marked process is resident at a set size, whatever the machine paged out.
+RSS = os.path.join(QUIET, "rss")
 
 
 def load_reap():
@@ -535,14 +537,17 @@ class Reap(unittest.TestCase):
         # What a PTY test drives runs in a session of its own: counted to the budget, a leak
         # there stops the job, whose group is stopped; what holds the memory apart from it is
         # listed with what it holds and the command that ends it, never signalled (claude-review
-        # of fb7c9285, N2).
-        big = ("python3 -I -c 'import os, time; os.setsid(); b = b\"x\" * (400 << 20); "
-               "time.sleep(60)'")
-        job = f"{big} & echo $! >> {self.pids}; sleep 30; exit 0"
+        # of fb7c9285, N2). `ps` says the child is resident at 400 MB: a real 400 MB, on a
+        # machine whose swap was full, read as 10 MB, and the job was never stopped (claude-2).
+        mark = f"held-apart-{os.getpid()}"
+        env = {**self.env(), "CELLIX_FAKE_RSS_MARK": mark, "CELLIX_FAKE_RSS_KB": str(400 << 10)}
+        env["PATH"] = f"{RSS}:{env['PATH']}"
+        held = f"python3 -I -c 'import os, time; os.setsid(); time.sleep(60)' {mark}"
+        job = f"{held} & echo $! >> {self.pids}; sleep 30; exit 0"
         with tempfile.TemporaryFile("w+") as err:
             ran = subprocess.run([GUARD, "--mem-mb", "200", "--label", "reaptest", "--",
                                   "sh", "-c", job], cwd=self.repo, stdout=subprocess.DEVNULL,
-                                 stderr=err, env=self.env(), timeout=150)
+                                 stderr=err, env=env, timeout=150)
             err.seek(0)
             said = err.read()
         [apart] = self.started()
@@ -554,7 +559,7 @@ class Reap(unittest.TestCase):
                            rf"started [^\n]*, holding (\d+) MB,[^\n]*; end it with: ([^\n]*)$",
                            said, re.M)
         self.assertEqual(len(found), 1, said)
-        self.assertGreater(int(found[0][0]), 300, said)
+        self.assertEqual(int(found[0][0]), 400, said)
         subprocess.run(["sh", "-c", found[0][1]], check=True)
         self.assertTrue(gone_within(apart))
 

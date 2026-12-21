@@ -1,0 +1,19 @@
+#!/bin/sh
+# The guard's `ps`, saying the process whose command ends with CELLIX_FAKE_RSS_MARK is resident
+# at CELLIX_FAKE_RSS_KB: what the guard counts and lists, whatever the machine has paged out.
+# Any other call, and every call without the mark, goes to the real ps.
+[ -n "${CELLIX_FAKE_RSS_MARK:-}" ] || exec /bin/ps "$@"
+marked='{ m = ENVIRON["CELLIX_FAKE_RSS_MARK"]; ends = substr($0, length($0) - length(m) + 1) == m }'
+case "$*" in
+  "-A -o pid=,ppid=,rss=")
+    /bin/ps -A -o pid=,ppid=,rss=,command= | awk "$marked"'
+      ends { $3 = ENVIRON["CELLIX_FAKE_RSS_KB"] }
+      { print $1, $2, $3 }' ;;
+  "-o rss= -p "*)
+    if /bin/ps -o command= -p "$4" 2>/dev/null | awk "$marked"' ends { f = 1 } END { exit !f }'; then
+      echo "$CELLIX_FAKE_RSS_KB"
+    else
+      exec /bin/ps "$@"
+    fi ;;
+  *) exec /bin/ps "$@" ;;
+esac
