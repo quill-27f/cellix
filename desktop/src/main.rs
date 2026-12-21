@@ -1227,6 +1227,8 @@ impl eframe::App for Desktop {
     }
 
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        #[cfg(all(feature = "visual", unix))]
+        visual::note_scale(ctx);
         #[cfg(target_os = "macos")]
         browser::market::tick(ctx);
         #[cfg(target_os = "macos")]

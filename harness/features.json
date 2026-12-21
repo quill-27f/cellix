@@ -11599,6 +11599,13 @@
     "passes": true
   },
   {
+    "id": "air-refuses-pictures-not-2x",
+    "milestone": 15,
+    "title": "Desktop's scenes say the scale of the screen they're drawn on beside each picture, and the air check refuses one that isn't 2x, saying why and how to take it again, before it measures or accepts anything",
+    "test": "air_refuses_a_picture_drawn_at_1x_and_says_why",
+    "passes": true
+  },
+  {
     "id": "review-list-order-and-air",
     "milestone": 15,
     "title": "Review's file list follows Source Control's order with one agent or none, and keeps a row of air under its header line",

@@ -1089,6 +1089,27 @@ fn settle(ctx: &Context, term: &mut Terminal) {
     }
 }
 
+/// Says beside the scene's picture, in `<picture>.scale`, the scale of the screen it's drawn on,
+/// as it changes: cellix-air measures in a 2x picture's pixels and refuses another, and a
+/// locked Mac draws a scene at 1x (43 findings that weren't there, 2026-12-21).
+pub(crate) fn note_scale(ctx: &Context) {
+    static NOTED: std::sync::Mutex<Option<f32>> = std::sync::Mutex::new(None);
+    let Some(scale) = ctx.native_pixels_per_point() else {
+        return;
+    };
+    let mut noted = NOTED.lock().unwrap();
+    if *noted == Some(scale) {
+        return;
+    }
+    *noted = Some(scale);
+    for name in ["EFRAME_SCREENSHOT_TO", "CELLIX_SCENE_CAPTURE"] {
+        if let Some(picture) = std::env::var_os(name) {
+            let beside = std::path::Path::new(&picture).with_extension("scale");
+            let _ = std::fs::write(beside, format!("{scale}\n"));
+        }
+    }
+}
+
 pub(crate) static CAPTURE_READY: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
