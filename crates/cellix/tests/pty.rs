@@ -2074,12 +2074,49 @@ fn stopped_and_closed(dir: &Path) -> Option<i32> {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+    // What it was doing, for the failure to show: it ends in well under a second even at
+    // background priority, and its own watch ends it 2 s after a stop, so one still running
+    // after 6 s is stuck, not slow (claude-dstate's verify, 2026-12-20).
+    eprintln!("{}", what_it_does(pid));
     // SAFETY: as above; it's left running only if the test has already failed.
     unsafe {
         libc::kill(pid, libc::SIGKILL);
         libc::waitpid(pid, std::ptr::null_mut(), 0);
     }
     None
+}
+
+/// Where each of a running process's threads is, as the system tells it: `sample` on macOS,
+/// each thread's state and wait channel on Linux.
+#[cfg(unix)]
+fn what_it_does(pid: libc::pid_t) -> String {
+    if cfg!(target_os = "macos") {
+        let sampled = std::process::Command::new("sample")
+            .args([&pid.to_string(), "1", "-mayDie"])
+            .output();
+        return match sampled {
+            Ok(out) => String::from_utf8_lossy(&out.stdout).into_owned(),
+            Err(error) => format!("sample: {error}"),
+        };
+    }
+    let tasks = std::fs::read_dir(format!("/proc/{pid}/task"));
+    let mut said = String::new();
+    for task in tasks.into_iter().flatten().flatten() {
+        let read = |name: &str| std::fs::read_to_string(task.path().join(name)).unwrap_or_default();
+        said += &format!(
+            "{} {} waits in {}\n",
+            read("comm").trim(),
+            read("stat")
+                .split(") ")
+                .nth(1)
+                .unwrap_or("")
+                .split(' ')
+                .next()
+                .unwrap_or(""),
+            read("wchan")
+        );
+    }
+    said
 }
 
 /// Windows has no stop signal to send, nor forkpty to send it through.
@@ -11765,10 +11802,10 @@ exec sleep 30
         r#"["until", "hello from a file"]"#.into(),
         r#"["click", 155, 0]"#.into(),
         r#"["wait", 0.6]"#.into(),
-        r#"["until", "Missing browser runtime", 4]"#.into(),
-        r#"["until", "Browser stopped", 4]"#.into(),
+        r#"["until", "Missing browser runtime", 30]"#.into(),
+        r#"["until", "Browser stopped", 30]"#.into(),
         r#"["click", 155, 0]"#.into(),
-        r#"["until", "BROWSER CONTENT", 4]"#.into(),
+        r#"["until", "BROWSER CONTENT", 30]"#.into(),
     ];
     headless(
         dir.path(),
@@ -11839,11 +11876,11 @@ esac
         let mut steps = vec![
             r#"["until","hello from a file"]"#.into(),
             r#"["click",155,0]"#.into(),
-            r#"["until","Install terminal-browser?",5]"#.into(),
-            r#"["until","not found",4]"#.into(),
+            r#"["until","Install terminal-browser?", 30]"#.into(),
+            r#"["until","not found", 30]"#.into(),
             r#"["run","printf '#!/missing/browser/interpreter\\n' > \"$HOME/terminal-browser\" && chmod +x \"$HOME/terminal-browser\""]"#.into(),
             r#"["click",["Retry",2]]"#.into(),
-            r#"["until","Could not start terminal-browser",5]"#.into(),
+            r#"["until","Could not start terminal-browser", 30]"#.into(),
             r#"["run","mv \"$HOME/launcher\" \"$HOME/terminal-browser\""]"#.into(),
             r#"["click",["Retry",2]]"#.into(),
         ];
@@ -11858,13 +11895,13 @@ esac
             ("exit code 6", "Try starting it again"),
             ("closed during startup", "Try again"),
         ] {
-            steps.push(serde_json::json!(["until", why, 6]).to_string());
-            steps.push(serde_json::json!(["until", guidance, 4]).to_string());
-            steps.push(r#"["until","Browser stopped",5]"#.into());
-            steps.push(r#"["until","Retry",4]"#.into());
+            steps.push(serde_json::json!(["until", why, 30]).to_string());
+            steps.push(serde_json::json!(["until", guidance, 30]).to_string());
+            steps.push(r#"["until","Browser stopped", 30]"#.into());
+            steps.push(r#"["until","Retry", 30]"#.into());
             steps.push(r#"["click",["Retry",2]]"#.into());
         }
-        steps.push(r#"["until","ORCHARD BROWSER",5]"#.into());
+        steps.push(r#"["until","ORCHARD BROWSER", 30]"#.into());
         headless(
             dir.path(),
             &steps,

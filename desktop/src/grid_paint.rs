@@ -682,6 +682,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("orchard");
         std::fs::create_dir(&folder).unwrap();
+        let _served = crate::tests::Served::new(&crate::tests::repo_cli(), &[&folder])
+            .env("HOME", dir.path())
+            .env("XDG_CACHE_HOME", dir.path());
         let words = "Gather 27 baskets by noon";
         std::fs::write(folder.join("shipment.txt"), words).unwrap();
         let mut command = std::process::Command::new(

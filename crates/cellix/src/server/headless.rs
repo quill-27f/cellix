@@ -18,6 +18,11 @@ extern "C" fn stop(_: libc::c_int) {
     crate::wake::poke();
 }
 
+/// Whether the process was asked to end, by SIGTERM or SIGINT, since `start_headless`.
+pub(crate) fn stopped() -> bool {
+    STOPPED.load(Ordering::Relaxed)
+}
+
 /// Prepare the server process before it starts accepting connections.
 pub fn start_headless() -> io::Result<()> {
     crate::wake::start_headless()?;

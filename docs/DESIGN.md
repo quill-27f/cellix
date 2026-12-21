@@ -4783,6 +4783,20 @@ separate design.
 When an upgrade replaces the program, Cellix asks the old server to save and step down
 before falling back to SIGTERM.
 
+A restart keeping sessions moves only what a host keeps. An ACP agent's conversation and a
+program in a terminal no host holds run in the server itself and would end with it, so a
+restart never ends them unasked (decided 2026-12-19, Codex's restart review, 3). Asked to step
+down keeping sessions while any runs, the server stays and answers `Staying` with them in the
+person's words ("Claude Code's conversation", with its folder only when not the workspace's,
+"the shell in Terminal 2"); a browser, with nothing worth keeping, isn't named. `cellix server restart` then asks on a terminal, or exits 6
+with `{"ending":[…]}`, and `--anyway` asks again with `end_unheld`, which ends them. Desktop asks
+"Restart {name}'s server?", saying what can't move, that restarting ends it, and that everything
+else moves, with Cancel the default, Return answering it. A peer from before
+1.29 can't read `Staying`: it judges a restart by whether the server ends, so it's let go with
+nothing ended, and the server says why in its windows and in `server.log`. A window whose server
+runs in its own process asks with `end_unheld` as it ends: what no host holds ends with that
+process whatever is asked.
+
 Desktop can reach the same workspace through a child running `cellix attach --stdio`.
 The bridge reads the client's Hello before starting a server. A runtime in the greeting
 or on the command line pins the connection to that identity. If both are given they
@@ -7425,6 +7439,25 @@ at launch. Settings can disable automatic updates. SSH, Vitrine and Linux
 connectors can provision the matching Linux CLI for the remote user. A generic
 interactive command never receives setup text. Reconnection still checks the
 original broker identity. See [the decision record](desktop/ARCHITECTURE.md).
+
+A workspace's server may be older than Desktop's CLI: one started before an update keeps
+running. A newer server's bar offers the Cellix installed since (#116), but an older one has
+no such offer, so Desktop draws it there itself (#109): "Cellix <Desktop's> is ready · Restart
+Server", naming the machine over SSH, in the bar's colours and font with Restart Server in the
+accent. It goes only on what the server left blank, just left of the items at the bar's right
+end as they're painted, and shortens to the version where there's less room. Where nothing
+fits, or the bar offers a restart itself, there's none. A press goes to Desktop, not the server,
+and runs Restart Workspace Server, which asks first where the server doesn't answer. Once the
+workspace follows the new server, which is Desktop's own, there's nothing more to offer. This
+works for any old server, since Desktop paints the grid it receives and needs nothing from it.
+The press's restart runs `cellix server restart --start`, which starts Desktop's server for the
+folder before it asks the old one to step down. That server waits on the folder's broker lock
+and takes it as soon as the old one lets go. An older Cellix's window reconnecting only tries the
+lock, so it finds it taken and joins Desktop's server. Without `--start`, with nothing kept running,
+the first window to reconnect chose the version. If an older server still comes back after the
+offer's restart, the bar says "An older Cellix window started <version> again" in the offer's
+place, with nothing to press, since pressing again would only race that window again. Servers
+began in 0.38.0, able to step down, so a server reporting an older version gets no offer.
 
 ### Desktop navigation
 

@@ -104,6 +104,9 @@ impl Desktop {
             .backdrop_color(Color32::from_black_alpha(110))
             .show(ctx, |ui| {
                 ui.set_width(416.);
+                // The close dialogs' measures: buttons as tall, and a hairline over them.
+                ui.spacing_mut().interact_size.y = 32.;
+                ui.spacing_mut().item_spacing = vec2(9., 10.);
                 ui.heading("Restart Cellix Desktop?");
                 ui.add_space(4.);
                 ui.label(format!("{update} is installed."));
@@ -124,9 +127,10 @@ impl Desktop {
                 {
                     ui.label("Separate terminals will close. Shell jobs may stop.");
                 }
-                ui.add_space(12.);
+                ui.add_space(4.);
+                ui.separator();
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let label = RichText::new("Restart now").color(ui.visuals().window_fill);
+                    let label = RichText::new("Restart Now").color(ui.visuals().window_fill);
                     if ui
                         .add_enabled(
                             !blocked,
@@ -148,6 +152,67 @@ impl Desktop {
             if answer.inner == Some(true) {
                 self.restart_now(ctx);
             }
+        }
+    }
+
+    /// Asks before ending a workspace server that doesn't answer, saying what that loses and
+    /// what keeps running (#116).
+    pub(super) fn hung_dialog(&mut self, ctx: &Context) {
+        // The first waiting; each has its own, so an answer goes to the question it was given.
+        let Some(hung) = self.hung.first().cloned() else {
+            return;
+        };
+        let id = egui::Id::unique(("restart-hung-server", hung.id));
+        let answer = Modal::new(id)
+            .area(Modal::default_area(id).fade_in(!cfg!(feature = "visual")))
+            .frame(
+                Frame::popup(&ctx.global_style())
+                    .corner_radius(14)
+                    .inner_margin(21),
+            )
+            .backdrop_color(Color32::from_black_alpha(110))
+            .show(ctx, |ui| {
+                ui.set_width(416.);
+                if hung.ending {
+                    ui.heading(format!("Restart {}’s server?", hung.entry.name));
+                    ui.add_space(4.);
+                } else {
+                    ui.heading("Workspace server isn’t answering");
+                    ui.add_space(4.);
+                    ui.label(format!(
+                        "{}’s server isn’t answering, so it can only be ended by force.",
+                        hung.entry.name
+                    ));
+                }
+                ui.label(&hung.ends);
+                ui.add_space(12.);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    // Destructive, as Remove is; Cancel is the default, which Return gives.
+                    let words = if hung.ending {
+                        "Restart Anyway"
+                    } else {
+                        "End and Restart"
+                    };
+                    let end = RichText::new(words).color(ui.visuals().error_fg_color);
+                    let cancel = RichText::new("Cancel").color(ui.visuals().window_fill);
+                    let returned =
+                        ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+                    if ui.button(end).clicked() {
+                        Some(true)
+                    } else if ui
+                        .add(Button::new(cancel).fill(ui.visuals().hyperlink_color))
+                        .clicked()
+                        || returned
+                    {
+                        Some(false)
+                    } else {
+                        None
+                    }
+                })
+                .inner
+            });
+        if answer.should_close() || answer.inner.is_some() {
+            self.answer_hung(hung.id, answer.inner == Some(true));
         }
     }
 
@@ -182,6 +247,12 @@ impl Desktop {
             DialogAction::None => return,
             DialogAction::Close | DialogAction::Keep => {
                 self.confirm_close(ctx, matches!(action, DialogAction::Keep));
+                return;
+            }
+            DialogAction::RestartServer => {
+                let i = self.current;
+                self.back();
+                self.restart_workspace_server(i, None);
                 return;
             }
             DialogAction::Retry | DialogAction::Reopen | DialogAction::Disconnect => {
@@ -227,7 +298,8 @@ impl Desktop {
         let (title, label) = match self.closing.scope {
             Scope::Workspace => ("Close workspace?", "Close workspace"),
             Scope::Machine => ("Close machine workspaces?", "Close workspaces"),
-            Scope::Window => ("Quit Cellix Desktop?", "Quit Cellix"),
+            // As macOS names it, under a title that already says what quits.
+            Scope::Window => ("Quit Cellix Desktop?", "Quit"),
         };
         ui.heading(title);
         let detail = match self.closing.scope {
@@ -242,23 +314,40 @@ impl Desktop {
                 .max_height((size.y * 0.18).min(118.))
                 .show(ui, |ui| {
                     for t in &tabs {
-                        ui.add(
-                            Label::new(format!("{}   ·   {}", t.entry.name, t.entry.destination()))
-                                .truncate(),
-                        );
+                        // A machine's are all on it, which the line above names.
+                        let row = if self.closing.scope == Scope::Machine {
+                            t.entry.name.clone()
+                        } else {
+                            format!("{}   ·   {}", t.entry.name, t.entry.destination())
+                        };
+                        ui.add(Label::new(row).truncate());
                     }
                 });
         }
+        // Only a window's close quits Desktop: a workspace's or a machine's closes it.
+        let stop = if self.closing.scope == Scope::Window {
+            "Stop and Quit"
+        } else {
+            "Stop and Close"
+        };
+        // Named in a sentence, the button's words stay on one line.
+        let named = stop.replace(' ', "\u{a0}");
+        // What closes: Desktop, this workspace, or this machine's.
+        let closes = match self.closing.scope {
+            Scope::Window => "Cellix closes",
+            Scope::Workspace => "this workspace closes",
+            Scope::Machine => "these workspaces close",
+        };
         if keep {
             ui.label(if self.closing.scope == Scope::Window {
-                "Keep Running leaves sessions and their jobs running. Desktop reopens them, attached, next launch. Stop and Quit ends them."
+                format!("Keep Running leaves sessions and their jobs running. Desktop reopens them, attached, next launch. {named} ends them.")
             } else {
-                "Keep Running leaves Cellix sessions available to reconnect. Stop and Quit ends running jobs."
+                format!("Keep Running leaves Cellix sessions available to reconnect. {named} ends running jobs.")
             });
         } else if jobs {
-            ui.label(
-                "Some jobs cannot continue after Cellix closes. Stop and Quit ends running jobs.",
-            );
+            ui.label(format!(
+                "Some jobs cannot continue after {closes}. {named} ends running jobs."
+            ));
         }
         if !jobs && !keep && !states.is_empty() {
             ui.label("No jobs are running.");
@@ -277,7 +366,7 @@ impl Desktop {
             } else {
                 Color32::from_rgb(166, 44, 47)
             };
-            let label = if jobs || keep { "Stop and Quit" } else { label };
+            let label = if jobs || keep { stop } else { label };
             if ui
                 .add(Button::new(RichText::new(label).color(ui.visuals().window_fill)).fill(red))
                 .clicked()
@@ -306,6 +395,7 @@ fn session_controls(ui: &mut Ui, tab: &mut Tab, size: egui::Vec2, id: egui::Id) 
     ui.add_space(3.);
     {
         let shell = tab.in_shell && tab.shell_focus;
+        let restartable = !shell && !standalone(&tab.entry);
         let terminal = tab.active();
         let state = terminal.connection_state();
         let healthy = matches!(state, State::Connected | State::Restored);
@@ -396,6 +486,10 @@ fn session_controls(ui: &mut Ui, tab: &mut Tab, size: egui::Vec2, id: egui::Id) 
             if state != State::Disconnected && ui.button("Disconnect").clicked() {
                 return DialogAction::Disconnect;
             }
+            // Its server started again, as when it's hung and its palette can't answer.
+            if restartable && ui.button("Restart Server").clicked() {
+                return DialogAction::RestartServer;
+            }
             DialogAction::None
         })
         .inner
@@ -404,6 +498,7 @@ fn session_controls(ui: &mut Ui, tab: &mut Tab, size: egui::Vec2, id: egui::Id) 
 
 enum DialogAction {
     None,
+    RestartServer,
     Close,
     Keep,
     Retry,

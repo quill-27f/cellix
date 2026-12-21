@@ -458,6 +458,7 @@ fn pty_a_server_with_no_client_and_nothing_running_ends() {
     again.wait_for("zzone");
     again.send(&ClientMsg::Shutdown {
         keep_sessions: true,
+        end_unheld: false,
     });
     again.wait_heard(|m| matches!(m, ServerMsg::Bye { .. }));
     assert_eq!(again.detach(), 0);
@@ -487,6 +488,7 @@ fn pty_an_outdated_server_is_restarted_without_losing_edits() {
     assert_eq!(refused.major, 0);
     newer.send(&ClientMsg::Shutdown {
         keep_sessions: true,
+        end_unheld: false,
     });
     first.wait_heard(|m| {
         matches!(
@@ -623,6 +625,7 @@ while IFS= read -r line; do echo "answered-$$-$line"; done"#,
     });
     again.send(&ClientMsg::Shutdown {
         keep_sessions: false,
+        end_unheld: false,
     });
     again.wait_heard(|m| matches!(m, ServerMsg::Bye { .. }));
     assert_eq!(again.detach(), 0);
@@ -735,6 +738,7 @@ fn the_folder_socket_hands_a_view_the_same_workspace_a_passive_window_finds() {
             &mut client,
             &ClientMsg::Shutdown {
                 keep_sessions: true,
+                end_unheld: false,
             },
             false,
         )
@@ -968,6 +972,60 @@ fn server(place: &Place, args: &[&str]) -> std::process::Output {
         .stdin(Stdio::null())
         .output()
         .unwrap()
+}
+
+/// A folder whose name begins with two dashes, after `--`, is a folder: Desktop names a far
+/// folder the way its bookmark spells it, and one called `--all` restarted every server on the
+/// machine, one called `--force` the server where the command ran, with no question (Codex's
+/// restart review, 1). The server running for the workspace itself is left alone.
+#[test]
+fn a_folder_named_like_a_flag_after_two_dashes_is_only_a_folder() {
+    let place = Place::new();
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    let pid = server_ls(&place)[0]["pid"].as_u64().unwrap() as u32;
+    for name in ["--all", "--force"] {
+        std::fs::create_dir(place.root.join(name)).unwrap();
+        let ran = server(&place, &["restart", "--", name]);
+        let said = String::from_utf8_lossy(&ran.stderr);
+        assert_eq!(ran.status.code(), Some(3), "{name}: {said}");
+        assert!(said.contains(name), "{name}: {said}");
+        let ran = server(&place, &["stop", "--yes", "--", name]);
+        assert_eq!(ran.status.code(), Some(3), "{name}: {ran:?}");
+    }
+    assert!(alive(pid), "the workspace's own server was ended");
+    assert_eq!(server_ls(&place)[0]["pid"].as_u64(), Some(u64::from(pid)));
+    let _ = client.detach();
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let stopped = server(
+        &place,
+        &["stop", "--yes", "--", &folder.display().to_string()],
+    );
+    assert!(stopped.status.success(), "{stopped:?}");
+    wait_until("the stop left the server running", || !alive(pid));
+}
+
+/// A restart told which server it's for (`--runtime=`, as Desktop names the one it reached)
+/// leaves another alone: a bookmark's link repointed since named a healthy workspace that
+/// Desktop never reached (Codex's restart review, 2).
+#[test]
+fn a_restart_for_another_server_leaves_this_one_alone() {
+    let place = Place::new();
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    let pid = server_ls(&place)[0]["pid"].as_u64().unwrap() as u32;
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let folder = folder.display().to_string();
+    let ran = server(&place, &["restart", "--runtime=another", "--", &folder]);
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert_eq!(ran.status.code(), Some(1), "{said}");
+    assert!(said.contains("left alone"), "{said}");
+    assert!(alive(pid), "the server was ended");
+    assert_eq!(server_ls(&place)[0]["pid"].as_u64(), Some(u64::from(pid)));
+    let _ = client.detach();
+    let stopped = server(&place, &["stop", "--yes", "--", &folder]);
+    assert!(stopped.status.success(), "{stopped:?}");
+    wait_until("the stop left the server running", || !alive(pid));
 }
 
 /// `cellix server ls` lists the folder's server with its version, process, windows, agent and
@@ -1356,6 +1414,139 @@ fn server_restart_replaces_a_server_that_doesnt_say_its_process() {
     assert_eq!(again.detach(), 0);
 }
 
+/// A window of an older Cellix starts that Cellix's server again as it reconnects: with nothing
+/// kept running, whichever got there first chose the version, and Desktop's offer of its newer
+/// Cellix came straight back after its restart (#109 review). With `--start`, this Cellix's
+/// server waits in line for the folder and takes it as the old one goes, and the older window,
+/// starting its own again and again as a window reconnecting does, finds it taken.
+#[test]
+fn server_restart_start_takes_the_folder_before_an_older_window_starts_its_own() {
+    use std::os::unix::net::UnixStream;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let place = Place::new();
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let old = [("CELLIX_VERSION_FOR_TEST", "0.1.0")];
+    let version =
+        |client: &mut Client| match client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_))) {
+            ServerMsg::Welcome(welcome) => welcome.version,
+            _ => unreachable!(),
+        };
+    let mut client = Client::attach(&place, &[], &old, cellix_wire::MAJOR);
+    assert_eq!(version(&mut client), "0.1.0");
+    // The older window: whenever nothing serves the folder, it starts its own Cellix's server.
+    let template = place.cellix();
+    let envs: Vec<_> = template
+        .get_envs()
+        .map(|(k, v)| (k.to_owned(), v.map(|v| v.to_owned())))
+        .collect();
+    let socket = place.socket();
+    let done = Arc::new(AtomicBool::new(false));
+    let racer = {
+        let (done, root, folder) = (done.clone(), place.root.clone(), folder.clone());
+        std::thread::spawn(move || {
+            let mut started: Vec<Child> = Vec::new();
+            while !done.load(Ordering::SeqCst) {
+                if UnixStream::connect(&socket).is_err() {
+                    let mut serve = Command::new(env!("CARGO_BIN_EXE_cellix"));
+                    for (key, value) in &envs {
+                        match value {
+                            Some(value) => serve.env(key, value),
+                            None => serve.env_remove(key),
+                        };
+                    }
+                    serve
+                        .current_dir(&root)
+                        .envs(old)
+                        .arg("serve")
+                        .arg(&folder)
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null());
+                    started.extend(serve.spawn().ok());
+                }
+                started.retain_mut(|child| child.try_wait().ok().flatten().is_none());
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            started
+        })
+    };
+    let restarted = server(
+        &place,
+        &["restart", "--start", &folder.display().to_string()],
+    );
+    assert!(restarted.status.success(), "{restarted:?}");
+    client.wait_heard(|m| {
+        matches!(
+            m,
+            ServerMsg::Bye {
+                reason: cellix_wire::ByeReason::Upgrading
+            }
+        )
+    });
+    assert_eq!(client.detach(), 0);
+    wait_until("nothing served the folder after the restart", || {
+        UnixStream::connect(place.socket()).is_ok()
+    });
+    let mut again = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    let now = version(&mut again);
+    done.store(true, Ordering::SeqCst);
+    let left = racer.join().unwrap();
+    assert_eq!(now, env!("CARGO_PKG_VERSION"), "{restarted:?}");
+    assert_eq!(again.detach(), 0);
+    // With no window left, the server ends, and the older window's tries with it.
+    wait_until("the server outlived its last window", || {
+        UnixStream::connect(place.socket()).is_err()
+    });
+    for mut child in left {
+        assert_eq!(wait_exit(&mut child), 0);
+    }
+}
+
+/// A server `cellix server restart --start` left in line for the folder, as it is while the
+/// old one stays for what can't move, ends when it's asked to, as at a logout or a Stop: one
+/// that waited on through SIGTERM held them up for as long as it waited (#109 review).
+#[test]
+fn a_server_waiting_in_line_for_the_folder_ends_when_asked_to() {
+    use std::os::unix::net::UnixStream;
+    let place = Place::new();
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    let mut waiting = place
+        .cellix()
+        .current_dir(&place.root)
+        .args(["serve", "--after"])
+        .arg(&folder)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let marker = place.socket().with_extension("after");
+    wait_until("the server never got in line", || marker.exists());
+    // SAFETY: the test's own child, not yet waited for, so the number is still its.
+    assert_eq!(unsafe { libc::kill(waiting.id() as i32, libc::SIGTERM) }, 0);
+    let until = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(status) = waiting.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() > until {
+            let _ = waiting.kill();
+            let _ = waiting.wait();
+            panic!("the server in line ran on once asked to end");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(status.success(), "{status}");
+    // Out of line: a restart after it starts one that waits, not one that finds this one's word.
+    assert!(!marker.exists());
+    // The folder's own server is left as it was.
+    assert!(UnixStream::connect(place.socket()).is_ok());
+    assert_eq!(client.detach(), 0);
+}
+
 /// Against a real Cellix 0.38.3, the program CELLIX_OLD_FOR_TEST names, as installed on a
 /// machine Desktop reaches: its server is replaced by this Cellix's restart, and a window of
 /// this Cellix then starts the new one (#116). Run by hand where it's installed:
@@ -1586,6 +1777,78 @@ fn server_restart_ends_a_hung_server_and_the_agent_runs_on() {
     });
     assert_eq!(again.detach(), 0);
     stop_server(&place, helper);
+}
+
+/// A server that doesn't answer is named by exit 5, on standard output, by its process, when
+/// that started and its socket; `--force --expect=ID` ends it only while it's still that one,
+/// so a program that asked the person ends what they were asked about (batch 5 review, B1).
+#[test]
+fn a_forced_restart_ends_only_the_server_it_was_asked_about() {
+    let place = Place::new();
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let at = folder.display().to_string();
+    let hang = [("CELLIX_SERVER_HANG_FOR_TEST", "1")];
+    let mut client = Client::attach(&place, &[], &hang, cellix_wire::MAJOR);
+    client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    let before = server_ls(&place)[0]["pid"].as_u64().unwrap();
+    let asked = server(&place, &["restart", &at]);
+    assert_eq!(asked.status.code(), Some(5), "{asked:?}");
+    let named: serde_json::Value = serde_json::from_slice(&asked.stdout).unwrap();
+    let id = named["hung"]["id"].as_str().unwrap().to_string();
+    assert_eq!(named["hung"]["pid"].as_u64(), Some(before), "{named}");
+    assert!(id.starts_with(&format!("{before}-")), "{id}");
+    // Another server by then, as one started since or a process that took its number is.
+    let parts: Vec<&str> = id.split('-').collect();
+    for other in [
+        format!("{}-{}-{}", parts[0], parts[1], "1"),
+        format!("{}-{}-{}", parts[0], "1", parts[2]),
+        format!("{}-{}-{}", before + 1, parts[1], parts[2]),
+    ] {
+        // Refused before anything is asked of it, not after a step-down's wait.
+        let began = Instant::now();
+        let refused = server(
+            &place,
+            &["restart", "--force", &format!("--expect={other}"), &at],
+        );
+        let said = String::from_utf8_lossy(&refused.stderr).to_string();
+        assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+        assert!(
+            said.contains("isn't the one that was asked about"),
+            "{said}"
+        );
+        assert!(
+            began.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            began.elapsed()
+        );
+        assert!(alive(before as u32), "ended though it was another");
+    }
+    let ended = server(
+        &place,
+        &["restart", "--force", &format!("--expect={id}"), &at],
+    );
+    assert!(ended.status.success(), "{ended:?}");
+    assert!(
+        String::from_utf8_lossy(&ended.stdout).contains("so it was ended"),
+        "{ended:?}"
+    );
+    // Said for a program as well, of the server as it was named: Desktop reads that, not the
+    // words, where a folder's name can say anything (restart review, 5).
+    let said: Vec<serde_json::Value> = String::from_utf8_lossy(&ended.stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    assert!(
+        said.iter()
+            .any(|v| v["ended"]["id"].as_str() == Some(id.as_str())),
+        "{ended:?}"
+    );
+    assert!(
+        said.iter().any(|v| v["restarted"]["keeps"].is_array()),
+        "{ended:?}"
+    );
+    assert!(!alive(before as u32), "the server asked about was ended");
+    drop(client);
 }
 
 /// Points at the row of `port`, waits for its button `label`, and presses it.
@@ -1938,4 +2201,109 @@ fn over_ssh_a_file_comes_down_and_one_goes_up() {
     );
     remote("pkill -x cellix; true");
     client.detach();
+}
+
+/// A restart keeping sessions never ends what can't move to a new server unasked: an ACP
+/// agent's conversation, which the server runs itself (as it does a terminal no host holds,
+/// named in the app's own test). The server stays and says what would end, in the person's
+/// words, leaving out a terminal its host keeps; a peer from before 1.29, which can't read
+/// that, is let go with nothing ended; told to, the restart goes ahead, ending what couldn't
+/// move (Codex's restart review, 3).
+#[test]
+fn a_restart_never_ends_what_cant_move_unasked() {
+    let place = Place::new();
+    // The stand-in ACP agent at a path of this test's own, to find its process by.
+    let fake = place.home.join("fake_acp.py");
+    std::fs::copy(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_acp.py"),
+        &fake,
+    )
+    .unwrap();
+    let command = format!("python3 -I {}", fake.display());
+    let config = place.home.join(".config/cellix");
+    std::fs::create_dir_all(&config).unwrap();
+    let settings = serde_json::json!({"agents": [{
+        "name": "Fake ACP",
+        "command": command,
+        "like": "acp",
+    }]});
+    std::fs::write(config.join("settings.json"), settings.to_string()).unwrap();
+    let agent = || {
+        let found = std::process::Command::new("pgrep")
+            .args(["-f", &fake.display().to_string()])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&found.stdout)
+            .split_whitespace()
+            .find_map(|pid| pid.parse::<u32>().ok())
+    };
+
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    let pid = server_ls(&place)[0]["pid"].as_u64().unwrap() as u32;
+    client.send(&ClientMsg::Command(WireCommand::StartAgent("shell".into())));
+    client.send(&ClientMsg::Command(WireCommand::StartAgent(
+        command.clone(),
+    )));
+    wait_until("the ACP agent never started", || agent().is_some());
+    let acp = agent().unwrap();
+    client.wait_for("Terminal");
+
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let folder = folder.display().to_string();
+    let asked = server(&place, &["restart", "--", &folder]);
+    assert_eq!(asked.status.code(), Some(6), "{asked:?}");
+    let said = String::from_utf8_lossy(&asked.stdout);
+    let said: serde_json::Value = serde_json::from_str(said.lines().last().unwrap()).unwrap();
+    // The shell's host keeps it, so it moves, and only the conversation is named.
+    assert_eq!(
+        said["ending"],
+        serde_json::json!(["Fake ACP's conversation"])
+    );
+    assert!(alive(pid), "the server went");
+    assert!(alive(acp), "the ACP agent was ended");
+
+    // A peer from before 1.29 asks the same: it's let go, nothing ends, and the windows say
+    // why.
+    let mut older = Client::attach_as(&place, &place.root, &[], &[], cellix_wire::MAJOR, 28);
+    older.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    older.send(&ClientMsg::Shutdown {
+        keep_sessions: true,
+        end_unheld: false,
+    });
+    let deadline = Instant::now() + WAIT;
+    while older.child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "the older peer was never let go");
+        older.receive(Duration::from_millis(100));
+    }
+    assert!(
+        !older
+            .heard
+            .iter()
+            .any(|m| matches!(m, ServerMsg::Bye { .. })),
+        "{:?}",
+        older.heard
+    );
+    assert!(alive(pid), "the server went for an older peer");
+    assert!(alive(acp), "the ACP agent was ended for an older peer");
+    client.wait_for("wasn't restarted");
+
+    // Told to, it restarts, and what couldn't move ends with the old server.
+    let anyway = server(&place, &["restart", "--anyway", "--", &folder]);
+    assert!(anyway.status.success(), "{anyway:?}");
+    wait_until("the old server outlived its restart", || !alive(pid));
+    wait_until("the ACP agent outlived its server", || !alive(acp));
+    // The new server ends with the test, not after it: a guard sees one left running.
+    let new = || {
+        (server_ls(&place).first())
+            .and_then(|s| s["pid"].as_u64())
+            .map(|p| p as u32)
+            .filter(|p| *p != pid)
+    };
+    wait_until("no new server after the restart", || new().is_some());
+    let new = new().unwrap();
+    let _ = client.detach();
+    let stopped = server(&place, &["stop", "--yes", "--", &folder]);
+    assert!(stopped.status.success(), "{stopped:?}");
+    wait_until("the stop left the new server running", || !alive(new));
 }
