@@ -28,6 +28,7 @@ pub mod tabs;
 pub mod terminal;
 pub mod theme;
 pub mod threads;
+pub mod todos;
 pub mod tree;
 pub mod vscode_import;
 pub mod want;

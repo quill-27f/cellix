@@ -15,161 +15,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+// The values the list draws from live in cellix-wire, so every client draws it the same way (#115).
+pub use cellix_wire::review::todos::{
+    CommentLink, DESCRIPTION_LENGTH, Item, Priority, State, TEXT_LENGTH, YOU, children, effective,
+    effective_states, top_level,
+};
+
 /// The log, one event a line, under the project.
 const FILE: &str = ".cellix/todos.jsonl";
-/// Longest item text kept. A pasted log can be megabytes; the start says what it's for. The
-/// hook caps an agent's own words with it too.
-pub const TEXT_LENGTH: usize = 2000;
-/// Longest description kept: Markdown, so room for a few screens of it, and still a bound on
-/// what one line of the log can hold.
-pub const DESCRIPTION_LENGTH: usize = 20_000;
-/// The person's own name, as `owner` and `source`.
-pub const YOU: &str = "you";
-
-/// A to-do's state.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum State {
-    Todo,
-    Doing,
-    Done,
-}
-
-impl State {
-    /// The state an agent's tool name gives: Claude Code's to-dos are pending, in_progress or
-    /// completed; anything else is still to do.
-    pub fn from_tool(name: &str) -> Self {
-        match name {
-            "in_progress" | "doing" => Self::Doing,
-            "completed" | "done" => Self::Done,
-            _ => Self::Todo,
-        }
-    }
-
-    /// The state the CLI writes: todo, doing or done.
-    pub fn parse(name: &str) -> Option<Self> {
-        match name {
-            "todo" => Some(Self::Todo),
-            "doing" => Some(Self::Doing),
-            "done" => Some(Self::Done),
-            _ => None,
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Todo => "todo",
-            Self::Doing => "doing",
-            Self::Done => "done",
-        }
-    }
-}
-
-/// How much a to-do matters, as Linear has it: none, the default, then low to urgent. The
-/// list sorts by it within each state, highest first.
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum Priority {
-    #[default]
-    None,
-    Low,
-    Medium,
-    High,
-    Urgent,
-}
-
-impl Priority {
-    /// Every priority, from none to urgent: the dialog's segments in order.
-    pub const ALL: [Priority; 5] = [
-        Priority::None,
-        Priority::Low,
-        Priority::Medium,
-        Priority::High,
-        Priority::Urgent,
-    ];
-
-    /// The priority the CLI writes: none, low, medium, high or urgent.
-    pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|priority| priority.name() == name.to_ascii_lowercase())
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::Low => "low",
-            Self::Medium => "medium",
-            Self::High => "high",
-            Self::Urgent => "urgent",
-        }
-    }
-
-    /// Its word, as the dialog and the tip say it.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::None => "None",
-            Self::Low => "Low",
-            Self::Medium => "Medium",
-            Self::High => "High",
-            Self::Urgent => "Urgent",
-        }
-    }
-
-    pub fn is_none(&self) -> bool {
-        *self == Self::None
-    }
-}
-
-/// The comment a to-do was made from, so it can open the discussion it came out of: the file
-/// it's on and the comment's id in `.cellix/threads.json`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CommentLink {
-    pub file: String,
-    pub comment: u32,
-}
-
-/// One to-do after the log is replayed. `cellix todo list --json` prints them in this shape.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct Item {
-    pub id: String,
-    /// Its number in the workspace, `#12`: given when it's made, from one sequence for
-    /// to-dos and sub-tasks alike, never changed and never given again, a removed one's
-    /// retired with it. The id stays the stable key the log and old references use.
-    pub number: u64,
-    /// Whether the log itself holds the number. One written by a Cellix before numbers is
-    /// numbered as it's read, in the order its items were made, and the number is written
-    /// back once (`keep_numbers`).
-    #[serde(skip)]
-    pub kept: bool,
-    pub text: String,
-    /// The agent's active form while doing ("Running the tests").
-    pub active: String,
-    /// The state the log last gave it: for a parent, its own word, which its children's
-    /// state overrides in the list, its checkbox and the log's text.
-    pub state: State,
-    /// What the list shows: its children's state for a parent, so a reader of
-    /// `list --json` sees the same as the sidebar's checkbox and `list`'s words.
-    pub effective: State,
-    /// The tab's name, or "you".
-    pub owner: String,
-    /// The merge key: "you", or an agent's session ("claude:<session>").
-    pub source: String,
-    /// One level only.
-    pub parent: Option<String>,
-    /// What it's about, as Markdown the person wrote in its dialog: empty when none.
-    pub description: String,
-    /// The comment it was made from, when it was made from one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub comment: Option<CommentLink>,
-    /// How much it matters: none until someone says.
-    pub priority: Priority,
-    /// When it first appeared.
-    pub at: u64,
-}
-
 /// One item in a `replace`, as an agent's `TodoWrite` gives it. The id is Cellix's own: a
 /// mirror writes the ids it matched or minted, so every reader of the log agrees on them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -482,37 +335,6 @@ pub fn load_from(root: &Path, offset: u64) -> Option<(Vec<Event>, u64)> {
     Some((events, offset + end as u64))
 }
 
-/// Every item's shown state in one pass: `effective` for each, without looking through the
-/// list for its children once per item, which a list of thousands would feel.
-pub fn effective_states(items: &[Item]) -> Vec<State> {
-    // Each parent's children, counted, how many are done and how many are not still to do, by
-    // the parent's id. A child under way makes the parent under way too: the same rule the
-    // checkbox reads, found once for the whole list.
-    let mut kids: std::collections::HashMap<&str, (usize, usize, usize)> =
-        std::collections::HashMap::new();
-    for item in items {
-        if let Some(parent) = item.parent.as_deref() {
-            let entry = kids.entry(parent).or_insert((0, 0, 0));
-            entry.0 += 1;
-            if item.state == State::Done {
-                entry.1 += 1;
-            }
-            if item.state != State::Todo {
-                entry.2 += 1;
-            }
-        }
-    }
-    items
-        .iter()
-        .map(|item| match kids.get(item.id.as_str()) {
-            None => item.state,
-            Some((total, done, _)) if *done == *total => State::Done,
-            Some((_, _, not_todo)) if *not_todo > 0 => State::Doing,
-            Some(_) => State::Todo,
-        })
-        .collect()
-}
-
 /// Finds each id's place again, after an event that removed or moved items.
 fn reindex(items: &[Item], ids: &mut HashMap<String, usize>) {
     ids.clear();
@@ -663,36 +485,6 @@ fn apply(
             reindex(items, ids);
         }
     }
-}
-
-/// A parent's state as the list shows it: its children's, while it has any.
-pub fn effective(item: &Item, items: &[Item]) -> State {
-    let children: Vec<&Item> = items
-        .iter()
-        .filter(|child| child.parent.as_deref() == Some(item.id.as_str()))
-        .collect();
-    if children.is_empty() {
-        return item.state;
-    }
-    if children.iter().all(|child| child.state == State::Done) {
-        State::Done
-    } else if children.iter().any(|child| child.state != State::Todo) {
-        State::Doing
-    } else {
-        State::Todo
-    }
-}
-
-/// The top-level items, in the order they appeared.
-pub fn top_level(items: &[Item]) -> impl Iterator<Item = &Item> {
-    items.iter().filter(|item| item.parent.is_none())
-}
-
-/// The children of `parent`, in the order they appeared.
-pub fn children<'a>(items: &'a [Item], parent: &'a str) -> impl Iterator<Item = &'a Item> + 'a {
-    items
-        .iter()
-        .filter(move |item| item.parent.as_deref() == Some(parent))
 }
 
 /// Removes an item and its children.

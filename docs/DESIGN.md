@@ -5682,6 +5682,13 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   to it and keeps the reading: the log, git off the main thread and the agent's transcript.
   What an agent is doing (`AgentState`, `AgentEvent`) is in `cellix_wire::agent`, which
   cellix-agent re-exports.
+- The To-dos list is a component (`cellix_components::todos::View`): its rows, children under
+  their parent, the fold of what's done, Give on the row under the pointer, the add control
+  and where a press lands. It draws from the items (`cellix_wire::review::todos`: `Item`,
+  `State`, `Priority` and the parent's state its children give it, which cellix-review
+  replays from the log and re-exports). The app's `Todos` derefs to it and keeps the reading
+  of `.cellix/todos.jsonl`. A program's mark (`icon_colour`, `initial`, `paint_program_mark`)
+  came along into `icons`, which the dock re-exports.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as
