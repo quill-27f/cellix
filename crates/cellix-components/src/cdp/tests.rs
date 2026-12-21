@@ -940,6 +940,10 @@ fn axe_findings_come_with_the_boxes_of_the_elements() {
         "{said}"
     );
     assert!(
+        said.contains("critical  image-alt  1 element  Images must"),
+        "one element is not elements: {said}"
+    );
+    assert!(
         said.ends_with("\n  img.hero"),
         "an element with no box says no place: {said}"
     );

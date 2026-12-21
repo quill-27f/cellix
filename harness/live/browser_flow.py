@@ -22,11 +22,19 @@ class Orchard(BaseHTTPRequestHandler):
                 raise
 
     def do_GET(self):
+        if self.path == "/Galas/missing.css":
+            self.send_response(404)
+            self.send_header("Content-Type", "text/css")
+            self.end_headers()
+            return
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.end_headers()
         if self.path == "/Galas/input":
             self.wfile.write(Path(__file__).with_name("computer.html").read_bytes())
+            return
+        if self.path == "/Galas/audit":
+            self.wfile.write(Path(__file__).with_name("audit.html").read_bytes())
             return
         if self.path == "/Galas/emulate":
             self.wfile.write(Path(__file__).with_name("emulate.html").read_bytes())

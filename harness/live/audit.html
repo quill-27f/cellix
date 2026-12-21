@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Audit fixture</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/Galas/missing.css">
+<style>
+body{margin:0;font:14px system-ui;background:#fff;color:#111}
+#wide{width:600px;height:24px;background:#c33;color:#fff}
+.faint{color:#bbb}
+#late{height:80px;background:#eee}
+</style>
+<h1>Audit fixture</h1>
+<div id="wide">wider than a phone</div>
+<p class="faint">Pale words on a white page.</p>
+<img src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" width="40" height="40">
+<script>
+console.log('plain-log');
+console.error('fixture-error');
+// Something that arrives late and pushes the words down: a layout shift.
+setTimeout(() => document.body.insertBefore(Object.assign(document.createElement('div'), { id: 'late' }), document.querySelector('h1')), 200);
+</script>

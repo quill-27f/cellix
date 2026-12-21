@@ -146,4 +146,43 @@ def prove(call, project, base, scheme_holds=True):
         assert dark == (cell["scheme"] == "dark"), cell
     assert ids() == tabs_before, "the sweep's tab is closed"
     assert same(read(), before), "the sweep left this tab alone"
+
+    audits(call, base)
     call("--tab", tab, "close")
+
+
+def audits(call, base):
+    """The three audits on a page that is wrong on purpose (audit.html): 600 px of content, a
+    stylesheet that is not there, a console error, pale words, a picture with no text and a block
+    that arrives late and pushes the rest down."""
+    page = base + "/Galas/audit"
+    tab = re.fullmatch(r"Tab (\d+)", call("open", page)).group(1)
+    time.sleep(1.0)
+    try:
+        said = call("--tab", tab, "audit", "failures")
+        assert "error  fixture-error" in said, said
+        assert re.search(r"request  404  /Galas/missing\.css|log-error  .*missing\.css", said), said
+        assert "plain-log" not in said, "a plain log is not a failure: " + said
+
+        call("--tab", tab, "emulate", "size", "390", "844")
+        said = call("--tab", tab, "audit", "layout")
+        assert "Overflow: the content is 600 px wide in 390 px" in said, said
+        assert "wide" in said.split("\n")[1], said
+        assert re.search(r"Layout shift: 0\.\d+ in [1-9]\d* shifts?", said), said
+        assert "Timing:" in said, said
+
+        # A phone lays the page out as wide as its content, so the page's own width says nothing
+        # is wrong: the audit still compares with the 390 asked for.
+        call("--tab", tab, "emulate", "size", "390", "844", "--dpr", "3", "--mobile", "--touch")
+        call("--tab", tab, "navigate", page)
+        time.sleep(1.0)
+        said = call("--tab", tab, "audit", "layout")
+        assert "Overflow: the content is" in said and "in 390 px" in said, said
+
+        said = call("--tab", tab, "audit", "axe", timeout=60)
+        assert re.search(r"critical  image-alt  1 element\b", said), said
+        assert re.search(r"serious  color-contrast  1 element\b", said), said
+        assert re.search(r"\n  p\s+\[\d+ \d+ \d+ \d+\]", said), said
+    finally:
+        call("--tab", tab, "emulate", "reset")
+        call("--tab", tab, "close")

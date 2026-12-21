@@ -183,11 +183,14 @@ class Terminal:
                 continue
         return runs
 
-    def painted_at(self, words):
-        """Where a run holding `words` starts: the place to click to put the caret in it."""
+    def painted_at(self, words, whole=False):
+        """Where a run holding `words` starts: the place to click to put the caret in it.
+        With `whole`, a run that is only those words, as a button's is."""
         for x, y, text in self.painted():
-            if words in text:
+            if text.strip() == words if whole else words in text:
                 return x + 0.2, round(y)
+        if whole:
+            return self.painted_at(words)
         raise RuntimeError(f"never painted {words!r}")
 
     def words(self):
