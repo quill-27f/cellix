@@ -15681,6 +15681,20 @@
     "passes": true
   },
   {
+    "id": "compass-open-in-a-state-window",
+    "milestone": 17,
+    "title": "In a state window's Compass, a press on a project's file asks the server to open it from that project's folder at its line, and the page makes way for it; a window under a server before 1.38 says it can't and keeps the page",
+    "test": "a_projects_file_pressed_in_compass_is_opened_by_the_server",
+    "passes": true
+  },
+  {
+    "id": "compass-open-on-the-server",
+    "milestone": 17,
+    "title": "A state window's Compass Open (1.38) opens a tracked project's file at its line, or a Brief's evidence at the line it names, and tells that window which document; a root that isn't tracked, a file outside the project's folder by .. or a link, and a window before 1.38 are refused",
+    "test": "compass_opens_a_tracked_projects_file_for_a_state_window_and_nothing_outside_it",
+    "passes": true
+  },
+  {
     "id": "state-pane-current-line",
     "milestone": 17,
     "title": "A state window's editor marks the caret's line on the current-line ground and emphasises its number, while it has the keyboard",

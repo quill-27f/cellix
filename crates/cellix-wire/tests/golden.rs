@@ -231,6 +231,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_search())
         .chain(golden_suggest())
         .chain(golden_answer_seen())
+        .chain(golden_compass_open())
     {
         match msg {
             Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
@@ -917,6 +918,52 @@ fn golden_compass() -> Vec<Either> {
     ]
 }
 
+/// Compass's Open (1.38): a project's file at a line, and a Brief's evidence, and the
+/// document the server opened, to this window.
+fn golden_compass_open() -> Vec<Either> {
+    use cellix_wire::compass::Press;
+    use cellix_wire::state::{Act, Action, COMPASS, Change, Delta};
+    let act = |serial, press| {
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial,
+            target: COMPASS,
+            revision: 0,
+            action: Action::Compass(press),
+        }))
+    };
+    vec![
+        act(
+            1,
+            Press::Open {
+                root: "/work/atlas".into(),
+                file: "docs/PLAN.md".into(),
+                line: Some(4),
+                evidence: false,
+            },
+        ),
+        act(
+            2,
+            Press::Open {
+                root: "/work/atlas".into(),
+                file: "src/sync.rs:18".into(),
+                line: None,
+                evidence: true,
+            },
+        ),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 13,
+            seq: 14,
+            through: 1,
+            changes: vec![Change::Opened {
+                id: 8,
+                line: Some(4),
+            }],
+        })),
+    ]
+}
+
 /// A Ctrl+press on what a program's output names (1.33): a file at a line and a web address,
 /// and the document the server opened for the first, to this window.
 fn golden_open_from() -> Vec<Either> {
@@ -1098,6 +1145,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_search())
         .chain(golden_suggest())
         .chain(golden_answer_seen())
+        .chain(golden_compass_open())
     {
         match msg {
             Either::Client(msg) => {
@@ -1235,6 +1283,7 @@ fn the_encoding_of_the_golden_grid_is_unchanged() {
     replay(include_bytes!("golden/wire-1.31.bin"), true);
     replay(include_bytes!("golden/wire-1.32.bin"), true);
     replay(include_bytes!("golden/wire-1.33.bin"), true);
+    replay(include_bytes!("golden/wire-1.35.bin"), true);
 }
 
 fn replay(held: &[u8], regions: bool) {

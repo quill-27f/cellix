@@ -6407,3 +6407,11 @@ Done:
 ### 2026-12-21 claude-browser: `PERF_DUMP` shows what a binary wrote, by action (0.40)
 - `harness/x perf` with `PERF_DUMP=dir` keeps each binary's output over the measured window, a marker before every sampled input; `python3 -I harness/live/perf_dump.py dir [action]` prints the bytes per action and per kind of sequence, and the image sizes sent. It found where 0.39's hidden-case bytes came from: `c9cdd2c5`'s code font makes each painted row a taller, larger image (1275×50 → 1235×57 px), with the same frames, tiles and placements. To-do #150 is a cheaper encoding.
 - Test `harness/live/test_perf_dump.py` (in `harness/x check`'s Python tests); red seen with the cycle count doubled.
+
+## 2026-12-21 · Compass opens a project's file in a state window (wire 1.38, claude-gate)
+
+- A press on a project's file in a state window's Compass page (a paper's section at its line, a run's file or figure, a configured architecture's source) was "isn't in this window yet". It's `Press::Open { root, file, line, evidence }` now (1.38, `compass::OPEN_SINCE`, claude-2's number: 1.34 to 1.37 are others'). The server opens it as its own window's Compass does and answers that window alone with `Change::Opened`, so the file comes to the front at its line where the page stood (the page closes, sending `ShowCompass(false)`).
+- Refused, with a test for each: a root that isn't a tracked project's; `../secret.md`, `docs/../../secret.md`, `/etc/hosts`; a link inside the project that leads out, plain and as evidence; and a window before 1.38 that sends it anyway. The check is `brief::inside`, which `evidence_file` now uses too: plain names only, then the canonical path must be under the canonical root.
+- Tests: `a_projects_file_pressed_in_compass_is_opened_by_the_server` (the window, at 1.33 and 1.38), `compass_opens_a_tracked_projects_file_for_a_state_window_and_nothing_outside_it` (the real server); the components press test now uses Manage harness for "not here". `wire-1.38.bin` blessed; 1.33 and 1.35 replayed.
+- Merged int-040 6376d0b7 (batch 9) first, a fast-forward.
+- Not here yet: Give's menu, then research figures (pictures by path), next.

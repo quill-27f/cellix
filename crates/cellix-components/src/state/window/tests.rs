@@ -3466,3 +3466,105 @@ fn typing_a_word_asks_the_server_what_completes_it_and_tab_puts_the_picked_one_i
     f.key(Key::Char('z'), false);
     assert_eq!(asks(&f).len(), asked_before + 1);
 }
+
+/// Compass's Open (1.38): a press on a project's file in its page, here a section of the
+/// paper, asks the server to open it from that project's folder at the section's line, and
+/// the page makes way for the file, which comes to the front as the server says (as 1.33's
+/// `Opened`). A server before 1.38 can't, and the window says so, leaving the page up.
+#[test]
+fn a_projects_file_pressed_in_compass_is_opened_by_the_server() {
+    use cellix_wire::WireCommand;
+    use cellix_wire::compass::{Kind, Press, Research, Section};
+    use cellix_wire::state::COMPASS;
+
+    let mut f = fixture("alpha\nbeta\n");
+    let out = f.window.resize(&mut f.replica, (120, 70));
+    f.take(out);
+    let (mut shown, root) = crate::compass::tests::shown();
+    shown.projects[0].kind = Kind::Research;
+    shown.projects[0].research = Some(Research {
+        paper: Some("paper/main.md".into()),
+        manuscript: vec![Section {
+            title: "Method".into(),
+            file: "paper/main.md".into(),
+            line: 12,
+            words: 300,
+            todo: false,
+            empty: false,
+            out_of_date: false,
+        }],
+        ..Research::default()
+    });
+    f.batch(0, vec![Change::Compass(Box::new(shown))]);
+    let foot = 69;
+    let open_page = |f: &mut Fixture| {
+        let button = at_words(f, foot, "Compass").expect("the button");
+        f.press(button, foot);
+        let y = (2..foot)
+            .find(|y| f.row(*y).trim_start().starts_with("sync"))
+            .unwrap_or_else(|| panic!("a row for sync: {}", f.grid.text()));
+        let x = at_words(f, y, "sync").unwrap();
+        f.press(x + 1, y);
+        // The paper is in the Research view.
+        let tabs = (2..foot)
+            .find(|y| f.row(*y).contains("Brief") && f.row(*y).contains("Research"))
+            .unwrap_or_else(|| panic!("the views: {}", f.grid.text()));
+        let x = at_words(f, tabs, "Research").unwrap();
+        f.press(x + 1, tabs);
+        (2..foot)
+            .find(|y| f.row(*y).contains("› Method"))
+            .unwrap_or_else(|| panic!("the paper's section: {}", f.grid.text()))
+    };
+    let opens = |f: &Fixture| -> Vec<Press> {
+        (f.acts().into_iter())
+            .filter(|a| a.target == COMPASS)
+            .filter_map(|a| match &a.action {
+                Action::Compass(press @ Press::Open { .. }) => Some(press.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // Before 1.38 it says it can't, and the page stays.
+    f.replica.minor = 33;
+    let y = open_page(&mut f);
+    let x = at_words(&f, y, "Method").unwrap();
+    f.press(x, y);
+    assert!(opens(&f).is_empty());
+    assert!(
+        f.grid
+            .text()
+            .contains("isn't in this window with this server yet"),
+        "{}",
+        f.grid.text()
+    );
+    assert!(f.row(0).contains("Compass: sync"), "{:?}", f.row(0));
+    f.key(Key::Esc, false);
+
+    f.sent.clear();
+    f.replica.minor = cellix_wire::compass::OPEN_SINCE;
+    let y = open_page(&mut f);
+    let x = at_words(&f, y, "Method").unwrap();
+    f.press(x, y);
+    assert_eq!(
+        opens(&f),
+        [Press::Open {
+            root,
+            file: "paper/main.md".into(),
+            line: Some(12),
+            evidence: false,
+        }]
+    );
+    assert_eq!(
+        commands(&f),
+        [
+            WireCommand::ShowCompass(true),
+            WireCommand::ShowCompass(false)
+        ]
+    );
+    assert!(
+        f.row(0).contains("a.txt"),
+        "the file's tabs: {:?}",
+        f.row(0)
+    );
+}

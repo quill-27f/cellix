@@ -5636,6 +5636,16 @@ that changed since does nothing. The window's selection, what's expanded and Sho
 the window. Ask Compass carries its question. Give's menu of agents and Discuss, which open
 surfaces of their own, aren't sent yet.
 
+From 1.38 (`compass::OPEN_SINCE`) a press on a project's file in its page, a paper's section,
+a run's file or figure, or a configured architecture's source, is `Press::Open`: the project's
+root, the file, its line, and whether the file is a Brief's evidence link (which may end in
+`:line`). The server opens it in the workspace as its own window's Compass does, and tells that
+window alone which document with `Change::Opened`, as 1.33's `OpenFrom`, so it comes to the
+front at its line where the page stood. It refuses a root that isn't a tracked project's, and a
+file that isn't inside the project's folder: a path that isn't plain names (`..`, a root of its
+own) or that a link leads out of, checked on the canonical path (`brief::inside`). A window
+under a 1.33 to 1.37 server says it can't, and leaves the page up.
+
 ## Crates (proposed)
 
 | Crate | Role |

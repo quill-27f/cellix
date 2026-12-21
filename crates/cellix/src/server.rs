@@ -568,6 +568,7 @@ impl Core {
             new.opens_from = hello.minor >= state::OPEN_FROM_MINOR;
             new.searches = hello.minor >= state::SEARCH_MINOR;
             new.suggests = hello.minor >= state::SUGGEST_MINOR;
+            new.compass_opens = hello.minor >= state::COMPASS_OPEN_MINOR;
             new.programs = state_program::ProgramLink::new(
                 hello.minor >= state::PROGRAM_MINOR,
                 hello.display.link,

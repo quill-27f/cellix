@@ -36,6 +36,8 @@ pub(super) const OPEN_FROM_MINOR: u16 = 33;
 pub(super) const SEARCH_MINOR: u16 = 33;
 /// The first minor whose window asks what completes a word.
 pub(super) const SUGGEST_MINOR: u16 = 33;
+/// The first minor whose window opens a project's file from Compass, and is told which.
+pub(super) const COMPASS_OPEN_MINOR: u16 = cellix_wire::compass::OPEN_SINCE;
 
 /// What the server keeps for every state client together: who made which edits, the tree's
 /// folders and the workspace's question.
@@ -123,6 +125,8 @@ pub(super) struct Link {
     pub searches: bool,
     /// Its client asks what completes a word (1.33).
     pub suggests: bool,
+    /// Its client opens a project's file from Compass, and reads which document (1.38).
+    pub compass_opens: bool,
 }
 
 /// The edits made through state clients' actions: revision of a document → (client key,
@@ -362,6 +366,7 @@ impl Link {
             opens_from: false,
             searches: false,
             suggests: false,
+            compass_opens: false,
         }
     }
 
@@ -807,6 +812,25 @@ impl Link {
                     .map_err(|why| (Outcome::Rejected, why))
             }
             // 1.32's presses in Compass, from a window that reads it.
+            // 1.38's Open from Compass: what it opened goes to this window.
+            Action::Compass(cellix_wire::compass::Press::Open {
+                root,
+                file,
+                line,
+                evidence,
+            }) if self.compass.on() && id == COMPASS => {
+                if !self.compass_opens {
+                    Err((Outcome::Rejected, "Not something this server does".into()))
+                } else {
+                    self.compass.pressed();
+                    app.state_compass_open(&root, &file, evidence)
+                        .map(|(opened, at)| {
+                            let line = line.or(at);
+                            (self.programs.pending).push(Change::Opened { id: opened, line });
+                        })
+                        .map_err(|why| (Outcome::Rejected, why))
+                }
+            }
             Action::Compass(press) if self.compass.on() && id == COMPASS => {
                 self.compass.pressed();
                 app.state_compass_press(press)
