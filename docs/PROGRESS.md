@@ -5961,3 +5961,12 @@ Done:
   - the older-peer test at 1.28;
   - an int-039 core test's `Shutdown` given `end_unheld: false`;
   - the restart test now stops its restarted server and waits for it to end, after the guard named it as left running.
+
+## 2026-12-21 · The restart dialog has the close dialogs' buttons, and a machine's close names the machine once (ui-expert's review of the quit and restart scenes)
+
+- **The restart dialog** ("Restart Cellix Desktop?") had 28 px buttons and no hairline. It now has the close dialogs' measures: 32 px buttons, their item spacing, and a hairline over the buttons. Its button reads "Restart Now", in Title Case as theirs do.
+- **Closing a machine's workspaces** says the machine once, under the title ("Local · 2 open"). Each workspace is listed by its name alone; before, each row ended "· Local" too.
+- **Tests, red first:**
+  - `the_update_dialog_has_the_close_dialogs_buttons_and_hairline` failed first on the case, then at 28 px.
+  - `closing_a_machine_names_the_machine_once` failed on "Orchard · Local".
+- **Unverified:** the 2x air check on these scenes. Tonight's captures are 1x, as the screen is locked, and the 2x baseline can't judge them. The recapture is noted in RESUME.
