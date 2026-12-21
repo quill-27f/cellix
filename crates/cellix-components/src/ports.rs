@@ -81,11 +81,25 @@ impl PortRow {
             .local
             .map(|local| format!("  \u{2192} localhost:{local}"))
             .unwrap_or_default();
+        // Who listens; a port nothing listens on says so on a line of its own (`reason`).
         let who = match &self.listener {
             Some(l) => format!("  {} \u{b7} {}", l.command, l.tab),
-            None => format!("  nothing listens on {} yet", self.id),
+            None => String::new(),
         };
         (forward, who)
+    }
+
+    /// Why Open is dimmed, for the quiet line under a row nothing listens behind: it stays in
+    /// view at any width, where beside two buttons it had no room.
+    pub fn reason(&self) -> Option<String> {
+        self.listener
+            .is_none()
+            .then(|| format!("nothing listens on {} yet", self.id))
+    }
+
+    /// How many lines the row takes: its own, and the reason's under it.
+    pub fn lines(&self) -> u16 {
+        1 + u16::from(self.listener.is_none())
     }
 
     /// The forward with nothing but its port, for a list too narrow for "localhost:": a port is
@@ -174,6 +188,22 @@ impl PortsView<'_> {
         Rect::new(s.x, s.y + head, s.w, s.h - head)
     }
 
+    /// The rows shown, each with the line its first line is on: a row nothing listens behind
+    /// takes a second line for its reason, and the last row shown may lose it to the screen's end.
+    fn slots(&self) -> Vec<(usize, u16)> {
+        let screen = self.body();
+        let mut y = screen.y;
+        let mut slots = Vec::new();
+        for (index, row) in self.rows.iter().enumerate().skip(self.top) {
+            if y >= screen.bottom() {
+                break;
+            }
+            slots.push((index, y));
+            y += row.lines();
+        }
+        slots
+    }
+
     /// The row at `y` and where its buttons stand, the last at the row's end. The number
     /// always keeps its place: a button that would cover it isn't drawn, the last button
     /// (Stop forwarding) the last to go. Where the whole words don't fit, the short ones go
@@ -181,8 +211,8 @@ impl PortsView<'_> {
     /// wait for the pointer, since what a row says outranks what it can do.
     pub fn buttons_at(&self, y: u16, measure: &dyn Measure) -> Option<(&PortRow, PortButtons)> {
         let screen = self.body();
-        let line = y.checked_sub(screen.y).filter(|_| y < screen.bottom())?;
-        let row = self.rows.get(self.top + line as usize)?;
+        let (index, _) = self.slots().into_iter().find(|(_, at)| *at == y)?;
+        let row = self.rows.get(index)?;
         let least = screen.x + 2 + PORT_COLUMN + 2;
         let lay = |short: bool| {
             let mut right = screen.right().saturating_sub(2);
@@ -232,9 +262,16 @@ impl PortsView<'_> {
         Some((row, PortButtons(placed, short)))
     }
 
+    /// Whether the pointer is on the row whose first line is `y`, on either of its lines.
     fn pointed(&self, y: u16) -> bool {
+        let lines = self
+            .slots()
+            .into_iter()
+            .find(|(_, at)| *at == y)
+            .and_then(|(index, _)| self.rows.get(index))
+            .map_or(1, PortRow::lines);
         self.hover
-            .is_some_and(|h| Rect::new(self.screen.x, y, self.screen.w, 1).contains(h.0, h.1))
+            .is_some_and(|h| Rect::new(self.screen.x, y, self.screen.w, lines).contains(h.0, h.1))
     }
 
     /// What a press at the cell does: the row's id and the action of the button pressed.
@@ -282,24 +319,26 @@ impl PortsView<'_> {
             .into_iter()
             .enumerate()
             {
+                // The first line says the state, in the text's colour; the others explain, quietly.
+                let style = if line == 0 {
+                    Style {
+                        fg: theme.text.fg,
+                        ..theme.sidebar
+                    }
+                } else {
+                    quiet
+                };
                 grid.label(
                     screen.x + 2,
                     screen.y + line as u16,
                     words,
-                    quiet,
+                    style,
                     screen.right(),
                 );
             }
             return;
         }
-        for (index, _) in self
-            .rows
-            .iter()
-            .skip(self.top)
-            .take(screen.h as usize)
-            .enumerate()
-        {
-            let y = screen.y + index as u16;
+        for (_, y) in self.slots() {
             let Some((row, buttons)) = self.buttons_at(y, measure) else {
                 continue;
             };
@@ -310,7 +349,8 @@ impl PortsView<'_> {
             let pointed = self.pointed(y);
             if pointed {
                 let pane = self.pane;
-                let whole = Rect::new(pane.x, y, pane.right().saturating_sub(pane.x), 1);
+                let lines = row.lines().min(screen.bottom().saturating_sub(y));
+                let whole = Rect::new(pane.x, y, pane.right().saturating_sub(pane.x), lines);
                 let band = measures::band(whole, self.edge, 0.0, measure);
                 grid.panel(band, 12, Some(theme.row_hover), None);
             }
@@ -348,6 +388,13 @@ impl PortsView<'_> {
                 };
             }
             grid.label(next, y, &said, words, end);
+            // Why Open is dimmed, on the line under, standing where the forward's arrow does
+            // (its words begin two spaces in), so it reads as the row's own.
+            if let Some(reason) = row.reason()
+                && y + 1 < screen.bottom()
+            {
+                grid.label(next + 2, y + 1, &reason, words, screen.right());
+            }
             for &(action, chip) in &buttons.0 {
                 self.draw_button(
                     grid,
@@ -424,7 +471,12 @@ mod tests {
         assert_eq!(rows[2].listener, None);
         assert_eq!(rows[0].actions(), [PortAction::Open]);
         assert_eq!(rows[1].actions(), [PortAction::Open, PortAction::Stop]);
-        assert_eq!(rows[2].parts().1, "  nothing listens on 8080 yet");
+        assert_eq!(rows[2].parts().1, "", "the reason has a line of its own");
+        assert_eq!(
+            rows[2].reason(),
+            Some("nothing listens on 8080 yet".to_string())
+        );
+        assert_eq!(rows[1].reason(), None);
         assert!(!rows[2].can(PortAction::Open) && rows[2].can(PortAction::Stop));
         assert!(rows[1].can(PortAction::Open));
     }

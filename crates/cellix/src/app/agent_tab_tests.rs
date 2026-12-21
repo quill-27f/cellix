@@ -590,6 +590,14 @@ fn a_waiting_agent_says_so_in_its_tab_and_its_pane() {
         f32::from(pane.right()),
         "to the pane's end"
     );
+    // And it starts as far under the tabs' line as the program's own first row does, not flush
+    // with the line (the tour's air finding, 250-layout-agents): LINE_AIR of 50 px a row.
+    let row_top = (y + 1) as f32 * unit;
+    let under_line = (band.y as f32 - row_top) / unit * 50.0;
+    assert!(
+        under_line >= crate::measures::LINE_AIR,
+        "the wash starts {under_line} px into its row, under the line's air"
+    );
     app.set_measure(std::rc::Rc::new(cellix_render::CellMeasure));
 
     // Answered, it goes, and the tab says it's at work again.
@@ -793,4 +801,53 @@ fn with_no_agent_found_start_says_where_it_looked_and_that_the_shells_path_was_m
         !text.contains("No claude") && !text.contains("Couldn't read"),
         "{text}"
     );
+}
+
+/// With the side pane holding the keys, Ctrl and a number walk its tabs, not the file's.
+#[test]
+fn ctrl_and_a_number_walks_the_side_panes_tabs_when_it_has_focus() {
+    let (dir, mut app) = project();
+    app.open(&dir.path().join("alpha.txt")).unwrap();
+    let first = start(dir.path(), &mut app, "one");
+    let second = start(dir.path(), &mut app, "two");
+    assert!(app.dock.focused);
+    let press = |app: &mut App, n: u8| {
+        app.handle(Event::Key(KeyEvent {
+            key: Key::Number(n),
+            mods: Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        }));
+    };
+    // The tabs are counted as the row shows them: the views, then the sessions.
+    let number_of = |app: &App, tab| {
+        app.dock
+            .every_tab()
+            .iter()
+            .position(|(t, ..)| *t == crate::dock::PaneTab::Session(tab))
+            .map(|at| at as u8 + 1)
+            .unwrap()
+    };
+    let (one, two) = (number_of(&app, first), number_of(&app, second));
+    assert_eq!(two, one + 1);
+    press(&mut app, one);
+    assert_eq!(app.dock.active, Some(first));
+    assert!(app.dock.focused, "a session's own tab keeps the keys");
+    press(&mut app, two);
+    assert_eq!(app.dock.active, Some(second));
+    press(&mut app, one);
+    assert_eq!(app.dock.active, Some(first));
+    press(&mut app, 9);
+    let last = app.dock.every_tab().len() - 1;
+    assert_eq!(app.dock.every_tab().iter().position(|t| t.2), Some(last));
+    assert_eq!(
+        app.dock.active,
+        Some(second),
+        "the last tab is the newest session"
+    );
+    // Eight tabs are not there: nothing moves.
+    press(&mut app, 8);
+    assert_eq!(app.dock.every_tab().iter().position(|t| t.2), Some(last));
+    assert_eq!(app.active(), 0, "the file's tabs were not walked");
 }

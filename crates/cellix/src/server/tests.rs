@@ -2357,3 +2357,37 @@ fn windows_see_each_other_come_and_go() {
     assert_eq!(others(&held), Some(vec![]));
     assert!(!text_of(held.mirror.grid()).contains("Also open"));
 }
+
+/// A window's connection that comes beside the step down that ended its server, both taken in
+/// one look, is let go: the server ended as it was asked to, which is no failure. It was
+/// taken for one, and `cellix serve` said "the workspace's server has ended" and exited 1,
+/// which failed `a_terminal_waits_for_restart_workspace_before_replacing_an_older_server`
+/// under load.
+#[test]
+#[cfg(unix)]
+fn a_connection_that_comes_as_its_server_ends_is_let_go_and_fails_nothing() {
+    let (_dir, mut core) = core();
+    // As `cellix server` steps one down: a hello, and the word.
+    let (server, mut client) = Pipe::pair();
+    client
+        .send(&hello(cellix_wire::MAJOR, None, (80, 24)))
+        .unwrap();
+    client
+        .send(&ClientMsg::Shutdown {
+            keep_sessions: true,
+        })
+        .unwrap();
+    core.connect(server).unwrap();
+    let (server, mut client) = Pipe::pair();
+    client
+        .send(&hello(cellix_wire::MAJOR, None, (80, 24)))
+        .unwrap();
+    // Asked as its first word, the server ended, or will as it steps.
+    let _ = core.step(Instant::now());
+    assert!(core.ended(), "the step down was heard");
+    let taken = super::headless::take(&mut core, server);
+    assert!(
+        taken.is_ok(),
+        "a connection to a server that had ended failed it: {taken:?}"
+    );
+}
