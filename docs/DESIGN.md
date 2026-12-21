@@ -5887,7 +5887,10 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   as frames do, so the server's refusal says so instead. `Start.minor` (1.33) tells the
   window the server's minor, 0 from an older one. A window under a server before 1.33 asks
   for the file to open from the workspace's folder (`Action::Open`), without the line, and
-  says it can't open links.
+  says it can't open links. A file the client itself names (`WireCommand::OpenFile`, as
+  Desktop's Ctrl+click on `docs/plan.txt:2` in its shell panel sends) is told to the window
+  the same way, `Change::Opened` with the line, so it comes to the front at the line as on
+  frames; a window before 1.33 isn't told and stays where it was.
 - **Find in a file (1.33).** Ctrl+F (Cmd+F) opens the frame route's Find bar at the top right
   of the pane with the keyboard, holding the selection's words where they're on one line. Its
   state and drawing are `cellix_components::find`, which the frame route draws through too, so

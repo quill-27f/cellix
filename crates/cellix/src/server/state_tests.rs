@@ -884,3 +884,49 @@ fn suggestions_are_ranked_by_the_server_from_every_open_file_and_a_papers_keys()
     let text = core.app().state_buffer(id).unwrap().text();
     assert_eq!(text.lines().nth(2), Some("See \\ref{sec:intro"));
 }
+
+/// A file the client names by path and line (Desktop's Ctrl+click on `docs/plan.txt:2` in its
+/// shell panel sends `WireCommand::OpenFile`) comes to the front of that state window with its
+/// caret on the line, as on frames: the server says which document it opened, to that window
+/// alone (1.33). One named without a line comes to the front at its top. A window from before
+/// 1.33 isn't told, and stays where it was.
+#[test]
+fn a_file_the_client_opens_by_name_comes_to_the_front_at_its_line() {
+    let (dir, mut core) = core_with(&[("a.txt", "one\n")]);
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    std::fs::create_dir(root.join("docs")).unwrap();
+    std::fs::write(root.join("docs/plan.txt"), "first\nplant the rows\nthird\n").unwrap();
+    std::fs::write(root.join("b.txt"), "bee\n").unwrap();
+    let mut client = StateClient::attach(&mut core, (100, 30));
+    let mut old = StateClient::attach_at(&mut core, (100, 30), state::OPEN_FROM_MINOR - 1);
+    settle(&mut core, &mut [&mut client, &mut old]);
+    assert_eq!(client.label_of_active().as_deref(), Some("a.txt"));
+
+    let named = format!("{}:2", root.join("docs/plan.txt").display());
+    client.send(&ClientMsg::Command(WireCommand::OpenFile(named)));
+    settle_until(&mut core, &mut [&mut client, &mut old], |c| {
+        c[0].label_of_active().as_deref() == Some("plan.txt")
+    });
+    assert_eq!(client.state.window.panes[0].view().caret, (1, 0));
+    settle(&mut core, &mut [&mut client, &mut old]);
+    let shown = text_of(&client.grid);
+    assert!(
+        shown.contains("plant the rows") && shown.contains("Ln 2,"),
+        "{shown}"
+    );
+    assert_eq!(
+        old.label_of_active().as_deref(),
+        Some("a.txt"),
+        "another window isn't moved"
+    );
+
+    client.send(&ClientMsg::Command(WireCommand::OpenFile("b.txt".into())));
+    settle_until(&mut core, &mut [&mut client, &mut old], |c| {
+        c[0].label_of_active().as_deref() == Some("b.txt")
+    });
+    assert_eq!(client.state.window.panes[0].view().caret, (0, 0));
+
+    old.send(&ClientMsg::Command(WireCommand::OpenFile("b.txt:1".into())));
+    settle(&mut core, &mut [&mut client, &mut old]);
+    assert_eq!(old.label_of_active().as_deref(), Some("a.txt"));
+}

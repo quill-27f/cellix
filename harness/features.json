@@ -15679,5 +15679,12 @@
     "title": "The server ranks a state window's suggestions as the frame route does, from the words of every open file and a paper's label and citation keys, says how much of the word a pick replaces, and refuses a window before 1.33",
     "test": "suggestions_are_ranked_by_the_server_from_every_open_file_and_a_papers_keys",
     "passes": true
+  },
+  {
+    "id": "state-server-open-file-at-line",
+    "milestone": 17,
+    "title": "A file a state window's client opens by name and line (OpenFile, as Desktop's Ctrl+click in its shell panel sends) comes to the front of that window with its caret on the line, the server telling it which document; a window before 1.33 isn't told",
+    "test": "a_file_the_client_opens_by_name_comes_to_the_front_at_its_line",
+    "passes": true
   }
 ]

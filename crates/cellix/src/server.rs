@@ -1064,15 +1064,29 @@ impl Core {
             WireCommand::OpenFile(named) => {
                 let (path, line) = named_file(&self.root, &named);
                 // Asked for by name, it has the keyboard, as a file named to `cellix` has.
-                self.app.with_view(view, |app| match app.open(&path) {
+                let opened = self.app.with_view(view, |app| match app.open(&path) {
                     Ok(()) => {
                         if let Some(line) = line {
                             app.go_to_line_in_front(line);
                         }
-                        app.keep_keys_in_file()
+                        app.keep_keys_in_file();
+                        app.state_id_of(&path)
                     }
-                    Err(e) => app.say(format!("Could not open {}: {e}", path.display())),
+                    Err(e) => {
+                        app.say(format!("Could not open {}: {e}", path.display()));
+                        None
+                    }
                 });
+                // A state window puts it in front itself, at the line, told which document
+                // it is, as for a Ctrl+press on a program's output (1.33).
+                let client = &mut self.clients[index];
+                if let (Some(id), Some(link)) = (opened, client.state.as_mut())
+                    && link.opens_from
+                {
+                    let line = line.and_then(|line| u32::try_from(line).ok());
+                    (link.programs.pending).push(cellix_wire::state::Change::Opened { id, line });
+                    client.stale = true;
+                }
             }
             WireCommand::BrowserAnswer { id, result } => self
                 .app

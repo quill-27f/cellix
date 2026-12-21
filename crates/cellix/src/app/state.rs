@@ -302,10 +302,16 @@ impl App {
         let path = found.0;
         self.open(&path)
             .map_err(|e| format!("Could not open {name}: {e}"))?;
-        (self.editors.iter())
-            .find(|e| e.buffer.path() == Some(path.as_path()))
-            .map(|e| Some(e.object))
+        (self.state_id_of(&path))
+            .map(Some)
             .ok_or_else(|| format!("{name} isn't a text file"))
+    }
+
+    /// The document of the file at `path`, where it's open here as text.
+    pub(crate) fn state_id_of(&self, path: &std::path::Path) -> Option<ObjectId> {
+        (self.editors.iter())
+            .find(|e| e.buffer.path() == Some(path))
+            .map(|e| e.object)
     }
 
     /// What completes the word before byte `at` of document `id`, as typing there on frames

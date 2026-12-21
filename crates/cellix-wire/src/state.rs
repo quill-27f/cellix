@@ -402,8 +402,8 @@ pub enum Change {
     },
     /// Compass, whole, as it changed (1.32).
     Compass(Box<crate::compass::Shown>),
-    /// The document this window's `OpenFrom` opened, to put in front with its caret on
-    /// `line`, counting from one, where the output named one (1.33).
+    /// The document this window's `OpenFrom` opened, or its client's `OpenFile` command, to
+    /// put in front with its caret on `line`, counting from one, where one was named (1.33).
     Opened { id: ObjectId, line: Option<u32> },
     /// Where Find found the words in a document at `revision`, for the `Search` this window
     /// asked last, and again each time the document changes until it asks for another
