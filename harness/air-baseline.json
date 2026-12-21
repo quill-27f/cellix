@@ -4239,5 +4239,16 @@
     "ink at 1760x1216 right of a line": 0,
     "ink at 256x1216 left of a line": 0,
     "ink at 256x1216 right of a line": 0
+  },
+  "108-frame-suggest": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
+    "'limit' below a line": 6,
+    "'word' above a line": 0,
+    "'word' below a line": 6
+  },
+  "108-state-suggest": {
+    "'limit' below a line": 6,
+    "'word' above a line": 0,
+    "'word' below a line": 6
   }
 }

@@ -783,7 +783,9 @@ const LEADING_WORDS: [&str; 18] = [
 ];
 
 // The frame route's callers name it here until they move to the components' own.
-pub use cellix_components::icons::program_icon;
+pub use cellix_components::icons::{
+    ProgramMark, icon_colour, initial, paint_program_mark, program_icon,
+};
 
 /// The mark a view's tab has before its name.
 fn view_icon(view: Front) -> Icon {
@@ -794,19 +796,6 @@ fn view_icon(view: Front) -> Icon {
         Front::Problems => Icon::CircleX,
         Front::Ports => Icon::Globe,
         _ => Icon::Log,
-    }
-}
-
-/// The colour a program's mark is drawn in: Claude Code's warm clay, Gemini CLI's blue, Kiro
-/// CLI's violet, a shell's and any other program's in the quieter text colour, Codex's in the
-/// text's own.
-pub fn icon_colour(icon: Icon, theme: &Theme) -> Rgb {
-    match icon {
-        Icon::AgentClaude => theme.claude_mark(),
-        Icon::AgentGemini => theme.gemini_mark(),
-        Icon::AgentKiro => theme.kiro_mark(),
-        Icon::AgentCodex => theme.text.fg,
-        _ => theme.tab.fg,
     }
 }
 
@@ -5274,10 +5263,6 @@ pub(crate) fn front_tab(grid: &mut Grid, tab: Rect, theme: &Theme, in_cells: boo
     );
 }
 
-/// A program's mark as a tab draws it: its icon, its colour, and the initial any other
-/// program has on its square.
-type ProgramMark = (Icon, Rgb, Option<char>);
-
 /// What a tab of the pane shows: its words, the mark before them, how full its agent's context
 /// is, and what its program is doing.
 struct Face {
@@ -5308,15 +5293,6 @@ struct Parts {
     close_cell: u16,
 }
 
-/// The letter any other program has on its square: the first of its name, as a capital.
-pub fn initial(icon: Icon, name: &str) -> Option<char> {
-    let first = name.chars().find(|c| c.is_alphanumeric());
-    (icon == Icon::Program)
-        .then_some(first)
-        .flatten()
-        .map(|c| c.to_uppercase().next().unwrap_or(c))
-}
-
 /// A program's mark on its tab: a shape whose middle is at `middle` where there are pictures,
 /// and its letter in `cell` on cells. Any other program's square has its initial cut out of
 /// it, and on cells is that letter.
@@ -5342,28 +5318,6 @@ pub(crate) fn tab_icon(
         None => crate::toolbar::fallback(icon),
     };
     grid.put_str(cell, y, fallback, shown, cell + 1);
-}
-
-/// A program's own mark, or a square with its initial cut out in the colour behind it.
-pub(crate) fn paint_program_mark(
-    grid: &mut Grid,
-    bounds: Bounds,
-    (icon, color, letter): ProgramMark,
-    ground: Rgb,
-) {
-    grid.paint.push(match letter {
-        Some(letter) => Paint::Monogram {
-            bounds,
-            color,
-            letter,
-            ground,
-        },
-        None => Paint::Icon {
-            bounds,
-            icon,
-            color,
-        },
-    });
 }
 
 /// A tab behind the one in front, in a row too short for every tab whole: its mark and what

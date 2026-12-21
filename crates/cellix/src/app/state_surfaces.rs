@@ -18,6 +18,18 @@ pub(crate) struct Asked {
     pub cancel: Option<u32>,
 }
 
+/// How long a window had shown the question when it read an answer.
+pub(crate) enum Stood {
+    /// By the window's own clock, as it said (1.35).
+    Window(std::time::Duration),
+    /// Since the server told the window of it, by the workspace's clock: a window before
+    /// 1.35 says nothing. None if it never was told.
+    SentAt(Option<std::time::Instant>),
+}
+
+/// Why an answer that loses work is refused before the question has stood long enough.
+pub(crate) const TOO_SOON: &str = "That came before the question was shown: answer it again";
+
 impl App {
     /// Git's letter for a path, as the tree last saw it.
     pub(crate) fn state_letter(&self, path: &Path) -> Option<char> {
@@ -56,12 +68,40 @@ impl App {
     }
 
     /// Answers question `id` with its button at `index`, through the one way every answer
-    /// goes (`App::answer`). An answer to a question no longer asked is refused.
-    pub(crate) fn state_answer(&mut self, id: ObjectId, index: u32) -> Result<(), String> {
+    /// goes (`App::answer`). An answer to a question no longer asked is refused, and so is
+    /// one that loses work from a window that hadn't shown the question `DIALOG_ARM` when it
+    /// read the key or press, as a frame window's is (#149): a key typed for what was there
+    /// before never answers it.
+    pub(crate) fn state_answer(
+        &mut self,
+        id: ObjectId,
+        index: u32,
+        stood: Stood,
+    ) -> Result<(), String> {
         (self.raised.as_ref())
             .filter(|r| r.id == id && self.asking.is_some())
             .ok_or("That question was answered")?;
+        let loses = (self.asking.as_ref())
+            .and_then(|confirm| confirm.buttons.get(index as usize))
+            .is_some_and(|(_, choice)| choice.loses_work());
+        if loses && !self.dialog_arm.is_zero() {
+            let stood = match stood {
+                Stood::Window(stood) => stood,
+                Stood::SentAt(sent) => sent.map_or(std::time::Duration::ZERO, |sent| {
+                    self.clock.now().saturating_duration_since(sent)
+                }),
+            };
+            if stood < self.dialog_arm {
+                return Err(TOO_SOON.into());
+            }
+        }
         self.answer(index as usize)
+    }
+
+    /// The workspace's clock now, which a state window's question is timed by when the
+    /// window doesn't say (`Stood::SentAt`).
+    pub(crate) fn state_clock(&self) -> std::time::Instant {
+        self.clock.now()
     }
 
     /// Runs a palette command named by its id on document `target`, as it runs with that

@@ -15625,6 +15625,27 @@
     "passes": true
   },
   {
+    "id": "state-answer-waits-300ms",
+    "milestone": 17,
+    "title": "A state window's answer that loses work is taken only once the window says it had shown the question 300 ms (wire 1.35)",
+    "test": "a_state_answer_that_loses_work_waits_until_the_window_has_shown_it_300_ms",
+    "passes": true
+  },
+  {
+    "id": "state-answer-waits-300ms-older-window",
+    "milestone": 17,
+    "title": "A state window before 1.35 has its answer that loses work timed by the server's clock from when it was told of the question",
+    "test": "an_older_state_window_s_answer_that_loses_work_waits_300_ms_from_when_it_was_told",
+    "passes": true
+  },
+  {
+    "id": "state-answer-says-how-long",
+    "milestone": 17,
+    "title": "A state window's answer says how long its question had stood on the screen, from its first presenting and again after a resize or a hide",
+    "test": "an_answer_says_how_long_the_question_had_stood_on_the_screen",
+    "passes": true
+  },
+  {
     "id": "state-question-default-never-a-loss",
     "milestone": 17,
     "title": "A question that would start on an answer that can't be taken back starts on its safe answer, or with no Cancel the first that loses nothing",
@@ -15643,6 +15664,20 @@
     "milestone": 17,
     "title": "In a window that draws Compass from what its server sent, a press changes the window's own page, sidebar or selection there, sends what acts on the workspace as Compass presses (tracking, the look on opening a project, answers, a selection's action with what was picked), and says what the window doesn't carry yet",
     "test": "a_press_on_compass_changes_the_windows_page_or_is_sent_to_the_server",
+    "passes": true
+  },
+  {
+    "id": "compass-in-a-state-window",
+    "milestone": 17,
+    "title": "A state window shows Compass: a button at the status row's right end opens All projects as the window's own tab over the panes, a project's row its page, the page's keys never edit the file under it, the tab's x and Escape close it, and the server's view is told, or tells it, as Desktop's Show Compass does",
+    "test": "compass_opens_from_the_status_row_as_the_windows_own_tab",
+    "passes": true
+  },
+  {
+    "id": "compass-in-a-state-window-matches-the-servers",
+    "milestone": 17,
+    "title": "A state window's Compass page shows, cell for cell, what Compass's view draws there from the server's own Compass",
+    "test": "a_state_windows_compass_page_is_what_the_servers_compass_draws",
     "passes": true
   },
   {
@@ -15713,6 +15748,27 @@
     "milestone": 17,
     "title": "The server finds a state window's words through the whole file, past the lines it holds, finds them again after each edit, stops on Esc, and refuses a window before 1.33",
     "test": "find_in_a_file_is_answered_by_the_server_through_the_whole_file",
+    "passes": true
+  },
+  {
+    "id": "state-window-suggest",
+    "milestone": 17,
+    "title": "Typing a word in a state window asks the server what completes it (wire 1.33) and shows the frame route's list at the caret, waits out answers to an earlier ask, goes round it with Up and Down, puts the picked word in place of what's typed with Tab, Enter outside prose or a press, closes on Esc, a move or an empty answer, asks with fewer letters on Ctrl+Space, and doesn't ask a server before 1.33",
+    "test": "typing_a_word_asks_the_server_what_completes_it_and_tab_puts_the_picked_one_in",
+    "passes": true
+  },
+  {
+    "id": "state-server-suggest",
+    "milestone": 17,
+    "title": "The server ranks a state window's suggestions as the frame route does, from the words of every open file and a paper's label and citation keys, says how much of the word a pick replaces, and refuses a window before 1.33",
+    "test": "suggestions_are_ranked_by_the_server_from_every_open_file_and_a_papers_keys",
+    "passes": true
+  },
+  {
+    "id": "state-server-open-file-at-line",
+    "milestone": 17,
+    "title": "A file a state window's client opens by name and line (OpenFile, as Desktop's Ctrl+click in its shell panel sends) comes to the front of that window with its caret on the line, the server telling it which document; a window before 1.33 isn't told",
+    "test": "a_file_the_client_opens_by_name_comes_to_the_front_at_its_line",
     "passes": true
   },
   {

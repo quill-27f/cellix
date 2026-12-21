@@ -2,6 +2,8 @@
 
 use cellix_render::{Bounds, Grid, Icon, Paint, Rect, Rgb, Style};
 
+use crate::theme::Theme;
+
 /// A file's icon: a mark of its own for the kinds met most, and a page for the rest.
 pub fn file_icon(name: &str) -> Icon {
     let lower = name.to_lowercase();
@@ -195,6 +197,54 @@ pub fn program_icon(name: &str, shell: bool, browser: bool) -> Icon {
         "ACP agent" => Icon::Link,
         _ => Icon::Program,
     }
+}
+
+/// A program's mark as a tab draws it: its icon, its colour, and the initial any other
+/// program has on its square.
+pub type ProgramMark = (Icon, Rgb, Option<char>);
+
+/// The colour a program's mark is drawn in: Claude Code's warm clay, Gemini CLI's blue, Kiro
+/// CLI's violet, a shell's and any other program's in the quieter text colour, Codex's in the
+/// text's own.
+pub fn icon_colour(icon: Icon, theme: &Theme) -> Rgb {
+    match icon {
+        Icon::AgentClaude => theme.claude_mark(),
+        Icon::AgentGemini => theme.gemini_mark(),
+        Icon::AgentKiro => theme.kiro_mark(),
+        Icon::AgentCodex => theme.text.fg,
+        _ => theme.tab.fg,
+    }
+}
+
+/// The letter any other program has on its square: the first of its name, as a capital.
+pub fn initial(icon: Icon, name: &str) -> Option<char> {
+    let first = name.chars().find(|c| c.is_alphanumeric());
+    (icon == Icon::Program)
+        .then_some(first)
+        .flatten()
+        .map(|c| c.to_uppercase().next().unwrap_or(c))
+}
+
+/// A program's own mark, or a square with its initial cut out in the colour behind it.
+pub fn paint_program_mark(
+    grid: &mut Grid,
+    bounds: Bounds,
+    (icon, color, letter): ProgramMark,
+    ground: Rgb,
+) {
+    grid.paint.push(match letter {
+        Some(letter) => Paint::Monogram {
+            bounds,
+            color,
+            letter,
+            ground,
+        },
+        None => Paint::Icon {
+            bounds,
+            icon,
+            color,
+        },
+    });
 }
 
 /// One icon in the middle of `cell`, `side` rows tall, with its letter on the cell tier.

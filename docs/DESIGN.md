@@ -5607,6 +5607,19 @@ What the route doesn't carry yet (charting a run, opening a project's file from 
 menu, Discuss, a recommendation's to-do, answering every note at once, Manage harness, Settings)
 is said in the window, never dropped.
 
+A state window has no activity bar, so Compass is a button at the status row's right end, after
+the caret's place, where the server sends Compass: its mark, its name where the window is 100
+columns or wider, and how many things need the person, lit while the page shows, as the frame
+route's status item. The status row's words keep clear of it (`Chrome::draw_status` takes its
+width out of the room at the right). It opens All projects as the window's own tab, alone on the
+tab row as the frame route's page tab is, over the panes' room; a project's row opens its page
+there. The page's keys are its own (Ask Compass's question, Escape closing it) and never edit the
+file under it; Ctrl and Cmd keys go on to the window. Whether the page is open is the server
+view's too: the button and the tab's × send `ShowCompass`, and a window told it by the summary
+(Desktop's Show Compass) opens or closes the page to match, sending nothing back, as soon as
+Compass has come. Where the page shows the Plan, the window asks for the drift from the moment
+picked once, as the frame route asks when its Plan shows.
+
 From 1.32 a state window is sent Compass as an object, `Object::Compass` (`COMPASS`, id 3),
 whole: `cellix_wire::compass::Shown`, which is a replica's contents but for figures' pixels. It
 comes in the window's first snapshot and again as `Change::Compass` whenever it changed. The
@@ -5730,8 +5743,12 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   each layout drawn and shown (`DialogDrawn`), which keys and presses answer against, and the
   300 ms an answer that loses work waits, whose refused button the dialog draws dimmed
   (`Dialog::dimmed`). The dialog's layout leaves out a row below the window on both routes, so
-  none of its buttons answers. A state window doesn't yet wait the 300 ms or say how long it
-  has shown a question (#149).
+  none of its buttons answers. A state window waits the 300 ms too (#149, wire 1.35): its
+  question's time starts when it's first presented and again on a resize or once it's behind
+  or covered, and its answer says how long it had stood as the key or press came
+  (`Action::AnswerSeen`), so the server takes one that loses work only after 300 ms of it. A
+  window before 1.35 sends `Answer` with no time, and the server times it from when it told
+  that window of the question, by its own clock, as it does an older frame window's.
 - Review is a component too (`cellix_components::review::View`): the changed files' column,
   the title row, the hunks' cards with their buttons, suggestions and notes, and where a press
   lands. The app's `review::Review` holds a `View` (through `Deref`) and fills it from git: it
@@ -5777,6 +5794,13 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   to it and keeps the reading: the log, git off the main thread and the agent's transcript.
   What an agent is doing (`AgentState`, `AgentEvent`) is in `cellix_wire::agent`, which
   cellix-agent re-exports.
+- The To-dos list is a component (`cellix_components::todos::View`): its rows, children under
+  their parent, the fold of what's done, Give on the row under the pointer, the add control
+  and where a press lands. It draws from the items (`cellix_wire::review::todos`: `Item`,
+  `State`, `Priority` and the parent's state its children give it, which cellix-review
+  replays from the log and re-exports). The app's `Todos` derefs to it and keeps the reading
+  of `.cellix/todos.jsonl`. A program's mark (`icon_colour`, `initial`, `paint_program_mark`)
+  came along into `icons`, which the dock re-exports.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as
@@ -5992,7 +6016,10 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   as frames do, so the server's refusal says so instead. `Start.minor` (1.33) tells the
   window the server's minor, 0 from an older one. A window under a server before 1.33 asks
   for the file to open from the workspace's folder (`Action::Open`), without the line, and
-  says it can't open links.
+  says it can't open links. A file the client itself names (`WireCommand::OpenFile`, as
+  Desktop's Ctrl+click on `docs/plan.txt:2` in its shell panel sends) is told to the window
+  the same way, `Change::Opened` with the line, so it comes to the front at the line as on
+  frames; a window before 1.33 isn't told and stays where it was.
 - **Find in a file (1.33).** Ctrl+F (Cmd+F) opens the frame route's Find bar at the top right
   of the pane with the keyboard, holding the selection's words where they're on one line. Its
   state and drawing are `cellix_components::find`, which the frame route draws through too, so
@@ -6008,10 +6035,27 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   text gives the file the keyboard with the bar staying, and Esc closes it and stops the
   server looking. The bar looks through whichever file is in front. It finds and doesn't
   replace yet, so it has no chevron. A server before 1.33 says it can't find in files.
+- **Suggestions (1.33).** A letter, digit or underscore typed in a state window, Backspace
+  while the list shows, a mark in a paper (`\ref{sec:`) and Complete (Ctrl+Space) ask the
+  server what completes the word with `Action::Suggest { at, forced }`, the caret's byte placed
+  past others' edits as an edit is. The server ranks as typing on frames does
+  (`App::suggestions_at`, which the frame route ranks through too): the words of every file it
+  has open, the file asked about first, the language's keywords, an env file's keys and, inside
+  `\cite{` and `\ref{`, the paper's keys. It answers that window alone with
+  `Change::Suggestions { typed, items }`, each item a word and where it came from, `typed` the
+  characters before the caret a pick takes the place of; none closes the list. The window keeps
+  only the answer to its last ask, and draws the frame route's list at the caret
+  (`cellix_components::suggest`, which the frame route draws through too). Up and Down pick;
+  Tab, Enter outside prose or a press puts the word in as the window's own edit; Esc, a move or
+  a press elsewhere closes it. To keep a letter's cost to its edit's, it doesn't ask while
+  typing into a word's start or middle, where the word would complete itself (Complete still
+  does), and once nothing completes the word typed so far it doesn't ask again as the word
+  grows, since ranking matches its letters in order. The language server's words are the frame
+  route's alone yet.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs, the text of plain documents and its
-  colours, and the side pane — suggestions, find, splits, Review and every other surface,
+  colours, and the side pane — splits, Review and every other surface,
   and Desktop, which still takes frames. Undo after a
   state edit undoes one edit at a time, where the frame route groups typing.
 

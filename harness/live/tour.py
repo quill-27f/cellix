@@ -102,6 +102,9 @@ EXPECT = {
     "108-terminal-state-editor-light": "FAILED",
     "108-terminal-state-find": " of ",
     "108-terminal-state-find-light": " of ",
+    "108-state-suggest": "word",
+    "108-state-suggest-light": "word",
+    "108-frame-suggest": "word",
     "108-terminal-ask-hover": "FAILED",
     "108-terminal-find": "FAILED",
     "108-terminal-find-first": "1 of ",
@@ -3128,6 +3131,7 @@ def compass_scenes(scratch):
     names = ["200-compass-side-untracked", "201-compass-side-tracked", "202-compass-all",
              "202-compass-notifications",
              "203-compass-map", "261-compass-page-sidebar-hidden", "262-compass-page-narrow",
+             "340-compass-state-all", "340-compass-state-all-light", "341-compass-state-map",
              "204-compass-decisions", "205-compass-plan", "206-compass-bar-narrow",
              "207-compass-research-table", "208-compass-research-paper", "209-compass-research-figure",
              "210-compass-research-narrow", "300-compass-research-scoreboard",
@@ -3178,6 +3182,21 @@ def compass_scenes(scratch):
     shoot("215-compass-all-narrow", [["until", "◈"], ["wait", 1.0], ["click", *FOOT("◈", 0)],
                                      ["until", "WHERE EACH ONE IS"], ["wait", 0.6]],
           cwd=atlas, size="100x40", expect="WHERE EACH ONE IS")
+    # The same on the state route (#115 step 5): the window draws Compass from what its server
+    # sent, the button at its status row's right end, All projects its own tab over the panes,
+    # dark and light; and a project's page there, opened from its row.
+    state = {"CELLIX_STATE": "on"}
+    all_state = [["until", "◈"], ["wait", 1.0], ["click", *FOOT("◈", 0)],
+                 ["until", "WHERE EACH ONE IS"], ["wait", 0.6]]
+    for name, light in (("340-compass-state-all", {}),
+                        ("340-compass-state-all-light", {"background": "eff1f5"})):
+        compass_home(tracked)
+        shoot(name, all_state, cwd=atlas, size="150x44", env=state, expect="WHERE EACH ONE IS",
+              **light)
+    compass_home(tracked)
+    shoot("341-compass-state-map", [*all_state, ["click", *ON("Quiet for")], ["until", "Project brief"],
+                                    ["click", *ON("Map")], ["until", "Press a mark"], ["wait", 0.6]],
+          cwd=atlas, size="160x48", env=state, expect="Press a mark")
     compass_home(tracked)
     shoot("203-compass-map", [*side, ["click", *ON("Map")], ["until", "Press a mark"], ["wait", 0.6]],
           cwd=atlas, size="160x48", expect="Press a mark")
@@ -5479,6 +5498,17 @@ with scene_home.tour_root(binary) as made:
                          ["keys", CTRL("f")], ["wait", 0.4], ["keys", "item"], ["until", " of "],
                          ["wait", 0.5]],
                   CODE_FILE, env={**in_shell(cache), "CELLIX_STATE": "on"}, **light)
+    # Suggestions at the caret: a new line under the first, "lim" typed, and the list of what
+    # completes it, on the state route as on frames (1.33).
+    suggest = [["until", "bounded queue"], ["click", ["bounded queue"]], ["wait", 0.5],
+               ["keys", "\x1b[F"], ["keys", "\r"], ["wait", 0.3], ["keys", "lim"], ["until", "word"],
+               ["wait", 0.5]]
+    for name, light in (("108-state-suggest", {}),
+                        ("108-state-suggest-light", {"background": "eff1f5"})):
+        with tempfile.TemporaryDirectory(prefix="cx") as cache:
+            shoot(name, suggest, CODE_FILE, env={**in_shell(cache), "CELLIX_STATE": "on"}, **light)
+    with tempfile.TemporaryDirectory(prefix="cx") as cache:
+        shoot("108-frame-suggest", suggest, CODE_FILE, env=in_shell(cache))
     shoot("108-terminal-ask-hover", [*selected, ["move", *OUTPUT_ASK], ["wait", 0.4]], CODE_FILE,
           size="150x44", env=in_shell(caches[1]))
     # Find, with the keyboard in the terminal: what it printed is searched and marked.

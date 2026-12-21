@@ -290,6 +290,7 @@ const STACK_HEIGHT: u16 = 16;
 const STACK_SHARE: u16 = 45;
 /// Rows each side keeps, however far the line between them is dragged.
 const STACK_LEAST: u16 = 6;
+
 #[cfg(test)]
 const APPROVE: &str = "[Approve]";
 use crate::find::{BUTTON as FIND_BUTTON, CHEVRON as FIND_CHEVRON, NAMES as FIND_NAMES};
@@ -376,7 +377,6 @@ const DIRECTORY_MARK: char = '•';
 /// its chip's least width in columns and its height in rows, about round for one digit.
 const BADGE_SIZE: u8 = 72;
 const BADGE_CHIP: (f32, f32) = (1.4, 0.6);
-const SUGGEST_WIDTH: u16 = 42;
 #[cfg(test)]
 const SEND_BACK: &str = "[Send back]";
 /// The card that offers a language's support.
@@ -5302,13 +5302,9 @@ impl App {
     fn typed_word(&self) -> Option<(String, usize)> {
         let editor = self.editors.get(self.active())?;
         let primary = editor.selections.primary();
-        if !primary.is_empty() {
-            return None;
-        }
-        let (start, _) = editor.buffer.word_at(primary.head);
-        let start = start.min(primary.head);
-        let word = editor.buffer.rope().slice(start..primary.head).to_string();
-        Some((word, start))
+        primary
+            .is_empty()
+            .then(|| typed_word_at(editor, primary.head))
     }
 
     fn active_language(&self) -> &'static str {
@@ -5323,30 +5319,50 @@ impl App {
     /// it starts.
     fn reference_slot(&self) -> Option<(cellix_doc::latex::Slot, String, usize)> {
         let editor = self.editors.get(self.active())?;
-        if editor.dialect() != Dialect::Latex {
-            return None;
-        }
         let primary = editor.selections.primary();
         if !primary.is_empty() {
             return None;
         }
-        let rope = editor.buffer.rope();
-        let line_start = rope.line_to_char(rope.char_to_line(primary.head));
-        let before = rope.slice(line_start..primary.head).to_string();
-        let (slot, key) = cellix_doc::latex::reference_slot(&before)?;
-        let typed = before.chars().skip(key).collect();
-        Some((slot, typed, line_start + key))
+        reference_slot_at(editor, primary.head)
     }
 
     /// Recomputes what shows from what's known, without asking any server.
     fn rank_suggestions(&mut self) {
+        let index = self.active();
+        let primary = self.editors.get(index).map(|e| e.selections.primary());
+        let Some(head) = primary.filter(|p| p.is_empty()).map(|p| p.head) else {
+            self.close_suggestions();
+            return;
+        };
+        let asked = (self.suggest_asked, self.on_page());
+        match self.suggestions_at(index, head, asked, &self.server_words) {
+            Some((items, from)) => {
+                self.view.suggest = (!items.is_empty()).then_some(Suggest {
+                    items,
+                    selected: 0,
+                    from,
+                });
+            }
+            None => self.close_suggestions(),
+        }
+    }
+
+    /// What completes the word before `head` in editor `index`, best first, with where a
+    /// picked one starts replacing when that isn't the word's start; nothing where nothing
+    /// should show. `asked` is Complete's ask, and whether the file shows as a page; `symbols`
+    /// are the language server's words. Both routes rank with it: the state route asks it of
+    /// the server for a window (1.33).
+    pub(crate) fn suggestions_at(
+        &self,
+        index: usize,
+        head: usize,
+        (asked, page): (bool, bool),
+        symbols: &[String],
+    ) -> Option<(Vec<Candidate>, Option<usize>)> {
+        let editor = self.editors.get(index)?;
         // Inside `\cite{` and `\ref{` the keys are what's wanted, on a page or not.
-        if let Some((slot, typed, from)) = self.reference_slot() {
-            let project = self
-                .editors
-                .get(self.active())
-                .map(Editor::latex_project)
-                .unwrap_or_default();
+        if let Some((slot, typed, from)) = reference_slot_at(editor, head) {
+            let project = editor.latex_project();
             let keys = match slot {
                 cellix_doc::latex::Slot::Cite => &project.citations,
                 cellix_doc::latex::Slot::Ref => &project.labels,
@@ -5357,42 +5373,26 @@ impl App {
                 label,
                 source: Source::Key,
             });
-            let items = complete::rank(&typed, all.collect());
-            self.view.suggest = (!items.is_empty()).then_some(Suggest {
-                items,
-                selected: 0,
-                from: Some(from),
-            });
-            return;
+            return Some((complete::rank(&typed, all.collect()), Some(from)));
         }
         // Prose isn't code: a word that completes itself gets in a writer's way.
-        if self.on_page() && !self.suggest_asked {
-            self.close_suggestions();
-            return;
+        if page && !asked {
+            return None;
         }
-        let Some((typed, _)) = self.typed_word() else {
-            self.close_suggestions();
-            return;
-        };
+        let (typed, _) = typed_word_at(editor, head);
         // Prose gets more letters first, so sentences don't sprout menus.
-        let language = self.active_language();
+        let path = editor.buffer.path();
+        let language = path.and_then(Registry::language_name).unwrap_or("");
         let needed = if language == "Markdown" { 3 } else { 2 };
-        if typed.chars().count() < needed && !self.suggest_asked {
-            self.close_suggestions();
-            return;
+        if typed.chars().count() < needed && !asked {
+            return None;
         }
         let candidate = |source| move |label: String| Candidate { label, source };
-        let mut all: Vec<Candidate> = self
-            .server_words
-            .iter()
-            .cloned()
+        let mut all: Vec<Candidate> = (symbols.iter().cloned())
             .map(candidate(Source::Server))
             .collect();
         if language == "Env"
-            && let Some(path) = self
-                .editors
-                .get(self.active())
-                .and_then(|e| e.buffer.path())
+            && let Some(path) = path
         {
             all.extend(
                 complete::env_keys(path)
@@ -5402,9 +5402,8 @@ impl App {
         }
         let keywords = complete::keywords(language).iter().map(ToString::to_string);
         all.extend(keywords.map(candidate(Source::Keyword)));
-        let active = self.active();
         // The file in front first, then what else is open.
-        let order = std::iter::once(active).chain((0..self.editors.len()).filter(|i| *i != active));
+        let order = std::iter::once(index).chain((0..self.editors.len()).filter(|i| *i != index));
         for index in order {
             if let Some(editor) = self.editors.get(index) {
                 let text = editor.buffer.text();
@@ -5412,12 +5411,7 @@ impl App {
                 all.extend(words.map(candidate(Source::Word)));
             }
         }
-        let items = complete::rank(&typed, all);
-        self.view.suggest = (!items.is_empty()).then_some(Suggest {
-            items,
-            selected: 0,
-            from: None,
-        });
+        Some((complete::rank(&typed, all), None))
     }
 
     /// Updates suggestions after a keystroke, and asks the language server too if there is one.
@@ -5479,76 +5473,24 @@ impl App {
         let suggest = self.view.suggest.as_ref()?;
         let editor = self.editors.get(self.active())?;
         let (x, y) = editor.caret_cell(self.focused_area())?;
-        let height = suggest.items.len() as u16;
-        let bottom = self.view.size.1.saturating_sub(1);
-        // A row clear of the caret, so the panel's paint stays off the line being typed.
-        let y = if y + 2 + height <= bottom {
-            y + 2
-        } else {
-            y.saturating_sub(height + 1)
-        };
-        let x = (x as u16).min(self.view.size.0.saturating_sub(SUGGEST_WIDTH + 1));
-        Some(Rect::new(x, y, SUGGEST_WIDTH.min(self.view.size.0), height))
+        let caret = (x as u16, y);
+        let rows = u16::try_from(suggest.items.len()).unwrap_or(u16::MAX);
+        Some(cellix_components::suggest::area(
+            caret,
+            rows,
+            self.view.size,
+        ))
     }
 
     fn draw_suggest(&self, grid: &mut Grid) {
         let (Some(suggest), Some(area)) = (&self.view.suggest, self.suggest_area()) else {
             return;
         };
-        let theme = &self.view.theme;
-        crate::palette::raised(grid, area, theme);
-        for (i, item) in suggest.items.iter().enumerate() {
-            let y = area.y + i as u16;
-            let row = Rect::new(area.x, y, area.w, 1);
-            let base = Style {
-                fg: theme.text.fg,
-                bg: theme.popup,
-                ..theme.bar
-            };
-            let hovered = self.view.hover.is_some_and(|h| row.contains(h.0, h.1));
-            if hovered && i != suggest.selected {
-                // A menu's hover, as every pointed row is: the quiet button's fill was
-                // lighter than the picked row beside it.
-                let wash = Bounds::inset(row, 0.5, 0.055);
-                grid.panel(wash, 18, Some(theme.popup_hover), None);
-            }
-            if i == suggest.selected {
-                grid.fill(
-                    Rect::new(area.x + 1, y, area.w.saturating_sub(2), 1),
-                    Style {
-                        bg: theme.pick,
-                        ..base
-                    },
-                );
-                grid.panel(Bounds::inset(row, 0.5, 0.03), 14, Some(theme.pick), None);
-            }
-            let style = Style {
-                bg: if i == suggest.selected {
-                    theme.pick
-                } else {
-                    theme.popup
-                },
-                ..base
-            };
-            let kind = Style {
-                fg: theme.gutter.fg,
-                ..style
-            };
-            grid.label(
-                area.x + 2,
-                y,
-                &item.label,
-                style,
-                area.right().saturating_sub(9),
-            );
-            grid.label_right(
-                area.right().saturating_sub(2),
-                y,
-                item.source.label(),
-                kind,
-                80,
-            );
-        }
+        let items: Vec<(&str, &str)> = (suggest.items.iter())
+            .map(|c| (c.label.as_str(), c.source.label()))
+            .collect();
+        let list = (items.as_slice(), suggest.selected);
+        cellix_components::suggest::draw(grid, area, list, self.view.hover, &self.view.theme);
     }
 
     /// Replaces the word before the cursor with a completion, or what's from `from` on.
@@ -30715,6 +30657,30 @@ pub(crate) fn machine_name() -> String {
         .and_then(|n| cellix_wire::machine_label(&n))
         .unwrap_or_else(|| "this machine".to_string())
 }
+/// The word being typed before `head`, and where it starts.
+fn typed_word_at(editor: &Editor, head: usize) -> (String, usize) {
+    let (start, _) = editor.buffer.word_at(head);
+    let start = start.min(head);
+    (editor.buffer.rope().slice(start..head).to_string(), start)
+}
+
+/// A citation or label key being typed before `head` in a paper: which kind, what's typed of
+/// it, and where it starts.
+fn reference_slot_at(
+    editor: &Editor,
+    head: usize,
+) -> Option<(cellix_doc::latex::Slot, String, usize)> {
+    if editor.dialect() != Dialect::Latex {
+        return None;
+    }
+    let rope = editor.buffer.rope();
+    let line_start = rope.line_to_char(rope.char_to_line(head));
+    let before = rope.slice(line_start..head).to_string();
+    let (slot, key) = cellix_doc::latex::reference_slot(&before)?;
+    let typed = before.chars().skip(key).collect();
+    Some((slot, typed, line_start + key))
+}
+
 #[cfg(test)]
 mod acp_tests;
 #[cfg(test)]

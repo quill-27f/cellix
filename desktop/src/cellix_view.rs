@@ -701,6 +701,16 @@ impl CellixView {
                     if let Some(prior) = &self.summary {
                         summary.carry_announcements(prior);
                     }
+                    // Show Compass, as the server's view now has it: a window drawn from
+                    // data opens or closes its own page to match (#115 step 5).
+                    let compass = summary.compass;
+                    if self
+                        .summary
+                        .as_ref()
+                        .is_none_or(|prior| prior.compass != compass)
+                    {
+                        self.state_compass(compass);
+                    }
                     self.summary = Some(summary);
                 }
                 ServerMsg::Said(said) => self.heard.push(Heard::Said(said)),
@@ -742,6 +752,7 @@ impl CellixView {
         // Not painted since the last poll: behind, or minimised. Nothing of it is seen.
         if !shown {
             self.seen_dialog = None;
+            self.state_unseen();
         }
         if let Some(seq) = ack {
             self.unacked = Some(seq);
