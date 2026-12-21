@@ -266,7 +266,8 @@ pub fn warm_shell_path() {
 /// A test's workspace servers keep their sessions in a cache of the test's own, beside its
 /// project, gone when the test's thread ends: in the run's shared cache, a host a test left
 /// outlived the test's folder, holding a shell, until the guard ended it (18 December 2026).
-/// A host ends once its socket's folder goes, so one a test leaves now ends with the test.
+/// Before it goes, what it still holds is stopped through each host's own connection, since
+/// Cellix ends no session by itself and a host outlives its socket's folder.
 /// Only where the test hasn't chosen a cache: the run's is the one harness/x gives, the same
 /// folder as TMPDIR, and a test that sets its own (the finder's) keeps it.
 /// The test's name is kept beside the folder, as `<folder>.test` in the run's cache, which
@@ -301,19 +302,28 @@ pub(crate) mod test_cache {
         })
     }
 
-    /// A test's cache, removed when it ends until it's gone. What the test started may still
-    /// be writing in it as it goes (the server's state, mise in the shell), and one removal
-    /// stops at the first folder written to meanwhile, leaving the rest: `TempDir` drops that
-    /// error, so the folder outlived its test.
-    pub(crate) struct Own(tempfile::TempDir);
+    /// A test's cache: what it still holds is stopped through its hosts as the test ends,
+    /// then it's removed until it's gone. What the test started may still be writing in it as
+    /// it goes (the server's state, mise in the shell), and one removal stops at the first
+    /// folder written to meanwhile, leaving the rest: `TempDir` drops that error, so the folder
+    /// outlived its test.
+    pub(crate) struct Own(
+        tempfile::TempDir,
+        /// What it held as the test began (`crate::tests::Began`).
+        #[cfg(unix)]
+        Option<crate::tests::Began>,
+    );
 
     impl Own {
         pub(crate) fn new() -> Option<Own> {
-            tempfile::Builder::new()
-                .prefix(".cache")
-                .tempdir()
-                .ok()
-                .map(Own)
+            let dir = tempfile::Builder::new().prefix(".cache").tempdir().ok()?;
+            #[cfg(unix)]
+            let began = crate::tests::Began::now(dir.path());
+            Some(Own(
+                dir,
+                #[cfg(unix)]
+                began,
+            ))
         }
 
         pub(crate) fn path(&self) -> &std::path::Path {
@@ -323,6 +333,8 @@ pub(crate) mod test_cache {
 
     impl Drop for Own {
         fn drop(&mut self) {
+            #[cfg(unix)]
+            crate::tests::stop_held(self.0.path(), self.1.as_ref());
             let deadline = Instant::now() + Duration::from_secs(5);
             while let Err(e) = std::fs::remove_dir_all(self.0.path()) {
                 if e.kind() == std::io::ErrorKind::NotFound || Instant::now() > deadline {

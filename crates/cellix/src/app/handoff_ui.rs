@@ -270,6 +270,18 @@ impl App {
     /// machine is asked first whether it has the folder, the branch and the agent, and nothing
     /// stops until it says so. Should the move fail after, the agent is kept here to resume.
     pub(super) fn move_to_machine(&mut self, index: usize, machine: &str) {
+        // Moving stops it here, which only the person may, closing its tab, for what an earlier
+        // Cellix left running (`Session::runs_on`).
+        if let Some(session) = self.dock.sessions.get(index)
+            && session.runs_on()
+        {
+            self.say(format!(
+                "{} was left running by an earlier Cellix, so only closing its tab stops it, \
+                 and it can't move",
+                session.name
+            ));
+            return;
+        }
         let Some(link) = self.link_to(machine) else {
             self.say(format!("{machine} isn't a machine Cellix knows"));
             return;
@@ -326,6 +338,7 @@ impl App {
         let mut header = handoff::header(&root, Some(&home), program, size);
         header.resume = Some(id);
         let there = link.machine.name.clone();
+        let folder = crate::hold::folder_of(&root);
         self.say(format!("Moving {name} to {there}…"));
         self.hand_off(move || {
             let check = handoff::Header {
@@ -338,8 +351,13 @@ impl App {
                 });
             }
             // It stops first, so the transcript that goes has all it said, and it's kept here
-            // to resume should what follows fail.
-            stop_kept(&socket);
+            // to resume should what follows fail. Only once it's seen to end: else it runs on
+            // here, as it was, and nothing goes.
+            if let Err(why) = stop_kept(&socket, &folder) {
+                return Box::new(move |app: &mut App| {
+                    app.say(format!("{name} didn't move, and goes on here: {why}"));
+                });
+            }
             let carried = handoff::carry(program, &transcript, &root, &base).unwrap_or_default();
             header.files = carried.iter().map(|(c, _)| c.clone()).collect();
             let files: Vec<PathBuf> = carried.into_iter().map(|(_, file)| file).collect();
@@ -492,15 +510,38 @@ impl App {
 }
 
 /// Stops the program a host holds, keeping its record to resume as Stop and Quit does, and
-/// waits for the host to have gone.
-fn stop_kept(socket: &Path) {
-    crate::hold::keep_to_resume(socket);
+/// waits for the host to be seen to end, by the connection it was told on closing. The host is
+/// reached first, as the one the notes beside it name, in the workspace's own `folder`, and
+/// only then is anything kept aside: the notes are what prove it's the one, and kept aside
+/// first, it couldn't be reached, so it was never stopped and ran on while the move started it
+/// again elsewhere (972979ce review, 4). Says why if it couldn't be stopped, and then it runs
+/// on, with everything put back as it was.
+pub(super) fn stop_kept(socket: &Path, folder: &Path) -> Result<(), String> {
     #[cfg(unix)]
-    if let Ok(held) = crate::hold::Held::connect(socket) {
+    {
+        let held = crate::hold::Held::connect_in(socket, folder)
+            .map_err(|e| format!("Cellix couldn't reach its host ({e})"))?;
+        let (gone, over) = std::sync::mpsc::channel();
+        // What it says as it goes is taken, and kept until it has gone.
+        let (said, _taken) = std::sync::mpsc::channel::<Vec<u8>>();
+        held.listen(said, move || {
+            let _ = gone.send(());
+        })
+        .map_err(|e| format!("Cellix couldn't hear its host ({e})"))?;
+        crate::hold::keep_to_resume(socket);
         held.kill();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while socket.exists() && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(50));
+        if over
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .is_err()
+        {
+            crate::hold::bring_back(socket);
+            return Err("its host didn't end when told to".into());
         }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (socket, folder);
+        Err("only a host on Unix can be stopped to move".into())
     }
 }

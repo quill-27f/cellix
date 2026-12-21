@@ -1892,7 +1892,7 @@ def agent_names(scratch):
         opened += [*command("Open Claude Code", F1), ["until", words], ["wait", 1.0]]
     scenes = [
         ("m1-agent-names", opened, {}),
-        # The one in front, cut short, has what was asked whole in its tip.
+        # The one in front, cut short, has what was asked whole in its tip, and the key that shows it.
         ("m1-agent-names-tip", [*opened, ["move", *ON(third, 1 if CELLS else 3)], ["wait", 0.8]], {}),
         ("m1-agent-names-list", [*opened, *command("List Agents", F1), ["until", "WORKING"],
                                  ["wait", 0.6]], {}),
@@ -4193,6 +4193,11 @@ with scene_home.tour_root(binary) as made:
           "queue.rs", cwd=str(big), expect="VecDeque", size="150x44")
     shoot("02-code-minified", [["until", "warehouse"], ["gone", "Loading"]],
           "data.json", cwd=str(big), expect="warehouse", env={"CELLIX_TIER": "cells"})
+    # A file's tab says which key shows it (Ctrl+1 to 8, Ctrl+9 the last), where the pointer rests;
+    # the tip is painted, not in the cells, so the scene waits on the tabs and the picture shows it.
+    shoot("255-tab-key-hover",
+          [["until", "data.jso"], ["move", *ON("queue.rs", 2)], ["wait", 0.8]],
+          "queue.rs", "data.json", cwd=str(big), expect="data.jso")
     # Code zoomed, in its own tab: Ctrl+= is 110%, as large as Airy rows hold code's letters;
     # then with Find's marks over the zoomed letters, smaller, and on cells, where the
     # terminal's own zoom is the one, which a press says.

@@ -215,7 +215,7 @@ impl Transport {
 }
 
 /// A token no one else can guess.
-pub(crate) fn new_token() -> io::Result<String> {
+pub fn new_token() -> io::Result<String> {
     let mut bytes = [0u8; 16];
     #[cfg(unix)]
     io::Read::read_exact(&mut fs::File::open("/dev/urandom")?, &mut bytes)?;

@@ -13,7 +13,11 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(unix)]
 mod host;
-pub use host::{Held, Keys, keep_to_resume, left_running, serve, start, stopped};
+pub use host::{
+    Held, Keys, bring_back, keep_to_resume, launched, left_running, serve, start, stopped,
+};
+#[cfg(unix)]
+pub use host::{UNREAD, left_by_earlier, said_earlier, start_named, start_named_within};
 
 /// The name of a running program, as the system has it (`cargo`, `node`, `vim`), for a tab
 /// to be called while it's in front of a shell. Linux and macOS say; elsewhere it's not known.
@@ -327,7 +331,12 @@ pub struct Away {
 
 /// The job kept beside a host's socket, which says what it runs and how it stands.
 pub fn job_beside(socket: &Path) -> Option<Job> {
-    serde_json::from_slice(&std::fs::read(socket.with_extension("json")).ok()?).ok()
+    // Read without waiting, as a FIFO there would have it (noend final review, 8).
+    #[cfg(unix)]
+    let notes = host::read_plain(&socket.with_extension("json"), 1 << 20).ok()?;
+    #[cfg(not(unix))]
+    let notes = std::fs::read(socket.with_extension("json")).ok()?;
+    serde_json::from_slice(&notes).ok()
 }
 
 /// Cellix's own program, to start a session's host or a folder's broker with: the file this
@@ -417,11 +426,25 @@ pub fn mark_project(project: &Path) {
     let Some(named) = project.to_str() else {
         return;
     };
-    if std::fs::read_to_string(&file).is_ok_and(|known| known == named) {
-        return;
+    #[cfg(unix)]
+    {
+        // Only into a folder that's this user's own all the way down, never written through
+        // a link (972979ce review, 5), and never to what isn't a plain file.
+        if host::read_plain(&file, 64 * 1024).is_ok_and(|known| known == named.as_bytes()) {
+            return;
+        }
+        if host::ensure_private(&folder).is_ok() {
+            let _ = host::write_plain(&file, named.as_bytes());
+        }
     }
-    if std::fs::create_dir_all(&folder).is_ok() {
-        let _ = std::fs::write(file, named);
+    #[cfg(not(unix))]
+    {
+        if std::fs::read_to_string(&file).is_ok_and(|known| known == named) {
+            return;
+        }
+        if std::fs::create_dir_all(&folder).is_ok() {
+            let _ = std::fs::write(file, named);
+        }
     }
 }
 
@@ -586,11 +609,17 @@ mod host {
         Vec::new()
     }
 
+    pub fn launched(_error: &io::Error) -> bool {
+        false
+    }
+
     pub fn stopped(_folder: &Path) -> Vec<super::Stopped> {
         Vec::new()
     }
 
     pub fn keep_to_resume(_socket: &Path) {}
+
+    pub fn bring_back(_socket: &Path) {}
 
     pub fn serve(_socket: &Path) -> io::Result<()> {
         Err(unsupported())
@@ -616,6 +645,19 @@ mod host {
             Err(unsupported())
         }
 
+        pub fn connect_in(_socket: &Path, _folder: &Path) -> io::Result<Self> {
+            Err(unsupported())
+        }
+
+        pub fn left_by_earlier(&self) -> bool {
+            false
+        }
+
+        /// Never said here: no end is proven.
+        pub fn program_ended(&self) -> bool {
+            false
+        }
+
         pub fn keys(&self) -> io::Result<Keys> {
             match *self {}
         }
@@ -637,6 +679,10 @@ mod host {
         }
 
         pub fn resize(&self, _size: (u16, u16), _pixels: (u16, u16)) {
+            match *self {}
+        }
+
+        pub fn leave(&self) {
             match *self {}
         }
 

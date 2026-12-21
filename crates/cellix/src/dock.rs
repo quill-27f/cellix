@@ -21,7 +21,7 @@ use alacritty_terminal::vte::ansi::{
 };
 use cellix_input::{Key, KeyEvent, MouseKind};
 use cellix_render::{Bitmap, Bounds, Grid, Icon, Paint, Rect, Rgb, Style};
-use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 
 use crate::hold::Held;
 use crate::kitty::{Delete, Outcome, Piece, Protocol, Scanner, Shown};
@@ -225,12 +225,73 @@ impl Dimensions for Size {
     }
 }
 
+/// A program Cellix started itself, without a host: signalled only while it's held unreaped,
+/// as a host holds its own. Its number, given to a killer of its own that signalled it, was
+/// signalled after the waiter had reaped it, when the number could be another program's by
+/// then, as a tab kept after its program ended was closed (noend final review, 4).
+struct Owned {
+    /// The program, until it's been reaped: looking and signalling take turns here.
+    child: Arc<Mutex<Option<Box<dyn portable_pty::Child + Send + Sync>>>>,
+}
+
+impl Owned {
+    /// How often the waiter looks whether the program has ended.
+    const LOOK: std::time::Duration = std::time::Duration::from_millis(50);
+
+    /// Watches `child` until it ends, then tells `ended` its code.
+    fn watch(
+        child: Box<dyn portable_pty::Child + Send + Sync>,
+        ended: impl FnOnce(Option<u32>) + Send + 'static,
+    ) -> Self {
+        let child = Arc::new(Mutex::new(Some(child)));
+        let waited = child.clone();
+        std::thread::spawn(move || {
+            let code = loop {
+                {
+                    let mut held = waited.lock().unwrap_or_else(|e| e.into_inner());
+                    let Some(child) = held.as_mut() else {
+                        break None;
+                    };
+                    match child.try_wait() {
+                        Ok(Some(status)) => {
+                            // Reaped: nothing is signalled from here on.
+                            *held = None;
+                            break Some(status.exit_code());
+                        }
+                        // Only the system's saying there's no such child is an end; a look
+                        // that failed otherwise is made again (noend final review, 5).
+                        #[cfg(unix)]
+                        Err(e) if e.raw_os_error() == Some(libc::ECHILD) => {
+                            *held = None;
+                            break None;
+                        }
+                        Ok(None) | Err(_) => {}
+                    }
+                }
+                std::thread::sleep(Self::LOOK);
+            };
+            ended(code);
+        });
+        Self { child }
+    }
+
+    /// Hangs up on the program, if it hasn't been reaped.
+    fn kill(&mut self) {
+        let held = self.child.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(child) = held.as_ref() {
+            // A hang-up, as portable-pty's own killer sends, while the number is still this
+            // program's.
+            let _ = child.clone_killer().kill();
+        }
+    }
+}
+
 /// How a session reaches its program.
 enum Link {
     /// Cellix owns the PTY, so the program ends with Cellix.
     Own {
         master: Box<dyn MasterPty + Send>,
-        killer: Box<dyn ChildKiller + Send + Sync>,
+        killer: Owned,
         /// Read only where a PTY can say what's in front of it.
         #[cfg_attr(not(unix), allow(dead_code))]
         pid: Option<u32>,
@@ -365,6 +426,12 @@ pub struct Session {
     link: Link,
     /// Left running if Cellix goes without saying otherwise, as when a connection drops.
     keep: bool,
+    /// The person agreed to stop it, closing its tab: what an earlier Cellix left running is
+    /// stopped only then (`runs_on`).
+    pub agreed: bool,
+    /// Something here would have stopped it, which only the person may, so it ran on: for the
+    /// status bar to say (`Dock::take_ran_on`).
+    ran_on: bool,
     output: crate::wake::Fed,
     output_trace: Option<crate::prof::PtyTrace>,
     finished: Receiver<Option<u32>>,
@@ -803,9 +870,8 @@ impl Session {
             command.env_remove("TERMINAL_BROWSER_INTEROP_TARGET");
             command.env("TERMINAL_BROWSER_NO_MERGE", "1");
         }
-        let mut child = pair.slave.spawn_command(command).map_err(failed)?;
+        let child = pair.slave.spawn_command(command).map_err(failed)?;
         drop(pair.slave);
-        let killer = child.clone_killer();
         let pid = child.process_id();
         let mut reader = pair.master.try_clone_reader().map_err(failed)?;
         // Written off the loop, so a program that isn't reading can't hold it up.
@@ -821,8 +887,7 @@ impl Session {
             }
         });
         let (done, finished) = crate::wake::channel();
-        std::thread::spawn(move || {
-            let code = child.wait().ok().map(|status| status.exit_code());
+        let killer = Owned::watch(child, move |code| {
             let _ = done.send(code);
         });
         let link = Link::Own {
@@ -917,6 +982,8 @@ impl Session {
             writer,
             link,
             keep: false,
+            agreed: false,
+            ran_on: false,
             output,
             output_trace: None,
             finished,
@@ -1441,6 +1508,20 @@ impl Session {
 
     /// Whether comments can go here.
     /// Whether it runs a task, whose output is kept so its errors can be read once it ends.
+    /// Whether its program runs: for an ACP agent's conversation, the agent or a command it had
+    /// Cellix run, which never say they ended the way a terminal's program does.
+    pub fn running(&self) -> bool {
+        match &self.acp {
+            Some(tab) => tab.acp.running(),
+            None => !self.exited,
+        }
+    }
+
+    /// Whether a host of its own holds its program, which runs on whatever this Cellix does.
+    pub fn held(&self) -> bool {
+        matches!(self.link, Link::Held(_))
+    }
+
     pub fn task(&self) -> bool {
         self.printed.is_some()
     }
@@ -1705,13 +1786,45 @@ impl Session {
         }
     }
 
-    /// Whether closing this would stop something: an agent, or a shell running a command
-    /// rather than waiting at its prompt.
+    /// Whether closing this would stop something: an agent, a shell running a command rather
+    /// than waiting at its prompt, or anything an earlier Cellix left running, which is never
+    /// stopped without asking.
     pub fn busy(&self) -> bool {
-        if self.exited || self.browser {
+        // A task is a task whatever it's called: one called Browser or Terminal runs its
+        // command, and is busy until it ends (9502151b review, 6).
+        if self.exited || (self.browser && !self.task()) {
             return false;
         }
-        !self.shell || !self.waits_at_prompt()
+        if self.task() {
+            return true;
+        }
+        self.left_by_earlier() || !self.shell || !self.waits_at_prompt()
+    }
+
+    /// Whether its host was left by a Cellix from before hosts said who they are, joined
+    /// without proof that it's this workspace's: never stopped without asking the person.
+    pub fn left_by_earlier(&self) -> bool {
+        matches!(&self.link, Link::Held(held) if held.left_by_earlier())
+    }
+
+    /// Whether its program is known to have ended: one of Cellix's own was reaped, and a
+    /// host's said so. A host's connection that only went says nothing of its program.
+    pub fn seen_to_end(&self) -> bool {
+        self.exited
+            && match &self.link {
+                Link::Own { .. } => true,
+                Link::Held(held) => held.program_ended(),
+                Link::Gone => false,
+            }
+    }
+
+    /// Whether it runs on whatever here would stop it: what an earlier Cellix left running,
+    /// until the person agrees to stop it by closing its tab. The one rule every way of
+    /// stopping keeps (`stop`, `Dock::close`), so none, `cellix server stop`, quitting, an
+    /// agent's Stop, its parent's end, a task run again or a move, ends it unasked (972979ce
+    /// review, 1, 2 and 4).
+    pub fn runs_on(&self) -> bool {
+        !self.exited && !self.agreed && self.left_by_earlier()
     }
 
     /// Whether the program in front is the shell itself, waiting for a command.
@@ -2905,26 +3018,37 @@ impl Session {
         grid.label(row.x + 1, row.y, &text, note, row.right());
     }
 
-    pub fn stop(&mut self) {
+    /// Stops what it runs, and says whether it did: what runs on (`runs_on`) isn't, and is
+    /// marked to be said.
+    pub fn stop(&mut self) -> bool {
+        if self.runs_on() {
+            self.ran_on = true;
+            return false;
+        }
         if let Some(tab) = &mut self.acp {
             tab.acp.stop();
         }
         match &mut self.link {
-            Link::Own { killer, .. } => {
-                let _ = killer.kill();
-            }
+            Link::Own { killer, .. } => killer.kill(),
             Link::Held(held) => held.kill(),
             Link::Gone => {}
         }
+        true
     }
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
         if !self.keep {
-            self.stop();
+            let _ = self.stop();
         }
     }
+}
+
+/// What's said of `name` when something here would have stopped it, though an earlier Cellix
+/// left it running and only the person stops that (`Session::runs_on`).
+pub fn runs_on_said(name: &str) -> String {
+    format!("{name} runs on: an earlier Cellix left it running, so only closing its tab stops it")
 }
 
 /// A colour as the program named it, for the window to draw in its theme.
@@ -3061,6 +3185,8 @@ fn key_bytes(key: KeyEvent, application: bool) -> Vec<u8> {
         }
         Key::Char(c) if mods.alt => format!("\x1b{c}"),
         Key::Char(c) => c.to_string(),
+        // A numbered tab's key, where it wasn't taken as one: the digit it is.
+        Key::Number(n) => n.to_string(),
         Key::Enter if mods.alt || mods.shift => "\x1b\r".to_string(),
         Key::Enter => "\r".to_string(),
         Key::Tab => "\t".to_string(),
@@ -3134,6 +3260,17 @@ pub enum Fit {
     Front,
 }
 
+/// The key that shows tab `number` of `total`, which a tab's hover names: Ctrl+1 to Ctrl+8 for
+/// the first eight, and Ctrl+9 for the last of nine or more. None for a ninth that isn't the
+/// last, which no key reaches.
+pub fn tab_key(number: usize, total: usize) -> Option<String> {
+    match number {
+        9.. if number == total => Some("Ctrl+9".into()),
+        1..=8 => Some(format!("Ctrl+{number}")),
+        _ => None,
+    }
+}
+
 /// A tab of the side pane, as the list of every tab names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PaneTab {
@@ -3197,6 +3334,11 @@ pub struct Polled {
 /// The side pane: its tabs, and whether it's open and has the keyboard.
 #[derive(Default)]
 pub struct Dock {
+    /// Tasks' runs whose tabs closed before their end was proven, watched out of sight until
+    /// it is: closing a tab proves nothing, and a run beside one still going is never started
+    /// (d810645c review). One whose end can't be seen any more stays until the person says to
+    /// run its task anyway (claude-review of c743ea6c).
+    pub ending: Vec<Session>,
     pub splits: crate::app::layouts::Splits,
     pub open: bool,
     pub focused: bool,
@@ -3375,7 +3517,7 @@ impl Dock {
     }
 
     pub fn running(&self) -> bool {
-        self.sessions.iter().any(|s| !s.exited)
+        self.sessions.iter().any(Session::running)
     }
 
     /// The names of what would stop if the pane closed.
@@ -3396,6 +3538,10 @@ impl Dock {
     /// the tick, which brings what's drawn from it (its tab, the workspaces' tiles) up to
     /// date; its ending closes its tab, which is seen at once.
     pub fn poll(&mut self, theme: &Theme, shown: &[Option<usize>]) -> Polled {
+        self.ending.retain_mut(|session| {
+            session.poll(theme);
+            !session.seen_to_end()
+        });
         let mut changed = self.pdf.as_mut().is_some_and(PdfView::poll);
         let mut behind = false;
         for (index, session) in self.sessions.iter_mut().enumerate() {
@@ -3421,7 +3567,13 @@ impl Dock {
         let done = |s: &Session| {
             let agent = !s.shell && !s.browser && !s.task();
             let failed = (agent && s.born.elapsed() < FAILED_START) || s.browser_failure.is_some();
-            s.exited && s.stopped.is_none() && !failed && (agent || s.shell || s.browser)
+            // A task's tab stays whatever it's called: one called Terminal is no shell's
+            // (7c26929d review, 3).
+            s.exited
+                && s.stopped.is_none()
+                && !failed
+                && !s.task()
+                && (agent || s.shell || s.browser)
         };
         while let Some(index) = self.sessions.iter().position(done) {
             let session = &self.sessions[index];
@@ -3447,15 +3599,30 @@ impl Dock {
             .min()
     }
 
+    /// Stops everything here that may be stopped: what runs on (`Session::runs_on`) is left,
+    /// and said.
     pub fn stop_all(&mut self) {
         for session in &mut self.sessions {
-            session.stop();
+            let _ = session.stop();
         }
     }
 
-    pub fn close(&mut self, index: usize) {
+    /// The names of what ran on as something here would have stopped it, each said once.
+    pub fn take_ran_on(&mut self) -> Vec<String> {
+        (self.sessions.iter_mut())
+            .filter_map(|s| std::mem::take(&mut s.ran_on).then(|| s.name.clone()))
+            .collect()
+    }
+
+    /// Closes the tab `index` and stops what it runs. Says whether it did: what runs on
+    /// (`Session::runs_on`) keeps its tab, and is said.
+    pub fn close(&mut self, index: usize) -> bool {
         if index >= self.sessions.len() {
-            return;
+            return false;
+        }
+        if self.sessions[index].runs_on() {
+            self.sessions[index].ran_on = true;
+            return false;
         }
         let mut session = self.sessions.remove(index);
         self.splits.remove(&session);
@@ -3473,7 +3640,10 @@ impl Dock {
                 exited: session.exited,
             });
         }
-        session.stop();
+        let _ = session.stop();
+        if session.task() && !session.seen_to_end() {
+            self.ending.push(session);
+        }
         self.active = match self.active {
             _ if self.sessions.is_empty() => None,
             Some(active) if active >= index => Some(active.saturating_sub(1)),
@@ -3489,6 +3659,7 @@ impl Dock {
         if self.front == Front::Session && self.active.is_none() && !self.splits.keeps_slots() {
             self.next_tab();
         }
+        true
     }
 
     /// Goes to what's left in the pane, which closes when that's nothing.
@@ -4230,6 +4401,18 @@ impl Dock {
         let tabs = self.tab_rects(area);
         let under = tabs.into_iter().find(|tab| x >= tab.x && x < tab.right());
         under.map(|tab| tab.x)
+    }
+
+    /// The number of the tab under `x`, counting from 1 as Ctrl+number does.
+    pub fn tab_number_at(&self, area: Rect, x: u16) -> Option<usize> {
+        let tabs = self.tab_rects(area);
+        let at = tabs.iter().position(|tab| x >= tab.x && x < tab.right())?;
+        Some(at + 1)
+    }
+
+    /// How many tabs the pane has, which Ctrl+9's last is counted among.
+    pub fn tab_count(&self) -> usize {
+        self.every_tab().len()
     }
 
     /// The full name of a tab that shows less of it, for a tooltip: one too narrow to show it,
@@ -5520,6 +5703,75 @@ pub fn pasteable(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// A program that has ended, whose number may be another's by now, and that says whether
+    /// it was signalled since.
+    #[derive(Debug)]
+    struct Ended {
+        signalled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        ended: bool,
+    }
+
+    impl portable_pty::ChildKiller for Ended {
+        fn kill(&mut self) -> std::io::Result<()> {
+            // As a program's own handle does once it's reaped: nothing goes out.
+            if !self.ended {
+                self.signalled
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            Ok(())
+        }
+
+        fn clone_killer(&self) -> Box<dyn portable_pty::ChildKiller + Send + Sync> {
+            // As portable-pty's does: a signal to the number, whatever has it now.
+            Box::new(Self {
+                signalled: self.signalled.clone(),
+                ended: false,
+            })
+        }
+    }
+
+    impl portable_pty::Child for Ended {
+        fn try_wait(&mut self) -> std::io::Result<Option<portable_pty::ExitStatus>> {
+            self.ended = true;
+            Ok(Some(portable_pty::ExitStatus::with_exit_code(0)))
+        }
+
+        fn wait(&mut self) -> std::io::Result<portable_pty::ExitStatus> {
+            self.ended = true;
+            Ok(portable_pty::ExitStatus::with_exit_code(0))
+        }
+
+        fn process_id(&self) -> Option<u32> {
+            Some(1)
+        }
+    }
+
+    /// A stop of a program Cellix started itself, once it has ended and been reaped, sends
+    /// nothing: its number may be another program's by then (noend final review, 4).
+    #[test]
+    fn a_program_of_cellix_own_is_never_signalled_once_it_ended() {
+        let signalled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (done, finished) = std::sync::mpsc::channel();
+        let mut owned = super::Owned::watch(
+            Box::new(Ended {
+                signalled: signalled.clone(),
+                ended: false,
+            }),
+            move |code| {
+                let _ = done.send(code);
+            },
+        );
+        assert_eq!(
+            finished.recv_timeout(std::time::Duration::from_secs(5)),
+            Ok(Some(0))
+        );
+        owned.kill();
+        assert!(
+            !signalled.load(std::sync::atomic::Ordering::SeqCst),
+            "a program that had ended was signalled by its number"
+        );
+    }
+
     use super::*;
     use cellix_components::terminal::{DARK, LIGHT, indexed};
 

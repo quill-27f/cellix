@@ -166,7 +166,10 @@ impl App {
         if self.dock.sessions.iter().any(known) {
             return;
         }
-        let Ok(held) = crate::hold::Held::connect(socket) else {
+        // Only in this workspace's own hold folder: the socket's own folder could be another's
+        // (972979ce review, 5).
+        let folder = crate::hold::folder_of(self.workspace.root());
+        let Ok(held) = crate::hold::Held::connect_in(socket, &folder) else {
             return;
         };
         let Some(job) = crate::hold::job_beside(socket) else {

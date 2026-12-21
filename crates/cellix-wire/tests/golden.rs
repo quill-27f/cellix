@@ -1526,3 +1526,33 @@ fn a_start_from_before_1_33_reads_as_minor_0() {
     assert_eq!(starts(include_bytes!("golden/wire-1.32.bin")), vec![0]);
     assert_eq!(starts(include_bytes!("golden/wire-1.33.bin")), vec![33]);
 }
+
+/// A digit pressed with Control (1.28) round-trips; a peer that reads 1.27 and older has no such
+/// key in its enum, so what a client sends it is decided by `NUMBER_KEYS_SINCE`, not by it.
+#[test]
+fn a_numbered_tabs_key_round_trips_and_is_new_in_1_28() {
+    const { assert!(cellix_wire::NUMBER_KEYS_SINCE == 28) };
+    const { assert!(cellix_wire::MINOR >= cellix_wire::NUMBER_KEYS_SINCE) };
+    for n in 1..=9 {
+        let msg = ClientMsg::Input(cellix_wire::Input::Key {
+            key: cellix_wire::Key::Number(n),
+            mods: cellix_wire::Mods {
+                ctrl: true,
+                ..Default::default()
+            },
+            repeat: false,
+        });
+        assert_eq!(
+            cellix_wire::decode::<ClientMsg>(&cellix_wire::encode(&msg).unwrap()).unwrap(),
+            msg
+        );
+        let event = cellix_wire::key_event(
+            cellix_wire::Key::Number(n),
+            cellix_wire::Mods {
+                ctrl: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(event.key, cellix_input::Key::Number(n));
+    }
+}

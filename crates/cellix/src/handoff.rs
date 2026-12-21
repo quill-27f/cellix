@@ -1148,13 +1148,53 @@ pub fn take_here(socket: &Path, out: &mut impl Write) -> io::Result<()> {
         .filter(|p| p.is_file())
         .or_else(|| crate::transcript::find(&job.name, &session));
     let base = agent_home(&program, &home).unwrap_or_default();
-    // It stops first, so what it last said is in the transcript that goes.
+    // It stops first, so what it last said is in the transcript that goes, and only once it's
+    // seen to end, by the connection it was told on closing: one that couldn't be reached was
+    // never told, and ran on here while it started again there (972979ce review, 4). What an
+    // earlier Cellix left running stops only as the person closes its tab here.
     #[cfg(unix)]
-    if let Ok(held) = crate::hold::Held::connect(socket) {
+    {
+        let name = &job.name;
+        let held = match crate::hold::Held::connect(socket) {
+            Ok(held) => held,
+            Err(e) => {
+                return fail(
+                    out,
+                    format!(
+                        "Cellix couldn't reach {name}'s host here ({e}), so it goes on here and \
+                         didn't move."
+                    ),
+                );
+            }
+        };
+        if held.left_by_earlier() {
+            return fail(
+                out,
+                format!(
+                    "{name} was left running by an earlier Cellix, so only closing its tab here \
+                     stops it, and it can't move."
+                ),
+            );
+        }
+        let (gone, over) = std::sync::mpsc::channel();
+        let (said, _taken) = std::sync::mpsc::channel::<Vec<u8>>();
+        if let Err(e) = held.listen(said, move || {
+            let _ = gone.send(());
+        }) {
+            return fail(
+                out,
+                format!("Cellix couldn't hear {name}'s host here ({e}), so it didn't move."),
+            );
+        }
         held.kill();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while socket.exists() && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(50));
+        if over
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .is_err()
+        {
+            return fail(
+                out,
+                format!("{name} didn't end here when told to, so it goes on here and didn't move."),
+            );
         }
     }
     let carried = transcript
@@ -1368,6 +1408,35 @@ pub fn plan_author(root: &Path) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    /// The far side of Move to This Machine sends the conversation only once its agent is seen
+    /// to end there: one whose host couldn't be reached went on all the same, and ran on there
+    /// while it started again here (972979ce review, 4).
+    #[test]
+    #[cfg(unix)]
+    fn an_agent_taken_from_here_goes_only_once_it_has_ended_here() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("held");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let notes = serde_json::json!({
+            "name": "Codex", "argv": ["codex"], "env": [], "folder": dir.path(),
+            "size": [80, 24], "pixels": [0, 0], "member": null,
+            "id": "0123456789abcdef0123456789abcdef",
+        });
+        std::fs::write(folder.join("1-1.json"), notes.to_string()).unwrap();
+        let word = serde_json::json!({"agent": "Codex", "session": "abc-123"});
+        std::fs::write(folder.join("1-1.agent"), word.to_string()).unwrap();
+        // No host there to tell.
+        let mut out = Vec::new();
+        super::take_here(&folder.join("1-1.sock"), &mut out).unwrap();
+        let said = String::from_utf8_lossy(&out);
+        assert!(
+            said.contains("\"ok\":false") && said.contains("didn't move"),
+            "its conversation went though it ran on here: {said}"
+        );
+    }
+
     use super::*;
 
     #[test]

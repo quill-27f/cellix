@@ -606,6 +606,15 @@ fn translate(event: ct::Event, pixels: Option<(usize, usize)>) -> Option<Event> 
     Some(match event {
         ct::Event::Key(k) if k.kind != KeyEventKind::Release => {
             let key = match k.code {
+                // Only a terminal that names the key itself (CSI u, Kitty's protocol) means a
+                // digit with Control: the control bytes that stand for Ctrl+3 to Ctrl+7 are
+                // Esc, Ctrl+\ and the others, and arrive as those.
+                KeyCode::Char(c @ '1'..='9')
+                    if k.modifiers == KeyModifiers::CONTROL
+                        && k.state.contains(ct::KeyEventState::CSI_U) =>
+                {
+                    Key::Number(c as u8 - b'0')
+                }
                 KeyCode::Char(c) => Key::Char(c),
                 KeyCode::Enter => Key::Enter,
                 KeyCode::Tab => Key::Tab,
@@ -2533,11 +2542,17 @@ pub fn run(options: Options) -> io::Result<()> {
                 let mut came_back = false;
                 let mut left = false;
                 let mut messages = Vec::new();
+                // The cell's size the terminal said after its question's wait stopped.
+                let mut late_cell = None;
                 loop {
                     osc.transfer_on = spaces.space().transfer_waiting();
                     let (events, more) = read_events(&mut osc, &mut replies, &mut messages)?;
                     let mut typing = false;
                     for event in events {
+                        if let ct::Event::CellSize(width, height) = event {
+                            late_cell = Some((usize::from(width), usize::from(height)));
+                            continue;
+                        }
                         // Anything but the wheel or a passing pointer may change what's under a scroll.
                         // A trackpad wanders sideways as it goes, so those count as the wheel too.
                         let passing = matches!(
@@ -2582,6 +2597,29 @@ pub fn run(options: Options) -> io::Result<()> {
                     if slice || !more {
                         break;
                     }
+                }
+                // A cell's size that came after its question's wait stopped, as over a slow
+                // link: taken as one that came in time, and before the input read with it, so
+                // a press in pixels lands by it and not by the guess from the window's pixels.
+                if let Some(cell) = late_cell
+                    && display.placement.is_some()
+                    && !display.told_cell
+                    && display.cell != Some(cell)
+                {
+                    display.cell = Some(cell);
+                    backend = display.backend();
+                    let measure = display.measure();
+                    look.borrow_mut().measure = measure.clone();
+                    let wire = display.wire(spaces.size(), wheel_lines);
+                    look.borrow_mut().wire = wire.clone();
+                    for workspace in &mut spaces.list {
+                        workspace.space.set_measure(measure.clone());
+                        workspace.space.set_display(&wire);
+                    }
+                    backend.invalidate();
+                    shown = None;
+                    redraw = true;
+                    causes.add(Cause::Resize);
                 }
                 // Desktop hands its clipboard's picture over when asked, which Paste from
                 // Clipboard does over SSH. Ghostty and kitty would ask the person first.

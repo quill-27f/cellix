@@ -202,6 +202,9 @@ pub(crate) fn parse_csi(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
                         b'~' => return parse_csi_special_key_code(buffer),
                         b'u' => return parse_csi_u_encoded_key_code(buffer),
                         b'R' => return parse_csi_cursor_position(buffer),
+                        b't' if buffer.starts_with(b"\x1B[6;") => {
+                            return parse_csi_cell_size(buffer);
+                        }
                         _ => return parse_csi_modifier_key_code(buffer),
                     }
                 }
@@ -254,6 +257,16 @@ pub(crate) fn parse_csi_cursor_position(buffer: &[u8]) -> io::Result<Option<Inte
     let x = next_parsed::<u16>(&mut split)? - 1;
 
     Ok(Some(InternalEvent::CursorPosition(x, y)))
+}
+
+/// `ESC [ 6 ; height ; width t`: a cell's size in pixels, the answer to `ESC [ 16 t`.
+fn parse_csi_cell_size(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
+    let s = std::str::from_utf8(&buffer[4..buffer.len() - 1])
+        .map_err(|_| could_not_parse_event_error())?;
+    let mut split = s.split(';');
+    let height = next_parsed::<u16>(&mut split)?;
+    let width = next_parsed::<u16>(&mut split)?;
+    Ok(Some(InternalEvent::Event(Event::CellSize(width, height))))
 }
 
 fn parse_csi_keyboard_enhancement_flags(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
@@ -610,7 +623,7 @@ pub(crate) fn parse_csi_u_encoded_key_code(buffer: &[u8]) -> io::Result<Option<I
         keycode,
         modifiers,
         kind,
-        state_from_keycode | state_from_modifiers,
+        state_from_keycode | state_from_modifiers | KeyEventState::CSI_U,
     ));
 
     Ok(Some(InternalEvent::Event(input_event)))
@@ -1010,6 +1023,14 @@ mod tests {
         assert_eq!(
             parse_csi_cursor_position(b"\x1B[20;10R").unwrap(),
             Some(InternalEvent::CursorPosition(9, 19))
+        );
+    }
+
+    #[test]
+    fn test_parse_csi_cell_size() {
+        assert_eq!(
+            parse_event(b"\x1B[6;20;10t", false).unwrap(),
+            Some(InternalEvent::Event(Event::CellSize(10, 20)))
         );
     }
 
