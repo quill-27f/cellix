@@ -6173,3 +6173,9 @@ Done:
 - claude-ports' verify on 2c3f52d4 failed a job that passed (exit 70): "reading pid 40987's program failed, errno 2". One of this user's processes, started during the job, was listed and read, then ended before its program was read. A process that is exiting fails `proc_pidpath` (and the folder read) with ENOENT, not ESRCH, and the reaper took any errno but ESRCH or EPERM as a read it couldn't trust.
 - `MacOS._failed` now reads the process again on any other errno. Gone, or a zombie, it is gone, as ESRCH already was. Still running, it is unsure as before, so a live process whose program can't be read stays unproven. The details read itself isn't read again.
 - Red first: new `Vanished` tests in `harness/test_guard_reap.py`. A stand-in libproc ends the process inside `proc_pidpath` (or the folder read) and fails with ENOENT. The program read, the folder read and a whole look (`snapshot`) failed on the old reaper, as in claude-ports' log; the fix passes them 5 runs of 5. A process still running that gives ENOENT stays Unsure. The whole reap suite passes, 50 tests.
+
+## 2026-12-21 · A launch whose outcome is unknown holds under load (0.39 release fixes 2)
+
+- `app::a_job_whose_host_launch_has_an_unknown_outcome_isnt_started_again` failed claude-2's int-040 batch 12 verify at a load of about 15. Its stand-in host's perl didn't take its lock within the test's 3 s `host_wait`, so the job was taken as never started and was started here. Production waits `START_MOST`, 60 s, so only the test's margin was short.
+- The test now waits 20 s. The stand-in is slowed by 4 s before it takes its lock, as any host is under load, and holds the lock for 30 s, past the wait, so it has launched and never answers until the wait ends. The test then waits up to 60 s for the stand-in to end, so nothing is left running.
+- Red first: with the 4 s delay and the old 3 s wait, `started` was `Ok(())`, as on the busy machine. The test now takes about 34 s.

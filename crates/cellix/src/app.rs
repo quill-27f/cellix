@@ -58365,15 +58365,18 @@ fn a_job_whose_host_launch_has_an_unknown_outcome_isnt_started_again() {
     // A host that's launched, counts itself, takes its name's lock and says there that it may
     // have started the program, as a real one does before it does, and never answers. One
     // that never takes its lock in time is known to have run nothing, and its job is started
-    // here (noend 259c30a9 review, 2): the wait is long enough for this one to, under load.
+    // here (noend 259c30a9 review, 2). This one is slow to, as any is under load: the wait
+    // is long enough that it can't miss it, and it holds its lock past the wait, so to the
+    // end of it, it has launched and never answered. With a wait of 3 s, a host that took
+    // 4 s had its job started here, as a busy machine showed.
     let host = dir.path().join("host");
     let done = dir.path().join("done");
     std::fs::write(
         &host,
         format!(
-            "#!/bin/sh\necho launched >> '{}'\nperl -e 'use Fcntl qw(:flock); \
+            "#!/bin/sh\necho launched >> '{}'\nsleep 4\nperl -e 'use Fcntl qw(:flock); \
              open(my $f, \">>\", $ARGV[0]) or exit 1; flock($f, LOCK_EX | LOCK_NB) or exit 1; \
-             syswrite($f, \"launched\\n\"); sleep 5' \"${{2%.sock}}.lock\"\ntouch '{}'\n",
+             syswrite($f, \"launched\\n\"); sleep 30' \"${{2%.sock}}.lock\"\ntouch '{}'\n",
             dir.path().join("launches").display(),
             done.display()
         ),
@@ -58382,7 +58385,7 @@ fn a_job_whose_host_launch_has_an_unknown_outcome_isnt_started_again() {
     std::fs::set_permissions(&host, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut app = App::new(root.clone(), (100, 30));
     app.host_program = Some(host);
-    app.host_wait = std::time::Duration::from_secs(3);
+    app.host_wait = std::time::Duration::from_secs(20);
     let ran = dir.path().join("ran");
     let argv = vec![
         "sh".to_string(),
@@ -58410,7 +58413,7 @@ fn a_job_whose_host_launch_has_an_unknown_outcome_isnt_started_again() {
     );
     assert!(!ran.exists(), "the job was started again without its host");
     // The stand-in host ends by itself: nothing is left running.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while !done.exists() && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
