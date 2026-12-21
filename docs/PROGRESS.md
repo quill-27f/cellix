@@ -6083,3 +6083,7 @@ two-way old/new Hello, Resize and Summary fixtures. Neither was asked for this b
   - `the_palette_starts_a_terminal_in_a_window_with_no_file` (server, through the codec): an empty workspace's palette shows "Agent: Open Codex", and New Terminal starts a program the side pane shows. Red with the server's old refusal: no side pane came.
 - No wire change: `Action::Command` on the shell was in 1.16's shape already, only refused. An older server says it works on a file.
 - Unverified: claude-dstate's two Desktop tests on the state route; I'm handing them back to claude-dstate.
+
+### 2026-12-21 claude-browser: `PERF_DUMP` shows what a binary wrote, by action (0.40)
+- `harness/x perf` with `PERF_DUMP=dir` keeps each binary's output over the measured window, a marker before every sampled input; `python3 -I harness/live/perf_dump.py dir [action]` prints the bytes per action and per kind of sequence, and the image sizes sent. It found where 0.39's hidden-case bytes came from: `c9cdd2c5`'s code font makes each painted row a taller, larger image (1275×50 → 1235×57 px), with the same frames, tiles and placements. To-do #150 is a cheaper encoding.
+- Test `harness/live/test_perf_dump.py` (in `harness/x check`'s Python tests); red seen with the cycle count doubled.
