@@ -16,6 +16,7 @@ mod pane;
 mod prediction;
 mod program;
 mod question;
+mod scrollbar;
 mod side;
 mod suggesting;
 mod tree;
@@ -172,6 +173,8 @@ pub struct Window {
     pub compass: CompassPart,
     /// Find in the file in front, while its bar shows (1.33).
     pub finding: Option<Finding>,
+    /// The pane whose scrollbar a press started a drag on, until the button comes up.
+    scrolling: Option<usize>,
     /// Words that complete the one being typed, while asked for or shown (1.33).
     pub suggesting: Option<Suggesting>,
     /// The menu a secondary press opened on what a program's output names, while it's open.
@@ -262,6 +265,7 @@ impl Window {
             palette: Palette::default(),
             compass: CompassPart::default(),
             finding: None,
+            scrolling: None,
             suggesting: None,
             menu: None,
             kept: None,
@@ -946,6 +950,8 @@ impl Window {
             None if self.compass.is_open() && Self::compass_area(&layout).is_some_and(over) => {
                 Pointer::Default
             }
+            // The arrow over a scrollbar, as over the frame route's.
+            None if self.scrollbar_at(x, y).is_some() => Pointer::Default,
             None if layout.panes.iter().any(|p| over(*p))
                 || layout.side.is_some_and(|s| over(s.body)) =>
             {
@@ -1438,6 +1444,21 @@ impl Window {
                     .unwrap_or(self.focus);
                 let total = self.total(replica, pane);
                 self.panes[pane].scroll(total, lines);
+                Vec::new()
+            }
+            // The scrollbar's, as the frame route's: the pane scrolls, and the drag that
+            // follows is the scrollbar's until the button comes up.
+            MouseKind::Left if let Some(pane) = self.scrollbar_at(at.0, at.1) => {
+                self.scrolling = Some(pane);
+                self.scroll_to_row(replica, pane, at.1);
+                Vec::new()
+            }
+            MouseKind::Drag if let Some(pane) = self.scrolling => {
+                self.scroll_to_row(replica, pane, at.1);
+                Vec::new()
+            }
+            MouseKind::Up => {
+                self.scrolling = None;
                 Vec::new()
             }
             MouseKind::Left => match self.hit(at.0, at.1) {

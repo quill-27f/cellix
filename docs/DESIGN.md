@@ -5995,9 +5995,14 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   shape (`state::Client::pointer`), as a frame window's server sends `ServerMsg::Pointer`,
   by the frame route's rules (`App::pointer`): a bar over the editor's text and a program's,
   a hand over the tab rows and the tree, the two-way arrow on the side pane's line and while
-  it's dragged, and the arrow elsewhere and under a question or the palette. Clients read it
-  after each input: the terminal client sets it by OSC 22 as it does a frame's, and Desktop
-  sets its cursor.
+  it's dragged, and the arrow over a scrollbar, elsewhere and under a question or the
+  palette. Clients read it after each input: the terminal client sets it by OSC 22 as it does
+  a frame's, and Desktop sets its cursor.
+- **The scrollbar.** A press on a pane's scrollbar column brings the line that row of the
+  track stands for to the middle of the pane, as far as the file goes, and the drag that
+  follows is the scrollbar's until the button comes up, as the frame route's editor scrolls
+  (`Editor::scroll_to_row`); the caret stays. It moves the view only: the lines there are
+  asked for as the wheel's are, a jump past all asked asking a screen either side.
 - **Opening what a program's output names (1.33).** A Ctrl or Cmd press on the side pane's
   program opens what its output names there, as a Ctrl+press does on frames, even in a
   program that takes the mouse. The window reads the words (`ProgramPart::named_at`) with

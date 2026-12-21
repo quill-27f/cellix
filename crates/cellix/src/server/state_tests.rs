@@ -1042,6 +1042,31 @@ fn a_word_only_the_language_server_knows_comes_though_typed_on_before_it_answers
     assert_eq!(items[0].kind, SuggestionKind::Symbol);
 }
 
+/// A press on a state window's scrollbar, through the server: the pane jumps to the place of
+/// the file the press stands for, and the lines there, never sent before, come and show.
+#[test]
+fn a_press_on_a_state_windows_scrollbar_brings_that_part_of_the_file() {
+    let long: String = (0..3000).map(|n| format!("row {n}\n")).collect();
+    let (_dir, mut core) = core_with(&[("long.txt", long.as_str())]);
+    let mut client = StateClient::attach(&mut core, (80, 12));
+    settle(&mut core, &mut [&mut client]);
+    let area = client.state.window.layout().panes[0];
+    assert!(!text_of(&client.grid).contains("row 1500"));
+    client.input(Input::Mouse {
+        kind: MouseKind::Left,
+        steps: 1,
+        x: f32::from(area.right() - 1) + 0.5,
+        y: f32::from(area.y + area.h / 2) + 0.5,
+        mods: Mods::default(),
+    });
+    let top = client.state.window.panes[0].view().top;
+    assert!((1000..2000).contains(&top), "about the middle: {top}");
+    let wanted = format!("row {}", top + 1);
+    settle_until(&mut core, &mut [&mut client], |c| {
+        text_of(&c[0].grid).contains(&wanted)
+    });
+}
+
 /// Find's Replace in a state window, through the server (1.39): Ctrl+R, the words, Tab into
 /// the replace box and Enter replace the match the bar is on, and the bar goes on to the next
 /// once the server has found again; Alt+Enter replaces the rest. Another client's edit before

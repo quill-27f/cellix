@@ -6445,3 +6445,10 @@ Done:
 - The server now asks the language server as the frame route does: with Complete, or once a word is long enough for a list. It asked at every letter before.
 - Tests: `a_language_server_still_to_answer_keeps_the_window_asking` (the window; ledger `state-window-suggest-more`), red with the flag ignored; `a_word_only_the_language_server_knows_comes_though_typed_on_before_it_answers` (server, a stand-in language server that answers after 0.5 s; ledger `state-server-suggest-more`), red with the flag never sent.
 - A language server that never answers keeps a window asking at each letter, as a frame window asks it at each letter.
+
+## 2026-12-21 · A state window's scrollbar takes a press and a drag (claude-state)
+
+- A state window drew its panes' scrollbars but a press on one placed the caret on the line beside it. Now a press on the track brings the line that row stands for to the middle of the pane, and a drag from it follows the pointer until the button comes up, as the frame route's editor does (`Editor::scroll_to_row`); the caret stays. The pointer is the arrow over it. `window/scrollbar.rs`, and `Pane::track` (claude-dstate's pane.rs, with their yes).
+- A jump only moves the view: the window asks for the lines there as it does for the wheel's, and claude-dstate's pacing (#111) reads a jump past all asked as fresh.
+- Tests: `a_press_and_drag_on_the_scrollbar_scroll_through_the_file` (the window; ledger `state-window-scrollbar-press`) and `a_press_on_a_state_windows_scrollbar_brings_that_part_of_the_file` (server, a 3000-line file; ledger `state-server-scrollbar-press`), both red with the press's arm off.
+- No tour scene: nothing drawn changed, and a tour step names a place by its words, which a scrollbar has none of.

@@ -3583,6 +3583,64 @@ fn typing_a_word_asks_the_server_what_completes_it_and_tab_puts_the_picked_one_i
     assert_eq!(asks(&f).len(), asked_before + 1);
 }
 
+/// The scrollbar, pressed and dragged as the frame route's: a press on its column brings the
+/// place of the file it stands for to the middle of the pane, a drag follows the pointer up
+/// and down it, and the caret stays where it was. Over it the pointer is the arrow.
+#[test]
+fn a_press_and_drag_on_the_scrollbar_scroll_through_the_file() {
+    use cellix_wire::Pointer;
+    let text: String = (0..300).map(|n| format!("line {n}\n")).collect();
+    let mut f = fixture(&text);
+    let out = f.window.resize(&mut f.replica, (80, 12));
+    f.take(out);
+    let focus = f.window.focus;
+    let area = f.window.panes[focus].area();
+    let x = area.right() - 1;
+    let mouse = |f: &mut Fixture, kind: MouseKind, x: u16, y: u16| {
+        f.input(Input::Mouse {
+            kind,
+            steps: 1,
+            x: f32::from(x) + 0.5,
+            y: f32::from(y) + 0.5,
+            mods: Mods::default(),
+        });
+    };
+    let top = |f: &Fixture| f.window.panes[focus].view().top;
+    let (lines, rows) = (301, u32::from(area.h));
+    // Where a press on row `y` of the track puts the view's top, as the frame route's.
+    let expected = |y: u16| {
+        let line = u32::from(y - area.y) * lines / rows;
+        line.saturating_sub(rows / 2).min(lines - rows)
+    };
+    let caret = f.window.panes[focus].view().caret;
+
+    mouse(&mut f, MouseKind::Left, x, area.y + area.h / 2);
+    assert_eq!(top(&f), expected(area.y + area.h / 2));
+    assert!(top(&f) > 100, "about the middle of the file: {}", top(&f));
+    // Its first row is that line's, though its text isn't here yet.
+    let number = (top(&f) + 1).to_string();
+    let row = f.row(area.y);
+    assert!(row.trim_start().starts_with(&number), "{row}");
+    // A drag follows the pointer down the track, and up to its top.
+    mouse(&mut f, MouseKind::Drag, x, area.bottom() - 1);
+    assert_eq!(top(&f), expected(area.bottom() - 1));
+    mouse(&mut f, MouseKind::Drag, x, area.y);
+    assert_eq!(top(&f), 0);
+    mouse(&mut f, MouseKind::Up, x, area.y);
+    assert_eq!(f.window.panes[focus].view().caret, caret, "the caret stays");
+    assert_eq!(f.window.panes[focus].selection(), None);
+
+    // Once let go, a drag is the text's again.
+    mouse(&mut f, MouseKind::Drag, x, area.bottom() - 1);
+    assert_eq!(top(&f), 0);
+
+    // The arrow over it, the text bar over the code.
+    mouse(&mut f, MouseKind::Move, x, area.y + 2);
+    assert_eq!(f.window.pointer(&f.replica), Pointer::Default);
+    mouse(&mut f, MouseKind::Move, area.x + 8, area.y + 2);
+    assert_eq!(f.window.pointer(&f.replica), Pointer::Text);
+}
+
 /// While a language server may still answer (1.39), an answer with no words neither stops the
 /// window asking as the word grows nor closes a list asked for before a word: the language
 /// server may know words no file here has. Once one comes with no more to come, it does.
