@@ -356,7 +356,7 @@ pub fn serve(
     desk: Option<Desk>,
     ready: impl FnOnce(Windows),
 ) -> io::Result<()> {
-    serve_after(root, None, busy, desk, ready)
+    serve_after(root, None, || false, busy, desk, ready)
 }
 
 /// Whether a server `serve_after` started for `root` waits for the folder now: it says so just
@@ -368,11 +368,13 @@ pub fn waiting(root: &Path) -> bool {
 
 /// `serve`, but where another broker holds the folder, it waits up to `wait` for it to let go,
 /// and takes the folder as it does: before a window that starts one of its own as that one
-/// goes, as those only try (`cellix server restart --start`, #109).
+/// goes, as those only try (`cellix server restart --start`, #109). It stops waiting, and
+/// serves nothing, once `given_up` says so.
 #[cfg(unix)]
 pub fn serve_after(
     root: &Path,
     wait: Option<Duration>,
+    given_up: impl Fn() -> bool,
     busy: impl Fn() -> bool,
     desk: Option<Desk>,
     ready: impl FnOnce(Windows),
@@ -384,7 +386,7 @@ pub fn serve_after(
     crate::private_folder(dir)?;
     let lock = path.with_extension("broker");
     let taken = match wait {
-        Some(wait) => Lock::wait(&lock, wait)?,
+        Some(wait) => Lock::wait(&lock, wait, given_up)?,
         None => Lock::take(&lock)?,
     };
     let Some(_lock) = taken else {
@@ -870,8 +872,8 @@ impl Lock {
     }
 
     /// `take`, waiting up to `most` for the process that holds it to let go: the system hands
-    /// it over as that one does. None when it's still held then.
-    fn wait(path: &Path, most: Duration) -> io::Result<Option<Self>> {
+    /// it over as that one does. None when it's still held then, or once `given_up` says so.
+    fn wait(path: &Path, most: Duration, given_up: impl Fn() -> bool) -> io::Result<Option<Self>> {
         use std::os::unix::io::AsRawFd;
         let file = std::fs::OpenOptions::new()
             .create(true)
@@ -897,7 +899,17 @@ impl Lock {
                 }
             }
         });
-        let taken = got.recv_timeout(most).is_ok();
+        // Asked now and then whether it's given up, as a signal can't end the wait itself.
+        let until = std::time::Instant::now() + most;
+        let taken = loop {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            match got.recv_timeout(left.min(Duration::from_millis(50))) {
+                Ok(()) => break true,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                    if !left.is_zero() && !given_up() => {}
+                Err(_) => break false,
+            }
+        };
         let _ = std::fs::remove_file(&marker);
         if taken {
             return Ok(Some(Self { _file: file }));

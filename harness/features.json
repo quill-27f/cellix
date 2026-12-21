@@ -15287,6 +15287,13 @@
     "passes": true
   },
   {
+    "id": "a-server-in-line-ends-when-asked",
+    "milestone": 17,
+    "title": "A server `cellix server restart --start` left in line for the folder ends at SIGTERM, as at a logout or a Stop, and takes its word that it's in line with it",
+    "test": "a_server_waiting_in_line_for_the_folder_ends_when_asked_to",
+    "passes": true
+  },
+  {
     "id": "offer-says-an-older-window-won",
     "milestone": 17,
     "title": "Once the offer's restart is done, an older server back is said to be an older window's, in the offer's place, with nothing to press",

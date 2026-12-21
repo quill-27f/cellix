@@ -1503,6 +1503,50 @@ fn server_restart_start_takes_the_folder_before_an_older_window_starts_its_own()
     }
 }
 
+/// A server `cellix server restart --start` left in line for the folder, as it is while the
+/// old one stays for what can't move, ends when it's asked to, as at a logout or a Stop: one
+/// that waited on through SIGTERM held them up for as long as it waited (#109 review).
+#[test]
+fn a_server_waiting_in_line_for_the_folder_ends_when_asked_to() {
+    use std::os::unix::net::UnixStream;
+    let place = Place::new();
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    let mut waiting = place
+        .cellix()
+        .current_dir(&place.root)
+        .args(["serve", "--after"])
+        .arg(&folder)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let marker = place.socket().with_extension("after");
+    wait_until("the server never got in line", || marker.exists());
+    // SAFETY: the test's own child, not yet waited for, so the number is still its.
+    assert_eq!(unsafe { libc::kill(waiting.id() as i32, libc::SIGTERM) }, 0);
+    let until = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(status) = waiting.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() > until {
+            let _ = waiting.kill();
+            let _ = waiting.wait();
+            panic!("the server in line ran on once asked to end");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(status.success(), "{status}");
+    // Out of line: a restart after it starts one that waits, not one that finds this one's word.
+    assert!(!marker.exists());
+    // The folder's own server is left as it was.
+    assert!(UnixStream::connect(place.socket()).is_ok());
+    assert_eq!(client.detach(), 0);
+}
+
 /// Against a real Cellix 0.38.3, the program CELLIX_OLD_FOR_TEST names, as installed on a
 /// machine Desktop reaches: its server is replaced by this Cellix's restart, and a window of
 /// this Cellix then starts the new one (#116). Run by hand where it's installed:

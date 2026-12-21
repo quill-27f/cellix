@@ -160,11 +160,20 @@ pub fn run_after(root: &Path, wait: Option<Duration>) -> io::Result<()> {
     let route = {
         let (root, route_done) = (root.clone(), route_done.clone());
         std::thread::spawn(move || {
-            let served =
-                cellix_agent::route::serve_after(&root, wait, busy, Some(desk), move |windows| {
+            // One in line for the folder ends when it's asked to, as at a logout or a Stop,
+            // rather than hold them up for as long as it waits (#109 review).
+            let given_up = super::headless::stopped;
+            let served = cellix_agent::route::serve_after(
+                &root,
+                wait,
+                given_up,
+                busy,
+                Some(desk),
+                move |windows| {
                     start_desk(windows);
                     let _ = bound.send(());
-                });
+                },
+            );
             route_done.store(true, Ordering::SeqCst);
             crate::wake::poke();
             served
