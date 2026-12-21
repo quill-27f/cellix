@@ -2490,3 +2490,110 @@ fn the_editor_and_the_side_pane_are_sheets_on_the_frame() {
     f.draw();
     assert!(edges(&f).is_empty(), "none on cells");
 }
+
+/// The commands the window sent its server, in order.
+fn commands(f: &Fixture) -> Vec<cellix_wire::WireCommand> {
+    (f.sent.iter())
+        .filter_map(|m| match m {
+            ClientMsg::Command(command) => Some(command.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The cell where `words` start on row `y`, counted in cells, not bytes.
+fn at_words(f: &Fixture, y: u16, words: &str) -> Option<u16> {
+    let row = f.row(y);
+    let byte = row.find(words)?;
+    Some(row[..byte].chars().count() as u16)
+}
+
+/// Compass in a state window (#115 step 5): where the server sends it (1.32), a button at the
+/// status row's right end, after the caret, opens All projects as the window's own tab over
+/// the panes, and says so to the server's view, as Desktop's Show Compass does. Keys on the
+/// page never edit the file under it. A project's row opens its page here, and what asks the
+/// workspace (the look at it) goes to the server's Compass as an act. The tab's × and Escape
+/// close it; the server's view saying it's open (Desktop's menu) opens it, sending nothing.
+#[test]
+fn compass_opens_from_the_status_row_as_the_windows_own_tab() {
+    use cellix_wire::WireCommand;
+    use cellix_wire::compass::Press;
+    use cellix_wire::state::COMPASS;
+
+    let mut f = fixture("alpha\nbeta\n");
+    let out = f.window.resize(&mut f.replica, (120, 30));
+    f.take(out);
+    f.draw();
+    let foot = 29;
+    assert!(
+        !f.row(foot).contains("Compass"),
+        "no button before the server sends Compass: {:?}",
+        f.row(foot)
+    );
+    let (mut shown, root) = crate::compass::tests::shown();
+    // A decision open in the project, which the button counts.
+    shown.projects[0].needs_you[0].kind = cellix_wire::compass::NeedKind::Decide;
+    f.batch(0, vec![Change::Compass(Box::new(shown))]);
+    let row = f.row(foot);
+    let button = at_words(&f, foot, "Compass").expect("the button");
+    let caret = at_words(&f, foot, "Ln 1, Col 1").expect("the caret");
+    assert!(caret < button, "the caret before the button: {row:?}");
+    assert!(row.contains("1 needs you"), "{row:?}");
+
+    f.press(button, foot);
+    assert_eq!(commands(&f), [WireCommand::ShowCompass(true)]);
+    let text = f.grid.text();
+    assert!(f.row(0).contains("Compass"), "its tab: {:?}", f.row(0));
+    assert!(
+        !f.row(0).contains("a.txt"),
+        "alone on the row: {:?}",
+        f.row(0)
+    );
+    assert!(text.contains("All projects"), "{text}");
+    assert!(!text.contains("alpha"), "over the file: {text}");
+
+    // Typing on the page edits nothing.
+    f.key(Key::Char('x'), false);
+    f.input(Input::Text("yz".into()));
+    assert!(edits(&f).is_empty(), "{:?}", edits(&f));
+
+    // A project's row opens its page, and the look at it is the server's.
+    let y = (2..foot)
+        .find(|y| f.row(*y).trim_start().starts_with("sync"))
+        .unwrap_or_else(|| panic!("a row for sync: {}", f.grid.text()));
+    let x = at_words(&f, y, "sync").unwrap();
+    f.press(x + 1, y);
+    assert!(f.row(0).contains("Compass: sync"), "{:?}", f.row(0));
+    let looked: Vec<_> = (f.acts().into_iter())
+        .filter(|a| a.target == COMPASS)
+        .map(|a| a.action.clone())
+        .collect();
+    assert_eq!(looked, [Action::Compass(Press::Looked(vec![root]))]);
+
+    // The tab's × closes it.
+    let tab = (f.grid.regions().iter())
+        .find(|r| matches!(r.kind, RegionKind::Tab { .. }))
+        .map(|r| r.bounds)
+        .unwrap();
+    let unit = cellix_render::UNIT;
+    f.press(((tab.x + tab.w) / unit) as u16 - 2, 0);
+    assert_eq!(
+        commands(&f),
+        [
+            WireCommand::ShowCompass(true),
+            WireCommand::ShowCompass(false)
+        ]
+    );
+    assert_eq!(f.shown(0), "alpha");
+    assert!(f.row(0).contains("a.txt"), "{:?}", f.row(0));
+
+    // The server's view says it's open, as Desktop's menu leaves it: nothing goes back.
+    f.sent.clear();
+    f.window.show_compass(&f.replica, true);
+    f.draw();
+    assert!(f.grid.text().contains("All projects"));
+    assert!(f.sent.is_empty(), "{:?}", f.sent);
+    f.key(Key::Esc, false);
+    assert!(!f.grid.text().contains("All projects"));
+    assert_eq!(commands(&f), [WireCommand::ShowCompass(false)]);
+}

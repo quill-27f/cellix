@@ -12,7 +12,7 @@ use super::view::{self, Hit, Page, Side, View};
 use crate::theme::Theme;
 
 /// A tracked project as the server sends it: one thing needs the person.
-fn shown() -> (Shown, PathBuf) {
+pub(crate) fn shown() -> (Shown, PathBuf) {
     let root = PathBuf::from("/work/sync");
     let project = Project {
         root: root.clone(),

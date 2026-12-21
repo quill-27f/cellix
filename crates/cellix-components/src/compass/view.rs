@@ -1993,7 +1993,7 @@ fn catch_up_link(compass: &dyn Source, project: &Project) -> (String, String, Hi
 // The page
 
 /// The page's text column: a margin in from each side, and no wider than a reading width.
-fn column(area: Rect) -> (u16, u16) {
+pub fn column(area: Rect) -> (u16, u16) {
     let x = area.x + MARGIN;
     let right = area.right().saturating_sub(MARGIN).min(x + PAGE_MOST);
     (x, right.max(x + 10))

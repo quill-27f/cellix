@@ -15056,6 +15056,20 @@
     "passes": true
   },
   {
+    "id": "compass-in-a-state-window",
+    "milestone": 17,
+    "title": "A state window shows Compass: a button at the status row's right end opens All projects as the window's own tab over the panes, a project's row its page, the page's keys never edit the file under it, the tab's x and Escape close it, and the server's view is told, or tells it, as Desktop's Show Compass does",
+    "test": "compass_opens_from_the_status_row_as_the_windows_own_tab",
+    "passes": true
+  },
+  {
+    "id": "compass-in-a-state-window-matches-the-servers",
+    "milestone": 17,
+    "title": "A state window's Compass page shows, cell for cell, what Compass's view draws there from the server's own Compass",
+    "test": "a_state_windows_compass_page_is_what_the_servers_compass_draws",
+    "passes": true
+  },
+  {
     "id": "ports-list",
     "milestone": 17,
     "title": "The Ports tab lists the ports the workspace's programs listen on and the ports a window forwards, each with Open in browser and Stop forwarding, and says Open and Stop where the pane is narrow",

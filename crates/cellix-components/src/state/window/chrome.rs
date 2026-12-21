@@ -134,15 +134,29 @@ impl Chrome {
         self.strip = strip;
     }
 
+    /// Where the status row's own items end: a column short of its right, clear of the
+    /// workspace chips' room there.
+    pub fn status_end(&self, area: Rect) -> u16 {
+        (area.x + area.w).saturating_sub(self.room.1 + 1)
+    }
+
     /// Draws the status row in `area` in the interface's font: `said` from its left and
     /// `caret` ending a column short of its right, clear of the workspace chips' room at either
-    /// end with a column between them and the words. What's said gives way to the caret.
-    pub fn draw_status(&self, look: Look, said: &str, caret: &str, area: Rect, grid: &mut Grid) {
-        let (w, status) = (area.x + area.w, look.theme.status);
+    /// end with a column between them and the words, and of `button` columns kept at the right
+    /// end for a button the caller draws there (Compass's). What's said gives way to the caret.
+    pub fn draw_status(
+        &self,
+        look: Look,
+        (said, caret, button): (&str, &str, u16),
+        area: Rect,
+        grid: &mut Grid,
+    ) {
+        let status = look.theme.status;
         grid.fill(Rect::new(area.x, area.y, area.w, 1), status);
-        let (left, right) = self.room;
+        let left = self.room.0;
         let from = area.x + if left > 0 { left + 1 } else { 1 };
-        let to = w.saturating_sub(right + 1);
+        // Two columns between the caret and a button after it, as between what's said and it.
+        let to = (self.status_end(area)).saturating_sub(if button > 0 { button + 1 } else { 0 });
         if from >= to {
             return;
         }

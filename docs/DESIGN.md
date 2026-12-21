@@ -5518,6 +5518,19 @@ What the route doesn't carry yet (charting a run, opening a project's file from 
 menu, Discuss, a recommendation's to-do, answering every note at once, Manage harness, Settings)
 is said in the window, never dropped.
 
+A state window has no activity bar, so Compass is a button at the status row's right end, after
+the caret's place, where the server sends Compass: its mark, its name where the window is 100
+columns or wider, and how many things need the person, lit while the page shows, as the frame
+route's status item. The status row's words keep clear of it (`Chrome::draw_status` takes its
+width out of the room at the right). It opens All projects as the window's own tab, alone on the
+tab row as the frame route's page tab is, over the panes' room; a project's row opens its page
+there. The page's keys are its own (Ask Compass's question, Escape closing it) and never edit the
+file under it; Ctrl and Cmd keys go on to the window. Whether the page is open is the server
+view's too: the button and the tab's × send `ShowCompass`, and a window told it by the summary
+(Desktop's Show Compass) opens or closes the page to match, sending nothing back, as soon as
+Compass has come. Where the page shows the Plan, the window asks for the drift from the moment
+picked once, as the frame route asks when its Plan shows.
+
 From 1.32 a state window is sent Compass as an object, `Object::Compass` (`COMPASS`, id 3),
 whole: `cellix_wire::compass::Shown`, which is a replica's contents but for figures' pixels. It
 comes in the window's first snapshot and again as `Change::Compass` whenever it changed. The
