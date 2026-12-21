@@ -4851,6 +4851,11 @@ done
 "#,
             );
         }
+        // Its output goes to a file, not the runner's, where it lands among other tests' lines
+        // and hides their results from verify's count; a file, not a pipe, so nothing it started
+        // that keeps it can hold the test up.
+        let said = home.join("child.log");
+        let log = std::fs::File::create(&said).unwrap();
         let status = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -4865,10 +4870,16 @@ done
             .env("SHELL", "/bin/sh")
             .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
             .current_dir(project)
+            .stdout(log.try_clone().unwrap())
+            .stderr(log)
             .status()
             .unwrap();
         std::fs::write(home.join("done"), "").unwrap();
-        assert!(status.success());
+        assert!(
+            status.success(),
+            "{}",
+            std::fs::read_to_string(&said).unwrap_or_default()
+        );
         let starts = std::fs::read_to_string(home.join("starts")).unwrap();
         assert_eq!(starts.lines().count(), 2, "one agent per project");
         return;
