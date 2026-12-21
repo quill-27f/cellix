@@ -130,7 +130,8 @@ class Reap(unittest.TestCase):
 
     def guard(self, script, grace="3", timeout=300, path=None, own=None, guard=GUARD):
         env = {**os.environ, "CELLIX_GUARD_REAP_GRACE": grace, "CELLIX_GUARD_WAIT": "120",
-               "CELLIX_GUARD_SLOTS": "1", "PATH": f"{QUIET}:{os.environ['PATH']}"}
+               "CELLIX_GUARD_SLOTS": "1", "CELLIX_SCCACHE": "off",
+               "PATH": f"{QUIET}:{os.environ['PATH']}"}
         env.pop("CELLIX_GUARD_OWN", None)
         if own:
             env["CELLIX_GUARD_OWN"] = own

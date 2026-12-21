@@ -3100,6 +3100,14 @@ that ran on all the same is still named once the folder has gone; the reaper rea
 file, and no more than its first line of 512 bytes. People's Cellix keeps their own cache, and
 nothing reads the name.
 
+Builds go through one compile cache (to-do #140). The guard points a job's rustc at sccache when it
+is installed, with the cache beside `guard.log` in the common git dir (3 GB, `CELLIX_SCCACHE_SIZE`),
+so eleven worktrees build a crate once. Each cargo job has an sccache server of its own (`harness/sccache-job.sh`), on a port of its own, in the job's
+process group, so the memory budget counts what it compiles, a stop ends it and nothing outlives the job. Cargo's incremental builds stay on and
+local: sccache skips them, and they make an edit's rebuild about 10 s of CPU where without them it is
+about 65. `CELLIX_SCCACHE=off`, or a `RUSTC_WRAPPER` of the person's own, leaves a job as it was;
+without sccache the guard says so once. `harness/test_guard_sccache.py` holds it.
+
 Hosts and the folder's broker start apart from the terminal or app that started Cellix
 (`apart.rs`), since a session of their own (setsid) stops a hang-up but not what the system does
 when that terminal goes. On macOS every process an app starts stays in the app's launchd job and

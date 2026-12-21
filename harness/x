@@ -96,6 +96,7 @@ case $task in
     python3 -IB harness/test_githooks.py || exit $?
     python3 -IB harness/test_guard_reap.py || exit $?
     python3 -IB harness/test_guard_queue.py || exit $?
+    python3 -IB harness/test_guard_sccache.py || exit $?
     bash harness/linux/test-check.sh || exit $?
     bash harness/linux/test-prune.sh || exit $?
     guard lint sh -c 'cargo fmt --all --check &&

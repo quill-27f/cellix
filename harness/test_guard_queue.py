@@ -40,6 +40,7 @@ class Queue(unittest.TestCase):
         env = {k: v for k, v in os.environ.items()
                if not k.startswith("CELLIX_GUARD") and k != "CI"}
         # Pruning only where a test asks for it.
+        env["CELLIX_SCCACHE"] = "off"  # no real server from a fake repo (claude-harness)
         env.update(CELLIX_GUARD_SLOTS=str(slots), CELLIX_GUARD_WAIT="120",
                    CELLIX_GUARD_SLOT_LOAD=slot_load, CELLIX_GUARD_PRUNE_GB="0")
         env["PATH"] = QUIET + os.pathsep + env.get("PATH", "")

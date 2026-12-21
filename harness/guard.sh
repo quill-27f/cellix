@@ -605,6 +605,30 @@ released() {
   wait "$relay_pid" 2>/dev/null
 }
 
+# One compile cache for every worktree (to-do #140): a job's rustc goes through sccache when it is
+# installed, its disk cache beside guard.log in the common git dir (3 GB), so a crate built in one
+# worktree is not built again in the next (a cold build took about 740 s of CPU, and about 400
+# with the cache warm). Cargo's own incremental builds stay on and stay local: sccache skips them,
+# and they make an edit's rebuild about 10 s of CPU where without them it is about 65. The server
+# is the job's own (harness/sccache-job.sh): on a port of its own, in the job's process group, so
+# the memory budget counts the compiles it runs and a stop ends them (a server started here would
+# run them outside the job, and its budget would read low). CELLIX_SCCACHE=off, or a RUSTC_WRAPPER
+# of the person's own, leaves a job as it was; without sccache the guard says so once.
+compiles=no
+case "$*" in *cargo*|*rustc*) compiles=yes ;; esac
+if [ "$compiles" = yes ] && [ "${CELLIX_SCCACHE:-on}" != off ] && [ -z "${RUSTC_WRAPPER:-}" ]; then
+  if command -v sccache > /dev/null 2>&1; then
+    export SCCACHE_DIR=${SCCACHE_DIR:-$state/sccache}
+    export SCCACHE_CACHE_SIZE=${SCCACHE_CACHE_SIZE:-${CELLIX_SCCACHE_SIZE:-3G}}
+    export RUSTC_WRAPPER=sccache
+    label=${label:-$1} # the log names the command, not the wrapper
+    set -- "$(dirname "$0")/sccache-job.sh" "$@"
+  elif [ ! -e "$state/sccache-said" ]; then
+    : > "$state/sccache-said"
+    echo "guard: no shared compile cache: sccache isn't installed (brew install sccache); jobs build as before" >&2
+  fi
+fi
+
 # The job's leader makes a process group of its own (`hold_group`), so ^C reaches the guard
 # first.
 if [ -z "$relay_dir" ]; then
