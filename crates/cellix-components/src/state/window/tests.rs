@@ -44,6 +44,7 @@ fn fixture(text: &str) -> Fixture {
         version: VERSION,
         epoch: 2,
         kinds: Vec::new(),
+        minor: 0,
     });
     let applied = replica
         .snapshot(Snapshot {
@@ -697,6 +698,7 @@ fn with_tree() -> Fixture {
         version: VERSION,
         epoch: 2,
         kinds: vec!["Shell".into(), "Document".into(), "Folder".into()],
+        minor: 0,
     });
     let applied = replica
         .snapshot(Snapshot {
@@ -955,6 +957,7 @@ fn a_window_keeps_its_place_by_path_when_the_server_restarts() {
             version: VERSION,
             epoch,
             kinds: Vec::new(),
+            minor: 0,
         })
     };
     let snapshot = |epoch, seq, tabs: Vec<Tab>, docs: Vec<ObjectId>| {
@@ -1103,6 +1106,7 @@ fn a_restored_window_takes_only_unambiguous_paths_and_steps_on_from_a_gone_file(
             version: VERSION,
             epoch,
             kinds: Vec::new(),
+            minor: 0,
         })
     };
     let snapshot = |epoch, seq, tabs: Vec<Tab>, docs: Vec<ObjectId>| {
@@ -2300,6 +2304,88 @@ fn the_side_pane_takes_the_keyboard_when_pressed_and_ctrl_j_puts_it_away() {
 /// The line between the editor and the side pane is dragged to size it, each side keeping
 /// its least, and the program is sized again to fit; a question over the window still takes
 /// the keys before the side pane does.
+/// The pointer says what a press does where it is, as the frame route's (`App::pointer`): a
+/// bar over text, the editor's and a program's, a hand over tabs and the tree's rows, and the
+/// two-way arrow on the side pane's line and while it's dragged. Desktop and the terminal ask
+/// it after each input.
+#[test]
+fn the_pointer_says_what_a_press_does_where_it_is() {
+    use cellix_wire::Pointer;
+    let mut f = with_program();
+    let side = f.window.layout().side.unwrap();
+    let moved = |f: &mut Fixture, x: u16, y: u16| {
+        f.input(Input::Mouse {
+            kind: MouseKind::Move,
+            steps: 1,
+            x: f32::from(x) + 0.5,
+            y: f32::from(y) + 0.5,
+            mods: Mods::default(),
+        });
+        f.window.pointer(&f.replica)
+    };
+    assert_eq!(
+        f.window.pointer(&f.replica),
+        Pointer::Default,
+        "not moved yet"
+    );
+    let editor_tab = f.row(0).find("a.txt").unwrap() as u16;
+    assert_eq!(
+        moved(&mut f, editor_tab, 0),
+        Pointer::Pointer,
+        "the editor's tab"
+    );
+    assert_eq!(moved(&mut f, 10, 2), Pointer::Text, "the code");
+    assert_eq!(
+        moved(&mut f, side.divider.x, 5),
+        Pointer::EwResize,
+        "the line"
+    );
+    let program_tab = side.tabs.x as usize + f.row(0)[side.tabs.x as usize..].find("zsh").unwrap();
+    assert_eq!(
+        moved(&mut f, program_tab as u16, 0),
+        Pointer::Pointer,
+        "the program's tab"
+    );
+    assert_eq!(
+        moved(&mut f, side.body.x + 2, side.body.y + 1),
+        Pointer::Text,
+        "its screen"
+    );
+    let foot = f.window.layout().status.y;
+    assert_eq!(moved(&mut f, 1, foot), Pointer::Default, "the foot");
+    // Dragged, the arrow stays with it off the line.
+    f.press(side.divider.x, 5);
+    f.input(Input::Mouse {
+        kind: MouseKind::Drag,
+        steps: 1,
+        x: 80.5,
+        y: 5.5,
+        mods: Mods::default(),
+    });
+    assert_eq!(f.window.pointer(&f.replica), Pointer::EwResize);
+    f.input(Input::Mouse {
+        kind: MouseKind::Up,
+        steps: 1,
+        x: 80.5,
+        y: 5.5,
+        mods: Mods::default(),
+    });
+    let line = f.window.layout().side.unwrap().divider.x;
+    assert_eq!(
+        moved(&mut f, line - 3, 5),
+        Pointer::Text,
+        "let go, the code again"
+    );
+
+    let mut f = with_tree();
+    let tree = f.window.layout().tree.expect("the tree shows");
+    assert_eq!(
+        moved(&mut f, tree.x + 2, tree.y + 1),
+        Pointer::Pointer,
+        "a row of the tree"
+    );
+}
+
 #[test]
 fn the_side_panes_line_is_dragged_and_a_question_comes_first() {
     use cellix_wire::state::{Button, Question};
@@ -2525,4 +2611,156 @@ fn the_editor_and_the_side_pane_are_sheets_on_the_frame() {
     assert_eq!(f.grid.cell(side.divider.x, 3).style.bg, theme.activity.bg);
     f.draw();
     assert!(edges(&f).is_empty(), "none on cells");
+}
+
+/// A Ctrl or Cmd press on what a program's output names opens it, as on frames (1.33): a file
+/// and its line go to the server as `OpenFrom` on the program, which reads it from the
+/// program's folder, and the document it says it opened comes to the front with its caret on
+/// that line, the keys with it. A path the program printed past the row's edge is read whole,
+/// and a web address goes the same way. With Ctrl held the pointer is a hand over them, and
+/// not over a word that names nothing. A server before 1.33 is asked to open the file from
+/// the workspace's folder instead, without the line.
+#[test]
+fn a_ctrl_press_on_a_path_in_a_programs_output_opens_it_at_its_line() {
+    use cellix_wire::Pointer;
+    use cellix_wire::state::program::{Line, Row, Span};
+    let mut f = with_program();
+    f.replica.minor = 33;
+    let generation = (f.sent.iter().rev())
+        .find_map(|m| match m {
+            ClientMsg::Watch(w) if w.id == PROGRAM => Some(w.generation),
+            _ => None,
+        })
+        .unwrap();
+    let line = |at, text: String| Line {
+        at,
+        row: Row {
+            spans: vec![Span {
+                text,
+                ..Span::default()
+            }],
+        },
+    };
+    // The program is 50 columns wide: the third line fills its row and runs on.
+    let long = format!("{} src/lo", "a".repeat(43));
+    assert_eq!(long.len(), 50);
+    f.batch(
+        0,
+        vec![Change::Lines {
+            id: PROGRAM,
+            generation,
+            lines: vec![
+                line(1, "error at src/b.txt:3:7 here".into()),
+                line(2, "see https://example.com/docs now".into()),
+                line(3, long),
+                line(4, "ng.rs:9 done".into()),
+            ],
+        }],
+    );
+    let body = f.window.layout().side.unwrap().body;
+    let at = |column: u16, line: u16| (body.x + column, body.y + line);
+    let mouse = |f: &mut Fixture, kind, (x, y): (u16, u16), ctrl: bool| {
+        f.input(Input::Mouse {
+            kind,
+            steps: 1,
+            x: f32::from(x) + 0.5,
+            y: f32::from(y) + 0.5,
+            mods: Mods {
+                ctrl,
+                ..Mods::default()
+            },
+        });
+    };
+    let last = |f: &Fixture| {
+        let act = f.acts().last().copied().cloned().unwrap();
+        (act.target, act.action)
+    };
+
+    // The hand, with Ctrl held, over a path and an address; not over a plain word.
+    mouse(&mut f, MouseKind::Move, at(12, 1), false);
+    assert_eq!(f.window.pointer(&f.replica), Pointer::Text, "no Ctrl");
+    mouse(&mut f, MouseKind::Move, at(12, 1), true);
+    assert_eq!(f.window.pointer(&f.replica), Pointer::Pointer, "a path");
+    mouse(&mut f, MouseKind::Move, at(25, 1), true);
+    assert_eq!(f.window.pointer(&f.replica), Pointer::Text, "a word");
+    mouse(&mut f, MouseKind::Move, at(8, 2), true);
+    assert_eq!(f.window.pointer(&f.replica), Pointer::Pointer, "a link");
+
+    // A file and its line, read from the program's folder by the server.
+    mouse(&mut f, MouseKind::Left, at(12, 1), true);
+    assert_eq!(
+        last(&f),
+        (
+            PROGRAM,
+            Action::OpenFrom {
+                name: "src/b.txt".into(),
+                line: Some(3)
+            }
+        )
+    );
+    assert_eq!(
+        f.window.active(),
+        Some(A),
+        "nothing moves before the server says"
+    );
+    let serial = f.window.serial;
+    f.batch(
+        serial,
+        vec![Change::Opened {
+            id: B,
+            line: Some(3),
+        }],
+    );
+    assert_eq!(f.window.active(), Some(B));
+    assert_eq!(f.window.panes[0].view().caret, (2, 0), "on its third line");
+    assert!(!f.window.side.focused, "the keys go to the file");
+
+    // A web address, and a path run on past the row's edge.
+    mouse(&mut f, MouseKind::Left, at(8, 2), true);
+    assert_eq!(
+        last(&f),
+        (
+            PROGRAM,
+            Action::OpenFrom {
+                name: "https://example.com/docs".into(),
+                line: None
+            }
+        )
+    );
+    mouse(&mut f, MouseKind::Left, at(1, 4), true);
+    assert_eq!(
+        last(&f),
+        (
+            PROGRAM,
+            Action::OpenFrom {
+                name: "src/long.rs".into(),
+                line: Some(9)
+            }
+        )
+    );
+
+    // A document not listed yet comes to the front once it is.
+    let serial = f.window.serial;
+    f.batch(serial, vec![Change::Opened { id: 40, line: None }]);
+    assert_eq!(f.window.active(), Some(B), "not listed yet");
+    f.batch(
+        serial,
+        vec![Change::Shell(Shell {
+            revision: 3,
+            tabs: vec![
+                tab(A, "a.txt", false),
+                tab(B, "b.txt", false),
+                tab(40, "src/long.rs", false),
+            ],
+            programs: f.replica.shell.programs.clone(),
+            active: Some(A),
+            ..Shell::default()
+        })],
+    );
+    assert_eq!(f.window.active(), Some(40));
+
+    // A server before 1.33 opens the file from the workspace's folder, at its top.
+    f.replica.minor = 32;
+    mouse(&mut f, MouseKind::Left, at(12, 1), true);
+    assert_eq!(last(&f), (SHELL, Action::Open("src/b.txt".into())));
 }

@@ -5877,6 +5877,32 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   side pane is the frame, the side sheet starting half way into it, a gap as the frame
   route's. The side pane's program stands a column clear of the window's edge as well as of
   its line. On cells there are no sheets: the line between them stays a hairline.
+- **The pointer.** A state window takes the pointer's moves itself, so it says the pointer's
+  shape (`state::Client::pointer`), as a frame window's server sends `ServerMsg::Pointer`,
+  by the frame route's rules (`App::pointer`): a bar over the editor's text and a program's,
+  a hand over the tab rows and the tree, the two-way arrow on the side pane's line and while
+  it's dragged, and the arrow elsewhere and under a question or the palette. Clients read it
+  after each input: the terminal client sets it by OSC 22 as it does a frame's, and Desktop
+  sets its cursor.
+- **Opening what a program's output names (1.33).** A Ctrl or Cmd press on the side pane's
+  program opens what its output names there, as a Ctrl+press does on frames, even in a
+  program that takes the mouse. The window reads the words (`ProgramPart::named_at`) with
+  the frame route's own finders, now in `cellix_components::links`: the cell's own link
+  (OSC 8), then a web address, then a file and its line. A path printed past the row's edge
+  is read whole: the wire marks no wrap, so a row that fills every column is taken to run
+  on. It sends `Action::OpenFrom { name, line }` on the program. The server opens a web
+  address as a page, as frames do, and reads a file from the program's folder, then the
+  one it started in, then the workspace's (`App::state_open_from`, as `session_file`). It
+  tells the window which document it opened with `Change::Opened { id, line }`, to that
+  window alone, because only the server knows which file the name meant. The window puts it
+  in front, once the shell lists it, with its caret on the line, a line out of view
+  brought to the middle, and the keys go to it. A name that is no file is refused and said.
+  With Ctrl or Cmd held the pointer is a hand over a web address or a word that looks like
+  a file (a folder, a line or an ending). The window can't ask whether the file is there,
+  as frames do, so the server's refusal says so instead. `Start.minor` (1.33) tells the
+  window the server's minor, 0 from an older one. A window under a server before 1.33 asks
+  for the file to open from the workspace's folder (`Action::Open`), without the line, and
+  says it can't open links.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs, the text of plain documents and its

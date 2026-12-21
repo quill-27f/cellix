@@ -11,6 +11,7 @@ pub mod field;
 pub mod give;
 pub mod icons;
 pub mod keys;
+pub mod links;
 pub mod look;
 pub mod markdown;
 pub mod measures;

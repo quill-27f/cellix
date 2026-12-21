@@ -538,6 +538,7 @@ fn desktop_state_view_goes_back_to_frames_after_two_unreadable_snapshots() {
                 version: cellix_wire::state::VERSION,
                 epoch: 1,
                 kinds: vec!["Shell".into()],
+                minor: 0,
             }),
             snapshot(1, unknown()),
         ]))
@@ -640,6 +641,7 @@ fn desktop_state_window_shows_a_programs_picture_once_its_bitmap_comes() {
                 version: cellix_wire::state::VERSION,
                 epoch: 1,
                 kinds: vec!["Shell".into(), "Program".into()],
+                minor: 0,
             }),
             ServerMsg::Snapshot(Snapshot {
                 epoch: 1,
@@ -764,4 +766,104 @@ fn desktop_state_window_shows_a_programs_picture_once_its_bitmap_comes() {
         assert!(Instant::now() < deadline, "the picture stayed");
         poll(&mut view);
     }
+}
+
+#[test]
+#[ignore = "live: a real server and shell, run by harness/x desktop-live"]
+fn live_desktop_state_window_draws_a_real_programs_picture() {
+    #[cfg(feature = "cli-smoke")]
+    draws_a_real_programs_picture();
+}
+
+/// A real program's picture in a state Desktop window: a terminal opens in its side pane, the
+/// shell in it, typed into from the window, prints a picture in kitty's graphics, and the server's bitmap of
+/// it reaches what the window draws, as the frame route's pictures do.
+#[cfg(feature = "cli-smoke")]
+fn draws_a_real_programs_picture() {
+    use cellix_render::Paint;
+    use std::process::Stdio;
+    let bench = Bench::new();
+    let input = Bench::input;
+    let key = |key, modifiers| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+    let typed = |view: &mut CellixView, text: &str| {
+        input(view, &[Event::Text(text.into())]);
+        input(view, &[key(egui::Key::Enter, Modifiers::NONE)]);
+    };
+    let mut view = offering();
+    bench.frame(&mut view);
+    // A plain shell, so nothing asks to set up a new user's shell first.
+    let mut child = (bench.server())
+        .env("SHELL", "/bin/sh")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let link = Link::over(
+        child.stdout.take().unwrap(),
+        child.stdin.take().unwrap(),
+        1,
+        view.options(false),
+        view.waker(),
+    );
+    view.connect(link, None);
+    bench.until(&mut view, "the window drawn from data", &|v| {
+        v.drawing_state()
+    });
+
+    // A terminal, opened as Desktop's own controls open one: the state window's palette
+    // lists only what edits a file.
+    assert!(view.send(&ClientMsg::Command(cellix_wire::WireCommand::Run(
+        "Terminal: New Terminal".into()
+    ))));
+    // A press in it gives it the window's keys, and they reach the shell: the words come
+    // back once, from the shell.
+    bench.until(&mut view, "the shell", &|v| find(v, "$").is_some());
+    let (y, x) = find(&view, "$").unwrap();
+    let over = at(&view, x, y);
+    for pressed in [true, false] {
+        input(
+            &mut view,
+            &[
+                Event::PointerMoved(over),
+                Event::PointerButton {
+                    pos: over,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    typed(&mut view, "echo rea''dy");
+    bench.until(&mut view, "the shell's answer", &|v| {
+        find(v, "ready").is_some()
+    });
+    assert!(view.drawing_state(), "still on the state route");
+
+    // Two by two pixels, RGB, shown where the cursor is.
+    typed(
+        &mut view,
+        "printf '\\033_Ga=T,f=24,s=2,v=2,i=5,q=2;yMjIyMjIyMjIyMjI\\033\\\\'; echo sho''wn",
+    );
+    let picture = |view: &CellixView| {
+        (view.grid()?.paint.iter()).find_map(|paint| match paint {
+            Paint::Image { bitmap, .. } if !bitmap.pixels.is_empty() => Some(bitmap.pixels.len()),
+            _ => None,
+        })
+    };
+    bench.until(&mut view, "the picture", &|v| {
+        find(v, "shown").is_some() && picture(v).is_some()
+    });
+    assert_eq!(picture(&view), Some(2 * 2 * 4), "its pixels, as RGBA");
+    assert!(view.drawing_state());
+    drop(view);
+    let _ = child.kill();
+    let _ = child.wait();
 }
