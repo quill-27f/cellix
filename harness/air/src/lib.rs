@@ -16,6 +16,13 @@ use std::path::Path;
 
 /// The least air, in a 2x picture's pixels: 8 px of a Retina screen, 4 pt.
 pub const AIR: usize = 8;
+
+/// The scale a picture was drawn at, as the `<picture>.scale` beside it says: Desktop's scenes
+/// write their screen's. None where nothing says, as beside the tour's pictures.
+pub fn scale_of(png: &Path) -> Option<f64> {
+    let text = std::fs::read_to_string(png.with_extension("scale")).ok()?;
+    text.trim().parse().ok()
+}
 /// A line or an edge is at least this long. Strokes of letters are shorter.
 const LINE_LEAST: usize = 48;
 /// Two pixels this close are one colour along a line or across a band.

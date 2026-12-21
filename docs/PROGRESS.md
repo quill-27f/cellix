@@ -6754,3 +6754,27 @@ Done:
   - `cellix_wire`, which isn't a build of `cellix`;
   - a link.
 - **Open:** the day rule still removes a dependency cargo still uses once it has gone a day unwritten, and the next build then rebuilds it. The sibling rule now finds most stale builds; whether to drop the day rule is claude-2's call.
+## 2026-12-21 · The guard's memory test reads a size it's given, not the machine's paging (claude-harness)
+
+- `test_memory_held_apart_from_the_group_counts_and_is_listed_after_the_stop` failed in claude-surfaces' verify: its setsid child really held 400 MB, but with swap 9.9 of 10 GB used it read as 10 MB resident, so the 200 MB budget was never passed and the job ended with 0. Now `harness/guard-fakes/rss/ps`, first on that test's `PATH`, says the process whose command ends with the test's mark is resident at 400 MB, in the job's tree and on its own; the child holds nothing and the test runs in 3 s, not 30.
+- Shown both ways: the old test fails (0, not 137) with the stand-in saying its child is 10 MB; the new one fails the same way with the stand-in made the real `ps`, and passes with it.
+- Open question, not changed: the guard counts `rss`, what's resident. On macOS a process's compressed or swapped-out pages aren't in it, so a job's real footprint (`phys_footprint`, as Activity Monitor's Memory column) can be far over its budget while the guard reads it under. Whether the budget should count that is a question for the budget rule, which stays as it is.
+
+## 2026-12-21 · The air check refuses a picture that isn't 2x (claude-harness)
+
+- The air rule is measured in a 2x picture's pixels. Scenes taken on a locked Mac came out at 1x (claude-life's quit and restart scenes, 1024×640 for 2048×1280) and gave 43 findings that weren't there. A PNG here carries no density, and Desktop's scene windows differ in size, so the picture alone can't say its scale.
+- Desktop's scenes (`--features visual`) now write `<picture>.scale` beside `EFRAME_SCREENSHOT_TO` or `CELLIX_SCENE_CAPTURE`, the screen's `native_pixels_per_point`, as it changes; `harness/x scenes` removes it with the old picture. `cellix-air` reads it and refuses every picture whose scale isn't 2, naming each with what to do ("take it again on a 2x (Retina) screen, unlocked"), exit 2, before anything is measured or a baseline written. A picture with nothing beside it, as the tour's, is measured as before.
+- Test, red first (the 1x picture was measured): `air_refuses_a_picture_drawn_at_1x_and_says_why` (a hairline with a word 3 px under it: refused at 1x, with and without `--accept`, no baseline written; measured with one finding at 2x and with no `.scale`).
+- Unverified: Desktop writing the scale is checked by taking one scene by hand, not by a test.
+
+## 2026-12-21 · The Linux check's trim works with busybox's fstrim (claude-harness)
+
+- Since OrbStack restarted, the fstrim in its machine's init namespace is busybox's: `fstrim -av` printed its usage (no -a) and the check said "trim failed (exit 1)", leaving the Mac's disk image unshrunk after a prune. The check passed either way.
+- Busybox's takes one mount point, but `/` there is an overlay that refuses the trim ("ioctl failed: Not a tty"). The machine's disk is one btrfs filesystem (`/dev/vdb1`), mounted at `/var/lib/docker` among others, and a trim of any mount trims it whole: `fstrim -v /var/lib/docker` trimmed 925 GB by hand tonight. `check.sh` tries `-av` first and falls back to that.
+- Test, red first (the old script never tried the fallback): `harness/linux/test-check.sh` runs the check against a fake `docker` answering `-av` with busybox's usage, and wants both tries, the trimmed line in `prune.log` and no "trim failed"; the util-linux case tries once.
+
+## 2026-12-21 · The reaper passes over a stranger whose program can't be read (claude-harness)
+
+- Verify of the merge of int-039 129f0c39 failed in `test_one_the_job_started_apart_in_its_own_folder_is_the_jobs`: "left 2 program(s)" for 1. The second was another run's `cellix workspace-broker`, started during the test's job in that run's own folder (`/tmp/cx…/work`), its program removed as it ran, so `proc_pidpath` said ENOENT while it went on running. A process whose program couldn't be read was said as maybe the job's, however little tied it to the job.
+- Now, where the program can't be read, its folder is still read. With its folder elsewhere, not in the job's group, and not under anything proven the job's, it's passed over: read whole, it would be no more than unowned, which fails nothing. One in the run's own folder or the job's group, or whose folder can't be read either, is still unsure.
+- Test, red first: `test_one_whose_program_cant_be_read_in_a_folder_elsewhere_isnt_the_jobs` (Report, a process table whose program reads fail: elsewhere and untied is passed over; in the own folder, or in the job's group, still unsure).
