@@ -47,7 +47,9 @@ pub use summary::{
 /// different majors don't talk past the handshake.
 pub const MAJOR: u16 = 1;
 /// The protocol's minor version: an addition bumps it.
-pub const MINOR: u16 = 33;
+pub const MINOR: u16 = 36;
+/// The first minor whose Desktop answers the page audits (failures, layout).
+pub const AUDITS_SINCE: u16 = 36;
 /// The first minor whose window reports its forwards and can be told to stop one (Ports).
 pub const FORWARDS_SINCE: u16 = 24;
 /// Keep the work a single wheel message can request within a Desktop scroll.

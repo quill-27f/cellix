@@ -15721,5 +15721,75 @@
     "title": "Over a Desktop state window the pointer is the window's own shape for where the mouse is (text over a file's words, a hand over its tab and the tree), at once over a link 300 ms slow each way (#111)",
     "test": "desktop_state_window_takes_its_pointer_from_the_window_at_once",
     "passes": true
+  },
+  {
+    "id": "browser-audit-overflow-vs-emulated-width",
+    "milestone": 17,
+    "title": "The layout audit measures overflow against the width the tab is emulating, not the page's own innerWidth (a phone layout is as wide as its content), and lists the outermost elements past it (#117)",
+    "test": "overflow_is_measured_against_the_emulated_width_not_the_pages_own",
+    "passes": true
+  },
+  {
+    "id": "browser-audit-fits",
+    "milestone": 17,
+    "title": "The layout audit says there is no overflow when the content fits the emulated width (#117)",
+    "test": "content_that_fits_the_emulated_width_is_no_overflow",
+    "passes": true
+  },
+  {
+    "id": "browser-audit-unemulated-window",
+    "milestone": 17,
+    "title": "A tab that isn't emulating is measured against its own window (#117)",
+    "test": "a_tab_that_isnt_emulating_is_measured_against_its_own_window",
+    "passes": true
+  },
+  {
+    "id": "browser-audit-failures",
+    "milestone": 17,
+    "title": "The failures audit lists console errors, exceptions, the browser's failed loads and requests that answered 400 or more or not at all, and not plain logs (#117)",
+    "test": "failures_are_the_console_errors_exceptions_and_requests_that_did_not_answer",
+    "passes": true
+  },
+  {
+    "id": "browser-audit-no-failures",
+    "milestone": 17,
+    "title": "The failures audit says so when the page has none (#117)",
+    "test": "a_page_with_no_failures_says_so",
+    "passes": true
+  },
+  {
+    "id": "browser-audit-axe",
+    "milestone": 17,
+    "title": "The axe audit runs the vendored axe-core and lists each violation with its impact, count, and the elements' selectors and boxes (#117)",
+    "test": "axe_findings_come_with_the_boxes_of_the_elements",
+    "passes": true
+  },
+  {
+    "id": "browser-audit-axe-clean",
+    "milestone": 17,
+    "title": "The axe audit says so when axe finds nothing (#117)",
+    "test": "a_page_axe_finds_nothing_wrong_with_says_so",
+    "passes": true
+  },
+  {
+    "id": "browser-audit-axe-vendored",
+    "milestone": 17,
+    "title": "The vendored axe-core is the unmodified 4.11.4 release with its MPL-2.0 licence beside it (#117)",
+    "test": "the_vendored_axe_is_the_unmodified_release_with_its_licence",
+    "passes": true
+  },
+  {
+    "id": "browser-audit-cli",
+    "milestone": 17,
+    "title": "cellix browser audit failures, layout and axe reach the wire's Audit verb and nothing else is an audit (#117)",
+    "test": "audit_commands_become_the_wire_verbs",
+    "passes": true
+  },
+  {
+    "id": "browser-audit-older-desktop",
+    "milestone": 17,
+    "title": "A Desktop before wire 1.36 is told at once that it can't audit pages, and a current one gets each audit (#117)",
+    "test": "a_desktop_before_the_audits_is_told_so_at_once",
+    "passes": true
   }
 ]

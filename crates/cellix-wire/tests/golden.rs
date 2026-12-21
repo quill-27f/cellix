@@ -138,7 +138,7 @@ fn golden_bytes() -> Vec<u8> {
     cellix_wire::write(&mut out, &view, false).unwrap();
     use cellix_wire::browser::{
         Action, Task, Verb,
-        computer::{Capture, Emulation, Input as Computer},
+        computer::{Audit, Capture, Emulation, Input as Computer},
     };
     for (id, input) in [
         (
@@ -159,6 +159,12 @@ fn golden_bytes() -> Vec<u8> {
                 capture: Capture::Element {
                     selector: "main".into(),
                 },
+            },
+        ),
+        (
+            3,
+            Computer::Audit {
+                audit: Audit::Layout,
             },
         ),
     ] {
@@ -1165,6 +1171,7 @@ fn the_encoding_of_the_golden_grid_is_unchanged() {
     replay(include_bytes!("golden/wire-1.30.bin"), true);
     replay(include_bytes!("golden/wire-1.31.bin"), true);
     replay(include_bytes!("golden/wire-1.32.bin"), true);
+    replay(include_bytes!("golden/wire-1.33.bin"), true);
 }
 
 fn replay(held: &[u8], regions: bool) {
