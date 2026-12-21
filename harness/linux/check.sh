@@ -49,10 +49,17 @@ git archive "$tree" | docker run --rm --init -i --platform linux/arm64 \
 
 # What prune.sh removed is free in OrbStack's machine, but its disk image on the Mac keeps the
 # space until the machine's filesystem is trimmed: through its init's mount namespace, as
-# claude-2 did on 2026-12-20, when 864 GiB trimmed gave the Mac 45 GB back in seconds.
-if [[ $(uname) == Darwin ]] && grep -q '^pruned [1-9]' "$out/prune.log" 2>/dev/null; then
+# claude-2 did on 2026-12-20, when 864 GiB trimmed gave the Mac 45 GB back in seconds. Every
+# filesystem where the machine's fstrim is util-linux's; where it's busybox's, which takes one
+# mount point and no -a, as it has been since OrbStack restarted on 2026-12-21, Docker's: the
+# machine's disk is one btrfs filesystem, which a trim of any of its mounts trims whole, and its
+# root is an overlay that refuses one (925 GB trimmed that way on 2026-12-21).
+trim() {
     docker run --rm --privileged --pid=host --platform linux/arm64 --entrypoint nsenter "$image" \
-        -t 1 -m -- fstrim -av >>"$out/prune.log" 2>&1 || echo "trim failed (exit $?)" >>"$out/prune.log"
+        -t 1 -m -- fstrim "$@" >>"$out/prune.log" 2>&1
+}
+if [[ $(uname) == Darwin ]] && grep -q '^pruned [1-9]' "$out/prune.log" 2>/dev/null; then
+    trim -av || trim -v /var/lib/docker || echo "trim failed (exit $?)" >>"$out/prune.log"
     tail -1 "$out/prune.log"
 fi
 exit "$status"

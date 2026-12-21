@@ -5952,3 +5952,9 @@ Done:
 - Desktop's scenes (`--features visual`) now write `<picture>.scale` beside `EFRAME_SCREENSHOT_TO` or `CELLIX_SCENE_CAPTURE`, the screen's `native_pixels_per_point`, as it changes; `harness/x scenes` removes it with the old picture. `cellix-air` reads it and refuses every picture whose scale isn't 2, naming each with what to do ("take it again on a 2x (Retina) screen, unlocked"), exit 2, before anything is measured or a baseline written. A picture with nothing beside it, as the tour's, is measured as before.
 - Test, red first (the 1x picture was measured): `air_refuses_a_picture_drawn_at_1x_and_says_why` (a hairline with a word 3 px under it: refused at 1x, with and without `--accept`, no baseline written; measured with one finding at 2x and with no `.scale`).
 - Unverified: Desktop writing the scale is checked by taking one scene by hand, not by a test.
+
+## 2026-12-21 · The Linux check's trim works with busybox's fstrim (claude-harness)
+
+- Since OrbStack restarted, the fstrim in its machine's init namespace is busybox's: `fstrim -av` printed its usage (no -a) and the check said "trim failed (exit 1)", leaving the Mac's disk image unshrunk after a prune. The check passed either way.
+- Busybox's takes one mount point, but `/` there is an overlay that refuses the trim ("ioctl failed: Not a tty"). The machine's disk is one btrfs filesystem (`/dev/vdb1`), mounted at `/var/lib/docker` among others, and a trim of any mount trims it whole: `fstrim -v /var/lib/docker` trimmed 925 GB by hand tonight. `check.sh` tries `-av` first and falls back to that.
+- Test, red first (the old script never tried the fallback): `harness/linux/test-check.sh` runs the check against a fake `docker` answering `-av` with busybox's usage, and wants both tries, the trimmed line in `prune.log` and no "trim failed"; the util-linux case tries once.
