@@ -102,6 +102,9 @@ EXPECT = {
     "108-terminal-state-editor-light": "FAILED",
     "108-terminal-state-find": " of ",
     "108-terminal-state-find-light": " of ",
+    "108-state-suggest": "word",
+    "108-state-suggest-light": "word",
+    "108-frame-suggest": "word",
     "108-terminal-ask-hover": "FAILED",
     "108-terminal-find": "FAILED",
     "108-terminal-find-first": "1 of ",
@@ -5474,6 +5477,17 @@ with scene_home.tour_root(binary) as made:
                          ["keys", CTRL("f")], ["wait", 0.4], ["keys", "item"], ["until", " of "],
                          ["wait", 0.5]],
                   CODE_FILE, env={**in_shell(cache), "CELLIX_STATE": "on"}, **light)
+    # Suggestions at the caret: a new line under the first, "lim" typed, and the list of what
+    # completes it, on the state route as on frames (1.33).
+    suggest = [["until", "bounded queue"], ["click", ["bounded queue"]], ["wait", 0.5],
+               ["keys", "\x1b[F"], ["keys", "\r"], ["wait", 0.3], ["keys", "lim"], ["until", "word"],
+               ["wait", 0.5]]
+    for name, light in (("108-state-suggest", {}),
+                        ("108-state-suggest-light", {"background": "eff1f5"})):
+        with tempfile.TemporaryDirectory(prefix="cx") as cache:
+            shoot(name, suggest, CODE_FILE, env={**in_shell(cache), "CELLIX_STATE": "on"}, **light)
+    with tempfile.TemporaryDirectory(prefix="cx") as cache:
+        shoot("108-frame-suggest", suggest, CODE_FILE, env=in_shell(cache))
     shoot("108-terminal-ask-hover", [*selected, ["move", *OUTPUT_ASK], ["wait", 0.4]], CODE_FILE,
           size="150x44", env=in_shell(caches[1]))
     # Find, with the keyboard in the terminal: what it printed is searched and marked.

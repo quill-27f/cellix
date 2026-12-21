@@ -15665,5 +15665,19 @@
     "title": "The server finds a state window's words through the whole file, past the lines it holds, finds them again after each edit, stops on Esc, and refuses a window before 1.33",
     "test": "find_in_a_file_is_answered_by_the_server_through_the_whole_file",
     "passes": true
+  },
+  {
+    "id": "state-window-suggest",
+    "milestone": 17,
+    "title": "Typing a word in a state window asks the server what completes it (wire 1.33) and shows the frame route's list at the caret, waits out answers to an earlier ask, goes round it with Up and Down, puts the picked word in place of what's typed with Tab, Enter outside prose or a press, closes on Esc, a move or an empty answer, asks with fewer letters on Ctrl+Space, and doesn't ask a server before 1.33",
+    "test": "typing_a_word_asks_the_server_what_completes_it_and_tab_puts_the_picked_one_in",
+    "passes": true
+  },
+  {
+    "id": "state-server-suggest",
+    "milestone": 17,
+    "title": "The server ranks a state window's suggestions as the frame route does, from the words of every open file and a paper's label and citation keys, says how much of the word a pick replaces, and refuses a window before 1.33",
+    "test": "suggestions_are_ranked_by_the_server_from_every_open_file_and_a_papers_keys",
+    "passes": true
   }
 ]

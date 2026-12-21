@@ -4233,5 +4233,16 @@
     "'self.items.push_back(item);' left of a line": 3,
     "'self.items.push_back(item);' right of a line": 2,
     "'use std::collections::VecDe' left of a line": 6
+  },
+  "108-frame-suggest": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
+    "'limit' below a line": 6,
+    "'word' above a line": 0,
+    "'word' below a line": 6
+  },
+  "108-state-suggest": {
+    "'limit' below a line": 6,
+    "'word' above a line": 0,
+    "'word' below a line": 6
   }
 }

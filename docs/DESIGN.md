@@ -5903,10 +5903,27 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   text gives the file the keyboard with the bar staying, and Esc closes it and stops the
   server looking. The bar looks through whichever file is in front. It finds and doesn't
   replace yet, so it has no chevron. A server before 1.33 says it can't find in files.
+- **Suggestions (1.33).** A letter, digit or underscore typed in a state window, Backspace
+  while the list shows, a mark in a paper (`\ref{sec:`) and Complete (Ctrl+Space) ask the
+  server what completes the word with `Action::Suggest { at, forced }`, the caret's byte placed
+  past others' edits as an edit is. The server ranks as typing on frames does
+  (`App::suggestions_at`, which the frame route ranks through too): the words of every file it
+  has open, the file asked about first, the language's keywords, an env file's keys and, inside
+  `\cite{` and `\ref{`, the paper's keys. It answers that window alone with
+  `Change::Suggestions { typed, items }`, each item a word and where it came from, `typed` the
+  characters before the caret a pick takes the place of; none closes the list. The window keeps
+  only the answer to its last ask, and draws the frame route's list at the caret
+  (`cellix_components::suggest`, which the frame route draws through too). Up and Down pick;
+  Tab, Enter outside prose or a press puts the word in as the window's own edit; Esc, a move or
+  a press elsewhere closes it. To keep a letter's cost to its edit's, it doesn't ask while
+  typing into a word's start or middle, where the word would complete itself (Complete still
+  does), and once nothing completes the word typed so far it doesn't ask again as the word
+  grows, since ranking matches its letters in order. The language server's words are the frame
+  route's alone yet.
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs, the text of plain documents and its
-  colours, and the side pane — suggestions, find, splits, Review and every other surface,
+  colours, and the side pane — splits, Review and every other surface,
   and Desktop, which still takes frames. Undo after a
   state edit undoes one edit at a time, where the frame route groups typing.
 

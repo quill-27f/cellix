@@ -787,3 +787,100 @@ fn find_in_a_file_is_answered_by_the_server_through_the_whole_file() {
         Some("Not something this server does")
     );
 }
+
+#[test]
+fn suggestions_are_ranked_by_the_server_from_every_open_file_and_a_papers_keys() {
+    use cellix_wire::state::{Action, SuggestionKind};
+    let (_dir, mut core) = core_with(&[
+        ("main.rs", "fn main() {\n    let counter = 1;\n}\n"),
+        ("notes.txt", "the counterweight\n"),
+    ]);
+    let mut client = StateClient::attach(&mut core, (80, 12));
+    settle(&mut core, &mut [&mut client]);
+    let id = client.state.window.active().unwrap();
+    let shown = |client: &StateClient| {
+        (client.state.window.suggesting.as_ref()).map(|s| {
+            (s.items.iter())
+                .map(|i| (i.label.clone(), i.kind))
+                .collect::<Vec<_>>()
+        })
+    };
+    let press = |client: &mut StateClient, line: u16, column: u16| {
+        let area = client.state.window.layout().panes[0];
+        client.input(Input::Mouse {
+            kind: MouseKind::Left,
+            steps: 1,
+            x: f32::from(area.x + 5 + column) + 0.5,
+            y: f32::from(area.y + line) + 0.5,
+            mods: Mods::default(),
+        });
+    };
+
+    // At the start of the last line, "cou" is completed from this file and the other.
+    press(&mut client, 2, 0);
+    client.typed("cou");
+    settle_until(&mut core, &mut [&mut client], |c| {
+        shown(c[0]).is_some_and(|s| s.len() >= 2)
+    });
+    let items = shown(&client).unwrap();
+    assert!(
+        items.contains(&("counter".into(), SuggestionKind::Word)),
+        "{items:?}"
+    );
+    assert!(
+        items.contains(&("counterweight".into(), SuggestionKind::Word)),
+        "{items:?}"
+    );
+    let grid = text_of(&client.grid);
+    assert!(
+        grid.contains("counterweight") && grid.contains("word"),
+        "{grid}"
+    );
+
+    // Tab puts the first in place of what was typed, on the server too.
+    let first = items[0].0.clone();
+    client.key(Key::Tab, false);
+    assert!(client.state.window.suggesting.is_none());
+    settle(&mut core, &mut [&mut client]);
+    let text = core.app().state_buffer(id).unwrap().text();
+    assert_eq!(text.lines().nth(2), Some(format!("{first}}}").as_str()));
+
+    // A window from before 1.33 never asks; one that did is refused.
+    let mut old = StateClient::attach_at(&mut core, (80, 12), state::SUGGEST_MINOR - 1);
+    settle(&mut core, &mut [&mut client, &mut old]);
+    let suggest = Action::Suggest {
+        at: 0,
+        forced: true,
+    };
+    let out = old.state.window.act_on(&old.state.replica, id, suggest);
+    old.out(out);
+    settle_until(&mut core, &mut [&mut client, &mut old], |c| {
+        c[1].state.window.said.is_some()
+    });
+    assert_eq!(
+        old.state.window.said.as_deref(),
+        Some("Not something this server does")
+    );
+
+    // In a paper, `\ref{` suggests its labels, the marks of a key asking too.
+    let (_dir, mut core) = core_with(&[(
+        "paper.tex",
+        "\\section{Intro}\\label{sec:intro}\n\\section{More}\\label{sec:more}\nSee \n",
+    )]);
+    let mut client = StateClient::attach(&mut core, (80, 12));
+    settle(&mut core, &mut [&mut client]);
+    press(&mut client, 2, 4);
+    client.typed("\\ref{sec:i");
+    settle_until(&mut core, &mut [&mut client], |c| {
+        shown(c[0]).is_some_and(|s| !s.is_empty())
+    });
+    assert_eq!(
+        shown(&client).unwrap()[0],
+        ("sec:intro".to_string(), SuggestionKind::Key)
+    );
+    client.key(Key::Tab, false);
+    settle(&mut core, &mut [&mut client]);
+    let id = client.state.window.active().unwrap();
+    let text = core.app().state_buffer(id).unwrap().text();
+    assert_eq!(text.lines().nth(2), Some("See \\ref{sec:intro"));
+}

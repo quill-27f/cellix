@@ -563,6 +563,7 @@ impl Core {
             new.colours = hello.minor >= state::COLOUR_MINOR;
             new.opens_from = hello.minor >= state::OPEN_FROM_MINOR;
             new.searches = hello.minor >= state::SEARCH_MINOR;
+            new.suggests = hello.minor >= state::SUGGEST_MINOR;
             new.programs = state_program::ProgramLink::new(
                 hello.minor >= state::PROGRAM_MINOR,
                 hello.display.link,

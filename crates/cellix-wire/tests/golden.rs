@@ -229,6 +229,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_compass())
         .chain(golden_open_from())
         .chain(golden_search())
+        .chain(golden_suggest())
     {
         match msg {
             Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
@@ -958,6 +959,59 @@ fn golden_open_from() -> Vec<Either> {
 
 /// Find in a document (1.33): a search with its switches, where it found the words, what a
 /// regular expression that doesn't parse finds, and the empty query that stops it.
+fn golden_suggest() -> Vec<Either> {
+    use cellix_wire::state::{Act, Action, Change, Delta, Suggestion, SuggestionKind};
+    let act = |serial, at, forced| {
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial,
+            target: 7,
+            revision: 4,
+            action: Action::Suggest { at, forced },
+        }))
+    };
+    let delta = |seq, through, change| {
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: seq - 1,
+            seq,
+            through,
+            changes: vec![change],
+        }))
+    };
+    let item = |label: &str, kind| Suggestion {
+        label: label.into(),
+        kind,
+    };
+    vec![
+        act(6, 21, false),
+        delta(
+            16,
+            6,
+            Change::Suggestions {
+                id: 7,
+                typed: 3,
+                items: vec![
+                    item("counter", SuggestionKind::Word),
+                    item("const", SuggestionKind::Keyword),
+                    item("count_of", SuggestionKind::Symbol),
+                    item("sec:intro", SuggestionKind::Key),
+                ],
+            },
+        ),
+        act(7, 22, true),
+        delta(
+            17,
+            7,
+            Change::Suggestions {
+                id: 7,
+                typed: 0,
+                items: Vec::new(),
+            },
+        ),
+    ]
+}
+
 fn golden_search() -> Vec<Either> {
     use cellix_wire::state::{Act, Action, Change, Delta, Match};
     let act = |serial, query: &str, regex| {
@@ -1029,6 +1083,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_compass())
         .chain(golden_open_from())
         .chain(golden_search())
+        .chain(golden_suggest())
     {
         match msg {
             Either::Client(msg) => {

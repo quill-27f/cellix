@@ -15,6 +15,7 @@ mod prediction;
 mod program;
 mod question;
 mod side;
+mod suggesting;
 mod tree;
 
 use std::collections::HashMap;
@@ -31,6 +32,7 @@ pub use prediction::{Pending, Prediction};
 pub use program::{Named, ProgramPart, Said};
 pub use question::Asking;
 pub use side::{Side, SideArea};
+pub use suggesting::Suggesting;
 pub use tree::{Item, Pressed, Tree};
 
 use super::replica::{Applied, Doc, Replica};
@@ -81,6 +83,8 @@ pub enum Hit {
     SideLine,
     /// The Find bar over the file (1.33).
     Find,
+    /// The list of words at the caret (1.33).
+    Suggest,
 }
 
 /// What the window hands its client.
@@ -155,6 +159,8 @@ pub struct Window {
     pub palette: Palette,
     /// Find in the file in front, while its bar shows (1.33).
     pub finding: Option<Finding>,
+    /// Words that complete the one being typed, while asked for or shown (1.33).
+    pub suggesting: Option<Suggesting>,
     /// Where it stood on the server before, to stand there again once this one lists its
     /// tabs.
     kept: Option<Kept>,
@@ -238,6 +244,7 @@ impl Window {
             side: Side::default(),
             palette: Palette::default(),
             finding: None,
+            suggesting: None,
             kept: None,
             waiting: Vec::new(),
             waiting_for: None,
@@ -488,6 +495,7 @@ impl Window {
         }
         self.go(replica);
         self.found(replica, applied);
+        self.suggested(replica, applied);
         for id in &applied.dropped {
             self.watched.remove(id);
         }
@@ -820,6 +828,17 @@ impl Window {
             self.draw_find(look, grid);
             self.hits.insert(0, (area, Hit::Find));
         }
+        // At the caret, over the file and its find bar, as on frames.
+        if let Some(area) = self.suggest_area()
+            && let Some(suggesting) = &self.suggesting
+        {
+            let items: Vec<(&str, &str)> = (suggesting.items.iter())
+                .map(|s| (s.label.as_str(), s.kind.label()))
+                .collect();
+            let list = (items.as_slice(), suggesting.selected);
+            crate::suggest::draw(grid, area, list, self.hover, &theme);
+            self.hits.insert(0, (area, Hit::Suggest));
+        }
         let hover = self.hover.map(|(x, _)| (x, self.pointer.1));
         let screen = self.palette_screen(measure);
         (self.palette).draw(grid, screen, hover, (measure, &theme));
@@ -1137,7 +1156,11 @@ impl Window {
     }
 
     fn take_input(&mut self, replica: &mut Replica, input: &Input) -> Vec<Out> {
-        match input {
+        // The list at the caret takes its keys and presses first (1.33).
+        if let Some(out) = self.suggest_input(replica, input) {
+            return out;
+        }
+        let mut out = match input {
             Input::Text(text) => self.type_text(replica, text),
             Input::Key { key, mods, .. } => self.key(replica, *key, *mods),
             Input::Mouse {
@@ -1147,7 +1170,12 @@ impl Window {
                 steps,
                 mods,
             } => self.mouse(replica, *kind, (*x, *y), *steps, *mods),
+        };
+        // Input that waits for lines is followed once it's taken.
+        if !self.blocked {
+            out.extend(self.follow_typing(replica, input));
         }
+        out
     }
 
     /// Input while the workspace asks its question: it takes every key and press, as a frame
@@ -1191,6 +1219,8 @@ impl Window {
                     Vec::new()
                 }
                 Key::Char('f' | 'F') => self.open_find(replica),
+                // Complete, as on frames.
+                Key::Char(' ') if mods.ctrl => self.ask_suggestions(replica, true),
                 Key::Char('s') => self.act(replica, Action::Save),
                 Key::Char('w') => self.act(replica, Action::Close),
                 Key::Char('c') => self.copy(replica).into_iter().collect(),
@@ -1323,7 +1353,9 @@ impl Window {
                 }
                 // The side pane's own, which `side_input` took first, and the bar's, which
                 // `find_input` did.
-                Some(Hit::Program(_) | Hit::SideLine | Hit::Find) | None => Vec::new(),
+                Some(Hit::Program(_) | Hit::SideLine | Hit::Find | Hit::Suggest) | None => {
+                    Vec::new()
+                }
             },
             MouseKind::Drag => {
                 if let Some(Hit::Text { pane, line, column }) = self.hit(at.0, at.1)

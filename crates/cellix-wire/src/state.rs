@@ -415,6 +415,14 @@ pub enum Change {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         invalid: Option<String>,
     },
+    /// What completes the word before the caret, best first, for the `Suggest` this window
+    /// asked last, and how many characters before the caret a picked one takes the place of
+    /// (1.33). None closes the list.
+    Suggestions {
+        id: ObjectId,
+        typed: u32,
+        items: Vec<Suggestion>,
+    },
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
@@ -425,6 +433,41 @@ pub enum Change {
 pub struct Match {
     pub from: (u32, u32),
     pub to: (u32, u32),
+}
+
+/// A word that completes the one being typed, and where it came from (1.33).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Suggestion {
+    pub label: String,
+    pub kind: SuggestionKind,
+}
+
+/// Where a suggested word came from, which the list says at its right.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SuggestionKind {
+    /// The language server's.
+    Symbol,
+    /// The language's own words.
+    Keyword,
+    /// A paper's citation or label key, or an env file's.
+    Key,
+    /// A word of a file that's open.
+    Word,
+    #[serde(other)]
+    Other,
+}
+
+impl SuggestionKind {
+    /// What the list says it is, as the frame route's says.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Symbol => "symbol",
+            Self::Keyword => "keyword",
+            Self::Key => "key",
+            Self::Word => "word",
+            Self::Other => "",
+        }
+    }
 }
 
 /// Bytes `start..end` of a line's text, of one kind of code.
@@ -525,6 +568,13 @@ pub enum Action {
         case: bool,
         whole: bool,
         regex: bool,
+    },
+    /// What completes the word before byte `at` of a document, its caret (1.33): asked as a
+    /// word is typed, or with Complete (`forced`), which asks with fewer letters typed. The
+    /// server answers with `Change::Suggestions` to this window alone.
+    Suggest {
+        at: u64,
+        forced: bool,
     },
     #[serde(untagged)]
     Unknown(rmpv::Value),
