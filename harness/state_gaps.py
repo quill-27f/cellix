@@ -2,6 +2,7 @@
 
     python3 -I harness/state_gaps.py <test.log> <gaps.md>
     python3 -I harness/state_gaps.py shard <list.txt> <dir> <size>
+    python3 -I harness/state_gaps.py desktop <test.log> <gaps.md>
 
 Reads `harness/x test-state`'s log and writes each test that failed with where and why it
 failed, under the surface it tests and the agent who owns that surface on the state route.
@@ -166,9 +167,45 @@ def shard(list_path, out_dir, size):
     print(f"{len(names)} tests in {-(-len(names) // size)} parts")
 
 
+def desktop(log_path, out_path):
+    """Desktop's own tests on the state route (`harness/x desktop-state`), by module: Desktop
+    hosts the state window, so claude-dstate owns the list until a test is moved."""
+    log = open(log_path, encoding="utf-8", errors="replace").read()
+    failed = failures(log)
+    passed = len(set(re.findall(r"^test (\S+) \.\.\. ok$", log, re.M)))
+    groups = defaultdict(list)
+    for name, at, why in failed:
+        module = name.rpartition("::")[0] or "(top)"
+        groups[module].append((name, at, why))
+    out = [
+        "# Desktop's tests on the state route",
+        "",
+        f"`harness/x desktop-state`: {passed} passed, {len(failed)} failed.",
+        "Desktop's own tests (desktop/src, which `harness/x test-state` doesn't run), with",
+        "`CELLIX_STATE=on`: each view offers state, and each CLI a test starts serves it. Tests",
+        "against a fake server stay on frames unless the fake starts the route. Owner:",
+        "claude-dstate, until a test is moved. Why is the test's first panic line.",
+        "",
+    ]
+    for module in sorted(groups, key=lambda m: (-len(groups[m]), m)):
+        tests = groups[module]
+        out.append(f"## {module} ({len(tests)})")
+        out.append("")
+        for name, at, why in sorted(tests):
+            why = why if len(why) <= 160 else why[:157] + "..."
+            where = f" ({at})" if at else ""
+            out.append(f"- `{name}`{where}: {why}")
+        out.append("")
+    open(out_path, "w", encoding="utf-8").write("\n".join(out))
+    print(f"{passed} passed, {len(failed)} failed on the state route: {out_path}")
+
+
 def main():
     if sys.argv[1] == "shard":
         shard(sys.argv[2], sys.argv[3], int(sys.argv[4]))
+        return
+    if sys.argv[1] == "desktop":
+        desktop(sys.argv[2], sys.argv[3])
         return
     log_path, out_path = sys.argv[1], sys.argv[2]
     log = open(log_path, encoding="utf-8", errors="replace").read()

@@ -14888,6 +14888,13 @@
     "passes": true
   },
   {
+    "id": "desktop-state-real-program-picture-live",
+    "milestone": 17,
+    "title": "A real shell in a Desktop state window's side pane, typed into from the window, prints a kitty-graphics picture and the window draws its pixels, against the CLI built here (#111, 1.30; live, by harness/x desktop-live)",
+    "test": "live_desktop_state_window_draws_a_real_programs_picture",
+    "passes": true
+  },
+  {
     "id": "state-move-waits-for-its-line",
     "milestone": 17,
     "title": "End, Shift+End and other moves that measure a line not here yet wait for it, in order with the typing after them, so the typing lands where the move put the caret",

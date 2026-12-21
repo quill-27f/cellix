@@ -7,6 +7,11 @@
 #   harness/x test-state [args]  the App suite on the state route (#115 step 5): every App a
 #                              test makes is drawn by a state client's window, through the
 #                              server's state route; target/test-state/gaps.md lists what fails
+#   harness/x desktop-live [filter]  Desktop's live tests (named live_, ignored by desktop): a
+#                              state window against the CLI built here, with a real shell
+#   harness/x desktop-state    Desktop's own tests with CELLIX_STATE=on, so each view and each
+#                              CLI a test starts take the state route; target/desktop-state/gaps.md
+#                              lists what fails
 #   harness/x build [args]     cargo build
 #   harness/x run [args]       cargo run -p cellix
 #   harness/x snapshot <workspace> <out.png> [review|file] [columns] [rows]
@@ -122,6 +127,22 @@ case $task in
     guard desktop sh -c 'cargo fmt --manifest-path desktop/Cargo.toml --all --check &&
       cargo clippy --manifest-path desktop/Cargo.toml --locked --all-targets --features cli-smoke -- -D warnings &&
       cargo test --manifest-path desktop/Cargo.toml --locked --features cli-smoke' ;;
+  desktop-live)
+    # Real servers and shells, so slower than desktop's tests and run when asked.
+    own_cache
+    guard build cargo build -q -p cellix || exit $?
+    guard desktop-live cargo test --manifest-path desktop/Cargo.toml --locked --features cli-smoke \
+      -- --ignored --test-threads=1 "${1:-live_}" ;;
+  desktop-state)
+    own_cache
+    guard build cargo build -q -p cellix || exit $?
+    out=target/desktop-state
+    rm -rf "$out" && mkdir -p "$out"
+    CELLIX_STATE=on guard desktop-state cargo test --manifest-path desktop/Cargo.toml --locked \
+      --features cli-smoke --no-fail-fast "$@" 2>&1 | tee "$out/test.log"
+    code=${PIPESTATUS[0]}
+    python3 -I harness/state_gaps.py desktop "$out/test.log" "$out/gaps.md" || exit $?
+    exit "$code" ;;
   build) guard build cargo build --workspace "$@" ;;
   run)
     guard build cargo build -p cellix || exit $?

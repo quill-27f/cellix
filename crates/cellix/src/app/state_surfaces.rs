@@ -49,7 +49,8 @@ impl App {
     /// Runs a palette command named by its id on document `target`, as it runs with that
     /// file in front: this view's pane shows it for that moment only, so the command acts
     /// on the file the window named, never on whatever the server's panes show. The shell
-    /// (`SHELL`) takes no command yet: each comes with the surface that sends it, tested.
+    /// (`SHELL`) takes what works on the workspace (`commands::on_workspace`: the agents and
+    /// the terminal), whether a file is open or not.
     /// One sent at a `revision` the file has moved past is refused, as an undo then would
     /// undo another writer's edit.
     pub(crate) fn state_command(
@@ -64,7 +65,18 @@ impl App {
             .find(|(_, c)| *c == command)
             .map_or(id, |(title, _)| title);
         if target == cellix_wire::state::SHELL {
-            return Err(format!("{title} works on a file: send it to the file"));
+            // The agents and the terminal work on the workspace, with no file open as well.
+            if !cellix_components::commands::on_workspace(command) {
+                return Err(format!("{title} works on a file: send it to the file"));
+            }
+            return self.in_front(None, |app| {
+                if app.can_run(command) {
+                    app.run(command);
+                    Ok(())
+                } else {
+                    Err(format!("{title} can't run here now"))
+                }
+            });
         }
         let index = self.state_index(target).ok_or("That file was closed")?;
         if self.editors[index].buffer.revision() != revision {
