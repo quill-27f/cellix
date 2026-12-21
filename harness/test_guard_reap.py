@@ -705,20 +705,21 @@ OWN = "/tmp/cxc.ABC"
 class Table:
     """A process table the reaper reads as it would the system's, with what happens between
     reads: `on[(read, pid, n)]` runs before the nth such read of pid, `on[("pids", n)]` before
-    the nth listing. One in `failing` can't be read. A signal, should anything send one, is
-    only recorded."""
+    the nth listing. One in `failing` can't be read, and one read, as `("exe", pid)`, in
+    `unreadable` fails. A signal, should anything send one, is only recorded."""
 
     def __init__(self, reap, procs):
         self.reap = reap
         self.procs = {pid: dict(p) for pid, p in procs.items()}
         self.on, self.reads, self.failing, self.sent = {}, {}, set(), []
+        self.unreadable = set()
 
     def _read(self, what, pid):
         n = self.reads[(what, pid)] = self.reads.get((what, pid), 0) + 1
         hook = self.on.pop((what, pid, n), None)
         if hook:
             hook(self)
-        if pid in self.failing:
+        if pid in self.failing or (what, pid) in self.unreadable:
             raise self.reap.Unsure(f"pid {pid} can't be read")
         return self.procs.get(pid)
 
@@ -1008,6 +1009,21 @@ class Report(unittest.TestCase):
         lines = self.sweep(table)
         self.assertNotIn(("unsure", 50), lines)
         self.assertIn(("unsure", 51), lines)
+
+    def test_one_whose_program_cant_be_read_in_a_folder_elsewhere_isnt_the_jobs(self):
+        # Another job's broker, started during this one in its own run's folder, its program
+        # removed as it ran: its program couldn't be read, so it was said as maybe this job's,
+        # and a job that passed failed (claude-harness' verify of 129f0c39). Its folder is
+        # elsewhere and nothing else ties it to the job: read whole, it would be no more than
+        # unowned. One in the run's own folder, or in the job's group, still is unsure.
+        table = Table(self.reap, {50: proc(pgid=77, cwd="/tmp/cxOTHER/work"),
+                                  51: proc(pgid=78, cwd=OWN + "/work"),
+                                  52: proc(cwd="/tmp/cxOTHER/work")})
+        table.unreadable |= {("exe", 50), ("exe", 51), ("exe", 52)}
+        lines = self.sweep(table)
+        self.assertNotIn(("unsure", 50), lines)
+        self.assertIn(("unsure", 51), lines)
+        self.assertIn(("unsure", 52), lines)
 
     def test_one_caught_mid_exec_in_the_jobs_group_is_still_looked_for(self):
         # Its program read as the shell it was, its arguments not read as it became one built
