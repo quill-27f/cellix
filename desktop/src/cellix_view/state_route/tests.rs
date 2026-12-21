@@ -23,16 +23,42 @@ fn offering() -> CellixView {
     view
 }
 
-/// Bytes read from `inner` come out `delay` after they came in.
-fn slow_reader(mut inner: impl Read + Send + 'static, delay: Duration) -> SlowRead {
+/// A stand-in link's one direction: how long bytes take to cross it, and how many a second
+/// it carries, if it's narrow.
+#[derive(Clone, Copy, Debug)]
+struct Pace {
+    delay: Duration,
+    rate: Option<u64>,
+}
+
+impl Pace {
+    const fn slow(ms: u64) -> Self {
+        Self {
+            delay: Duration::from_millis(ms),
+            rate: None,
+        }
+    }
+
+    /// When the last of `n` bytes is on its way, from `start`, and `free` is when the bytes
+    /// before them are.
+    fn sent(self, free: &mut Instant, start: Instant, n: usize) -> Instant {
+        let take = self.rate.map_or(Duration::ZERO, |rate| {
+            Duration::from_secs_f64(n as f64 / rate as f64)
+        });
+        *free = (*free).max(start) + take;
+        *free
+    }
+}
+
+/// Bytes read from `inner` come out as `pace` lets them through.
+fn slow_reader(mut inner: impl Read + Send + 'static, pace: Pace) -> SlowRead {
     let (send, receive) = channel();
     thread::spawn(move || {
         let mut buf = vec![0; 64 * 1024];
+        let mut free = Instant::now();
         while let Ok(n @ 1..) = inner.read(&mut buf) {
-            if send
-                .send((Instant::now() + delay, buf[..n].to_vec()))
-                .is_err()
-            {
+            let sent = pace.sent(&mut free, Instant::now(), n);
+            if send.send((sent + pace.delay, buf[..n].to_vec())).is_err() {
                 break;
             }
         }
@@ -64,16 +90,18 @@ impl Read for SlowRead {
     }
 }
 
-/// Bytes written reach `inner` `delay` after they were written, and none while `held`.
+/// Bytes written reach `inner` as `pace` lets them through, and none while `held`.
 fn slow_writer(
     mut inner: impl Write + Send + 'static,
-    delay: Duration,
+    pace: Pace,
     held: Arc<AtomicBool>,
 ) -> SlowWrite {
     let (send, receive) = channel::<(Instant, Vec<u8>)>();
     thread::spawn(move || {
+        let mut free = Instant::now();
         for (at, bytes) in receive {
-            thread::sleep((at + delay).saturating_duration_since(Instant::now()));
+            let sent = pace.sent(&mut free, at, bytes.len());
+            thread::sleep((sent + pace.delay).saturating_duration_since(Instant::now()));
             while held.load(Ordering::SeqCst) {
                 thread::sleep(Duration::from_millis(2));
             }
@@ -407,17 +435,28 @@ impl Bench {
         generation: u64,
         held: Arc<AtomicBool>,
     ) -> (Link, std::process::Child) {
+        Self::paced(view, generation, self.server(), Pace::slow(300), held)
+    }
+
+    /// A link to the server `command` starts, at `pace` each way; what's sent waits too while
+    /// `held`.
+    fn paced(
+        view: &CellixView,
+        generation: u64,
+        mut command: std::process::Command,
+        pace: Pace,
+        held: Arc<AtomicBool>,
+    ) -> (Link, std::process::Child) {
         use std::process::Stdio;
-        let delay = Duration::from_millis(300);
-        let mut child = (self.server())
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
         let link = Link::over(
-            slow_reader(child.stdout.take().unwrap(), delay),
-            slow_writer(child.stdin.take().unwrap(), delay, held),
+            slow_reader(child.stdout.take().unwrap(), pace),
+            slow_writer(child.stdin.take().unwrap(), pace, held),
             generation,
             view.options(false),
             view.waker(),
@@ -455,13 +494,16 @@ impl Bench {
 
     /// Opens notes.txt once the server welcomes the view, and waits for it drawn from data.
     fn open(&self, view: &mut CellixView) {
+        self.open_file(view, "notes.txt", "row 001");
+    }
+
+    /// Opens `name` once the server welcomes the view, and waits for `words` drawn from data.
+    fn open_file(&self, view: &mut CellixView, name: &str, words: &str) {
         use cellix_wire::WireCommand;
         self.until(view, "the welcome", &|v| v.welcome().is_some());
-        assert!(view.send(&ClientMsg::Command(WireCommand::OpenFile(
-            "notes.txt".into()
-        ))));
+        assert!(view.send(&ClientMsg::Command(WireCommand::OpenFile(name.into()))));
         self.until(view, "the file, drawn from data", &|v| {
-            v.drawing_state() && find(v, "row 001").is_some()
+            v.drawing_state() && find(v, words).is_some()
         });
         assert!(!view.stale());
     }
@@ -907,4 +949,116 @@ fn takes_its_pointer_from_the_window() {
     drop(view);
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// The stand-in links #111 is measured over: 100 ms each way at 1 Mbit/s, and 300 ms each way
+/// at 256 kbit/s.
+#[cfg(feature = "cli-smoke")]
+const PACES: [Pace; 2] = [
+    Pace {
+        delay: Duration::from_millis(100),
+        rate: Some(125_000),
+    },
+    Pace {
+        delay: Duration::from_millis(300),
+        rate: Some(32_000),
+    },
+];
+
+/// Rows between the tab row and the status row that show a line the window doesn't hold.
+fn waiting(view: &CellixView) -> usize {
+    let rows = rows(view);
+    rows.get(1..rows.len().saturating_sub(1)).map_or(0, |rows| {
+        rows.iter().filter(|row| row.contains('…')).count()
+    })
+}
+
+#[test]
+#[cfg_attr(not(feature = "cli-smoke"), ignore = "needs the built CLI")]
+fn desktop_state_window_keeps_up_with_a_fast_wheel_run_over_a_slow_narrow_link() {
+    #[cfg(feature = "cli-smoke")]
+    keeps_up_with_a_fast_wheel_run();
+}
+
+/// A quick spin of the wheel from rest, twenty notches a second of three lines each for three
+/// seconds, down a file of 3,000 lines: over each stand-in link the view goes where the
+/// notches put it at once, and lines in view wait for the server only at the start, for
+/// about a round trip, while the window learns how far ahead to look: none waits after four
+/// of the link's one-way delays and half a second. Before #111's fixes a window that held a
+/// screen either side waited for the rest of the run.
+#[cfg(feature = "cli-smoke")]
+fn keeps_up_with_a_fast_wheel_run() {
+    let mut report = Vec::new();
+    for pace in PACES {
+        let bench = Bench::new();
+        let text: String = (1..=3000).map(|n| format!("line {n:04}\n")).collect();
+        std::fs::write(bench.folder.join("long.txt"), text).unwrap();
+        let mut view = offering();
+        bench.frame(&mut view);
+        let held = Arc::new(AtomicBool::new(false));
+        let (link, mut child) = Bench::paced(&view, 1, bench.server(), pace, held);
+        view.connect(link, None);
+        bench.open_file(&mut view, "long.txt", "line 0001");
+        let (y, x) = find(&view, "line 0005").unwrap();
+        let over = at(&view, x, y);
+        Bench::input(&mut view, &[Event::PointerMoved(over)]);
+        let notch = Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(0., -1.),
+            modifiers: Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+        };
+        let started = Instant::now();
+        let (mut notches, mut frames, mut late) = (0u32, 0u32, 0u32);
+        let (mut since, mut longest, mut stretches) = (None::<Instant>, Duration::ZERO, 0);
+        let (ramp, mut after) = (pace.delay * 4 + Duration::from_millis(500), 0u32);
+        while started.elapsed() < Duration::from_secs(3) {
+            let tick = Instant::now();
+            if u128::from(notches) * 50 <= started.elapsed().as_millis() {
+                Bench::input(&mut view, std::slice::from_ref(&notch));
+                notches += 1;
+            }
+            view.poll(&bench.ctx);
+            bench.frame(&mut view);
+            frames += 1;
+            if waiting(&view) > 0 {
+                late += 1;
+                after += u32::from(tick - started > ramp);
+                if since.is_none() {
+                    stretches += 1;
+                }
+                let from = *since.get_or_insert(tick);
+                longest = longest.max(tick.elapsed() + (tick - from));
+            } else {
+                since = None;
+            }
+            thread::sleep(FRAME.saturating_sub(tick.elapsed()));
+        }
+        let top = 1 + 3 * notches;
+        bench.until(&mut view, "the run's last lines", &|v| waiting(v) == 0);
+        assert!(
+            rows(&view)[1].contains(&format!("line {top:04}")),
+            "{notches} notches: {:?}",
+            rows(&view)
+        );
+        let line = format!(
+            "{} ms each way at {} B/s: {notches} notches, {frames} frames, {late} with a line \
+             waiting, in {stretches} stretches, at most {longest:?} on end, {after} after \
+             {ramp:?}",
+            pace.delay.as_millis(),
+            pace.rate.unwrap_or(0)
+        );
+        eprintln!("{line}");
+        let ok = after == 0;
+        report.push((ok, line));
+        drop(view);
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    assert!(
+        report.iter().all(|(ok, _)| *ok),
+        "{:#?}",
+        report.iter().map(|(_, line)| line).collect::<Vec<_>>()
+    );
 }

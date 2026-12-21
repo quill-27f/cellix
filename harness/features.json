@@ -15728,5 +15728,19 @@
     "title": "A state window that asks again as it scrolls, sooner than its link answers, keeps the older watch's answer where the newest watch still looks, and drops it elsewhere, after an edit, or across a snapshot (#111)",
     "test": "an_older_watchs_answer_is_kept_where_the_newest_still_looks",
     "passes": true
+  },
+  {
+    "id": "state-read-ahead-paced",
+    "milestone": 17,
+    "title": "A state window looks further ahead the way it scrolls when its link is slower than the wheel, so a fast spin over a 100-300 ms link waits for lines once, about a round trip, and not again, while a link that keeps up still asks a screen either side (#111)",
+    "test": "a_wheel_run_faster_than_the_link_looks_further_ahead",
+    "passes": true
+  },
+  {
+    "id": "desktop-state-wheel-over-a-slow-link",
+    "milestone": 17,
+    "title": "Desktop's state window, spun at twenty notches a second over a stand-in link of 100 ms at 1 Mbit/s and 300 ms at 256 kbit/s, goes where the notches put it at once and shows lines in view waiting once, at the start, for about a round trip (#111)",
+    "test": "desktop_state_window_keeps_up_with_a_fast_wheel_run_over_a_slow_narrow_link",
+    "passes": true
   }
 ]

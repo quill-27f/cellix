@@ -533,6 +533,14 @@ impl Window {
     /// Asks for what the panes lack of the documents they show, and lets go of the others.
     pub fn watch(&mut self, replica: &mut Replica) -> Vec<Out> {
         self.lay_out();
+        // A pane about to ask again looks as far ahead as its scrolling needs (#111).
+        for pane in &mut self.panes {
+            if let Some(id) = pane.doc
+                && let Some(doc) = replica.doc(id).filter(|d| d.known)
+            {
+                pane.pace(doc, self.watched.get(&id).map(Vec::as_slice));
+            }
+        }
         let mut out = Vec::new();
         if self.layout().tree.is_some() {
             let folders = self.tree.watch(replica);

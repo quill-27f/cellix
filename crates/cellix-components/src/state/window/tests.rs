@@ -4,6 +4,7 @@ use cellix_wire::state::{
     Change, Chunk, Delta, Head, Object, Shell, Snapshot, Start, Tab, VERSION, Watch,
 };
 
+use super::pane::MOST_AHEAD;
 use super::*;
 use cellix_render::{CellMeasure, RegionKind, region};
 
@@ -3127,4 +3128,93 @@ fn find_asks_the_server_and_marks_and_goes_round_its_matches() {
     f.key(Key::PageDown, true);
     assert_eq!(f.window.active(), Some(B));
     assert_eq!(searches(&f).last(), Some(&(B, "x".to_string(), false)));
+}
+
+/// A wheel run down a long file over a link that answers each watch `lag` notches after it's
+/// asked: how many notches show a line in view as waiting (`…`) after the first `ramp`, and
+/// the widest range asked for.
+fn wheel_run(lag: usize, notches: usize, ramp: usize) -> (usize, u32) {
+    let text: String = (0..2000).map(|n| format!("line {n}\n")).collect();
+    let mut f = fixture(&text);
+    let mut on_the_way: Vec<(usize, Watch)> = Vec::new();
+    let (mut late, mut widest) = (0, 0);
+    for notch in 0..notches {
+        f.sent.clear();
+        f.wheel(true);
+        for msg in std::mem::take(&mut f.sent) {
+            if let ClientMsg::Watch(w) = msg
+                && w.id == A
+            {
+                widest = widest.max(w.ranges.iter().map(|r| r.end - r.start).sum());
+                on_the_way.push((notch + lag, w));
+            }
+        }
+        let (due, later) = on_the_way.into_iter().partition(|(at, _)| *at <= notch);
+        on_the_way = later;
+        for (_, w) in due {
+            let answer: Vec<Change> = (w.need.iter())
+                .map(|r| chunk_of(A, w.generation, &text, r.start, r.end))
+                .collect();
+            if !answer.is_empty() {
+                f.batch(0, answer);
+            }
+        }
+        f.draw();
+        if notch >= ramp && (0..6).any(|n| f.shown(n).contains('…')) {
+            late += 1;
+        }
+    }
+    (late, widest)
+}
+
+/// A wheel run faster than the link answers (#111): the pane looks further ahead the way it's
+/// going each time it outruns what it asked for, so after a few notches every line it shows
+/// is here. Over a link that answers before the next notch it asks as it did, a screen
+/// either side.
+#[test]
+fn a_wheel_run_faster_than_the_link_looks_further_ahead() {
+    let (late, widest) = wheel_run(4, 100, 12);
+    assert_eq!(
+        late, 0,
+        "notches showing a line not here yet, after the first 12"
+    );
+    assert!(
+        widest <= (2 * MOST_AHEAD + 1) * 6,
+        "{widest} lines asked for at once"
+    );
+    let (late, widest) = wheel_run(0, 100, 0);
+    assert_eq!(late, 0);
+    assert!(
+        widest <= 18 + 3,
+        "{widest}: a screen either side of six rows, and the caret's line either side"
+    );
+}
+
+/// A jump past everything asked for, as the scrollbar or Find makes, isn't a wheel outrunning
+/// the link: what's asked for there is a screen either side, not `MOST_AHEAD` screens.
+#[test]
+fn a_jump_far_away_asks_for_a_screen_either_side() {
+    let text: String = (0..2000).map(|n| format!("line {n}\n")).collect();
+    let mut f = fixture(&text);
+    let focus = f.window.focus;
+    f.window.panes[focus].set_view(
+        A,
+        DocView {
+            top: 1500,
+            caret: (1500, 0),
+            ..DocView::default()
+        },
+    );
+    f.sent.clear();
+    f.wheel(true);
+    let asked: Vec<Watch> = (f.sent.iter())
+        .filter_map(|m| match m {
+            ClientMsg::Watch(w) if w.id == A => Some(w.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    let widest: u32 = asked[0].ranges.iter().map(|r| r.end - r.start).sum();
+    assert!(widest <= 18 + 3, "{:?}", asked[0].ranges);
+    assert_eq!(f.shown(0).trim(), "…", "not here yet");
 }

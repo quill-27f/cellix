@@ -5598,7 +5598,13 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   frames. The place goes only between servers that both welcome at 1.22 or later, since one
   before sends a pathless tab's title as its path; otherwise the window starts afresh.
 - A window asks for a screen either side of what it shows, again only when the view comes
-  within half a screen of that, and lets go of the lines outside. A state connection's
+  within half a screen of that, and lets go of the lines outside. The way it's scrolling it
+  looks further ahead when the link is slower than the scroll (#111): an ask with lines in
+  view not here yet looks 8 screens ahead, and one that kept a screen more than a quarter of
+  its reach ahead of every missing line looks a screen less far, down to one. It has no clock: a link that
+  answers between notches never comes close. A first ask or a jump past all asked (the
+  scrollbar, Find) looks a screen either side. An answer to an older watch is kept where
+  the newest watch still looks. A state connection's
   messages share each direction's zlib stream on a remote link, as frames do on the frame
   route.
 - A state window is laid out in parts (step 4's first commit): `Chrome` has the tab row in
