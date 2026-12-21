@@ -810,14 +810,11 @@ if __name__ == "__main__":
             }
             match scene {
                 "restart-dark" | "restart-light" => {
-                    app.updates.installed(
-                        if scene.ends_with("-light") {
-                            "Cellix CLI"
-                        } else {
-                            "Cellix Desktop"
-                        },
-                        semver::Version::new(0, 38, 1),
-                    );
+                    // An update to the CLI, newer than this build, whichever the theme.
+                    let built = semver::Version::parse(env!("CARGO_PKG_VERSION"))
+                        .map_err(std::io::Error::other)?;
+                    let newer = semver::Version::new(built.major, built.minor + 1, 0);
+                    app.updates.installed("Cellix CLI", newer);
                 }
                 "compass" => {
                     // Show the machine switcher using a second isolated local CLI.

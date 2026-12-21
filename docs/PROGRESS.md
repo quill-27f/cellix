@@ -5943,3 +5943,21 @@ Done:
 - A peer from before 1.29 judges a restart by whether the server ends, and can't read `Staying`: it's let go with nothing ended, and the server notes why in its windows and `server.log`. That older CLI still reports the restart as hung; it can't be told more.
 - Tests, red first (the server's refusal and Desktop's exit-6 handling turned off; the browser filter left out): `a_restart_never_ends_what_cant_move_unasked` (real server, a stand-in ACP agent and a held shell: exit 6 naming only the conversation, a 1.22 peer let go with no Bye and nothing ended, `--anyway` ends the old server and the agent), `what_ends_with_the_server_is_named_as_the_person_knows_it` (an unheld terminal named by its tab, a browser not), `a_restart_that_would_end_what_cant_move_asks_and_return_cancels` (Desktop, stand-in CLI), `what_ends_reads_as_desktops_own_words` (Desktop's apostrophes), `a_shutdown_from_before_1_26_never_asks_to_end_what_cant_move` (wire). Scenes `restart-ending`, `restart-hung`.
 - Unverified: a real ACP agent (Claude Code over ACP) through a Desktop restart on SSH; the integration test proves an unheld terminal only at the app level, since every terminal in a server test has a host.
+
+## 2026-12-21 · The close dialog says Close where nothing quits, and the restart scene names one product (review of the restart branch, Q1 and R1)
+
+- **Q1.** The close dialog's red button said "Stop and Quit" for every scope, though only closing the window quits Desktop. A workspace or a machine now says "Stop and Close".
+  - The sentence above the buttons names the same label, held on one line by no-break spaces.
+  - It also names what closes: "this workspace closes", "these workspaces close", or "Cellix closes" for the window.
+  - The idle window's button is "Quit", under "Quit Cellix Desktop?", as macOS has it.
+- **R1.** The restart scene said "Cellix CLI" in light and "Cellix Desktop" in dark, at 0.38.1, older than the build. Both now name the Cellix CLI at one minor above the build.
+- **ui-expert reviewed the six quit and restart scenes.**
+  - The wording is right.
+  - Its first air findings came from three pictures taken at 1x, while the baseline is 2x, so they were not accepted.
+  - Three more, older than this change and left for later: the restart dialog's buttons are shorter than the close dialogs' and it has no hairline; "Restart now" isn't Title Case; the machine scope repeats the machine in each row.
+- **Already in place, from the same review list:** the Restart Workspace Server scene (`restart-menu`); recovery's `Own` ending only what it recorded, through `Began` (noend); `StopWhatRuns` with `--features visual` alone.
+- **Before this (d14f443d), restart item 3 was brought onto int-039 2c3f52d4:**
+  - wire 1.29 over #139's 1.28, golden re-blessed;
+  - the older-peer test at 1.28;
+  - an int-039 core test's `Shutdown` given `end_unheld: false`;
+  - the restart test now stops its restarted server and waits for it to end, after the guard named it as left running.
