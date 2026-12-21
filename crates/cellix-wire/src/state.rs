@@ -253,6 +253,11 @@ pub struct Button {
     pub label: String,
     /// It loses work, as Discard does: drawn as a warning.
     pub destructive: bool,
+    /// It can't be taken back, as Don't Save can't: the server takes it only once the window
+    /// has shown the question 300 ms (`Action::AnswerSeen`), so the window doesn't send it
+    /// sooner but draws it dimmed until then (1.35). Absent from an older server.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub waits: bool,
 }
 
 /// A question the workspace asks every window until one of them answers it (1.16).
@@ -603,6 +608,20 @@ pub enum Action {
     },
     /// A press on the Settings page that changes something, on `SETTINGS` (1.37).
     Settings(crate::settings::Press),
+    /// Find's Replace and Replace All (1.39): where `query` matches, with Find's switches, the
+    /// words become `with`, a regular expression's groups put in as `$1`. `only` is the match
+    /// the bar is on, bytes from and to at the act's revision, which the server moves past
+    /// others' edits and replaces only where it still matches; None replaces every match, as
+    /// one undo step. Where changes are tracked, each is a suggestion, as on frames.
+    Replace {
+        query: String,
+        case: bool,
+        whole: bool,
+        regex: bool,
+        with: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        only: Option<(u64, u64)>,
+    },
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }

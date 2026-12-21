@@ -40,6 +40,8 @@ fn offered(command: Command, settings: bool) -> bool {
         || matches!(
             command,
             Save | CloseTab
+                | FindInFile
+                | ReplaceInFile
                 | Undo
                 | Redo
                 | SelectAll
@@ -401,6 +403,8 @@ impl Window {
             return None;
         }
         Some(match command {
+            Command::FindInFile => self.open_find(replica),
+            Command::ReplaceInFile => self.open_replace(replica),
             Command::SelectAll => {
                 match self.active().map(|id| self.shown(replica, id)) {
                     Some(Some(doc)) if doc.known => self.panes[self.focus].select_all(&doc),

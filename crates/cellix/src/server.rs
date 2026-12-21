@@ -37,9 +37,18 @@ mod state_program;
 mod state_settings;
 mod state_tree;
 #[cfg(unix)]
-pub(crate) use serve::{Preparing, launch_watched};
+pub use serve::{
+    AFTER, Asked, Reached, connect, launch, reach, reach_saying, run, run_after, step_down,
+    step_down_ending_of, step_down_of, stop,
+};
 #[cfg(unix)]
-pub use serve::{Reached, START_MOST, connect, launch, reach, reach_saying, run, step_down, stop};
+pub(crate) use serve::{Preparing, launch_after, launch_watched};
+
+/// How long a client waits for a server it started that still runs, or for a server it's
+/// connected to to answer: a first start after an update, or on a busy machine, takes longer
+/// than the 5 s a client once gave it, and failed. Desktop gives a connection as long. Kept
+/// outside what only Unix builds, as a window's own wait for a session's host is this one too.
+pub const START_MOST: std::time::Duration = std::time::Duration::from_secs(60);
 
 #[cfg(not(unix))]
 pub fn run(_root: &std::path::Path) -> io::Result<()> {
@@ -48,6 +57,14 @@ pub fn run(_root: &std::path::Path) -> io::Result<()> {
         "a workspace's server needs Unix",
     ))
 }
+
+#[cfg(not(unix))]
+pub fn run_after(root: &std::path::Path, _wait: Option<std::time::Duration>) -> io::Result<()> {
+    run(root)
+}
+
+#[cfg(not(unix))]
+pub const AFTER: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[cfg(unix)]
 pub use headless::{run_headless, start_headless};
@@ -63,6 +80,9 @@ const TICK: Duration = Duration::from_millis(500);
 const SUMMARY_GAP: Duration = Duration::from_millis(500);
 /// How long a connection has to say who it is.
 const GREETING_TIME: Duration = Duration::from_secs(10);
+/// The minor from which a client reads `ServerMsg::Staying`.
+const STAYING_MINOR: u16 = 29;
+
 /// How long a refused connection is kept, for the `Shutdown` that may follow its `Hello`.
 const REFUSED_TIME: Duration = Duration::from_secs(2);
 /// How long with no client before the language servers are stopped.
@@ -84,6 +104,12 @@ fn major() -> u16 {
         .ok()
         .and_then(|m| m.parse().ok())
         .unwrap_or(cellix_wire::MAJOR)
+}
+
+/// The version this server says it is: its own, or for a test another
+/// (`CELLIX_VERSION_FOR_TEST`), to stand for a server an older Cellix started (#109).
+fn version() -> String {
+    std::env::var("CELLIX_VERSION_FOR_TEST").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").into())
 }
 
 /// A new identity, where the App isn't attached to a route that has one.
@@ -428,6 +454,22 @@ impl Core {
         }
     }
 
+    /// Whether a `Shutdown` is refused: one keeping sessions, while something runs that would
+    /// end with this server, as an ACP agent's conversation or a terminal no host holds, and
+    /// the asker didn't say to end those. A restart then never ends them unasked (restart
+    /// review, 3). What would end, in the person's words, said in the windows and the log too.
+    fn stays(&mut self, keep_sessions: bool, end_unheld: bool) -> Option<Vec<String>> {
+        if !keep_sessions || end_unheld {
+            return None;
+        }
+        let ending = self.app.sessions_ending_with_server();
+        if ending.is_empty() {
+            return None;
+        }
+        self.app.note_staying(&ending);
+        Some(ending)
+    }
+
     /// Ends the server: the workspace's state is written, every client is told why, and its
     /// sessions are ended unless `keep_sessions`, which run on in their hosts for the next
     /// server to watch.
@@ -490,15 +532,25 @@ impl Core {
                                 }
                             }
                         }
-                        ClientMsg::Shutdown { keep_sessions } => {
-                            shutdown = Some(keep_sessions);
+                        ClientMsg::Shutdown {
+                            keep_sessions,
+                            end_unheld,
+                        } => {
+                            shutdown = Some((keep_sessions, end_unheld));
                             break;
                         }
                         _ => {}
                     }
                 }
             }
-            if let Some(keep) = shutdown {
+            if let Some((keep, end_unheld)) = shutdown {
+                // One that hasn't said who it is, or another major's, can't read why the server
+                // stays: it's let go, and the server's windows say why.
+                if self.stays(keep, end_unheld).is_some() {
+                    self.greetings.remove(index);
+                    self.uncount();
+                    return;
+                }
                 self.shutdown(
                     keep,
                     if keep {
@@ -546,6 +598,8 @@ impl Core {
             app.view.browser_actions = app.view.native_browser && hello.minor >= 6;
             app.view.browser_computer = app.view.native_browser && hello.minor >= 11;
             app.view.browser_checks = app.view.native_browser && hello.minor >= 22;
+            app.view.browser_audits =
+                app.view.native_browser && hello.minor >= cellix_wire::AUDITS_SINCE;
             app.view.terminal_clipboard = hello.caps.clipboard_read
         });
         welcome.view = view;
@@ -570,6 +624,7 @@ impl Core {
             new.searches = hello.minor >= state::SEARCH_MINOR;
             new.suggests = hello.minor >= state::SUGGEST_MINOR;
             new.bindings = hello.minor >= cellix_wire::state::BINDINGS_MINOR;
+            new.replaces = hello.minor >= state::REPLACE_MINOR;
             new.programs = state_program::ProgramLink::new(
                 hello.minor >= state::PROGRAM_MINOR,
                 hello.display.link,
@@ -866,12 +921,26 @@ impl Core {
                 client.stale = true;
                 return;
             }
-            ClientMsg::Shutdown { keep_sessions } => {
+            ClientMsg::Shutdown {
+                keep_sessions,
+                end_unheld,
+            } => {
                 // A test's hung server: it answers nothing more, and doesn't go.
                 if std::env::var_os("CELLIX_SERVER_HANG_FOR_TEST").is_some() {
                     loop {
                         std::thread::sleep(Duration::from_secs(3600));
                     }
+                }
+                if let Some(ending) = self.stays(keep_sessions, end_unheld) {
+                    let client = &mut self.clients[index];
+                    if client.minor >= STAYING_MINOR {
+                        client.send(&ServerMsg::Staying { ending });
+                    } else {
+                        // A peer from before 1.29 reads nothing that says so, and waits for
+                        // the server to go: it's let go now, and the windows say why.
+                        client.disconnected = true;
+                    }
+                    return;
                 }
                 let reason = if keep_sessions {
                     ByeReason::Upgrading
@@ -1621,7 +1690,7 @@ pub(crate) fn answer(hello: &Hello, runtime: &str) -> Result<Welcome, Refused> {
         reason,
         major,
         minor: cellix_wire::MINOR,
-        version: env!("CARGO_PKG_VERSION").into(),
+        version: version(),
     };
     if hello.major < major {
         return Err(refuse(RefuseReason::TooOld));
@@ -1639,7 +1708,7 @@ pub(crate) fn answer(hello: &Hello, runtime: &str) -> Result<Welcome, Refused> {
     Ok(Welcome {
         major,
         minor: cellix_wire::MINOR,
-        version: env!("CARGO_PKG_VERSION").into(),
+        version: version(),
         runtime: runtime.to_string(),
         view: 0,
         folder: String::new(),

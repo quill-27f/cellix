@@ -114,26 +114,40 @@ impl App {
             .collect()
     }
 
-    /// What runs that ends with this server, by name: an ACP agent and its commands, and a
-    /// program in a terminal no host holds. A server that gives its folder up to another stays
-    /// while any runs, as it can't hand them over.
+    /// What runs that ends with this server, in the person's words: an ACP agent and its
+    /// commands, and a program in a terminal no host holds. A browser, with nothing worth
+    /// keeping, isn't named. A server asked to restart keeping its sessions stays while any
+    /// runs, as it can't hand them over.
     pub(crate) fn sessions_ending_with_server(&self) -> Vec<String> {
         self.dock
             .sessions
             .iter()
-            .filter(|session| session.running() && !session.held())
-            .map(|session| session.name.clone())
+            .filter(|session| session.running() && !session.held() && !session.browser)
+            .map(|session| session.in_words(self.workspace.root()))
             .collect()
+    }
+
+    /// Says a restart was refused, and why, in the windows and in `server.log`: what asked may
+    /// be a Cellix from before 1.29, which can't be told.
+    pub(crate) fn note_staying(&self, ending: &[String]) {
+        self.log_and_say(format!(
+            "The server wasn't restarted: {} can't move to a new server",
+            super::and_list(ending.iter().map(String::as_str))
+        ));
     }
 
     /// Says what still runs once the folder went, which the server stays for, in the windows
     /// and in `server.log` beside the folder's sessions.
     pub(crate) fn note_kept(&self, kept: &[String]) {
-        let text = format!(
+        self.log_and_say(format!(
             "{} went away; the server stays while these run: {}",
             self.workspace.root().display(),
             kept.join(", ")
-        );
+        ));
+    }
+
+    /// Says `text` in the windows, and in `server.log` beside the folder's sessions.
+    fn log_and_say(&self, text: String) {
         let log = crate::hold::folder_of(self.workspace.root()).join("server.log");
         if let Ok(mut file) = std::fs::OpenOptions::new()
             .create(true)

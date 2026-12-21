@@ -92,6 +92,18 @@ impl Emulation {
     }
 }
 
+/// A check of the page as it is now, answered in words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Audit {
+    /// Console errors, exceptions, and requests that failed or answered 400 or more.
+    Failures,
+    /// What sticks out past the width the tab is emulating, layout shifts and load timings.
+    Layout,
+    /// What axe-core finds wrong for people using assistive technology, with each box.
+    Axe,
+}
+
 /// What a screenshot covers beyond the visible viewport.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "of", rename_all = "kebab-case", deny_unknown_fields)]
@@ -110,6 +122,9 @@ pub enum Input {
     },
     Capture {
         capture: Capture,
+    },
+    Audit {
+        audit: Audit,
     },
     Click {
         at: [u32; 2],
@@ -177,7 +192,7 @@ impl Input {
                     !selector.is_empty() && selector.len() <= 1024 && !selector.contains('\0')
                 }
             },
-            Self::Back | Self::Forward | Self::InteractiveTree => true,
+            Self::Back | Self::Forward | Self::InteractiveTree | Self::Audit { .. } => true,
         };
         valid
             .then_some(())
@@ -196,6 +211,7 @@ impl Input {
             Self::Zoom { .. } => "Capture a region",
             Self::Emulate { .. } => "Change how the page is shown for a check",
             Self::Capture { .. } => "Capture the page",
+            Self::Audit { .. } => "Check the page",
             Self::Back => "Go back",
             Self::Forward => "Go forward",
             Self::InteractiveTree => "Read controls",

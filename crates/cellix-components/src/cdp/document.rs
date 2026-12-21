@@ -36,6 +36,37 @@ impl Console {
                 self.main = ctx["id"].as_u64();
             }
         }
+        let note = |lines: &mut Vec<String>, line: String| {
+            if lines.len() == 100 {
+                lines.remove(0);
+            }
+            lines.push(line.chars().take(512).collect());
+        };
+        if data["method"] == "Runtime.exceptionThrown" {
+            let d = &p["exceptionDetails"];
+            if self.main.is_some() && d["executionContextId"].as_u64() == self.main {
+                let what = d["exception"]["description"]
+                    .as_str()
+                    .or(d["text"].as_str())
+                    .unwrap_or("exception");
+                note(&mut self.lines, format!("exception  {what}"));
+            }
+        }
+        if data["method"] == "Log.entryAdded" {
+            let e = &p["entry"];
+            if let Some(level) = e["level"].as_str()
+                && e["source"] != "javascript"
+            {
+                note(
+                    &mut self.lines,
+                    format!(
+                        "log-{level}  {} {}",
+                        e["text"].as_str().unwrap_or(""),
+                        e["url"].as_str().unwrap_or("")
+                    ),
+                );
+            }
+        }
         if data["method"] == "Runtime.consoleAPICalled"
             && self.main.is_some()
             && p["executionContextId"].as_u64() == self.main
@@ -171,6 +202,13 @@ pub fn act(
                 .ok_or("No page response")?
                 .to_owned()
         }
+
+        Verb::Computer {
+            input:
+                cellix_wire::browser::computer::Input::Audit {
+                    audit: cellix_wire::browser::computer::Audit::Failures,
+                },
+        } => page.failures_audit(&context.frame)?,
 
         _ => page.act(&verb)?,
     };

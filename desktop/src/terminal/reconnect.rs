@@ -250,7 +250,8 @@ fn retry_on_a_gone_ssh_server_offers_start_again_and_recovers_the_edit() {
     // The server stops during a network outage. Wait for its bridge to
     // exit but deliver only a transport failure to the recovery logic.
     assert!(term.view.as_mut().unwrap().send(&ClientMsg::Shutdown {
-        keep_sessions: true
+        keep_sessions: true,
+        end_unheld: true,
     }));
     let end = Instant::now() + Duration::from_secs(10);
     while !term

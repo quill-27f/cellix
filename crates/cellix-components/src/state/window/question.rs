@@ -4,7 +4,7 @@
 //! answers, so one asked again in other words is never answered by a press meant for the
 //! first.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use cellix_render::{Grid, Measure, Rect};
 use cellix_wire::Key;
@@ -35,7 +35,14 @@ pub struct Asking {
     /// uncovered: an answer says how long, so the server takes one that loses work only
     /// after 300 ms of it (1.35, #149).
     since: Option<Instant>,
+    /// A button that waits (`Button::waits`) pressed before the question had stood `WAIT`:
+    /// drawn dimmed until it has, as a frame window's dialog draws it.
+    refused: Option<usize>,
 }
+
+/// How long a question stands on the screen before an answer that can't be taken back is
+/// sent, as the server waits for it (`Action::AnswerSeen`) and a frame window's dialog does.
+pub const WAIT: Duration = Duration::from_millis(300);
 
 /// The question up, the first of those waiting, as a frame window shows the one asked.
 pub fn asked(replica: &Replica) -> Option<&Question> {
@@ -64,6 +71,7 @@ fn shown<'a>(
     lines: &'a [String],
     buttons: &'a [Button<'a>],
     selected: usize,
+    dimmed: Option<usize>,
 ) -> Dialog<'a> {
     Dialog {
         title: &question.title,
@@ -73,7 +81,7 @@ fn shown<'a>(
         under: 0,
         raised_words: false,
         safe: safe(question),
-        dimmed: None,
+        dimmed,
     }
 }
 
@@ -95,6 +103,7 @@ impl Asking {
             self.shown = Some(question.id);
             self.selected = question.default.map_or(0, |d| d as usize);
             self.moved = false;
+            self.refused = None;
         }
     }
 
@@ -117,7 +126,11 @@ impl Asking {
         self.drawn = Some((question.id, screen));
         let (lines, buttons) = parts(look.measure, screen, question);
         let selected = self.selected.min(buttons.len().saturating_sub(1));
-        let dialog = shown(question, &lines, &buttons, selected);
+        // Dimmed until the question has stood long enough for it.
+        if self.wake().is_none_or(|at| Instant::now() >= at) {
+            self.refused = None;
+        }
+        let dialog = shown(question, &lines, &buttons, selected, self.refused);
         dialog::draw(look, screen, &dialog, pointer, grid);
         grid.caret = None;
         grid.cursor = None;
@@ -138,6 +151,25 @@ impl Asking {
     pub fn unseen(&mut self) {
         self.presented = None;
         self.since = None;
+    }
+
+    /// Whether button `index` of the question up waits and came before the question had
+    /// stood `WAIT`: then it's not sent, and is drawn dimmed until it has.
+    pub fn too_soon(&mut self, replica: &Replica, index: usize) -> bool {
+        let waits = asked(replica)
+            .and_then(|q| q.buttons.get(index))
+            .is_some_and(|b| b.waits);
+        let soon = waits && Duration::from_millis(u64::from(self.stood())) < WAIT;
+        if soon {
+            self.refused = Some(index);
+        }
+        soon
+    }
+
+    /// When the button refused for coming too soon can be pressed: the window is drawn again
+    /// then, to light it.
+    pub fn wake(&self) -> Option<Instant> {
+        self.refused.and(self.since).map(|since| since + WAIT)
     }
 
     /// How long the question has stood on the screen, read now, in ms.
@@ -168,7 +200,7 @@ impl Asking {
     ) -> Option<(ObjectId, usize)> {
         let question = self.seen(replica, screen)?;
         let (lines, buttons) = parts(measure, screen, question);
-        let dialog = shown(question, &lines, &buttons, self.selected);
+        let dialog = shown(question, &lines, &buttons, self.selected, None);
         let on = dialog::shown(measure, screen, &dialog);
         let pick = dialog::picked(&on, &dialog);
         let at = |i: usize| on.iter().position(|s| *s == i);
@@ -211,7 +243,7 @@ impl Asking {
     ) -> Option<(ObjectId, usize)> {
         let question = self.seen(replica, screen)?;
         let (lines, buttons) = parts(measure, screen, question);
-        let dialog = shown(question, &lines, &buttons, self.selected);
+        let dialog = shown(question, &lines, &buttons, self.selected, None);
         dialog::pressed(measure, screen, &dialog, at).map(|i| (question.id, i))
     }
 }
