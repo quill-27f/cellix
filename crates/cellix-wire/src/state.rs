@@ -576,6 +576,16 @@ pub enum Action {
         at: u64,
         forced: bool,
     },
+    /// Answer a question with its button at this index, and how long the window had shown
+    /// it, presented, unmoved and uncovered, when it read the key or press, by the window's
+    /// own clock (1.35). The server takes an answer that loses work only after 300 ms of it,
+    /// as it does a frame window's (`ClientMsg::Seen`), so a key typed before the question
+    /// came up never answers it. A window before 1.35 sends `Answer`, timed by the server's
+    /// clock from when it sent the question.
+    AnswerSeen {
+        index: u32,
+        ms: u32,
+    },
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }

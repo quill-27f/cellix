@@ -92,6 +92,7 @@ case $task in
     python3 -IB harness/test_gpu.py || exit $?
     python3 -IB harness/test_cef.py || exit $?
     python3 -IB harness/live/test_scene_home.py || exit $?
+    python3 -IB harness/live/test_perf_dump.py || exit $?
     python3 -IB harness/test_githooks.py || exit $?
     python3 -IB harness/test_guard_reap.py || exit $?
     python3 -IB harness/test_guard_queue.py || exit $?

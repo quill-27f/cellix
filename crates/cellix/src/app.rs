@@ -852,6 +852,12 @@ enum Choice {
     /// Stop the pane's session with this `local_id`, if it's still there. By its id, not its
     /// place: a tab before it may go while the question is up (Codex's batch 3 review, 4).
     CloseSession(usize),
+    /// Stop and Run Again: the task's last run, in the tab of this id, stops, and the task runs
+    /// again once it's seen to end.
+    RerunTask(usize, Box<crate::tasks::Task>),
+    /// Run Anyway: the task runs though its last run's end can't be seen any more, and that
+    /// run is forgotten (claude-review of c743ea6c).
+    RunAnyway(Box<crate::tasks::Task>),
     Undo(String),
     /// Take back one turn's own writing: its checkpoint, and the next one, or None for the
     /// latest turn, whose writing runs to the tree now.
@@ -1280,6 +1286,10 @@ impl Choice {
             | Choice::Overwrite
             | Choice::Reload
             | Choice::Stop
+            // Stops the task's last run before running it again.
+            | Choice::RerunTask(..)
+            // Starts a run beside one that may still be running, and forgets that one.
+            | Choice::RunAnyway(_)
             | Choice::ExportWord(_)
             | Choice::PasteFiles(_, crate::files::Conflict::Replace)
             | Choice::ReceiveFile(_, _, crate::files::Conflict::Replace)
@@ -4432,7 +4442,10 @@ impl App {
             }
         }
         self.poll_transfer();
-        let turns = self.poll_all_turns() | self.poll_source_search() | self.poll_handoffs();
+        let turns = self.poll_all_turns()
+            | self.poll_source_search()
+            | self.poll_handoffs()
+            | self.poll_rerun();
         self.fit_pdf_tabs();
         let mut pdf = false;
         let mut loaded = false;
@@ -4545,6 +4558,9 @@ impl App {
         }
         for name in std::mem::take(&mut self.dock.ended) {
             self.say(format!("{name} ended, so its tab closed"));
+        }
+        for name in self.dock.take_ran_on() {
+            self.say(crate::dock::runs_on_said(&name));
         }
         if let Some((id, text)) = self.dock.take_copied() {
             // A state window that pressed last pressed for it: the copy is that window's.
@@ -9355,6 +9371,9 @@ impl App {
                         | Command::QuickOpen
                         | Command::FindInFile
                         | Command::Quit
+                        // A numbered tab's key shows that tab and is never typed into the
+                        // shell or agent in front.
+                        | Command::ShowTab(_)
                 )
             );
             // Agents take Ctrl+J for a new line, so it's only ever the terminal's own.
@@ -9937,9 +9956,13 @@ impl App {
             }
             Choice::CloseSession(id) => {
                 if let Some(at) = self.dock.sessions.iter().position(|s| s.local_id == id) {
+                    // The person agreed: the one way what an earlier Cellix left is stopped.
+                    self.dock.sessions[at].agreed = true;
                     self.dock.close(at);
                 }
             }
+            Choice::RerunTask(id, task) => self.stop_to_rerun(id, *task),
+            Choice::RunAnyway(task) => self.run_anyway(*task),
             Choice::Save(leaving) => match self.save_dirty(leaving == Leaving::CloseTab) {
                 Ok(()) => self.leave(leaving),
                 Err(error) => self.say(format!("Could not save: {error}")),
@@ -12743,6 +12766,7 @@ impl App {
             Command::CloseTab => self.close_tab(),
             Command::NextTab => self.cycle_tab(1),
             Command::PreviousTab => self.cycle_tab(-1),
+            Command::ShowTab(number) => self.show_numbered_tab(number),
             Command::SplitPane => {
                 self.panes.push(self.active());
                 self.view.focus = self.panes.len() - 1;
@@ -13323,7 +13347,7 @@ impl App {
             .clone()
             .map(|program| crate::hold::own_program_from(program.clone(), &path).unwrap_or(program))
             .filter(|_| name != BROWSER)
-            .and_then(|program| {
+            .map(|program| {
                 let cell = self.cell_size();
                 let job = crate::hold::Job {
                     name: name.to_string(),
@@ -13336,11 +13360,14 @@ impl App {
                 };
                 let sessions = crate::hold::folder_of(self.workspace.root());
                 crate::hold::mark_project(self.workspace.root());
-                crate::hold::start(&program, &sessions, &job).ok()
+                crate::hold::start(&program, &sessions, &job)
             });
         let mut session = match held {
-            Some(held) => Session::join(name, held, size, self.cell_size()),
-            None => Session::start(name, argv, env, folder, size, self.cell_size()),
+            Some(Ok(held)) => Session::join(name, held, size, self.cell_size()),
+            // Its program ran, though its host then failed: started here, it would run twice
+            // (noend 259c30a9 review, 2).
+            Some(Err(e)) if crate::hold::launched(&e) => return Err(e),
+            _ => Session::start(name, argv, env, folder, size, self.cell_size()),
         }?;
         session.member = member;
         self.dock.sessions.push(session);
@@ -13971,12 +13998,19 @@ impl App {
 
     /// Quits. What's in the side pane stops with it unless it was asked to stay.
     fn quit_now(&mut self) {
+        // Quitting starts nothing: a rerun that waits is dropped, and said to be (7c26929d
+        // review, 2).
+        self.drop_rerun();
         if !self.keep_running {
             // An agent stopped by quitting is kept to be resumed next time, as one the
             // machine's restart stopped is; one in a workspace closed on purpose isn't.
+            // What runs on, as what an earlier Cellix left, isn't stopped, so its record stays
+            // beside it to be joined again: kept aside, it was offered to be resumed while it
+            // still ran (9502151b review, 2).
             if !self.closing_workspace {
                 for session in &self.dock.sessions {
-                    if self.resumes_after_stop(session)
+                    if !session.runs_on()
+                        && self.resumes_after_stop(session)
                         && let Some(socket) = session.socket()
                     {
                         crate::hold::keep_to_resume(socket);
@@ -14030,7 +14064,13 @@ impl App {
     /// leaves them running there, and that stopping them stops them for it too. On 13
     /// December 2026 a Codex Desktop was showing was stopped by quitting the terminal's Cellix.
     fn shared_quit_detail(&self, desktop: bool) -> String {
-        let busy: Vec<&Session> = self.dock.sessions.iter().filter(|s| s.busy()).collect();
+        // What runs on is said apart, and never said to be stopped (841266a5 review).
+        let busy: Vec<&Session> = (self.dock.sessions.iter())
+            .filter(|s| s.busy() && !s.runs_on())
+            .collect();
+        if busy.is_empty() {
+            return self.runs_on_detail().unwrap_or_default();
+        }
         let names = and_list(busy.iter().map(|s| s.name.as_str()));
         let them = if busy.len() == 1 { "it" } else { "them" };
         let there = if desktop {
@@ -14038,10 +14078,14 @@ impl App {
         } else {
             "in the other window"
         };
-        format!(
+        let said = format!(
             "Close Here Only leaves {names} running {there}. Stop Everywhere stops {them} \
              there too."
-        )
+        );
+        match self.runs_on_detail() {
+            Some(runs_on) => format!("{said} {runs_on}"),
+            None => said,
+        }
     }
 
     /// What the dialog asking before quitting says: that Keep Running lets what's running go
@@ -14050,7 +14094,41 @@ impl App {
     /// are two things, and Stop read as forgetting them (a user who stopped to restart the
     /// machine). "Stops", not "ends", which read as ending the conversation.
     fn quit_detail(&self, can_keep: bool) -> String {
-        let busy: Vec<&Session> = self.dock.sessions.iter().filter(|s| s.busy()).collect();
+        let said = self.quit_stops_detail(can_keep);
+        match self.runs_on_detail() {
+            Some(runs_on) if said.is_empty() => runs_on,
+            Some(runs_on) => format!("{said} {runs_on}"),
+            None => said,
+        }
+    }
+
+    /// What the quit question says runs on, whichever is pressed: what an earlier Cellix left,
+    /// which only closing its tab stops (`Session::runs_on`).
+    fn runs_on_detail(&self) -> Option<String> {
+        let runs_on: Vec<&Session> = self.dock.sessions.iter().filter(|s| s.runs_on()).collect();
+        if runs_on.is_empty() {
+            return None;
+        }
+        let names = and_list(runs_on.iter().map(|s| s.name.as_str()));
+        let (keeps, it, tabs) = if runs_on.len() == 1 {
+            ("keeps", "it", "its tab stops it")
+        } else {
+            ("keep", "them", "their tabs stops them")
+        };
+        Some(format!(
+            "{names} {keeps} running either way: an earlier Cellix left {it}, so only closing \
+             {tabs}."
+        ))
+    }
+
+    /// What the quit question says of what quitting may stop.
+    fn quit_stops_detail(&self, can_keep: bool) -> String {
+        let busy: Vec<&Session> = (self.dock.sessions.iter())
+            .filter(|s| s.busy() && !s.runs_on())
+            .collect();
+        if busy.is_empty() {
+            return String::new();
+        }
         let names = and_list(busy.iter().map(|s| s.name.as_str()));
         if !can_keep {
             return format!("{names} will stop if you quit.");
@@ -14219,7 +14297,7 @@ impl App {
         let folder = crate::hold::folder_of(self.workspace.root());
         let mut names = Vec::new();
         for (name, socket) in crate::hold::left_running(&folder) {
-            let Ok(held) = crate::hold::Held::connect(&socket) else {
+            let Ok(held) = crate::hold::Held::connect_in(&socket, &folder) else {
                 continue;
             };
             let size = self.session_size().unwrap_or((80, 24));
@@ -15666,9 +15744,14 @@ impl App {
         }
         let name = self.dock.sessions[index].name.clone();
         let id = self.dock.sessions[index].local_id;
+        let detail = if self.dock.sessions[index].left_by_earlier() {
+            "An earlier Cellix left it running. What it's doing will stop."
+        } else {
+            "What it's doing will stop."
+        };
         self.put_question(Confirm {
             title: format!("Stop {name}?"),
-            detail: "What it's doing will stop.".to_string(),
+            detail: detail.to_string(),
             buttons: vec![
                 ("Cancel", Choice::Cancel),
                 ("Stop", Choice::CloseSession(id)),
@@ -17145,7 +17228,11 @@ impl App {
         grid.fill(row, style);
         if !self.view.measure.in_cells() {
             let right = f32::from(screen.right());
-            let band = Bounds::cells(left, f32::from(screen.y), right - left, 1.0);
+            // The wash starts as far under the tab row's line as the program's own first row
+            // does (`inset_program`), so it isn't flush with the line: 8 px of air, as every
+            // other thing under a line has.
+            let air = self.program_inset();
+            let band = Bounds::cells(left, f32::from(screen.y) + air, right - left, 1.0 - air);
             grid.panel(band, 0, Some(ground), None);
         }
         let x = screen.x + 1;
@@ -17172,24 +17259,35 @@ impl App {
     /// tier are as they were: the cells don't move, and on the terminal's own line a row has
     /// no air to give.
     fn inset_program(&self, grid: &mut Grid, screen: Rect, from: usize) {
-        let measure = &*self.view.measure;
-        let (Some((_, row)), Some((caps, _))) =
-            (measure.cell_pixels(), measures::words_in_row(measure))
-        else {
-            return;
-        };
-        let line = measures::line_pixels(measure);
-        let band = (line + measures::LINE_AIR).min(caps - 2.0);
-        if !measures::roomy(measure) || band <= line || screen.w == 0 || screen.h == 0 {
+        let air = self.program_inset();
+        if air <= 0.0 || screen.w == 0 || screen.h == 0 {
             return;
         }
         let band = Bounds::cells(
             f32::from(screen.x),
             f32::from(screen.y),
             f32::from(screen.w),
-            band / row as f32,
+            air,
         );
         grid.exact_fill_under(from, band, self.view.theme.sidebar.bg);
+    }
+
+    /// How much of the side pane's first row, as a fraction of it, is the pane's own ground
+    /// under the tabs' line: the line and `LINE_AIR`, kept short of the words' capitals. None
+    /// where a row has no room to give (the cell tier, a tight row).
+    fn program_inset(&self) -> f32 {
+        let measure = &*self.view.measure;
+        let (Some((_, row)), Some((caps, _))) =
+            (measure.cell_pixels(), measures::words_in_row(measure))
+        else {
+            return 0.0;
+        };
+        let line = measures::line_pixels(measure);
+        let band = (line + measures::LINE_AIR).min(caps - 2.0);
+        if !measures::roomy(measure) || band <= line {
+            return 0.0;
+        }
+        band / row as f32
     }
 
     /// The comments on a plan and any edits to it, as an answer the agent can act on.
@@ -21533,6 +21631,36 @@ impl App {
         self.show_tab((at + delta).rem_euclid(count) as usize);
     }
 
+    /// Ctrl+1 to 8: the focused pane's tab with that number; Ctrl+9: its last. The side pane's
+    /// when it has the keys, else the file's. A number past the last tab does nothing.
+    fn show_numbered_tab(&mut self, number: u8) {
+        if self.dock.open && self.dock.focused {
+            let tabs = self.dock.every_tab();
+            if let Some((tab, ..)) = Self::numbered(&tabs, number) {
+                self.show_pane_tab(*tab);
+            }
+            return;
+        }
+        let count = self.editors.len() + usize::from(self.task_tab().is_some());
+        let index = if number >= 9 {
+            count.checked_sub(1)
+        } else {
+            Some(usize::from(number).saturating_sub(1)).filter(|i| *i < count)
+        };
+        if let Some(index) = index {
+            self.show_tab(index);
+        }
+    }
+
+    /// The tab a tab number stands for among `tabs`: 1 to 8 as counted, 9 the last.
+    fn numbered<T>(tabs: &[T], number: u8) -> Option<&T> {
+        if number >= 9 {
+            tabs.last()
+        } else {
+            tabs.get(usize::from(number).checked_sub(1)?)
+        }
+    }
+
     fn close_tab(&mut self) {
         let index = self.active();
         if index >= self.editors.len() {
@@ -25151,7 +25279,10 @@ impl App {
             // Its whole name where the tab shows less of it, over what its context is.
             let context = self.dock.context_tip(title, x);
             let whole = self.dock.cut_name(title, x);
-            if context.is_none() && whole.is_none() {
+            // The key that shows it, the last of what the tip says.
+            let key = (self.dock.tab_number_at(title, x))
+                .and_then(|n| crate::dock::tab_key(n, self.dock.tab_count()));
+            if context.is_none() && whole.is_none() && key.is_none() {
                 return None;
             }
             let start = f32::from(self.dock.tab_start_at(title, x).unwrap_or(x));
@@ -25175,6 +25306,15 @@ impl App {
                 } else {
                     said.push(wrap(&context));
                 }
+            }
+            // On its last line after a " · " where lines are painted, so a tip stays the lines
+            // it was; a line of its own on cells.
+            match (key, said.last_mut()) {
+                (Some(key), Some(last)) if !self.view.measure.in_cells() => {
+                    last.push_str(" · ");
+                    last.push_str(&key);
+                }
+                (key, _) => said.extend(key),
             }
             Some((said.join("\n"), left))
         });
@@ -25224,6 +25364,17 @@ impl App {
                 said.extend(wrap_words(&meta, room, &wide));
                 Some((said.join("\n"), left))
             });
+        // A file's tab: the key that shows it, where it has one (Ctrl+1 to 8, Ctrl+9 the last).
+        let tabs_row = self.tabs_area();
+        let total = self.editors.len() + usize::from(self.task_tab().is_some());
+        let file_tab_key = (y == tabs_row.y)
+            .then(|| {
+                self.visible_tabs()
+                    .into_iter()
+                    .find(|(_, at, width)| x >= *at && x < at + width)
+            })
+            .flatten()
+            .and_then(|(i, at, _)| Some((crate::dock::tab_key(i + 1, total)?, at)));
         // Settings' name, and its keys where it has any.
         let settings_tip = crate::palette::keys_of(Command::OpenSettings).map_or_else(
             || SETTINGS_TIP.to_string(),
@@ -25271,6 +25422,11 @@ impl App {
                     (x as f32 - wide(name) / 2.).min(self.view.size.0 as f32 - wide(name) - 1.),
                     y as f32 + 1.2,
                 ))
+            }
+            // A file's tab names the key that shows it, from where the tab starts.
+            Overlay::None if file_tab_key.is_some() => {
+                let (key, at) = file_tab_key.as_ref().expect("its own");
+                Some((key.as_str(), f32::from(*at) + 0.5, f32::from(y) + 1.2))
             }
             Overlay::None if self.group_rects().is_empty() && self.on_maximize_button(x, y) => {
                 let name = if self.view.maximized == Some(Maximized::Pane) {
@@ -38467,6 +38623,609 @@ chmod +x terminal-browser"#,
             .unwrap();
         }
         notes
+    }
+
+    /// A terminal an earlier Cellix left running, from before hosts said who they are, is never
+    /// stopped without asking the person, though its shell waits at its prompt, and the
+    /// question says where it came from (noend d7a28be9 review, 1).
+    #[test]
+    #[cfg(unix)]
+    fn what_an_earlier_cellix_left_is_stopped_only_once_the_person_says() {
+        use std::io::{Read, Write};
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, mut app) = project();
+        let folder = crate::hold::folder_of(dir.path());
+        fs::create_dir_all(&folder).unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        let job = crate::hold::Job {
+            name: crate::agents::SHELL.0.to_string(),
+            argv: vec!["/bin/sh".to_string()],
+            env: Vec::new(),
+            folder: dir.path().to_path_buf(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: None,
+        };
+        fs::write(folder.join("9-9.json"), serde_json::to_vec(&job).unwrap()).unwrap();
+        // A host from before: it says nothing of who it is, shows a prompt and says the shell
+        // waits at it.
+        let listener = std::os::unix::net::UnixListener::bind(folder.join("9-9.sock")).unwrap();
+        let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let keeping = heard.clone();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut frames = vec![b'o', 0, 0, 0, 7];
+                frames.extend(b"$ ready");
+                frames.extend([b'p', 0, 0, 0, 1, 1]);
+                let _ = stream.write_all(&frames);
+                let keeping = keeping.clone();
+                std::thread::spawn(move || {
+                    let mut buffer = [0; 256];
+                    while let Ok(read) = stream.read(&mut buffer) {
+                        if read == 0 {
+                            break;
+                        }
+                        keeping.lock().unwrap().extend(&buffer[..read]);
+                    }
+                });
+            }
+        });
+        app.rejoin_sessions();
+        shows(&mut app, "$ ready");
+        let index = (app.dock.sessions.iter())
+            .position(|s| s.socket().is_some_and(|s| s.ends_with("9-9.sock")))
+            .expect("the terminal left running is joined");
+        let killed = |heard: &Arc<std::sync::Mutex<Vec<u8>>>| {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            heard.lock().unwrap().windows(5).any(|f| f == b"k\0\0\0\0")
+        };
+        app.close_session_tab(index);
+        let asking = app.asking.as_ref().expect("closing it asks first");
+        assert!(
+            asking.detail.contains("An earlier Cellix left it running"),
+            "{}",
+            asking.detail
+        );
+        assert!(!killed(&heard), "it was stopped before the person said");
+        let stop = (asking.buttons.iter())
+            .position(|(label, _)| *label == "Stop")
+            .expect("a Stop button");
+        app.answer(stop).unwrap();
+        assert!(killed(&heard), "Stop didn't stop it");
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    /// A host from before tokens in `dir`'s hold folder, as `9-9`, holding `job`: it says
+    /// nothing of who it is, shows a prompt and says the shell waits at it. What it's sent is
+    /// kept, and the word to stop is looked for in it (`killed`).
+    #[cfg(unix)]
+    fn earlier_host(dir: &Path, job: &crate::hold::Job) -> Arc<std::sync::Mutex<Vec<u8>>> {
+        use std::io::{Read, Write};
+        use std::os::unix::fs::PermissionsExt;
+        let folder = crate::hold::folder_of(dir);
+        fs::create_dir_all(&folder).unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(folder.join("9-9.json"), serde_json::to_vec(job).unwrap()).unwrap();
+        let listener = std::os::unix::net::UnixListener::bind(folder.join("9-9.sock")).unwrap();
+        let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let keeping = heard.clone();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut frames = vec![b'o', 0, 0, 0, 7];
+                frames.extend(b"$ ready");
+                frames.extend([b'p', 0, 0, 0, 1, 1]);
+                let _ = stream.write_all(&frames);
+                let keeping = keeping.clone();
+                std::thread::spawn(move || {
+                    let mut buffer = [0; 256];
+                    while let Ok(read) = stream.read(&mut buffer) {
+                        if read == 0 {
+                            break;
+                        }
+                        keeping.lock().unwrap().extend(&buffer[..read]);
+                    }
+                });
+            }
+        });
+        heard
+    }
+
+    /// Whether the host whose words are `heard` was told to stop, given a moment to hear it.
+    #[cfg(unix)]
+    fn killed(heard: &Arc<std::sync::Mutex<Vec<u8>>>) -> bool {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        heard.lock().unwrap().windows(5).any(|f| f == b"k\0\0\0\0")
+    }
+
+    /// Nothing ends what an earlier Cellix left running but the person closing its tab, which
+    /// asks: not `cellix server stop`, with or without `--yes`, nor Quit's Stop (both
+    /// `stop_sessions`), a task of its name run again, nor a move. Each says it runs on, in
+    /// words the person sees. Before, the server's Stop ended it though the CLI's look had
+    /// missed it, and a task named Terminal closed the Terminal tab (972979ce review, 1, 2
+    /// and 4).
+    #[test]
+    #[cfg(unix)]
+    fn what_an_earlier_cellix_left_runs_on_through_every_stop_but_the_persons() {
+        let (dir, mut app) = project();
+        let job = crate::hold::Job {
+            name: crate::agents::SHELL.0.to_string(),
+            argv: vec!["/bin/sh".to_string()],
+            env: Vec::new(),
+            folder: dir.path().to_path_buf(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: None,
+        };
+        let heard = earlier_host(dir.path(), &job);
+        app.rejoin_sessions();
+        shows(&mut app, "$ ready");
+        let left = |app: &App| {
+            (app.dock.sessions.iter())
+                .position(|s| s.socket().is_some_and(|s| s.ends_with("9-9.sock")))
+        };
+        assert!(left(&app).is_some(), "the terminal left running is joined");
+
+        // As `cellix server stop` ends the server's sessions, and Quit's Stop.
+        app.stop_sessions();
+        assert!(!killed(&heard), "the server's Stop ended it");
+        shows(&mut app, "Terminal runs on");
+
+        // A task called the same opens a tab of its own.
+        let tabs = app.dock.sessions.len();
+        app.run_task(crate::tasks::Task {
+            label: crate::agents::SHELL.0.to_string(),
+            command: "true".to_string(),
+            folder: dir.path().to_path_buf(),
+            source: crate::tasks::Source::Configured,
+            build: false,
+            default_build: false,
+        });
+        assert!(!killed(&heard), "a task of its name ended it");
+        assert!(left(&app).is_some(), "a task of its name closed its tab");
+        assert_eq!(
+            app.dock.sessions.len(),
+            tabs + 1,
+            "the task has a tab of its own"
+        );
+
+        // A move would stop it here, so it doesn't.
+        app.move_to_machine(left(&app).unwrap(), "elsewhere");
+        assert!(!killed(&heard), "a move ended it");
+        let text = screen(&app).text();
+        assert!(text.contains("left running by an earlier Cellix"), "{text}");
+
+        // The person closing its tab is asked, and only then is it stopped.
+        app.close_session_tab(left(&app).unwrap());
+        let stop = (app
+            .asking
+            .as_ref()
+            .expect("closing it asks first")
+            .buttons
+            .iter())
+        .position(|(label, _)| *label == "Stop")
+        .expect("a Stop button");
+        assert!(!killed(&heard), "it was stopped before the person said");
+        app.answer(stop).unwrap();
+        assert!(killed(&heard), "the person's Stop didn't stop it");
+        let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
+    }
+
+    /// Stop and Quit keeps aside to resume only what it stops: what an earlier Cellix left runs
+    /// on, so its record stays beside it, and the question says it keeps running. Kept aside,
+    /// its live socket had no notes, so it couldn't be joined again, and its card offered to
+    /// resume a second copy of the conversation it was still having (9502151b review, 2).
+    #[test]
+    #[cfg(unix)]
+    fn stop_and_quit_keeps_aside_only_what_it_stops() {
+        let (dir, mut app) = project();
+        let job = crate::hold::Job {
+            name: "Codex".to_string(),
+            argv: vec!["codex".to_string()],
+            env: Vec::new(),
+            folder: dir.path().to_path_buf(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: None,
+        };
+        let heard = earlier_host(dir.path(), &job);
+        let folder = crate::hold::folder_of(dir.path());
+        let word = serde_json::json!({"agent": "Codex", "session": "abc-123"});
+        fs::write(folder.join("9-9.agent"), word.to_string()).unwrap();
+        app.rejoin_sessions();
+        shows(&mut app, "$ ready");
+        app.run(Command::Quit);
+        let asking = app.asking.as_ref().expect("quitting asks first");
+        assert!(
+            asking.detail.contains("earlier Cellix"),
+            "the question didn't say what keeps running: {}",
+            asking.detail
+        );
+        let stop = (asking.buttons.iter())
+            .position(|(label, _)| *label == "Stop and Quit")
+            .expect("a Stop and Quit button");
+        app.answer(stop).unwrap();
+        assert!(!killed(&heard), "Stop and Quit ended it");
+        assert!(
+            folder.join("9-9.json").exists() && folder.join("9-9.agent").exists(),
+            "its record was kept aside though it runs on"
+        );
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    /// Discarding an agent's worktree where an earlier Cellix left something running stops
+    /// nothing at all: it closed the other tabs there first, then gave up on the discard, so
+    /// they were stopped for nothing (9502151b review, 7).
+    #[test]
+    #[cfg(unix)]
+    fn a_discard_that_cant_go_ahead_stops_nothing() {
+        let (dir, mut app) = project();
+        let root = app.workspace.root().to_path_buf();
+        let tree = dir.path().join("worktree");
+        fs::create_dir(&tree).unwrap();
+        let store = cellix_review::agent_branch::Store {
+            own_worktree: false,
+            agents: vec![cellix_review::agent_branch::Record {
+                agent: "Codex".to_string(),
+                program: "codex".to_string(),
+                branch: "agent/codex".to_string(),
+                path: tree.clone(),
+                into: "main".to_string(),
+            }],
+        };
+        cellix_review::agent_branch::save(&root, &store).unwrap();
+        let job = crate::hold::Job {
+            name: crate::agents::SHELL.0.to_string(),
+            argv: vec!["/bin/sh".to_string()],
+            env: Vec::new(),
+            folder: tree.clone(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: None,
+        };
+        let heard = earlier_host(dir.path(), &job);
+        app.rejoin_sessions();
+        shows(&mut app, "$ ready");
+        app.start_session("Shell", &["/bin/sh".to_string()], &[], &tree);
+        let current = app.dock.sessions.last().unwrap().local_id;
+        app.discard_branch_work(&tree);
+        assert!(
+            !killed(&heard),
+            "the discard ended what an earlier Cellix left"
+        );
+        assert!(
+            (app.dock.sessions.iter()).any(|s| s.local_id == current && !s.exited),
+            "a tab was stopped though the discard didn't go ahead"
+        );
+        assert!(
+            tree.exists(),
+            "the worktree went though something runs in it"
+        );
+        let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
+    }
+
+    /// Running a task again whose last run still runs asks, and once the person says Stop, the
+    /// task runs again, as asked: the tab closed and nothing ran (9502151b review, 6).
+    #[test]
+    #[cfg(unix)]
+    fn a_task_run_again_runs_once_the_person_agrees_to_stop_its_last_run() {
+        let (dir, mut app) = project();
+        let task = crate::tasks::Task {
+            label: "watch".to_string(),
+            command: "sleep 30".to_string(),
+            folder: dir.path().to_path_buf(),
+            source: crate::tasks::Source::Configured,
+            build: false,
+            default_build: false,
+        };
+        app.run_task(task.clone());
+        let first = app.dock.sessions.last().unwrap().local_id;
+        app.run_task(task);
+        let go = agree(&app);
+        app.answer(go).unwrap();
+        until(&mut app, "ran it again", |app| {
+            (app.dock.sessions.iter())
+                .any(|s| s.name == "watch" && s.local_id != first && !s.exited)
+        });
+    }
+
+    /// The press that goes ahead in the question asked: the one that isn't Cancel.
+    fn agree(app: &App) -> usize {
+        let asking = app.asking.as_ref().expect("a question");
+        (asking.buttons.iter())
+            .position(|(label, _)| *label != "Cancel")
+            .expect("a button that goes ahead")
+    }
+
+    /// A rerun goes with its own question: one replaced by another, as the tab's own Stop,
+    /// runs nothing, and that Stop agreed to only stops it. The waiting rerun was kept by the
+    /// tab's id, so any later Stop of that tab ran it (841266a5 review, 1).
+    #[test]
+    #[cfg(unix)]
+    fn a_rerun_goes_only_with_the_question_that_asked_it() {
+        let (dir, mut app) = project();
+        let task = crate::tasks::Task {
+            label: "watch".to_string(),
+            command: "sleep 30".to_string(),
+            folder: dir.path().to_path_buf(),
+            source: crate::tasks::Source::Configured,
+            build: false,
+            default_build: false,
+        };
+        app.run_task(task.clone());
+        app.run_task(task);
+        assert!(app.asking.is_some(), "running it again asks");
+        let index = app.dock.sessions.len() - 1;
+        app.close_session_tab(index);
+        let stop = agree(&app);
+        app.answer(stop).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+        while std::time::Instant::now() < deadline {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            !(app.dock.sessions.iter()).any(|s| s.name == "watch" && !s.exited),
+            "the tab's own Stop ran the task again"
+        );
+    }
+
+    /// A task runs again only once its last run is seen to end, never beside it: one that
+    /// outlives the hang-up a stop sends was still running as the next one started (841266a5
+    /// review, 2).
+    #[test]
+    #[cfg(unix)]
+    fn a_rerun_starts_only_once_its_last_run_is_seen_to_end() {
+        let (dir, mut app) = project();
+        // What only one run may hold at a time: a run started beside another finds it taken.
+        // The words it says are split in its command, which is shown first.
+        let held = dir.path().join("held");
+        let task = crate::tasks::Task {
+            label: "watch".to_string(),
+            command: format!(
+                "mkdir '{0}' 2>/dev/null || {{ echo beside; exit 9; }}; trap '' HUP; \
+                 echo hol''ding; sleep 1; rmdir '{0}'; echo al''one",
+                held.display()
+            ),
+            folder: dir.path().to_path_buf(),
+            source: crate::tasks::Source::Configured,
+            build: false,
+            default_build: false,
+        };
+        let printed = |app: &App, id: usize, words: &str| {
+            (app.dock.sessions.iter()).any(|s| {
+                s.local_id == id
+                    && (s.printed.as_deref())
+                        .is_some_and(|p| String::from_utf8_lossy(p).contains(words))
+            })
+        };
+        app.run_task(task.clone());
+        let first = app.dock.sessions.last().unwrap().local_id;
+        until(&mut app, "held it", |app| printed(app, first, "holding"));
+        app.run_task(task);
+        let go = agree(&app);
+        app.answer(go).unwrap();
+        until(&mut app, "ran it again", |app| {
+            (app.dock.sessions.iter()).any(|s| s.name == "watch" && s.local_id != first)
+        });
+        let second = (app.dock.sessions.iter())
+            .find(|s| s.name == "watch" && s.local_id != first)
+            .unwrap()
+            .local_id;
+        until(&mut app, "the second run ended", |app| {
+            (app.dock.sessions.iter()).any(|s| s.local_id == second && s.exited)
+        });
+        assert!(
+            printed(&app, second, "alone"),
+            "it ran again beside its last run, which still held what it holds"
+        );
+    }
+
+    /// When another window shows the workspace and all that runs is what an earlier Cellix
+    /// left, the question never says Stop Everywhere stops it: it runs on either way (841266a5
+    /// review, wording).
+    #[test]
+    #[cfg(unix)]
+    fn the_shared_quit_question_never_says_it_stops_what_runs_on() {
+        let (dir, mut app) = project();
+        let job = crate::hold::Job {
+            name: "Codex".to_string(),
+            argv: vec!["codex".to_string()],
+            env: Vec::new(),
+            folder: dir.path().to_path_buf(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: None,
+        };
+        let _heard = earlier_host(dir.path(), &job);
+        app.rejoin_sessions();
+        shows(&mut app, "$ ready");
+        let said = app.shared_quit_detail(false);
+        assert!(!said.contains("Stop Everywhere stops"), "{said}");
+        assert!(said.contains("keeps running either way"), "{said}");
+        let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
+    }
+
+    /// Discard where an earlier Cellix left something running says so at once, rather than
+    /// ask a question that says it stops (841266a5 review, wording).
+    #[test]
+    #[cfg(unix)]
+    fn discard_where_something_runs_on_says_so_rather_than_ask() {
+        let (dir, mut app) = project();
+        let tree = dir.path().join("worktree");
+        fs::create_dir(&tree).unwrap();
+        let record = cellix_review::agent_branch::Record {
+            agent: "Codex".to_string(),
+            program: "codex".to_string(),
+            branch: "agent/codex".to_string(),
+            path: tree.clone(),
+            into: "main".to_string(),
+        };
+        let job = crate::hold::Job {
+            name: crate::agents::SHELL.0.to_string(),
+            argv: vec!["/bin/sh".to_string()],
+            env: Vec::new(),
+            folder: tree.clone(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: None,
+        };
+        let _heard = earlier_host(dir.path(), &job);
+        app.rejoin_sessions();
+        shows(&mut app, "$ ready");
+        app.ask_discard(record);
+        assert!(app.asking.is_none(), "it asked though nothing can go");
+        let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
+    }
+
+    /// A task is a task whatever it's called: one called Browser, or Terminal, still running,
+    /// is asked about before it's run again, never stopped silently as an idle browser or a
+    /// shell at its prompt (9502151b review, 6).
+    #[test]
+    #[cfg(unix)]
+    fn a_task_called_like_a_browser_is_asked_about_before_it_runs_again() {
+        let (dir, mut app) = project();
+        let task = crate::tasks::Task {
+            label: "Browser".to_string(),
+            command: "sleep 30".to_string(),
+            folder: dir.path().to_path_buf(),
+            source: crate::tasks::Source::Configured,
+            build: false,
+            default_build: false,
+        };
+        app.run_task(task.clone());
+        let first = app.dock.sessions.last().unwrap().local_id;
+        app.run_task(task);
+        assert!(app.asking.is_some(), "running it again stopped it unasked");
+        assert!(
+            (app.dock.sessions.iter()).any(|s| s.local_id == first && !s.exited),
+            "its last run was stopped before the person said"
+        );
+    }
+
+    /// An agent an earlier Cellix left running runs on when the agent that started it ends,
+    /// and when an agent asks to stop it, and both say so (972979ce review, 1).
+    #[test]
+    #[cfg(unix)]
+    fn an_agent_an_earlier_cellix_left_runs_on_its_parents_end_and_an_agents_stop() {
+        let (dir, mut app) = project();
+        let job = crate::hold::Job {
+            name: "old".to_string(),
+            argv: vec!["/bin/sh".to_string()],
+            env: Vec::new(),
+            folder: dir.path().to_path_buf(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: Some(crate::hold::Member {
+                name: "old".to_string(),
+                kind: "command".to_string(),
+                parent: Some("gone".to_string()),
+                outlive: false,
+                away: None,
+            }),
+        };
+        let heard = earlier_host(dir.path(), &job);
+        app.rejoin_sessions();
+        // Its parent is gone, and it isn't ended with it.
+        shows(&mut app, "old runs on");
+        assert!(!killed(&heard), "it ended with the agent that started it");
+        let (reply, answer) = std::sync::mpsc::channel();
+        app.team_call(
+            cellix_agent::team::Asked {
+                from: cellix_agent::team::Caller::default(),
+                call: cellix_agent::team::Call::Stop {
+                    name: "old".to_string(),
+                },
+            },
+            reply,
+        );
+        app.poll();
+        let said = answer
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        assert!(said.contains("left running by an earlier Cellix"), "{said}");
+        assert!(!killed(&heard), "an agent's Stop ended it");
+        let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
+    }
+
+    /// A move stops its agent here through the host that holds it, reached first as the one its
+    /// notes name, before anything is kept aside, and goes on only once it's seen to end; one
+    /// that can't be reached, or doesn't end, runs on with everything as it was. Kept aside
+    /// first, the notes that prove the host weren't there, so it was never told, and ran on
+    /// while the move started it again elsewhere (972979ce review, 4).
+    #[test]
+    #[cfg(unix)]
+    fn a_move_goes_on_only_once_its_agent_is_seen_to_end_here() {
+        use std::io::{Read, Write};
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("held");
+        fs::create_dir_all(&folder).unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        let token = "0123456789abcdef0123456789abcdef";
+        let notes = |name: &str| {
+            let job = serde_json::json!({
+                "name": "Codex", "argv": ["codex"], "env": [], "folder": dir.path(),
+                "size": [80, 24], "pixels": [0, 0], "member": null, "id": token,
+            });
+            fs::write(folder.join(format!("{name}.json")), job.to_string()).unwrap();
+        };
+        // A host that says its token, and ends as it's told to, or doesn't.
+        let host = |name: &str, ends: bool| {
+            let listener =
+                std::os::unix::net::UnixListener::bind(folder.join(format!("{name}.sock")))
+                    .unwrap();
+            std::thread::spawn(move || {
+                for mut stream in listener.incoming().flatten() {
+                    std::thread::spawn(move || {
+                        let mut frame = vec![b'n'];
+                        frame.extend((token.len() as u32).to_be_bytes());
+                        frame.extend(token.as_bytes());
+                        let _ = stream.write_all(&frame);
+                        let mut heard: Vec<u8> = Vec::new();
+                        let mut buffer = [0; 256];
+                        while let Ok(read) = stream.read(&mut buffer) {
+                            if read == 0 {
+                                break;
+                            }
+                            heard.extend(&buffer[..read]);
+                            if ends && heard.windows(5).any(|f| f == b"k\0\0\0\0") {
+                                return;
+                            }
+                        }
+                    });
+                }
+            });
+        };
+        notes("1-1");
+        host("1-1", true);
+        let moved = super::handoff_ui::stop_kept(&folder.join("1-1.sock"), &folder);
+        assert!(
+            moved.is_ok(),
+            "an agent that ended here didn't move: {moved:?}"
+        );
+        assert!(
+            folder.join("stopped/1-1.json").exists(),
+            "what it ran wasn't kept to resume"
+        );
+
+        // No host to reach: nothing is stopped, nor kept aside.
+        notes("2-2");
+        let moved = super::handoff_ui::stop_kept(&folder.join("2-2.sock"), &folder);
+        assert!(moved.is_err(), "a move went on with its agent unreached");
+        assert!(
+            folder.join("2-2.json").exists(),
+            "what it runs was kept aside though it runs on"
+        );
+
+        // A host that doesn't end: it runs on, and what was kept aside is put back.
+        notes("3-3");
+        host("3-3", false);
+        let moved = super::handoff_ui::stop_kept(&folder.join("3-3.sock"), &folder);
+        assert!(moved.is_err(), "a move went on though its agent ran on");
+        assert!(
+            folder.join("3-3.json").exists() && !folder.join("stopped/3-3.json").exists(),
+            "what it runs wasn't put back"
+        );
     }
 
     /// One kept by Stop and Quit says so, rather than "without finishing", and closed, its

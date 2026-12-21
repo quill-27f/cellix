@@ -98,6 +98,14 @@ impl App {
             C::NextTab | C::PreviousTab => {
                 self.editors.len() + usize::from(self.task_tab().is_some()) > 1
             }
+            C::ShowTab(number) => {
+                if self.dock.open && self.dock.focused {
+                    Self::numbered(&self.dock.every_tab(), number).is_some()
+                } else {
+                    let count = self.editors.len() + usize::from(self.task_tab().is_some());
+                    count > 0 && (number >= 9 || usize::from(number) <= count)
+                }
+            }
             C::SplitPane => !self.compact(),
             C::FocusNextPane => self.panes.len() > 1,
             C::MaximizeEditor => {

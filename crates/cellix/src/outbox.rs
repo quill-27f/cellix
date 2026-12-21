@@ -22,12 +22,18 @@ pub struct Outbox {
 }
 
 impl Outbox {
-    pub fn new(mut writer: Box<dyn Write + Send>) -> Self {
+    pub fn new(writer: Box<dyn Write + Send>) -> Self {
+        Self::try_new(writer).expect("a thread to write to a program with")
+    }
+
+    /// `new`, or the error of a thread that couldn't be had, as a host that serves a program
+    /// must go on without one rather than end with it.
+    pub fn try_new(mut writer: Box<dyn Write + Send>) -> io::Result<Self> {
         let (sender, jobs) = mpsc::channel::<Vec<u8>>();
         let waiting = Arc::new(AtomicUsize::new(0));
         let broken = Arc::new(AtomicBool::new(false));
         let (sent, failed) = (waiting.clone(), broken.clone());
-        std::thread::spawn(move || {
+        std::thread::Builder::new().spawn(move || {
             for bytes in jobs {
                 // Once the other end is gone, what's left is let go as it comes.
                 if !failed.load(Ordering::SeqCst) {
@@ -36,12 +42,12 @@ impl Outbox {
                 }
                 sent.fetch_sub(bytes.len(), Ordering::SeqCst);
             }
-        });
-        Self {
+        })?;
+        Ok(Self {
             sender,
             waiting,
             broken,
-        }
+        })
     }
 
     /// Waits up to `within` for everything queued to be written. Says whether it was, to an

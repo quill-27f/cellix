@@ -18,7 +18,7 @@ use cellix_wire::{
     ByeReason, Caps, ClientKind, ClientMsg, Display, DisplayChange, Hello, Link as Reach, Pointer,
     Refused, ServerMsg, StreamOptions, Summary, Tier, Welcome, grid, ledger,
 };
-use egui::{Context, Pos2, Rect, Ui, pos2};
+use egui::{Context, Pos2, Rect, Ui, pos2, vec2};
 
 use crate::grid_paint::{CellPixels, GridPaint};
 use crate::wire_link::Link;
@@ -701,6 +701,16 @@ impl CellixView {
                     if let Some(prior) = &self.summary {
                         summary.carry_announcements(prior);
                     }
+                    // Show Compass, as the server's view now has it: a window drawn from
+                    // data opens or closes its own page to match (#115 step 5).
+                    let compass = summary.compass;
+                    if self
+                        .summary
+                        .as_ref()
+                        .is_none_or(|prior| prior.compass != compass)
+                    {
+                        self.state_compass(compass);
+                    }
                     self.summary = Some(summary);
                 }
                 ServerMsg::Said(said) => self.heard.push(Heard::Said(said)),
@@ -742,6 +752,7 @@ impl CellixView {
         // Not painted since the last poll: behind, or minimised. Nothing of it is seen.
         if !shown {
             self.seen_dialog = None;
+            self.state_unseen();
         }
         if let Some(seq) = ack {
             self.unacked = Some(seq);
@@ -877,6 +888,16 @@ impl CellixView {
         if let Some((outer, scale, base)) = self.last_area {
             self.fit(outer, scale, base);
         }
+    }
+
+    /// The height in points of a button's pill in a row of this view's grid: Open and Stop in
+    /// the Ports list. It follows from the cell's size alone (a pane's height only moves the
+    /// row by a pixel or two), so it is known before the first paint.
+    pub fn pill_height(&self, scale: f32, base: egui::Vec2) -> f32 {
+        let outer = Rect::from_min_size(pos2(0., 0.), vec2(1000., 1000.));
+        let cell = lay_out(outer, scale, base, &self.settings).cell;
+        let (top, foot) = cellix_render::button_in_row(cell.row as f32, cell.line as f32);
+        (foot - top) / scale
     }
 
     /// Tell the server which display to draw for whenever its size or look changes.

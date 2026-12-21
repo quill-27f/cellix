@@ -1020,6 +1020,71 @@ fn only_the_question_on_the_screen_is_answered() {
     );
 }
 
+/// To a server of 1.35 an answer says how long its question had stood on the screen as the
+/// key came, by this window's clock: from when it was first presented, and from the start
+/// again once resized or behind another, so the server takes one that loses work only after
+/// 300 ms of it (#149). To an older server it says nothing.
+#[test]
+fn an_answer_says_how_long_the_question_had_stood_on_the_screen() {
+    use cellix_wire::state::{Button, Question};
+    use std::time::{Duration, Instant};
+    let mut f = with_tree();
+    f.replica.minor = 35;
+    let question = Question {
+        id: 50,
+        title: "Save changes to a.txt?".into(),
+        detail: "Your changes are lost if you don't save them.".into(),
+        buttons: ["Save", "Don't Save", "Cancel"]
+            .map(|label| Button {
+                label: label.into(),
+                destructive: false,
+            })
+            .to_vec(),
+        default: Some(0),
+        cancel: Some(2),
+    };
+    f.batch(1, vec![Change::Question(question)]);
+    let n = |f: &mut Fixture| -> Vec<Action> {
+        f.sent.clear();
+        let out = f
+            .window
+            .input(&mut f.replica, &Input::Text("n".into()), &CellMeasure);
+        f.take(out);
+        f.acts().iter().map(|a| a.action.clone()).collect()
+    };
+    let stood = |answers: Vec<Action>| match answers[..] {
+        [Action::AnswerSeen { index: 1, ms }] => ms,
+        _ => panic!("one Don't Save with its time: {answers:?}"),
+    };
+    let ago = Instant::now() - Duration::from_secs(5);
+
+    f.draw_only();
+    f.window.presented_at(ago);
+    // Presented again since, unmoved: its time stands from the first.
+    f.draw();
+    assert!(stood(n(&mut f)) >= 5_000, "from its first presenting");
+
+    // Resized: its buttons moved, and their time starts again as they're shown.
+    let (w, h) = f.window.size;
+    let _ = f.window.resize(&mut f.replica, (w - 4, h));
+    f.draw();
+    assert!(stood(n(&mut f)) < 5_000, "from the new size");
+
+    // Behind another: nothing answers it until it's shown, and its time starts again then.
+    f.window.unseen();
+    f.draw_only();
+    f.window.presented_at(ago);
+    assert!(stood(n(&mut f)) >= 5_000, "shown 5 s ago");
+    f.window.unseen();
+    assert!(n(&mut f).is_empty(), "unseen: no answer");
+    f.draw();
+    assert!(stood(n(&mut f)) < 5_000, "from its showing again");
+
+    // An older server reads no time: the answer goes as before.
+    f.replica.minor = 33;
+    assert_eq!(n(&mut f), [Action::Answer(1)]);
+}
+
 /// Enter and Esc answer as the frame window's dialog does, by what the server names: Enter
 /// its default (Cancel on Delete, Keep control), Esc its cancel (Keep control, OK), never the
 /// first button for being first. From a server that names neither, Enter answers only once
@@ -2782,6 +2847,113 @@ fn the_editor_and_the_side_pane_are_sheets_on_the_frame() {
     assert_eq!(f.grid.cell(side.divider.x, 3).style.bg, theme.activity.bg);
     f.draw();
     assert!(edges(&f).is_empty(), "none on cells");
+}
+
+/// The commands the window sent its server, in order.
+fn commands(f: &Fixture) -> Vec<cellix_wire::WireCommand> {
+    (f.sent.iter())
+        .filter_map(|m| match m {
+            ClientMsg::Command(command) => Some(command.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The cell where `words` start on row `y`, counted in cells, not bytes.
+fn at_words(f: &Fixture, y: u16, words: &str) -> Option<u16> {
+    let row = f.row(y);
+    let byte = row.find(words)?;
+    Some(row[..byte].chars().count() as u16)
+}
+
+/// Compass in a state window (#115 step 5): where the server sends it (1.32), a button at the
+/// status row's right end, after the caret, opens All projects as the window's own tab over
+/// the panes, and says so to the server's view, as Desktop's Show Compass does. Keys on the
+/// page never edit the file under it. A project's row opens its page here, and what asks the
+/// workspace (the look at it) goes to the server's Compass as an act. The tab's × and Escape
+/// close it; the server's view saying it's open (Desktop's menu) opens it, sending nothing.
+#[test]
+fn compass_opens_from_the_status_row_as_the_windows_own_tab() {
+    use cellix_wire::WireCommand;
+    use cellix_wire::compass::Press;
+    use cellix_wire::state::COMPASS;
+
+    let mut f = fixture("alpha\nbeta\n");
+    let out = f.window.resize(&mut f.replica, (120, 30));
+    f.take(out);
+    f.draw();
+    let foot = 29;
+    assert!(
+        !f.row(foot).contains("Compass"),
+        "no button before the server sends Compass: {:?}",
+        f.row(foot)
+    );
+    let (mut shown, root) = crate::compass::tests::shown();
+    // A decision open in the project, which the button counts.
+    shown.projects[0].needs_you[0].kind = cellix_wire::compass::NeedKind::Decide;
+    f.batch(0, vec![Change::Compass(Box::new(shown))]);
+    let row = f.row(foot);
+    let button = at_words(&f, foot, "Compass").expect("the button");
+    let caret = at_words(&f, foot, "Ln 1, Col 1").expect("the caret");
+    assert!(caret < button, "the caret before the button: {row:?}");
+    assert!(row.contains("1 needs you"), "{row:?}");
+
+    f.press(button, foot);
+    assert_eq!(commands(&f), [WireCommand::ShowCompass(true)]);
+    let text = f.grid.text();
+    assert!(f.row(0).contains("Compass"), "its tab: {:?}", f.row(0));
+    assert!(
+        !f.row(0).contains("a.txt"),
+        "alone on the row: {:?}",
+        f.row(0)
+    );
+    assert!(text.contains("All projects"), "{text}");
+    assert!(!text.contains("alpha"), "over the file: {text}");
+
+    // Typing on the page edits nothing.
+    f.key(Key::Char('x'), false);
+    f.input(Input::Text("yz".into()));
+    assert!(edits(&f).is_empty(), "{:?}", edits(&f));
+
+    // A project's row opens its page, and the look at it is the server's.
+    let y = (2..foot)
+        .find(|y| f.row(*y).trim_start().starts_with("sync"))
+        .unwrap_or_else(|| panic!("a row for sync: {}", f.grid.text()));
+    let x = at_words(&f, y, "sync").unwrap();
+    f.press(x + 1, y);
+    assert!(f.row(0).contains("Compass: sync"), "{:?}", f.row(0));
+    let looked: Vec<_> = (f.acts().into_iter())
+        .filter(|a| a.target == COMPASS)
+        .map(|a| a.action.clone())
+        .collect();
+    assert_eq!(looked, [Action::Compass(Press::Looked(vec![root]))]);
+
+    // The tab's × closes it.
+    let tab = (f.grid.regions().iter())
+        .find(|r| matches!(r.kind, RegionKind::Tab { .. }))
+        .map(|r| r.bounds)
+        .unwrap();
+    let unit = cellix_render::UNIT;
+    f.press(((tab.x + tab.w) / unit) as u16 - 2, 0);
+    assert_eq!(
+        commands(&f),
+        [
+            WireCommand::ShowCompass(true),
+            WireCommand::ShowCompass(false)
+        ]
+    );
+    assert_eq!(f.shown(0), "alpha");
+    assert!(f.row(0).contains("a.txt"), "{:?}", f.row(0));
+
+    // The server's view says it's open, as Desktop's menu leaves it: nothing goes back.
+    f.sent.clear();
+    f.window.show_compass(&f.replica, true);
+    f.draw();
+    assert!(f.grid.text().contains("All projects"));
+    assert!(f.sent.is_empty(), "{:?}", f.sent);
+    f.key(Key::Esc, false);
+    assert!(!f.grid.text().contains("All projects"));
+    assert_eq!(commands(&f), [WireCommand::ShowCompass(false)]);
 }
 
 /// A Ctrl or Cmd press on what a program's output names opens it, as on frames (1.33): a file
