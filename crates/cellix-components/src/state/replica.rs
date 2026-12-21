@@ -552,6 +552,8 @@ pub struct Replica {
     started: bool,
     /// What the server's Compass read and is doing (1.32).
     pub compass: Option<crate::compass::Replica>,
+    /// The Settings page open in this window, as the server sent it (1.37).
+    pub settings: Option<cellix_wire::settings::Shown>,
 }
 
 /// What a batch changed, for the window to redraw and to watch again.
@@ -570,6 +572,8 @@ pub struct Applied {
     pub programs: Vec<ObjectId>,
     /// Text programs asked this window to copy (OSC 52), in order (1.30).
     pub copies: Vec<(ObjectId, String)>,
+    /// The Settings page came, changed or went (1.37).
+    pub settings: bool,
     /// Compass came or changed (1.32).
     pub compass: bool,
     /// The document this window's `OpenFrom` opened, and the line to put its caret on
@@ -763,6 +767,7 @@ impl Replica {
         let mut questions = Vec::new();
         let mut programs = Vec::new();
         let mut compass = None;
+        let mut settings = None;
         let mut unknown = false;
         for object in snapshot.objects {
             match object {
@@ -802,6 +807,7 @@ impl Replica {
                     programs.push((id, prog));
                 }
                 Object::Compass(shown) => compass = Some(*shown),
+                Object::Settings(shown) => settings = Some(*shown),
                 Object::Unknown(_) => unknown = true,
             }
         }
@@ -838,6 +844,13 @@ impl Replica {
             // And Compass, where the server sends it.
             self.compass = compass.take().map(crate::compass::Replica::new);
             applied.compass = true;
+            // And the Settings page, open in this window or not.
+            self.settings = settings.take();
+            applied.settings = true;
+        }
+        if let Some(shown) = settings {
+            self.settings = Some(shown);
+            applied.settings = true;
         }
         if let Some(shown) = compass {
             self.compass = Some(crate::compass::Replica::new(shown));
@@ -894,6 +907,8 @@ impl Replica {
         }
         let mut shell = None;
         let mut compass = None;
+        // The Settings page as this batch leaves it: sent whole, or gone.
+        let mut settings: Option<Option<cellix_wire::settings::Shown>> = None;
         let mut work: HashMap<ObjectId, Doc> = HashMap::new();
         let mut folder_work: HashMap<ObjectId, Folder> = HashMap::new();
         let mut program_work: HashMap<ObjectId, Prog> = HashMap::new();
@@ -981,6 +996,7 @@ impl Replica {
                         applied.docs.push(id);
                     }
                 }
+                Change::Gone(cellix_wire::state::SETTINGS) => settings = Some(None),
                 Change::Gone(id) => {
                     work.remove(&id);
                     folder_work.remove(&id);
@@ -1115,6 +1131,7 @@ impl Replica {
                     }
                 }
                 Change::Compass(shown) => compass = Some(*shown),
+                Change::Settings(shown) => settings = Some(Some(*shown)),
                 Change::Unknown(_) => {
                     // The snapshot asked for is the repair: unreadable too, and it gives up.
                     self.unreadable = self.unreadable.max(1);
@@ -1128,6 +1145,10 @@ impl Replica {
         if let Some(shell) = shell {
             self.shell = shell;
             applied.shell = true;
+        }
+        if let Some(page) = settings {
+            self.settings = page;
+            applied.settings = true;
         }
         if let Some(shown) = compass {
             match &mut self.compass {

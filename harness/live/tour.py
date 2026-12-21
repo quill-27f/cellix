@@ -105,6 +105,8 @@ EXPECT = {
     "108-state-suggest": "word",
     "108-state-suggest-light": "word",
     "108-frame-suggest": "word",
+    "108-terminal-state-settings": "Changes apply",
+    "108-terminal-state-settings-light": "Changes apply",
     "108-state-replace": " of ",
     "108-state-replace-light": " of ",
     "108-frame-replace": " of ",
@@ -5536,6 +5538,14 @@ with scene_home.tour_root(binary) as made:
             shoot(name, suggest, CODE_FILE, env={**in_shell(cache), "CELLIX_STATE": "on"}, **light)
     with tempfile.TemporaryDirectory(prefix="cx") as cache:
         shoot("108-frame-suggest", suggest, CODE_FILE, env=in_shell(cache))
+    # Settings in a window on the state route (1.37): the page the server sent, where the
+    # files stand and alone on its tab row, at 15-settings-appearance's size to set beside it.
+    for name, light in (("108-terminal-state-settings", {}),
+                        ("108-terminal-state-settings-light", {"background": "eff1f5"})):
+        with tempfile.TemporaryDirectory(prefix="cx") as cache:
+            shoot(name, [["until", "bounded queue"], *command("Open Settings"),
+                         ["until", "Changes apply"], ["wait", 0.5]],
+                  CODE_FILE, env={**in_shell(cache), "CELLIX_STATE": "on"}, **light)
     # Find's Replace (1.39): Ctrl+R opens the bar with its replace row, the words found and
     # what they become typed into it, on the state route as on frames.
     replace = [["until", "VecDeque"], ["wait", 0.3], ["keys", CTRL("r")], ["wait", 0.4],

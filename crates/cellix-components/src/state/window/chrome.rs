@@ -48,6 +48,16 @@ impl Chrome {
 
     /// The tab `by` steps from `from`, round again. From none of them, as where a file is
     /// gone, forward is the first and back the last.
+    /// The tab a numbered tab's key shows: Ctrl+1 to 8 that one of the row, Ctrl+9 its last,
+    /// as the frame route's does (#139). None past the last.
+    pub fn nth(&self, n: u8) -> Option<ObjectId> {
+        match n {
+            9 => self.order.last().copied(),
+            1..=8 => self.order.get(usize::from(n) - 1).copied(),
+            _ => None,
+        }
+    }
+
     pub fn step(&self, from: Option<ObjectId>, by: i64) -> Option<ObjectId> {
         let Some(at) = from.and_then(|a| self.order.iter().position(|id| *id == a)) else {
             let end = if by > 0 {

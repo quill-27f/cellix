@@ -356,7 +356,28 @@ impl Window {
         if then.reveal {
             self.reveal_compass(compass, measure);
         }
-        let mut out: Vec<Out> = then.send.into_iter().map(|p| act(self, p)).collect();
+        let mut out = Vec::new();
+        let mut opens = false;
+        for press in then.send {
+            if matches!(press, Press::Open { .. }) {
+                // A server before 1.38 can't open it here, or say which document it is.
+                if replica.minor < cellix_wire::compass::OPEN_SINCE {
+                    self.said = Some(
+                        "Opening a project's file isn't in this window with this server yet: \
+                         open it in Cellix on the server's machine"
+                            .into(),
+                    );
+                    continue;
+                }
+                opens = true;
+            }
+            out.push(act(self, press));
+        }
+        // The file comes to the front where the page stood, as the tree's file does.
+        if opens {
+            out.extend(self.close_compass());
+            return out;
+        }
         out.extend(self.compass_wants(replica));
         out
     }
