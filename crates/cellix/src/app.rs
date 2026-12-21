@@ -108,6 +108,7 @@ mod side;
 mod start;
 mod state;
 pub(crate) mod state_surfaces;
+mod status_end;
 mod team;
 mod todos_form;
 pub mod view;
@@ -1937,17 +1938,21 @@ pub(crate) fn draw_quit(
     cell: Rect,
     hovered: bool,
     (theme, measure): (&Theme, &dyn Measure),
+    placed: Option<((f32, f32), f32)>,
 ) -> Bounds {
     let bar = theme.status;
     let (left, top) = (f32::from(cell.x), f32::from(cell.y));
     let middle = left + f32::from(cell.w) / 2.0;
-    let (from, to) = status_chip(measure);
+    let (from, to) = status_end::item_chip(measure);
     let icon = status_icon(measure);
     // The bell's chip, round it, as Settings' is: the mark's square and `STATUS_PAD` either
     // side. A fixed 1.3 columns left the power mark's ink 5 px from its chip's edge (#126,
     // 13-quit-hover).
     let side = icon + STATUS_PAD;
-    let chip = Bounds::cells(middle - side, top + from, side * 2.0, to - from);
+    let chip = match placed {
+        Some(((start, end), _)) => Bounds::cells(start, top + from, end - start, to - from),
+        None => Bounds::cells(middle - side, top + from, side * 2.0, to - from),
+    };
     if hovered {
         grid.panel(chip, 22, Some(theme.row_hover), None);
     }
@@ -1956,7 +1961,9 @@ pub(crate) fn draw_quit(
     // 28 from its own (the review of Settings on the foot).
     let own = f32::from(cell.w) / 2.0 - side;
     let lead = (f32::from(QUIT_LEAD) - own) / 2.0;
-    let line = Bounds::cells(left - lead, top + from + 0.08, 0.0, to - from - 0.16);
+    // Where the bar's items are placed by pixels, the one gap from the ink either side.
+    let at = placed.map_or(left - lead, |(_, line)| line);
+    let line = Bounds::cells(at, top + from + 0.08, 0.0, to - from - 0.16);
     grid.hairline(line, theme.border);
     let color = if hovered { theme.text.fg } else { bar.fg };
     let style = Style { fg: color, ..bar };
@@ -29975,10 +29982,18 @@ impl App {
         let last = quit.map_or(width.saturating_sub(u16::from(self.view.desktop)), |cell| {
             cell.x.saturating_sub(QUIT_LEAD)
         });
-        let end = self
-            .status_tail()
-            .map_or(last, |at| at.saturating_sub(1))
-            .saturating_sub(self.view.status_room.get().1);
+        // Where there are pixels, the details end the bar's one gap before its items, or
+        // before the machine's name where the bar of workspaces put it there.
+        let edge =
+            (self.end_items()).map(|e| e.words_end - f32::from(self.view.status_room.get().1));
+        let end = edge.map_or_else(
+            || {
+                self.status_tail()
+                    .map_or(last, |at| at.saturating_sub(1))
+                    .saturating_sub(self.view.status_room.get().1)
+            },
+            |edge| edge.max(0.0).floor() as u16,
+        );
         let status_font = STATUS_FONT;
         let span = |words: &str| self.status_span(words);
         // What Cellix itself waits on stands before the message, and gives way to one that
@@ -30204,11 +30219,12 @@ impl App {
             bar
         };
         // A status item's width from the bell, as the items are from each other.
-        let right_end = if bell.is_some() {
+        let right_end = if bell.is_some() || edge.is_some() {
             end
         } else {
             end.saturating_sub(1)
         };
+        let right_edge = edge.unwrap_or(f32::from(right_end));
         // Painted, the words have until the details start as they're painted, which is
         // well before their cells, and end in an ellipsis only where even that's too short.
         // By the cells a message was cut mid-word with a fifth of the bar still free.
@@ -30237,7 +30253,7 @@ impl App {
             } else {
                 self.view.measure.width(&right, status_font) + STATUS_GAP
             };
-            let edge = f32::from(right_end) - details;
+            let edge = right_edge - details;
             let from = f32::from(x) - sooner;
             let measure = &*self.view.measure;
             let left = if note {
@@ -30263,7 +30279,7 @@ impl App {
         let first = grid.painted_so_far();
         self.draw_status_details(
             grid,
-            (right_end, y),
+            (right_end, right_edge, y),
             (&shown, &right),
             zoom_words.as_deref(),
         );
@@ -30298,11 +30314,13 @@ impl App {
         if let Some(cell) = quit {
             let hovered = self.view.hover.is_some_and(|h| cell.contains(h.0, h.1));
             let start = grid.painted_so_far();
+            let placed = (self.end_items()).and_then(|e| e.quit.zip(e.line));
             let chip = draw_quit(
                 grid,
                 cell,
                 self.status_fill(hovered, false).is_some(),
                 (&self.view.theme, self.view.measure.as_ref()),
+                placed,
             );
             item(grid, start, chip, "Quit");
         }
@@ -30341,7 +30359,7 @@ impl App {
     fn draw_status_details(
         &self,
         grid: &mut Grid,
-        (right_end, y): (u16, u16),
+        (right_end, edge, y): (u16, f32, u16),
         (shown, right): (&[String], &str),
         zoom: Option<&str>,
     ) {
@@ -30350,7 +30368,7 @@ impl App {
             .filter(|_| !right.is_empty())
             .and_then(|words| shown.iter().position(|s| s == words));
         let (Some(at), Some(words)) = (at, zoom) else {
-            grid.label_right(right_end, y, right, bar, 90);
+            grid.label_right_at(edge, right_end, y, right, bar, 90);
             return;
         };
         let in_cells = self.view.measure.in_cells();
@@ -30367,7 +30385,7 @@ impl App {
         let parted = |text: &str| if text.is_empty() { 0.0 } else { wide(PART) };
         let tail = shown[at + 1..].join(PART);
         let head = shown[..at].join(PART);
-        let end = f32::from(right_end) - wide(&tail) - parted(&tail);
+        let end = edge - wide(&tail) - parted(&tail);
         let start = end - wide(words);
         self.view.status_zoom.set(Some((start, end)));
         let (from, to) = (start.floor() as u16, end.ceil() as u16);
@@ -30378,7 +30396,7 @@ impl App {
         let opened =
             matches!(&self.view.overlay, Overlay::Menu(menu) if menu.from == Some((from, y)));
         if !hovered && !opened {
-            grid.label_right(right_end, y, right, bar, 90);
+            grid.label_right_at(edge, right_end, y, right, bar, 90);
             return;
         }
         // Lit, its words are in the words' own colour on a chip, as the branch's are, and
@@ -30397,7 +30415,7 @@ impl App {
         let gap = |text: &str| if text.is_empty() { 0 } else { cells(PART) };
         let words_cell = right_end.saturating_sub(cells(&tail) + gap(&tail));
         if !tail.is_empty() {
-            grid.label_right_at(f32::from(right_end), right_end, y, &tail, bar, 90);
+            grid.label_right_at(edge, right_end, y, &tail, bar, 90);
         }
         grid.label_right_at(end, words_cell, y, words, lit, 90);
         if !head.is_empty() {
@@ -30437,8 +30455,14 @@ impl App {
         // Columns its chip reaches either side of the bell's middle.
         let icon = status_icon(self.view.measure.as_ref());
         let side = icon + STATUS_PAD;
-        let middle = at as f32 + f32::from(BELL_WIDTH) - side;
-        let (top, bottom) = status_chip(self.view.measure.as_ref());
+        // Where there are pixels, as the bar's items at its end are placed.
+        let placed = self.end_items().and_then(|e| e.bell);
+        let air = crate::measures::columns(crate::measures::LINE_AIR, self.view.measure.as_ref());
+        let middle = match (placed, air) {
+            (Some((from, _)), Some(air)) => from + air + self.icon_half(),
+            _ => at as f32 + f32::from(BELL_WIDTH) - side,
+        };
+        let (top, bottom) = status_end::item_chip(self.view.measure.as_ref());
         let level = y as f32 + (top + bottom) / 2.0;
         let font = Font {
             size: 90,
@@ -30468,20 +30492,13 @@ impl App {
         // (it stood 7 px off, 145-bell-news), and with the dot, of the dot's ink, which it
         // stood 7 px from (#131's review). A pixel over each, so placing it on the grid's
         // units can't take it under; on cells, a third of a column.
-        let air = if px > 0.0 {
-            (crate::measures::LINE_AIR + 1.0) * px
-        } else {
-            0.35
-        };
-        let mut count_at = middle + icon * 0.85 + air;
-        if dotted && px > 0.0 {
-            count_at = count_at.max(dot_x + BELL_DOT * across / 2.0 + air);
-        }
+        let count_at = self.bell_count_at(middle, dotted);
         // Round the bell and its count, with air on every side of them.
         let right = digits.as_ref().map_or(middle + side, |d| {
             count_at + self.view.measure.width(d, font) + STATUS_PAD
         });
         let left = middle - side;
+        let (left, right) = placed.unwrap_or((left, right));
         let chip = Bounds::cells(left, y as f32 + top, right - left, bottom - top);
         let fill = self.status_fill(hovered, showing);
         if let Some(fill) = fill {
@@ -30559,6 +30576,9 @@ impl App {
             0
         };
         let width = BELL_WIDTH + digits;
+        if let Some(end) = self.end_items() {
+            return end.bell.map(status_end::cells_of);
+        }
         let end = match self.status_settings() {
             Some((at, _)) => at.saturating_sub(1),
             None => self.status_last(),
@@ -30583,6 +30603,9 @@ impl App {
     /// palette still opens them.
     pub(crate) fn status_settings(&self) -> Option<(u16, u16)> {
         self.quit_button()?;
+        if let Some(end) = self.end_items() {
+            return end.settings.map(status_end::cells_of);
+        }
         let end = self.status_last();
         Some((end.saturating_sub(SETTINGS_WIDTH), end))
     }
@@ -30675,10 +30698,16 @@ impl App {
         let showing = self.settings_page.is_some();
         let icon = status_icon(self.view.measure.as_ref());
         let side = icon + STATUS_PAD;
-        let middle = at as f32 + f32::from(SETTINGS_WIDTH) - side;
-        let (top, bottom) = status_chip(self.view.measure.as_ref());
+        // Where there are pixels, as the bar's items at its end are placed.
+        let placed = self.end_items().and_then(|e| e.settings);
+        let (left, right) = placed.unwrap_or_else(|| {
+            let middle = at as f32 + f32::from(SETTINGS_WIDTH) - side;
+            (middle - side, middle + side)
+        });
+        let middle = (left + right) / 2.0;
+        let (top, bottom) = status_end::item_chip(self.view.measure.as_ref());
         let level = y as f32 + (top + bottom) / 2.0;
-        let chip = Bounds::cells(middle - side, y as f32 + top, side * 2.0, bottom - top);
+        let chip = Bounds::cells(left, y as f32 + top, right - left, bottom - top);
         if let Some(fill) = self.status_fill(hovered, showing) {
             grid.panel(chip, 22, Some(fill), None);
         }
@@ -30887,13 +30916,21 @@ impl App {
         let branch = 1 + 2 + 4 + 1 + 1;
         let text = Self::status_text_room(self.view.measure.as_ref());
         let bell = 1 + BELL_WIDTH + 2;
+        // The items at the bar's end by the cells they take on the cell tier, on every tier:
+        // placed by pixels their cells move with the measure and a fraction's rounding, and
+        // the window, which shares the bar's row only while all of this fits, gave a shell
+        // two sizes for one change of the interface's size.
         // Settings, after the bell.
-        let settings = self.status_settings().map_or(0, |(at, end)| end - at + 1);
+        let settings = self.quit_button().map_or(0, |_| SETTINGS_WIDTH + 1);
         // Compass's item, when anything is tracked, as it is now: its count changes only as
         // what needs the person does.
-        let compass = self.status_compass().map_or(0, |(at, end)| end - at + 1);
+        let compass = self.compass_cells().map_or(0, |width| width + 1);
         // And the button that opens the layer on every workspace.
-        let workspaces = self.status_workspaces().map_or(0, |(at, end)| end - at + 1);
+        let workspaces = if self.view.desktop || self.view.in_pane {
+            0
+        } else {
+            BELL_WIDTH + 1
+        };
         // And the offer to restart for a newer Cellix, while there is one.
         let update = self.status_update().map_or(0, |(at, end)| end - at + 1);
         branch + text + WAIT_ROOM + 3 + bell + settings + compass + workspaces + update
@@ -36253,7 +36290,8 @@ mod tests {
     fn on_a_cut_short_bar_take_over_keeps_its_cells() {
         use browser_actions::terminal;
         let dir = tempfile::tempdir().unwrap();
-        let mut app = App::new(dir.path().to_owned(), (62, 30));
+        // Cut short, though with room for Take over beside the bar's items and their gaps.
+        let mut app = App::new(dir.path().to_owned(), (70, 30));
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
         terminal::pretend_emulating(21);
         app.terminal_driver
@@ -49505,8 +49543,9 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                     _ => None,
                 })
                 .expect("its mark");
-            assert!((chip.y - row - units(0.12)).abs() <= 1, "{chip:?}");
-            assert!((chip.h - units(0.76)).abs() <= 1, "{chip:?}");
+            // Every item's chip, one height, the one Compass's needs for the tail of "you".
+            assert!((chip.y - row - units(0.09)).abs() <= 1, "{chip:?}");
+            assert!((chip.h - units(0.82)).abs() <= 1, "{chip:?}");
             let level = (chip.y + chip.h / 2) - (mark.y + mark.h / 2);
             let across = (chip.x + chip.w / 2) - (mark.x + mark.w / 2);
             assert!(level.abs() <= 1, "{mark:?} in {chip:?}");
@@ -49923,7 +49962,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             let theme = Theme::default();
             let mut grid = Grid::new(120, 30, theme.status);
             let cell = quit_cell((120, 30)).expect("room for Quit");
-            let chip = draw_quit(&mut grid, cell, true, (&theme, &measure));
+            let chip = draw_quit(&mut grid, cell, true, (&theme, &measure), None);
             let mark = grid
                 .paint
                 .iter()
@@ -50002,14 +50041,15 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                 gap >= measures::LINE_AIR,
                 "the count stands {gap:.1} px from the dot (light: {light})"
             );
-            // The bell's place ends with its count: no column to spare after it.
+            // The bell's place ends with its count and its chip's air: no column more.
             let font = cellix_render::Font {
                 size: 90,
                 ..cellix_render::Font::default()
             };
             let ends = count as f32 / 64.0 + app.view.measure.width("1", font);
+            let air = measures::columns(measures::LINE_AIR, app.view.measure.as_ref()).unwrap();
             assert!(
-                f32::from(end) - ends < 1.0,
+                f32::from(end) - ends < 1.0 + air,
                 "{:.2} columns spare after the count",
                 f32::from(end) - ends
             );

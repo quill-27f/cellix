@@ -16,11 +16,6 @@ use cellix_review::compass::{self as model, Kind as ProjectKind};
 
 /// Below this many columns the bar's item is its mark and the count, without its words.
 const COMPASS_WORDS_FROM: u16 = 100;
-/// Columns the status item's mark's ink starts in from its box, and its words' ink ends
-/// short of their advance, which the chip's air allows for: between the 2.25 px the test's
-/// font leaves at 16 px a column and the under 1 px the tour's leaves at 19.
-const COMPASS_MARK_BEARING: f32 = 0.09;
-const WORDS_END_BEARING: f32 = 0.07;
 
 /// A catch-up this window started: the agent reading a project's history in the side pane,
 /// followed until its turn on it is over.
@@ -2276,7 +2271,7 @@ impl App {
     /// rule's 8 px before the mark's ink and after the words'. Sized by its cells, it had 10
     /// before the mark and 54 after the words (the ui-expert's review). None without pixels,
     /// where the item keeps the cells it was always given.
-    fn compass_chip(&self, at: f32) -> Option<(f32, f32)> {
+    pub(super) fn compass_chip(&self, at: f32) -> Option<(f32, f32)> {
         let measure = self.view.measure.as_ref();
         let air = crate::measures::columns(crate::measures::LINE_AIR, measure)?;
         let icon = status_icon(measure);
@@ -2292,13 +2287,16 @@ impl App {
         if let Some(needs) = &needs {
             end = x + 1.2 + measure.width(needs, STATUS_FONT);
         }
-        let (before, after) = (air - COMPASS_MARK_BEARING, air - WORDS_END_BEARING);
+        let (before, after) = (
+            air - super::status_end::ICON_BEARING,
+            air - super::status_end::WORDS_END_BEARING,
+        );
         Some((at + (mark - icon - before).max(0.0), at + end + after))
     }
 
-    /// Where the Compass item sits in the status bar, as (start, end) columns: before the
-    /// bell, when anything is tracked.
-    pub(crate) fn status_compass(&self) -> Option<(u16, u16)> {
+    /// The columns the Compass item's cells take, when anything is tracked: its place on the
+    /// cell tier, and what the bar counts it as needing on every tier.
+    pub(crate) fn compass_cells(&self) -> Option<u16> {
         if self.view.desktop || self.view.in_pane || self.compass.tracking.tracked.is_empty() {
             return None;
         }
@@ -2310,9 +2308,16 @@ impl App {
         if let Some(needs) = &needs {
             width += 2 + self.status_span(needs) + 1;
         }
-        // With pixels, what the chip holds and its air, and the gap to what's after it.
-        if let Some((_, right)) = self.compass_chip(0.0) {
-            width = (right + 0.4).ceil() as u16;
+        Some(width)
+    }
+
+    /// Where the Compass item sits in the status bar, as (start, end) columns: before the
+    /// bell, when anything is tracked.
+    pub(crate) fn status_compass(&self) -> Option<(u16, u16)> {
+        let width = self.compass_cells()?;
+        // Where there are pixels, as the bar's items at its end are placed.
+        if let Some(end) = self.end_items() {
+            return end.compass.map(super::status_end::cells_of);
         }
         let end = match self.status_bell().or_else(|| self.status_settings()) {
             Some((at, _)) => at.saturating_sub(1),
@@ -2349,19 +2354,15 @@ impl App {
             .is_some_and(|h| h.1 == y && h.0 >= at && h.0 < end);
         let showing = self.view.above.get() == Some(crate::above::Tab::Projects);
         let (name, needs) = self.compass_words();
-        // A count ending in “you” needs the height of a control to
-        // clear the foot of the chip on a roomy graphical row.
-        let (top, bottom) = if needs.is_some() && crate::measures::roomy(self.view.measure.as_ref())
-        {
-            (0.09, 0.91)
-        } else {
-            status_chip(self.view.measure.as_ref())
+        // The height of every item's chip: a count ending in “you” needs it to clear the
+        // chip's foot on a roomy graphical row.
+        let (top, bottom) = super::status_end::item_chip(self.view.measure.as_ref());
+        // Where the bar's items are placed, its mark and words from the chip's start.
+        let placed = self.end_items().and_then(|e| e.compass);
+        let from = match (placed, self.compass_chip(0.0)) {
+            (Some((left, _)), Some((offset, _))) => left - offset,
+            _ => f32::from(at),
         };
-        // What the cells give past the fitted chip is split either side of it, or it all
-        // fell after it, 58 px to the bell where the button before it had 44 (the ui-expert).
-        let from = (self.compass_chip(0.0)).map_or(f32::from(at), |(_, right)| {
-            f32::from(at) + (f32::from(end - at) - right - 0.4).max(0.0) / 2.0
-        });
         let (left, right) =
             (self.compass_chip(from)).unwrap_or((at as f32 + 0.4, end as f32 - 0.4));
         let chip = Bounds::cells(left, y as f32 + top, right - left, bottom - top);

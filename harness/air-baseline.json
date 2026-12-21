@@ -4,7 +4,7 @@
     "'● Update(src/queue.rs)' right of a line": 7
   },
   "02-code": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "02-code-other-terminal": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
@@ -933,7 +933,7 @@
   "50-note-zoom-menu-light": {
     "ink at 1632x1344 below a line": 2,
     "ink at 1664x1344 below a line": 4,
-    "ink at 1824x2400 above a line": 5
+    "ink at 1888x2400 above a line": 5
   },
   "50-note-zoom-minus": {
     "'•' right of a line": 0,

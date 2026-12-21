@@ -5002,73 +5002,172 @@ fn a_recommendation_is_given_to_an_agent_from_its_one_button() {
 /// item is drawn: lit, while All projects shows, its fill was all but the status row's own
 /// in the light theme, and it was sized wider than it holds, 10 px before its mark and 54
 /// after its words. Lit, it stands off the row in both themes, and the chip keeps the air
-/// rule's 8 px each side of its ink, a pixel or two either way for a letter's bearing.
+/// rule's 8 px each side of its ink, a pixel or two either way for a letter's bearing. Its
+/// review of that fix found the bell's and Workspaces' lit chips 39 px tall with 13 or 14 px
+/// of air where Compass's was 42 with 8, and the items 38 to 58 px apart: every lit chip is
+/// one height with that air now, and each item's ink is `STATUS_ITEM_GAP` from the next's,
+/// twice that across the line before the power mark.
 #[test]
 fn the_bar_items_lit_chip_shows_and_fits_what_it_holds() {
     use cellix_render::{Bounds, Paint, RegionKind, Rgb};
     use cellix_render::{Rasterizer, SoftwareRasterizer};
     use std::rc::Rc;
     const CELL: (usize, usize) = (16, 50);
+    let unit = cellix_render::UNIT as f32;
+    let px = |v: i32| v as f32 / unit * CELL.0 as f32;
     for light in [false, true] {
-        let (_dir, mut spaces) = tracked_window((160, 44));
-        spaces.app_mut().view.theme = crate::theme::Theme::named(light.then_some("light"));
-        let grid = window_screen(&spaces);
-        press(&mut spaces, place(&grid, "1 needs you", true));
+        let mut heights = Vec::new();
+        for (press_on, label) in [
+            ("1 needs you", "Compass"),
+            ("◬", "Notifications"),
+            ("⊞", "Workspaces"),
+        ] {
+            let (_dir, mut spaces) = tracked_window((160, 44));
+            spaces.app_mut().view.theme = crate::theme::Theme::named(light.then_some("light"));
+            let grid = window_screen(&spaces);
+            press(&mut spaces, place(&grid, press_on, true));
+            assert!(spaces.layer.is_some(), "{label} opened");
+            spaces.app_mut().set_measure(Rc::new(
+                cellix_render::FontMeasure::new(CELL.0, CELL.1).with_type_row(36),
+            ));
+            let y = spaces.app().size().1 - 1;
+            // The foot as the window draws it under the layer, which tells it what shows.
+            window_screen(&spaces);
+            let (w, h) = spaces.app().size();
+            let mut grid = Grid::new(w, h, spaces.app().background());
+            spaces.app().draw_foot(&mut grid);
+            let theme = spaces.app().view.theme;
+            let region = (grid.regions().iter())
+                .find(|r| r.kind == RegionKind::StatusItem && r.label.as_deref() == Some(label))
+                .unwrap_or_else(|| panic!("{label} is a status item"));
+            let fill = grid.paint[region.paint.0 as usize..region.paint.1 as usize]
+                .iter()
+                .find_map(|p| match p {
+                    Paint::Panel { fill, .. } => *fill,
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("lit, {label} has a chip"));
+            let stands = crate::theme::contrast(fill, theme.status.bg);
+            assert!(
+                stands >= crate::theme::STATUS_LIT,
+                "light {light}: {label}'s lit chip is {stands:.2} to 1 off the row"
+            );
+            heights.push((label, region.bounds.h));
+
+            let Bounds { x, w, .. } = region.bounds;
+            let (left, right) = (px(x), px(x + w));
+            let mut raster = SoftwareRasterizer::new(CELL.0, CELL.1)
+                .unwrap()
+                .with_type_row(36);
+            let image = raster.row(&grid, y);
+            let pixel = |x: usize, y: usize| {
+                let i = (y * image.width + x) * 3;
+                Rgb(image.rgb[i], image.rgb[i + 1], image.rgb[i + 2])
+            };
+            let inked = |x: usize| {
+                (0..image.height).any(|y| {
+                    let Rgb(r, g, b) = pixel(x, y);
+                    [theme.status.bg, fill].iter().all(|Rgb(gr, gg, gb)| {
+                        r.abs_diff(*gr).max(g.abs_diff(*gg)).max(b.abs_diff(*gb)) > 60
+                    })
+                })
+            };
+            let columns: Vec<usize> = (left as usize..right as usize)
+                .filter(|x| inked(*x))
+                .collect();
+            let (ink_left, ink_right) = (columns[0] as f32, *columns.last().unwrap() as f32 + 1.0);
+            let (before, after) = (ink_left - left, right - ink_right);
+            assert!(
+                (6.0..=10.0).contains(&before) && (6.0..=10.0).contains(&after),
+                "light {light}: {label}: {before} px before its ink, {after} px after it"
+            );
+
+            // The items' ink, each a run with less than 25 px of the row between its parts,
+            // the line before the power mark too thin to count.
+            if label != "Compass" {
+                continue;
+            }
+            let mut runs: Vec<(usize, usize)> = Vec::new();
+            for x in (0..image.width).filter(|x| inked(*x)) {
+                match runs.last_mut() {
+                    Some((_, end)) if x - *end <= 25 => *end = x,
+                    _ => runs.push((x, x)),
+                }
+            }
+            runs.retain(|(from, to)| to - from >= 3);
+            let items = &runs[runs.len() - 5..];
+            let gaps: Vec<usize> = items.windows(2).map(|p| p[1].0 - p[0].1 - 1).collect();
+            let gap = crate::measures::STATUS_ITEM_GAP as usize;
+            // Across the line, the gap either side and the line's own 2 px.
+            let wanted = [gap, gap, gap, 2 * gap + 2];
+            assert!(
+                gaps.iter()
+                    .zip(wanted)
+                    .all(|(got, want)| got.abs_diff(want) <= 3),
+                "light {light}: Workspaces, Compass, the bell, Settings and the power mark \
+                 stand {gaps:?} px apart, ink to ink, where {wanted:?} is wanted"
+            );
+        }
+        assert!(
+            heights.iter().all(|(_, h)| *h == heights[0].1),
+            "light {light}: one height for every lit chip: {heights:?}"
+        );
+    }
+}
+
+/// The ui-expert's review of the bar's one gap: the machine's name stood 41 to 47 px from
+/// the Workspaces button, where the items stood 40 apart, because the window ended it on a
+/// cell before the first item's. In a window with its workspace here, it ends where the
+/// items' placement says the words do, `STATUS_ITEM_GAP` before the first item's ink, with a
+/// file's details before it or Compass lit. (Over a server the window has the items' cells
+/// only, and the name still ends on a cell: wire 1.40 sends where, in 0.40.)
+#[test]
+fn the_machines_name_ends_one_gap_before_the_bars_items() {
+    use cellix_render::{Font, Paint};
+    use std::rc::Rc;
+    for lit in [false, true] {
+        let (dir, mut spaces) = tracked_window((160, 44));
+        if lit {
+            let grid = window_screen(&spaces);
+            press(&mut spaces, place(&grid, "1 needs you", true));
+        } else {
+            let file = dir.path().join("notes.rs");
+            std::fs::write(&file, "fn main() {}\n").unwrap();
+            spaces.app_mut().open(&file).unwrap();
+        }
         spaces.app_mut().set_measure(Rc::new(
-            cellix_render::FontMeasure::new(CELL.0, CELL.1).with_type_row(36),
+            cellix_render::FontMeasure::new(16, 50).with_type_row(36),
         ));
-        let y = spaces.app().size().1 - 1;
-        assert_eq!(spaces.layer.as_ref().map(|l| l.tab), Some(Tab::Projects));
-        // The foot as the window draws it under the layer, which tells it what shows.
         window_screen(&spaces);
-        let (w, h) = spaces.app().size();
-        let mut grid = Grid::new(w, h, spaces.app().background());
-        spaces.app().draw_foot(&mut grid);
-        let theme = spaces.app().view.theme;
-        let region = (grid.regions().iter())
-            .find(|r| r.kind == RegionKind::StatusItem && r.label.as_deref() == Some("Compass"))
-            .expect("the item is a status item");
-        let fill = grid.paint[region.paint.0 as usize..region.paint.1 as usize]
-            .iter()
+        let grid = window_screen(&spaces);
+        let app = spaces.app();
+        let measure = app.view.measure.as_ref();
+        let font = Font {
+            size: 90,
+            ..Font::default()
+        };
+        let unit = cellix_render::UNIT as f32;
+        let ends = (grid.paint.iter())
             .find_map(|p| match p {
-                Paint::Panel { fill, .. } => *fill,
+                Paint::Text { x, text, .. } if text == "dev-box" => {
+                    Some(*x as f32 / unit + measure.width(text, font))
+                }
                 _ => None,
             })
-            .expect("lit, the item has a chip");
-        let stands = crate::theme::contrast(fill, theme.status.bg);
+            .unwrap_or_else(|| panic!("lit {lit}: the machine's name:\n{}", grid.text()));
+        let end = app.end_items().expect("placed by pixels");
+        let (first, _) = end.workspaces.expect("the Workspaces button first");
+        let air = crate::measures::columns(crate::measures::LINE_AIR, measure).unwrap();
+        let gap = crate::measures::columns(crate::measures::STATUS_ITEM_GAP, measure).unwrap();
         assert!(
-            stands >= crate::theme::STATUS_LIT,
-            "light {light}: the lit chip is {stands:.2} to 1 off the row"
+            (ends - end.words_end).abs() < 0.02,
+            "lit {lit}: the name ends at {ends}, the words' end is {}",
+            end.words_end
         );
-
-        let unit = cellix_render::UNIT as f32;
-        let Bounds { x, w, .. } = region.bounds;
-        let px = |v: i32| v as f32 / unit * CELL.0 as f32;
-        let (left, right) = (px(x), px(x + w));
-        let mut raster = SoftwareRasterizer::new(CELL.0, CELL.1)
-            .unwrap()
-            .with_type_row(36);
-        let image = raster.row(&grid, y);
-        let pixel = |x: usize, y: usize| {
-            let i = (y * image.width + x) * 3;
-            Rgb(image.rgb[i], image.rgb[i + 1], image.rgb[i + 2])
-        };
-        let inked = |x: usize| {
-            (0..image.height).any(|y| {
-                let Rgb(r, g, b) = pixel(x, y);
-                [theme.status.bg, fill].iter().all(|Rgb(gr, gg, gb)| {
-                    r.abs_diff(*gr).max(g.abs_diff(*gg)).max(b.abs_diff(*gb)) > 60
-                })
-            })
-        };
-        let columns: Vec<usize> = (left as usize..right as usize)
-            .filter(|x| inked(*x))
-            .collect();
-        let (ink_left, ink_right) = (columns[0] as f32, *columns.last().unwrap() as f32 + 1.0);
-        let (before, after) = (ink_left - left, right - ink_right);
         assert!(
-            (6.0..=10.0).contains(&before) && (6.0..=10.0).contains(&after),
-            "light {light}: {before} px before the mark, {after} px after the words"
+            (first + air - gap - ends).abs() < 0.02,
+            "lit {lit}: the name ends {} columns before the button's ink, a gap is {gap}",
+            first + air - ends
         );
     }
 }

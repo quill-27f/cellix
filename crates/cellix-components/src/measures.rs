@@ -17,6 +17,12 @@ pub const LINE_AIR: f32 = 8.0;
 pub const SELECTION_BAR_AIR: f32 = 12.0;
 /// Pixels between a dialog's last line, or control, and its row of buttons.
 pub const DIALOG_GAP: f32 = 24.0;
+/// Pixels from one of the status bar's items at its right end to the next, ink to ink: the
+/// Workspaces button, Compass's item, the bell, Settings and the power mark, the line before
+/// that mark either side, and the words before them. They stood 38 to 58 px apart (the
+/// ui-expert's review of the bar). Each item's chip keeps `LINE_AIR` round its ink, so chips
+/// stand this less twice that apart.
+pub const STATUS_ITEM_GAP: f32 = 40.0;
 
 /// One anatomy for every tab, a file's and the side pane's, in cells of 17 px, measured to
 /// the ink (0.11.0's final review, P12): from its edge to its mark's box, 15 px, so the mark's

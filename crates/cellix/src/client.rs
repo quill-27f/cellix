@@ -547,6 +547,16 @@ impl Space {
         }
     }
 
+    /// Where the words before the bar's items at its right end must end, in columns, where
+    /// those items are placed by pixels: None from a server, which says where they start in
+    /// cells.
+    pub fn status_words_end(&self) -> Option<f32> {
+        match self {
+            Self::Local(app) => app.end_items().map(|e| e.words_end),
+            Self::Remote(_) => None,
+        }
+    }
+
     pub fn status_full_room(&self) -> u16 {
         match self {
             Self::Local(app) => app.status_full_room(),
