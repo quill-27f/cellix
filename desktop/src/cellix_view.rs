@@ -8,6 +8,7 @@
 //! frame of the next link is a whole one, from a blank grid.
 
 mod input;
+pub(crate) mod offer;
 mod state_route;
 pub use input::Asked;
 use std::sync::{Arc, OnceLock};
@@ -190,6 +191,25 @@ pub struct CellixView {
     /// before the first report, so an empty list is never sent.
     #[cfg(target_os = "macos")]
     forwards_sent: Vec<(u16, u16)>,
+    /// The machine the workspace is on, as Desktop names it, or none for this one: what the
+    /// offer of a newer Cellix says it's ready on (#109).
+    pub(crate) offer_machine: Option<String>,
+    /// No offer while the workspace's server is being restarted.
+    pub(crate) offer_paused: bool,
+    /// Where the offer stands on the bar as last drawn.
+    offer_at: Option<offer::Placed>,
+    /// The offer was pressed: Desktop restarts the workspace's server.
+    pub(crate) restart_asked: bool,
+    /// The restart running, or waiting on the person, is the offer's: it starts Desktop's own
+    /// Cellix in the old one's place (`cellix server restart --start`).
+    pub(crate) offer_restarting: bool,
+    /// The offer's restart was done: a server older than Desktop's since is one an older
+    /// Cellix's window started again, which is said in the offer's place (`offer::again`).
+    pub(crate) offer_restarted: bool,
+    /// A press on the offer, whose release isn't the server's either.
+    offer_pressed: bool,
+    /// The bar's words measured as the rasterizer sets them, for the cells and font it has.
+    offer_measure: Option<((CellPixels, String), cellix_render::FontMeasure)>,
     #[cfg(target_os = "macos")]
     pub(crate) browser: crate::browser::Browser,
 }
@@ -248,6 +268,14 @@ impl CellixView {
             theme,
             remote,
             route: state_route::Route::new(),
+            offer_machine: None,
+            offer_paused: false,
+            offer_at: None,
+            restart_asked: false,
+            offer_pressed: false,
+            offer_restarting: false,
+            offer_restarted: false,
+            offer_measure: None,
             #[cfg(target_os = "macos")]
             forwards_sent: Vec::new(),
             pulls: crate::files::Pulls::new(crate::files::cache()),
@@ -408,6 +436,51 @@ impl CellixView {
                 crate::files::UpStep::Said(said) => self.heard.push(Heard::Said(said)),
             }
         }
+    }
+
+    /// Desktop's own version, which it installs on a workspace's machine: what the offer says
+    /// is ready (#109).
+    pub(crate) fn mine() -> &'static str {
+        env!("CARGO_PKG_VERSION")
+    }
+
+    /// Whether the workspace's server is older than Desktop's own Cellix, so its bar offers a
+    /// restart into it: once connected, and not while it's being restarted.
+    pub(crate) fn offers_newer(&self) -> bool {
+        !self.stale
+            && !self.offer_paused
+            && self
+                .welcome
+                .as_ref()
+                .is_some_and(|w| offer::offered(Self::mine(), &w.version))
+    }
+
+    /// The offer as last drawn: its words before Restart Server, and its row and columns.
+    #[cfg(any(test, feature = "visual"))]
+    pub(crate) fn offer_drawn(&self) -> Option<(&str, u16, u16, u16)> {
+        self.offer_at
+            .as_ref()
+            .map(|o| (o.said.as_str(), o.y, o.at, o.end))
+    }
+
+    /// What the offer's placing saw on the grid last received, for a test that finds none.
+    #[cfg(all(test, unix, feature = "cli-smoke"))]
+    pub(crate) fn offer_explained(&self) -> String {
+        match (&self.offer_measure, self.grid()) {
+            (Some((_, measure)), Some(grid)) => offer::explain(
+                grid,
+                measure,
+                &offer::words(Self::mine(), self.offer_machine.as_deref()),
+            ),
+            _ => "nothing measured".into(),
+        }
+    }
+
+    /// Whether `at`, on the grid, is on the offer as last drawn.
+    fn on_offer(&self, (x, y): (f32, f32)) -> bool {
+        self.offer_at.as_ref().is_some_and(|o| {
+            o.press && y.floor() as u16 == o.y && x >= f32::from(o.at) && x < f32::from(o.end)
+        })
     }
 
     pub(crate) fn native_browser(&self) -> bool {
@@ -735,6 +808,9 @@ impl CellixView {
                 | ServerMsg::Reply(_)
                 | ServerMsg::Transfer(_)
                 | ServerMsg::Workspace(_)
+                // Answers only the Shutdown of `cellix server restart`, which Desktop
+                // runs rather than sends.
+                | ServerMsg::Staying { .. }
                 | ServerMsg::Unknown => {}
                 // A Ports row's Stop forwarding: this window's tunnel cancels its route.
                 #[cfg(target_os = "macos")]
@@ -939,7 +1015,52 @@ impl CellixView {
         let Some(grid) = grid else {
             return;
         };
-        let shown = self.shown(grid);
+        let mut shown = self.shown(grid);
+        // An older server's bar has no offer of a newer Cellix: Desktop's own goes on it, on
+        // what the server left blank (#109).
+        self.offer_at = None;
+        if self.offers_newer() {
+            let family = self.settings.font.resolved().to_string();
+            let key = (layout.cell, family);
+            if self.offer_measure.as_ref().is_none_or(|(k, _)| *k != key) {
+                let CellPixels { width, row, line } = layout.cell;
+                let measure =
+                    cellix_render::FontMeasure::for_family(width, row, &key.1).with_type_row(line);
+                self.offer_measure = Some((key, measure));
+            }
+            let measure = &self.offer_measure.as_ref().unwrap().1;
+            let machine = self.offer_machine.as_deref();
+            let placed = match (&self.welcome, self.offer_restarted) {
+                (Some(welcome), true) => {
+                    offer::place_note(grid, measure, &offer::again(&welcome.version, machine))
+                }
+                _ => offer::place(grid, measure, &offer::words(Self::mine(), machine)),
+            };
+            if let Some(placed) = placed {
+                let theme = cellix_components::theme::Theme::named(Some(if self.light {
+                    "light"
+                } else {
+                    "dark"
+                }));
+                let hovered = !self.stale
+                    && placed.press
+                    && self.last_pointer.is_some_and(|(x, y)| {
+                        y.floor() as u16 == placed.y
+                            && x >= f32::from(placed.at)
+                            && x < f32::from(placed.end)
+                    });
+                let mut with = shown.take().unwrap_or_else(|| grid.clone());
+                offer::draw(
+                    &mut with,
+                    measure,
+                    &placed,
+                    (theme.text.fg, theme.accent),
+                    hovered,
+                );
+                shown = Some(with);
+                self.offer_at = Some(placed);
+            }
+        }
         self.paint.motion = self.motion;
         #[cfg(feature = "visual")]
         if std::env::var_os("EFRAME_SCREENSHOT_TO").is_some() {
@@ -1032,7 +1153,7 @@ impl CellixView {
         self.blink_since = Instant::now();
     }
 
-    #[cfg(any(all(test, unix, feature = "cli-smoke"), all(feature = "visual", unix)))]
+    #[cfg(any(test, all(feature = "visual", unix)))]
     pub fn layout(&self) -> Option<Layout> {
         self.layout
     }
@@ -1042,6 +1163,28 @@ impl CellixView {
 mod tests {
     use super::*;
     use egui::vec2;
+
+    /// The offer waits while the server is being restarted, and while the link to it is stale:
+    /// its words would be the server that's going's (#109 review).
+    #[test]
+    fn the_offer_waits_while_the_server_restarts_and_while_the_link_is_stale() {
+        let mut view = CellixView::new(Some("dark".into()), false);
+        view.welcome = Some(Welcome {
+            major: cellix_wire::MAJOR,
+            minor: cellix_wire::MINOR,
+            version: "0.38.0".into(),
+            runtime: "runtime-orchard".into(),
+            view: 1,
+            folder: "/orchard".into(),
+        });
+        view.stale = false;
+        assert!(view.offers_newer());
+        view.offer_paused = true;
+        assert!(!view.offers_newer(), "offered while its server restarts");
+        view.offer_paused = false;
+        view.stale = true;
+        assert!(!view.offers_newer(), "offered on a stale link");
+    }
 
     /// What is said to the person since last asked.
     fn said(view: &mut CellixView) -> Vec<String> {
