@@ -8,6 +8,7 @@
 //! takes an area from `layout`, draws there, adds its hits, and says what it watches.
 
 mod chrome;
+mod compass;
 mod finding;
 mod palette;
 mod pane;
@@ -15,6 +16,7 @@ mod prediction;
 mod program;
 mod question;
 mod side;
+mod suggesting;
 mod tree;
 
 use std::collections::HashMap;
@@ -24,6 +26,7 @@ use cellix_wire::state::{Act, Action, Lines, ObjectId, Refused, Reply, SHELL, To
 use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind, Pointer};
 
 pub use chrome::Chrome;
+pub use compass::CompassPart;
 pub use finding::Finding;
 pub use palette::Palette;
 pub use pane::{DocView, Pane, Place};
@@ -31,6 +34,7 @@ pub use prediction::{Pending, Prediction};
 pub use program::{Named, ProgramPart, Said};
 pub use question::Asking;
 pub use side::{Side, SideArea};
+pub use suggesting::Suggesting;
 pub use tree::{Item, Pressed, Tree};
 
 use super::replica::{Applied, Doc, Replica};
@@ -79,8 +83,17 @@ pub enum Hit {
     Program(ObjectId),
     /// The line between the editor and the side pane, dragged to size it.
     SideLine,
+    /// Compass's button at the status row's right end.
+    CompassButton,
+    /// The Compass page's tab, and its ×.
+    CompassTab,
+    CompassClose,
+    /// A control on the Compass page, by its place among those it last drew.
+    Compass(usize),
     /// The Find bar over the file (1.33).
     Find,
+    /// The list of words at the caret (1.33).
+    Suggest,
 }
 
 /// What the window hands its client.
@@ -153,8 +166,12 @@ pub struct Window {
     pub side: Side,
     /// The command palette, over the window while it's open.
     pub palette: Palette,
+    /// Compass's page, this window's own tab over the panes while it's open (1.32).
+    pub compass: CompassPart,
     /// Find in the file in front, while its bar shows (1.33).
     pub finding: Option<Finding>,
+    /// Words that complete the one being typed, while asked for or shown (1.33).
+    pub suggesting: Option<Suggesting>,
     /// Where it stood on the server before, to stand there again once this one lists its
     /// tabs.
     kept: Option<Kept>,
@@ -175,6 +192,8 @@ pub struct Window {
 
 /// The first minor whose server takes `OpenFrom`.
 const OPEN_FROM_MINOR: u16 = 33;
+/// The first minor whose server takes `AnswerSeen`.
+const ANSWER_SEEN_MINOR: u16 = 35;
 
 /// The most input that waits for lines; past it, it's dropped and the window says so.
 const WAITING_MOST: usize = 4096;
@@ -237,7 +256,9 @@ impl Window {
             asking: Asking::default(),
             side: Side::default(),
             palette: Palette::default(),
+            compass: CompassPart::default(),
             finding: None,
+            suggesting: None,
             kept: None,
             waiting: Vec::new(),
             waiting_for: None,
@@ -488,6 +509,7 @@ impl Window {
         }
         self.go(replica);
         self.found(replica, applied);
+        self.suggested(replica, applied);
         for id in &applied.dropped {
             self.watched.remove(id);
         }
@@ -496,6 +518,12 @@ impl Window {
         // What a program copied after this window's key or press (1.30).
         out.extend((applied.copies.iter()).map(|(_, text)| Out::Clipboard(text.clone())));
         out.extend(self.replay(replica));
+        if applied.compass {
+            if replica.compass.is_none() {
+                self.compass.page = None;
+            }
+            out.extend(self.compass_wants(replica));
+        }
         self.clamp(replica);
         out.extend(self.watch(replica));
         out
@@ -744,16 +772,24 @@ impl Window {
         if let Some(area) = layout.tree {
             (self.tree).draw(look, replica, area, hover, grid, &mut self.hits);
         }
-        (self.chrome).draw_tabs(
-            look,
-            replica,
-            active,
-            layout.tabs,
-            hover,
-            grid,
-            &mut self.hits,
-        );
+        // Compass's page, while it's open, is the tab in front and has the panes' room.
+        let compass = self.draw_compass(look, replica, &layout, grid);
+        if !compass {
+            (self.chrome).draw_tabs(
+                look,
+                replica,
+                active,
+                layout.tabs,
+                hover,
+                grid,
+                &mut self.hits,
+            );
+        }
         for (i, area) in layout.panes.iter().enumerate() {
+            if compass {
+                self.panes[i].set_area(*area);
+                continue;
+            }
             let Some(id) = self.panes[i].doc else {
                 self.panes[i].set_area(*area);
                 if let Some((path, _)) = &self.panes[i].gone {
@@ -800,7 +836,7 @@ impl Window {
         // As the frame route's status row: what's said at the left, where the caret is at the
         // right, and no path, which the tab names.
         let mut caret = String::new();
-        if active.is_some() {
+        if active.is_some() && !compass {
             let view = self.panes[self.focus].view();
             let (line, column) = view.caret;
             // An edit the server hasn't answered yet.
@@ -821,12 +857,30 @@ impl Window {
             said.push("Waiting for the file's lines…");
         }
         let said = said.join("  ");
-        self.chrome
-            .draw_status(look, &said, &caret, layout.status, grid);
-        // Over the file, as the frame route's, and pressed before what's under it.
-        if let Some(area) = self.find_area() {
+        // Compass's button at the right end, which the words keep clear of.
+        let button = self.compass_button_width(replica, measure);
+        (self.chrome).draw_status(look, (&said, &caret, button), layout.status, grid);
+        if button > 0 {
+            let end = self.chrome.status_end(layout.status);
+            let row = (end, button, layout.status.y);
+            self.draw_compass_button(look, replica, row, grid);
+        }
+        // Over the file, as the frame route's, and pressed before what's under it; not over
+        // Compass's page, which has the file's room while it's open.
+        if !compass && let Some(area) = self.find_area() {
             self.draw_find(look, grid);
             self.hits.insert(0, (area, Hit::Find));
+        }
+        // At the caret, over the file and its find bar, as on frames.
+        if let Some(area) = self.suggest_area()
+            && let Some(suggesting) = &self.suggesting
+        {
+            let items: Vec<(&str, &str)> = (suggesting.items.iter())
+                .map(|s| (s.label.as_str(), s.kind.label()))
+                .collect();
+            let list = (items.as_slice(), suggesting.selected);
+            crate::suggest::draw(grid, area, list, self.hover, &theme);
+            self.hits.insert(0, (area, Hit::Suggest));
         }
         let hover = self.hover.map(|(x, _)| (x, self.pointer.1));
         let screen = self.palette_screen(measure);
@@ -882,6 +936,10 @@ impl Window {
             {
                 Pointer::Pointer
             }
+            // Compass's page, over the panes, has no text to place a caret in.
+            None if self.compass.is_open() && Self::compass_area(&layout).is_some_and(over) => {
+                Pointer::Default
+            }
             None if layout.panes.iter().any(|p| over(*p))
                 || layout.side.is_some_and(|s| over(s.body)) =>
             {
@@ -906,7 +964,18 @@ impl Window {
     /// Takes the person's input, placed with the client's `measure`, as the window was drawn.
     /// What was last drawn is on the person's screen now: a question in it can be answered.
     pub fn presented(&mut self) {
-        self.asking.presented();
+        self.presented_at(std::time::Instant::now());
+    }
+
+    /// What was last drawn went on the person's screen at `now` (`presented`).
+    pub fn presented_at(&mut self, now: std::time::Instant) {
+        self.asking.presented(now);
+    }
+
+    /// The screen shows none of this window now, behind another or covered: a question in
+    /// it waits to be presented again.
+    pub fn unseen(&mut self) {
+        self.asking.unseen();
     }
 
     /// Text pasted: typed into the file, but never an answer to the question, as a frame
@@ -946,6 +1015,11 @@ impl Window {
         }
         if self.palette.is_open() {
             let mut out = self.palette_input(replica, input, measure);
+            out.extend(self.watch(replica));
+            return out;
+        }
+        // Compass's page's, while it's open: its keys never edit the file under it.
+        if let Some(mut out) = self.compass_input(replica, input, measure) {
             out.extend(self.watch(replica));
             return out;
         }
@@ -1159,7 +1233,11 @@ impl Window {
     }
 
     fn take_input(&mut self, replica: &mut Replica, input: &Input) -> Vec<Out> {
-        match input {
+        // The list at the caret takes its keys and presses first (1.33).
+        if let Some(out) = self.suggest_input(replica, input) {
+            return out;
+        }
+        let mut out = match input {
             Input::Text(text) => self.type_text(replica, text),
             Input::Key { key, mods, .. } => self.key(replica, *key, *mods),
             Input::Mouse {
@@ -1169,7 +1247,12 @@ impl Window {
                 steps,
                 mods,
             } => self.mouse(replica, *kind, (*x, *y), *steps, *mods),
+        };
+        // Input that waits for lines is followed once it's taken.
+        if !self.blocked {
+            out.extend(self.follow_typing(replica, input));
         }
+        out
     }
 
     /// Input while the workspace asks its question: it takes every key and press, as a frame
@@ -1199,6 +1282,12 @@ impl Window {
             },
         };
         match answer {
+            // Read now: how long the question had stood, for a server that times it (1.35).
+            Some((id, index)) if replica.minor >= ANSWER_SEEN_MINOR => {
+                let ms = self.asking.stood();
+                let index = index as u32;
+                self.act_on(replica, id, Action::AnswerSeen { index, ms })
+            }
             Some((id, index)) => self.act_on(replica, id, Action::Answer(index as u32)),
             None => Vec::new(),
         }
@@ -1213,6 +1302,8 @@ impl Window {
                     Vec::new()
                 }
                 Key::Char('f' | 'F') => self.open_find(replica),
+                // Complete, as on frames.
+                Key::Char(' ') if mods.ctrl => self.ask_suggestions(replica, true),
                 Key::Char('s') => self.act(replica, Action::Save),
                 Key::Char('w') => self.act(replica, Action::Close),
                 Key::Char('c') => self.copy(replica).into_iter().collect(),
@@ -1334,10 +1425,19 @@ impl Window {
                 Some(Hit::Close(id)) => self.act_on(replica, id, Action::Close),
                 Some(Hit::Entry(row)) => {
                     match self.tree.press(replica, row, (mods.ctrl, mods.shift)) {
-                        Some(Pressed::File(path)) => self.open(replica, path),
+                        // The file comes in front of Compass's page, which closes.
+                        Some(Pressed::File(path)) => {
+                            let mut out = self.close_compass();
+                            out.extend(self.open(replica, path));
+                            out
+                        }
                         _ => Vec::new(),
                     }
                 }
+                // Compass's own, which `compass_input` took first.
+                Some(
+                    Hit::CompassButton | Hit::CompassTab | Hit::CompassClose | Hit::Compass(_),
+                ) => Vec::new(),
                 Some(Hit::Text { pane, line, column }) => {
                     self.focus = pane;
                     self.panes[pane].place((line, column), mods.shift);
@@ -1345,7 +1445,9 @@ impl Window {
                 }
                 // The side pane's own, which `side_input` took first, and the bar's, which
                 // `find_input` did.
-                Some(Hit::Program(_) | Hit::SideLine | Hit::Find) | None => Vec::new(),
+                Some(Hit::Program(_) | Hit::SideLine | Hit::Find | Hit::Suggest) | None => {
+                    Vec::new()
+                }
             },
             MouseKind::Drag => {
                 if let Some(Hit::Text { pane, line, column }) = self.hit(at.0, at.1)

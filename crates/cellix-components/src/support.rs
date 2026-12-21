@@ -112,6 +112,7 @@ impl Client {
             | C::CloseTab
             | C::NextTab
             | C::PreviousTab
+            | C::ShowTab(_)
             | C::SplitPane
             | C::FocusNextPane
             | C::ToggleSidebar

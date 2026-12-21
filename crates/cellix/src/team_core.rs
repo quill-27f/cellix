@@ -633,6 +633,18 @@ fn terminal_index(sessions: &[Session], name: &str) -> Option<usize> {
 }
 
 /// Refuses typing in, or stopping, one of the person's terminals.
+/// What an agent is told when it asks to stop something an earlier Cellix left running: only
+/// the person stops that, asked first.
+fn left_earlier(name: &str) -> Answer {
+    Answer::fail(
+        code::USAGE,
+        format!(
+            "{name} was left running by an earlier Cellix, so only the person can stop it: ask \
+             them to close its tab"
+        ),
+    )
+}
+
 fn not_yours(name: &str) -> Answer {
     Answer::fail(
         code::USAGE,
@@ -888,10 +900,15 @@ impl Team {
             }
             Call::Stop { name } => match member_index(sessions, &name) {
                 Some(index) => {
-                    sessions[index].stop();
-                    let by = caller.as_deref().unwrap_or("an agent");
-                    self.say(format!("{name} was stopped by {by}"));
-                    answer(&reply, Answer::ok(json!({"stopped": name})));
+                    // Left by an earlier Cellix, it runs on: only the person stops it,
+                    // closing its tab (`Session::runs_on`).
+                    if sessions[index].stop() {
+                        let by = caller.as_deref().unwrap_or("an agent");
+                        self.say(format!("{name} was stopped by {by}"));
+                        answer(&reply, Answer::ok(json!({"stopped": name})));
+                    } else {
+                        answer(&reply, left_earlier(&name));
+                    }
                 }
                 None => answer(&reply, not_found(&name)),
             },
@@ -1793,18 +1810,14 @@ impl Team {
                 continue;
             }
             let session = &mut sessions[index];
-            match &mut session.member {
-                // On its own now, it has a tab of its own.
-                Some(member) if member.outlive => {
-                    member.parent = None;
-                    session.tabbed = true;
-                }
-                _ if !session.exited => {
-                    session.stop();
-                    let name = session.called().unwrap_or_default().to_string();
-                    self.say(format!("{name} ended with {parent}, which started it"));
-                }
-                _ => {}
+            // On its own now, it has a tab of its own.
+            if let Some(member) = session.member.as_mut().filter(|m| m.outlive) {
+                member.parent = None;
+                session.tabbed = true;
+            // Left by an earlier Cellix, it runs on, and that's said (`Session::runs_on`).
+            } else if !session.exited && session.stop() {
+                let name = session.called().unwrap_or_default().to_string();
+                self.say(format!("{name} ended with {parent}, which started it"));
             }
         }
     }

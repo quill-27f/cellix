@@ -195,6 +195,8 @@ fn over_ssh_desktop_opens_downloads_and_uploads_files() {
         term,
         ctx: Context::default(),
         pointer: None,
+        // The workspace runs on the far machine, which the fixture clears.
+        _stop: None,
     };
     w.until("drew the far files", |t| t.contains("été notes 1.txt"));
 

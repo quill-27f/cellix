@@ -101,8 +101,13 @@ impl CellixView {
             state::Client::resuming(size, kept)
         });
         let snapshot = matches!(msg, ServerMsg::Snapshot(_));
+        let start = matches!(msg, ServerMsg::StateStart(_));
         let problems = client.problems.len();
         let out = client.take(msg);
+        // A new window, which opens Compass's page where the server's view has it open.
+        if start && self.summary.as_ref().is_some_and(|s| s.compass) {
+            client.window.show_compass(&client.replica, true);
+        }
         if snapshot && client.started() && client.problems.len() == problems {
             self.stale = false;
             route.shown = true;
@@ -164,6 +169,15 @@ impl CellixView {
         }
     }
 
+    /// Opens or closes the window's Compass page as the server's view has it, as Desktop's
+    /// Show Compass left it there.
+    pub(super) fn state_compass(&mut self, open: bool) {
+        if let Some(client) = &mut self.route.client {
+            client.window.show_compass(&client.replica, open);
+            self.route.dirty = true;
+        }
+    }
+
     /// The window's new size, and the lines it now wants.
     pub(super) fn state_resize(&mut self) {
         let size = self.window_size();
@@ -187,6 +201,14 @@ impl CellixView {
             && let Some(client) = &mut self.route.client
         {
             client.presented();
+        }
+    }
+
+    /// Not painted since the last poll, behind or minimised: a state window's question in it
+    /// stands unseen, its time starting again at the next paint.
+    pub(super) fn state_unseen(&mut self) {
+        if let Some(client) = &mut self.route.client {
+            client.unseen();
         }
     }
 

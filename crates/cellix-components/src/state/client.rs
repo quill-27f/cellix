@@ -143,6 +143,11 @@ impl Client {
         self.window.presented();
     }
 
+    /// The screen shows none of this window now (`Window::unseen`).
+    pub fn unseen(&mut self) {
+        self.window.unseen();
+    }
+
     /// The pointer's shape over what's under it, as the frame route's server would say it.
     pub fn pointer(&self) -> cellix_wire::Pointer {
         self.window.pointer(&self.replica)

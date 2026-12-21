@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cellix_wire::state::{
     Change, Chunk, Delta, Folder, Head, Lines, Match, Object, ObjectId, Question, Run, Shell,
-    Snapshot, Start, Watch, break_ends, ends_with_break, without_break,
+    Snapshot, Start, Suggestion, Watch, break_ends, ends_with_break, without_break,
 };
 
 mod folders;
@@ -572,6 +572,9 @@ pub struct Applied {
     pub opened: Option<(ObjectId, Option<u32>)>,
     /// Documents whose Find matches came (1.33).
     pub searched: Vec<ObjectId>,
+    /// Words that complete the one before a document's caret, best first, and how many
+    /// characters before it a picked one replaces, as the server said last (1.33).
+    pub suggested: Option<(ObjectId, Vec<Suggestion>, u32)>,
     /// The batch's splices in order, for the window's own unconfirmed edits to follow.
     pub splices: Vec<Splice>,
 }
@@ -1080,6 +1083,9 @@ impl Replica {
                 }
                 Change::Copy { id, text } => applied.copies.push((id, text)),
                 Change::Opened { id, line } => applied.opened = Some((id, line)),
+                Change::Suggestions { id, typed, items } => {
+                    applied.suggested = Some((id, items, typed));
+                }
                 Change::Matches {
                     id,
                     revision,

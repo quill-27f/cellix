@@ -520,3 +520,65 @@ fn a_dragged_tabs_bar_stands_clear_of_the_sheets_line() {
         "{before} px from the line to the bar at {from}..{to}, {after} from the bar to the mark"
     );
 }
+
+fn ctrl_number(app: &mut App, n: u8) {
+    app.handle(Event::Key(cellix_input::KeyEvent {
+        key: cellix_input::Key::Number(n),
+        mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+    }));
+}
+
+/// As VS Code on a Mac: Ctrl+2 shows the file's second tab, Ctrl+9 its last, and a number past
+/// the last tab does nothing.
+#[test]
+fn ctrl_and_a_number_shows_that_tab_and_ctrl_9_the_last() {
+    let (_dir, mut app) = many_files(5, (120, 24));
+    assert_eq!(app.active(), 4);
+    ctrl_number(&mut app, 2);
+    assert_eq!(app.active(), 1);
+    ctrl_number(&mut app, 1);
+    assert_eq!(app.active(), 0);
+    ctrl_number(&mut app, 9);
+    assert_eq!(app.active(), 4, "the last, not the ninth");
+    ctrl_number(&mut app, 3);
+    assert_eq!(app.active(), 2);
+    ctrl_number(&mut app, 8);
+    assert_eq!(app.active(), 2, "past the last tab: nothing");
+    assert!(!app.can_run(Command::ShowTab(8)));
+    assert!(app.can_run(Command::ShowTab(5)));
+    assert!(app.can_run(Command::ShowTab(9)));
+}
+
+/// A file's tab says which key shows it when the pointer rests on it: Ctrl+2 on the second, and
+/// Ctrl+9 on the last of more than eight, which no other tab past the eighth has.
+#[test]
+fn a_file_tab_names_the_key_that_shows_it() {
+    let (_dir, mut app) = many_files(10, (200, 24));
+    let area = app.tabs_area();
+    let at = |app: &App, n: usize| {
+        let (tabs, ..) = app.tab_strip();
+        let (_, at, width) = *tabs.iter().find(|t| t.0 == n).expect("in view");
+        (at + width / 2, area.y)
+    };
+    for (n, key) in [(0usize, "Ctrl+1"), (1, "Ctrl+2"), (7, "Ctrl+8")] {
+        app.show_tab(n);
+        let (x, y) = at(&app, n);
+        wheel(&mut app, MouseKind::Move, x, y);
+        assert!(screen(&app).text().contains(key), "{key}");
+    }
+    app.show_tab(9);
+    let (x, y) = at(&app, 9);
+    wheel(&mut app, MouseKind::Move, x, y);
+    assert!(screen(&app).text().contains("Ctrl+9"));
+    app.show_tab(8);
+    let (x, y) = at(&app, 8);
+    wheel(&mut app, MouseKind::Move, x, y);
+    let text = screen(&app).text();
+    assert!(
+        !text.contains("Ctrl+9"),
+        "the ninth of ten has no key: {text}"
+    );
+}

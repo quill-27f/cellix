@@ -12,6 +12,23 @@ pub(super) struct Workspace {
     pub(super) term: Terminal,
     pub(super) ctx: Context,
     pub(super) pointer: Option<Pos2>,
+    /// Last, so it's dropped after the window is.
+    pub(super) _stop: Option<crate::tests::StopWhatRuns>,
+}
+
+/// Stops the workspace's server through the CLI with the test's own environment, and then
+/// what's held in its cache (`crate::tests::StopWhatRuns`).
+pub(super) fn stop(home: &Path, folder: &Path) -> crate::tests::StopWhatRuns {
+    crate::tests::StopWhatRuns::new(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/debug/cellix"),
+        vec![
+            ("HOME", home.to_owned()),
+            ("XDG_CACHE_HOME", home.to_owned()),
+            ("CELLIX_APART", "session".into()),
+        ],
+        vec![folder.to_owned()],
+        home.to_owned(),
+    )
 }
 
 /// A workspace on `folder` drawn directly, as Desktop opens one, with `shell` as its Terminal:
@@ -70,6 +87,7 @@ pub(super) fn workspace(home: &Path, folder: &Path, shell: &Path, remote: bool) 
         term,
         ctx: Context::default(),
         pointer: None,
+        _stop: Some(stop(home, folder)),
     }
 }
 
@@ -408,6 +426,7 @@ fn in_desktops_terminal_the_pointer_follows_cellix_and_ctrl_or_cmd_click_opens_a
         term,
         ctx: Context::default(),
         pointer: None,
+        _stop: Some(stop(&home, &folder)),
     };
     let row = w.painted("drew the files", "notes.txt", 2);
     w.hover(row, Modifiers::NONE, CursorIcon::PointingHand, "a file row");
@@ -480,6 +499,8 @@ fn shell_panel(folder: &Path, script: &Path, remote: bool) -> Workspace {
         term,
         ctx: Context::default(),
         pointer: None,
+        // A shell of its own, which ends with it.
+        _stop: None,
     }
 }
 
