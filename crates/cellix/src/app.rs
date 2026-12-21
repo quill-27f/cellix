@@ -30311,12 +30311,12 @@ impl App {
     /// The file's details at the bar's right end, `right` being `shown` as one line, ending
     /// at `right_end`. Among them the zoom's words are a button: lit under the pointer and
     /// while their menu is open, as the branch is, and kept for a press to find.
-    /// What fills a status item's chip: the tint while what it opens shows, and the hover's
+    /// What fills a status item's chip: the lit tint while what it opens shows, and the hover's
     /// colour under the pointer, except in Desktop, which lights what's under its own pointer
     /// over the item's region at once (to-do 121). None otherwise.
     fn status_fill(&self, hovered: bool, showing: bool) -> Option<Rgb> {
         if showing {
-            Some(self.view.theme.tint)
+            Some(self.view.theme.status_lit())
         } else if hovered && !self.view.desktop {
             Some(self.view.theme.row_hover)
         } else {

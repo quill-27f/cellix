@@ -108,6 +108,10 @@ fn shifted(color: Rgb, by: (i16, i16, i16)) -> Rgb {
 
 /// VS Code's Modern themes, since that's the look people already know. Surfaces are quiet
 /// and the accent is kept for what's active.
+/// How far a lit status item's chip stands off the status row, as a contrast ratio: a
+/// little over what the hover's does in the dark theme (1.16), so lit and pointed at differ.
+pub const STATUS_LIT: f32 = 1.35;
+
 impl Theme {
     /// Text a tracked change adds: dark, the green of what's added.
     pub fn inserted(&self) -> Rgb {
@@ -132,6 +136,18 @@ impl Theme {
     pub fn failed_tint(&self) -> Rgb {
         let share = if self.is_light() { 0.12 } else { 0.16 };
         mix(self.text.bg, self.deleted(), share)
+    }
+
+    /// What a status item's chip stands on while what it opens shows: the tint, deepened
+    /// toward the accent where it would be all but the status row's own colour. The light
+    /// theme's tint was 1.14 to 1 on the row, no more than the hover's 1.11 (the ui-expert's
+    /// review of Compass's item); the dark theme's is 1.96 and stays as it is.
+    pub fn status_lit(&self) -> Rgb {
+        let ground = self.status.bg;
+        (0..=50)
+            .map(|step| mix(self.tint, self.accent, step as f32 / 100.0))
+            .find(|lit| contrast(*lit, ground) >= STATUS_LIT)
+            .unwrap_or_else(|| mix(self.tint, self.accent, 0.5))
     }
 
     /// The word on that chip: the failed colour, deepened where it would read under 4.5 to 1

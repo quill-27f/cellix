@@ -4997,3 +4997,78 @@ fn a_recommendation_is_given_to_an_agent_from_its_one_button() {
     assert_eq!(item.state, cellix_review::todos::State::Doing);
     assert_eq!(item.owner, app.dock.session_label(0));
 }
+
+/// The ui-expert's review of the state route's Compass (scene 340), which drew it as this
+/// item is drawn: lit, while All projects shows, its fill was all but the status row's own
+/// in the light theme, and it was sized wider than it holds, 10 px before its mark and 54
+/// after its words. Lit, it stands off the row in both themes, and the chip keeps the air
+/// rule's 8 px each side of its ink, a pixel or two either way for a letter's bearing.
+#[test]
+fn the_bar_items_lit_chip_shows_and_fits_what_it_holds() {
+    use cellix_render::{Bounds, Paint, RegionKind, Rgb};
+    use cellix_render::{Rasterizer, SoftwareRasterizer};
+    use std::rc::Rc;
+    const CELL: (usize, usize) = (16, 50);
+    for light in [false, true] {
+        let (_dir, mut spaces) = tracked_window((160, 44));
+        spaces.app_mut().view.theme = crate::theme::Theme::named(light.then_some("light"));
+        let grid = window_screen(&spaces);
+        press(&mut spaces, place(&grid, "1 needs you", true));
+        spaces.app_mut().set_measure(Rc::new(
+            cellix_render::FontMeasure::new(CELL.0, CELL.1).with_type_row(36),
+        ));
+        let y = spaces.app().size().1 - 1;
+        assert_eq!(spaces.layer.as_ref().map(|l| l.tab), Some(Tab::Projects));
+        // The foot as the window draws it under the layer, which tells it what shows.
+        window_screen(&spaces);
+        let (w, h) = spaces.app().size();
+        let mut grid = Grid::new(w, h, spaces.app().background());
+        spaces.app().draw_foot(&mut grid);
+        let theme = spaces.app().view.theme;
+        let region = (grid.regions().iter())
+            .find(|r| r.kind == RegionKind::StatusItem && r.label.as_deref() == Some("Compass"))
+            .expect("the item is a status item");
+        let fill = grid.paint[region.paint.0 as usize..region.paint.1 as usize]
+            .iter()
+            .find_map(|p| match p {
+                Paint::Panel { fill, .. } => *fill,
+                _ => None,
+            })
+            .expect("lit, the item has a chip");
+        let stands = crate::theme::contrast(fill, theme.status.bg);
+        assert!(
+            stands >= crate::theme::STATUS_LIT,
+            "light {light}: the lit chip is {stands:.2} to 1 off the row"
+        );
+
+        let unit = cellix_render::UNIT as f32;
+        let Bounds { x, w, .. } = region.bounds;
+        let px = |v: i32| v as f32 / unit * CELL.0 as f32;
+        let (left, right) = (px(x), px(x + w));
+        let mut raster = SoftwareRasterizer::new(CELL.0, CELL.1)
+            .unwrap()
+            .with_type_row(36);
+        let image = raster.row(&grid, y);
+        let pixel = |x: usize, y: usize| {
+            let i = (y * image.width + x) * 3;
+            Rgb(image.rgb[i], image.rgb[i + 1], image.rgb[i + 2])
+        };
+        let inked = |x: usize| {
+            (0..image.height).any(|y| {
+                let Rgb(r, g, b) = pixel(x, y);
+                [theme.status.bg, fill].iter().all(|Rgb(gr, gg, gb)| {
+                    r.abs_diff(*gr).max(g.abs_diff(*gg)).max(b.abs_diff(*gb)) > 60
+                })
+            })
+        };
+        let columns: Vec<usize> = (left as usize..right as usize)
+            .filter(|x| inked(*x))
+            .collect();
+        let (ink_left, ink_right) = (columns[0] as f32, *columns.last().unwrap() as f32 + 1.0);
+        let (before, after) = (ink_left - left, right - ink_right);
+        assert!(
+            (6.0..=10.0).contains(&before) && (6.0..=10.0).contains(&after),
+            "light {light}: {before} px before the mark, {after} px after the words"
+        );
+    }
+}

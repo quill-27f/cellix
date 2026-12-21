@@ -9100,6 +9100,13 @@
     "passes": true
   },
   {
+    "id": "compass-bar-item-lit-and-fitted",
+    "milestone": 19,
+    "title": "Lit while All projects shows, the bar's Compass item stands off the status bar in the light theme as in the dark, and its chip keeps 8 px either side of what it holds",
+    "test": "the_bar_items_lit_chip_shows_and_fits_what_it_holds",
+    "passes": true
+  },
+  {
     "id": "compass-project-map",
     "milestone": 19,
     "title": "A project's row opens its page, whose map's marks show each event's detail and evidence",

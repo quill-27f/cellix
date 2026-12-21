@@ -150,6 +150,7 @@ EXPECT = {
     "141-notifications-hover": "NEEDS YOU",
     "142-notifications-filter": "NEEDS YOU",
     "143-workspaces": "Every folder Cellix keeps",
+    "143-workspaces-light": "Every folder Cellix keeps",
     "144-workspaces-narrow": "New Workspace",
     "15-settings-appearance": "Changes apply",
     "150-task-page": "test run",
@@ -1028,7 +1029,7 @@ def workspaces(scratch):
              "146-bell-needs-you-light", "105-new-workspace-hover", "106-folder-finder", "107-folder-path",
              "107-folder-create", "107-folder-create-light", "107-folder-cant",
              "101-workspace-hover", "140-notifications", "141-notifications-hover",
-             "142-notifications-filter", "143-workspaces", "144-workspaces-narrow",
+             "142-notifications-filter", "143-workspaces", "143-workspaces-light", "144-workspaces-narrow",
              "147-settings-foot-workspaces", "147-settings-foot-two-rows",
              "102-stopped-card", "103-running-here", "104-logout-card"]
     # Notes had a terminal when the machine went down.
@@ -1100,6 +1101,7 @@ def workspaces(scratch):
     # open, the one that stopped with the machine, and a new one's card.
     every = [*told, ["click", *FOOT("⊞", 0)], ["until", "Every folder"], ["wait", 0.8]]
     shoot("143-workspaces", every, CODE_FILE, size="150x44", **space)
+    shoot("143-workspaces-light", every, CODE_FILE, size="150x44", background="eff1f5", **space)
     # Narrow, two cards to a row.
     shoot("144-workspaces-narrow", [*told, *command("Show Workspaces"), ["until", "New Workspace"],
                                     ["wait", 0.8]], CODE_FILE, size="100x40", **space)
@@ -3141,6 +3143,7 @@ def compass_scenes(scratch):
     the foot, and in a narrow window; a project's map with a mark in detail, its decisions,
     and its plan then and now; and the bar's item in a narrow window. The home's tracking is taken out again after, so no other scene has the item."""
     names = ["200-compass-side-untracked", "201-compass-side-tracked", "202-compass-all",
+             "202-compass-all-light", "202-compass-notifications-light", "206-compass-bar-narrow-lit",
              "202-compass-notifications",
              "203-compass-map", "261-compass-page-sidebar-hidden", "262-compass-page-narrow",
              "204-compass-decisions", "205-compass-plan", "206-compass-bar-narrow",
@@ -3182,6 +3185,11 @@ def compass_scenes(scratch):
     shoot("202-compass-all", [["until", " need"], ["wait", 1.0], ["click", *FOOT("◈", 0)],
                               ["until", "WHERE EACH ONE IS"], ["wait", 0.6]],
           cwd=atlas, size="150x44", expect="WHERE EACH ONE IS")
+    # Lit, the item's chip stands off the light bar too (the ui-expert's review of 340).
+    compass_home(tracked)
+    shoot("202-compass-all-light", [["until", " need"], ["wait", 1.0], ["click", *FOOT("◈", 0)],
+                                    ["until", "WHERE EACH ONE IS"], ["wait", 0.6]],
+          cwd=atlas, size="150x44", background="eff1f5", expect="WHERE EACH ONE IS")
     # What Compass has for you is in Notifications with what the agents ask, from the bell,
     # under each project's name; the pointer on one says what a press does, and it has no ×.
     compass_home(tracked)
@@ -3189,6 +3197,10 @@ def compass_scenes(scratch):
                                         ["until", "NEEDS YOU"], ["wait", 0.6],
                                         ["move", *ON("noted, for your yes")], ["wait", 0.4]],
           cwd=atlas, size="150x44", expect="Open in Compass")
+    compass_home(tracked)
+    shoot("202-compass-notifications-light", [["until", " need"], ["wait", 1.0], ["click", *FOOT("◬", 0)],
+                                              ["until", "NEEDS YOU"], ["wait", 0.6]],
+          cwd=atlas, size="150x44", background="eff1f5", expect="NEEDS YOU")
     compass_home(tracked)
     shoot("215-compass-all-narrow", [["until", "◈"], ["wait", 1.0], ["click", *FOOT("◈", 0)],
                                      ["until", "WHERE EACH ONE IS"], ["wait", 0.6]],
@@ -3218,6 +3230,11 @@ def compass_scenes(scratch):
     compass_home(tracked)
     shoot("206-compass-bar-narrow", [["until", "◈"], ["wait", 1.0]], cwd=atlas,
           size="72x30", expect="◈")
+    # Lit while All projects shows, as its mark and count.
+    compass_home(tracked)
+    shoot("206-compass-bar-narrow-lit", [["until", "◈"], ["wait", 1.0], ["click", *FOOT("◈", 0)],
+                                         ["until", "All projects"], ["wait", 0.6]],
+          cwd=atlas, size="72x30", expect="All projects")
     # The research project's view, from its row under This project: the table, the
     # manuscript and the figure, drawn as a picture, in a tall window; a running row's
     # detail; scrolled to the figure in a shorter one; and narrow.
