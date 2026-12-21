@@ -1855,6 +1855,18 @@ fn a_new_question_in_the_same_pixels_waits_for_a_frame_of_its_own() {
         .send(&ClientMsg::Input(cellix_wire::Input::Text("abc".into())))
         .unwrap();
     settle(&mut core, &mut client, &mut held, &mut now);
+    // The Timeline reads git off the main thread: what it says is in the pixels compared
+    // below, so it's let finish first, as a loaded machine took long enough for the second
+    // look to find it changed.
+    let reading = std::time::Instant::now();
+    while text_of(held.mirror.grid()).contains("Reading…") {
+        assert!(
+            reading.elapsed() < Duration::from_secs(20),
+            "the Timeline never read"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+        settle(&mut core, &mut client, &mut held, &mut now);
+    }
     client.send(&ctrl('w', false)).unwrap();
     settle(&mut core, &mut client, &mut held, &mut now);
     let shown = text_of(held.mirror.grid());

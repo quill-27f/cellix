@@ -6069,6 +6069,47 @@ All passed under the guard with no leftovers named. The first try missed the com
 second folder and the console tests' servers, which have no sessions folder; the guard named
 both, which is how they were found. Not shown red: the leftovers depended on load.
 `terminal/lead.rs`'s test is left to claude-harness's own fix (e7e54934), not yet in int-039.
+## 2026-12-20 · A dialog test that raced the Timeline (claude-surfaces, for batch 11b)
+
+- `a_new_question_in_the_same_pixels_waits_for_a_frame_of_its_own` compared the whole screen before and after a question asked again, and under load the Timeline's git read, off the main thread, finished between the two looks ("Reading…", then "Not committed yet"): it failed a loaded verify of the 0.40 merge and passed alone six times out of six. It now waits for the Timeline to read before the question is asked, so both looks see the same Timeline; what it checks is unchanged. Not reproduced red on demand: the race needs a read slower than the test's steps.
+
+## 2026-12-20 · The Linux check proves Desktop was really checked
+
+Done:
+- claude-dstate found that in the Linux image, cargo took an unchanged desktop tree as fresh, even in a new target folder. So Desktop's test and Clippy steps could pass without checking anything.
+- `harness/linux/check-inner.sh` now touches `desktop/src/main.rs` before each Desktop step. A step whose log has no "Checking cellix-desktop" or "Compiling cellix-desktop" line now fails, naming its log.
+- Where the tree is and where logs go can now be set by the environment, with the container's paths as defaults (`CELLIX_CHECK_SRC`, `CELLIX_CHECK_OUT`), so `test-check.sh` can run it.
+- Red first: `test-check.sh` runs the inner check with a stand-in cargo that prints nothing. It failed against the old script (passed when it should fail) and now fails naming both Desktop steps. A stand-in that says it checked and compiled Desktop passes, and `main.rs` is newer after.
+
+## 2026-12-20 · The Linux check prunes its target volume and gives OrbStack's disk back to the Mac
+
+Done:
+- The check's target volume, `cellix-server-linux-target`, had grown to 68 GB, since nothing pruned it. OrbStack's disk image on the Mac grows with it, and the Mac ran under the guard's floor. claude-2 cleared it by hand.
+- New `harness/linux/prune.sh` runs inside the check's container under its lock on the target, before any build. It acts only when the Mac is under the guard's floor (`CELLIX_GUARD_PRUNE_GB`, 30) or the target holds more than `CELLIX_CHECK_TARGET_GB` (40). Then, in each of cargo's own profiles, never through a link, it removes:
+  - Unit folders (`build/<crate>/<hash>`) with nothing written in 12 hours, but only when a build has written another unit of the same crate in those 12 hours.
+  - Incremental sessions left alone for an hour.
+  - `check.sh` reads the Mac's free disk and passes it in.
+- Pruning by age alone would have taken 918 of Desktop's 996 units. Cargo writes nothing into a unit that is still fresh, so they were old but in use, and every check after a prune would rebuild them. The rule above takes only units that a newer one of the same crate replaced: 31 of Desktop's, today.
+- After a prune, `check.sh` trims OrbStack's filesystem from a privileged container, the way claude-2 did (`nsenter -t 1 -m -- fstrim -av`): deleted files free nothing on the Mac until then. The check's own result stands either way. Its line goes in the run's `prune.log`.
+- Tests:
+  - New `harness/linux/test-prune.sh`, run by `harness/x check`:
+    - Red against a prune that does nothing.
+    - Passes under the Mac's bash 3.2, current bash, and the check's image.
+    - It covers when it prunes (floor, size, an unread disk, room to spare) and what stays: a unit still being written, a crate's only unit, names that aren't hashes, the older layout, a folder with no `.cargo-lock` (taking that check out fails the test), and a profile through a link.
+  - `test-check.sh` checks that the Mac's free space is passed in. It checks that a trim follows a prune and none follows no prune, with the check's exit kept. It checks that the inner check prunes before it builds. It is red against the old scripts.
+- On the real volume, read-only: the prune's look takes half a second (21 GB).
+
+Unverified: a real check run that prunes and trims. Today's volume is under both limits.
+
+## 2026-12-20 · The guard makes its job's process group itself, so bash has nothing to warn about
+
+Done:
+- The guard started its job under `set -m`, so bash made the job's process group. Now and then bash printed "child setpgid … Operation not permitted" into a job's log. claude-2 saw it in logs.
+- The job's leader (the `hold_group` perl) now makes its own group with `POSIX::setpgid(0, 0)`, and `set -m` and `set +m` are gone.
+  - Before naming the group, or ever signalling it, the guard waits until the group exists.
+  - The leader resets INT, QUIT, TERM and HUP to their defaults before it runs the job. Without job control, bash would leave INT and QUIT ignored in a job it starts in the background; with job control it doesn't.
+- No red test: 60 runs of both guards (plain, `--gpu`, SLOTS=3) never printed the warning. bash prints it only when it starts something under `set -m`, and the job's start was the guard's only such start, so with no `set -m` there is nothing left for it to warn about.
+- Checks: the reap and queue suites pass. By hand, the job is in its leader's group, with INT and QUIT at their defaults.
 ### 2026-12-20 claude-browser: Ctrl+1..9 show the pane's Nth tab (#139, wire 1.28)
 - Ctrl+1 to 8 show the focused pane's tab with that number and Ctrl+9 its last, as VS Code on a Mac: the file's tabs, or the side pane's (views then sessions, as the row shows them) while it has the keys, where the digit never reaches the shell or agent in front (`ShowTab` joins the commands that leave a session). A number past the last tab does nothing. Cmd+1..9 stay workspaces in Desktop; on Linux and Windows Desktop the same Ctrl+digits show tabs (workspaces are Ctrl+Shift there).
 - Only a Ctrl+digit the terminal reports as itself counts: `Key::Number` is made from a CSI u key (a new `KeyEventState::CSI_U` the vendored crossterm parser sets) or Desktop's own Ctrl+digit; legacy bytes arrive as the keys they stand for (Ctrl+3 Esc, Ctrl+4 split, Ctrl+7 comment) and keep their meaning (claude-2 agreed this design). Wire 1.28: `Key::Number`, `NUMBER_KEYS_SINCE`; a client sends it to no server older than 1.28 (terminal client and Desktop both drop it), tested at 1.27 and 1.28; `wire-1.28.bin` blessed.
@@ -6115,3 +6156,20 @@ both, which is how they were found. Not shown red: the leftovers depended on loa
 
 - `desktop_starts_the_approved_project_lead_in_local_and_ssh_workspaces` had its own `Stop` guard, a second stop at its end and its own wait on `ps` (e7e54934). With claude-desk-serve's `tests::Served` merged, it makes one after its home is named and drops it after the window and before the home: the project's server is stopped as it ran (`XDG_CACHE_HOME` under the home), and what runs from the project, its sessions folder or the home, where the leads run, is waited for, asked again at 10 s and failed at 30 s, also when the test fails first.
 - Unverified: nothing new; the test was run alone and in verify.
+## 2026-12-21 · The restart dialog has the close dialogs' buttons, and a machine's close names the machine once (ui-expert's review of the quit and restart scenes)
+
+- **The restart dialog** ("Restart Cellix Desktop?") had 28 px buttons and no hairline. It now has the close dialogs' measures: 32 px buttons, their item spacing, and a hairline over the buttons. Its button reads "Restart Now", in Title Case as theirs do.
+- **Closing a machine's workspaces** says the machine once, under the title ("Local · 2 open"). Each workspace is listed by its name alone; before, each row ended "· Local" too.
+- **Tests, red first:**
+  - `the_update_dialog_has_the_close_dialogs_buttons_and_hairline` failed first on the case, then at 28 px.
+  - `closing_a_machine_names_the_machine_once` failed on "Orchard · Local".
+- **Unverified:** the 2x air check on these scenes. Tonight's captures are 1x, as the screen is locked, and the 2x baseline can't judge them. The recapture is noted in RESUME.
+### 2026-12-20 claude-browser: the browser PTY tests wait by their state, not 4 to 6 seconds
+- `pty_browser_button_owns_its_terminal_and_retries_*` and `pty_browser_startup_failures_keep_the_reason_and_retry_in_the_pane` waited 4 to 6 s for "Missing browser runtime", "Install terminal-browser?" and the steps after; at load 18 to 23 the pane took longer and they failed, then passed alone. Each `until` now allows 30 s and still returns the moment it sees its words, so a quiet machine loses nothing. Not reproduced under load here; the three pass alone.
+- Test `a_notices_buttons_are_the_pill_height_on_the_first_frame` (red first: with the old height the buttons are 24 points, the pill 21.84 at the test's cell size); the banner geometry tests were not changed. This commit is merged with int-039 7b2a9c1d (batch 11a).
+## 2026-12-21 · The reaper skips a process that ends while it's read
+
+Done:
+- claude-ports' verify on 2c3f52d4 failed a job that passed (exit 70): "reading pid 40987's program failed, errno 2". One of this user's processes, started during the job, was listed and read, then ended before its program was read. A process that is exiting fails `proc_pidpath` (and the folder read) with ENOENT, not ESRCH, and the reaper took any errno but ESRCH or EPERM as a read it couldn't trust.
+- `MacOS._failed` now reads the process again on any other errno. Gone, or a zombie, it is gone, as ESRCH already was. Still running, it is unsure as before, so a live process whose program can't be read stays unproven. The details read itself isn't read again.
+- Red first: new `Vanished` tests in `harness/test_guard_reap.py`. A stand-in libproc ends the process inside `proc_pidpath` (or the folder read) and fails with ENOENT. The program read, the folder read and a whole look (`snapshot`) failed on the old reaper, as in claude-ports' log; the fix passes them 5 runs of 5. A process still running that gives ENOENT stays Unsure. The whole reap suite passes, 50 tests.

@@ -15520,6 +15520,13 @@
     "passes": true
   },
   {
+    "id": "notice-buttons-pill-height-first-frame",
+    "milestone": 17,
+    "title": "A notice's buttons are the Ports pill's height on the very first frame",
+    "test": "a_notices_buttons_are_the_pill_height_on_the_first_frame",
+    "passes": true
+  },
+  {
     "id": "tabs-ctrl-digit-keymap",
     "milestone": 17,
     "title": "Ctrl and a reported digit is the numbered tab's key; legacy control bytes are not",

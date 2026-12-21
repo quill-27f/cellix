@@ -104,6 +104,9 @@ impl Desktop {
             .backdrop_color(Color32::from_black_alpha(110))
             .show(ctx, |ui| {
                 ui.set_width(416.);
+                // The close dialogs' measures: buttons as tall, and a hairline over them.
+                ui.spacing_mut().interact_size.y = 32.;
+                ui.spacing_mut().item_spacing = vec2(9., 10.);
                 ui.heading("Restart Cellix Desktop?");
                 ui.add_space(4.);
                 ui.label(format!("{update} is installed."));
@@ -124,9 +127,10 @@ impl Desktop {
                 {
                     ui.label("Separate terminals will close. Shell jobs may stop.");
                 }
-                ui.add_space(12.);
+                ui.add_space(4.);
+                ui.separator();
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let label = RichText::new("Restart now").color(ui.visuals().window_fill);
+                    let label = RichText::new("Restart Now").color(ui.visuals().window_fill);
                     if ui
                         .add_enabled(
                             !blocked,
@@ -310,10 +314,13 @@ impl Desktop {
                 .max_height((size.y * 0.18).min(118.))
                 .show(ui, |ui| {
                     for t in &tabs {
-                        ui.add(
-                            Label::new(format!("{}   ·   {}", t.entry.name, t.entry.destination()))
-                                .truncate(),
-                        );
+                        // A machine's are all on it, which the line above names.
+                        let row = if self.closing.scope == Scope::Machine {
+                            t.entry.name.clone()
+                        } else {
+                            format!("{}   ·   {}", t.entry.name, t.entry.destination())
+                        };
+                        ui.add(Label::new(row).truncate());
                     }
                 });
         }

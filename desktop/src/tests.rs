@@ -2645,7 +2645,7 @@ fn the_update_dialog_can_wait_and_launches_only_after_a_click() {
     assert!(!marker.exists());
     app.updates
         .installed("Cellix Desktop", semver::Version::new(99, 2, 0));
-    let pos = button(&mut app, "Restart now");
+    let pos = button(&mut app, "Restart Now");
     press(&mut app, &ctx, pos);
     // The shell makes the file before it writes the line: wait for the line.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
@@ -2654,6 +2654,118 @@ fn the_update_dialog_can_wait_and_launches_only_after_a_click() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert!(app.updates.prompt().is_none());
+}
+
+/// The update dialog's buttons stand as tall as the close dialogs', under the same hairline,
+/// and Restart Now is in Title Case as their buttons are (ui-expert's review of the restart
+/// scenes, 2026-12-21).
+#[test]
+fn the_update_dialog_has_the_close_dialogs_buttons_and_hairline() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("desktop.json"), &ctx).unwrap();
+    app.updates
+        .installed("Cellix CLI", semver::Version::new(99, 1, 0));
+    let input = || RawInput {
+        screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(1024., 720.))),
+        ..Default::default()
+    };
+    headless(&ctx, input(), |ui| app.draw(ui));
+    let shapes: Vec<_> = headless(&ctx, input(), |ui| app.draw(ui))
+        .shapes
+        .into_iter()
+        .map(|s| s.shape)
+        .collect();
+    let text = |label: &str| {
+        shapes.iter().find_map(|s| match s {
+            Shape::Text(t) if t.galley.text() == label => {
+                Some(t.pos + t.galley.rect.center().to_vec2())
+            }
+            _ => None,
+        })
+    };
+    let restart = text("Restart Now").expect("Restart Now, in Title Case");
+    let body = text("Cellix CLI 99.1.0 is installed.").expect("the body");
+    // A button's frame: the smallest rectangle painted under its words.
+    let frame = |at: egui::Pos2| {
+        (shapes.iter())
+            .filter_map(|s| match s {
+                Shape::Rect(r) if r.rect.contains(at) && r.rect.height() < 100. => Some(r.rect),
+                _ => None,
+            })
+            .min_by(|a, b| a.area().total_cmp(&b.area()))
+            .expect("a button's frame")
+    };
+    for label in ["Restart Now", "Later"] {
+        let height = frame(text(label).unwrap()).height();
+        assert_eq!(height, 32., "{label} is {height} px tall");
+    }
+    let hairline = shapes.iter().any(|s| match s {
+        Shape::LineSegment { points, .. } => {
+            points[0].y == points[1].y
+                && points[0].y > body.y
+                && points[0].y < restart.y
+                && (points[1].x - points[0].x).abs() > 300.
+        }
+        _ => false,
+    });
+    assert!(hairline, "no hairline between the words and the buttons");
+}
+
+/// Closing a machine's workspaces names the machine once, under the title, and each
+/// workspace by its name alone (ui-expert's review of the quit scenes, 2026-12-21).
+#[test]
+fn closing_a_machine_names_the_machine_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("desktop.json"), &ctx).unwrap();
+    for name in ["Orchard", "Cider press"] {
+        app.tabs.push(Tab {
+            entry: Bookmark {
+                name: name.into(),
+                directory: dir.path().display().to_string(),
+                space: app.space.clone(),
+                ..Default::default()
+            },
+            client: Terminal::new(
+                Profile::Shell {
+                    executable: "/bin/sh".into(),
+                    directory: dir.path().to_owned(),
+                },
+                None,
+            ),
+            shell: None,
+            in_shell: false,
+            shell_focus: false,
+            disconnected: false,
+        });
+    }
+    app.select(0);
+    app.ask_close(closing::Scope::Machine);
+    painted(&mut app, &ctx, vec![]);
+    let shown: Vec<String> = painted(&mut app, &ctx, vec![])
+        .into_iter()
+        .map(|(text, _)| text)
+        .collect();
+    let destination = app.tabs[0].entry.destination();
+    assert!(
+        shown
+            .iter()
+            .any(|t| t == &format!("{destination}   ·   2 open")),
+        "the machine, under the title: {shown:?}"
+    );
+    for name in ["Orchard", "Cider press"] {
+        assert!(
+            !shown
+                .iter()
+                .any(|t| t == &format!("{name}   ·   {destination}")),
+            "{name} names the machine again: {shown:?}"
+        );
+    }
+    assert!(
+        shown.iter().filter(|t| *t == "Cider press").count() >= 2,
+        "Cider press is listed in the dialog as well as the sidebar: {shown:?}"
+    );
 }
 
 #[test]
