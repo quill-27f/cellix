@@ -922,8 +922,13 @@ impl Window {
             // as the frame route's.
             Some(Hit::Find) => {
                 let area = self.find_area().unwrap_or_default();
-                let (field, switches, ..) = crate::find::layout(area, false);
-                if field.contains(x, y) && x < switches {
+                let find = self.finding.as_ref().map(|f| &f.find);
+                let chevron = find.is_some_and(crate::find::Find::replaces);
+                let (field, switches, ..) = crate::find::layout(area, chevron);
+                // The replace row's box is as wide as the query's, straight under it.
+                let replacing = find.is_some_and(|f| f.replace.is_some());
+                let with = Rect::new(field.x, area.y + 1, field.w, 1);
+                if (field.contains(x, y) && x < switches) || (replacing && with.contains(x, y)) {
                     Pointer::Text
                 } else {
                     Pointer::Default
@@ -1319,6 +1324,7 @@ impl Window {
                     Vec::new()
                 }
                 Key::Char('f' | 'F') => self.open_find(replica),
+                Key::Char('r' | 'R') => self.open_replace(replica),
                 // Complete, as on frames.
                 Key::Char(' ') if mods.ctrl => self.ask_suggestions(replica, true),
                 Key::Char('s') => self.act(replica, Action::Save),

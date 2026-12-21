@@ -15751,6 +15751,27 @@
     "passes": true
   },
   {
+    "id": "state-window-replace",
+    "milestone": 17,
+    "title": "Ctrl+R in a state window opens the Find bar with its replace row (wire 1.39); Tab goes into its box, Enter sends the match the bar is on in bytes for the server to replace and the bar goes on from it once the server has found again, Alt+Enter replaces every one and says how many, the chevron hides the row, and a server before 1.39 finds only",
+    "test": "replace_sends_the_match_the_bar_is_on_and_goes_on_from_it",
+    "passes": true
+  },
+  {
+    "id": "state-server-replace",
+    "milestone": 17,
+    "title": "Through the server, a state window's Replace replaces the match the bar is on, moved past another client's edit, then the rest with Replace All, and a window before 1.39 is refused",
+    "test": "replace_in_a_state_window_replaces_on_the_server_one_match_or_all",
+    "passes": true
+  },
+  {
+    "id": "state-app-replace",
+    "milestone": 17,
+    "title": "A state window's Replace puts a regular expression's groups in, refuses a match that isn't where it was, replaces every match as one undo step, and makes each a suggestion where changes are tracked",
+    "test": "a_state_windows_replace_puts_groups_in_refuses_a_moved_match_and_marks_tracked_changes",
+    "passes": true
+  },
+  {
     "id": "state-window-suggest",
     "milestone": 17,
     "title": "Typing a word in a state window asks the server what completes it (wire 1.33) and shows the frame route's list at the caret, waits out answers to an earlier ask, goes round it with Up and Down, puts the picked word in place of what's typed with Tab, Enter outside prose or a press, closes on Esc, a move or an empty answer, asks with fewer letters on Ctrl+Space, and doesn't ask a server before 1.33",

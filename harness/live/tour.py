@@ -105,6 +105,9 @@ EXPECT = {
     "108-state-suggest": "word",
     "108-state-suggest-light": "word",
     "108-frame-suggest": "word",
+    "108-state-replace": " of ",
+    "108-state-replace-light": " of ",
+    "108-frame-replace": " of ",
     "108-state-link-menu": "Copy Link",
     "108-state-link-menu-light": "Copy Link",
     "108-frame-link-menu": "Copy Link",
@@ -5512,6 +5515,16 @@ with scene_home.tour_root(binary) as made:
             shoot(name, suggest, CODE_FILE, env={**in_shell(cache), "CELLIX_STATE": "on"}, **light)
     with tempfile.TemporaryDirectory(prefix="cx") as cache:
         shoot("108-frame-suggest", suggest, CODE_FILE, env=in_shell(cache))
+    # Find's Replace (1.39): Ctrl+R opens the bar with its replace row, the words found and
+    # what they become typed into it, on the state route as on frames.
+    replace = [["until", "VecDeque"], ["wait", 0.3], ["keys", CTRL("r")], ["wait", 0.4],
+               ["keys", "item"], ["until", " of "], ["keys", "\t"], ["keys", "slot"], ["wait", 0.5]]
+    for name, light in (("108-state-replace", {}),
+                        ("108-state-replace-light", {"background": "eff1f5"})):
+        with tempfile.TemporaryDirectory(prefix="cx") as cache:
+            shoot(name, replace, CODE_FILE, env={**in_shell(cache), "CELLIX_STATE": "on"}, **light)
+    with tempfile.TemporaryDirectory(prefix="cx") as cache:
+        shoot("108-frame-replace", replace, CODE_FILE, env=in_shell(cache))
     # A secondary press on a web address a terminal printed: the link's menu under the
     # pointer, Open Link and Copy Link, on the state route as on frames. The command spells
     # the address apart, so only the output names it whole.

@@ -231,6 +231,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_search())
         .chain(golden_suggest())
         .chain(golden_answer_seen())
+        .chain(golden_replace())
     {
         match msg {
             Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
@@ -1086,6 +1087,28 @@ fn golden_answer_seen() -> Vec<Either> {
     }))]
 }
 
+/// Find's Replace on the match the bar is on, and Replace All (1.39).
+fn golden_replace() -> Vec<Either> {
+    use cellix_wire::state::{Act, Action};
+    let replace = |serial, only| {
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial,
+            target: 31,
+            revision: 4,
+            action: Action::Replace {
+                query: "c(o+)unt".into(),
+                case: true,
+                whole: false,
+                regex: true,
+                with: "t$1tal".into(),
+                only,
+            },
+        }))
+    };
+    vec![replace(4, Some((12, 18))), replace(5, None)]
+}
+
 #[test]
 fn the_state_conversation_reads_back_as_it_was_written() {
     for msg in golden_state()
@@ -1098,6 +1121,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_search())
         .chain(golden_suggest())
         .chain(golden_answer_seen())
+        .chain(golden_replace())
     {
         match msg {
             Either::Client(msg) => {
@@ -1235,6 +1259,7 @@ fn the_encoding_of_the_golden_grid_is_unchanged() {
     replay(include_bytes!("golden/wire-1.31.bin"), true);
     replay(include_bytes!("golden/wire-1.32.bin"), true);
     replay(include_bytes!("golden/wire-1.33.bin"), true);
+    replay(include_bytes!("golden/wire-1.35.bin"), true);
 }
 
 fn replay(held: &[u8], regions: bool) {
@@ -1596,6 +1621,7 @@ fn a_start_from_before_1_33_reads_as_minor_0() {
     assert_eq!(starts(include_bytes!("golden/wire-1.32.bin")), vec![0]);
     assert_eq!(starts(include_bytes!("golden/wire-1.33.bin")), vec![33]);
     assert_eq!(starts(include_bytes!("golden/wire-1.35.bin")), vec![35]);
+    assert_eq!(starts(include_bytes!("golden/wire-1.39.bin")), vec![39]);
 }
 
 /// A digit pressed with Control (1.28) round-trips; a peer that reads 1.27 and older has no such

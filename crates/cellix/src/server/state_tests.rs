@@ -992,6 +992,104 @@ fn a_language_servers_words_join_a_state_windows_suggestions() {
     assert_eq!(text.lines().nth(2), Some("count_of_rows}"));
 }
 
+/// Find's Replace in a state window, through the server (1.39): Ctrl+R, the words, Tab into
+/// the replace box and Enter replace the match the bar is on, and the bar goes on to the next
+/// once the server has found again; Alt+Enter replaces the rest. Another client's edit before
+/// the match moves it as an edit is moved. A window before 1.39 is refused.
+#[test]
+fn replace_in_a_state_window_replaces_on_the_server_one_match_or_all() {
+    use cellix_wire::state::Action;
+    let (_dir, mut core) = core_with(&[("a.txt", "one fn\ntwo\nfn three fn\nfour\n")]);
+    let mut client = StateClient::attach(&mut core, (80, 12));
+    settle(&mut core, &mut [&mut client]);
+    let id = client.state.window.active().unwrap();
+    let text = |core: &Core| core.app().state_buffer(id).unwrap().text();
+    let count = |c: &StateClient| (c.state.window.finding.as_ref()).map_or(0, |f| f.matches.len());
+
+    client.key(Key::Char('r'), true);
+    client.typed("fn");
+    settle_until(&mut core, &mut [&mut client], |c| count(c[0]) == 3);
+    client.key(Key::Tab, false);
+    client.typed("go");
+    client.key(Key::Enter, false);
+    settle_until(&mut core, &mut [&mut client], |c| count(c[0]) == 2);
+    assert_eq!(text(&core), "one go\ntwo\nfn three fn\nfour\n");
+    assert_eq!(
+        client.state.window.panes[0].selection(),
+        Some(((2, 0), (2, 2))),
+        "on to the next"
+    );
+    let grid = text_of(&client.grid);
+    assert!(grid.contains("1 of 2"), "{grid}");
+
+    // Another client types before the match the bar is on: it's moved past that edit.
+    let mut other = StateClient::attach(&mut core, (80, 12));
+    settle(&mut core, &mut [&mut client, &mut other]);
+    let at = text(&core).find("fn three").unwrap() as u64;
+    let replica = &client.state.replica;
+    let revision = replica.doc(id).unwrap().head.revision;
+    let replace = Action::Replace {
+        query: "fn".into(),
+        case: false,
+        whole: false,
+        regex: false,
+        with: "go".into(),
+        only: Some((at, at + 2)),
+    };
+    let out = client.state.window.act_on(replica, id, replace);
+    let edit = Action::Edit {
+        at: 0,
+        remove: 0,
+        insert: "> ".into(),
+    };
+    let out_other = other.state.window.act_on(&other.state.replica, id, edit);
+    other.out(out_other);
+    settle(&mut core, &mut [&mut other]);
+    assert_ne!(core.app().state_buffer(id).unwrap().revision(), revision);
+    client.out(out);
+    settle_until(&mut core, &mut [&mut client, &mut other], |c| {
+        count(c[0]) == 1
+    });
+    assert_eq!(text(&core), "> one go\ntwo\ngo three fn\nfour\n");
+
+    // Alt+Enter replaces every one left.
+    client.input(Input::Key {
+        key: Key::Enter,
+        mods: Mods {
+            alt: true,
+            ..Mods::default()
+        },
+        repeat: false,
+    });
+    settle_until(&mut core, &mut [&mut client, &mut other], |c| {
+        count(c[0]) == 0
+    });
+    assert_eq!(text(&core), "> one go\ntwo\ngo three go\nfour\n");
+    assert_eq!(client.state.window.said.as_deref(), Some("Replaced 1"));
+
+    // A window from before 1.39 is refused.
+    let mut old = StateClient::attach_at(&mut core, (80, 12), state::REPLACE_MINOR - 1);
+    settle(&mut core, &mut [&mut client, &mut other, &mut old]);
+    let replace = Action::Replace {
+        query: "go".into(),
+        case: false,
+        whole: false,
+        regex: false,
+        with: "fn".into(),
+        only: None,
+    };
+    let out = old.state.window.act_on(&old.state.replica, id, replace);
+    old.out(out);
+    settle_until(&mut core, &mut [&mut client, &mut other, &mut old], |c| {
+        c[2].state.window.said.is_some()
+    });
+    assert_eq!(
+        old.state.window.said.as_deref(),
+        Some("Not something this server does")
+    );
+    assert_eq!(text(&core), "> one go\ntwo\ngo three go\nfour\n");
+}
+
 /// A file the client names by path and line (Desktop's Ctrl+click on `docs/plan.txt:2` in its
 /// shell panel sends `WireCommand::OpenFile`) comes to the front of that state window with its
 /// caret on the line, as on frames: the server says which document it opened, to that window

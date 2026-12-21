@@ -238,6 +238,65 @@ impl App {
         Ok(())
     }
 
+    /// Find's Replace in document `id` (1.39), as the frame route's bar replaces: where `query`
+    /// matches with `options`, the words become `with`, a regular expression's groups put in.
+    /// `only`, bytes from and to as they are now, is replaced only where the query still
+    /// matches exactly there; None replaces every match, as one undo step, the text from the
+    /// first to the last sent as one splice. Where changes are tracked, each is a suggestion.
+    /// Says how many it replaced.
+    pub(crate) fn state_replace(
+        &mut self,
+        id: ObjectId,
+        (query, options): (&str, cellix_core::pattern::Options),
+        with: &str,
+        only: Option<(u64, u64)>,
+    ) -> Result<usize, String> {
+        let index = self.state_index(id).ok_or("That file was closed")?;
+        let matcher = options.matcher(query)?;
+        let editor = &self.editors[index];
+        let text = editor.buffer.text();
+        let tracking = editor.tracking.then(|| editor.change_syntax());
+        let becomes = |found: &str| {
+            let new = options.replacement(&matcher, found, with);
+            match tracking {
+                Some(syntax) => cellix_doc::changes::mark(found, &new, syntax),
+                None => new,
+            }
+        };
+        let (from, to, insert, count) = match only {
+            Some((from, to)) => {
+                let (from, to) = (from as usize, to as usize);
+                let gone = || "That isn't there any more: find it again".to_string();
+                if to > text.len() || !text.is_char_boundary(from) || !text.is_char_boundary(to) {
+                    return Err(gone());
+                }
+                let hit = (matcher.find_at(&text, from))
+                    .filter(|hit| hit.start() == from && hit.end() == to && from < to)
+                    .ok_or_else(gone)?;
+                (from, to, becomes(hit.as_str()), 1)
+            }
+            None => {
+                let hits: Vec<_> = (matcher.find_iter(&text))
+                    .filter(|hit| hit.start() < hit.end())
+                    .collect();
+                let (Some(first), Some(last)) = (hits.first(), hits.last()) else {
+                    return Ok(0);
+                };
+                let (from, to) = (first.start(), last.end());
+                let mut insert = String::with_capacity(to - from);
+                let mut at = from;
+                for hit in &hits {
+                    insert.push_str(&text[at..hit.start()]);
+                    insert.push_str(&becomes(hit.as_str()));
+                    at = hit.end();
+                }
+                (from, to, insert, hits.len())
+            }
+        };
+        self.state_edit(id, from as u64, (to - from) as u64, &insert)?;
+        Ok(count)
+    }
+
     /// Saves document `id` as Save does in a window: through the same writer, its checks and
     /// what follows a save. The current view's pane shows it for that moment only.
     pub(crate) fn state_save(&mut self, id: ObjectId) -> Result<(), String> {
@@ -432,5 +491,52 @@ mod tests {
             .map(|t| (t.label.as_str(), t.path.as_str()))
             .collect();
         assert_eq!(tabs, [("untitled", "untitled"), ("untitled", "")]);
+    }
+
+    /// Find's Replace for a state window (1.39), as the frame route's bar replaces: a regular
+    /// expression's groups go in, a match that isn't where it was any more is refused, every
+    /// match goes as one undo step, and where changes are tracked each is a suggestion.
+    #[test]
+    fn a_state_windows_replace_puts_groups_in_refuses_a_moved_match_and_marks_tracked_changes() {
+        use cellix_core::pattern::Options;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("a.md"), "two three\nthree two\n").unwrap();
+        let mut app = App::new(root.clone(), (80, 20));
+        app.open(&root.join("a.md")).unwrap();
+        let id = app.state_id_of(&root.join("a.md")).unwrap();
+        let text = |app: &App| app.state_buffer(id).unwrap().text();
+        let regex = Options {
+            regex: true,
+            case: true,
+            ..Options::default()
+        };
+
+        // One match, its group put in.
+        let one = app.state_replace(id, ("t(wo|hree)", regex), "T$1", Some((4, 9)));
+        assert_eq!(one, Ok(1));
+        assert_eq!(text(&app), "two Three\nthree two\n");
+        // Where it no longer matches, nothing changes.
+        let moved = app.state_replace(id, ("t(wo|hree)", regex), "T$1", Some((4, 9)));
+        assert!(moved.is_err(), "{moved:?}");
+        let half = app.state_replace(id, ("t(wo|hree)", regex), "T$1", Some((0, 2)));
+        assert!(half.is_err(), "part of a match: {half:?}");
+        assert_eq!(text(&app), "two Three\nthree two\n");
+
+        // Every match, as one undo step.
+        let all = app.state_replace(id, ("t(wo|hree)", regex), "T$1", None);
+        assert_eq!(all, Ok(3));
+        assert_eq!(text(&app), "Two Three\nThree Two\n");
+        let revision = app.state_buffer(id).unwrap().revision();
+        app.state_command(id, "undo", revision).unwrap();
+        assert_eq!(text(&app), "two Three\nthree two\n");
+
+        // Tracked, each is a suggestion to accept or reject.
+        let index = app.state_index(id).unwrap();
+        app.editors[index].tracking = true;
+        let plain = Options::default();
+        let tracked = app.state_replace(id, ("two", plain), "2", None);
+        assert_eq!(tracked, Ok(2));
+        assert_eq!(text(&app), "{~~two~>2~~} Three\nthree {~~two~>2~~}\n");
     }
 }

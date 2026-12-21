@@ -36,6 +36,8 @@ pub(super) const OPEN_FROM_MINOR: u16 = 33;
 pub(super) const SEARCH_MINOR: u16 = 33;
 /// The first minor whose window asks what completes a word.
 pub(super) const SUGGEST_MINOR: u16 = 33;
+/// The first minor whose window replaces what Find found.
+pub(super) const REPLACE_MINOR: u16 = 39;
 
 /// What the server keeps for every state client together: who made which edits, the tree's
 /// folders and the workspace's question.
@@ -123,6 +125,8 @@ pub(super) struct Link {
     pub searches: bool,
     /// Its client asks what completes a word (1.33).
     pub suggests: bool,
+    /// Its client replaces what Find found (1.39).
+    pub replaces: bool,
     /// Its last such ask that the language server hasn't answered yet.
     symbols_owed: Option<SymbolsOwed>,
 }
@@ -375,6 +379,7 @@ impl Link {
             opens_from: false,
             searches: false,
             suggests: false,
+            replaces: false,
             symbols_owed: None,
         }
     }
@@ -894,6 +899,32 @@ impl Link {
                 (self.programs.pending).push(suggestions(id, items, typed));
                 result
             }
+            // 1.39's Replace: the match the bar is on, moved past others' edits as an edit is
+            // and replaced only where it still matches, or every match.
+            Action::Replace {
+                query,
+                case,
+                whole,
+                regex,
+                with,
+                only,
+            } if self.replaces => {
+                let options = cellix_core::pattern::Options { case, whole, regex };
+                let only = match only {
+                    Some((from, to)) => {
+                        let length = to.saturating_sub(from);
+                        (rebase(app, origins, self.key, &act, from, length))
+                            .map(|at| Some((at, at + length)))
+                            .map_err(|why| (Outcome::Conflict, why))
+                    }
+                    None => Ok(None),
+                };
+                only.and_then(|only| {
+                    (app.state_replace(id, (&query, options), &with, only))
+                        .map(|_| ())
+                        .map_err(|why| (Outcome::Rejected, why))
+                })
+            }
             Action::Find(query) if self.programs.on() => app
                 .state_program_find(id, &query)
                 .map(|(epoch, found)| {
@@ -910,6 +941,7 @@ impl Link {
             | Action::OpenFrom { .. }
             | Action::Search { .. }
             | Action::Suggest { .. }
+            | Action::Replace { .. }
             | Action::Unknown(_) => {
                 Err((Outcome::Rejected, "Not something this server does".into()))
             }

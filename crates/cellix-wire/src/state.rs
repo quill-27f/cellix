@@ -586,6 +586,20 @@ pub enum Action {
         index: u32,
         ms: u32,
     },
+    /// Find's Replace and Replace All (1.39): where `query` matches, with Find's switches, the
+    /// words become `with`, a regular expression's groups put in as `$1`. `only` is the match
+    /// the bar is on, bytes from and to at the act's revision, which the server moves past
+    /// others' edits and replaces only where it still matches; None replaces every match, as
+    /// one undo step. Where changes are tracked, each is a suggestion, as on frames.
+    Replace {
+        query: String,
+        case: bool,
+        whole: bool,
+        regex: bool,
+        with: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        only: Option<(u64, u64)>,
+    },
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }

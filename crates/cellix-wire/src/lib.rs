@@ -46,9 +46,9 @@ pub use summary::{
 /// The protocol's major version: a change or removal in anything sent bumps it, and peers of
 /// different majors don't talk past the handshake.
 pub const MAJOR: u16 = 1;
-/// The protocol's minor version: an addition bumps it. 1.34 is claude-desk's #107, taken
-/// apart from this line of work.
-pub const MINOR: u16 = 35;
+/// The protocol's minor version: an addition bumps it. 1.34 is claude-desk's #107, and 1.36
+/// to 1.38 others' too, taken apart from this line of work.
+pub const MINOR: u16 = 39;
 /// The first minor whose window reports its forwards and can be told to stop one (Ports).
 pub const FORWARDS_SINCE: u16 = 24;
 /// The first minor that reads `Key::Number`, a digit pressed with Control (Ctrl+1 to 9 show

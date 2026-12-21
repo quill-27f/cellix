@@ -3303,6 +3303,121 @@ fn find_asks_the_server_and_marks_and_goes_round_its_matches() {
     assert_eq!(searches(&f).last(), Some(&(B, "x".to_string(), false)));
 }
 
+/// Find's Replace (1.39): Ctrl+R opens the bar with its replace row, Tab takes the keyboard
+/// into its box, and Enter there sends the match the bar is on, in bytes, for the server to
+/// replace. Once the server has found again after its edit, the bar goes on from where the
+/// match was, round to the first past the last, as the frame route's does; matches found
+/// before the edit don't move it. Alt+Enter replaces every one and says how many, and the
+/// chevron hides the row. A server before 1.39 finds only, and says it can't replace.
+#[test]
+fn replace_sends_the_match_the_bar_is_on_and_goes_on_from_it() {
+    use cellix_wire::state::Match;
+    let mut f = fixture("one fn\ntwo\nfn three fn\nfour");
+    let out = f.window.resize(&mut f.replica, (80, 10));
+    f.take(out);
+    type Sent = (String, String, Option<(u64, u64)>);
+    let replaces = |f: &Fixture| -> Vec<Sent> {
+        (f.acts().into_iter())
+            .filter_map(|act| match &act.action {
+                Action::Replace {
+                    query, with, only, ..
+                } => Some((query.clone(), with.clone(), *only)),
+                _ => None,
+            })
+            .collect()
+    };
+    let m = |from: (u32, u32), to: (u32, u32)| Match { from, to };
+    let found = vec![m((0, 4), (0, 6)), m((2, 0), (2, 2)), m((2, 9), (2, 11))];
+    let matches = |f: &mut Fixture, through: u64, matches: Vec<Match>| {
+        let revision = f.revision;
+        f.batch(
+            through,
+            vec![Change::Matches {
+                id: A,
+                revision,
+                matches,
+                invalid: None,
+            }],
+        );
+    };
+    let current = |f: &Fixture| f.window.finding.as_ref().unwrap().current;
+
+    // Before 1.39 the bar finds only.
+    f.replica.minor = 38;
+    f.key(Key::Char('r'), true);
+    assert_eq!(
+        f.window.said.as_deref(),
+        Some("This server can't replace in files")
+    );
+    let finding = f.window.finding.as_ref().unwrap();
+    assert!(finding.find.replace.is_none() && !finding.find.replaces());
+    f.key(Key::Esc, false);
+
+    f.replica.minor = 39;
+    f.key(Key::Char('r'), true);
+    let bar = f.window.find_area().unwrap();
+    assert_eq!(bar.h, 2, "with its replace row");
+    assert!(f.row(bar.y + 1).contains("Replace"), "{}", f.row(bar.y + 1));
+    f.input(Input::Text("fn".into()));
+    let asked = f.acts().last().unwrap().serial;
+    matches(&mut f, asked, found.clone());
+    assert!(f.row(bar.y).contains("1 of 3"), "{}", f.row(bar.y));
+    // Shift+Enter goes round to the last.
+    f.input(Input::Key {
+        key: Key::Enter,
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
+        repeat: false,
+    });
+    assert_eq!(current(&f), 2);
+
+    // Tab takes the keyboard to the replace box: what's typed goes there.
+    f.key(Key::Tab, false);
+    f.input(Input::Text("go".into()));
+    let finding = f.window.finding.as_ref().unwrap();
+    assert_eq!(finding.find.query.text(), "fn");
+    assert!(f.row(bar.y + 1).contains("go"), "{}", f.row(bar.y + 1));
+    assert!(replaces(&f).is_empty());
+    f.key(Key::Enter, false);
+    assert_eq!(
+        replaces(&f),
+        vec![("fn".to_string(), "go".to_string(), Some((20, 22)))]
+    );
+    let serial = f.acts().last().unwrap().serial;
+    // Matches from before the edit leave the bar where it is.
+    matches(&mut f, serial, found.clone());
+    assert_eq!(current(&f), 2);
+    // The server's edit, then its matches after it: past the last, the bar goes round.
+    let edit = f.splice(20, 2, "go", 0);
+    f.batch(serial, vec![edit]);
+    matches(&mut f, serial, found[..2].to_vec());
+    assert_eq!(current(&f), 0);
+    assert_eq!(f.window.panes[0].selection(), Some(((0, 4), (0, 6))));
+    assert!(f.row(bar.y).contains("1 of 2"), "{}", f.row(bar.y));
+
+    // Alt+Enter replaces every one, and says how many.
+    f.input(Input::Key {
+        key: Key::Enter,
+        mods: Mods {
+            alt: true,
+            ..Mods::default()
+        },
+        repeat: false,
+    });
+    assert_eq!(
+        replaces(&f).last(),
+        Some(&("fn".to_string(), "go".to_string(), None))
+    );
+    assert_eq!(f.window.said.as_deref(), Some("Replaced 2"));
+
+    // The chevron hides the row.
+    f.press(bar.x + 1, bar.y);
+    assert!(f.window.finding.as_ref().unwrap().find.replace.is_none());
+    assert_eq!(f.window.find_area().unwrap().h, 1);
+}
+
 #[test]
 fn typing_a_word_asks_the_server_what_completes_it_and_tab_puts_the_picked_one_in() {
     use cellix_wire::state::{Suggestion, SuggestionKind};

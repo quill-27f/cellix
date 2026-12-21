@@ -6033,8 +6033,22 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   match's. Enter and Shift+Enter, Down and Up, and the bar's arrows go round them, a match out
   of view brought to the middle; Alt+C, Alt+W and Alt+R flip the switches. A press in the
   text gives the file the keyboard with the bar staying, and Esc closes it and stops the
-  server looking. The bar looks through whichever file is in front. It finds and doesn't
-  replace yet, so it has no chevron. A server before 1.33 says it can't find in files.
+  server looking. The bar looks through whichever file is in front. A server before 1.33 says
+  it can't find in files.
+- **Replace (1.39).** Ctrl+R, Replace in File in the palette, or the bar's chevron open its
+  replace row, as on frames; Tab goes between the two boxes. The server replaces, since it
+  holds the whole document and a regular expression's `$1` needs the words matched:
+  `Action::Replace { query, case, whole, regex, with, only }`. Enter in the replace box sends
+  the match the bar is on as `only`, bytes from and to at the act's revision; the server moves
+  it past others' edits as it moves an edit, and replaces it only where the query still
+  matches exactly there, or refuses ("find it again"). Alt+Enter, or Replace All, sends none:
+  every match, as one undo step, the text from the first to the last sent as one splice. Where
+  changes are tracked each is a suggestion (`changes::mark`), as the frame route's bar makes
+  them (`App::state_replace`). The window says "Replaced N" from its own count. Once the
+  server has found again after the edit, the bar goes on to the first match from where the
+  replaced one started, past the words put in where it can tell, round to the first past the
+  last, as the frame route's goes on. A window before 1.39 has no chevron; a server before
+  1.39 finds only, and Ctrl+R says it can't replace.
 - **Suggestions (1.33).** A letter, digit or underscore typed in a state window, Backspace
   while the list shows, a mark in a paper (`\ref{sec:`) and Complete (Ctrl+Space) ask the
   server what completes the word with `Action::Suggest { at, forced }`, the caret's byte placed
