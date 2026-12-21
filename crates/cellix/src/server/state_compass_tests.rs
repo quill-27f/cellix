@@ -437,3 +437,128 @@ fn compass_opens_a_tracked_projects_file_for_a_state_window_and_nothing_outside_
         "Not something this server does"
     );
 }
+
+/// Give's menu (1.40): a state window is sent who Give gives to, and a recommendation given
+/// from its ▾'s menu is given as the server's own menu gives it: made the to-do it's given as,
+/// then handed on. The server refuses a project it doesn't track, a preview, a recommendation
+/// the Brief no longer has, and someone it doesn't know.
+#[test]
+fn a_state_windows_give_goes_where_its_menu_said_and_nowhere_else() {
+    use cellix_wire::compass::{BriefPress, GiveTo};
+    let (_dir, mut core) = repository();
+    let root = core.app().workspace.root().to_path_buf();
+    // An agent's note the person hasn't answered is a recommendation of the Brief's.
+    model::note(
+        &root,
+        NoteKind::Change,
+        NewNote {
+            title: "Sync over SSH".into(),
+            why: "SSH keys are a hurdle for most people".into(),
+            by: "claude".into(),
+            ..NewNote::default()
+        },
+    )
+    .unwrap();
+    let mut client = StateClient::attach(&mut core, (100, 30));
+    settle(&mut core, &mut [&mut client]);
+    press(&mut client, 100, Press::Track { research: false });
+    let sent = |c: &StateClient| {
+        let shown = held(c)?;
+        shown.give.as_ref()?;
+        let brief = shown.briefs.iter().find(|(r, _)| *r == root)?;
+        Some(brief.1.recommendations.first()?.id.clone())
+    };
+    settle_until(&mut core, &mut [&mut client], |c| sent(c[0]).is_some());
+    let id = sent(&client).unwrap();
+    // Who the window offers it to is who the server's own ▾ offers it to.
+    assert_eq!(
+        held(&client).unwrap().give.as_ref(),
+        Some(&core.app().state_givers())
+    );
+
+    let give = |client: &mut StateClient, serial, root: &std::path::Path, preview, id: &str, to| {
+        press(
+            client,
+            serial,
+            Press::Brief {
+                root: root.to_path_buf(),
+                preview,
+                press: BriefPress::GiveTo(id.into(), to),
+            },
+        );
+    };
+    let answer = |core: &mut Core, client: &mut StateClient, serial| {
+        settle_until(core, &mut [client], |c| {
+            c[0].replies.iter().any(|r| r.serial == serial)
+        });
+        let reply = (client.replies.iter())
+            .find(|r| r.serial == serial)
+            .unwrap();
+        (reply.outcome, reply.correction.clone().unwrap_or_default())
+    };
+    let away = tempfile::tempdir().unwrap();
+    for (serial, root, preview, id, to, said) in [
+        (
+            101,
+            away.path(),
+            false,
+            id.as_str(),
+            GiveTo::Lead,
+            "That isn't a project Compass tracks here",
+        ),
+        (
+            102,
+            root.as_path(),
+            true,
+            id.as_str(),
+            GiveTo::Lead,
+            "Track this workspace to give its recommendations",
+        ),
+        (
+            103,
+            root.as_path(),
+            false,
+            "gone",
+            GiveTo::Lead,
+            "That recommendation isn't in the Brief now",
+        ),
+        (
+            104,
+            root.as_path(),
+            false,
+            id.as_str(),
+            GiveTo::Unknown(rmpv::Value::from("Elsewhere")),
+            "Not something this server does",
+        ),
+    ] {
+        give(&mut client, serial, root, preview, id, to);
+        assert_eq!(
+            answer(&mut core, &mut client, serial),
+            (Outcome::Rejected, said.to_string()),
+            "{serial}"
+        );
+    }
+    assert!(cellix_review::todos::list(&root).is_empty());
+
+    // What the give came to reaches the window, as its own menu says it here: the to-do
+    // another window asked for already is given, and to a tab that has closed, isn't. (A
+    // to-do Compass makes is made by its reader from the machine's own tracking, which a
+    // test's project isn't in, so it's made here as another window made it.)
+    let todo = format!("brief-{id}");
+    cellix_review::todos::add_as(
+        &root,
+        &todo,
+        cellix_review::todos::New {
+            text: "Sync over SSH",
+            source: "compass-brief",
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    give(&mut client, 105, &root, false, &id, GiveTo::Tab(7));
+    assert_eq!(
+        answer(&mut core, &mut client, 105),
+        (Outcome::Rejected, "That tab has closed.".to_string())
+    );
+    assert_eq!(cellix_review::todos::list(&root).len(), 1);
+}

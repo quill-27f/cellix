@@ -101,7 +101,7 @@ fn compass_draws_here_from_what_a_server_sent() {
     assert!(text.contains("Quiet for 3 days"), "{text}");
 }
 
-fn recommendation(id: &str) -> cellix_wire::compass::brief::Recommendation {
+pub(crate) fn recommendation(id: &str) -> cellix_wire::compass::brief::Recommendation {
     cellix_wire::compass::brief::Recommendation {
         id: id.into(),
         title: format!("Do {id}"),

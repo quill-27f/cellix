@@ -3872,3 +3872,139 @@ fn a_secondary_press_on_a_link_in_a_programs_output_opens_its_menu() {
     mouse(&mut f, MouseKind::Right, at(1, 1));
     assert!(f.window.menu.is_none());
 }
+
+/// Give's menu (1.40): a recommendation's Give says who one press gives it to, as the server's
+/// own window says it, and its ▾ opens the menu of everyone else the server offers, under the
+/// pointer: its open tabs with whether they're free, and a new agent of each kind. A row picked
+/// asks the server to give it there. A server before 1.40 doesn't say who, and the window says
+/// so rather than offer nothing.
+#[test]
+fn gives_menu_in_compass_offers_who_the_server_does_and_gives_it_there() {
+    use cellix_render::Icon;
+    use cellix_wire::compass::brief::Brief;
+    use cellix_wire::compass::{BriefPress, GiveTo, Giver, Givers, Press};
+    use cellix_wire::state::COMPASS;
+
+    let mut f = fixture("alpha\nbeta\n");
+    let out = f.window.resize(&mut f.replica, (120, 70));
+    f.take(out);
+    let (mut shown, root) = crate::compass::tests::shown();
+    shown.briefs = vec![(
+        root.clone(),
+        Brief {
+            recommendations: vec![crate::compass::tests::recommendation("a")],
+            ..Brief::default()
+        },
+    )];
+    let giver = |label: &str, icon, note: Option<&str>, to| Giver {
+        label: label.into(),
+        icon: Some(icon),
+        note: note.map(str::to_string),
+        to,
+    };
+    shown.give = Some(Givers {
+        default: Some(giver(
+            "Give to Claude",
+            Icon::AgentClaude,
+            None,
+            GiveTo::New("claude".into()),
+        )),
+        groups: vec![
+            (
+                "Open tabs".into(),
+                vec![giver(
+                    "Claude 2",
+                    Icon::AgentClaude,
+                    Some("working"),
+                    GiveTo::Tab(7),
+                )],
+            ),
+            (
+                "New".into(),
+                vec![giver(
+                    "Codex",
+                    Icon::AgentCodex,
+                    None,
+                    GiveTo::New("codex".into()),
+                )],
+            ),
+        ],
+    });
+    f.batch(0, vec![Change::Compass(Box::new(shown))]);
+    let foot = 69;
+    let open_brief = |f: &mut Fixture| {
+        let button = at_words(f, foot, "Compass").expect("the button");
+        f.press(button, foot);
+        let y = (2..foot)
+            .find(|y| f.row(*y).trim_start().starts_with("sync"))
+            .unwrap_or_else(|| panic!("a row for sync: {}", f.grid.text()));
+        let x = at_words(f, y, "sync").unwrap();
+        f.press(x + 1, y);
+        (2..foot)
+            .find(|y| f.row(*y).contains("Give to"))
+            .unwrap_or_else(|| panic!("the recommendation's Give: {}", f.grid.text()))
+    };
+    let given = |f: &Fixture| -> Vec<Press> {
+        (f.acts().into_iter())
+            .filter(|a| a.target == COMPASS)
+            .filter_map(|a| match &a.action {
+                Action::Compass(press @ Press::Brief { .. }) => Some(press.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let arrow = |f: &Fixture, y: u16| {
+        let row = f.row(y);
+        let at = row.find('▾').unwrap_or_else(|| panic!("Give's ▾: {row:?}"));
+        row[..at].chars().count() as u16
+    };
+
+    // Before 1.40 the ▾ says it can't.
+    f.replica.minor = 39;
+    let y = open_brief(&mut f);
+    let x = arrow(&f, y);
+    f.press(x, y);
+    assert!(f.window.menu.is_none());
+    assert!(given(&f).is_empty());
+    assert!(
+        f.grid
+            .text()
+            .contains("Giving to someone else isn't in this window"),
+        "{}",
+        f.grid.text()
+    );
+    f.key(Key::Esc, false);
+
+    f.sent.clear();
+    f.replica.minor = cellix_wire::compass::GIVE_SINCE;
+    let y = open_brief(&mut f);
+    assert!(
+        f.row(y).contains("Give to Claude"),
+        "the server's words: {:?}",
+        f.row(y)
+    );
+    let x = arrow(&f, y);
+    f.press(x, y);
+    let menu = f.window.menu.as_ref().expect("Give's menu");
+    assert_eq!(
+        menu.labels(),
+        ["Open tabs", "Claude 2", "New", "Codex"],
+        "{}",
+        f.grid.text()
+    );
+    assert!(f.grid.text().contains("working"), "{}", f.grid.text());
+    let row = (0..foot)
+        .find(|r| f.row(*r).contains("Codex") && *r > y)
+        .unwrap_or_else(|| panic!("Codex's row: {}", f.grid.text()));
+    let x = at_words(&f, row, "Codex").unwrap();
+    f.press(x, row);
+    assert!(f.window.menu.is_none());
+    assert_eq!(
+        given(&f),
+        [Press::Brief {
+            root,
+            preview: false,
+            press: BriefPress::GiveTo("a".into(), GiveTo::New("codex".into())),
+        }]
+    );
+}

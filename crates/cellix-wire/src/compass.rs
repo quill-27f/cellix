@@ -1317,6 +1317,51 @@ pub struct Shown {
     /// "Since you last looked" counts from.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub seen: Vec<(PathBuf, u64)>,
+    /// Who a recommendation can be given to here, as Give's words and its ▾'s menu offer it
+    /// (1.40, `GIVE_SINCE`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub give: Option<Givers>,
+}
+
+/// The first minor whose server sends `Shown::give` and takes `BriefPress::GiveTo`.
+pub const GIVE_SINCE: u16 = 40;
+
+/// Who Give gives to here: its words' one press, and its ▾'s menu, in headed groups (open
+/// tabs, new agents, the harness), as the server's own window offers them (1.40).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Givers {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<Giver>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<(String, Vec<Giver>)>,
+}
+
+/// One that work can be given to, as a menu's row shows it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Giver {
+    pub label: String,
+    /// Its mark: the agent's, or the harness's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<cellix_render::Icon>,
+    /// The quieter words after it, as whether its tab is free.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub to: GiveTo,
+}
+
+/// Who it's given to (1.40).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum GiveTo {
+    /// An agent's open tab, by its serial.
+    Tab(u64),
+    /// A new agent of this program.
+    New(String),
+    /// The approved harness's lead, which picks the role.
+    Lead,
+    /// One of the harness's roles, by its file's name.
+    Role(String),
+    #[serde(untagged)]
+    Unknown(rmpv::Value),
 }
 
 /// What a state window asks of its server's Compass, as the person pressed it (1.32). What
@@ -1400,6 +1445,8 @@ pub enum BriefPress {
     Evidence(String),
     /// Give a recommendation, by its id, to the default agent.
     Give(String),
+    /// Give a recommendation, by its id, to one its ▾'s menu offered (1.40).
+    GiveTo(String, GiveTo),
     /// Do this to one recommendation, by its id.
     Act(String, BriefAct),
     /// Do this to the recommendations the window selected, as it saw them: if one has changed

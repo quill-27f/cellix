@@ -20,6 +20,9 @@ pub struct Then {
     pub say: Option<String>,
     /// The page's opened part should be scrolled into view, as the frame route reveals it.
     pub reveal: bool,
+    /// Give's ▾ was pressed: the menu of everyone else, for this recommendation of the project
+    /// at this folder, from its preview or not (1.40).
+    pub give_menu: Option<(PathBuf, bool, String)>,
 }
 
 impl Then {
@@ -401,7 +404,10 @@ fn brief(hit: Hit, compass: &dyn Source, page: &mut Option<Page>) -> Then {
             Then::reveal()
         }
         Hit::BriefTodo(_) => not_here("A recommendation's to-do"),
-        Hit::BriefGiveMenu(_) => not_here("Giving to someone else"),
+        Hit::BriefGiveMenu(id) => Then {
+            give_menu: Some((root.clone(), preview, id)),
+            ..Then::default()
+        },
         _ => Then::default(),
     }
 }

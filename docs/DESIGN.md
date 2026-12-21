@@ -5660,6 +5660,17 @@ file that isn't inside the project's folder: a path that isn't plain names (`..`
 own) or that a link leads out of, checked on the canonical path (`brief::inside`). A window
 under a 1.33 to 1.37 server says it can't, and leaves the page up.
 
+From 1.40 (`compass::GIVE_SINCE`) Compass is sent with who Give gives to here, `Shown::give`:
+the one press of a recommendation's Give (its words and mark, as "Give to Claude"), and its ▾'s
+menu in headed groups, each one's label, mark, whether its tab is free, and a `GiveTo` (an open
+tab by its serial, a new agent of a program, the harness's lead or one of its roles). The server
+makes both from what its own window's ▾ offers (`App::givers`), so the two menus can't differ.
+The window draws the menu with its own (`window.menu`, as the link menu), and a row picked is
+`BriefPress::GiveTo`: the server gives it as its own menu does, the recommendation made the
+to-do it's given as, and refuses a project it doesn't track, a preview, a recommendation the
+Brief no longer has, and someone it doesn't know. A window under a server before 1.40 says it
+can't, and "Give to…" stays the words.
+
 ## Crates (proposed)
 
 | Crate | Role |

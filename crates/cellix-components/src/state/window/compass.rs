@@ -94,7 +94,7 @@ fn button_words(compass: &dyn Source, width: u16) -> (Option<&'static str>, Opti
 }
 
 /// A press's message for the server's Compass.
-fn act(window: &mut Window, press: Press) -> Out {
+pub(super) fn act(window: &mut Window, press: Press) -> Out {
     window.serial += 1;
     window.send(COMPASS, 0, Action::Compass(press))
 }
@@ -246,6 +246,17 @@ impl Window {
         layout: &Layout,
         grid: &mut Grid,
     ) -> bool {
+        // Give's words and mark, as the server's own window says them (1.40): "Give to…"
+        // before, where its ▾ was all there was.
+        if let (Some(page), Some(compass)) = (&mut self.compass.page, replica.compass.as_ref()) {
+            let default = (compass.shown.give.as_ref()).and_then(|g| g.default.as_ref());
+            page.brief.give = default.map(|giver| {
+                let icon = giver
+                    .icon
+                    .map(|icon| (icon, crate::icons::icon_colour(icon, look.theme)));
+                (giver.label.clone(), icon)
+            });
+        }
         let (Some(page), Some(compass)) = (&self.compass.page, replica.compass.as_ref()) else {
             return false;
         };
@@ -356,6 +367,10 @@ impl Window {
         if then.reveal {
             self.reveal_compass(compass, measure);
         }
+        if let Some((root, preview, id)) = then.give_menu {
+            self.open_give_menu(replica, (root, preview, id), measure);
+            return Vec::new();
+        }
         let mut out = Vec::new();
         let mut opens = false;
         for press in then.send {
@@ -380,6 +395,56 @@ impl Window {
         }
         out.extend(self.compass_wants(replica));
         out
+    }
+
+    /// Give's ▾ in the page: the menu of everyone else under the pointer (1.40), as the
+    /// server's own window offers them, each with their mark and whether their tab is free.
+    /// A server before 1.40 doesn't say who, and the window says so.
+    fn open_give_menu(
+        &mut self,
+        replica: &Replica,
+        (root, preview, id): (PathBuf, bool, String),
+        measure: &dyn Measure,
+    ) {
+        let givers = (replica.compass.as_ref())
+            .and_then(|c| c.shown.give.as_ref())
+            .filter(|_| replica.minor >= cellix_wire::compass::GIVE_SINCE);
+        let Some(givers) = givers else {
+            self.said = Some(
+                "Giving to someone else isn't in this window with this server yet: open \
+                 Compass in Cellix on the server's machine"
+                    .into(),
+            );
+            return;
+        };
+        let mut items = Vec::new();
+        for (heading, rows) in &givers.groups {
+            items.push(crate::menu::Item::heading(crate::give::heading(heading)));
+            for giver in rows {
+                let pick = super::LinkPick::Give {
+                    root: root.clone(),
+                    preview,
+                    id: id.clone(),
+                    to: giver.to.clone(),
+                };
+                let mut item = crate::menu::Item::new(giver.label.clone(), pick);
+                if let Some(icon) = giver.icon {
+                    item = item.icon(icon, crate::icons::icon_colour(icon, &self.theme));
+                }
+                if let Some(note) = giver.note.as_deref().and_then(crate::give::note) {
+                    item = item.note(note);
+                }
+                items.push(item);
+            }
+        }
+        if items.is_empty() {
+            self.said = Some("No agent is set up on the server's machine to give it to".into());
+            return;
+        }
+        let (x, y) = self.pointer;
+        let screen = Rect::new(0, 0, self.size.0, self.size.1);
+        let at = (x.max(0.0) as u16, y.max(0.0) as u16 + 1);
+        self.menu = Some(crate::menu::Menu::new(at, items, measure, screen));
     }
 
     /// Scrolls the page so what it opened is in view, as the frame route reveals it.
@@ -451,7 +516,11 @@ impl Window {
                 Some(Hit::CompassButton) => return Some(self.press_compass_button(replica)),
                 Some(Hit::CompassClose) => return Some(self.close_compass()),
                 Some(Hit::CompassTab) => return Some(Vec::new()),
-                Some(Hit::Compass(i)) => return Some(self.press_compass(replica, i, measure)),
+                Some(Hit::Compass(i)) => {
+                    // A menu it opens, as Give's, stands under the press.
+                    self.pointer = (*x, *y);
+                    return Some(self.press_compass(replica, i, measure));
+                }
                 _ => {}
             }
         }

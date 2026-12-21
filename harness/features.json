@@ -15702,6 +15702,20 @@
     "passes": true
   },
   {
+    "id": "give-menu-in-a-state-window",
+    "milestone": 17,
+    "title": "In a state window's Compass, a recommendation's Give says who one press gives it to, and its ▾ opens the menu of everyone the server offers (open tabs with whether they're free, new agents, the harness), whose pick asks the server to give it there (1.40); under an older server it says it can't",
+    "test": "gives_menu_in_compass_offers_who_the_server_does_and_gives_it_there",
+    "passes": true
+  },
+  {
+    "id": "give-to-from-a-state-window-on-the-server",
+    "milestone": 17,
+    "title": "A state window is sent who Give gives to, the same as the server's own ▾ offers, and a recommendation given from its menu (1.40) is given as that menu gives it, what it came to said to the window; a project it doesn't track, a preview, a recommendation no longer in the Brief and someone unknown are refused",
+    "test": "a_state_windows_give_goes_where_its_menu_said_and_nowhere_else",
+    "passes": true
+  },
+  {
     "id": "state-pane-current-line",
     "milestone": 17,
     "title": "A state window's editor marks the caret's line on the current-line ground and emphasises its number, while it has the keyboard",

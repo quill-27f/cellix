@@ -247,6 +247,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_answer_seen())
         .chain(golden_compass_open())
         .chain(golden_replace())
+        .chain(golden_give())
     {
         match msg {
             Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
@@ -958,6 +959,86 @@ fn golden_compass() -> Vec<Either> {
     ]
 }
 
+/// Give's menu (1.40): who the server offers a recommendation to, as Compass is sent, and a
+/// recommendation given to a new agent and to a tab from its menu.
+fn golden_give() -> Vec<Either> {
+    use cellix_render::Icon;
+    use cellix_wire::compass::{BriefPress, GiveTo, Giver, Givers, Press, Shown};
+    use cellix_wire::state::{Act, Action, COMPASS, Change, Delta};
+    let act = |serial, press| {
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial,
+            target: COMPASS,
+            revision: 0,
+            action: Action::Compass(Press::Brief {
+                root: "/work/atlas".into(),
+                preview: false,
+                press,
+            }),
+        }))
+    };
+    let giver = |label: &str, icon, note: Option<&str>, to| Giver {
+        label: label.into(),
+        icon,
+        note: note.map(str::to_string),
+        to,
+    };
+    let shown = Shown {
+        give: Some(Givers {
+            default: Some(giver(
+                "Give to Claude",
+                Some(Icon::AgentClaude),
+                None,
+                GiveTo::New("claude".into()),
+            )),
+            groups: vec![
+                (
+                    "Open tabs".into(),
+                    vec![giver(
+                        "Claude 2",
+                        Some(Icon::AgentClaude),
+                        Some("free"),
+                        GiveTo::Tab(7),
+                    )],
+                ),
+                (
+                    "Harness".into(),
+                    vec![
+                        giver(
+                            "The lead",
+                            Some(Icon::Harness),
+                            Some("picks the role"),
+                            GiveTo::Lead,
+                        ),
+                        giver(
+                            "Reviewer",
+                            Some(Icon::AgentCodex),
+                            Some("not open"),
+                            GiveTo::Role("reviewer".into()),
+                        ),
+                    ],
+                ),
+            ],
+        }),
+        ..Shown::default()
+    };
+    vec![
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 14,
+            seq: 15,
+            through: 0,
+            changes: vec![Change::Compass(Box::new(shown))],
+        })),
+        act(
+            1,
+            BriefPress::GiveTo("sync-ssh".into(), GiveTo::New("codex".into())),
+        ),
+        act(2, BriefPress::GiveTo("sync-ssh".into(), GiveTo::Tab(7))),
+    ]
+}
+
 /// Compass's Open (1.38): a project's file at a line, and a Brief's evidence, and the
 /// document the server opened, to this window.
 fn golden_compass_open() -> Vec<Either> {
@@ -1235,6 +1316,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_answer_seen())
         .chain(golden_compass_open())
         .chain(golden_replace())
+        .chain(golden_give())
         .chain(restart_refused())
     {
         match msg {
@@ -1376,6 +1458,7 @@ fn the_encoding_of_the_golden_grid_is_unchanged() {
     replay(include_bytes!("golden/wire-1.35.bin"), true);
     replay(include_bytes!("golden/wire-1.36.bin"), true);
     replay(include_bytes!("golden/wire-1.38.bin"), true);
+    replay(include_bytes!("golden/wire-1.39.bin"), true);
 }
 
 fn replay(held: &[u8], regions: bool) {
@@ -1738,6 +1821,7 @@ fn a_start_from_before_1_33_reads_as_minor_0() {
     assert_eq!(starts(include_bytes!("golden/wire-1.33.bin")), vec![33]);
     assert_eq!(starts(include_bytes!("golden/wire-1.35.bin")), vec![35]);
     assert_eq!(starts(include_bytes!("golden/wire-1.39.bin")), vec![39]);
+    assert_eq!(starts(include_bytes!("golden/wire-1.40.bin")), vec![40]);
 }
 
 /// A digit pressed with Control (1.28) round-trips; a peer that reads 1.27 and older has no such

@@ -12,7 +12,7 @@ use crate::menu::{Choice, Item, Menu, Outcome};
 use crate::state::replica::Replica;
 
 /// What a row of a link's menu does.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum LinkPick {
     /// Opens it, as a Ctrl+press on it does.
     Open(Named),
@@ -20,6 +20,14 @@ pub enum LinkPick {
     Copy(String, &'static str),
     /// A link's menu has none; what a submenu's row would hold.
     Submenu,
+    /// Gives a recommendation of the project at `root`, by its id, to one Give's ▾ offered
+    /// (1.40).
+    Give {
+        root: std::path::PathBuf,
+        preview: bool,
+        id: String,
+        to: cellix_wire::compass::GiveTo,
+    },
 }
 
 impl Choice for LinkPick {
@@ -125,6 +133,20 @@ impl Window {
                 vec![Out::Clipboard(words)]
             }
             LinkPick::Submenu => Vec::new(),
+            LinkPick::Give {
+                root,
+                preview,
+                id,
+                to,
+            } => {
+                use cellix_wire::compass::{BriefPress, Press};
+                let press = Press::Brief {
+                    root,
+                    preview,
+                    press: BriefPress::GiveTo(id, to),
+                };
+                vec![super::compass::act(self, press)]
+            }
         }
     }
 }

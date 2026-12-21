@@ -134,3 +134,22 @@ pub fn draw(
     grid.small_glyph(middle - 1.0, y, Icon::ChevronDown, fg, "", style);
     (main_rect, arrow_rect)
 }
+
+/// A ▾'s menu's heading, as the server named it: the menu keeps its headings for as long as
+/// it runs, so they're the few words Give has.
+pub fn heading(words: &str) -> &'static str {
+    match words {
+        "Open tabs" => "Open tabs",
+        "New" => "New",
+        "Harness" => "Harness",
+        _ => "Others",
+    }
+}
+
+/// The quieter words after a ▾'s row, as the server said them: whether its tab is free. None
+/// for words Give doesn't have.
+pub fn note(words: &str) -> Option<&'static str> {
+    ["free", "working", "needs you", "not open", "picks the role"]
+        .into_iter()
+        .find(|w| *w == words)
+}

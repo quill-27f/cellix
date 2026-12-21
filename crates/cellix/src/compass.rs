@@ -750,6 +750,8 @@ impl Compass {
             seen: (self.tracking.tracked.iter())
                 .filter_map(|t| Some((t.folder.clone(), self.tracking.seen(&t.folder)?)))
                 .collect(),
+            // Who Give gives to is the window's, which the app adds (`state_givers`).
+            give: None,
         }
     }
 
