@@ -985,6 +985,8 @@ impl App {
     /// Asks the question of every window. The window that raised it lets go of what it had
     /// open, as a question has always taken that place; the others keep theirs under it.
     pub(super) fn put_question(&mut self, confirm: Confirm) {
+        // A rerun waits for nothing else: any question asked meanwhile drops it.
+        self.drop_rerun();
         self.view.overlay = Overlay::None;
         self.asking = Some(confirm);
         // Each question asked is a new one, even in the same words as the last, with the

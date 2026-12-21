@@ -50,6 +50,25 @@ pub(crate) fn wire_key(key: egui::Key, shift: bool) -> Option<Key> {
     })
 }
 
+/// The digit 1 to 9 an egui key is.
+fn digit(key: egui::Key) -> Option<u8> {
+    use egui::Key as K;
+    [
+        K::Num1,
+        K::Num2,
+        K::Num3,
+        K::Num4,
+        K::Num5,
+        K::Num6,
+        K::Num7,
+        K::Num8,
+        K::Num9,
+    ]
+    .iter()
+    .position(|k| *k == key)
+    .map(|at| at as u8 + 1)
+}
+
 /// What a key press sends, if anything: keys that type go as the `Text` egui sends for them,
 /// unless Ctrl or Command is held, or Ctrl and Option together, which make them shortcuts.
 /// Option alone types the Mac's own letters (å, ∫), as text.
@@ -59,6 +78,23 @@ pub(crate) fn key_input(key: egui::Key, m: egui::Modifiers, repeat: bool) -> Opt
     if key == egui::Key::Backspace && m.mac_cmd && !m.ctrl && !m.alt && !m.shift {
         return Some(Input::Key {
             key: Key::Char('u'),
+            mods: Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+            repeat,
+        });
+    }
+    // Control and a digit is a numbered tab (Ctrl+1 to 8, Ctrl+9 the last): on a Mac that is
+    // Control itself, since Command is the workspace's; elsewhere Control+Shift is.
+    if let Some(n) = digit(key)
+        && m.ctrl
+        && !m.mac_cmd
+        && !m.alt
+        && !m.shift
+    {
+        return Some(Input::Key {
+            key: Key::Number(n),
             mods: Mods {
                 ctrl: true,
                 ..Mods::default()
@@ -332,6 +368,20 @@ impl CellixView {
     }
 
     fn press(&mut self, input: Input) {
+        // A server older than 1.28 cannot read a numbered tab's key: it is not sent, on either
+        // route, since both send keys as `ClientMsg::Input`.
+        if matches!(
+            input,
+            Input::Key {
+                key: Key::Number(_),
+                ..
+            }
+        ) && self
+            .welcome()
+            .is_none_or(|w| w.minor < cellix_wire::NUMBER_KEYS_SINCE)
+        {
+            return;
+        }
         // A window drawn from data has the keys itself, as the terminal's does.
         if self.shortcut_actions
             && !self.drawing_state()
@@ -383,6 +433,45 @@ mod tests {
             key_input(egui::Key::J, ctrl, false),
             key_input(egui::Key::Enter, egui::Modifiers::NONE, false)
         );
+    }
+
+    /// Control and a digit is a numbered tab's key over the protocol (Ctrl+1 to 8, Ctrl+9 the
+    /// last); Command and a digit stays the workspace's, and Alt or Shift make it another key.
+    #[test]
+    fn control_and_a_digit_is_a_numbered_tab_and_command_and_a_digit_is_not() {
+        use egui::Modifiers as M;
+        let sent = |key, mods| key_input(key, mods, false);
+        assert_eq!(
+            sent(egui::Key::Num2, M::CTRL),
+            Some(Input::Key {
+                key: Key::Number(2),
+                mods: Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                },
+                repeat: false,
+            })
+        );
+        assert!(matches!(
+            sent(egui::Key::Num9, M::CTRL),
+            Some(Input::Key {
+                key: Key::Number(9),
+                ..
+            })
+        ));
+        for mods in [M::MAC_CMD, M::ALT | M::CTRL, M::CTRL | M::SHIFT] {
+            assert!(
+                !matches!(
+                    sent(egui::Key::Num2, mods),
+                    Some(Input::Key {
+                        key: Key::Number(_),
+                        ..
+                    })
+                ),
+                "{mods:?}"
+            );
+        }
+        assert_eq!(sent(egui::Key::Num2, M::NONE), None, "a plain digit types");
     }
 
     /// The chords the terminal widget's key tests hold, over the protocol: the palette's

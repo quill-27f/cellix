@@ -34,6 +34,8 @@ import struct, subprocess, sys, tempfile, termios, time
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)  # -I leaves the script's own folder out
+import perf_dump
 PRODUCER = os.path.join(HERE, "perf_producer.py")
 COLS, ROWS, CW, CH = 170, 46, 17, 36
 SECONDS = float(os.environ.get("PERF_SECONDS", "10"))
@@ -68,6 +70,11 @@ class Terminal:
         self.frame_tail = b""
         self.alive = True
         self.changes = None
+        # PERF_DUMP=dir keeps what the binary wrote in the measured window, split by action
+        # (see perf_dump.py), to see what the bytes are.
+        self.dump = None
+        dump = os.environ.get("PERF_DUMP")
+        self.dump_file = perf_dump.dump_file(dump, binary) if dump else None
 
     def answer(self, data):
         seen = self.tail + data
@@ -110,6 +117,8 @@ class Terminal:
                 self.alive = False
                 return
             self.bytes += len(data)
+            if self.dump:
+                self.dump.write(data)
             seen = self.frame_tail + data
             ended = seen.count(FRAME_END)
             if ended:
@@ -476,6 +485,8 @@ def interactions(term, case, log):
     trials = int(os.environ.get("PERF_INPUT_TRIALS", "25"))
 
     def sample(name, event, check):
+        if term.dump:
+            term.dump.write(perf_dump.marker(name))
         samples.setdefault(name, []).append(term.response(event, check))
 
     if case in PAPER:
@@ -616,6 +627,7 @@ def run_case(binary, case, scratch):
         before = cpu_seconds(pids)
         mark = os.path.getsize(prof) if os.path.exists(prof) else 0
         bytes0, frames0 = term.bytes, term.frames
+        term.dump = term.dump_file
         wall_start = time.time_ns()
         began = time.monotonic_ns()
         latency = None

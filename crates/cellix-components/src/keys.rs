@@ -80,6 +80,7 @@ pub fn name(event: KeyEvent) -> String {
         Key::PageUp => "PageUp".into(),
         Key::PageDown => "PageDown".into(),
         Key::F(n) => format!("F{n}"),
+        Key::Number(n) => n.to_string(),
     });
     parts.join("+")
 }
@@ -178,6 +179,7 @@ pub fn defaults() -> &'static HashMap<Command, Vec<String>> {
             Key::PageDown,
         ];
         keys.extend((1..=12).map(Key::F));
+        keys.extend((1..=9).map(Key::Number));
         keys.extend(
             (' '..='~')
                 .filter(|c| !c.is_ascii_uppercase())
@@ -195,7 +197,9 @@ pub fn defaults() -> &'static HashMap<Command, Vec<String>> {
                     continue;
                 };
                 let written = name(event);
-                if STAND_INS.contains(&written.as_str()) {
+                // Ctrl+4 and Ctrl+7 stand in for other keys as characters; as a reported digit
+                // each is its own key, the numbered tab's.
+                if !matches!(key, Key::Number(_)) && STAND_INS.contains(&written.as_str()) {
                     continue;
                 }
                 // Ctrl+Shift+S saves only because Ctrl+S does: only the plainer one is listed.
@@ -315,6 +319,17 @@ impl Bindings {
         if self.replaced.contains(&cmd) {
             return self.primary.get(&cmd).copied();
         }
+        // Written Ctrl+2, which parses as the character; the key that shows tab 2 is the
+        // digit as a terminal reports it.
+        if let Command::ShowTab(n) = cmd {
+            return Some(KeyEvent {
+                key: Key::Number(n),
+                mods: Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                },
+            });
+        }
         parse(defaults().get(&cmd)?.first()?)
     }
 
@@ -328,6 +343,15 @@ impl Bindings {
     /// What a key does: the person's binding first, then the default unless replaced.
     pub fn command(&self, event: KeyEvent) -> Option<Command> {
         if let Some(command) = self.bound.get(&normal(event)) {
+            return Some(*command);
+        }
+        // A key the person bound as Ctrl+5 is that key as a reported digit too.
+        if let Key::Number(n) = event.key
+            && let Some(command) = self.bound.get(&KeyEvent {
+                key: Key::Char(char::from(b'0' + n)),
+                mods: event.mods,
+            })
+        {
             return Some(*command);
         }
         let command = simple_keymap(event)?;
@@ -428,6 +452,38 @@ mod tests {
         assert!(found[&Command::CommandPalette].contains(&"F1".to_string()));
         assert!(found[&Command::RunBuildTask].contains(&"Ctrl+Shift+B".to_string()));
         assert_eq!(found[&Command::SplitPane], vec!["Ctrl+\\".to_string()]);
+    }
+
+    /// Ctrl+1 to 8 and Ctrl+9 are listed as the keys of View: Open Tab 1 to 8 and Open Last Tab,
+    /// and the palette has all nine, each with its key.
+    #[test]
+    fn the_numbered_tabs_have_their_keys_and_their_palette_entries() {
+        let found = defaults();
+        for n in 1..=9u8 {
+            assert_eq!(found[&Command::ShowTab(n)], vec![format!("Ctrl+{n}")]);
+        }
+        let titles: Vec<_> = crate::commands::COMMANDS
+            .iter()
+            .filter(|(_, c)| matches!(c, Command::ShowTab(_)))
+            .map(|(t, _)| *t)
+            .collect();
+        assert_eq!(titles.len(), 9);
+        assert_eq!(titles[0], "View: Open Tab 1");
+        assert_eq!(titles[8], "View: Open Last Tab");
+        // A key the person bound as Ctrl+5 wins over the default for the digit's own key.
+        let mut bindings = Bindings::default();
+        bindings
+            .bound
+            .insert(parse("Ctrl+5").unwrap(), Command::Save);
+        let five = KeyEvent {
+            key: Key::Number(5),
+            mods: Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        };
+        assert_eq!(bindings.command(five), Some(Command::Save));
+        assert_eq!(Bindings::default().command(five), Some(Command::ShowTab(5)));
     }
 
     /// Show Agents left the palette and the Keyboard page: it did what Toggle Side Pane

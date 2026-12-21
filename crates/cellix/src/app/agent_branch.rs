@@ -237,12 +237,32 @@ impl App {
         let Some(work) = self.shown_branch_work() else {
             return;
         };
-        let record = work.record;
+        self.ask_discard(work.record);
+    }
+
+    /// Asks before `record`'s worktree and branch go, or says at once that they can't, while
+    /// what an earlier Cellix left runs there: a question saying it stops wasn't so (841266a5
+    /// review).
+    pub(super) fn ask_discard(&mut self, record: Record) {
+        if self.discard_refused(&record) {
+            return;
+        }
+        let running: Vec<String> = (self.running_in(&record.path).into_iter())
+            .map(|index| self.dock.sessions[index].name.clone())
+            .collect();
+        let stops = match running.len() {
+            0 => String::new(),
+            1 => format!(" {}, running there, stops.", running[0]),
+            _ => format!(
+                " {}, running there, stop.",
+                and_list(running.iter().map(String::as_str))
+            ),
+        };
         self.put_question(Confirm {
             title: format!("Discard {}'s worktree?", record.agent),
             detail: format!(
                 "Its folder and its branch {} go, with all the work in them. The project stays \
-                 as it is.",
+                 as it is.{stops}",
                 record.branch
             ),
             buttons: vec![
@@ -264,9 +284,11 @@ impl App {
             return;
         };
         let record = store.agents[at].clone();
-        while let Some(index) = (self.dock.sessions.iter())
-            .position(|s| !s.exited && s.started_in() == Some(record.path.as_path()))
-        {
+        // Seen again as it goes ahead: something may have come since the question.
+        if self.discard_refused(&record) {
+            return;
+        }
+        for index in self.running_in(&record.path).into_iter().rev() {
             self.dock.close(index);
         }
         match agent_branch::discard(&root, &record) {
@@ -285,6 +307,35 @@ impl App {
                 record.agent
             )),
         }
+    }
+}
+
+impl App {
+    /// Whether `record`'s worktree must stay, and it's said: what an earlier Cellix left runs
+    /// there, and its branch stays with it (`Session::runs_on`). Seen before anything there
+    /// stops, so a discard that can't go ahead stops nothing at all (9502151b review, 7).
+    fn discard_refused(&mut self, record: &Record) -> bool {
+        let runs_on: Vec<String> = (self.running_in(&record.path).into_iter())
+            .filter(|&index| self.dock.sessions[index].runs_on())
+            .map(|index| self.dock.sessions[index].name.clone())
+            .collect();
+        if !runs_on.is_empty() {
+            self.say(format!(
+                "Kept {}'s worktree: {} runs on there, left by an earlier Cellix; close its tab \
+                 first",
+                record.agent,
+                and_list(runs_on.iter().map(String::as_str))
+            ));
+        }
+        !runs_on.is_empty()
+    }
+
+    /// The tabs whose programs run in `folder`, by index, in order.
+    fn running_in(&self, folder: &Path) -> Vec<usize> {
+        (self.dock.sessions.iter().enumerate())
+            .filter(|(_, s)| !s.exited && s.started_in() == Some(folder))
+            .map(|(index, _)| index)
+            .collect()
     }
 }
 

@@ -1504,8 +1504,9 @@ mod tests {
         let last_open = names.iter().rposition(|l| l.starts_with("Open")).unwrap();
         let pop = names.iter().position(|l| l.starts_with("Pop Stash"));
         assert!(pop.is_some_and(|pop| last_open < pop), "{labels:?}");
-        // Nine since To-dos: Open a To-do…, the keyboard's way to a to-do.
-        assert_eq!(names.iter().filter(|l| l.starts_with("Open")).count(), 9);
+        // Nine since To-dos: Open a To-do…, the keyboard's way to a to-do, and nine more since
+        // the numbered tabs: Open Tab 1 to 8 and Open Last Tab.
+        assert_eq!(names.iter().filter(|l| l.starts_with("Open")).count(), 18);
     }
 
     #[test]

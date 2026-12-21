@@ -4,7 +4,7 @@
 
 pub mod press;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 pub mod view;
 
 use std::collections::HashMap;
