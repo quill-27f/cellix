@@ -3423,6 +3423,7 @@ fn desktop_pixels_render_resize_and_copy_the_file_opened_by_mouse() {
         .canonicalize()
         .unwrap();
     std::fs::write(dir.path().join("proof.txt"), "desktop selection proof").unwrap();
+    let _served = crate::tests::Served::new(&cli, &[dir.path()]);
     let mut term = Terminal::with_pixels(
         Profile::Local {
             executable: cli,
@@ -3530,6 +3531,7 @@ fn paste_over_ssh(direct: bool) {
         .join("../target/debug/cellix")
         .canonicalize()
         .unwrap();
+    let _served = crate::tests::Served::new(&cli, &[&project]);
     let mut term = Terminal::pending(
         Profile::Ssh {
             alias: "far".into(),
@@ -4063,6 +4065,7 @@ fn desktop_text_fields_keep_option_navigation_and_word_deletion() {
 #[cfg(all(unix, feature = "cli-smoke"))]
 fn desktop_repaints_the_same_graphical_session_in_both_directions() {
     let dir = tempfile::tempdir().unwrap();
+    let _served = crate::tests::Served::new(&crate::tests::repo_cli(), &[dir.path()]);
     let mut term = Terminal::with_pixels(
         Profile::Local {
             executable: std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -4399,6 +4402,9 @@ exec sh -c "$1"
 fn signed_in_guest_picker_completes_the_path_and_starts_the_selected_editor() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().canonicalize().unwrap();
+    // The guest's console runs the repository's CLI with this home.
+    let _served = crate::tests::Served::under(&crate::tests::repo_cli(), &home)
+        .env("XDG_CONFIG_HOME", home.join(".config"));
     let project = home.join("development").join("orchard");
     std::fs::create_dir_all(&project).unwrap();
     let ctx = Context::default();
@@ -4432,6 +4438,9 @@ fn signed_in_guest_picker_completes_the_path_and_starts_the_selected_editor() {
 fn cancelling_the_guest_picker_removes_the_temporary_tab_without_saving_home() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().canonicalize().unwrap();
+    // The guest's console runs the repository's CLI with this home.
+    let _served = crate::tests::Served::under(&crate::tests::repo_cli(), &home)
+        .env("XDG_CONFIG_HOME", home.join(".config"));
     let ctx = Context::default();
     let mut app = crate::Desktop::load(home.join("desktop.json"), &ctx).unwrap();
     let machine = crate::Machine {
@@ -4493,6 +4502,9 @@ fn one_guest_console_keeps_two_editors_alive_across_picker_and_shell_exits() {
 
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().canonicalize().unwrap();
+    // The guest's console runs the repository's CLI with this home.
+    let _served = crate::tests::Served::under(&crate::tests::repo_cli(), &home)
+        .env("XDG_CONFIG_HOME", home.join(".config"));
     let ctx = Context::default();
     let mut app = crate::Desktop::load(home.join("desktop.json"), &ctx).unwrap();
     let machine = crate::Machine {
@@ -4767,6 +4779,13 @@ fn finder_lists_agents_and_attaches_to_a_terminal_agent_after_hangup() {
         let bin = home.join(".local/bin");
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::create_dir(&project).unwrap();
+        // The run below ends its servers by nothing of its own: stopped here, as it ran.
+        let _served = crate::tests::Served::new(&crate::tests::repo_cli(), &[&project])
+            .clear_env()
+            .env("HOME", &home)
+            .env("XDG_CACHE_HOME", home.join("cache"))
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
         for program in ["codex", "claude"] {
             crate::bootstrap::tests::executable(
                 &bin,
@@ -5075,6 +5094,7 @@ fn desktop_resizes_a_workspace_over_the_stdio_bridge() {
         .join("../target/debug/cellix")
         .canonicalize()
         .unwrap();
+    let _served = crate::tests::Served::new(&executable, &[&folder]);
     let profile = Profile::Local {
         executable,
         directory: folder.clone(),
@@ -5285,6 +5305,7 @@ fn direct_workspace_retries_the_original_folder_after_its_link_moves() {
     let link = dir.path().join("alias");
     std::fs::create_dir(&real).unwrap();
     std::os::unix::fs::symlink(&real, &link).unwrap();
+    let _served = crate::tests::Served::new(&crate::tests::repo_cli(), &[&real]);
     let profile = Profile::Local {
         executable: std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../target/debug/cellix")
@@ -5405,6 +5426,12 @@ fn restart_saves_before_launch_and_rejoins_the_same_running_agent() {
         .join("../target/debug/cellix")
         .canonicalize()
         .unwrap();
+    // Its server runs as the stand-in's environment says.
+    let _served = crate::tests::Served::new(&cli, &[&project])
+        .env("HOME", &home)
+        .env("TMPDIR", &home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("XDG_CACHE_HOME", home.join("cache"));
     crate::bootstrap::tests::executable(
         &bin,
         "codex",

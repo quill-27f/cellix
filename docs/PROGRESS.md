@@ -6046,6 +6046,29 @@ Done:
 - **So it was stuck, not slow.** Raising the clock would only hide that, and it would weaken a test of Cellix's promise to end.
 - **What changed:** the test keeps its 6 s. Before it kills a Cellix that ran on, it prints what each thread was doing: `sample` on macOS, each thread's state and wait channel on Linux. The next failure will name the block.
 - **Unverified:** the cause itself. It hasn't recurred here.
+## 2026-12-20 · Desktop's tests stop the servers they start before they return (claude-desk)
+
+Two Desktop tests left a server behind under load, and batch 10's guard failed verify on them:
+`bare_prompt_starts_the_workspace_on_the_console_without_a_legacy_launch` returned while its
+`cellix serve` was still in a git call, and `a_missing_local_runtime_can_be_reopened_from_the_banner`
+left a session host. Every Desktop test that opens a workspace with the real CLI only
+disconnected at its end, so each could. They now hold a `tests::Served`, made once the test's
+folders are named and before its windows, so it's dropped after them and before the folders.
+It stops each folder's server with `cellix server stop --yes`, run with the environment the
+server ran in (a guest's home, a cleared environment, a TMPDIR of the test's own), then waits up
+to 30 s until nothing runs from the folders or their sessions folders (`ps`), and fails the
+test if something still does. `Served::under` does the same for each server running under a
+guest's home, found from `ps`, for the console tests whose picker chooses the folder. 22 tests
+hold one: in `tests.rs`, `closing.rs`, `terminal.rs` and `grid_paint.rs`.
+With noend in int-039 a server no longer ends by itself, and `StopWhatRuns` stops some of the
+same tests' servers first: a stop that says the server didn't stop (still stopping, or told
+already) is recorded and asked again once after 10 s, and only what still runs at 30 s fails
+the test. The compass test holds both.
+
+All passed under the guard with no leftovers named. The first try missed the compass test's
+second folder and the console tests' servers, which have no sessions folder; the guard named
+both, which is how they were found. Not shown red: the leftovers depended on load.
+`terminal/lead.rs`'s test is left to claude-harness's own fix (e7e54934), not yet in int-039.
 ### 2026-12-20 claude-browser: Ctrl+1..9 show the pane's Nth tab (#139, wire 1.28)
 - Ctrl+1 to 8 show the focused pane's tab with that number and Ctrl+9 its last, as VS Code on a Mac: the file's tabs, or the side pane's (views then sessions, as the row shows them) while it has the keys, where the digit never reaches the shell or agent in front (`ShowTab` joins the commands that leave a session). A number past the last tab does nothing. Cmd+1..9 stay workspaces in Desktop; on Linux and Windows Desktop the same Ctrl+digits show tabs (workspaces are Ctrl+Shift there).
 - Only a Ctrl+digit the terminal reports as itself counts: `Key::Number` is made from a CSI u key (a new `KeyEventState::CSI_U` the vendored crossterm parser sets) or Desktop's own Ctrl+digit; legacy bytes arrive as the keys they stand for (Ctrl+3 Esc, Ctrl+4 split, Ctrl+7 comment) and keep their meaning (claude-2 agreed this design). Wire 1.28: `Key::Number`, `NUMBER_KEYS_SINCE`; a client sends it to no server older than 1.28 (terminal client and Desktop both drop it), tested at 1.27 and 1.28; `wire-1.28.bin` blessed.
