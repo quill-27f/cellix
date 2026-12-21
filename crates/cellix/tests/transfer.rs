@@ -185,17 +185,11 @@ fn start_full(remote: &Path, local: &Path, mode: Mode, args: &[&str], ssh: bool)
                                 "\x1b]5113;ac=data;id={ID};fid=f1;d={}\x1b\\",
                                 b64(&bytes[at..end])
                             );
-                            let mut input = input_w.lock().unwrap();
-                            let _ = input
-                                .write_all(packet.as_bytes())
-                                .and_then(|()| input.flush());
+                            split_after_esc(&input_w, &packet);
                             at = end;
                         }
                         let packet = format!("\x1b]5113;ac=end_data;id={ID};fid=f1\x1b\\");
-                        let mut input = input_w.lock().unwrap();
-                        let _ = input
-                            .write_all(packet.as_bytes())
-                            .and_then(|()| input.flush());
+                        split_after_esc(&input_w, &packet);
                         seen_w.lock().unwrap().name = Some(name);
                     }
                     "file" if packets.get("fid").is_some_and(|fid| fid == "0") => {
@@ -543,6 +537,20 @@ fn a_failed_receive_writes_nothing() {
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .collect();
     assert!(leftovers.is_empty(), "no temporary: {leftovers:?}");
+}
+
+/// Writes a packet as a terminal's write split under load: its ESC alone, the rest a moment
+/// later. Cellix reads the ESC by itself, and must wait for the rest: it once gave the ESC back
+/// as a key after a tenth of a millisecond, and the packet's rest came as typing. The moment
+/// is spun, not slept: at background priority (`taskpolicy -b`) a 5 ms sleep took 100 to
+/// 180 ms, longer than any terminal leaves inside one packet's write.
+fn split_after_esc(input: &Input, packet: &str) {
+    send(input, &packet.as_bytes()[..1]);
+    let until = Instant::now() + Duration::from_millis(5);
+    while Instant::now() < until {
+        std::hint::spin_loop();
+    }
+    send(input, &packet.as_bytes()[1..]);
 }
 
 /// Writes to Cellix as the terminal.

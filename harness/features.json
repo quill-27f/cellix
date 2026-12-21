@@ -10857,6 +10857,13 @@
     "passes": true
   },
   {
+    "id": "transfer-split-anywhere",
+    "milestone": 15,
+    "title": "a file transfer's packets come back whole wherever the terminal's write is split, paste events on or off: a packet's ESC read alone is waited for, not given back as a key",
+    "test": "a_transfer_split_anywhere_comes_back_whole",
+    "passes": true
+  },
+  {
     "id": "test-run-by-its-program",
     "milestone": 15,
     "title": "A test run is a command part that starts with a test program; a command only holding one's words (an agent's build ending in grep) isn't one",
