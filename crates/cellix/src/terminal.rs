@@ -2499,9 +2499,14 @@ pub fn run(options: Options) -> io::Result<()> {
             if !blinked {
                 wait = wait.min(pace.until_tick(now));
             }
-            // A program's synchronized update left open is ended when its time is up, and the
-            // terminal is asked its cell's size once the window has settled.
-            for deadline in [spaces.update_deadline(), cell_asked].into_iter().flatten() {
+            // A program's synchronized update left open is ended when its time is up, the
+            // terminal is asked its cell's size once the window has settled, and a state
+            // window's question is drawn again once its dimmed button can be pressed.
+            let woke_state = spaces.state_wake();
+            for deadline in [spaces.update_deadline(), cell_asked, woke_state]
+                .into_iter()
+                .flatten()
+            {
                 wait = wait.min(deadline.saturating_duration_since(Instant::now()));
             }
             // Output waiting for its frame is drawn when the frame's time comes.
@@ -2794,6 +2799,10 @@ pub fn run(options: Options) -> io::Result<()> {
             if pace.output_due(Instant::now()) {
                 redraw = true;
                 causes.add(Cause::Output);
+            }
+            if spaces.state_wake().is_some_and(|at| Instant::now() >= at) {
+                redraw = true;
+                causes.add(Cause::Poll);
             }
             // Out of sight: nothing is drawn for it but at the tick, and the loop keeps the
             // slow pace it would have with nothing printing.

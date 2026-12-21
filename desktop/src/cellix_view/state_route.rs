@@ -198,6 +198,11 @@ impl CellixView {
         }
     }
 
+    /// When the state window wants drawing again by itself (`state::Client::wake`).
+    pub(super) fn state_wake(&self) -> Option<std::time::Instant> {
+        self.route.client.as_ref().and_then(|client| client.wake())
+    }
+
     pub(super) fn draw_state(&mut self) {
         // A view on frames never makes a measure.
         if !self.drawing_state() {

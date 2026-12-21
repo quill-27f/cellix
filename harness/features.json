@@ -15646,6 +15646,13 @@
     "passes": true
   },
   {
+    "id": "state-answer-too-soon-dimmed",
+    "milestone": 17,
+    "title": "A state window doesn't send a button that can't be taken back pressed before its question stood 300 ms: it dims it, and draws it lit when it can be pressed",
+    "test": "a_button_that_waits_pressed_too_soon_is_dimmed_until_it_can_be_pressed",
+    "passes": true
+  },
+  {
     "id": "state-question-default-never-a-loss",
     "milestone": 17,
     "title": "A question that would start on an answer that can't be taken back starts on its safe answer, or with no Cancel the first that loses nothing",

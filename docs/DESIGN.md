@@ -5646,7 +5646,9 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   or covered, and its answer says how long it had stood as the key or press came
   (`Action::AnswerSeen`), so the server takes one that loses work only after 300 ms of it. A
   window before 1.35 sends `Answer` with no time, and the server times it from when it told
-  that window of the question, by its own clock, as it does an older frame window's.
+  that window of the question, by its own clock, as it does an older frame window's. The
+  question's buttons say which wait (`Button::waits`), so a 1.35 window doesn't send one
+  pressed too soon but dims it, and draws again when it can be pressed (`Window::wake`).
 - Review is a component too (`cellix_components::review::View`): the changed files' column,
   the title row, the hunks' cards with their buttons, suggestions and notes, and where a press
   lands. The app's `review::Review` holds a `View` (through `Deref`) and fills it from git: it

@@ -406,10 +406,12 @@ fn golden_tree() -> Vec<Either> {
             Button {
                 label: "Save".into(),
                 destructive: false,
+                waits: false,
             },
             Button {
                 label: "Discard".into(),
                 destructive: true,
+                waits: false,
             },
         ],
         default: None,
@@ -740,10 +742,12 @@ fn golden_program() -> Vec<Either> {
                     Button {
                         label: "Allow".into(),
                         destructive: false,
+                        waits: false,
                     },
                     Button {
                         label: "Don't allow".into(),
                         destructive: false,
+                        waits: false,
                     },
                 ],
                 default: Some(1),
@@ -1020,16 +1024,42 @@ fn golden_search() -> Vec<Either> {
     ]
 }
 
-/// An answer to a question with how long the window had shown it (1.35).
+/// A question whose answer that can't be taken back waits, and an answer to it with how long
+/// the window had shown it (1.35).
 fn golden_answer_seen() -> Vec<Either> {
-    use cellix_wire::state::{Act, Action};
-    vec![Either::Client(ClientMsg::Act(Act {
-        epoch: 9,
-        serial: 3,
-        target: 31,
-        revision: 0,
-        action: Action::AnswerSeen { index: 1, ms: 412 },
-    }))]
+    use cellix_wire::state::{Act, Action, Button, Change, Delta, Question};
+    let button = |label: &str, waits| Button {
+        label: label.into(),
+        destructive: false,
+        waits,
+    };
+    vec![
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 15,
+            seq: 16,
+            through: 5,
+            changes: vec![Change::Question(Question {
+                id: 31,
+                title: "Save changes to a.txt?".into(),
+                detail: "Your changes are lost if you don't save them.".into(),
+                buttons: vec![
+                    button("Save", false),
+                    button("Don't Save", true),
+                    button("Cancel", false),
+                ],
+                default: Some(0),
+                cancel: Some(2),
+            })],
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 6,
+            target: 31,
+            revision: 0,
+            action: Action::AnswerSeen { index: 1, ms: 412 },
+        })),
+    ]
 }
 
 #[test]

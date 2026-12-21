@@ -944,6 +944,11 @@ impl CellixView {
         // (Codex's batch 8 review, 6).
         if !self.stale {
             self.state_presented();
+            // Drawn again once a state window's dimmed button can be pressed.
+            if let Some(at) = self.state_wake() {
+                ui.ctx()
+                    .request_repaint_after(at.saturating_duration_since(Instant::now()));
+            }
         }
         // Painted: the frame it shows is acknowledged as the next update starts, once this
         // update's input has gone.

@@ -242,6 +242,11 @@ pub struct Button {
     pub label: String,
     /// It loses work, as Discard does: drawn as a warning.
     pub destructive: bool,
+    /// It can't be taken back, as Don't Save can't: the server takes it only once the window
+    /// has shown the question 300 ms (`Action::AnswerSeen`), so the window doesn't send it
+    /// sooner but draws it dimmed until then (1.35). Absent from an older server.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub waits: bool,
 }
 
 /// A question the workspace asks every window until one of them answers it (1.16).
