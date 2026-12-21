@@ -6735,3 +6735,22 @@ Done:
 - claude-ports' verify on 2c3f52d4 failed a job that passed (exit 70): "reading pid 40987's program failed, errno 2". One of this user's processes, started during the job, was listed and read, then ended before its program was read. A process that is exiting fails `proc_pidpath` (and the folder read) with ENOENT, not ESRCH, and the reaper took any errno but ESRCH or EPERM as a read it couldn't trust.
 - `MacOS._failed` now reads the process again on any other errno. Gone, or a zombie, it is gone, as ESRCH already was. Still running, it is unsure as before, so a live process whose program can't be read stays unproven. The details read itself isn't read again.
 - Red first: new `Vanished` tests in `harness/test_guard_reap.py`. A stand-in libproc ends the process inside `proc_pidpath` (or the folder read) and fails with ENOENT. The program read, the folder read and a whole look (`snapshot`) failed on the old reaper, as in claude-ports' log; the fix passes them 5 runs of 5. A process still running that gives ENOENT stays Unsure. The whole reap suite passes, 50 tests.
+
+## 2026-12-21 · The guard's Mac prune removes a crate's builds in deps/ that a newer build replaced (claude-harness, for 0.40)
+
+- On the Mac, cargo keeps every build of a unit in `deps/`, named `<crate>-<hash>`. Each rebuild leaves the last build's files there. The Linux check's sibling rule (`harness/linux/prune.sh`) only reads `build/<crate>/<hash>` folders, so it found nothing in this layout. The guard's own prune removed only what had gone a day untouched. On 2026-12-21 a worktree held 38 replaced test binaries (2 GB), all under a day old, and needed a hand prune.
+- **The new rule:** when disk is low, the guard's prune runs `harness/prune_deps.py` on each profile's `deps/` before its day rule.
+  - A unit's files form one set, grouped by hash: a binary with its `.d`, `.dSYM` and `.rcgu.o` files, or a library's `lib<name>-<hash>.rlib` and `.rmeta` with `<name>-<hash>.d`.
+  - A set nothing has read or written for 12 hours is removed when another set of the same crate name was read or written within those 12 hours.
+  - A set with no newer sibling stays, as prune.sh keeps its folders.
+  - Reads count because cargo writes nothing to a build that's still fresh. Here, crossterm and burn builds with other features, written before 04:00, were read by builds at 16:00. Counting writes alone found 4.3 GB, those included.
+  - Counting reads, it finds 3.7 GB in this worktree's `target` and 0.3 GB in `desktop/target`. A read that isn't a build's, such as a backup's, only keeps a set longer.
+  - Only entries directly in `deps/` count. A link is never followed or removed.
+- **Test**, red first (the replaced binary stayed): `test_low_disk_prunes_a_crates_older_build_in_deps_beside_a_newer_one` in `harness/test_guard_queue.py`. It covers:
+  - a test binary and its files beside a newer build;
+  - libc's `liblibc-<hash>.rlib` beside its `libc-<hash>.d`;
+  - an old lone build that stays;
+  - an old build of libc read since, which stays;
+  - `cellix_wire`, which isn't a build of `cellix`;
+  - a link.
+- **Open:** the day rule still removes a dependency cargo still uses once it has gone a day unwritten, and the next build then rebuilds it. The sibling rule now finds most stale builds; whether to drop the day rule is claude-2's call.

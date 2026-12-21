@@ -305,6 +305,13 @@ admit() {
         n=$(find -P "$root" -mindepth 2 -maxdepth 2 -type d -name 's-*' -mmin +"$age" \
           -exec sh -c 'for d; do rm -rf "$d" && printf x; done' sh {} + 2>/dev/null | wc -c)
         pruned=$((pruned + n))
+        # A crate's builds in deps that a newer build of it replaced, left alone for 12 hours
+        # (harness/prune_deps.py): they're under the day rule's reach for most of a day.
+        if [ -d "$(dirname "$root")/deps" ] && [ ! -L "$(dirname "$root")/deps" ]; then
+          n=$(python3 -I "$(dirname "$0")/prune_deps.py" "$(dirname "$root")/deps" 720 2>/dev/null)
+          case $n in ''|*[!0-9]*) n=0 ;; esac
+          pruned=$((pruned + n))
+        fi
         # The same profile's artifacts no build has written for a day: each rebuild leaves the
         # last one's hashed files in deps and build, and they held 44 GB in one worktree.
         n=$(find -P "$(dirname "$root")/deps" "$(dirname "$root")/build" -mindepth 1 -maxdepth 1 \
