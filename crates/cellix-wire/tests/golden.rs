@@ -232,6 +232,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_suggest())
         .chain(golden_answer_seen())
         .chain(golden_settings())
+        .chain(golden_bindings())
     {
         match msg {
             Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
@@ -454,6 +455,7 @@ fn golden_tree() -> Vec<Either> {
                     root: "golden".into(),
                     branch: Some("main".into()),
                     programs: Vec::new(),
+                    keybindings: Default::default(),
                 }),
                 Change::Folder(Folder {
                     id: TREE,
@@ -1087,6 +1089,36 @@ fn golden_answer_seen() -> Vec<Either> {
     }))]
 }
 
+/// The view's key bindings in the shell (1.38): what the person set or imported, each
+/// command's title with its keys, in place of the defaults.
+fn golden_bindings() -> Vec<Either> {
+    use cellix_wire::state::{Change, Delta, Shell, Tab};
+    let mut keybindings = std::collections::BTreeMap::new();
+    keybindings.insert(
+        "Preferences: Open Settings".to_string(),
+        vec!["Ctrl+Shift+8".to_string()],
+    );
+    keybindings.insert("Edit: Undo".to_string(), Vec::new());
+    vec![Either::Server(ServerMsg::Delta(Delta {
+        epoch: 9,
+        base: 17,
+        seq: 18,
+        through: 8,
+        changes: vec![Change::Shell(Shell {
+            revision: 6,
+            tabs: vec![Tab {
+                id: 7,
+                label: "main.rs".into(),
+                path: "src/main.rs".into(),
+                ..Tab::default()
+            }],
+            active: Some(7),
+            keybindings,
+            ..Shell::default()
+        })],
+    }))]
+}
+
 /// Settings in a state window (1.37): the page the server sends, whole as it changed, a
 /// press on it that changes a setting, another with a word, its close, and that it went.
 fn golden_settings() -> Vec<Either> {
@@ -1205,6 +1237,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_suggest())
         .chain(golden_answer_seen())
         .chain(golden_settings())
+        .chain(golden_bindings())
     {
         match msg {
             Either::Client(msg) => {
@@ -1499,8 +1532,8 @@ struct OldShell {
     active: Option<u64>,
 }
 
-/// 1.16's facts on a tab and the shell, and 1.30's programs, are fields a 1.13 window passes
-/// over, and a 1.13 server's shell reads on 1.30 with them at their defaults: neither side
+/// 1.16's facts on a tab and the shell, 1.30's programs and 1.38's key bindings are fields a
+/// 1.13 window passes over, and a 1.13 server's shell reads on 1.30 with them at their defaults: neither side
 /// needs the other's version to read the shell.
 #[test]
 fn a_shell_reads_across_1_13_and_1_16_both_ways() {
@@ -1534,6 +1567,11 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
             mark: None,
             acp: false,
         }],
+        keybindings: [(
+            "Preferences: Open Settings".to_string(),
+            vec!["Ctrl+Shift+8".to_string()],
+        )]
+        .into(),
     };
     let old: OldShell = rmp_serde::from_slice(&rmp_serde::to_vec_named(&new).unwrap()).unwrap();
     assert_eq!(
@@ -1561,6 +1599,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
             root: String::new(),
             branch: None,
             programs: Vec::new(),
+            keybindings: Default::default(),
             ..new
         }
     );

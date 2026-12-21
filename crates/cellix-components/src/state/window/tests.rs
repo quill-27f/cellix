@@ -3495,3 +3495,71 @@ fn a_window_grid_is_roomy_where_its_rows_are() {
     f.window.draw(&f.replica, &mut f.grid, &Pictures);
     assert!(!f.grid.roomy, "the terminal's line");
 }
+
+/// Ctrl and a reported digit shows that tab of the row, Ctrl+9 the last, past the last
+/// nothing, by the default keymap the window reads its keys through (#139, 1.38).
+#[test]
+fn ctrl_and_a_digit_shows_that_tab() {
+    let mut f = fixture("a\n");
+    assert_eq!(f.window.active(), Some(A));
+    f.key(Key::Number(2), true);
+    assert_eq!(f.window.active(), Some(B));
+    f.key(Key::Number(1), true);
+    assert_eq!(f.window.active(), Some(A));
+    f.key(Key::Number(9), true);
+    assert_eq!(f.window.active(), Some(B));
+    f.key(Key::Number(5), true);
+    assert_eq!(f.window.active(), Some(B), "past the last");
+}
+
+/// The keys the shell carries for the window's view are its keys (1.38): one the person
+/// bound runs its command, the default it replaced no longer does, and the palette shows the
+/// person's key beside the command, as a frame window's does.
+#[test]
+fn the_views_bindings_are_the_windows_keys() {
+    let mut f = fixture("one\ntwo\n");
+    let out = f.window.resize(&mut f.replica, (80, 24));
+    f.take(out);
+    let serial = f.window.serial;
+    let mut keybindings = std::collections::BTreeMap::new();
+    keybindings.insert("Edit: Undo".to_string(), vec!["Ctrl+Shift+8".to_string()]);
+    f.batch(
+        serial,
+        vec![Change::Shell(Shell {
+            revision: 3,
+            tabs: f.replica.shell.tabs.clone(),
+            active: Some(A),
+            keybindings,
+            ..Shell::default()
+        })],
+    );
+    let undo = |f: &Fixture| {
+        (f.acts().iter())
+            .filter(|a| matches!(&a.action, Action::Command(id) if id == "undo"))
+            .count()
+    };
+    let ctrl = |shift| Mods {
+        ctrl: true,
+        shift,
+        ..Mods::default()
+    };
+    let press = |f: &mut Fixture, key, mods| {
+        f.input(Input::Key {
+            key,
+            mods,
+            repeat: false,
+        })
+    };
+    press(&mut f, Key::Char('8'), ctrl(true));
+    assert_eq!(undo(&f), 1, "the person's key");
+    press(&mut f, Key::Char('z'), ctrl(false));
+    assert_eq!(undo(&f), 1, "the default it replaced");
+    press(&mut f, Key::Char('p'), ctrl(true));
+    f.input(Input::Text("undo".into()));
+    let shown = (0..24).map(|y| f.row(y)).collect::<Vec<_>>().join("\n");
+    assert!(
+        shown.contains("Edit: Undo") && shown.contains("Ctrl+Shift+8"),
+        "{shown}"
+    );
+    assert!(!shown.contains("Ctrl+Z"), "{shown}");
+}

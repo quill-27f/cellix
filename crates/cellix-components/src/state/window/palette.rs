@@ -14,6 +14,7 @@ use std::collections::HashMap;
 
 use cellix_input::{Command, Format as F, Key as InputKey, KeyEvent};
 use cellix_render::{Grid, Measure, Rect};
+use cellix_wire::settings::SETTINGS_MINOR;
 use cellix_wire::state::{Action, SHELL};
 use cellix_wire::{Input, MouseKind};
 
@@ -101,6 +102,8 @@ pub struct Palette {
     used: Vec<Command>,
     /// Whether the server sends the Settings page (1.37), so Open Settings is offered.
     pub settings: bool,
+    /// The keys the person set for the window's view (1.38), shown beside their commands.
+    pub keybindings: HashMap<String, Vec<String>>,
 }
 
 impl Palette {
@@ -127,7 +130,7 @@ impl Palette {
             items.push(Entry::Header(OTHER_COMMANDS));
         }
         items.extend(rest.into_iter().map(|(l, c)| Entry::Command(l, *c)));
-        let keys = crate::keys::shortcuts(&HashMap::new()).into_iter();
+        let keys = crate::keys::shortcuts(&self.keybindings).into_iter();
         let keys = keys.filter_map(|s| Some((s.command, s.keys.first()?.clone())));
         let mut open = Open {
             query: TextBox::default(),
@@ -384,10 +387,26 @@ impl Window {
         let Some(command) = self.palette.picked() else {
             return Vec::new();
         };
-        match command {
+        self.run_command(replica, command).unwrap_or_default()
+    }
+
+    /// Does a command the palette lists, picked there or by its key: here what's the
+    /// window's, else sent to the server. None for one a state window doesn't list.
+    pub(super) fn run_command(
+        &mut self,
+        replica: &mut Replica,
+        command: Command,
+    ) -> Option<Vec<Out>> {
+        if !offered(command, replica.minor >= SETTINGS_MINOR) {
+            return None;
+        }
+        Some(match command {
             Command::SelectAll => {
-                if let Some(doc) = self.active().and_then(|id| self.shown(replica, id)) {
-                    self.panes[self.focus].select_all(&doc);
+                match self.active().map(|id| self.shown(replica, id)) {
+                    Some(Some(doc)) if doc.known => self.panes[self.focus].select_all(&doc),
+                    // Its head isn't here yet: Select All waits for it, as typing does.
+                    Some(_) => self.blocked = true,
+                    None => {}
                 }
                 Vec::new()
             }
@@ -408,6 +427,6 @@ impl Window {
                 }
                 None => Vec::new(),
             },
-        }
+        })
     }
 }

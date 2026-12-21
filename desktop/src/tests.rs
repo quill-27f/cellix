@@ -2783,6 +2783,18 @@ esac"#,
         ),
     );
     bootstrap::TEST_VITRINE.with(|v| *v.borrow_mut() = Some(dir.join("vitrine")));
+    // The workspace's server the button started outlives the tab, as servers do: it's
+    // stopped through its own host as the test ends, before its folder goes. It was left
+    // running past the test (guard.log, 2026-12-17, 12-20 and 12-21).
+    let _stop = StopWhatRuns::new(
+        bin.clone(),
+        vec![
+            ("HOME", dir.to_owned()),
+            ("XDG_CACHE_HOME", dir.join("cache")),
+        ],
+        vec![project.clone()],
+        dir.join("cache"),
+    );
     let entry = Bookmark {
         name: "maven".into(),
         space: "Personal".into(),

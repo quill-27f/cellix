@@ -179,6 +179,11 @@ pub struct Window {
     pub suggesting: Option<Suggesting>,
     /// The Settings page, while it's open in this window (1.37).
     pub settings: Option<SettingsPart>,
+    /// What its keys do: the view's bindings the shell carries (1.38), over cellix-input's
+    /// defaults, as the frame App reads its keys.
+    pub bindings: crate::keys::Bindings,
+    /// The bindings `bindings` was made from, to make it again only when they change.
+    bound: std::collections::BTreeMap<String, Vec<String>>,
     /// Where it stood on the server before, to stand there again once this one lists its
     /// tabs.
     kept: Option<Kept>,
@@ -267,6 +272,8 @@ impl Window {
             finding: None,
             suggesting: None,
             settings: None,
+            bindings: crate::keys::Bindings::default(),
+            bound: std::collections::BTreeMap::new(),
             kept: None,
             waiting: Vec::new(),
             waiting_for: None,
@@ -502,6 +509,14 @@ impl Window {
                 self.opening = None;
             }
             self.resume(replica);
+            if self.bound != replica.shell.keybindings {
+                self.bound = replica.shell.keybindings.clone();
+                let set = (self.bound.iter())
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect();
+                self.bindings = crate::keys::Bindings::new(&set);
+                self.palette.keybindings = set;
+            }
             self.side.take_programs(&replica.shell.programs);
             let programs = &replica.shell.programs;
             self.programs
@@ -1319,48 +1334,20 @@ impl Window {
     }
 
     fn key(&mut self, replica: &mut Replica, key: Key, mods: Mods) -> Vec<Out> {
-        let command = mods.ctrl || mods.cmd;
-        if command {
-            return match key {
-                Key::Char('p' | 'P') if mods.shift => {
-                    self.palette.settings = replica.minor >= SETTINGS_MINOR;
-                    self.palette.open();
-                    Vec::new()
-                }
-                Key::Char('f' | 'F') => self.open_find(replica),
-                // Complete, as on frames.
-                Key::Char(' ') if mods.ctrl => self.ask_suggestions(replica, true),
-                Key::Char('s') => self.act(replica, Action::Save),
-                Key::Char('w') => self.act(replica, Action::Close),
-                Key::Char('c') => self.copy(replica).into_iter().collect(),
-                Key::Char('a') => {
-                    match self.active().map(|id| self.shown(replica, id)) {
-                        Some(Some(doc)) if doc.known => self.panes[self.focus].select_all(&doc),
-                        // Its head isn't here yet: Select All waits for it, as typing does.
-                        Some(_) => self.blocked = true,
-                        None => {}
-                    }
-                    Vec::new()
-                }
-                Key::PageDown | Key::Tab => {
-                    let next = self.chrome.step(self.active(), 1);
-                    self.set_active(next.or(self.active()));
-                    Vec::new()
-                }
-                Key::PageUp | Key::BackTab => {
-                    let next = self.chrome.step(self.active(), -1);
-                    self.set_active(next.or(self.active()));
-                    Vec::new()
-                }
-                _ => Vec::new(),
-            };
+        // What a shortcut does is the view's bindings' say (1.38), as the frame App reads
+        // its keys: the person's first, then cellix-input's defaults unless they replaced them.
+        if mods.ctrl || mods.cmd || mods.alt || matches!(key, Key::F(_)) {
+            let event = cellix_wire::key_event(key, mods);
+            if let Some(command) = self.bindings.command(event)
+                && let Some(out) = self.key_command(replica, command)
+            {
+                return out;
+            }
+        }
+        if mods.ctrl || mods.cmd {
+            return Vec::new();
         }
         match key {
-            Key::F(1) => {
-                self.palette.settings = replica.minor >= SETTINGS_MINOR;
-                self.palette.open();
-                Vec::new()
-            }
             Key::Char(c) => self.type_text(replica, &c.to_string()),
             Key::Enter => self.type_text(replica, "\n"),
             Key::Tab => self.type_text(replica, "    "),
@@ -1386,6 +1373,36 @@ impl Window {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// A command a key is bound to, done here or sent as the palette sends it; None for one
+    /// a state window doesn't do, so the key goes on as it is.
+    fn key_command(
+        &mut self,
+        replica: &mut Replica,
+        command: cellix_input::Command,
+    ) -> Option<Vec<Out>> {
+        use cellix_input::Command;
+        Some(match command {
+            Command::CommandPalette => {
+                self.palette.settings = replica.minor >= SETTINGS_MINOR;
+                self.palette.open();
+                Vec::new()
+            }
+            Command::FindInFile => self.open_find(replica),
+            // Complete, as on frames.
+            Command::Complete => self.ask_suggestions(replica, true),
+            Command::Save => self.act(replica, Action::Save),
+            Command::CloseTab => self.act(replica, Action::Close),
+            Command::Copy => self.copy(replica).into_iter().collect(),
+            Command::ShowTab(n) => {
+                if let Some(id) = self.chrome.nth(n) {
+                    self.set_active(Some(id));
+                }
+                Vec::new()
+            }
+            _ => self.run_command(replica, command)?,
+        })
     }
 
     fn total(&self, replica: &Replica, pane: usize) -> u32 {

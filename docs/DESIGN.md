@@ -5812,6 +5812,16 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   what the same press does in its own window. `opened` counts the times the app opened it at a
   place (Desktop's gear), so the window goes there and keeps its own place otherwise. Open
   Settings is a palette command a state window sends to the shell (`commands::on_window`).
+- A state window's shortcuts are its view's key bindings (1.38). The server sends them in the
+  shell (`Shell::keybindings`, ordered so they encode the same each time): the view's
+  `settings.keybindings`, which Desktop's keyboard replaces (`WireCommand::Keyboard`, as on
+  frames), so what the person set or imported reaches the window that way, wherever it's drawn.
+  The window reads a Ctrl, Command, Alt or function key through `keys::Bindings::command` over
+  `cellix_wire::key_event`, as the frame App does: the person's keys first, then cellix-input's
+  defaults unless replaced, Command read as Ctrl. What a key is bound to it does itself (the
+  palette, Find, Complete, Save, Close, Copy, a numbered tab) or runs as the palette runs it
+  (`run_command`, the palette's own list); a command it doesn't list leaves the key as it was.
+  The palette shows the person's keys beside their commands.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as

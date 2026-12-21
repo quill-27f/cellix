@@ -15903,5 +15903,12 @@
     "title": "A state window opens Settings from the palette or at the scope Desktop's gear names, draws it where the files stand alone on its tab row, and a press there changes the setting on the server, which sends the page back as it stands; Esc puts it away; a window before 1.37 is never sent it (#115)",
     "test": "settings_opens_in_a_state_window_and_its_presses_change_the_setting",
     "passes": true
+  },
+  {
+    "id": "state-key-bindings",
+    "milestone": 17,
+    "title": "A state window's shortcuts are its view's bindings, which the server sends in the shell: cellix-input's defaults (Ctrl+, opens Settings, Ctrl and a digit shows that tab) and what the person set or imported in their place, Desktop's imported Cmd+Shift+8 included; the palette shows the person's keys; a window before 1.38 is sent none",
+    "test": "a_state_window_reads_its_views_key_bindings",
+    "passes": true
   }
 ]

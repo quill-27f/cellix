@@ -118,6 +118,8 @@ pub(super) struct Link {
     pub compass: CompassLink,
     /// The Settings page open in this window (1.37).
     pub settings: SettingsLink,
+    /// Its client reads its view's key bindings in the shell (1.38).
+    pub bindings: bool,
     /// Its client reads which document and lines a refusal is about (1.30).
     pub refusals_named: bool,
     /// Its client reads the colours of code (1.31).
@@ -363,6 +365,7 @@ impl Link {
             programs: ProgramLink::default(),
             compass: CompassLink::default(),
             settings: SettingsLink::default(),
+            bindings: false,
             refusals_named: false,
             colours: false,
             opens_from: false,
@@ -422,6 +425,9 @@ impl Link {
         let mut shell = app.state_shell();
         if !self.programs.on() {
             shell.programs.clear();
+        }
+        if !self.bindings {
+            shell.keybindings.clear();
         }
         shell
     }

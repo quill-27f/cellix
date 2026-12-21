@@ -569,6 +569,7 @@ impl Core {
             new.opens_from = hello.minor >= state::OPEN_FROM_MINOR;
             new.searches = hello.minor >= state::SEARCH_MINOR;
             new.suggests = hello.minor >= state::SUGGEST_MINOR;
+            new.bindings = hello.minor >= cellix_wire::state::BINDINGS_MINOR;
             new.programs = state_program::ProgramLink::new(
                 hello.minor >= state::PROGRAM_MINOR,
                 hello.display.link,

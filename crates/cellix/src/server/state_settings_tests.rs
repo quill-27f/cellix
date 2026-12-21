@@ -162,3 +162,110 @@ fn a_window_before_settings_is_never_sent_the_page() {
     settle(&mut core, &mut [&mut client]);
     assert!(held(&client).is_none());
 }
+
+fn press_key(client: &mut StateClient, key: Key, mods: Mods) {
+    client.input(Input::Key {
+        key,
+        mods,
+        repeat: false,
+    });
+}
+
+/// A state window's keys are its view's bindings, as the frame App's are (1.38): the
+/// defaults through cellix-input's keymap (Ctrl+, opens Settings, Ctrl and a digit shows
+/// that tab), and what the person set or imported in their place. Desktop's import sends the
+/// keyboard to the server; Command and Shift and 8, read as Ctrl+Shift+8 on a Mac, is then
+/// Open Settings, whatever the window held before.
+#[test]
+fn a_state_window_reads_its_views_key_bindings() {
+    let (_dir, mut core) = core_with(&[
+        ("main.rs", "fn main() {}\n"),
+        ("lib.rs", "pub fn lib() {}\n"),
+    ]);
+    let mut client = StateClient::attach(&mut core, (140, 60));
+    settle(&mut core, &mut [&mut client]);
+    for name in ["main.rs", "lib.rs"] {
+        client.send(&ClientMsg::Command(WireCommand::OpenFile(name.into())));
+        settle(&mut core, &mut [&mut client]);
+    }
+    settle_until(&mut core, &mut [&mut client], |c| {
+        text_of(&c[0].grid).contains("pub fn lib")
+    });
+
+    // Ctrl and a reported digit: the second tab, main.rs, then the first, lib.rs (#139).
+    let ctrl = Mods {
+        ctrl: true,
+        ..Default::default()
+    };
+    let labels: Vec<String> = (client.state.replica.shell.tabs.iter())
+        .map(|t| t.label.clone())
+        .collect();
+    assert_eq!(labels, ["lib.rs", "main.rs"]);
+    press_key(&mut client, Key::Number(2), ctrl);
+    settle_until(&mut core, &mut [&mut client], |c| {
+        text_of(&c[0].grid).contains("fn main")
+    });
+    press_key(&mut client, Key::Number(1), ctrl);
+    settle_until(&mut core, &mut [&mut client], |c| {
+        text_of(&c[0].grid).contains("pub fn lib")
+    });
+
+    // Ctrl+, opens Settings by default.
+    press_key(&mut client, Key::Char(','), ctrl);
+    settle_until(&mut core, &mut [&mut client], |c| held(c[0]).is_some());
+    client.key(Key::Esc, false);
+    settle_until(&mut core, &mut [&mut client], |c| held(c[0]).is_none());
+
+    // Imported from VS Code on a Mac: Cmd+Shift+8, kept as Ctrl+Shift+8, opens Settings.
+    let mut keyboard = cellix_wire::Keyboard {
+        keybindings: Default::default(),
+        keymap: None,
+        vscode_imported: Some(true),
+        vscode_found: true,
+        mac: true,
+    };
+    keyboard.keybindings.insert(
+        "Preferences: Open Settings".into(),
+        vec!["Ctrl+Shift+8".into()],
+    );
+    client.send(&ClientMsg::Command(WireCommand::Keyboard(keyboard)));
+    settle(&mut core, &mut [&mut client]);
+    let cmd_shift = Mods {
+        cmd: true,
+        shift: true,
+        ..Default::default()
+    };
+    press_key(&mut client, Key::Char('8'), cmd_shift);
+    settle_until(&mut core, &mut [&mut client], |c| held(c[0]).is_some());
+    client.key(Key::Esc, false);
+    settle_until(&mut core, &mut [&mut client], |c| held(c[0]).is_none());
+    // Replaced, the default no longer opens it.
+    press_key(&mut client, Key::Char(','), ctrl);
+    settle(&mut core, &mut [&mut client]);
+    assert!(held(&client).is_none(), "Ctrl+, was replaced");
+}
+
+/// A window from before 1.38 is sent no bindings in its shell: it keeps the defaults.
+#[test]
+fn a_window_before_bindings_is_sent_none() {
+    let (_dir, mut core) = core_with(&[("main.rs", "fn main() {}\n")]);
+    let mut old = StateClient::attach_at(&mut core, (140, 60), 37);
+    let mut new = StateClient::attach(&mut core, (140, 60));
+    settle(&mut core, &mut [&mut old, &mut new]);
+    let keyboard = |name: &str| cellix_wire::Keyboard {
+        keybindings: [(name.to_string(), vec!["Ctrl+Shift+8".to_string()])].into(),
+        keymap: None,
+        vscode_imported: Some(true),
+        vscode_found: true,
+        mac: true,
+    };
+    for client in [&mut old, &mut new] {
+        client.send(&ClientMsg::Command(WireCommand::Keyboard(keyboard(
+            "Preferences: Open Settings",
+        ))));
+    }
+    settle_until(&mut core, &mut [&mut old, &mut new], |c| {
+        !c[1].state.replica.shell.keybindings.is_empty()
+    });
+    assert!(old.state.replica.shell.keybindings.is_empty());
+}

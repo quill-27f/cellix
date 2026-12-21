@@ -33,6 +33,8 @@ pub const COMPASS: ObjectId = 3;
 /// The Settings page's identity (1.37): one a window, while it's open there, and its presses
 /// are acts on it.
 pub const SETTINGS: ObjectId = 4;
+/// The first minor whose shell carries the view's key bindings.
+pub const BINDINGS_MINOR: u16 = 38;
 
 /// The server's choice of the state route, after Welcome. Binds what follows to its runtime
 /// and view; a new epoch means everything held before is gone.
@@ -213,6 +215,11 @@ pub struct Shell {
     /// The side pane's programs, in its order (1.30).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub programs: Vec<ProgramTab>,
+    /// The keys the person set or imported for this window's view, each command's title with
+    /// its keys as Settings writes them (`Keyboard::keybindings`), in place of the defaults
+    /// (1.38). The window reads its keys through them as the frame App does.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub keybindings: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 /// One name in a folder of the tree (1.16).
