@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 cellix-review = { version = "0.38.3", path = "../cellix-review" }
+cellix-wire = { version = "0.38.3", path = "../cellix-wire" }
 # Canonical paths without Windows' `\\?\`, which git and Claude Code don't take. On Unix it's
 # std's own.
 dunce = "1"

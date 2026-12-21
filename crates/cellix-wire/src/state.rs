@@ -405,8 +405,26 @@ pub enum Change {
     /// The document this window's `OpenFrom` opened, to put in front with its caret on
     /// `line`, counting from one, where the output named one (1.33).
     Opened { id: ObjectId, line: Option<u32> },
+    /// Where Find found the words in a document at `revision`, for the `Search` this window
+    /// asked last, and again each time the document changes until it asks for another
+    /// (1.33). A regular expression that doesn't parse finds nothing, and `invalid` says why.
+    Matches {
+        id: ObjectId,
+        revision: u64,
+        matches: Vec<Match>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        invalid: Option<String>,
+    },
     #[serde(untagged)]
     Unknown(rmpv::Value),
+}
+
+/// Words Find found in a document, from a line and column to another, columns in chars and
+/// the end's one past its last letter (1.33).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Match {
+    pub from: (u32, u32),
+    pub to: (u32, u32),
 }
 
 /// Bytes `start..end` of a line's text, of one kind of code.
@@ -497,6 +515,16 @@ pub enum Action {
     OpenFrom {
         name: String,
         line: Option<u32>,
+    },
+    /// Find these words in a document, with Find's three switches: upper and lower case
+    /// differ, only whole words, a regular expression (1.33). The server answers with
+    /// `Change::Matches` to this window alone, and again as the document changes; an empty
+    /// query stops it.
+    Search {
+        query: String,
+        case: bool,
+        whole: bool,
+        regex: bool,
     },
     /// Answer a question with its button at this index, and how long the window had shown
     /// it, presented, unmoved and uncovered, when it read the key or press, by the window's

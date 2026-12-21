@@ -11,6 +11,7 @@ use std::io::{self, Read, Write};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+pub mod agent;
 pub mod browser;
 pub mod compass;
 mod conn;

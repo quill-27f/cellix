@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+pub mod tasks;
 pub mod threads;
 
 /// A file that differs from HEAD. `status` is `M`, `A`, `D` or `?`.

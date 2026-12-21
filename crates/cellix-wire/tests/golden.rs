@@ -228,6 +228,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_colours())
         .chain(golden_compass())
         .chain(golden_open_from())
+        .chain(golden_search())
         .chain(golden_answer_seen())
     {
         match msg {
@@ -956,6 +957,69 @@ fn golden_open_from() -> Vec<Either> {
     ]
 }
 
+/// Find in a document (1.33): a search with its switches, where it found the words, what a
+/// regular expression that doesn't parse finds, and the empty query that stops it.
+fn golden_search() -> Vec<Either> {
+    use cellix_wire::state::{Act, Action, Change, Delta, Match};
+    let act = |serial, query: &str, regex| {
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial,
+            target: 7,
+            revision: 0,
+            action: Action::Search {
+                query: query.into(),
+                case: true,
+                whole: false,
+                regex,
+            },
+        }))
+    };
+    let delta = |seq, through, change| {
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: seq - 1,
+            seq,
+            through,
+            changes: vec![change],
+        }))
+    };
+    vec![
+        act(3, "fn", false),
+        delta(
+            14,
+            3,
+            Change::Matches {
+                id: 7,
+                revision: 4,
+                matches: vec![
+                    Match {
+                        from: (0, 0),
+                        to: (0, 2),
+                    },
+                    Match {
+                        from: (11, 4),
+                        to: (12, 1),
+                    },
+                ],
+                invalid: None,
+            },
+        ),
+        act(4, "(fn", true),
+        delta(
+            15,
+            4,
+            Change::Matches {
+                id: 7,
+                revision: 4,
+                matches: Vec::new(),
+                invalid: Some("unclosed group".into()),
+            },
+        ),
+        act(5, "", false),
+    ]
+}
+
 /// An answer to a question with how long the window had shown it (1.35).
 fn golden_answer_seen() -> Vec<Either> {
     use cellix_wire::state::{Act, Action};
@@ -977,6 +1041,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_colours())
         .chain(golden_compass())
         .chain(golden_open_from())
+        .chain(golden_search())
         .chain(golden_answer_seen())
     {
         match msg {
