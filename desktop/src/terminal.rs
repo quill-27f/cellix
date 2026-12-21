@@ -447,6 +447,9 @@ impl ConsolePrompt {
 }
 
 pub struct Terminal {
+    /// Which this is, of all opened since Desktop started: a bookmark closed and opened again
+    /// is another, which what was asked of this one never reaches.
+    instance: u64,
     graphics: crate::graphics::Graphics,
     pixels: bool,
     inbox: Snapshot,
@@ -598,7 +601,9 @@ impl Terminal {
         let local = matches!(profile, Profile::Local { .. });
         let recovery = Recovery::new(profile, identity);
         let view = None;
+        static OPENED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self {
+            instance: OPENED.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             pixels: client && use_pixels,
             graphics: Default::default(),
             inbox: Snapshot::default(),
@@ -1186,6 +1191,11 @@ impl Terminal {
     pub(super) fn connection_state(&self) -> State {
         self.recovery.state()
     }
+
+    /// Which this is (`Terminal::instance`).
+    pub(crate) fn instance(&self) -> u64 {
+        self.instance
+    }
     fn signing_in(&self) -> bool {
         (self.connection_state() == State::Console || self.login.is_some())
             && self.login_line().is_some_and(|line| {
@@ -1256,6 +1266,10 @@ impl Terminal {
 
     pub fn identity(&self) -> Option<&str> {
         self.recovery.identity()
+    }
+
+    pub fn connected_folder(&self) -> Option<String> {
+        self.recovery.connected_folder()
     }
     pub fn diagnostics(&self) -> String {
         self.recovery.diagnostics()

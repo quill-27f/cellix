@@ -4774,6 +4774,20 @@ separate design.
 When an upgrade replaces the program, Cellix asks the old server to save and step down
 before falling back to SIGTERM.
 
+A restart keeping sessions moves only what a host keeps. An ACP agent's conversation and a
+program in a terminal no host holds run in the server itself and would end with it, so a
+restart never ends them unasked (decided 2026-12-19, Codex's restart review, 3). Asked to step
+down keeping sessions while any runs, the server stays and answers `Staying` with them in the
+person's words ("Claude Code's conversation", with its folder only when not the workspace's,
+"the shell in Terminal 2"); a browser, with nothing worth keeping, isn't named. `cellix server restart` then asks on a terminal, or exits 6
+with `{"ending":[…]}`, and `--anyway` asks again with `end_unheld`, which ends them. Desktop asks
+"Restart {name}'s server?", saying what can't move, that restarting ends it, and that everything
+else moves, with Cancel the default, Return answering it. A peer from before
+1.29 can't read `Staying`: it judges a restart by whether the server ends, so it's let go with
+nothing ended, and the server says why in its windows and in `server.log`. A window whose server
+runs in its own process asks with `end_unheld` as it ends: what no host holds ends with that
+process whatever is asked.
+
 Desktop can reach the same workspace through a child running `cellix attach --stdio`.
 The bridge reads the client's Hello before starting a server. A runtime in the greeting
 or on the command line pins the connection to that identity. If both are given they

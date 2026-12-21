@@ -317,6 +317,7 @@ fn a_refused_client_may_still_ask_the_server_to_step_down() {
     newer
         .send(&ClientMsg::Shutdown {
             keep_sessions: true,
+            end_unheld: false,
         })
         .unwrap();
     let step = core.step(Instant::now());
@@ -2375,6 +2376,7 @@ fn a_connection_that_comes_as_its_server_ends_is_let_go_and_fails_nothing() {
     client
         .send(&ClientMsg::Shutdown {
             keep_sessions: true,
+            end_unheld: false,
         })
         .unwrap();
     core.connect(server).unwrap();

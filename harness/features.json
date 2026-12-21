@@ -13879,6 +13879,13 @@
     "passes": true
   },
   {
+    "id": "server-restart-keeps-what-cant-move",
+    "milestone": 17,
+    "title": "A restart never ends an ACP agent's conversation or a terminal no host holds unasked: the server stays and names them, an older peer is let go, and --anyway restarts",
+    "test": "a_restart_never_ends_what_cant_move_unasked",
+    "passes": true
+  },
+  {
     "id": "server-ends-when-folder-gone",
     "milestone": 17,
     "title": "A workspace server holding no session ends by itself once its folder is deleted, though a window is attached",

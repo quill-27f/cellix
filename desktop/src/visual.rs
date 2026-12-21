@@ -424,6 +424,7 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         | "details"
         | "restart-menu"
         | "restart-hung"
+        | "restart-ending"
         | "restart-done"
         | "restart-failed"
         | "close"
@@ -892,8 +893,21 @@ if __name__ == "__main__":
                 "restart-hung" => {
                     app.hung = vec![crate::restart::Hung::new(
                         app.tabs[0].entry.clone(),
-                        "Unsaved edits in Orchard will be lost; claude-1 keeps running.".into(),
+                        "Unsaved edits in Orchard will be lost, and so will any agent’s \
+                         conversation or terminal that runs in the server itself; claude-1 keeps \
+                         running."
+                            .into(),
                         "4242-1797500000-88".into(),
+                    )];
+                }
+                // A restart that would end what can't move to a new server (restart review, 3).
+                "restart-ending" => {
+                    app.hung = vec![crate::restart::Hung::ending(
+                        app.tabs[0].entry.clone(),
+                        &[
+                            "Claude Code's conversation".into(),
+                            "the shell in Terminal 2".into(),
+                        ],
                     )];
                 }
                 "restart-done" => {
@@ -1059,7 +1073,7 @@ if __name__ == "__main__":
                     app.advance_close(&scratch);
                 } else if scene == "local-folder" {
                     app.picker.as_mut().unwrap().show(&scratch);
-                } else if scene == "restart-hung" {
+                } else if matches!(scene, "restart-hung" | "restart-ending") {
                     app.hung_dialog(&scratch);
                 } else if scene == "restart-menu" {
                     // The menu's area, measured in a whole frame of its own.

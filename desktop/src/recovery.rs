@@ -852,6 +852,16 @@ impl Recovery {
         self.identity.as_deref()
     }
 
+    /// The folder this connects to, as its server named it once it was welcomed: the physical
+    /// folder, which a link in the bookmark's spelling may no longer lead to.
+    pub fn connected_folder(&self) -> Option<String> {
+        match &self.profile {
+            Profile::Local { directory, .. } => Some(directory.display().to_string()),
+            Profile::Ssh { directory, .. } => Some(directory.clone()),
+            _ => None,
+        }
+    }
+
     pub fn label(&self) -> String {
         if self.state == State::Retrying
             && let Some(deadline) = self.deadline

@@ -26,6 +26,9 @@ pub(super) mod code {
     pub const DONE: i32 = 0;
     pub const NOT_RUNNING: i32 = 3;
     pub const HUNG: i32 = 5;
+    /// It runs what can't move to a new server, as an agent's conversation over ACP, and
+    /// ending that wasn't confirmed (1.29): what would end is named on standard output.
+    pub const STAYING: i32 = 6;
 }
 
 /// `cellix server ARGS [FOLDER]` on `machine`.
@@ -33,7 +36,11 @@ pub(super) fn command(machine: &Bookmark, args: &[&str], folder: Option<&str>) -
     let mut command = match machine.kind {
         Kind::Local => {
             let mut command = Command::new(crate::local_cli());
-            command.arg("server").args(args).args(folder);
+            // The folder after `--`, so one named like a flag is only ever a folder.
+            command
+                .arg("server")
+                .args(args)
+                .args(folder.map(|f| ["--", f]).into_iter().flatten());
             command.stdout(Stdio::piped());
             command
         }
@@ -86,17 +93,6 @@ fn reason(errors: &str) -> String {
         .to_string()
 }
 
-/// What `cellix server` printed last: what a done restart says came of it.
-pub(super) fn last_line(out: &[u8]) -> String {
-    String::from_utf8_lossy(out)
-        .lines()
-        .rev()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or_default()
-        .to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -115,7 +111,7 @@ mod tests {
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
-        assert_eq!(args, ["server", "restart", "/work/orchard"]);
+        assert_eq!(args, ["server", "restart", "--", "/work/orchard"]);
 
         let far = Bookmark {
             kind: Kind::Ssh,
@@ -146,6 +142,48 @@ mod tests {
         assert!(command(&shell, &["restart"], None).is_none());
     }
 
+    /// The folder is always the one word after `--`, however it's spelled: a far bookmark's
+    /// folder called `--all` restarted every server on that machine (Codex's restart review, 1).
+    /// A Cellix there from before `--` fails on it rather than take it for a flag.
+    #[test]
+    fn a_folder_named_like_a_flag_is_passed_after_two_dashes() {
+        let local = Bookmark {
+            kind: Kind::Local,
+            directory: "--all".into(),
+            ..Default::default()
+        };
+        let local = command(&local, &["restart"], Some("--all")).unwrap();
+        let args: Vec<_> = local
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(args, ["server", "restart", "--", "--all"]);
+        let far = Bookmark {
+            kind: Kind::Ssh,
+            host: "far".into(),
+            directory: "--force".into(),
+            ..Default::default()
+        };
+        let far = command(&far, &["restart"], Some("--force")).unwrap();
+        let script = far
+            .get_args()
+            .last()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert!(script.contains("'restart' '--' '--force'"), "{script}");
+        for kind in [Kind::Local, Kind::Ssh] {
+            let entry = Bookmark {
+                kind,
+                host: "far".into(),
+                directory: "--all".into(),
+                ..Default::default()
+            };
+            let copied = crate::restart::next_step(&entry);
+            assert!(copied.contains("restart -- "), "{copied}");
+        }
+    }
+
     /// The reason is the CLI's own last line, whatever ssh or an install said before it.
     #[test]
     fn the_reason_is_what_cellix_server_said_last() {
@@ -156,6 +194,5 @@ mod tests {
             "the server for /w (process 9) doesn't answer."
         );
         assert_eq!(reason("ssh: connect to host far: Connection refused\n"), "");
-        assert_eq!(last_line(b"Restarted /w\n\n"), "Restarted /w");
     }
 }

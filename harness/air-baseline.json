@@ -3925,6 +3925,10 @@
   "desktop-remove": {
     "ink at 1472x448 right of a line": 0
   },
+  "desktop-restart-hung": {
+    "ink at 1280x832 below a line": 0,
+    "ink at 1376x832 below a line": 0
+  },
   "font-picker": {
     "ink at 2144x672 below a line": 0,
     "ink at 2176x480 right of a line": 0,

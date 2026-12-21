@@ -169,20 +169,37 @@ impl Desktop {
             .backdrop_color(Color32::from_black_alpha(110))
             .show(ctx, |ui| {
                 ui.set_width(416.);
-                ui.heading("Workspace server isn’t answering");
-                ui.add_space(4.);
-                ui.label(format!(
-                    "{}’s server isn’t answering, so it can only be ended by force.",
-                    hung.entry.name
-                ));
+                if hung.ending {
+                    ui.heading(format!("Restart {}’s server?", hung.entry.name));
+                    ui.add_space(4.);
+                } else {
+                    ui.heading("Workspace server isn’t answering");
+                    ui.add_space(4.);
+                    ui.label(format!(
+                        "{}’s server isn’t answering, so it can only be ended by force.",
+                        hung.entry.name
+                    ));
+                }
                 ui.label(&hung.ends);
                 ui.add_space(12.);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    // Destructive, as Remove is.
-                    let end = RichText::new("End and Restart").color(ui.visuals().error_fg_color);
+                    // Destructive, as Remove is; Cancel is the default, which Return gives.
+                    let words = if hung.ending {
+                        "Restart Anyway"
+                    } else {
+                        "End and Restart"
+                    };
+                    let end = RichText::new(words).color(ui.visuals().error_fg_color);
+                    let cancel = RichText::new("Cancel").color(ui.visuals().window_fill);
+                    let returned =
+                        ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
                     if ui.button(end).clicked() {
                         Some(true)
-                    } else if ui.button("Cancel").clicked() {
+                    } else if ui
+                        .add(Button::new(cancel).fill(ui.visuals().hyperlink_color))
+                        .clicked()
+                        || returned
+                    {
                         Some(false)
                     } else {
                         None

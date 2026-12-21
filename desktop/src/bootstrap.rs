@@ -260,7 +260,12 @@ pub fn server_command(args: &[&str], folder: Option<&str>) -> String {
         .chain(args.iter().copied())
         .map(quote)
         .collect();
-    words.extend(folder.map(remote_path));
+    // After `--`, so a folder named like a flag (`--all`) is only a folder; a Cellix there from
+    // before it refuses `--` rather than take the folder for a flag.
+    if let Some(folder) = folder {
+        words.push(quote("--"));
+        words.push(remote_path(folder));
+    }
     install_command(&words.join(" "), "", false)
 }
 

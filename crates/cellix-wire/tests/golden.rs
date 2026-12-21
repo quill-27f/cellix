@@ -193,6 +193,14 @@ fn golden_bytes() -> Vec<u8> {
     }]);
     cellix_wire::write(&mut out, &forwards, false).unwrap();
     cellix_wire::write(&mut out, &ServerMsg::StopForward(5173), false).unwrap();
+    // A restart keeping sessions, refused while what can't move runs, and asked again ending
+    // it (1.29).
+    for msg in restart_refused() {
+        match msg {
+            Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
+            Either::Server(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
+        };
+    }
     let mut grid = golden_grid();
     grid.tag_since(
         0,
@@ -236,6 +244,27 @@ fn golden_bytes() -> Vec<u8> {
 enum Either {
     Client(ClientMsg),
     Server(ServerMsg),
+}
+
+/// A restart that keeps sessions, the server's answer that it stays and what would end, and
+/// the restart asked again, ending them (1.29).
+fn restart_refused() -> Vec<Either> {
+    vec![
+        Either::Client(ClientMsg::Shutdown {
+            keep_sessions: true,
+            end_unheld: false,
+        }),
+        Either::Server(ServerMsg::Staying {
+            ending: vec![
+                "Claude Code's conversation in api".into(),
+                "the shell in Terminal 2".into(),
+            ],
+        }),
+        Either::Client(ClientMsg::Shutdown {
+            keep_sessions: true,
+            end_unheld: true,
+        }),
+    ]
 }
 
 /// A state window's conversation (1.13): its offer, the server's start and first snapshot,
@@ -494,7 +523,8 @@ fn golden_tree() -> Vec<Either> {
 
 #[test]
 fn the_state_conversation_reads_back_as_it_was_written() {
-    for msg in golden_state().into_iter().chain(golden_tree()) {
+    let all = golden_state().into_iter().chain(golden_tree());
+    for msg in all.chain(restart_refused()) {
         match msg {
             Either::Client(msg) => {
                 let bytes = cellix_wire::encode(&msg).unwrap();
@@ -980,4 +1010,43 @@ fn a_numbered_tabs_key_round_trips_and_is_new_in_1_28() {
         );
         assert_eq!(event.key, cellix_input::Key::Number(n));
     }
+}
+
+/// A `Shutdown` from a peer before 1.29 has no `end_unheld`: it reads as not asking to end what
+/// can't move, which the server then stays for. And `Staying` reads as Unknown to a peer that
+/// doesn't know it, though the server never sends it one.
+#[test]
+fn a_shutdown_from_before_1_29_never_asks_to_end_what_cant_move() {
+    #[derive(Serialize)]
+    enum ClientBefore {
+        Shutdown { keep_sessions: bool },
+    }
+    let bytes = cellix_wire::encode(&ClientBefore::Shutdown {
+        keep_sessions: true,
+    })
+    .unwrap();
+    assert_eq!(
+        cellix_wire::decode::<ClientMsg>(&bytes).unwrap(),
+        ClientMsg::Shutdown {
+            keep_sessions: true,
+            end_unheld: false,
+        }
+    );
+
+    #[derive(serde::Deserialize, Debug, PartialEq)]
+    enum ServerBefore {
+        Bye {
+            reason: cellix_wire::ByeReason,
+        },
+        #[serde(other)]
+        Unknown,
+    }
+    let staying = ServerMsg::Staying {
+        ending: vec!["the shell in Terminal 2".into()],
+    };
+    let bytes = cellix_wire::encode(&staying).unwrap();
+    assert_eq!(
+        cellix_wire::decode::<ServerBefore>(&bytes).unwrap(),
+        ServerBefore::Unknown
+    );
 }

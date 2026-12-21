@@ -1245,28 +1245,64 @@ pub fn socket_peer(socket: &Path, wait: Duration) -> io::Result<Option<u32>> {
 #[cfg(unix)]
 pub fn server_facts(root: &Path) -> Option<ServerFacts> {
     // A one-off look, as `cellix server ls` takes, can wait for a busy server.
-    let wait = Duration::from_secs(2);
-    let mut stream = connect_within(&crate::socket_path(root), wait).ok()?;
-    let timeout = Some(wait);
-    stream.set_read_timeout(timeout).ok()?;
-    stream.set_write_timeout(timeout).ok()?;
+    server_facts_at(&crate::socket_path(root), Duration::from_secs(2))
+}
+
+/// `server_facts`, of the server at `socket`, given `wait` in all.
+#[cfg(unix)]
+fn server_facts_at(socket: &Path, wait: Duration) -> Option<ServerFacts> {
+    let deadline = Instant::now() + wait;
+    let mut stream = connect_within(socket, wait).ok()?;
+    stream.set_write_timeout(Some(wait)).ok()?;
     writeln!(stream, "{SERVER}").ok()?;
-    let mut line = String::new();
-    BufReader::new(stream).read_line(&mut line).ok()?;
+    let line = line_by(&mut stream, deadline, 16 * 1024)?;
     serde_json::from_str(line.trim()).ok()
+}
+
+/// A line from `stream`, read by `deadline`, of at most `most` bytes: a peer that sent a byte
+/// at a time, each inside a read's own timeout, held a look for as long as it went on, and the
+/// restart looking with it never asked or said anything (restart review, 7). What came before
+/// the stream ended is a line too.
+#[cfg(unix)]
+fn line_by(
+    stream: &mut std::os::unix::net::UnixStream,
+    deadline: Instant,
+    most: usize,
+) -> Option<String> {
+    use std::io::Read;
+    let mut line = Vec::new();
+    let mut read = [0; 512];
+    loop {
+        let left = deadline
+            .checked_duration_since(Instant::now())
+            .filter(|left| !left.is_zero())?;
+        stream.set_read_timeout(Some(left)).ok()?;
+        let got = stream.read(&mut read).ok()?;
+        if got == 0 {
+            break;
+        }
+        line.extend_from_slice(&read[..got]);
+        if let Some(end) = line.iter().position(|&b| b == b'\n') {
+            line.truncate(end + 1);
+            break;
+        }
+        if line.len() > most {
+            return None;
+        }
+    }
+    String::from_utf8(line).ok()
 }
 
 /// Which windows show `root`, as its broker counts them, asked without attaching: None where
 /// no broker answers in a moment, or one from before it counted them.
 #[cfg(unix)]
 pub fn showing(root: &Path) -> Option<Showing> {
-    let mut stream = std::os::unix::net::UnixStream::connect(crate::socket_path(root)).ok()?;
-    let timeout = Some(Duration::from_millis(300));
-    stream.set_read_timeout(timeout).ok()?;
-    stream.set_write_timeout(timeout).ok()?;
+    let wait = Duration::from_millis(300);
+    let deadline = Instant::now() + wait;
+    let mut stream = connect_within(&crate::socket_path(root), wait).ok()?;
+    stream.set_write_timeout(Some(wait)).ok()?;
     writeln!(stream, "{WINDOWS}").ok()?;
-    let mut line = String::new();
-    BufReader::new(stream).read_line(&mut line).ok()?;
+    let line = line_by(&mut stream, deadline, 16 * 1024)?;
     serde_json::from_str(line.trim()).ok()
 }
 
@@ -1281,11 +1317,15 @@ pub fn running_runtime(root: &Path) -> Option<String> {
 /// ls` takes, can wait for a busy one.
 #[cfg(unix)]
 pub fn running_runtime_within(root: &Path, wait: Duration) -> Option<String> {
-    use std::io::Read;
-    let mut stream = connect_within(&crate::socket_path(root), wait).ok()?;
-    let timeout = Some(wait);
-    stream.set_read_timeout(timeout).ok()?;
-    stream.set_write_timeout(timeout).ok()?;
+    runtime_at(&crate::socket_path(root), wait)
+}
+
+/// `running_runtime_within`, of the server at `socket`.
+#[cfg(unix)]
+fn runtime_at(socket: &Path, wait: Duration) -> Option<String> {
+    let deadline = Instant::now() + wait;
+    let mut stream = connect_within(socket, wait).ok()?;
+    stream.set_write_timeout(Some(wait)).ok()?;
     let message = serde_json::to_string(&Attach {
         protocol: PROTOCOL,
         version: env!("CARGO_PKG_VERSION").into(),
@@ -1296,10 +1336,7 @@ pub fn running_runtime_within(root: &Path, wait: Duration) -> Option<String> {
     })
     .ok()?;
     writeln!(stream, "{ATTACH} {message}").ok()?;
-    let mut line = String::new();
-    BufReader::new(stream.take(4096))
-        .read_line(&mut line)
-        .ok()?;
+    let line = line_by(&mut stream, deadline, 4096)?;
     let welcome: Welcome = serde_json::from_str(&line).ok()?;
     let id = welcome.runtime;
     (welcome.attached
@@ -1350,4 +1387,59 @@ fn greet(path: &PathBuf, attach: &Attach, expected: Option<&str>) -> io::Result<
     }
     stream.set_read_timeout(None)?;
     Ok((stream, reader, welcome))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixListener;
+    use std::sync::mpsc::channel;
+    use std::time::Instant;
+
+    /// A peer at `socket` that takes each connection and sends it a byte every 300 ms, never
+    /// ending a line.
+    fn trickling(socket: &Path) {
+        let listener = UnixListener::bind(socket).unwrap();
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                thread::spawn(move || {
+                    let mut stream = stream;
+                    while stream.write_all(b"x").is_ok() {
+                        thread::sleep(Duration::from_millis(300));
+                    }
+                });
+            }
+        });
+    }
+
+    /// A look at a server is over by its deadline whatever the peer sends: one that trickled a
+    /// byte at a time, each inside the wait, held the look for as long as it went on, and the
+    /// restart that looked with it never asked or said anything (restart review, 7).
+    #[test]
+    fn a_look_at_a_server_ends_by_its_deadline_whatever_it_trickles() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("trickles.sock");
+        trickling(&socket);
+        let wait = Duration::from_millis(500);
+        let (said, heard) = channel();
+        let at = socket.clone();
+        let began = Instant::now();
+        thread::spawn(move || {
+            let facts = server_facts_at(&at, wait).is_none();
+            let runtime = runtime_at(&at, wait).is_none();
+            let _ = said.send((facts, runtime));
+        });
+        let answered = heard.recv_timeout(Duration::from_secs(10));
+        assert_eq!(
+            answered,
+            Ok((true, true)),
+            "a look went on past its deadline ({:?})",
+            began.elapsed()
+        );
+        assert!(
+            began.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            began.elapsed()
+        );
+    }
 }

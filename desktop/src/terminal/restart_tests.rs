@@ -236,7 +236,11 @@ fn desktop_asks_before_ending_a_server_that_doesnt_answer() {
     app.restart_workspace_server(0, None);
     run_until(&mut app, &ctx, "asked", &|a| !a.hung.is_empty());
     let asked = app.hung[0].clone();
-    assert_eq!(asked.ends, "Unsaved edits in Orchard will be lost.");
+    assert_eq!(
+        asked.ends,
+        "Unsaved edits in Orchard will be lost, and so will any agent’s conversation or \
+         terminal that runs in the server itself."
+    );
     assert!(asked.expect.split('-').count() == 3, "{}", asked.expect);
     assert_eq!(app.tabs[0].client.restart, None);
     app.answer_hung(asked.id, true);
@@ -270,7 +274,9 @@ fn a_restart_that_fails_says_why_and_the_command_that_does_it() {
     let failing = cli(
         &home,
         "failing",
-        Some("echo \"cellix server: the server for $3 didn't step down\" >&2; exit 1"),
+        Some(
+            "for f do :; done; echo \"cellix server: the server for $f didn't step down\" >&2; exit 1",
+        ),
     );
     crate::TEST_CLI.with(|c| *c.borrow_mut() = Some(failing.clone()));
     app.restart_workspace_server(0, None);
@@ -289,7 +295,11 @@ fn a_restart_that_fails_says_why_and_the_command_that_does_it() {
     assert_eq!(on, "in a terminal");
     assert_eq!(
         command,
-        format!("{} server restart {}", failing.display(), folder.display())
+        format!(
+            "{} server restart -- {}",
+            failing.display(),
+            folder.display()
+        )
     );
 
     let none = cli(
@@ -312,6 +322,49 @@ fn a_restart_that_fails_says_why_and_the_command_that_does_it() {
 /// their own: the answer to one leaves the other waiting, and an end goes to the server it
 /// was asked about, by the identity its machine gave it, `--force --expect=ID`, which the
 /// machine's Cellix refuses if it's another by then (batch 5 review, B1 and B2).
+/// The restart goes to the folder the window is connected to, as its server named it, and only
+/// while that server is the one this window reached: a bookmark through a link repointed since
+/// restarted the other workspace (Codex's restart review, 2).
+#[test]
+fn a_restart_names_the_connected_folder_and_the_server_it_reached() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let ctx = Context::default();
+    let asking = cli(
+        &home,
+        "asking",
+        Some(r#"echo "$*" >> "$HOME/asked"; echo "Restarted"; exit 0"#),
+    );
+    crate::TEST_CLI.with(|c| *c.borrow_mut() = Some(asking.clone()));
+    let mut app = crate::Desktop::load(home.join("desktop.json"), &ctx).unwrap();
+    let folder = home.join("orchard");
+    std::fs::create_dir(&folder).unwrap();
+    let link = home.join("current");
+    std::os::unix::fs::symlink(&folder, &link).unwrap();
+    let client = Terminal::pending(
+        Profile::Local {
+            executable: asking.clone(),
+            directory: folder.clone(),
+            theme: "dark".into(),
+        },
+        Some("runtime-orchard".into()),
+        true,
+    );
+    let mut tab = tab(&folder, false, client);
+    tab.entry.directory = link.display().to_string();
+    app.tabs.push(tab);
+    app.restart_workspace_server(0, None);
+    run_until(&mut app, &ctx, "asked", &|_| home.join("asked").exists());
+    let asked = std::fs::read_to_string(home.join("asked")).unwrap();
+    assert_eq!(
+        asked.trim(),
+        format!(
+            "server restart --runtime=runtime-orchard -- {}",
+            folder.display()
+        )
+    );
+}
+
 #[test]
 fn hung_questions_wait_in_turn_and_each_end_names_its_server() {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
@@ -323,13 +376,16 @@ fn hung_questions_wait_in_turn_and_each_end_names_its_server() {
         "hung",
         Some(
             r#"echo "$*" >> "$HOME/asked"
+for f do :; done
+case "$f" in *orchard) id=11;; *) id=22;; esac
 case "$*" in *--expect=*)
-  echo "Restarted $5: its server didn't answer, so it was ended, and the edits it hadn't saved were lost"
+  echo "{\"ended\":{\"id\":\"$id-1-2\"}}"
+  echo "{\"restarted\":{\"version\":null,\"keeps\":[]}}"
+  echo "Restarted $f: its server didn't answer, so it was ended, and the edits it hadn't saved were lost"
   exit 0;;
 esac
-case "$3" in *orchard) id=11;; *) id=22;; esac
 echo "{\"hung\":{\"pid\":$id,\"started\":1,\"socket\":2,\"id\":\"$id-1-2\"}}"
-echo "cellix server: the server for $3 (process $id) doesn't answer. Ending it loses the edits it hadn't saved. \`cellix server restart --force $3\` ends it and starts it again" >&2
+echo "cellix server: the server for $f (process $id) doesn't answer. Ending it loses the edits it hadn't saved. \`cellix server restart --force $f\` ends it and starts it again" >&2
 exit 5"#,
         ),
     );
@@ -384,7 +440,7 @@ exit 5"#,
     assert_eq!(
         asked.lines().last().unwrap(),
         format!(
-            "server restart --force --expect=22-1-2 {}",
+            "server restart --force --expect=22-1-2 --runtime=runtime-grove -- {}",
             folders[1].display()
         )
     );
@@ -398,4 +454,141 @@ exit 5"#,
     // Its forced end is followed on the runtime it ended, and only that one's.
     let followed: Vec<_> = app.following.iter().map(|f| f.runtime.as_str()).collect();
     assert_eq!(followed, ["runtime-grove"]);
+}
+
+/// A question, and what comes of the restart it asks about, belong to the workspace tab that
+/// asked, on the server it was on then: a bookmark closed and opened again meanwhile is another
+/// tab, whose server was never asked about. The answer found its tab by bookmark alone, and
+/// ended the server the new one was on by then (restart review, 4).
+#[test]
+fn a_question_answered_after_its_tab_was_opened_again_ends_nothing() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let ctx = Context::default();
+    let mut app = crate::Desktop::load(home.join("desktop.json"), &ctx).unwrap();
+    let hung = cli(
+        &home,
+        "hung",
+        Some(
+            r#"echo "$*" >> "$HOME/asked"
+for f do :; done
+echo "{\"hung\":{\"pid\":11,\"started\":1,\"socket\":2,\"id\":\"11-1-2\"}}"
+echo "cellix server: the server for $f (process 11) doesn't answer. Ending it loses the edits it hadn't saved. \`cellix server restart --force $f\` ends it and starts it again" >&2
+exit 5"#,
+        ),
+    );
+    crate::TEST_CLI.with(|c| *c.borrow_mut() = Some(hung.clone()));
+    let folder = home.join("orchard");
+    std::fs::create_dir(&folder).unwrap();
+    let opened = |runtime: &str| {
+        tab(
+            &folder,
+            false,
+            Terminal::pending(
+                Profile::Local {
+                    executable: hung.clone(),
+                    directory: folder.clone(),
+                    theme: "dark".into(),
+                },
+                Some(runtime.into()),
+                true,
+            ),
+        )
+    };
+    app.tabs.push(opened("runtime-a"));
+    app.restart_workspace_server(0, None);
+    run_until(&mut app, &ctx, "asked", &|a| a.hung.len() == 1);
+    let asked = app.hung[0].clone();
+    // Closed and opened again, on another server by now.
+    app.tabs[0] = opened("runtime-b");
+    app.answer_hung(asked.id, true);
+    for _ in 0..20 {
+        app.take_restarts();
+        thread::sleep(Duration::from_millis(20));
+    }
+    let said = std::fs::read_to_string(home.join("asked")).unwrap();
+    assert_eq!(
+        said.lines().count(),
+        1,
+        "the tab opened again was restarted: {said}"
+    );
+    assert_eq!(app.tabs[0].client.restart, None);
+}
+
+/// A restart that would end what can't move to a new server, as an agent's conversation over
+/// ACP or a terminal no host holds, asks first and names them in the person's words. Return is
+/// Cancel, which runs nothing more; Restart Anyway runs it again with `--anyway` (Codex's
+/// restart review, 3).
+#[test]
+fn a_restart_that_would_end_what_cant_move_asks_and_return_cancels() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let ctx = Context::default();
+    let staying = cli(
+        &home,
+        "staying",
+        Some(
+            r#"echo "$*" >> "$HOME/asked"
+case "$*" in *--anyway*) echo "Restarted"; exit 0;; esac
+echo '{"ending":["Claude Code'"'"'s conversation","the shell in Terminal 2"]}'
+echo "cellix server: orchard wasn't restarted: restarting ends what can't move" >&2
+exit 6"#,
+        ),
+    );
+    crate::TEST_CLI.with(|c| *c.borrow_mut() = Some(staying.clone()));
+    let mut app = crate::Desktop::load(home.join("desktop.json"), &ctx).unwrap();
+    let folder = home.join("orchard");
+    std::fs::create_dir(&folder).unwrap();
+    let client = Terminal::pending(
+        Profile::Local {
+            executable: staying.clone(),
+            directory: folder.clone(),
+            theme: "dark".into(),
+        },
+        Some("runtime-orchard".into()),
+        true,
+    );
+    app.tabs.push(tab(&folder, false, client));
+    let asked = || std::fs::read_to_string(home.join("asked")).unwrap_or_default();
+
+    app.restart_workspace_server(0, None);
+    run_until(&mut app, &ctx, "asked", &|a| !a.hung.is_empty());
+    let question = app.hung[0].clone();
+    assert!(question.ending);
+    assert_eq!(
+        question.ends,
+        "Claude Code’s conversation and the shell in Terminal 2 can’t move to the new server, \
+         so restarting ends them. Everything else moves."
+    );
+    assert_eq!(app.tabs[0].client.restart, None);
+    // Return answers Cancel.
+    let mut input = egui::RawInput::default();
+    input.events.push(egui::Event::Key {
+        key: egui::Key::Enter,
+        modifiers: egui::Modifiers::NONE,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+    });
+    let mut out = ctx.run_ui(input, |ui| app.hung_dialog(ui.ctx()));
+    out.textures_delta.clear();
+    assert!(app.hung.is_empty(), "Return didn't answer the question");
+    std::thread::sleep(Duration::from_millis(300));
+    app.take_restarts();
+    assert_eq!(asked().lines().count(), 1, "{}", asked());
+
+    // Asked again and told to, it restarts, ending them.
+    app.restart_workspace_server(0, None);
+    run_until(&mut app, &ctx, "asked again", &|a| !a.hung.is_empty());
+    let question = app.hung[0].clone();
+    app.answer_hung(question.id, true);
+    run_until(&mut app, &ctx, "restarted", &|a| {
+        matches!(&a.tabs[0].client.restart, Some(Restart::Done(_)))
+    });
+    let lines: Vec<String> = asked().lines().map(str::to_owned).collect();
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert!(
+        lines[2].starts_with("server restart --anyway "),
+        "{lines:?}"
+    );
 }

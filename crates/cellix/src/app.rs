@@ -58311,3 +58311,26 @@ fn a_job_whose_host_launch_has_an_unknown_outcome_isnt_started_again() {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }
+
+/// What a restart would end is named as the person knows it: a program in a terminal no host
+/// holds is, by its tab, and a browser, which has nothing worth keeping, isn't, or every
+/// restart with a page open would ask (Codex's restart review, 3).
+#[cfg(all(test, unix))]
+#[test]
+fn what_ends_with_the_server_is_named_as_the_person_knows_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("project");
+    std::fs::create_dir(&root).unwrap();
+    let mut app = App::new(root.clone(), (100, 30));
+    app.host_program = None;
+    let argv = vec!["sleep".to_string(), "30".to_string()];
+    app.spawn_session(BROWSER, &argv, &[], &root, None).unwrap();
+    app.dock.sessions[0].browser = true;
+    assert_eq!(app.sessions_ending_with_server(), Vec::<String>::new());
+    app.spawn_session("Helper", &argv, &[], &root, None)
+        .unwrap();
+    assert_eq!(
+        app.sessions_ending_with_server(),
+        vec!["Helper".to_string()]
+    );
+}
