@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use cellix_render::{Bitmap, Bounds, Grid, Paint, Pixels, Rect, Style};
-use cellix_wire::state::program::{Found, Shape};
+use cellix_wire::state::program::{Found, Row, Shape, Span};
 use cellix_wire::state::{Action, Lines, ObjectId, ProgramTab, Watch};
 use cellix_wire::{Input, Key, Mods, MouseKind};
 
@@ -46,6 +46,57 @@ fn drawn_as_agent(tab: &ProgramTab) -> bool {
 
 /// A place in the program's text: a column and a line by its number.
 type Place = (u16, u32);
+
+/// What a program's output names where it's pressed with Ctrl or Cmd.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Named {
+    /// A web address, or where a program's link (OSC 8) leads.
+    Web(String),
+    /// A file, and the line it names when it names one, counting from one.
+    File(String, Option<u32>),
+}
+
+impl Named {
+    /// Whether it looks like something a press opens, for the hand: a web address, or a word
+    /// with a folder, a line or a file's ending. Whether the file is there is the server's to
+    /// say, as it finds it.
+    pub fn looks_openable(&self) -> bool {
+        match self {
+            Named::Web(_) => true,
+            Named::File(file, line) => {
+                line.is_some()
+                    || file.contains('/')
+                    || (file.rsplit_once('.'))
+                        .is_some_and(|(stem, end)| !stem.is_empty() && !end.is_empty())
+            }
+        }
+    }
+}
+
+/// Whether a row runs on to the next, as a line the program printed past the screen's width
+/// does: the wire has no mark for it, so a row that fills every column is taken to.
+fn runs_on(row: &Row, columns: u16) -> bool {
+    row.spans.iter().map(Span::columns).sum::<usize>() >= usize::from(columns)
+}
+
+/// A row's chars, one to a cell, a wide cell's right half left out, and the index among them
+/// of the cell at `column`, if the row reaches it.
+fn row_chars(row: &Row, column: usize) -> (Vec<char>, Option<usize>) {
+    let mut chars = Vec::new();
+    let mut found = None;
+    let mut at = 0;
+    for span in &row.spans {
+        let width = if span.wide { 2 } else { 1 };
+        for c in span.text.chars() {
+            if column >= at && column < at + width {
+                found = Some(chars.len());
+            }
+            chars.push(c);
+            at += width;
+        }
+    }
+    (chars, found)
+}
 
 #[derive(Debug, Default)]
 pub struct ProgramPart {
@@ -339,6 +390,58 @@ impl ProgramPart {
         }
         said.extend(self.watch(replica, area).map(Said::Watch));
         said
+    }
+
+    /// What the output names at `(x, y)` of `area`: where the program linked the cell to,
+    /// else a web address or a file and line in the words there, read as one line across
+    /// rows it ran on to, as the frame route reads a terminal's.
+    pub fn named_at(&self, replica: &Replica, area: Rect, x: f32, y: f32) -> Option<Named> {
+        let prog = replica.program(self.id)?;
+        if !area.contains(x.max(0.0) as u16, y.max(0.0) as u16) {
+            return None;
+        }
+        let (column, line) = self.place(prog, area, x, y);
+        let row = prog.line(line)?;
+        if let Some((span, _, _)) = row.cell(usize::from(column))
+            && let Some(link) = &span.style.link
+        {
+            return Some(match link.strip_prefix("file://") {
+                // A file link names its host first, empty or this machine's.
+                Some(rest) => Named::File(
+                    rest.find('/').map_or(rest, |i| &rest[i..]).to_string(),
+                    None,
+                ),
+                None => Named::Web(link.clone()),
+            });
+        }
+        let columns = prog.head.columns;
+        let numbered = prog.numbered();
+        let (mut first, mut last) = (line, line);
+        while first > numbered.start && prog.line(first - 1).is_some_and(|r| runs_on(r, columns)) {
+            first -= 1;
+        }
+        while runs_on(prog.line(last)?, columns) && prog.line(last + 1).is_some() {
+            last += 1;
+        }
+        let mut text = Vec::new();
+        let mut at = None;
+        for n in first..=last {
+            let (chars, found) = row_chars(prog.line(n)?, usize::from(column));
+            if n == line {
+                at = found.map(|i| text.len() + i);
+            }
+            text.extend(chars);
+        }
+        let at = at?;
+        let text: String = text.iter().collect();
+        let byte = text.char_indices().nth(at).map(|(i, _)| i)?;
+        if let Some((start, end)) = (crate::links::web_spans(&text).into_iter())
+            .find(|(start, end)| (*start..*end).contains(&byte))
+        {
+            return Some(Named::Web(text[start..end].to_string()));
+        }
+        let (file, line) = crate::links::place_in(&text, at)?;
+        Some(Named::File(file, line.and_then(|n| u32::try_from(n).ok())))
     }
 
     /// Asks the server to find `query` in the program; what it finds comes to the replica.

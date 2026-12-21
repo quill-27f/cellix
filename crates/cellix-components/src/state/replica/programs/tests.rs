@@ -70,6 +70,7 @@ fn holding() -> Replica {
         version: VERSION,
         epoch: 4,
         kinds: vec!["Shell".into(), "Program".into()],
+        minor: 0,
     });
     let watch = replica.watch_program(PROGRAM, vec![Lines::new(10, 13)]);
     assert_eq!(watch.need, vec![Lines::new(10, 13)], "nothing held yet");

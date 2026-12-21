@@ -39,6 +39,7 @@ fn holding(mouse: bool) -> (Replica, ProgramPart) {
         version: VERSION,
         epoch: 4,
         kinds: vec!["Shell".into(), "Program".into()],
+        minor: 0,
     });
     let mut part = ProgramPart::new(PROGRAM);
     let watch = part.watch(&mut replica, AREA).expect("watched once");

@@ -26,6 +26,9 @@ pub(super) const PROGRAM_MINOR: u16 = 30;
 pub(super) const COLOUR_MINOR: u16 = 31;
 /// The first minor whose clients read Compass.
 pub(super) const COMPASS_MINOR: u16 = 32;
+/// The first minor whose clients open what a program's output names, and are told which
+/// document it was.
+pub(super) const OPEN_FROM_MINOR: u16 = 33;
 
 /// What the server keeps for every state client together: who made which edits, the tree's
 /// folders and the workspace's question.
@@ -96,6 +99,8 @@ pub(super) struct Link {
     pub refusals_named: bool,
     /// Its client reads the colours of code (1.31).
     pub colours: bool,
+    /// Its client opens what a program's output names, and reads which document (1.33).
+    pub opens_from: bool,
 }
 
 /// The edits made through state clients' actions: revision of a document → (client key,
@@ -306,6 +311,7 @@ impl Link {
             compass: CompassLink::default(),
             refusals_named: false,
             colours: false,
+            opens_from: false,
         }
     }
 
@@ -324,6 +330,7 @@ impl Link {
             version: VERSION,
             epoch: self.epoch,
             kinds,
+            minor: cellix_wire::MINOR,
         }
     }
 
@@ -724,6 +731,15 @@ impl Link {
                 app.state_compass_press(press)
                     .map_err(|why| (Outcome::Rejected, why))
             }
+            // 1.33's Ctrl+press on a program's output: what it opened goes to this window.
+            Action::OpenFrom { name, line } if self.programs.on() && self.opens_from => app
+                .state_open_from(id, &name)
+                .map(|opened| {
+                    if let Some(opened) = opened {
+                        (self.programs.pending).push(Change::Opened { id: opened, line });
+                    }
+                })
+                .map_err(|why| (Outcome::Rejected, why)),
             Action::Find(query) if self.programs.on() => app
                 .state_program_find(id, &query)
                 .map(|(epoch, found)| {
@@ -737,6 +753,7 @@ impl Link {
             | Action::Focus(_)
             | Action::Find(_)
             | Action::Compass(_)
+            | Action::OpenFrom { .. }
             | Action::Unknown(_) => {
                 Err((Outcome::Rejected, "Not something this server does".into()))
             }

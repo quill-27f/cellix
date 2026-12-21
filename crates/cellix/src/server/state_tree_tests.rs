@@ -773,6 +773,8 @@ fn a_frame_key_answers_about_the_question_s_file() {
     let mut core = core_in(dir.path());
     let mut a = Raw::attach(&mut core);
     let (_, b_txt, _) = close_a_beside_b(&mut core, &mut a);
+    // The window has the question as drawn, as its client's acknowledgement would say.
+    core.app_mut().show_dialog();
     let n = cellix_input::KeyEvent::plain(cellix_input::Key::Char('n'));
     core.app_mut().handle(Event::Key(n));
     assert_eq!(labels(&core), ["b.txt"], "a.txt closed, b.txt kept");

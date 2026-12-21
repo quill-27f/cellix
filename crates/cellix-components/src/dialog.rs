@@ -59,6 +59,9 @@ pub struct Dialog<'a> {
     /// none known, a row too narrow shows no button at all, so a press can never land on an
     /// answer it doesn't show.
     pub safe: Option<usize>,
+    /// A button pressed before the dialog would take it, which the server's frame route
+    /// arms after its buttons have stood still a moment: drawn quiet and dim until then.
+    pub dimmed: Option<usize>,
 }
 
 /// The rows a card leaves empty between its words and its buttons: one on the terminal's
@@ -131,6 +134,10 @@ pub fn buttons(
     };
     let mut placed = Vec::new();
     for (row, extra) in [(0..split, 0), (split..n, dialog.under)] {
+        // A row below the window is drawn nowhere, and none of its buttons answers.
+        if y + extra >= screen.y + screen.h {
+            continue;
+        }
         let mut shown: Vec<usize> = row.collect();
         let width = |shown: &[usize]| -> usize {
             let words: usize = shown.iter().map(|i| cells[*i].chars().count()).sum();
@@ -259,6 +266,11 @@ pub fn draw(
             (false, true) => theme.error,
             (false, false) => theme.text.fg,
         };
+        let (fill, fg) = if dialog.dimmed == Some(i) {
+            (quiet, theme.popup_dim)
+        } else {
+            (fill, fg)
+        };
         let style = Style {
             fg,
             bg: fill,
@@ -300,6 +312,7 @@ mod tests {
             under,
             raised_words: false,
             safe,
+            dimmed: None,
         }
     }
 

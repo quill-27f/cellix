@@ -517,6 +517,8 @@ pub struct Replica {
     /// The last `Act` serial the server has taken in.
     pub through: u64,
     pub kinds: Vec<String>,
+    /// The server's minor version, from its start: 0 from one before 1.33.
+    pub minor: u16,
     pub shell: Shell,
     docs: HashMap<ObjectId, Doc>,
     /// The tree's folders this window opened and has been sent (1.16).
@@ -559,6 +561,9 @@ pub struct Applied {
     pub copies: Vec<(ObjectId, String)>,
     /// Compass came or changed (1.32).
     pub compass: bool,
+    /// The document this window's `OpenFrom` opened, and the line to put its caret on
+    /// (1.33).
+    pub opened: Option<(ObjectId, Option<u32>)>,
     /// The batch's splices in order, for the window's own unconfirmed edits to follow.
     pub splices: Vec<Splice>,
 }
@@ -579,6 +584,7 @@ impl Replica {
         Self {
             epoch: start.epoch,
             kinds: start.kinds.clone(),
+            minor: start.minor,
             started: true,
             ..Self::default()
         }
@@ -1052,6 +1058,7 @@ impl Replica {
                     }
                 }
                 Change::Copy { id, text } => applied.copies.push((id, text)),
+                Change::Opened { id, line } => applied.opened = Some((id, line)),
                 Change::Colours {
                     id,
                     revision,

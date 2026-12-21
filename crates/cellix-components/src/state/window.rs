@@ -26,7 +26,7 @@ pub use chrome::Chrome;
 pub use palette::Palette;
 pub use pane::{DocView, Pane, Place};
 pub use prediction::{Pending, Prediction};
-pub use program::{ProgramPart, Said};
+pub use program::{Named, ProgramPart, Said};
 pub use question::Asking;
 pub use side::{Side, SideArea};
 pub use tree::{Item, Pressed, Tree};
@@ -136,6 +136,12 @@ pub struct Window {
     /// A file the tree asked to open, by the serial of that act and its path: put in front
     /// once the shell lists it.
     opening: Option<(u64, String)>,
+    /// The document the server opened for this window's Ctrl+press on a program's output,
+    /// and the line, counting from one, to put the caret on: put in front once the shell
+    /// lists it (1.33).
+    going: Option<(ObjectId, Option<u32>)>,
+    /// Ctrl or Cmd was held at the last move, so a press opens what the output names there.
+    pub opens_links: bool,
     /// The workspace's question, over everything while it's asked.
     pub asking: Asking,
     /// The side pane: whether it shows, how wide, which program is in front, and whether it
@@ -160,6 +166,9 @@ pub struct Window {
     /// The input just taken edits where a line isn't held yet.
     blocked: bool,
 }
+
+/// The first minor whose server takes `OpenFrom`.
+const OPEN_FROM_MINOR: u16 = 33;
 
 /// The most input that waits for lines; past it, it's dropped and the window says so.
 const WAITING_MOST: usize = 4096;
@@ -217,6 +226,8 @@ impl Window {
             tree: Tree::default(),
             tree_on: false,
             opening: None,
+            going: None,
+            opens_links: false,
             asking: Asking::default(),
             side: Side::default(),
             palette: Palette::default(),
@@ -465,6 +476,10 @@ impl Window {
                 }
             }
         }
+        if let Some(opened) = applied.opened {
+            self.going = Some(opened);
+        }
+        self.go(replica);
         for id in &applied.dropped {
             self.watched.remove(id);
         }
@@ -809,6 +824,14 @@ impl Window {
         }
         let layout = self.layout();
         let over = |r: Rect| r.contains(x, y);
+        // With Ctrl or Cmd held, a hand over what a press there opens, as on frames.
+        if self.opens_links
+            && layout.side.is_some_and(|s| over(s.body))
+            && (self.named_at(replica, self.pointer.0, self.pointer.1))
+                .is_some_and(|named| named.looks_openable())
+        {
+            return Pointer::Pointer;
+        }
         match self.hit(x, y) {
             Some(Hit::SideLine) => Pointer::EwResize,
             Some(Hit::Text { .. }) => Pointer::Text,
@@ -860,6 +883,9 @@ impl Window {
         {
             self.hover = Some((x.max(0.0) as u16, y.max(0.0) as u16));
             self.pointer = (*x, *y);
+        }
+        if let Input::Mouse { mods, .. } = input {
+            self.opens_links = mods.ctrl || mods.cmd;
         }
         if question::asked(replica).is_some() {
             return self.question_input(replica, input, measure);
@@ -998,7 +1024,9 @@ impl Window {
             Input::Key { .. } | Input::Text(_) if self.side.focused => {
                 Some(self.send_to_program(replica, input, area?.body))
             }
-            Input::Mouse { kind, x, y, .. } => {
+            Input::Mouse {
+                kind, x, y, mods, ..
+            } => {
                 let at = (x.max(0.0) as u16, y.max(0.0) as u16);
                 if self.side.dragging {
                     match kind {
@@ -1014,6 +1042,14 @@ impl Window {
                 let area = area?;
                 let over_body = area.body.contains(at.0, at.1);
                 match kind {
+                    // What the output names there opens, as a Ctrl+press on frames does, even
+                    // in a program that takes the mouse.
+                    MouseKind::Left if over_body && (mods.ctrl || mods.cmd) => {
+                        Some(match self.named_at(replica, *x, *y) {
+                            Some(named) => self.open_from(replica, named),
+                            None => Vec::new(),
+                        })
+                    }
                     MouseKind::Left => match self.hit(at.0, at.1) {
                         Some(Hit::SideLine) => {
                             self.side.dragging = true;
@@ -1371,6 +1407,69 @@ impl Window {
         let out = self.act_on(replica, SHELL, Action::Open(path.clone()));
         self.opening = Some((self.serial, path));
         out
+    }
+
+    /// What the side pane's program shows at `(x, y)`, for a Ctrl or Cmd press there.
+    fn named_at(&self, replica: &Replica, x: f32, y: f32) -> Option<Named> {
+        let body = self.layout().side?.body;
+        let part = (self.programs.iter()).find(|p| Some(p.id) == self.side.active)?;
+        part.named_at(replica, body, x, y)
+    }
+
+    /// Opens what a program's output names. A server from 1.33 reads a file from the
+    /// program's folders and says which document it opened, to put in front at the line; an
+    /// older one opens a file from the workspace's folder, at its top, and no web address.
+    fn open_from(&mut self, replica: &Replica, named: Named) -> Vec<Out> {
+        let Some(program) = self.side.active else {
+            return Vec::new();
+        };
+        if replica.minor >= OPEN_FROM_MINOR {
+            let (name, line) = match named {
+                Named::Web(address) => (address, None),
+                Named::File(file, line) => (file, line),
+            };
+            return self.act_on(replica, program, Action::OpenFrom { name, line });
+        }
+        match named {
+            Named::File(file, _) => {
+                self.side.focused = false;
+                self.open(replica, file)
+            }
+            Named::Web(_) => {
+                self.said = Some("This server can't open links from here".into());
+                Vec::new()
+            }
+        }
+    }
+
+    /// Puts the document the server opened in front, its caret on the line asked, once the
+    /// shell lists it; the keys go to it, as on frames.
+    fn go(&mut self, replica: &Replica) {
+        let Some((id, line)) = self.going else {
+            return;
+        };
+        if !replica.shell.tabs.iter().any(|t| t.id == id) {
+            return;
+        }
+        self.going = None;
+        self.opening = None;
+        self.side.focused = false;
+        self.set_active(Some(id));
+        let Some(line) = line else {
+            return;
+        };
+        let Some(pane) = self.panes.get_mut(self.focus) else {
+            return;
+        };
+        let rows = pane.rows();
+        let line = line.saturating_sub(1);
+        pane.place((line, 0), false);
+        if let Some(view) = pane.view_mut()
+            && (line < view.top || line >= view.top + rows)
+        {
+            // Out of view, it comes to the middle, with what leads to it above.
+            view.top = line.saturating_sub(rows / 2);
+        }
     }
 
     /// What a program's part said, as messages: its actions go to the program as `Act`s

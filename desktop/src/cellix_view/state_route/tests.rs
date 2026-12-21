@@ -538,6 +538,7 @@ fn desktop_state_view_goes_back_to_frames_after_two_unreadable_snapshots() {
                 version: cellix_wire::state::VERSION,
                 epoch: 1,
                 kinds: vec!["Shell".into()],
+                minor: 0,
             }),
             snapshot(1, unknown()),
         ]))
@@ -640,6 +641,7 @@ fn desktop_state_window_shows_a_programs_picture_once_its_bitmap_comes() {
                 version: cellix_wire::state::VERSION,
                 epoch: 1,
                 kinds: vec!["Shell".into(), "Program".into()],
+                minor: 0,
             }),
             ServerMsg::Snapshot(Snapshot {
                 epoch: 1,

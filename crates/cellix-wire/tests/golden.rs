@@ -94,6 +94,7 @@ fn golden_bytes() -> Vec<u8> {
             grid_history: true,
             regions: true,
             browser: true,
+            acks_shown: true,
             ..Caps::default()
         },
     });
@@ -199,7 +200,9 @@ fn golden_bytes() -> Vec<u8> {
         Bounds::cells(2., 1., 10., 3.),
         123,
     );
-    let (frame, heads) = sender.frame(&grid, None, &mut sent).unwrap();
+    let (mut frame, heads) = sender.frame(&grid, None, &mut sent).unwrap();
+    // The dialog placement it draws, which a window times (1.27).
+    frame.dialog = Some(123);
     for head in heads {
         let bytes = head.bytes.clone();
         cellix_wire::write(&mut out, &ServerMsg::Bitmap(head), false).unwrap();
@@ -211,6 +214,12 @@ fn golden_bytes() -> Vec<u8> {
     typed.cursor = Some((4, 0));
     let (frame, _) = sender.frame(&typed, None, &mut sent).unwrap();
     cellix_wire::write(&mut out, &ServerMsg::Frame(frame), false).unwrap();
+    // How long that placement had stood as the window read its next input (1.27).
+    let seen = ClientMsg::Seen {
+        dialog: 123,
+        ms: 320,
+    };
+    cellix_wire::write(&mut out, &seen, false).unwrap();
     for msg in golden_state()
         .into_iter()
         .chain(golden_tree())
@@ -218,6 +227,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_files())
         .chain(golden_colours())
         .chain(golden_compass())
+        .chain(golden_open_from())
     {
         match msg {
             Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
@@ -275,6 +285,7 @@ fn golden_state() -> Vec<Either> {
             version: cellix_wire::state::VERSION,
             epoch: 9,
             kinds: vec!["Shell".into(), "Document".into()],
+            minor: cellix_wire::MINOR,
         })),
         Either::Server(ServerMsg::Snapshot(Snapshot {
             epoch: 9,
@@ -839,6 +850,7 @@ fn golden_compass() -> Vec<Either> {
             loading: true,
             ..Preview::default()
         }),
+        seen: vec![(root.clone(), 1_797_701_000_000)],
         ..Shown::default()
     };
     let mut changed = shown.clone();
@@ -902,6 +914,47 @@ fn golden_compass() -> Vec<Either> {
     ]
 }
 
+/// A Ctrl+press on what a program's output names (1.33): a file at a line and a web address,
+/// and the document the server opened for the first, to this window.
+fn golden_open_from() -> Vec<Either> {
+    use cellix_wire::state::{Act, Action, Change, Delta};
+    let act = |serial, action| {
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial,
+            target: 50,
+            revision: 0,
+            action,
+        }))
+    };
+    vec![
+        act(
+            1,
+            Action::OpenFrom {
+                name: "src/main.rs".into(),
+                line: Some(12),
+            },
+        ),
+        act(
+            2,
+            Action::OpenFrom {
+                name: "https://example.com/docs".into(),
+                line: None,
+            },
+        ),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 12,
+            seq: 13,
+            through: 2,
+            changes: vec![Change::Opened {
+                id: 7,
+                line: Some(12),
+            }],
+        })),
+    ]
+}
+
 #[test]
 fn the_state_conversation_reads_back_as_it_was_written() {
     for msg in golden_state()
@@ -910,6 +963,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_program())
         .chain(golden_colours())
         .chain(golden_compass())
+        .chain(golden_open_from())
     {
         match msg {
             Either::Client(msg) => {
@@ -998,6 +1052,17 @@ fn a_newer_change_in_a_batch_reads_as_unknown_and_the_rest_stands() {
         panic!("a hello");
     };
     assert_eq!(hello.caps.state, 0);
+
+    // A 1.22 Hello's caps don't say its window acknowledges only what it shows: they read
+    // as not (1.27).
+    let old = include_bytes!("golden/wire-1.22.bin");
+    let Ok(cellix_wire::Incoming::Msg(payload)) = cellix_wire::read(&mut &old[..]) else {
+        panic!("a hello");
+    };
+    let ClientMsg::Hello(hello) = cellix_wire::decode::<ClientMsg>(&payload).unwrap() else {
+        panic!("a hello");
+    };
+    assert!(!hello.caps.acks_shown);
 }
 
 #[test]
@@ -1034,6 +1099,7 @@ fn the_encoding_of_the_golden_grid_is_unchanged() {
     replay(include_bytes!("golden/wire-1.21.bin"), true);
     replay(include_bytes!("golden/wire-1.30.bin"), true);
     replay(include_bytes!("golden/wire-1.31.bin"), true);
+    replay(include_bytes!("golden/wire-1.32.bin"), true);
 }
 
 fn replay(held: &[u8], regions: bool) {
@@ -1374,4 +1440,24 @@ fn a_question_reads_as_unknown_to_a_peer_that_doesnt_know_it() {
     let bytes = cellix_wire::encode(&cellix_wire::InboxKind::Question).unwrap();
     let read: KindBefore = cellix_wire::decode(&bytes).unwrap();
     assert_eq!(read, KindBefore::Unknown);
+}
+
+/// A server before 1.33 names no minor in its start: it reads as 0, so the window doesn't
+/// send it what it can't take, as `OpenFrom`. Its 1.33 start names the server's.
+#[test]
+fn a_start_from_before_1_33_reads_as_minor_0() {
+    let starts = |mut rest: &[u8]| {
+        let mut minors = Vec::new();
+        // A picture's bytes come as their own frame after its head.
+        while let Ok(incoming) = cellix_wire::read(&mut rest) {
+            if let cellix_wire::Incoming::Msg(payload) = incoming
+                && let Ok(ServerMsg::StateStart(start)) = cellix_wire::decode::<ServerMsg>(&payload)
+            {
+                minors.push(start.minor);
+            }
+        }
+        minors
+    };
+    assert_eq!(starts(include_bytes!("golden/wire-1.32.bin")), vec![0]);
+    assert_eq!(starts(include_bytes!("golden/wire-1.33.bin")), vec![33]);
 }

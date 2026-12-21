@@ -4,8 +4,6 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::install::{Release, Way};
-
 /// Account defaults with the workspace's choices overlaid. Legacy project
 /// overrides survive until the owner explicitly chooses another value.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -117,35 +115,6 @@ pub struct Settings {
     pub review_agent: Option<String>,
 }
 
-/// One of the person's own agent runners, from the `agents` setting: `command` runs the
-/// agent, and `like` says which of Cellix's agents it works like, so it gets that one's
-/// marks, flags and treatment. The command is a name on the PATH or a path; Cellix never
-/// reads the runner itself, only runs it.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(default)]
-pub struct CustomAgent {
-    pub name: String,
-    pub command: String,
-    pub like: String,
-}
-
-/// The agent choices `ask_agent` can name, in the order Settings shows them.
-pub const DEFAULT_AGENTS: [(&str, &str); 4] = [
-    ("auto", "Auto"),
-    ("claude", "Claude"),
-    ("codex", "Codex"),
-    ("gemini", "Gemini"),
-];
-
-/// The choices `compass_summaries` can name, in the order Settings shows them: how many
-/// summaries a day the Default agent may write by itself.
-pub const COMPASS_SUMMARIES: [(&str, &str); 4] = [
-    ("off", "Off"),
-    ("1", "1 a day"),
-    ("3", "3 a day"),
-    ("6", "6 a day"),
-];
-
 /// Which `compass_summaries` choice a setting names, whatever was written in it: off unless
 /// it's one of the others.
 pub fn compass_summaries_name(setting: Option<&str>) -> &'static str {
@@ -248,36 +217,7 @@ pub(crate) fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
 }
 
-/// The owner determines both the listing in Settings and where a change is saved.
-pub fn scope_of(key: &str) -> Option<Scope> {
-    Some(match key {
-        "theme" | "tier" | "keymap" | "keybindings" | "vscode_imported" | "notify" | "browser"
-        | "motion" | "smooth_scroll" | "cursor_blink" | "row_height" | "interface_size"
-        | "interface_base" | "font_family" | "font_size" => Scope::Window,
-        "side_pane"
-        | "minimap"
-        | "word_wrap"
-        | "reading_width"
-        | "page_line_numbers"
-        | "sticky_scroll"
-        | "sticky_scroll_lines"
-        | "bracket_pairs"
-        | "inlay_hints"
-        | "spell_check"
-        | "format_on_save"
-        | "auto_save"
-        | "auto_save_delay"
-        | "ask_agent"
-        | "default_agent"
-        | "compass_summaries"
-        | "team_agents"
-        | "review_agent" => Scope::Workspace,
-        "agents" | "disabled_agents" | "language_servers" | "formatters" | "declined_languages"
-        | "latex_engine" | "remote_docs_mcp" | "comment_sort" => Scope::Machine,
-        _ => return None,
-    })
-}
-
+pub use cellix_components::settings::{COMPASS_SUMMARIES, CustomAgent, scope_of};
 pub use cellix_wire::SettingsScope as Scope;
 
 impl Settings {
@@ -466,189 +406,7 @@ impl Settings {
     }
 }
 
-/// A language server: the languages it covers, how it starts, and the ways to install it,
-/// in the order they're tried (see `install`).
-pub struct Server {
-    pub languages: &'static [&'static str],
-    pub command: &'static [&'static str],
-    pub ways: &'static [Way],
-}
-
-const fn server(
-    languages: &'static [&'static str],
-    command: &'static [&'static str],
-    ways: &'static [Way],
-) -> Server {
-    Server {
-        languages,
-        command,
-        ways,
-    }
-}
-
-/// clangd as each Linux's packages name it.
-const CLANGD: &[(&str, &str)] = &[
-    ("dnf", "clang-tools-extra"),
-    ("apt", "clangd"),
-    ("pacman", "clang"),
-    ("zypper", "clang-tools"),
-    ("apk", "clang-extra-tools"),
-];
-
-/// The popular servers. A language without one still has colour and word completion.
-pub const SERVERS: [Server; 27] = [
-    server(
-        &["Rust"],
-        &["rust-analyzer"],
-        &[
-            Way::Tool("rustup component add rust-analyzer", "rustup"),
-            Way::Brew("rust-analyzer"),
-            Way::Release(Release::RustAnalyzer),
-        ],
-    ),
-    server(
-        &["Python"],
-        &["pyright-langserver", "--stdio"],
-        &[Way::Npm("pyright"), Way::Brew("pyright")],
-    ),
-    server(
-        &["TypeScript", "TSX", "JavaScript"],
-        &["typescript-language-server", "--stdio"],
-        &[
-            Way::Npm("typescript typescript-language-server"),
-            Way::Brew("typescript-language-server"),
-        ],
-    ),
-    server(
-        &["Go"],
-        &["gopls"],
-        &[
-            Way::Tool("go install golang.org/x/tools/gopls@latest", "Go"),
-            Way::Brew("gopls"),
-        ],
-    ),
-    server(&["Java"], &["jdtls"], &[Way::Brew("jdtls")]),
-    server(
-        &["C#"],
-        &["csharp-ls"],
-        &[Way::Tool(
-            "dotnet tool install --global csharp-ls",
-            "the .NET SDK",
-        )],
-    ),
-    server(
-        &["C", "C++"],
-        &["clangd"],
-        &[Way::Brew("llvm"), Way::System(CLANGD)],
-    ),
-    server(
-        &["Kotlin"],
-        &["kotlin-language-server"],
-        &[Way::Brew("kotlin-language-server")],
-    ),
-    server(
-        &["Swift"],
-        &["sourcekit-lsp"],
-        &[
-            Way::Mac("xcode-select --install"),
-            Way::Needs("Swift, from swift.org"),
-        ],
-    ),
-    server(
-        &["PHP"],
-        &["intelephense", "--stdio"],
-        &[Way::Npm("intelephense")],
-    ),
-    server(
-        &["Ruby"],
-        &["ruby-lsp"],
-        &[Way::Tool(
-            "gem install --user-install --bindir ~/.local/bin ruby-lsp",
-            "Ruby",
-        )],
-    ),
-    server(
-        &["Lua"],
-        &["lua-language-server"],
-        &[Way::Brew("lua-language-server")],
-    ),
-    server(&["Scala"], &["metals"], &[Way::Brew("metals")]),
-    server(&["Elixir"], &["elixir-ls"], &[Way::Brew("elixir-ls")]),
-    server(
-        &["Haskell"],
-        &["haskell-language-server-wrapper", "--lsp"],
-        &[Way::Brew("haskell-language-server")],
-    ),
-    server(
-        &["Zig"],
-        &["zls"],
-        &[Way::Brew("zls"), Way::Release(Release::Zls)],
-    ),
-    server(
-        &["Dart"],
-        &["dart", "language-server", "--protocol=lsp"],
-        &[Way::Brew("dart"), Way::Needs("the Dart SDK, from dart.dev")],
-    ),
-    server(
-        &["Shell"],
-        &["bash-language-server", "start"],
-        &[
-            Way::Npm("bash-language-server"),
-            Way::Brew("bash-language-server"),
-        ],
-    ),
-    server(
-        &["Terraform"],
-        &["terraform-ls", "serve"],
-        &[
-            Way::Brew("hashicorp/tap/terraform-ls"),
-            Way::Release(Release::TerraformLs),
-        ],
-    ),
-    server(
-        &["YAML"],
-        &["yaml-language-server", "--stdio"],
-        &[
-            Way::Npm("yaml-language-server"),
-            Way::Brew("yaml-language-server"),
-        ],
-    ),
-    server(
-        &["TOML"],
-        &["taplo", "lsp", "stdio"],
-        &[Way::Brew("taplo"), Way::Release(Release::Taplo)],
-    ),
-    server(
-        &["HTML"],
-        &["vscode-html-language-server", "--stdio"],
-        &[Way::Npm("vscode-langservers-extracted")],
-    ),
-    server(
-        &["CSS"],
-        &["vscode-css-language-server", "--stdio"],
-        &[Way::Npm("vscode-langservers-extracted")],
-    ),
-    server(
-        &["JSON"],
-        &["vscode-json-language-server", "--stdio"],
-        &[Way::Npm("vscode-langservers-extracted")],
-    ),
-    server(
-        &["Dockerfile"],
-        &["docker-langserver", "--stdio"],
-        &[Way::Npm("dockerfile-language-server-nodejs")],
-    ),
-    server(
-        &["LaTeX"],
-        &["texlab"],
-        &[Way::Brew("texlab tectonic"), Way::Release(Release::Texlab)],
-    ),
-    server(
-        &["Markdown"],
-        &["marksman", "server"],
-        &[Way::Brew("marksman"), Way::Release(Release::Marksman)],
-    ),
-];
+pub use cellix_components::servers::SERVERS;
 
 /// The server for a language when settings don't name one.
 pub fn default_server(language: &str) -> Option<Vec<String>> {

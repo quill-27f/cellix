@@ -1,7 +1,7 @@
 //! Synchronous CDP calls run on a worker. The native endpoint processes
 //! each call on AppKit's queue and invalidates it when the tab goes away.
 use super::drive::Answer;
-use cellix_components::cdp::{self, Console, Emulated, Transport};
+use cellix_components::cdp::{self, Console, Emulated, Kept, Transport};
 use cellix_wire::browser::Task;
 use serde_json::Value;
 use std::ffi::{CStr, CString, c_char, c_void};
@@ -80,7 +80,7 @@ pub(super) fn command(
     page: *mut c_void,
     task: &Task,
     expected: &str,
-    emulated: std::sync::Arc<std::sync::Mutex<Emulated>>,
+    kept: std::sync::Arc<Kept>,
 ) -> Receiver<Answer> {
     // SAFETY: only called from the owning AppKit view's draw callback.
     let handle = unsafe { cellix_page_channel(page) };
@@ -93,10 +93,16 @@ pub(super) fn command(
     let mut channel = Channel {
         handle,
         console: Console::default(),
-        media: emulated.lock().map(|e| e.clone()).unwrap_or_default(),
+        media: Emulated::default(),
     };
     let url = expected.to_owned();
     std::thread::spawn(move || {
+        // One action at a time on the tab, and none in the middle of a Clear's reset.
+        let running = kept.running();
+        // A Clear may have left the live session's reset to whoever runs next: this action.
+        let _ = kept.settle(&running, &mut channel, "tab");
+        let (media, epoch) = kept.begin();
+        channel.media = media;
         let run = || {
             let context = cdp::current(&mut channel, "tab")?;
             if context.url != url {
@@ -105,10 +111,34 @@ pub(super) fn command(
             cdp::act(&mut channel, "tab", task.action.verb, &context.document)
         };
         let answer = run();
-        if let Ok(mut kept) = emulated.lock() {
-            *kept = channel.media.clone();
-        }
+        // Dropped if a Clear came in while this ran.
+        kept.finish(epoch, channel.media.clone());
         let _ = send.send(Answer::new(task.id, answer));
     });
     recv
+}
+
+/// The reset that follows a Clear, on the live session of the page the person cleared. False if
+/// the page had no channel to reset on: the strip says Clearing and the draw loop tries again.
+pub(super) fn clear(page: *mut c_void, kept: std::sync::Arc<Kept>) -> bool {
+    if !kept.begin_settle() {
+        return true;
+    }
+    // SAFETY: only called from the owning AppKit view's draw callback.
+    let handle = unsafe { cellix_page_channel(page) };
+    if handle.is_null() {
+        kept.end_settle();
+        return false;
+    }
+    let mut channel = Channel {
+        handle,
+        console: Console::default(),
+        media: Emulated::default(),
+    };
+    std::thread::spawn(move || {
+        let running = kept.running();
+        let _ = kept.settle(&running, &mut channel, "tab");
+        kept.end_settle();
+    });
+    true
 }
