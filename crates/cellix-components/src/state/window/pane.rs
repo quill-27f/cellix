@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use cellix_render::{Bounds, Grid, Rect, RegionKind, Style, region};
 use cellix_wire::Key;
-use cellix_wire::state::{Lines, ObjectId};
+use cellix_wire::state::{Lines, Match, ObjectId};
 
 use super::token_colour;
 use crate::look::Look;
@@ -126,9 +126,19 @@ impl Pane {
         }
     }
 
-    /// Draws `doc` in `area` in the window's `look`, with the caret if the pane has the
-    /// keyboard.
-    pub fn draw(&mut self, look: Look, doc: &Doc, area: Rect, focused: bool, grid: &mut Grid) {
+    /// Draws `doc` in `area` in the window's `look`: the caret's line marked if the pane is
+    /// the one in use, the caret itself if it has the keyboard too (Find's bar can have it
+    /// instead, as on the frame route), and Find's `marks`: where it found its words and the
+    /// match it's on, which stands out from the rest, over the selection it is, as the frame
+    /// route marks them.
+    pub fn draw(
+        &mut self,
+        look: Look,
+        doc: &Doc,
+        area: Rect,
+        (focused, keys, marks): (bool, bool, Option<(&[Match], usize)>),
+        grid: &mut Grid,
+    ) {
         self.area = area;
         let Some(id) = self.doc else {
             return;
@@ -195,19 +205,45 @@ impl Pane {
                     let mut x = self.text_left;
                     // The server's runs give bytes of the line, in order.
                     let mut runs = doc.colours(line).iter().peekable();
+                    let found = marked(marks, line);
+                    // The cells of the match Find is on, to ring where there are pixels.
+                    let mut ring: Option<(u16, u16)> = None;
                     for (column, (at, c)) in text.char_indices().enumerate() {
                         let chosen = selection
                             .is_some_and(|(a, b)| (line, column) >= a && (line, column) < b);
                         let mut s = if chosen { chosen_style } else { line_style };
+                        let place = (line, column as u32);
+                        let on = match found.iter().find(|(m, _)| m.from <= place && place < m.to) {
+                            Some((_, true)) => {
+                                s.bg = theme.current_match();
+                                true
+                            }
+                            Some(_) if !chosen => {
+                                s.bg = theme.found;
+                                false
+                            }
+                            _ => false,
+                        };
+                        let before = x;
                         let at = at as u32;
                         while runs.next_if(|r| r.end <= at).is_some() {}
                         if let Some(run) = runs.peek().filter(|r| r.start <= at) {
                             s.fg = token_colour(theme, run.token);
                         }
                         x = grid.put_str(x, y, c.encode_utf8(&mut [0; 4]), s, right);
+                        if on {
+                            ring = Some((ring.map_or(before, |r| r.0), x));
+                        }
                         if x >= right {
                             break;
                         }
+                    }
+                    // Ringed in the focus colour, as the frame route's editor rings it, so
+                    // it's told from the other matches and from a selection.
+                    if let Some((from, to)) = ring.filter(|_| !look.measure.in_cells()) {
+                        let shape =
+                            Bounds::cells(f32::from(from), f32::from(y), f32::from(to - from), 1.0);
+                        grid.panel(shape, 4, None, Some(theme.focus));
                     }
                 }
                 None => {
@@ -237,7 +273,7 @@ impl Pane {
             scrollbar(grid, track, (doc.head.lines, view.top), theme, id);
         }
         let rows = u32::from(area.h);
-        if focused && view.caret.0 >= view.top && view.caret.0 < view.top + rows {
+        if focused && keys && view.caret.0 >= view.top && view.caret.0 < view.top + rows {
             let y = area.y + (view.caret.0 - view.top) as u16;
             let x = doc.line(view.caret.0).map_or(0, |text| {
                 use unicode_width::UnicodeWidthStr;
@@ -389,6 +425,19 @@ impl Pane {
             }
         }
     }
+}
+
+/// Find's matches on `line`, each with whether it's the one Find is on. They come in order,
+/// so those that may touch the line are found by halving.
+fn marked(marks: Option<(&[Match], usize)>, line: u32) -> Vec<(Match, bool)> {
+    let Some((matches, current)) = marks else {
+        return Vec::new();
+    };
+    let first = matches.partition_point(|m| m.to.0 < line);
+    (matches[first..].iter().enumerate())
+        .take_while(|(_, m)| m.from.0 <= line)
+        .map(|(i, m)| (*m, first + i == current))
+        .collect()
 }
 
 /// A thumb in `track` as long against it as the pane is to the file's `lines`, from `top`,

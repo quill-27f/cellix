@@ -2457,9 +2457,12 @@ pub fn run(options: Options) -> io::Result<()> {
                     shape = Some(pointer);
                 }
                 out.flush()?;
-                // On the screen now: the frame it shows is acknowledged, after any keys already
-                // waiting, which were decided under the screen before this one (Codex's final
-                // recheck, 4).
+                // On the screen now: a state window's question in it can be answered, and the
+                // frame it shows is acknowledged after any keys already waiting, which were
+                // decided under the screen before this one (Codex's final recheck, 4).
+                if presented {
+                    spaces.presented_state();
+                }
                 if presented && let Some(frame) = spaces.presented_frame() {
                     // A look that fails counts as keys waiting (Codex's recheck of ad643bff, 1).
                     if ct::poll(Duration::ZERO).unwrap_or(true) {

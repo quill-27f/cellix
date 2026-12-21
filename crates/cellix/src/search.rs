@@ -16,8 +16,8 @@ const HEADER_ROWS: u16 = 5;
 const REPLACE_ALL: &str = "All";
 /// The replace field, straight under the search field.
 const REPLACE_ROW: u16 = 2;
-/// Columns for each of the switches at the search field's end.
-const SWITCH: u16 = 3;
+// Columns for each of the switches at the search field's end.
+use cellix_components::find::SWITCH;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
@@ -64,51 +64,7 @@ fn switches_start(area: Rect) -> u16 {
         .saturating_sub(3 + SWITCH * SWITCHES.len() as u16)
 }
 
-/// The three switches from `at`, each lit while it's on. The Find bar draws them too.
-pub fn draw_switches(
-    grid: &mut Grid,
-    at: (u16, u16),
-    options: Options,
-    hover: Option<(u16, u16)>,
-    base: Style,
-    theme: &Theme,
-    measure: &dyn Measure,
-) {
-    let (x, y) = at;
-    for (index, label) in SWITCHES.iter().enumerate() {
-        let left = x + index as u16 * SWITCH;
-        let cell = Rect::new(left, y, SWITCH, 1);
-        let on = options.is_on(index);
-        let hovered = hover.is_some_and(|h| cell.contains(h.0, h.1));
-        // Off has no chip, hover a quiet one, and on the selection's colour with a focus edge,
-        // so the three states never read alike.
-        // Inside the field's box, 3 px from its edges. Its letters are in its middle from
-        // side to side, where two letters of 13 pt stood against its right edge, and on the
-        // line of the words typed in the box, which are raised.
-        let lift = crate::measures::field_lift(measure);
-        // Under the 0.7 of a row at which a chip grows with the row: grown, on a taller row,
-        // it stood on the box's own line top and bottom.
-        let chip = Bounds::inset(cell, 0.15, 0.155);
-        let chip = Bounds {
-            y: chip.y - cellix_render::units(lift / 2.0),
-            ..chip
-        };
-        if on {
-            grid.panel(chip, 14, Some(theme.pick), Some(theme.focus));
-        } else if hovered {
-            grid.panel(chip, 14, Some(theme.popup_hover), None);
-        }
-        let style = Style {
-            fg: if on { theme.text.fg } else { theme.gutter.fg },
-            bg: if on { theme.pick } else { base.bg },
-            painted: true,
-            ..base
-        };
-        grid.put_str(left + 1, y, label, style, left + SWITCH);
-        let middle = f32::from(left) + f32::from(SWITCH) / 2.0;
-        grid.centred_text(middle, f32::from(y) - lift, label, style.fg, 100);
-    }
-}
+pub use cellix_components::find::draw_switches;
 
 impl Search {
     pub fn new(root: PathBuf) -> Self {
