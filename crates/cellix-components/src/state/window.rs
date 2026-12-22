@@ -8,6 +8,7 @@
 //! takes an area from `layout`, draws there, adds its hits, and says what it watches.
 
 mod chrome;
+mod clicks;
 mod compass;
 mod finding;
 mod link_menu;
@@ -182,6 +183,8 @@ pub struct Window {
     pub finding: Option<Finding>,
     /// The pane whose scrollbar a press started a drag on, until the button comes up.
     scrolling: Option<usize>,
+    /// The last press on a pane's text, which a second and third soon after count on.
+    pressed: Option<clicks::Pressed>,
     /// Words that complete the one being typed, while asked for or shown (1.33).
     pub suggesting: Option<Suggesting>,
     /// The Settings page, while it's open in this window (1.37).
@@ -281,6 +284,7 @@ impl Window {
             compass: CompassPart::default(),
             finding: None,
             scrolling: None,
+            pressed: None,
             suggesting: None,
             settings: None,
             bindings: crate::keys::Bindings::default(),
@@ -1547,9 +1551,15 @@ impl Window {
                 Some(
                     Hit::CompassButton | Hit::CompassTab | Hit::CompassClose | Hit::Compass(_),
                 ) => Vec::new(),
+                // A second press soon after selects the word, a third the line, as on frames.
                 Some(Hit::Text { pane, line, column }) => {
                     self.focus = pane;
-                    self.panes[pane].place((line, column), mods.shift);
+                    let count = if mods.shift { 1 } else { self.count_press(at) };
+                    match count {
+                        2 => self.select_word(replica, pane, (line, column)),
+                        3 => self.select_line(replica, pane, line),
+                        _ => self.panes[pane].place((line, column), mods.shift),
+                    }
                     Vec::new()
                 }
                 // The side pane's own, which `side_input` took first, and the bar's, which

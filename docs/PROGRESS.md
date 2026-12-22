@@ -6795,3 +6795,9 @@ Done:
 - Test `a_state_windows_shell_counts_the_workspaces_problems` (ledger `state-shell-problems`), red with the count stubbed at none. Golden bytes `wire-1.42.bin`, with a shell that carries a count; a 1.13 window still reads past it.
 - MINOR is 42 here ahead of 1.40 (claude-gate) and 1.41 (claude-surfaces): the merge takes the highest and reblesses.
 - Next: the foot itself (branch, problems, bell, Settings, Quit), placed as claude-gate's eb60ae14 places the frame route's items, once batch 12 brings it.
+
+## 2026-12-22 · A double press selects a word in a state window (claude-state)
+
+- A #134 gap from claude-gate's list (`a_double_click_selects_the_word_and_a_third_the_line`): a state window placed the caret on every press. Now a second press within 400 ms on the same row selects the word, a third the line with its end, a fourth is a press again, as `App::count_click` does on frames. The word is `cellix_core::is_word`'s, now public so both routes share it. New `window/clicks.rs`; pane.rs is untouched (it selects through `Pane::place`).
+- Test `a_double_press_selects_the_word_and_a_third_the_line` (ledger `state-double-press-word-line`), red before. No tour: the selection is drawn as before.
+- #153's foot waits for claude-gate's bar-end fix in int-040, then I move the bar's items into cellix-components.

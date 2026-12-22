@@ -4099,3 +4099,34 @@ fn a_secondary_press_on_a_link_in_a_programs_output_opens_its_menu() {
     mouse(&mut f, MouseKind::Right, at(1, 1));
     assert!(f.window.menu.is_none());
 }
+
+/// A second press on a word in quick succession selects it, and a third the whole line with
+/// its end, as on the frame route; a fourth is a press again, and a press on another row
+/// starts counting afresh (#134).
+#[test]
+fn a_double_press_selects_the_word_and_a_third_the_line() {
+    let mut f = fixture("alpha\nsecond line_two here\nthird\n");
+    let (x, y) = (0..f.grid.height())
+        .find_map(|y| f.row(y).find("line_two").map(|x| (x as u16, y)))
+        .expect("the line drawn");
+    let selected = |f: &Fixture| f.window.panes[f.window.focus].selection();
+    f.press(x + 2, y);
+    assert_eq!(selected(&f), None, "one press places the caret");
+    f.press(x + 2, y);
+    assert_eq!(selected(&f), Some(((1, 7), (1, 15))), "the word, _ and all");
+    f.press(x + 2, y);
+    assert_eq!(
+        selected(&f),
+        Some(((1, 0), (2, 0))),
+        "the line with its end"
+    );
+    f.press(x + 2, y);
+    assert_eq!(selected(&f), None);
+    // Off the word's row, the count starts again.
+    f.press(x + 2, y + 1);
+    assert_eq!(selected(&f), None);
+    f.press(x + 1, y + 1);
+    assert_eq!(selected(&f), Some(((2, 0), (2, 5))));
+    f.key(Key::Char('c'), true);
+    assert_eq!(f.copied.last().map(String::as_str), Some("third"));
+}

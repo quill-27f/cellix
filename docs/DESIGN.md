@@ -6066,6 +6066,11 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   follows is the scrollbar's until the button comes up, as the frame route's editor scrolls
   (`Editor::scroll_to_row`); the caret stays. It moves the view only: the lines there are
   asked for as the wheel's are, a jump past all asked asking a screen either side.
+- **Double and triple presses.** A second press on a pane's text within 400 ms, on the same
+  row and within a column of the first, selects the word there and a third the line with its
+  end, as the frame route's editor does (`App::count_click`); a fourth is a press again, and
+  Shift keeps extending. A word is `cellix_core::is_word`'s, the rule the editor uses. Where
+  the line isn't held yet, the press only places the caret.
 - **Opening what a program's output names (1.33).** A Ctrl or Cmd press on the side pane's
   program opens what its output names there, as a Ctrl+press does on frames, even in a
   program that takes the mouse. The window reads the words (`ProgramPart::named_at`) with

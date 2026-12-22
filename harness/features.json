@@ -16330,5 +16330,12 @@
     "title": "A state window's shell counts the workspace's problems, the errors and the rest, as the frame route's status bar does, and the count goes when the language server takes them back; a window before 1.42 is sent none (#153)",
     "test": "a_state_windows_shell_counts_the_workspaces_problems",
     "passes": true
+  },
+  {
+    "id": "state-double-press-word-line",
+    "milestone": 17,
+    "title": "In a state window a second press on a word selects it and a third its line with its end, as on frames; a fourth is a press again, and a press on another row counts afresh (#134)",
+    "test": "a_double_press_selects_the_word_and_a_third_the_line",
+    "passes": true
   }
 ]

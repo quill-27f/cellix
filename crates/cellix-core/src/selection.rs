@@ -304,7 +304,8 @@ fn line_end(rope: &Rope, line: usize) -> usize {
     if has_newline { next - 1 } else { next }
 }
 
-pub(crate) fn is_word(c: char) -> bool {
+/// Whether `c` is part of a word, as a double click, Ctrl+D and the word motions take one.
+pub fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 

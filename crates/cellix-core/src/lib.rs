@@ -8,5 +8,5 @@ mod workspace;
 
 pub use buffer::Buffer;
 pub use ropey::Rope;
-pub use selection::{Motion, Selection, Selections};
+pub use selection::{Motion, Selection, Selections, is_word};
 pub use workspace::{Entry, Match, Workspace, walk_files};
