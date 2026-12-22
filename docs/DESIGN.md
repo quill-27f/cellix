@@ -7070,7 +7070,10 @@ workspace follows the new server, which is Desktop's own, there's nothing more t
 works for any old server, since Desktop paints the grid it receives and needs nothing from it.
 The press's restart runs `cellix server restart --start`, which starts Desktop's server for the
 folder before it asks the old one to step down. That server waits on the folder's broker lock
-and takes it as soon as the old one lets go. An older Cellix's window reconnecting only tries the
+and takes it as soon as the old one lets go. The old one is asked only once that server is in line for the
+folder. The restart waits up to 30 s for that, and says after 3 s that it's waiting. A new server
+that ends first, or isn't in line by then, is ended. The old one is left running, and the
+restart fails with the reason, which Desktop's failure banner shows with the command to run. An older Cellix's window reconnecting only tries the
 lock, so it finds it taken and joins Desktop's server. Without `--start`, with nothing kept running,
 the first window to reconnect chose the version. If an older server still comes back after the
 offer's restart, the bar says "An older Cellix window started <version> again" in the offer's

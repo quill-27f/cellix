@@ -241,8 +241,10 @@ pub const AFTER: Duration = Duration::from_secs(30);
 /// Starts this Cellix's server for `root`, as `launch` does, to serve it once the server that
 /// holds it now lets it go: as that one steps down, the folder is this one's, before a window
 /// of an older Cellix starts that Cellix's again as it reconnects (#109). It waits `AFTER` at
-/// most, and ends then if the folder is still held.
-pub fn launch_after(root: &Path) -> io::Result<crate::apart::Started> {
+/// most, and ends then if the folder is still held. Returns once it's in line; fails if it ends
+/// first, or isn't in line within `IN_LINE_MOST`, when it's ended. `waiting` is called once
+/// should that take past `IN_LINE_SAID`.
+pub fn launch_after(root: &Path, mut waiting: impl FnMut()) -> io::Result<()> {
     let program = crate::hold::own_program()?;
     let _ = std::fs::remove_file(cellix_agent::socket_path(root).with_extension("after"));
     let (_, started) = crate::apart::start_watched(
@@ -255,16 +257,40 @@ pub fn launch_after(root: &Path) -> io::Result<crate::apart::Started> {
         root,
         "broker",
     )?;
-    // In line for the folder before the server that holds it is asked to go.
+    // In line for the folder before the server that holds it is asked to go: one asked first,
+    // as when this waited only 5 s and a start on a busy machine took longer, leaves the folder
+    // to whichever window reconnects first (#109, verify57).
     let began = Instant::now();
-    while !cellix_agent::route::waiting(root)
-        && started.running() != Some(false)
-        && began.elapsed() < START_TIME
-    {
-        std::thread::sleep(Duration::from_millis(5));
+    let mut said = false;
+    loop {
+        if cellix_agent::route::waiting(root) {
+            return Ok(());
+        }
+        if started.running() == Some(false) {
+            return Err(io::Error::other("ended as it started"));
+        }
+        if began.elapsed() >= IN_LINE_MOST {
+            // Not left to take the folder once it's ready, after the restart has failed.
+            started.end();
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("wasn't ready within {} s", IN_LINE_MOST.as_secs()),
+            ));
+        }
+        if !said && began.elapsed() >= IN_LINE_SAID {
+            said = true;
+            waiting();
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
-    Ok(started)
 }
+
+/// How long `launch_after` waits for the server it started to be in line for the folder: a
+/// first start after an update, or a start beside other work, takes longer than the 5 s it
+/// once had.
+const IN_LINE_MOST: Duration = Duration::from_secs(30);
+/// After this, `launch_after` says it's waiting.
+const IN_LINE_SAID: Duration = Duration::from_secs(3);
 
 /// Connects to `root`'s server as a client: the folder's socket, `view 1`, and the binary
 /// protocol from there. Gives the two halves, for a `Stream` or a bridge.
@@ -370,7 +396,9 @@ fn greet((mut reader, mut writer): (UnixStream, UnixStream), hello: &[u8]) -> io
             "the folder's broker isn't a server",
         )
     })?;
-    reader.set_read_timeout(None)?;
+    // Refused, with EINVAL, by macOS on a socket whose server has closed since it answered,
+    // as one refusing a client may: the answer is what was asked for, and reads end there.
+    let _ = reader.set_read_timeout(None);
     Ok(Reached {
         socket: writer,
         answer,
@@ -731,6 +759,27 @@ mod tests {
             }
         });
         (dir, path, heard)
+    }
+
+    /// A server that answers and closes at once is heard for its answer: macOS refuses a read's
+    /// timeout, with EINVAL, on a socket whose peer has closed, and taking the timeout away once
+    /// the answer was read failed the greeting with "Invalid argument". The endpoint closes as it
+    /// answers, while the asker is still waking from its read.
+    #[test]
+    fn a_greeting_answered_then_closed_at_once_is_the_answer() {
+        for _ in 0..20 {
+            let (_dir, path, _heard) = endpoint(|_| {});
+            let stream = std::os::unix::net::UnixStream::connect(&path).unwrap();
+            let reader = stream.try_clone().unwrap();
+            match super::greet((reader, stream), b"hello") {
+                Ok(reached) => assert!(
+                    matches!(reached.said, cellix_wire::ServerMsg::Refused(_)),
+                    "answered {:?}",
+                    reached.said
+                ),
+                Err(e) => panic!("the answer was lost: {e}"),
+            }
+        }
     }
 
     /// Asked of the process meant only: a socket bound again by another since gets nothing, not
