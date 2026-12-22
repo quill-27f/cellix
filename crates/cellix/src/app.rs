@@ -17582,6 +17582,19 @@ impl App {
             let air = self.program_inset();
             let band = Bounds::cells(left, f32::from(screen.y) + air, right - left, 1.0 - air);
             grid.panel(band, 0, Some(ground), None);
+            // The cells of the row are the wash's colour to the row's top, where the band
+            // starts under the line: that strip is the pane's ground, or its first cell, which
+            // the program's own inset doesn't reach beside a sheet, stood as a 19 by 8 px notch
+            // of the wash (the ui-expert's review of 0.39, m1-agent-tab-asking).
+            if air > 0.0 {
+                let strip = Bounds::cells(
+                    f32::from(from),
+                    f32::from(screen.y),
+                    right - f32::from(from),
+                    air,
+                );
+                grid.exact_fill(strip, theme.sidebar.bg);
+            }
         }
         let x = screen.x + 1;
         let mark = (f32::from(x), x);

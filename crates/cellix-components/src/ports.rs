@@ -3,7 +3,7 @@
 //! lays out and draws the same rows; a press resolves to `(id, action)`, so a window that
 //! draws from state can send it as it is.
 
-use cellix_render::{Grid, Measure, Rect, Style};
+use cellix_render::{Font, Grid, Measure, Rect, Style};
 use serde::{Deserialize, Serialize};
 
 use crate::measures;
@@ -388,12 +388,23 @@ impl PortsView<'_> {
                 };
             }
             grid.label(next, y, &said, words, end);
-            // Why Open is dimmed, on the line under, standing where the forward's arrow does
-            // (its words begin two spaces in), so it reads as the row's own.
+            // Why Open is dimmed, on the line under, standing where the forward's address does
+            // (the arrow and a space come before it), so it reads as the row's own.
             if let Some(reason) = row.reason()
                 && y + 1 < screen.bottom()
             {
-                grid.label(next + 2, y + 1, &reason, words, screen.right());
+                // Where its words stand is measured: with pictures the arrow and its spaces are
+                // not four cells wide, and four cells in stood 27 px past "localhost".
+                let at = f32::from(next) + measure.width("  \u{2192} ", Font::default());
+                grid.label_at(
+                    at,
+                    at.floor() as u16,
+                    y + 1,
+                    &reason,
+                    words,
+                    screen.right(),
+                    100,
+                );
             }
             for &(action, chip) in &buttons.0 {
                 self.draw_button(

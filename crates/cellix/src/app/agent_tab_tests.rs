@@ -598,6 +598,24 @@ fn a_waiting_agent_says_so_in_its_tab_and_its_pane() {
         under_line >= crate::measures::LINE_AIR,
         "the wash starts {under_line} px into its row, under the line's air"
     );
+    // Its first cell is the wash's colour to the top of its row, where the band starts below
+    // the tabs' line: that strip is the pane's ground, not a notch of the wash 19 by 8 px at
+    // the band's corner (the ui-expert's review of 0.39, m1-agent-tab-asking).
+    let first = (f32::from(pane.x) + 1.0 + 0.5) * unit;
+    let strip = (grid.paint.iter()).any(|p| match p {
+        cellix_render::Paint::Image { bounds, color, .. } => {
+            *color == app.theme().sidebar.bg
+                && (bounds.x as f32) <= first
+                && first <= (bounds.x + bounds.w) as f32
+                && bounds.y as f32 <= row_top + 1.0
+                && row_top + 2.0 <= (bounds.y + bounds.h) as f32
+        }
+        _ => false,
+    });
+    assert!(
+        strip,
+        "the first cell's top, over the wash, is the pane's ground"
+    );
     app.set_measure(std::rc::Rc::new(cellix_render::CellMeasure));
 
     // Answered, it goes, and the tab says it's at work again.

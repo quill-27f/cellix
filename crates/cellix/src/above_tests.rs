@@ -667,6 +667,22 @@ fn each_notification_says_what_it_wants_in_a_pill_of_one_width() {
                 "{verb}: {} px after it",
                 (chip_end - verb_end) * 16.0
             );
+            // The shape and the verb stand in the middle of the pill: as much air before the
+            // shape as after the verb, not the longest verb's room all on the right (the
+            // ui-expert's review of 0.39: APPROVE 16 and 14 px, FAILED 15 and 40, DONE 15 and 50).
+            let shape = (grid.paint.iter())
+                .find_map(|p| match p {
+                    Paint::Icon { bounds, .. } if row(bounds.y) => Some(*bounds),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("no shape by {title:?}"));
+            let shape_start = (shape.x + shape.w / 2) as f32 / unit - (shape.h as f32 / unit) / 2.0;
+            let before = (shape_start - chip.x as f32 / unit) * 16.0;
+            let after = (chip_end - verb_end) * 16.0;
+            assert!(
+                (before - after).abs() <= 1.5,
+                "{verb}: {before} px before the shape, {after} after the verb"
+            );
             widths.push(chip.w);
         }
         assert!(

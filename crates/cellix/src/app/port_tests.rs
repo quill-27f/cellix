@@ -112,6 +112,48 @@ fn a_listening_port_is_a_row_that_opens_in_the_window_s_browser() {
     );
 }
 
+/// The quiet line under a row nothing listens behind starts where the row's address does, under
+/// "localhost", not under the arrow before it, where it stood in line with nothing (the
+/// ui-expert's review of 0.39, 175-ports-*).
+#[test]
+fn the_reason_under_a_port_starts_where_its_address_does() {
+    let (_dir, mut app) = project();
+    app.view.forwards = vec![(8080, 51002)];
+    app.run(Command::ShowPorts);
+    let (address, y) = find(&app, "localhost:51002");
+    let grid = screen(&app);
+    let reason = grid.row_text(y + 1);
+    let at = reason.find("nothing listens").expect("its reason");
+    let x = reason[..at].chars().count() as u16;
+    assert_eq!(x, address, "{}", grid.text());
+    // And with pictures, where the arrow and its spaces are not four cells wide: under the
+    // letters of "localhost", where the review found it 27 px further right.
+    app.set_measure(std::rc::Rc::new(
+        cellix_render::FontMeasure::new(16, 50).with_type_row(36),
+    ));
+    let mut grid = cellix_render::Grid::new(app.size().0, app.size().1, app.background());
+    app.draw(&mut grid);
+    let unit = cellix_render::UNIT as f32;
+    let text = |part: &str| {
+        (grid.paint.iter())
+            .find_map(|p| match p {
+                cellix_render::Paint::Text { x, text, font, .. } if text.contains(part) => {
+                    Some((*x as f32 / unit, *font, text.clone()))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no {part:?} painted"))
+    };
+    let (row_x, font, said) = text("localhost:51002");
+    let before = said.split("localhost").next().unwrap_or_default();
+    let address = row_x + cellix_render::Measure::width(&*app.view.measure, before, font);
+    let (reason_x, _, _) = text("nothing listens");
+    assert!(
+        (reason_x - address).abs() < 0.07,
+        "its reason starts at {reason_x} columns, its address at {address}"
+    );
+}
+
 /// A forwarded port says where it's forwarded, and Stop forwarding asks the window that
 /// forwards it to cancel; a forward of a port nothing listens on any more stays to be stopped.
 #[test]
