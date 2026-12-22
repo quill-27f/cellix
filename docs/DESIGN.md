@@ -3576,7 +3576,8 @@ those. Under an unfinished parent its open children show, and its finished ones 
 chip of their own after them, one level in, closed at first and kept open or closed as the
 list's is while Cellix runs; the parent keeps its count, the chip has no Clear done, and
 `cellix todo list` still lists every child (0.39.2: a long-running parent's ticks hid what was
-left).
+left). A to-do moves under another or to the top with `cellix todo parent N M|none`,
+a `Parent` line in the log that keeps one level and that a Cellix from before moves skips.
 
 The view: what is under way first, then what is to do, and done folded away. A mark is one 16 px
 column where there are pictures and the glyphs ☐ / ◐ / ☑ on cells; the marks start on the

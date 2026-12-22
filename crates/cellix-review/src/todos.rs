@@ -87,6 +87,14 @@ pub enum Event {
     /// Who answers for an item changed: "you", or the agent it was given to, by its tab's
     /// name. A Cellix from before owners could change skips the line.
     Owner { at: u64, id: String, owner: String },
+    /// An item moved under another, or to the top with none. One level is kept: a move
+    /// under a sub-task, or of a parent under another, is passed over as it's read. A Cellix
+    /// from before moves skips the line.
+    Parent {
+        at: u64,
+        id: String,
+        parent: Option<String>,
+    },
     /// The numbers a log from before them was given as it was read, written back once so
     /// they're the log's own. A Cellix from before numbers skips the line, as it skips any
     /// it can't read.
@@ -142,6 +150,7 @@ impl Event {
             | Event::Number { at, .. }
             | Event::Priority { at, .. }
             | Event::Owner { at, .. }
+            | Event::Parent { at, .. }
             | Event::Replace { at, .. } => *at,
         }
     }
@@ -404,6 +413,13 @@ fn apply(
         Event::Owner { id, owner, .. } => {
             if let Some(&at) = ids.get(id.as_str()) {
                 items[at].owner = clip(owner);
+            }
+        }
+        Event::Parent { id, parent, .. } => {
+            if let Some(&at) = ids.get(id.as_str())
+                && moves(items, id, parent.as_deref()).is_ok()
+            {
+                items[at].parent = parent.clone();
             }
         }
         Event::Number { numbers, .. } => {
@@ -906,6 +922,39 @@ pub fn prioritize(root: &Path, id: &str, priority: Priority) -> io::Result<()> {
     )
 }
 
+/// Whether `id` may move under `parent`, or to the top with none, keeping one level: the
+/// parent a top-level to-do other than itself, and the one moved without sub-tasks of its own.
+pub fn moves(items: &[Item], id: &str, parent: Option<&str>) -> Result<(), &'static str> {
+    let Some(parent) = parent else {
+        return Ok(());
+    };
+    if parent == id {
+        return Err("a to-do can't be its own parent");
+    }
+    match items.iter().find(|item| item.id == parent) {
+        None => return Err("no such parent"),
+        Some(item) if item.parent.is_some() => return Err("a sub-task can't have sub-tasks"),
+        Some(_) => {}
+    }
+    if items.iter().any(|item| item.parent.as_deref() == Some(id)) {
+        return Err("a to-do with sub-tasks can't be one");
+    }
+    Ok(())
+}
+
+/// Moves a to-do under `parent`, or to the top with none, where `moves` allows it.
+pub fn reparent(root: &Path, id: &str, parent: Option<&str>) -> io::Result<()> {
+    moves(&list(root), id, parent).map_err(io::Error::other)?;
+    record(
+        root,
+        &Event::Parent {
+            at: now(),
+            id: id.to_string(),
+            parent: parent.map(str::to_string),
+        },
+    )
+}
+
 /// Says who answers for a to-do: "you", or the agent it's given to, by its tab's name.
 pub fn own(root: &Path, id: &str, owner: &str) -> io::Result<()> {
     let owner = owner.trim();
@@ -1009,6 +1058,40 @@ pub fn find<'a>(items: &'a [Item], key: &str) -> Option<&'a Item> {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    /// A to-do moves under another and back to the top, as `cellix todo parent` says, and
+    /// keeps one level: a move under a sub-task, of a parent under another, or under itself is
+    /// refused when written and passed over when read.
+    #[test]
+    fn a_to_do_moves_under_another_and_back_keeping_one_level() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let ship = add(root, "Ship the release", "you", "you", None, "").unwrap();
+        let tag = add(root, "Tag the build", "you", "you", None, "").unwrap();
+        let notes = add(root, "Write the notes", "you", "you", Some(&ship), "").unwrap();
+        let parent_of = |id: &str| list(root).into_iter().find(|i| i.id == id).unwrap().parent;
+        reparent(root, &tag, Some(&ship)).unwrap();
+        assert_eq!(parent_of(&tag).as_deref(), Some(ship.as_str()));
+        reparent(root, &notes, None).unwrap();
+        assert_eq!(parent_of(&notes), None);
+        // Refused: under a sub-task, a parent under another, under itself.
+        assert!(reparent(root, &notes, Some(&tag)).is_err());
+        assert!(reparent(root, &ship, Some(&notes)).is_err());
+        assert!(reparent(root, &notes, Some(&notes)).is_err());
+        // Read as it was written: a move a writer let through that breaks the level is
+        // passed over.
+        record(
+            root,
+            &Event::Parent {
+                at: now(),
+                id: ship.clone(),
+                parent: Some(notes.clone()),
+            },
+        )
+        .unwrap();
+        assert_eq!(parent_of(&ship), None);
+        assert_eq!(parent_of(&tag).as_deref(), Some(ship.as_str()));
+    }
 
     fn add_event(id: &str, text: &str, owner: &str, source: &str, parent: Option<&str>) -> Event {
         Event::Add {

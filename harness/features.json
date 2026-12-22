@@ -16974,5 +16974,19 @@
     "title": "A site's question sets its origin apart, in the words' colour with a row of space under it, and its two rows of buttons stand half a row apart where a row has room (0.40, #162)",
     "test": "a_sites_question_sets_its_origin_apart_and_keeps_its_button_rows_close",
     "passes": true
+  },
+  {
+    "id": "todo-moves-under-another-or-top",
+    "milestone": 17,
+    "title": "A to-do moves under another or to the top, keeping one level: a move under a sub-task, of a parent under another or under itself is refused when written and passed over when read (0.40)",
+    "test": "a_to_do_moves_under_another_and_back_keeping_one_level",
+    "passes": true
+  },
+  {
+    "id": "todo-parent-cli",
+    "milestone": 17,
+    "title": "cellix todo parent N M|none moves a to-do under M or to the top, and refuses two levels, saying why (0.40)",
+    "test": "todo_parent_moves_a_to_do_under_another_or_to_the_top",
+    "passes": true
   }
 ]

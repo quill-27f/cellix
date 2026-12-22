@@ -1175,6 +1175,63 @@ fn todo_list_keeps_an_open_parents_finished_sub_tasks() {
     }
 }
 
+/// `cellix todo parent` moves a to-do under another, or to the top with none, as the list then
+/// shows; a move that would make two levels is refused and says why.
+#[test]
+fn todo_parent_moves_a_to_do_under_another_or_to_the_top() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q"]);
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .args(args)
+            .current_dir(root)
+            .env_remove("CELLIX_AGENT")
+            .output()
+            .unwrap()
+    };
+    let done = |args: &[&str]| {
+        let output = run(args);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_string()
+    };
+    let ship = done(&["todo", "add", "Ship", "the", "release"]);
+    let tag = done(&["todo", "add", "Tag", "the", "build"]);
+    let notes = done(&["todo", "add", "Write", "the", "notes", "--parent", &ship]);
+    let parent_of = |number: &str| {
+        let json: serde_json::Value =
+            serde_json::from_str(&done(&["todo", "list", "--json"])).unwrap();
+        let items = json.as_array().unwrap().clone();
+        let id_of = |n: &str| {
+            items
+                .iter()
+                .find(|i| i["number"].as_u64() == n.parse().ok())
+                .map(|i| i["id"].as_str().unwrap().to_string())
+        };
+        let item = items
+            .iter()
+            .find(|i| i["number"].as_u64() == number.parse().ok())
+            .unwrap();
+        let parent = item["parent"].as_str().map(str::to_string);
+        (parent, id_of(&ship))
+    };
+    done(&["todo", "parent", &tag, &ship]);
+    let (parent, ship_id) = parent_of(&tag);
+    assert_eq!(parent, ship_id, "under Ship the release");
+    assert!(done(&["todo", "list"]).contains("0/2"), "its count follows");
+    done(&["todo", "parent", &notes, "none"]);
+    assert_eq!(parent_of(&notes).0, None, "at the top");
+    // Two levels: refused, and it says why.
+    let refused = run(&["todo", "parent", &ship, &notes]);
+    assert!(!refused.status.success());
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(said.contains("sub-tasks"), "{said}");
+}
+
 /// The to-dos an agent keeps with `cellix todo` are the workspace's, kept with no Cellix
 /// running: added, nested, moved, renamed and removed, and read back as words or JSON.
 #[test]
