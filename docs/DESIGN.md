@@ -6181,6 +6181,14 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   each is typed as itself, as `type_char` pairs only off a page: a paper's `\ref{` stays open
   while its labels are offered and after one is picked. The window goes by the extension
   alone; a frame also opens a page of definitions, or a large one, as code and pairs there.
+- **Moves by word and to the ends.** Ctrl+Left and Ctrl+Right (Alt on a Mac's keys) go back
+  over what isn't a word and then the word before, or on over what isn't and then the next
+  word, a line's end being no word, so a move goes on across it, as the frame route's
+  `Motion::WordLeft` and `WordRight` do; Ctrl+Home and Ctrl+End go to the document's ends.
+  Shift selects as they go, and the caret is brought into view. The window holds the lines
+  around its view only: Ctrl+End's last line, not held yet, ends where it ends once it comes
+  (`Pane::clamp`, as Select All's), and a word move stops at a line's edge where the line
+  past it isn't held, rather than wait for a line nobody asked for.
 - **Opening what a program's output names (1.33).** A Ctrl or Cmd press on the side pane's
   program opens what its output names there, as a Ctrl+press does on frames, even in a
   program that takes the mouse. The window reads the words (`ProgramPart::named_at`) with

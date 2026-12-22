@@ -1328,7 +1328,8 @@ fn an_app_tests_command_takes_the_windows_own_path_on_the_state_route() {
 #[should_panic(expected = "a state window has no way to run")]
 fn a_command_a_state_window_lacks_fails_an_app_test_on_the_state_route() {
     let (_dir, mut app, _grid) = routed("code.rs", "word\n");
-    app.run(Command::Move(cellix_input::Direction::WordRight, true));
+    // Ctrl+D waits for more than one caret (#192).
+    app.run(Command::SelectNextMatch);
 }
 
 /// The App suite's state route attaches its window as a window of this version attaches, with

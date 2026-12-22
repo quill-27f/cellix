@@ -4599,3 +4599,69 @@ fn brackets_and_quotes_close_wrap_and_step_over_as_typed() {
         assert_eq!(f.shown(0), "see (\"", "{path}");
     }
 }
+
+/// Ctrl+Left and Ctrl+Right go a word at a time, across a line's end, as the frame editor's
+/// do (`Motion::WordLeft`, `WordRight`); Ctrl+Home and Ctrl+End go to the document's ends and
+/// bring them into view; with Shift each selects as it goes (#134's gaps, no wire).
+#[test]
+fn ctrl_arrows_go_by_word_and_ctrl_home_and_end_to_the_ends() {
+    let text: String = std::iter::once("one two_three, four\n".to_string())
+        .chain((1..20).map(|n| format!("line {n}\n")))
+        .collect();
+    let mut f = fixture(&text);
+    let caret = |f: &Fixture| f.window.panes[f.window.focus].view().caret;
+    let mut went = Vec::new();
+    for _ in 0..4 {
+        f.key(Key::Right, true);
+        went.push(caret(&f));
+    }
+    assert_eq!(went, [(0, 3), (0, 13), (0, 19), (1, 4)]);
+    f.key(Key::Left, true);
+    assert_eq!(caret(&f), (1, 0));
+    f.key(Key::Left, true);
+    assert_eq!(caret(&f), (0, 15), "back over the line's end to four");
+
+    // The window holds the lines in view: the end's come when asked for, as the view moves
+    // to them, and the caret is at the end of the last line once it's here.
+    let serve = |f: &mut Fixture| {
+        let watch = (f.sent.iter().rev())
+            .find_map(|m| match m {
+                ClientMsg::Watch(w) if w.id == A => Some(w.clone()),
+                _ => None,
+            })
+            .expect("a watch");
+        let answer = (watch.need.iter())
+            .map(|r| chunk_of(A, watch.generation, &text, r.start, r.end))
+            .collect();
+        f.batch(0, answer);
+        f.draw();
+    };
+    f.key(Key::End, true);
+    serve(&mut f);
+    assert_eq!(caret(&f), (20, 0), "after the last line's end");
+    let rows: Vec<String> = (0..6).map(|n| f.shown(n)).collect();
+    assert!(
+        rows.iter().any(|r| r == "line 19"),
+        "scrolled to it: {rows:?}"
+    );
+    f.key(Key::Home, true);
+    serve(&mut f);
+    assert_eq!(caret(&f), (0, 0));
+    assert_eq!(f.shown(0), "one two_three, four");
+
+    let ctrl_shift = Mods {
+        ctrl: true,
+        shift: true,
+        ..Mods::default()
+    };
+    for _ in 0..2 {
+        f.input(Input::Key {
+            key: Key::Right,
+            mods: ctrl_shift,
+            repeat: false,
+        });
+    }
+    let selected = f.window.panes[f.window.focus].selection();
+    assert_eq!(selected, Some(((0, 0), (0, 13))));
+}
+

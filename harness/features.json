@@ -17079,5 +17079,12 @@
     "title": "A saved layout's Rename names the layout it asked for, after another window deleted one before it (#134)",
     "test": "a_layouts_rename_names_the_layout_it_asked_for",
     "passes": true
+  },
+  {
+    "id": "state-word-and-end-moves",
+    "milestone": 17,
+    "title": "Ctrl+Left and Right go by word and Ctrl+Home and End to the ends in a state window, Shift selecting (#134)",
+    "test": "ctrl_arrows_go_by_word_and_ctrl_home_and_end_to_the_ends",
+    "passes": true
   }
 ]

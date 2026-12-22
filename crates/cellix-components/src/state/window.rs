@@ -12,6 +12,7 @@ mod clicks;
 mod compass;
 mod finding;
 mod link_menu;
+mod moves;
 mod palette;
 mod pane;
 mod prediction;
@@ -1468,6 +1469,17 @@ impl Window {
             Command::Save => self.act(replica, Action::Save),
             Command::CloseTab => self.act(replica, Action::Close),
             Command::Copy => self.copy(replica).into_iter().collect(),
+            // By word and to the ends, as the frame editor's: the window holds the lines.
+            Command::Move(
+                direction @ (cellix_input::Direction::WordLeft
+                | cellix_input::Direction::WordRight
+                | cellix_input::Direction::Top
+                | cellix_input::Direction::Bottom),
+                extend,
+            ) => {
+                self.move_far(replica, direction, extend);
+                Vec::new()
+            }
             Command::ShowTab(n) => {
                 if let Some(id) = self.chrome.nth(n) {
                     self.pick(Some(id));
