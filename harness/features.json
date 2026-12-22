@@ -16953,5 +16953,47 @@
     "title": "A command with a tab inside shows it as a mark and its card takes Allow (0.39.2)",
     "test": "a_command_with_a_tab_inside_shows_it_and_takes_allow",
     "passes": true
+  },
+  {
+    "id": "input-trace-shows-where-a-key-went",
+    "milestone": 17,
+    "title": "A headless PTY script that fails shows where its input went, hop by hop, from Cellix's own input trace",
+    "test": "a_failing_headless_script_shows_where_its_input_went",
+    "passes": true
+  },
+  {
+    "id": "input-trace-never-records-typing",
+    "milestone": 17,
+    "title": "The input trace never records what was typed or pasted, only kinds, lengths and named keys",
+    "test": "the_trace_says_no_typed_or_pasted_words",
+    "passes": true
+  },
+  {
+    "id": "input-trace-file-private",
+    "milestone": 17,
+    "title": "The input trace's file is the person's alone and never written through a link",
+    "test": "the_trace_file_is_private_and_never_a_link",
+    "passes": true
+  },
+  {
+    "id": "input-trace-names-kinds-without-formatting",
+    "milestone": 17,
+    "title": "The input trace names a message's kind without formatting what it carries",
+    "test": "a_message_s_kind_is_named_without_formatting_what_it_carries",
+    "passes": true
+  },
+  {
+    "id": "input-trace-never-waits-on-a-pipe",
+    "milestone": 17,
+    "title": "The input trace refuses a pipe at once rather than wait on it, and makes a file already there the person's alone",
+    "test": "the_trace_never_waits_on_a_pipe_and_keeps_an_old_file_private",
+    "passes": true
+  },
+  {
+    "id": "input-trace-stays-out-of-shells",
+    "milestone": 17,
+    "title": "A shell Cellix starts doesn't see the input trace's variable, and the server it starts still traces",
+    "test": "a_shell_cellix_starts_never_writes_into_its_trace",
+    "passes": true
   }
 ]

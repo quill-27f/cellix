@@ -38,6 +38,7 @@ mod guide;
 pub mod handoff;
 pub mod harness_discovery;
 pub mod harness_setup;
+pub mod input_trace;
 mod ports;
 pub use cellix_review::harness;
 #[cfg(unix)]

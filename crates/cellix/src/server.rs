@@ -873,6 +873,13 @@ impl Core {
             }
             ClientMsg::Ack { seq } => {
                 let client = &mut self.clients[index];
+                crate::input_trace::note(|| {
+                    format!(
+                        "server ack {seq}, acked {} of {} sent",
+                        client.acked,
+                        client.sender.seq()
+                    )
+                });
                 client.acked = client.acked.max(seq.min(client.sender.seq()));
                 self.question_acked(index);
                 self.dialog_acked(index);
@@ -961,6 +968,9 @@ impl Core {
                 return;
             }
             ClientMsg::Input(input) => {
+                crate::input_trace::note(|| {
+                    format!("server takes {}", crate::input_trace::input(&input))
+                });
                 // A test's crash: the server ends at the first input, its sessions running on.
                 if std::env::var_os("CELLIX_SERVER_PANIC_FOR_TEST").is_some() {
                     panic!("CELLIX_SERVER_PANIC_FOR_TEST");
@@ -1463,6 +1473,15 @@ impl Core {
             return None;
         }
         let client = &self.clients[index];
+        if client.stale && client.in_flight() >= IN_FLIGHT {
+            crate::input_trace::note(|| {
+                format!(
+                    "server waits: {} frames unacked, acked {}",
+                    client.in_flight(),
+                    client.acked
+                )
+            });
+        }
         if !client.stale || client.in_flight() >= IN_FLIGHT {
             return None;
         }
@@ -1559,6 +1578,13 @@ impl Core {
         for head in heads {
             sent &= client.send(&ServerMsg::Bitmap(head));
         }
+        crate::input_trace::note(|| {
+            let (cols, rows) = frame.size;
+            format!(
+                "server sends frame {} on {} at {cols}x{rows}",
+                frame.seq, frame.base
+            )
+        });
         sent &= client.send(&ServerMsg::Frame(frame));
         if sent {
             client.last_frame = Some(now);

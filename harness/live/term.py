@@ -674,7 +674,25 @@ def main():
     # And with the screen told as text, until it has said its first frame.
     while TEXT and not said().strip() and alive[0] and time.time() < deadline:
         pump(0.05)
+    # Where Cellix traces its input and frames (CELLIX_INPUT_TRACE), the steps go too, so the
+    # trace says which step each of its lines answers. They're the test's own script, so what
+    # they type is said; what Cellix writes never says what was typed. The file is opened as
+    # Cellix opens it: private, and never through a link.
+    trace_path = os.environ.get("CELLIX_INPUT_TRACE")
+
+    def trace(what):
+        if not trace_path:
+            return
+        try:
+            fd = os.open(trace_path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        except OSError:
+            return
+        with os.fdopen(fd, "a") as f:
+            now = time.time()
+            f.write(f"{int(now)}.{int(now % 1 * 1e6):06d} {os.getpid()} terminal step {json.dumps(what)}\n")
+
     for step in script:
+        trace(step)
         if not alive[0] and step[0] != "exit":
             print("the program exited early", flush=True)
             break

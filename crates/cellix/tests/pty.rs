@@ -4705,6 +4705,10 @@ fn headless(dir: &Path, steps: &[String], env: &[(&str, &Path)]) -> String {
         .env("HOME", scratch.path())
         .env("XDG_CACHE_HOME", scratch.path())
         .env("CELLIX_ROW_FIT", "0");
+    // Where each input and frame went, hop by hop, said when the script fails: a key a busy
+    // machine seemed to ignore had to be hunted by force before 0.39.0.
+    let trace = scratch.path().join("input-trace.log");
+    command.env("CELLIX_INPUT_TRACE", &trace);
     for (name, value) in env {
         command.env(name, value);
     }
@@ -4714,10 +4718,98 @@ fn headless(dir: &Path, steps: &[String], env: &[(&str, &Path)]) -> String {
     let printed = String::from_utf8_lossy(&output.stdout).into_owned();
     assert!(
         output.status.success(),
-        "{printed}{}",
-        String::from_utf8_lossy(&output.stderr)
+        "{printed}{}{}",
+        String::from_utf8_lossy(&output.stderr),
+        trace_end(&trace)
     );
     printed
+}
+
+/// The end of a run's input trace, for its failure.
+#[cfg(unix)]
+fn trace_end(trace: &Path) -> String {
+    const LINES: usize = 200;
+    let Ok(text) = std::fs::read_to_string(trace) else {
+        return String::new();
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    let from = lines.len().saturating_sub(LINES);
+    format!(
+        "\nthe input trace's last {} of {} lines:\n{}",
+        lines.len() - from,
+        lines.len(),
+        lines[from..].join("\n")
+    )
+}
+
+/// A headless script that fails says where its input went, hop by hop: the step that sent
+/// the key, the window reading it and taking it, so a key a busy machine seemed to ignore
+/// says where it stopped.
+#[test]
+#[cfg(unix)]
+fn a_failing_headless_script_shows_where_its_input_went() {
+    let project = project();
+    let steps = [
+        r#"["until","hello from a file"]"#.to_owned(),
+        r#"["keys","\\e"]"#.to_owned(),
+        r#"["until","words this screen never shows",2]"#.to_owned(),
+    ];
+    // The screen as text, for its "until" steps to read.
+    let scratch = tempfile::tempdir().unwrap();
+    let text = scratch.path().join("screen.txt");
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        headless(
+            project.path(),
+            &steps,
+            &[("CELLIX_SCREEN_TEXT", text.as_path())],
+        );
+    }))
+    .expect_err("the script fails");
+    let said = failed.downcast_ref::<String>().cloned().unwrap_or_default();
+    for hop in [
+        "terminal step [\"keys\", \"\\\\e\"]",
+        "window read key Esc Press",
+        "window takes key Esc Press",
+    ] {
+        assert!(said.contains(hop), "no {hop:?} in: {said}");
+    }
+}
+
+/// A shell Cellix starts doesn't see the trace's variable, so a Cellix run in it doesn't write
+/// into the same trace; the server Cellix starts still traces into it.
+#[test]
+#[cfg(unix)]
+fn a_shell_cellix_starts_never_writes_into_its_trace() {
+    let project = project();
+    let scratch = tempfile::tempdir().unwrap();
+    let text = scratch.path().join("screen.txt");
+    let trace = scratch.path().join("trace.log");
+    let steps = [
+        r#"["until","hello from a file"]"#.to_owned(),
+        r#"["keys","\\eOP"]"#.to_owned(),
+        r#"["until","Type to search"]"#.to_owned(),
+        r#"["keys","New Terminal"]"#.to_owned(),
+        r#"["until","New Terminal"]"#.to_owned(),
+        r#"["keys","\r"]"#.to_owned(),
+        r#"["gone","New Terminal"]"#.to_owned(),
+        r#"["keys","echo \"seen:${CELLIX_INPUT_TRACE:-none}:\" > seen.txt\r"]"#.to_owned(),
+        r#"["until-file","seen.txt","seen:"]"#.to_owned(),
+    ];
+    headless(
+        project.path(),
+        &steps,
+        &[
+            ("CELLIX_SCREEN_TEXT", text.as_path()),
+            ("CELLIX_INPUT_TRACE", trace.as_path()),
+        ],
+    );
+    let seen = std::fs::read_to_string(project.path().join("seen.txt")).unwrap();
+    assert_eq!(seen.trim(), "seen:none:", "the shell saw the trace's file");
+    let traced = std::fs::read_to_string(&trace).unwrap();
+    assert!(
+        traced.contains(" server takes key"),
+        "the server traced nothing: {traced}"
+    );
 }
 
 /// What a `["bytes", label]` step said: (bytes written, files taken, the files' bytes).

@@ -79,7 +79,13 @@ fn wait_for_input(wait: Duration, woken: bool) -> io::Result<bool> {
         }
         let woke = crate::wake::wait(libc::STDIN_FILENO, wait)?;
         return if woke.input {
-            ct::poll(LOOK)
+            let got = ct::poll(LOOK)?;
+            if !got {
+                crate::input_trace::note(|| {
+                    "window: the terminal's input woke the wait, crossterm read nothing".into()
+                });
+            }
+            Ok(got)
         } else {
             Ok(false)
         };
@@ -849,6 +855,7 @@ fn read_events(
     messages: &mut Vec<(Msg, String)>,
 ) -> io::Result<(Vec<ct::Event>, bool)> {
     let read = ct::read()?;
+    crate::input_trace::note(|| format!("window read {}", crate::input_trace::event(&read)));
     let bytes = bytes_of(&read);
     let mut events = Vec::new();
     // The terminal's answers first, then its clipboard's messages.
@@ -856,6 +863,14 @@ fn read_events(
         through_osc(osc, event, &mut events, messages);
     }
     let more = ct::poll(patience(osc, replies, Instant::now()))?;
+    crate::input_trace::note(|| {
+        format!(
+            "window read gives {} events, more {more}, held: message {} answer {}",
+            events.len(),
+            osc.reading(),
+            replies.holding()
+        )
+    });
     // An Alt+] or an Esc with nothing after it, even after waiting, was a key.
     if !more {
         for event in replies.release() {
@@ -2395,6 +2410,9 @@ pub fn run(options: Options) -> io::Result<()> {
                 && matches!(spaces.space(), Space::Remote(remote) if !remote.frame_fits())
             {
                 // Leave the last screen up until the frame at the new size arrives.
+                crate::input_trace::note(|| {
+                    format!("window waits for a frame at {:?}", spaces.size())
+                });
                 turning = None;
                 blinking = None;
                 redraw = false;
@@ -2430,7 +2448,15 @@ pub fn run(options: Options) -> io::Result<()> {
                 if backend.gliding().is_none() || last_present.elapsed() >= SCROLL_PRESENT {
                     backend.set_lines(lines.1);
                     let mark = out.total();
+                    let begun = Instant::now();
                     backend.present(&grid, &mut out)?;
+                    crate::input_trace::note(|| {
+                        format!(
+                            "window drew {} bytes in {} ms",
+                            out.total() - mark,
+                            begun.elapsed().as_millis()
+                        )
+                    });
                     presented = true;
                     if let Some(id) = desktop_ready.take() {
                         write!(out, "\x1b]777;cellix;1;ready;{id}\x1b\\")?;
@@ -2479,8 +2505,20 @@ pub fn run(options: Options) -> io::Result<()> {
                 if presented && let Some(frame) = spaces.presented_frame() {
                     // A look that fails counts as keys waiting (Codex's recheck of ad643bff, 1).
                     if ct::poll(Duration::ZERO).unwrap_or(true) {
+                        crate::input_trace::note(|| {
+                            format!(
+                                "window presented frame {} at {width}x{height}, acked after the keys waiting",
+                                frame.1
+                            )
+                        });
                         acknowledge_after_keys = Some(frame);
                     } else {
+                        crate::input_trace::note(|| {
+                            format!(
+                                "window presented frame {} at {width}x{height}, acked",
+                                frame.1
+                            )
+                        });
                         spaces.acknowledge(frame);
                     }
                 }
@@ -2728,6 +2766,9 @@ pub fn run(options: Options) -> io::Result<()> {
                         // A queued key is not an answer to a new save prompt.
                         break;
                     }
+                    crate::input_trace::note(|| {
+                        format!("window takes {}", crate::input_trace::event(&event))
+                    });
                     match translate(event, mouse_cell(&display)).map(|e| cmd_left(e, ghostty)) {
                         // The size check above handles it, and compares against the old size; a
                         // dialog's time starts again before anything after it in this read.
@@ -2752,6 +2793,9 @@ pub fn run(options: Options) -> io::Result<()> {
                 // The keys that were waiting have gone: the frame presented before them is
                 // acknowledged now.
                 if let Some(frame) = acknowledge_after_keys.take() {
+                    crate::input_trace::note(|| {
+                        format!("window acks frame {} after the keys", frame.1)
+                    });
                     spaces.acknowledge(frame);
                 }
                 // Saving on focus change saves as the window is left, as VS Code does.

@@ -231,18 +231,28 @@ pub fn start_watched(
         wrapped.extend(args.iter().map(|a| a.to_os_string()));
         let wrapped: Vec<&OsStr> = wrapped.iter().map(OsString::as_os_str).collect();
         // systemd-run with --scope becomes the program, so its process is the program's.
-        let pid = in_session(Path::new("systemd-run"), &wrapped, dir)?;
+        let pid = in_session(Path::new("systemd-run"), &wrapped, dir, what)?;
         return Ok((Way::Scope, Started::Process(pid)));
     }
-    let pid = in_session(program, args, dir)?;
+    let pid = in_session(program, args, dir, what)?;
     Ok((Way::Session, Started::Process(pid)))
+}
+
+/// What a program started apart is given that this process no longer has in its environment:
+/// the input trace's file, to the server alone (`what` "broker"), so it traces into the same
+/// file while the shells and agents started here don't.
+#[cfg(unix)]
+fn given(what: &str) -> Option<(&'static str, &'static OsStr)> {
+    (what == "broker")
+        .then(crate::input_trace::for_server)
+        .flatten()
 }
 
 /// Starts it in a session of its own, the child of no one: it forks again and the one between
 /// ends at once, so no thread here waits on it, and the system reaps it. Nothing this process
 /// had open goes with it but nulls.
 #[cfg(unix)]
-fn in_session(program: &Path, args: &[&OsStr], dir: &Path) -> io::Result<i32> {
+fn in_session(program: &Path, args: &[&OsStr], dir: &Path, what: &str) -> io::Result<i32> {
     use std::io::Read;
     use std::os::unix::io::FromRawFd;
     use std::os::unix::process::CommandExt;
@@ -265,6 +275,7 @@ fn in_session(program: &Path, args: &[&OsStr], dir: &Path) -> io::Result<i32> {
         .args(args)
         .current_dir(dir)
         .env_remove(LABEL_VAR)
+        .envs(given(what))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -393,6 +404,11 @@ mod launchd {
             .filter(|(k, v)| k != LABEL_VAR && fits_xml(k) && fits_xml(v))
             .collect();
         env.push((LABEL_VAR.to_string(), label.clone()));
+        if let Some((name, value)) = super::given(what)
+            && let Some(value) = value.to_str().filter(|v| fits_xml(v))
+        {
+            env.push((name.to_string(), value.to_string()));
+        }
         let files = open_files();
         let list = plist(&label, &words, &text(dir.as_os_str())?, &env, files);
         let folder = crate::hold::sessions_base().join("launchd");

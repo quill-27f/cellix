@@ -7293,3 +7293,18 @@ Next: the client's own side (its stop gives up on a terminal nobody reads, keepi
 - int-040's batch 12 and main at d3d14c94. By hand: app.rs, server.rs, harness/x, the ledger entry by entry; Review's presses and buttons-drawn moved beside its drawing in cellix-components (claude-surfaces), and so did To-dos' row presses and folded sub-tasks (claude-panels).
 - Eight Desktop features of 0.40 had no `"where": "desktop"`; the label check added in 0.39.2 found them.
 - Known: 0.39.2's to-do tests can't pass on the state route, since a state window doesn't draw the To-dos list yet (#134), as batch 12's own can't.
+## 2026-12-22 · An input trace, so a PTY test that fails says where its key went
+
+Done:
+- Before 0.39.0, a key the real binary seemed to ignore on a busy machine was hunted by force for a morning: traced builds run side by side, with no failure caught isolated. Its next failure should explain itself.
+- `CELLIX_INPUT_TRACE=<file>` (crates/cellix/src/input_trace.rs), off by default and costing nothing then. The window and its server append to one file, a whole line at a time, so their lines come in order. Each hop is noted: what the window read from the terminal and took, what it sent, what the server took, the frames the server sent and held back at three unacknowledged, each frame the window took and whether it fit, when it was presented and acknowledged (or the acknowledgement held for waiting keys), and how long a whole redraw took in bytes and milliseconds.
+- claude-5's rule, as it goes into the product: it never records what was typed or pasted. Only an event's kind, its length and keys by name (Enter, Esc, F5); a letter is `char`. The file is made 0600, and a link or anything but a plain file where it should be is refused, not followed.
+- claude-1's review, before batch 13: a message's kind is named without formatting what it carries (a snapshot or a file's text was formatted whole to keep its first word, in every PTY test); a pipe where the file should be is refused at once (O_NONBLOCK) rather than holding the start; a file already there must be the person's and is made 0600; and the variable is taken out of Cellix's environment first thing in main, so shells and agents it starts don't write into the trace, while the server it starts is given it again.
+- term.py writes its script's steps into the same file, so the trace says which step each line answers.
+- Every headless PTY test turns it on in its own folder. A script that fails puts the trace's last 200 lines into its failure.
+- Tests: `the_trace_says_no_typed_or_pasted_words`, `the_trace_file_is_private_and_never_a_link`, `a_message_s_kind_is_named_without_formatting_what_it_carries` and `the_trace_never_waits_on_a_pipe_and_keeps_an_old_file_private` (unit); `a_shell_cellix_starts_never_writes_into_its_trace` (PTY); `a_failing_headless_script_shows_where_its_input_went` (PTY), red with the trace left off in `headless()`, green with it. It and the font test pass with the trace on, with the server as a process and in the window's (`CELLIX_SERVER=inproc`, as `harness/x linux-check` runs them).
+- It measured the whole redraw behind 0.39.0's late key: tens of milliseconds in a release build at a normal load, seconds only under heavy load, so the event loop stays as it is (0.39.2's entry, to-do #176).
+
+Unverified:
+- Not yet caught: a real failure explained by it. The traced font test hasn't failed since this went in.
+- A trace file already there that belongs to another user is refused; no test, since one needs a second user to own it.

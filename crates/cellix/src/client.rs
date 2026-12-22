@@ -1456,6 +1456,9 @@ impl Remote {
     }
 
     pub fn send(&mut self, msg: ClientMsg) {
+        crate::input_trace::note(|| {
+            format!("window sends {}", crate::input_trace::client_msg(&msg))
+        });
         self.flush_wheel();
         let Some(msg) = self.state_input(msg) else {
             return;
@@ -2116,6 +2119,9 @@ impl Remote {
     }
 
     fn take(&mut self, msg: ServerMsg) {
+        crate::input_trace::note(|| {
+            format!("window receives {}", crate::input_trace::server_msg(&msg))
+        });
         let Some(msg) = self.take_state(msg) else {
             return;
         };
@@ -2148,6 +2154,14 @@ impl Remote {
                         if (self.grid.cursor, self.grid.caret) != caret {
                             self.blink.restart();
                         }
+                        crate::input_trace::note(|| {
+                            format!(
+                                "window took frame {seq} at {}x{}, fits {}",
+                                self.grid.width(),
+                                self.grid.height(),
+                                self.frame_fits()
+                            )
+                        });
                         if self.frame_fits() {
                             self.unacked = Some(seq);
                         } else {

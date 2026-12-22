@@ -1717,6 +1717,9 @@ fn main() -> ExitCode {
         // SAFETY: the first thing main does, before any other thread exists.
         unsafe { std::env::set_var("HOME", profile) };
     }
+    // The input trace's file, taken before any other thread exists: what this starts doesn't
+    // inherit it, but its server.
+    cellix::input_trace::take();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     // A server whose program an upgrade took away is asked to step down, so it writes its
