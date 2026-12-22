@@ -20,6 +20,8 @@ pub use diff::{
     FileDiff, Hunk, LineChange, LineUndo, Row, RowKind, Side, diff_stat, file_diff, hunk_patch,
     line_changes, rank_changes, reject_hunk, reject_line,
 };
+#[doc(hidden)]
+pub use git::AFTER_REAP;
 pub use git::end_helpers;
 #[cfg(unix)]
 pub use git::registered_checkouts;

@@ -7328,3 +7328,13 @@ Done:
 - Its last check looked for a `claude` the stand-in no longer had since it was renamed `cellix-test-claude`, so it could never fail; it looks for that name now.
 
 Red first: without the override, the test failed on the runner's PATH, whose first folder isn't the system's; green with it.
+
+## 2026-12-22 · cellix-review never signals a git it has reaped (#187)
+
+Why: `git_within` reaped its git (`wait` or `try_wait`) and only then took its group off the list `end_helpers` signals. Helpers ended in between, as a server stops, sent SIGKILL to a group number the git had given up, which could by then be another program's. `hold/host.rs` already keeps this rule for its program, with its lock.
+
+Done:
+- A git is reaped only under the list's lock, and leaves the list in the same hold, so `end_helpers`, which signals under that lock, either reaches it unreaped or doesn't see it. An untimed git is waited for without being reaped (`waitid` with `WNOWAIT`), then reaped under the lock; a timed one is looked at every 10 ms as before, each look under the lock. One past its time is ended and reaped the same way, looked at rather than waited for.
+- A hidden `AFTER_REAP` hook runs the moment a git is reaped.
+
+Red first: `helpers_reaped.rs` forces the moment rather than hoping to meet it. The hook ends the helpers from another thread as soon as the git is reaped, and the test fails if that finishes before the git has left the list. It covers each way a git is reaped (waited for, looked at within its time, ended past it), each in a process of its own, as ending the helpers starts no more gits. With only the hook added beside the old reaping, all three failed; green with the fix.

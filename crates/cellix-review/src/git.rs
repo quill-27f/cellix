@@ -12,6 +12,17 @@ static RUNNING: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
 /// Set once the helpers were ended: the process is going, and starts no more.
 static ENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// For a test only: run as soon as a git has been reaped, before anything else is done with
+/// it, so a test can end the helpers in that moment rather than hope to meet it (#187).
+#[doc(hidden)]
+pub static AFTER_REAP: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+fn after_reap() {
+    if let Some(hook) = AFTER_REAP.get() {
+        hook();
+    }
+}
+
 fn running() -> std::sync::MutexGuard<'static, Vec<u32>> {
     RUNNING
         .lock()
@@ -91,34 +102,95 @@ pub(crate) fn git_within(
     let (out, status) = match most {
         None => {
             let out = read();
-            (Some(out), child.wait().ok())
+            (Some(out), reap(&mut child, group, None))
         }
         Some(most) => {
             let reading = std::thread::spawn(read);
-            let deadline = std::time::Instant::now() + most;
-            let status = loop {
-                match child.try_wait() {
-                    Ok(Some(status)) => break Some(status),
-                    Ok(None) if std::time::Instant::now() < deadline => {
-                        std::thread::sleep(std::time::Duration::from_millis(10));
-                    }
-                    _ => {
-                        // Too long: it and what it started end, unread.
-                        end_group(group);
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        break None;
-                    }
-                }
-            };
+            let status = reap(&mut child, group, Some(most));
             (reading.join().ok(), status)
         }
     };
-    running().retain(|running| *running != group);
     let out = out?;
     status
         .filter(std::process::ExitStatus::success)
         .map(|_| String::from_utf8_lossy(&out).into_owned())
+}
+
+/// Waits for the git `child`, whose group is `group`, to end, for at most `most` if given:
+/// then it and what it started are ended, and it gives no status. It's reaped only under the
+/// lock `end_helpers` signals under, and leaves the list in the same hold: until it's reaped
+/// its number, and its group's, can't be another's, and once it is, nothing signals them. It
+/// was reaped first and taken off after, and helpers ended between signalled a number that
+/// might have been another program's by then (#187; as `hold/host.rs` keeps its program).
+fn reap(
+    child: &mut std::process::Child,
+    group: u32,
+    most: Option<std::time::Duration>,
+) -> Option<std::process::ExitStatus> {
+    let deadline = most.map(|most| std::time::Instant::now() + most);
+    let mut told = true;
+    let mut late = false;
+    loop {
+        if told && !late {
+            // Told it has ended, or when to look again, without reaping it.
+            match ended_unreaped(child.id(), deadline) {
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => told = false,
+                Ok(()) => {}
+            }
+        }
+        {
+            let mut running = running();
+            match child.try_wait() {
+                Ok(None) => {}
+                ended => {
+                    after_reap();
+                    running.retain(|running| *running != group);
+                    return ended.ok().flatten().filter(|_| !late);
+                }
+            }
+            if !late && deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
+                // Too long: it and what it started end, unread; it's reaped as it goes.
+                end_group(group);
+                let _ = child.kill();
+                late = true;
+                continue;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// Waits for this process's own child `pid` to end, leaving it to be reaped; until
+/// `deadline`, if given, when it says nothing has ended yet only by returning. Where that
+/// can't be waited for without reaping, it returns at once, and is asked again in a moment.
+#[cfg(unix)]
+fn ended_unreaped(pid: u32, deadline: Option<std::time::Instant>) -> std::io::Result<()> {
+    if deadline.is_some() {
+        // A wait that can't be cut short: the caller looks every few milliseconds instead.
+        return Ok(());
+    }
+    // SAFETY: a zeroed siginfo_t is valid for waitid to fill.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    // SAFETY: waits on this process's own child, leaving it to be reaped.
+    let waited = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            pid as libc::id_t,
+            &mut info,
+            libc::WEXITED | libc::WNOWAIT,
+        )
+    };
+    if waited == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(not(unix))]
+fn ended_unreaped(_pid: u32, _deadline: Option<std::time::Instant>) -> std::io::Result<()> {
+    Ok(())
 }
 
 /// Paths relative to `root`. Empty outside a repository.

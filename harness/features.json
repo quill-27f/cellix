@@ -16960,5 +16960,12 @@
     "title": "Every test build stands in a home, cache and data folder of its own, so no test reaches the person's own Cellix or plugins (#166)",
     "test": "every_test_build_stands_in_a_home_of_its_own",
     "passes": true
+  },
+  {
+    "id": "reaped-git-never-signalled",
+    "milestone": 17,
+    "title": "A git cellix-review has reaped leaves the list its helpers are ended from in the same hold, so ending them never signals a number that may be another's (#187)",
+    "test": "helpers_ended_as_a_git_is_reaped_never_signal_its_number",
+    "passes": true
   }
 ]
