@@ -5,7 +5,7 @@
 use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 use cellix_wire::{
@@ -2391,10 +2391,16 @@ fn a_restart_never_ends_what_cant_move_unasked() {
         end_unheld: false,
     });
     let deadline = Instant::now() + WAIT;
-    while older.child.try_wait().unwrap().is_none() {
+    // Everything it's sent until it's let go: it may close while this waits for a message.
+    loop {
         assert!(Instant::now() < deadline, "the older peer was never let go");
-        older.receive(Duration::from_millis(100));
+        match older.said.recv_timeout(Duration::from_millis(100)) {
+            Ok(msg) => older.take(msg),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
     }
+    assert_eq!(wait_exit(&mut older.child), 0, "it was let go, not dropped");
     assert!(
         !older
             .heard

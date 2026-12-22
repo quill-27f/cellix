@@ -1188,12 +1188,12 @@ pub(crate) fn check_extensions() {
 }
 
 #[cfg(test)]
-mod emulation_tests {
+pub(crate) mod emulation_tests {
     use super::*;
     use egui::{Context, Event, Modifiers, PointerButton, RawInput, Shape};
 
-    #[test]
-    fn an_emulated_tab_says_so_and_clear_is_one_press() {
+    /// Run by its name from `crate::tests`, as this module is built only on macOS.
+    pub(crate) fn check_emulated_tab() {
         let ctx = Context::default();
         crate::style::install(&ctx);
         let bar = Rect::from_min_size(Pos2::ZERO, vec2(420., 28.));

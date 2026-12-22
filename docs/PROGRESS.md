@@ -6484,3 +6484,14 @@ Next: the client's own side (its stop gives up on a terminal nobody reads, keepi
 - The first full verify failed one test, `pty_an_acp_agent_is_started_asked_and_allowed_in_its_tab`: it pressed Allow as the card appeared, and a card now takes no press in its first 300 ms. It waits as the three other card tests do; what it proves is unchanged.
 - Unverified: the extension link box and the loading line by hand in a real window (the script that drives them failed on its own keys), real ACP agents, GitHub's CI.
 - Left for 0.40: the store page's own install button (#181), the client's own way out of a terminal nobody reads (#174), whole commands on a card (#185).
+
+## 2026-12-22 · What GitHub's CI found in 0.39.2, before it was published (claude-1)
+
+- 7c8a3903 passed the Mac's verify and failed CI in three jobs; nothing had been published from it.
+- Without the background server (`CELLIX_SERVER=inproc`, a mode for tests and development), the first press on an approval card was always refused: the window's acknowledgement of a frame was read only at the next event, so the card's 300 ms began with the press. `Space::acknowledge` now gives the server in this process its turn at once, as a resize did. Red first: three of CI's PTY tests, on the Mac as well, then `a_server_in_this_process_reads_an_acknowledgement_at_once`. A server of its own was never affected.
+- Linux: three Desktop feature tests were built only on macOS. They're wrappers now, and `every_feature_test_is_built_on_linux_and_macos` reads Desktop's tests too; it named those three before the change.
+- Windows didn't compile: `server/files.rs` is Unix's, and `sha2` was only a Unix dependency. Copying files answers there that it isn't available. `cargo check` for Windows passes in a container.
+- The Linux check then failed `a_restart_never_ends_what_cant_move_unasked`, a race in the test: the older window, let go as it should be, closed between the look at its process and the wait for its next message. The test now reads until it closes, and also asks that it ended with 0.
+- For the next release: run `harness/x linux-check` before the push. It has the run without the server, which the Mac's verify doesn't.
+- Known: in the run without the server, two PTY tests left a session host with a stand-in agent for some seconds after they passed; both had ended when looked at.
+- Unverified: CI's Mac jobs, which got no runner on this commit or the one before.

@@ -5,7 +5,7 @@ pub(crate) mod controls;
 pub(crate) mod drive;
 #[cfg(feature = "visual")]
 pub(crate) mod fixture;
-mod forward;
+pub(crate) mod forward;
 mod inspect;
 mod mac;
 pub(crate) mod market;

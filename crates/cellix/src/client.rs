@@ -102,6 +102,11 @@ impl Space {
     pub fn acknowledge(&mut self, seq: u64) {
         if let Self::Remote(remote) = self {
             remote.send(ClientMsg::Ack { seq });
+            // A server in this process reads it at its next turn, which may be the next press:
+            // a card's wait would start with that press, and refuse it.
+            if remote.core.is_some() {
+                remote.next = Some(Instant::now());
+            }
         }
     }
 
@@ -2976,6 +2981,32 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(root.join("notes.txt")).unwrap(),
             "one\n"
+        );
+    }
+
+    /// A server in this process is given its turn as soon as a frame is presented: read only
+    /// with the next press, the acknowledgement started a card's wait at that press, which
+    /// was refused every time (0.39.2's CI).
+    #[test]
+    fn a_server_in_this_process_reads_an_acknowledgement_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::new(dunce::canonicalize(dir.path()).unwrap(), (80, 20));
+        let core = Rc::new(RefCell::new(crate::server::Core::new(app, None)));
+        let display = wire::Display {
+            cols: 80,
+            rows: 20,
+            ..wire::Display::default()
+        };
+        let mut space = Space::Remote(Box::new(Remote::in_process(core, &display).unwrap()));
+        if let Space::Remote(remote) = &mut space {
+            remote.next = None;
+        }
+        space.acknowledge(1);
+        assert!(
+            space
+                .update_deadline()
+                .is_some_and(|at| at <= Instant::now()),
+            "the server's turn is due now"
         );
     }
 

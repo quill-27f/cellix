@@ -3207,6 +3207,27 @@ fn the_extension_link_box_takes_a_press_typing_and_a_paste_and_gives_the_keys_ba
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "the browser pane belongs to macOS")]
+fn a_port_stays_reserved_for_as_long_as_a_page_is_open_on_it() {
+    #[cfg(target_os = "macos")]
+    crate::browser::forward::tests::check_reserved_port();
+}
+
+#[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "the browser pane belongs to macOS")]
+fn a_retired_port_whose_rebind_failed_is_still_kept_out_of_reuse() {
+    #[cfg(target_os = "macos")]
+    crate::browser::forward::tests::check_retired_port();
+}
+
+#[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "the browser pane belongs to macOS")]
+fn an_emulated_tab_says_so_and_clear_is_one_press() {
+    #[cfg(target_os = "macos")]
+    crate::browser::controls::emulation_tests::check_emulated_tab();
+}
+
+#[test]
 #[cfg_attr(
     not(target_os = "macos"),
     ignore = "the embedded Chromium view belongs to macOS"

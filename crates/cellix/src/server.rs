@@ -25,6 +25,9 @@ use crate::app::view::{Outgoing, ViewId};
 
 #[cfg(unix)]
 mod files;
+#[cfg(not(unix))]
+#[path = "server/files_unsupported.rs"]
+mod files;
 #[cfg(unix)]
 mod headless;
 pub mod input;
