@@ -1205,6 +1205,11 @@ fn a_stop_never_stops_what_came_after_it_was_agreed() {
     core.app_mut().start_session("joined", &argv, &[], &root);
     now += TICK;
     assert!(!core.step(now).ended, "what runs isn't what was agreed");
+    held.take(&mut desk, true);
+    assert!(
+        cancelled_saying(&held, "changed since"),
+        "Desktop is told why, for its dialog to come back"
+    );
     assert_eq!(
         running_after_a_while(&mut core),
         ["first", "joined"],
@@ -1245,10 +1250,8 @@ fn a_stop_that_cant_keep_the_workspace_stops_nothing_and_is_let_go() {
     assert!(!core.step(now).ended, "nothing written, nothing ended");
     held.take(&mut desk, true);
     assert!(
-        held.said
-            .iter()
-            .any(|m| matches!(m, ServerMsg::Summary(s) if s.quit.result == QuitResult::Cancelled)),
-        "Desktop is told the Stop didn't happen"
+        cancelled_saying(&held, "couldn't be put on disk"),
+        "Desktop is told the Stop didn't happen, and why"
     );
     assert_eq!(
         running_after_a_while(&mut core),
@@ -3227,4 +3230,120 @@ fn the_server_refuses_an_answer_from_any_list() {
     }
     assert!(core.app_mut().acp_ask_for_test(index).1, "still asks");
     assert_eq!(notes(), "one\n", "nothing answered");
+}
+
+/// A server checks a stop against what it would end by reading its route in its own process,
+/// never by asking its own socket, which a busy server can't answer in time: here no socket
+/// answers at all, and the stop it listed still holds. One that can't tell what it would end,
+/// with no route to read, stays and says so: never "changed", never ended on a guess (claude-5
+/// on #107's merge).
+#[test]
+fn a_server_checks_a_stop_in_its_own_process_and_stays_when_it_cant_tell() {
+    let (_dir, mut core) = core();
+    let listed = cellix_agent::route::stop_token(
+        &core.runtime,
+        Some(std::process::id()),
+        Some(0),
+        Some(&[]),
+        Some(&[]),
+    );
+    let refused = core.may_end(Some(&listed), false, None);
+    let Err((changed, why)) = refused else {
+        panic!("a server with nothing to read ended: {refused:?}");
+    };
+    assert!(!changed, "it can't tell, which isn't a change: {why}");
+    assert!(why.contains("couldn't tell"), "{why}");
+
+    core.windows = Some(cellix_agent::route::Windows::unrouted());
+    core.showing = Some(Default::default());
+    core.jobs = Some(Default::default());
+    assert_eq!(
+        core.may_end(Some(&listed), false, None),
+        Ok(()),
+        "what it listed holds, read here with no socket to ask"
+    );
+    let other = cellix_agent::route::stop_token(&core.runtime, Some(1), Some(0), None, None);
+    let changed = core.may_end(Some(&other), false, None);
+    assert!(matches!(changed, Err((true, _))), "{changed:?}");
+}
+
+/// Whether a summary Desktop was sent says its quit was cancelled, giving a reason that says
+/// `why`.
+fn cancelled_saying(held: &Held, why: &str) -> bool {
+    held.said.iter().any(|m| {
+        matches!(m, ServerMsg::Summary(s) if s.quit.result == QuitResult::Cancelled
+            && s.quit.refused.as_deref().is_some_and(|said| said.contains(why)))
+    })
+}
+
+/// The last look before a Stop stops is at all it agreed to: a window that came to show the
+/// workspace while it was being written leaves what runs running, and Desktop is told why
+/// (Codex on #107's Stop fix, 3).
+#[cfg(unix)]
+#[test]
+fn a_stop_never_ends_work_a_window_came_to_show_while_it_was_written() {
+    let (dir, mut core) = core();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let argv = ["sh", "-c", "sleep 30"].map(String::from);
+    core.app_mut().start_session("first", &argv, &[], &root);
+    core.app_mut().showing_answer = Some((0, 0));
+    let mut desk = attach_desktop(&mut core);
+    let mut held = Held::default();
+    let mut now = Instant::now();
+    now += TICK;
+    core.step(now);
+    held.take(&mut desk, true);
+    let (token, _) = stop_shown(&held).expect("Desktop is told what Stop ends");
+    let view = core.clients[0].view;
+    assert!(
+        core.app_mut()
+            .with_view(view, |app| app.request_desktop_quit(false, Some(&token)))
+    );
+    core.app_mut().showing_answer = Some((0, 1));
+    now += TICK;
+    assert!(!core.step(now).ended, "a window came: nothing ends");
+    held.take(&mut desk, true);
+    assert!(
+        cancelled_saying(&held, "changed since"),
+        "Desktop is told why"
+    );
+    assert_eq!(running_after_a_while(&mut core), ["first"]);
+    core.app_mut().stop_sessions();
+}
+
+/// A Stop from Desktop that another window came to show the workspace before is never taken
+/// for a close here: nothing is stopped, and Desktop is told it runs on there (Codex on
+/// #107's Stop fix, 4). Each Stop is answered, though its answer is the one before's (5).
+#[cfg(unix)]
+#[test]
+fn a_stop_another_window_came_before_is_told_it_runs_on() {
+    let (dir, mut core) = core();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let argv = ["sh", "-c", "sleep 30"].map(String::from);
+    core.app_mut().start_session("first", &argv, &[], &root);
+    let mut desk = attach_desktop(&mut core);
+    let mut held = Held::default();
+    let mut now = Instant::now();
+    now += TICK;
+    core.step(now);
+    held.take(&mut desk, true);
+    let (token, _) = stop_shown(&held).expect("Desktop is told what Stop ends");
+    let mut other = attach(&mut core, (80, 24));
+    let mut theirs = Held::default();
+    for _ in 0..2 {
+        desk.send(&ClientMsg::Command(WireCommand::StopShown(token.clone())))
+            .unwrap();
+        now += TICK;
+        assert!(!core.step(now).ended);
+        held.said.clear();
+        held.take(&mut desk, true);
+        theirs.take(&mut other, true);
+        assert!(
+            cancelled_saying(&held, "Another window shows this workspace"),
+            "{:?}",
+            held.said
+        );
+    }
+    assert_eq!(running_after_a_while(&mut core), ["first"]);
+    core.app_mut().stop_sessions();
 }

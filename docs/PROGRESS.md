@@ -7739,3 +7739,58 @@ guest's own cache, `home/.cache`, where they keep their sessions: #107's stop st
 - Checked, targeted: the #107 tests in cellix and cellix-agent, `tests/server.rs` whole, the wire's
   tests, the ledger's Linux and macOS check, Clippy, and Desktop as verify runs it. Keep Running
   passed five more runs. The full verify and linux-check are claude-1's, on batch 13.
+
+## 2026-12-22 · A Stop let go is said and asked again, and a server reads its windows in its own process (claude-desk, #107 in 0.40)
+
+The cause. Merged with int-040, Desktop's `keep_running_leaves_the_session_and_a_new_desktop_reattaches_to_it`
+failed about one run in twelve under load: Desktop's Stop came back `Cancelled`, nothing stopped,
+and Desktop closed its dialog as if the person had cancelled. A Stop carries the token the window
+was shown, a hash of what Stop would end, and the windows elsewhere are part of it. A server
+counted those by asking the folder's broker over its socket, which is its own route, within
+300 ms. Under load the look timed out, the failed look was taken as "no windows", the scope
+differed from the token just shown, and the Stop was refused: "What Stop would end changed since
+it was shown" went only to the status line of a window Desktop doesn't show. A Stop agreed to in
+a quit's question could be lost the same way after the save question (`stop_lapsed`), with only
+a word in the status line when nothing was busy. 0.39 has none of this: it has no token, and its
+Stop never looks at the socket.
+
+The fix, as claude-5 set it. A server reads its windows in its own process
+(`route::Windows::showing_named`, given to the App as `windows_here`), never over its socket;
+the route's `WINDOWS` answer reads the same. A Cellix with no server asks the broker, twice
+within the limit (`showing_looked`), and a broker there that still doesn't say is "can't tell",
+never "none". Only a look that tells and differs is a change. A token where the windows couldn't
+be told is marked, and Desktop's list says so, so a Stop chosen from it was chosen knowing. A Stop
+let go, changed or can't-tell, at the token or at the lapse, is never let go unsaid: a terminal
+puts its question again with the reason; a Desktop window says why in `QuitState.refused`
+(wire 1.34, which isn't released; the 1.39 golden is blessed again with it), and Desktop's close
+question comes back with that reason, asked whatever runs. A server before 1.34 says no reason,
+and its Cancelled closes the question as before.
+
+A server checking a stop it listed (`may_end`) asked itself over its own socket the same way,
+within 2 s; it now reads its route in its own process (`route::Windows::facts`), and one that
+can't tell stays and says so (`NotStopped`, not "changed"), never ending on a guess.
+
+codex-106 read the patch on its own, and its seven findings are in it:
+- A quit's Stop question is said and agreed from one look (`put_stop_question`): where the
+  windows elsewhere can't be told, it says so, and only then does an unknown agree with an
+  unknown. A change in what runs is a change whatever couldn't be told (`StopScope::ends`, and
+  the token's first half).
+- A Stop agreed to is looked at once for each step of a quit (`stop_check`): one that lapsed is
+  asked again, never quit for on a second look; a Keep Running never lapses.
+- The server's last look before it stops is at all that was agreed, windows too, from the window
+  that asked (`quit_still`), and a Stop let go there tells that window why, a failed write too.
+- A Stop from Desktop that another window came before is told it runs on there, not taken for a
+  close here.
+- The reason is the window's own (`View::stop_refused`), of its last request only, and goes to
+  the window whose Stop it was (`stop_by`), whichever answered the save question; each quit
+  request gets its summary, though it's the one before's.
+- The in-process readers wait for the route's state no longer than a look does, then can't tell:
+  the route holds it while it writes to a window, which one that doesn't read can hold up.
+- The test's stand-in broker is stopped and joined; the route's ready goes after the desk starts.
+
+- Checked on the merge, targeted: the Keep Running test 40 times in a row on a fresh build, all
+  passed; the new tests, Desktop's `closing::` tests and Clippy, clean. Desktop's
+  `the_local_client_runs_with_the_login_shells_path` fails wherever the runner's own PATH has a
+  `claude` (inherited folders come first, by design) and passes with it off; that's the runner,
+  not #107. Unverified: the whole verify, which waits for batches 11 and 12. The dialog's new line
+  waits for the scenes, the ui-expert and the air check after the release, as everything does.

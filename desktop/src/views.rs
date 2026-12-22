@@ -289,6 +289,7 @@ impl Desktop {
             DialogAction::Back => {
                 self.closing.scope = Default::default();
                 self.closing.seen = None;
+                self.closing.refused = None;
             }
         }
         self.select(self.current);
@@ -326,6 +327,10 @@ impl Desktop {
         };
         ui.add(Label::new(RichText::new(&detail).weak()).truncate())
             .on_hover_text(detail);
+        // Asked again, after its server let a Stop go: why, before anything else.
+        if let Some(why) = &self.closing.refused {
+            ui.label(RichText::new(why).color(ui.visuals().warn_fg_color));
+        }
         // What Stop ends, by workspace: every program by name, whole and one to a line, what
         // the Stop sent stands for. Where it's shown, it lists the workspaces too.
         let ending: Vec<(&Tab, &[String])> = (tabs.iter())

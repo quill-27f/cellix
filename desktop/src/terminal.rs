@@ -344,6 +344,8 @@ struct Snapshot {
     /// What Stop and Quit would end there, by name, and the token naming it, as the last
     /// summary said (wire 1.34, #107).
     stop: Option<(String, Vec<String>)>,
+    /// Why its server let the last Stop go, as the last summary said (wire 1.34, #107).
+    refused: Option<String>,
     /// What a test's quit asked of the workspace: keep, and the token of what it may stop.
     #[cfg(test)]
     asked: Option<(bool, Option<String>)>,
@@ -404,6 +406,19 @@ fn client_state_of(summary: &cellix_wire::Summary) -> ClientState {
             Wire::Idle | Wire::Unknown => QuitResult::Idle,
         },
     }
+}
+
+/// Why its server let the last Stop go, nothing stopped, as the close question says it: one
+/// line, no control characters, and short. None from a server before 1.34, whose Cancelled is
+/// a plain one (#107).
+fn refused_of(summary: &cellix_wire::Summary) -> Option<String> {
+    let why = summary.quit.refused.as_deref()?;
+    Some(
+        why.chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .take(240)
+            .collect(),
+    )
 }
 
 /// A Summary's waiting items as Desktop's alerts: no more than a hundred, titles without
@@ -1130,6 +1145,7 @@ impl Terminal {
         self.fresh = true;
         self.inbox.state = Some(client_state_of(summary));
         self.inbox.stop = stop_of(summary);
+        self.inbox.refused = refused_of(summary);
     }
     #[cfg(test)]
     pub(super) fn quit_asked(&self) -> Option<&(bool, Option<String>)> {
@@ -1139,6 +1155,10 @@ impl Terminal {
     /// None where its server doesn't say (before 1.34).
     pub(super) fn stop_shown(&self) -> Option<&(String, Vec<String>)> {
         self.inbox.stop.as_ref()
+    }
+    /// Why its server let the last Stop go, nothing stopped: None from before 1.34.
+    pub(super) fn stop_refused(&self) -> Option<&str> {
+        self.inbox.refused.as_deref()
     }
     pub(super) fn compass_state(&self) -> Option<bool> {
         self.client_state().filter(|_| self.live())?.compass
@@ -1810,6 +1830,7 @@ impl Terminal {
                 self.inbox.at = Some(std::time::Instant::now());
                 self.inbox.state = Some(client_state_of(&summary));
                 self.inbox.stop = stop_of(&summary);
+                self.inbox.refused = refused_of(&summary);
             }
             for heard in heard {
                 if let Some(generation) = generation {

@@ -287,6 +287,103 @@ impl Windows {
     pub fn any(&self) -> bool {
         self.0.lock().is_ok_and(|state| !state.windows.is_empty())
     }
+
+    /// Which windows show the folder and what names them, as `WINDOWS` answers it, read in
+    /// this process: `views` are the server's own, which it counts. A server asking its own
+    /// socket under load was told nothing, and a Stop with the token it had just shown was
+    /// refused for it (the Keep Running test, #107's merge). None where it can't be told
+    /// (`within`).
+    pub fn showing_named(&self, views: Showing) -> Option<(Showing, String)> {
+        Some(showing_named_in(&*self.within()?, views))
+    }
+
+    /// What `cellix server ls` is told of this server, as `SERVER` answers it, read in this
+    /// process: `views` are the server's own windows, and `set` what stopping it ends, as it last
+    /// counted. A server asking itself over its own socket whether it may end was told nothing
+    /// under load, and a stop it had listed was refused for it (claude-5 on #107's merge). None
+    /// where it can't be told (`within`).
+    pub fn facts(&self, views: Showing, set: Option<StopSet>) -> Option<ServerFacts> {
+        Some(facts_in(&*self.within()?, views, set))
+    }
+
+    /// The route's state, waited for no longer than a look at another's socket is: the route
+    /// holds it while it writes to a window, which a window that doesn't read can hold up, and
+    /// one that can't be had in time can't be told, never waited on (Codex on #107's Stop fix,
+    /// 6). None then, or if it's poisoned.
+    fn within(&self) -> Option<std::sync::MutexGuard<'_, State>> {
+        let by = Instant::now() + LOOK;
+        loop {
+            match self.0.try_lock() {
+                Ok(state) => return Some(state),
+                Err(std::sync::TryLockError::Poisoned(_)) => return None,
+                Err(std::sync::TryLockError::WouldBlock) if Instant::now() >= by => return None,
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    thread::sleep(Duration::from_millis(2));
+                }
+            }
+        }
+    }
+
+    /// Windows with no route behind them and none attached, for a test's server.
+    #[doc(hidden)]
+    pub fn unrouted() -> Windows {
+        Windows(Arc::default())
+    }
+
+    /// Holds the route's state for `hold`, as a write to a window that doesn't read does.
+    #[cfg(test)]
+    fn held_for(&self, hold: Duration) {
+        let _state = self.0.lock();
+        thread::sleep(hold);
+    }
+}
+
+/// How long a look at the windows showing a folder waits, on a socket or in this process.
+const LOOK: Duration = Duration::from_millis(300);
+
+/// What `WINDOWS` answers of `state`, with the server's own `views`.
+fn showing_named_in(state: &State, views: Showing) -> (Showing, String) {
+    let shown = state.windows.iter().filter(|w| !w.passive && !w.own);
+    let (desktop, terminal): (Vec<&Window>, Vec<&Window>) = shown.partition(|w| w.desktop);
+    let named = windows_named(
+        state.started,
+        (desktop.iter().chain(&terminal)).map(|w| w.id),
+    );
+    let showing = Showing {
+        desktop: desktop.len() + views.desktop,
+        terminal: terminal.len() + views.terminal,
+    };
+    (showing, named)
+}
+
+/// What `SERVER` answers of `state`, with the server's own `views` and stop set.
+fn facts_in(state: &State, views: Showing, set: Option<StopSet>) -> ServerFacts {
+    let shown = state.windows.iter().filter(|w| !w.passive && !w.own);
+    let (desktop, terminal): (Vec<&Window>, Vec<&Window>) = shown.partition(|w| w.desktop);
+    let members = set.as_ref().map(|set| {
+        let windows = (desktop.iter().chain(&terminal)).map(|w| format!("w{}", w.id));
+        (set.members.iter().cloned()).chain(windows).collect()
+    });
+    ServerFacts {
+        pid: std::process::id(),
+        version: env!("CARGO_PKG_VERSION").into(),
+        started: state.started,
+        desktop: desktop.len() + views.desktop,
+        terminal: terminal.len() + views.terminal,
+        running: set.map(|set| set.running),
+        members,
+    }
+}
+
+/// What a look at the windows showing a folder found (`showing_looked`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Looked {
+    /// The broker said, and what names them where it does: one before 0.40 doesn't.
+    Said(Showing, Option<String>),
+    /// Nothing listens there: no window shows it but those of this process.
+    Nobody,
+    /// Something listens and didn't say in time, or said what can't be read.
+    CantTell,
 }
 
 /// The broker's answer to an attach.
@@ -661,45 +758,19 @@ fn request(
     // A test's server from before 0.39, which didn't know this request and passed it on as
     // any other: what it said wasn't its facts.
     if line == SERVER && std::env::var_os("CELLIX_ROUTE_BEFORE_FACTS_FOR_TEST").is_none() {
-        let views = views();
         let set =
             (desk.as_ref()).and_then(|desk| desk.jobs.lock().ok().and_then(|jobs| jobs.clone()));
-        let facts = state.lock().map(|state| {
-            let shown = state.windows.iter().filter(|w| !w.passive && !w.own);
-            let (desktop, terminal): (Vec<&Window>, Vec<&Window>) = shown.partition(|w| w.desktop);
-            let members = set.as_ref().map(|set| {
-                let windows = (desktop.iter().chain(&terminal)).map(|w| format!("w{}", w.id));
-                (set.members.iter().cloned()).chain(windows).collect()
-            });
-            ServerFacts {
-                pid: std::process::id(),
-                version: env!("CARGO_PKG_VERSION").into(),
-                started: state.started,
-                desktop: desktop.len() + views.desktop,
-                terminal: terminal.len() + views.terminal,
-                running: set.map(|set| set.running),
-                members,
-            }
-        });
-        let facts = facts.map_err(|_| io::Error::other("poisoned"))?;
+        let views = views();
+        let facts = (state.lock())
+            .map(|state| facts_in(&state, views, set))
+            .map_err(|_| io::Error::other("poisoned"))?;
         return writeln!(out, "{}", serde_json::to_string(&facts)?);
     }
     if line == WINDOWS {
-        let showing = state.lock().map(|state| {
-            let shown = state.windows.iter().filter(|w| !w.passive && !w.own);
-            let (desktop, terminal): (Vec<&Window>, Vec<&Window>) = shown.partition(|w| w.desktop);
-            let views = views();
-            let named = windows_named(
-                state.started,
-                (desktop.iter().chain(&terminal)).map(|w| w.id),
-            );
-            let showing = Showing {
-                desktop: desktop.len() + views.desktop,
-                terminal: terminal.len() + views.terminal,
-            };
-            (showing, named)
-        });
-        let (showing, named) = showing.map_err(|_| io::Error::other("poisoned"))?;
+        let views = views();
+        let (showing, named) = (state.lock())
+            .map(|state| showing_named_in(&state, views))
+            .map_err(|_| io::Error::other("poisoned"))?;
         // The counts, and beside them what names the windows, which `Showing` alone, as an
         // older Cellix reads it, passes over.
         let mut said = serde_json::to_value(showing)?;
@@ -1485,15 +1556,47 @@ pub fn showing(root: &Path) -> Option<Showing> {
 /// a broker before 0.40 doesn't.
 #[cfg(unix)]
 pub fn showing_named(root: &Path) -> Option<(Showing, Option<String>)> {
-    let wait = Duration::from_millis(300);
+    match look_once(root) {
+        Looked::Said(showing, named) => Some((showing, named)),
+        Looked::Nobody | Looked::CantTell => None,
+    }
+}
+
+/// `showing_named`, telling nothing there from a broker that didn't say: one that didn't is
+/// asked once more, each look given 300 ms, and is `CantTell` if it still doesn't.
+#[cfg(unix)]
+pub fn showing_looked(root: &Path) -> Looked {
+    match look_once(root) {
+        Looked::CantTell => look_once(root),
+        looked => looked,
+    }
+}
+
+#[cfg(unix)]
+fn look_once(root: &Path) -> Looked {
+    let wait = LOOK;
     let deadline = Instant::now() + wait;
-    let mut stream = connect_within(&crate::socket_path(root), wait).ok()?;
-    stream.set_write_timeout(Some(wait)).ok()?;
-    writeln!(stream, "{WINDOWS}").ok()?;
-    let line = line_by(&mut stream, deadline, 16 * 1024)?;
-    let said: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
-    let named = said["windows"].as_str().map(String::from);
-    Some((serde_json::from_value(said).ok()?, named))
+    let mut stream = match connect_within(&crate::socket_path(root), wait) {
+        Ok(stream) => stream,
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::NotFound | ErrorKind::ConnectionRefused
+            ) =>
+        {
+            return Looked::Nobody;
+        }
+        Err(_) => return Looked::CantTell,
+    };
+    let said = (|| {
+        stream.set_write_timeout(Some(wait)).ok()?;
+        writeln!(stream, "{WINDOWS}").ok()?;
+        let line = line_by(&mut stream, deadline, 16 * 1024)?;
+        let said: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
+        let named = said["windows"].as_str().map(String::from);
+        Some(Looked::Said(serde_json::from_value(said).ok()?, named))
+    })();
+    said.unwrap_or(Looked::CantTell)
 }
 
 /// Discover a live broker without taking focus, retiring it or starting a replacement.
@@ -1631,6 +1734,99 @@ mod tests {
             "{:?}",
             began.elapsed()
         );
+    }
+
+    /// A server reads the windows showing its folder in its own process, and what it reads is
+    /// what its route answers over the socket: a server asking its own socket under load was
+    /// told nothing, and a Stop with the token it had just shown was let go for it (the Keep
+    /// Running test, #107's merge). A window that goes is gone from both.
+    #[test]
+    fn a_server_reads_its_windows_as_its_route_answers_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let (bound, ready) = channel();
+        let served = root.clone();
+        let route = thread::spawn(move || {
+            serve(
+                &served,
+                || false,
+                None,
+                move |windows| {
+                    let _ = bound.send(windows);
+                },
+            )
+        });
+        let windows = ready.recv_timeout(Duration::from_secs(10)).unwrap();
+        let path = crate::socket_path(&root);
+        let window = |desktop: bool| Attach {
+            protocol: PROTOCOL,
+            version: env!("CARGO_PKG_VERSION").into(),
+            passive: false,
+            always: false,
+            pane: false,
+            desktop,
+        };
+        let desktop = greet(&path, &window(true), None).unwrap();
+        let terminal = greet(&path, &window(false), None).unwrap();
+        let views = Showing {
+            desktop: 1,
+            terminal: 0,
+        };
+        let here = windows.showing_named(views).unwrap();
+        assert_eq!(
+            here.0,
+            Showing {
+                desktop: 2,
+                terminal: 1
+            }
+        );
+        let asked = showing_named(&root).unwrap();
+        assert_eq!(
+            asked.0.desktop, 1,
+            "the socket counts no views of a route with no desk"
+        );
+        assert_eq!(asked.0.terminal, 1);
+        let none = Showing {
+            desktop: 0,
+            terminal: 0,
+        };
+        assert_eq!(
+            windows.showing_named(none),
+            Some((asked.0, asked.1.clone().unwrap())),
+            "read here, as the route answers it"
+        );
+        drop(terminal);
+        let gone = Instant::now() + Duration::from_secs(5);
+        while windows.showing_named(none).unwrap().0.terminal != 0 && Instant::now() < gone {
+            thread::sleep(Duration::from_millis(20));
+        }
+        let left = windows.showing_named(none).unwrap();
+        assert_eq!(left.0.terminal, 0, "the window that went is gone");
+        assert_ne!(left.1, asked.1.unwrap(), "and named otherwise");
+        // Held, as a write to a window that doesn't read holds it, the route's state is waited
+        // for only as long as a look is: then it can't be told, never hung on.
+        let holder = windows.clone();
+        let held = thread::spawn(move || holder.held_for(Duration::from_secs(3)));
+        thread::sleep(Duration::from_millis(100));
+        let began = Instant::now();
+        assert_eq!(
+            windows.showing_named(none),
+            None,
+            "can't be told while it's held"
+        );
+        assert_eq!(windows.facts(none, None), None);
+        assert!(
+            began.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            began.elapsed()
+        );
+        held.join().unwrap();
+        drop(desktop);
+        // With no window left and nothing busy, the route lets the folder go.
+        let over = Instant::now() + Duration::from_secs(10);
+        while !route.is_finished() && Instant::now() < over {
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// The same windows of the same broker are named the same; one replaced at the same

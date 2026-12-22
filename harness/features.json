@@ -17396,5 +17396,90 @@
     "title": "A command with a tab inside shows it as a mark and its card takes Allow (0.39.2)",
     "test": "a_command_with_a_tab_inside_shows_it_and_takes_allow",
     "passes": true
+  },
+  {
+    "id": "stop-unknown-windows-asks-again",
+    "milestone": 17,
+    "title": "A Stop whose windows elsewhere can't be told, as a broker there that doesn't answer in time twice, is never quit for nor let go unsaid: the question comes back saying the other windows couldn't be checked, and chosen again, knowing, it stops",
+    "test": "a_stop_whose_windows_cant_be_told_is_asked_again_saying_so",
+    "passes": true
+  },
+  {
+    "id": "stop-changed-windows-asks-again",
+    "milestone": 17,
+    "title": "A Stop whose windows changed since it was shown is asked again saying so: a terminal's question comes back, and Desktop's quit's answer carries why for its dialog",
+    "test": "a_stop_whose_windows_changed_is_asked_again_saying_so",
+    "passes": true
+  },
+  {
+    "id": "stop-lapse-asks-again",
+    "milestone": 17,
+    "title": "A Stop agreed to that lapses while the save question is open, as a window came or the windows can't be told, is asked again saying why, never quit for nor said only in the status line",
+    "test": "a_stop_that_lapses_is_asked_again_saying_why",
+    "passes": true
+  },
+  {
+    "id": "desktop-stop-let-go-asks-again",
+    "milestone": 17,
+    "title": "A Stop its server let go brings Desktop's close question back with the reason, asked whatever runs; a plain Cancelled from a server before 1.34 closes the question as before",
+    "test": "a_stop_its_server_let_go_asks_again_saying_why",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "route-windows-read-in-process",
+    "milestone": 17,
+    "title": "A server reads the windows showing its workspace in its own process, the same as its route answers over the socket, never asking its own socket",
+    "test": "a_server_reads_its_windows_as_its_route_answers_them",
+    "passes": true
+  },
+  {
+    "id": "server-checks-stop-in-process",
+    "milestone": 17,
+    "title": "A server checks a stop against what it would end by reading its route in its own process, never its own socket; one that can't tell stays and says so, never ending on a guess",
+    "test": "a_server_checks_a_stop_in_its_own_process_and_stays_when_it_cant_tell",
+    "passes": true
+  },
+  {
+    "id": "stop-question-says-unknown-windows",
+    "milestone": 17,
+    "title": "The first Quit with a job running, while the windows elsewhere can't be told, says so in its question from the one look it agrees by; a window come before the answer is asked about again",
+    "test": "a_quit_whose_windows_cant_be_told_says_so_from_its_one_look",
+    "passes": true
+  },
+  {
+    "id": "stop-change-seen-is-a-change",
+    "milestone": 17,
+    "title": "A change in what runs is said as a change though the windows elsewhere can't be told",
+    "test": "a_change_in_what_runs_is_said_as_one_whatever_couldnt_be_told",
+    "passes": true
+  },
+  {
+    "id": "keep-running-holds-through-save",
+    "milestone": 17,
+    "title": "A Keep Running agreed to holds through the save question whatever came since: it ends nothing, so it never asks again",
+    "test": "a_keep_running_holds_through_the_save_question",
+    "passes": true
+  },
+  {
+    "id": "desktop-stop-own-reason",
+    "milestone": 17,
+    "title": "Each Desktop Stop is told its own reason, never an earlier one's, and one taken while something is open in the workspace says so",
+    "test": "each_desktop_stop_is_told_its_own_reason",
+    "passes": true
+  },
+  {
+    "id": "stop-final-look-whole-scope",
+    "milestone": 17,
+    "title": "The last look before a Stop stops is at all it agreed to: a window come while the workspace was written leaves what runs running, and Desktop is told why",
+    "test": "a_stop_never_ends_work_a_window_came_to_show_while_it_was_written",
+    "passes": true
+  },
+  {
+    "id": "stop-with-joined-window-told",
+    "milestone": 17,
+    "title": "A Stop from Desktop that another window came to show the workspace before stops nothing and is told it runs on there, each Stop answered",
+    "test": "a_stop_another_window_came_before_is_told_it_runs_on",
+    "passes": true
   }
 ]

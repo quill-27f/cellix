@@ -56,6 +56,9 @@ struct Keyboard {
 
 /// One window's own state. The `App` holds the view it draws and handles for in `App::view`.
 pub struct View {
+    /// Why this window's last Stop was let go, for its quit's answer to say
+    /// (`QuitState::refused`): of its own last request, never another's.
+    pub(super) stop_refused: Option<String>,
     // The display.
     appearance: Appearance,
     keyboard: Keyboard,
@@ -317,6 +320,7 @@ impl View {
     /// A window as it starts, `size` cells and in `theme`.
     pub(super) fn new(size: (u16, u16), theme: Theme) -> View {
         View {
+            stop_refused: None,
             size,
             measure: Rc::new(CellMeasure),
             theme,
@@ -1069,6 +1073,7 @@ impl App {
                 result: cellix_wire::QuitResult::Idle,
                 ends,
                 stop: Some(stop),
+                refused: self.stop_refused().map(String::from),
             },
             compass: self.projects_visible(),
             context: self.context_percent(),

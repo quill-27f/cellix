@@ -128,6 +128,16 @@ fn golden_bytes() -> Vec<u8> {
             kind: ClientKind::Desktop,
             machine: Some("studio".into()),
         }],
+        // What Stop ends and its token, and why the last Stop was let go (1.34, #107).
+        quit: cellix_wire::QuitState {
+            has_jobs: true,
+            ends: vec!["Claude Code".into()],
+            stop: Some("5f0c2a1b9e7d4c3a".into()),
+            refused: Some(
+                "What Stop would end changed since it was shown: nothing was stopped".into(),
+            ),
+            ..cellix_wire::QuitState::default()
+        },
         ..Summary::default()
     });
     cellix_wire::write(&mut out, &summary, false).unwrap();

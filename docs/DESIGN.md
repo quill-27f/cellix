@@ -3168,8 +3168,21 @@ the refusal's reason, and only a server that doesn't answer is ended by force. D
 Stop only on a row with a token, and its second press holds only while the token is the same,
 showing everything it ends, wrapped, with the folder whole. A Stop agreed to in a quit's question
 holds for what the question showed when it was drawn, shells at their prompt named with it: a
-Cancel, a failed save, anything started or come since, and Quit asks again; with nothing busy
-by then, nothing is quit, and that's said.
+Cancel, a failed save, anything started or come since, and Quit asks again. A Stop let go is
+never let go unsaid: the window says why and asks again, a terminal by putting its question
+again, Desktop by its dialog coming back with the reason its server gave (`QuitState.refused`,
+1.34); a plain Cancelled, from a server before that, closes the dialog as before. Only a look
+that tells and differs is a change. A server reads the windows showing it in its own process,
+never over its own socket, which a busy server can't answer in time; a Cellix with no server
+asks the folder's broker, twice within the limit, and a broker there that still doesn't say is
+"can't tell", never "none": the question says so, from the one look it agrees by, and Desktop's
+list names them as unchecked, so a Stop chosen from either was chosen knowing; one that saw
+them and now can't is asked again. A change in what runs is a change whatever couldn't be told.
+A Stop agreed to is looked at once for each step of a quit, and a Keep Running never lapses. A
+server's last look before it stops is at all that was agreed, windows too. A Stop that another
+window came before is told it runs on there, never taken for a close here. The reason is the
+asking window's own, of its last request. A server checks a stop it listed by reading its route
+in its own process too; one that can't tell stays, and says so.
 A server stops what runs for a quit itself, once: after the workspace is on disk, and only if
 what runs is still what ran when the quit was asked. An agent the route joined in between, or
 a write that failed, stops nothing; the quit is let go, the windows are told it was cancelled,

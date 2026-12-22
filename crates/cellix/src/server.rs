@@ -230,6 +230,9 @@ pub struct Core {
     showing: Option<std::sync::Arc<std::sync::Mutex<cellix_agent::route::Showing>>>,
     /// Where the route reads what stopping this server ends, for `cellix server ls`.
     jobs: Option<std::sync::Arc<std::sync::Mutex<Option<cellix_agent::route::StopSet>>>>,
+    /// The route's windows, read in this process: what a stop is checked against, never asked
+    /// of its own socket (`may_end`).
+    windows: Option<cellix_agent::route::Windows>,
     tick_at: Instant,
     /// A session out of sight printed. Refresh its tab on the next tick.
     behind: bool,
@@ -288,6 +291,7 @@ impl Core {
             input_order: 0,
             showing: None,
             jobs: None,
+            windows: None,
             tick_at: Instant::now() + TICK,
             behind: false,
             kept_mark: None,
@@ -828,7 +832,15 @@ impl Core {
             };
         };
         self.tell_jobs(asker);
-        let facts = cellix_agent::route::server_facts(&self.root);
+        // Read here, as the route answers `cellix server ls`: a server asking its own socket
+        // under load was told nothing, and a stop it had listed was refused as changed
+        // (claude-5 on #107's merge).
+        let views = (self.showing.as_ref())
+            .and_then(|showing| showing.lock().ok().map(|showing| *showing))
+            .unwrap_or_default();
+        let set =
+            (self.jobs.as_ref()).and_then(|jobs| jobs.lock().ok().and_then(|set| set.clone()));
+        let facts = (self.windows.as_ref()).and_then(|windows| windows.facts(views, set));
         let now = facts.map(|mut facts| {
             if let Some(asker) = asker.and_then(|index| self.clients.get(index)) {
                 if asker.kind == ClientKind::Desktop {
@@ -846,7 +858,14 @@ impl Core {
             )
         });
         self.tell_jobs(None);
-        if now.as_deref() != Some(expect) {
+        // One that can't tell what it would end stays, and says so: never ends on a guess.
+        let Some(now) = now else {
+            return Err((
+                false,
+                "it couldn't tell what stopping it would end, so nothing was stopped".into(),
+            ));
+        };
+        if now != expect {
             return Err((true, "what it would end changed since it was listed".into()));
         }
         Ok(())
@@ -1319,6 +1338,25 @@ impl Core {
                 let staying = (others.into_iter())
                     .filter(|other| !self.app.with_view(*other, |app| app.letting_go()))
                     .count();
+                // Each request is answered, though its answer is the one before's: a window
+                // that set its own back to waiting never waits on one skipped as unchanged
+                // (Codex on #107's Stop fix, 5).
+                self.clients[index].summary = None;
+                let stop = matches!(command, WireCommand::Stop | WireCommand::StopShown(_));
+                // A Stop isn't taken for a close here because a window came since it was
+                // shown: nothing is stopped, and the window that asked is told it runs on
+                // (Codex on #107's Stop fix, 4).
+                if staying > 0 && stop {
+                    self.app.with_view(view, |app| {
+                        app.stop_let_go(
+                            "Another window shows this workspace now, so nothing was stopped: \
+                             it runs on there. Close here to leave it running, or stop it from \
+                             that window",
+                        );
+                    });
+                    self.clients[index].quit = QuitResult::Cancelled;
+                    return;
+                }
                 if staying > 0 {
                     self.app.with_view(view, App::let_go);
                     self.clients[index].quit = QuitResult::Kept;
@@ -1496,19 +1534,41 @@ impl Core {
             // (Codex's fourth look at #107, 3).
             Some(false) => {
                 let kept = self.app.finish_said().is_ok();
-                let holds = self.app.quit_still_holds();
-                if kept && !holds {
-                    self.app.say(
-                        "Nothing was stopped: what runs changed since Stop was chosen. Quit \
-                         again to see what it would end"
-                            .to_string(),
-                    );
-                }
+                // Looked at from the window that asked, as what it agreed to was: what runs
+                // and the windows showing the workspace, all of it (Codex on #107's Stop fix,
+                // 3).
+                let mut asked: Vec<ViewId> = (self.app.stop_by().into_iter())
+                    .chain(
+                        (self.clients.iter())
+                            .filter(|client| client.quit == QuitResult::Pending)
+                            .map(|client| client.view),
+                    )
+                    .collect();
+                asked.dedup();
+                let still = match asked.first() {
+                    Some(view) => self.app.with_view(*view, |app| app.quit_still()),
+                    None => self.app.quit_still(),
+                };
+                let holds = still == crate::app::Still::Same;
                 let stopped = kept && holds;
                 if stopped {
                     self.app.stop_for_quit();
                 } else {
                     self.app.quit_let_go();
+                }
+                // Let go, it's said, and each window that asked is told why: a Desktop's
+                // dialog comes back with it, a terminal asks again.
+                for view in asked.into_iter().filter(|_| !stopped) {
+                    self.app.with_view(view, |app| {
+                        if kept {
+                            app.stop_let_go(still.why());
+                        } else if app.view.desktop {
+                            // A terminal says why its files weren't kept as it always has.
+                            app.stop_let_go(
+                                "What it leaves couldn't be put on disk, so nothing was stopped",
+                            );
+                        }
+                    });
                 }
                 for client in &mut self.clients {
                     client.quit = if stopped {

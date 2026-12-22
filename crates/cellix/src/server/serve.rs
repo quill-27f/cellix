@@ -170,9 +170,9 @@ pub fn run_after(root: &Path, wait: Option<Duration>) -> io::Result<()> {
                 given_up,
                 busy,
                 Some(desk),
-                move |windows| {
-                    start_desk(windows);
-                    let _ = bound.send(());
+                move |windows: cellix_agent::route::Windows| {
+                    start_desk(windows.clone());
+                    let _ = bound.send(windows);
                 },
             );
             route_done.store(true, Ordering::SeqCst);
@@ -181,11 +181,11 @@ pub fn run_after(root: &Path, wait: Option<Duration>) -> io::Result<()> {
         })
     };
     // Bound, or another holds the folder and it's theirs.
-    if ready.recv().is_err() {
+    let Ok(windows) = ready.recv() else {
         return route
             .join()
             .map_err(|_| io::Error::other("workspace route panicked"))?;
-    }
+    };
     let went = Arc::new(AtomicBool::new(false));
     let still_gone = end_when_folder_goes(root.clone(), went.clone());
     let ran = super::run_headless(
@@ -197,6 +197,15 @@ pub fn run_after(root: &Path, wait: Option<Duration>) -> io::Result<()> {
         still_gone,
         || {
             let mut core = workspace(&root)?;
+            // The windows showing it, read here: a server asking its own socket under load
+            // was told nothing, and a Stop it had just shown was let go (the Keep Running test).
+            let views = showing.clone();
+            let here = windows.clone();
+            core.app.windows_here = Some(Box::new(move || {
+                let views = *views.lock().ok()?;
+                here.showing_named(views)
+            }));
+            core.windows = Some(windows);
             core.showing = Some(showing);
             core.jobs = Some(jobs);
             Ok(core)

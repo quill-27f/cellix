@@ -31,6 +31,9 @@ pub(super) struct Closing {
     deferred: Option<String>,
     // What to reopen after a Keep Running quit of the whole window.
     kept: Option<Kept>,
+    /// Why a workspace's server let the Stop go, nothing stopped: the question is asked again
+    /// saying so, never dropped unsaid (claude-5 on the Keep Running test).
+    pub refused: Option<String>,
 }
 
 /// A workspace's Stop as the question shows it: its token, and what it ends by name.
@@ -109,6 +112,7 @@ impl Desktop {
         }
         self.closing.scope = scope;
         self.closing.seen = None;
+        self.closing.refused = None;
         self.page = Page::Close;
     }
 
@@ -217,6 +221,10 @@ impl Desktop {
     /// only where this is the last window on a workspace with agents or jobs running, the
     /// other windows on it closing too, or where a shell beside a workspace would end.
     pub(super) fn close_asks(&self) -> bool {
+        // A Stop let go is asked about again, whatever runs: never taken for Keep Running.
+        if self.closing.refused.is_some() {
+            return true;
+        }
         let tabs: Vec<&Tab> = self.closing_tabs().collect();
         tabs.iter().any(|tab| {
             // A plain terminal, a shell or a command, ends with its window, as does a shell
@@ -254,6 +262,7 @@ impl Desktop {
 
     pub(super) fn confirm_close(&mut self, ctx: &Context, keep: bool) {
         let seen = self.closing.seen.take();
+        self.closing.refused = None;
         let mut tabs: Vec<_> = self.closing_tabs().collect();
         // Ask editors with unsaved changes first. A cancellation leaves
         // subsequent workspaces and ordinary terminals alone.
@@ -427,8 +436,18 @@ impl Desktop {
                 match result {
                     Some(QuitResult::Kept | QuitResult::Stopped) => {}
                     Some(QuitResult::Cancelled) => {
+                        let refused = (tab.client.stop_refused())
+                            .filter(|_| !system)
+                            .map(String::from);
+                        let scope = self.closing.scope;
                         self.cancel_close();
                         self.select(i);
+                        // Let go by its server, nothing stopped: the question comes back, saying
+                        // why. A plain Cancelled, as from a server before 1.34, closes it.
+                        if let Some(why) = refused {
+                            self.ask_close(scope);
+                            self.closing.refused = Some(why);
+                        }
                         return;
                     }
                     _ if !tab.client.live()
@@ -1021,6 +1040,75 @@ fn a_system_quit_asks_before_stopping_an_unhosted_shell_it_named() {
     assert!(quit::request(true));
     app.watch_quit(&ctx);
     assert!(app.page != Page::Close, "logout never waits on a dialog");
+}
+
+/// A Stop its workspace's server let go, nothing stopped, brings the close question back
+/// saying why, and it's asked whatever runs, never taken for Keep Running. A plain Cancelled,
+/// as from a server before 1.34, which says no why, just closes the question as before
+/// (claude-5 on #107's merge).
+#[test]
+#[cfg(unix)]
+fn a_stop_its_server_let_go_asks_again_saying_why() {
+    use cellix_wire::{QuitResult as Wire, QuitState, Summary};
+    let _serial = quit::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    let summary = |result: Wire, refused: Option<&str>| Summary {
+        quit: QuitState {
+            can_keep: true,
+            has_jobs: false,
+            stop: Some("t1".into()),
+            result,
+            refused: refused.map(String::from),
+            ..QuitState::default()
+        },
+        ..Summary::default()
+    };
+    let mut workspace = shell_tab(dir.path(), "orchard");
+    workspace.entry.kind = Kind::Local;
+    app.tabs.push(workspace);
+    app.select(0);
+    let why = "What Stop would end changed since it was shown: nothing was stopped";
+    for refused in [Some(why), None] {
+        app.tabs[0]
+            .client
+            .pretend_workspace(&summary(Wire::Idle, None));
+        app.ask_close(Scope::Workspace);
+        app.confirm_close(&ctx, false);
+        for _ in 0..50 {
+            app.advance_close(&ctx);
+            if app.tabs[0].client.quit_asked().is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(
+            app.tabs[0].client.quit_asked(),
+            Some(&(false, Some("t1".to_string()))),
+            "{refused:?}: Stop asked"
+        );
+        app.tabs[0]
+            .client
+            .pretend_workspace(&summary(Wire::Cancelled, refused));
+        app.advance_close(&ctx);
+        assert_eq!(app.tabs.len(), 1, "nothing closed");
+        match refused {
+            Some(why) => {
+                assert!(app.page == Page::Close, "asked again");
+                assert!(app.close_asks(), "asked, never taken for Keep Running");
+                // A modal is laid out in its first frame and drawn from the next.
+                crate::tests::frame(&mut app, &ctx, None);
+                let text = crate::tests::frame(&mut app, &ctx, None);
+                assert!(text.contains(why), "{text}");
+                app.back();
+            }
+            None => assert!(
+                app.page != Page::Close,
+                "a plain Cancelled closes the question"
+            ),
+        }
+    }
 }
 
 /// A Stop answers the list the person saw. A press whose release lands in the update that

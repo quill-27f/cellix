@@ -164,6 +164,10 @@ pub struct QuitState {
     pub ends: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop: Option<String>,
+    /// Why the last Stop this window chose was let go, nothing stopped: its dialog comes back
+    /// saying so. None from before 1.34, which Desktop reads as a plain Cancelled (#107).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
 }
 
 /// A workspace as the client's chrome sees it. Sent when it changes, at most twice a second.

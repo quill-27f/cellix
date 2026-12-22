@@ -2119,6 +2119,12 @@ pub struct App {
     stop_scope: Option<StopScope>,
     /// What the Stop question showed, as it was drawn: what its answer agrees to.
     stop_asked: Option<StopScope>,
+    /// The Desktop window whose Stop this quit is: told why if it's let go, whichever window
+    /// answered a question since (Codex on #107's Stop fix, 5).
+    stop_by: Option<view::ViewId>,
+    /// The windows showing the workspace, as the server's own route counts them, read in this
+    /// process: a server never asks its own socket (`route::Windows::showing_named`).
+    pub(crate) windows_here: Option<WindowsHere>,
     /// A build under way.
     build: Option<std::sync::mpsc::Receiver<Build>>,
     /// The file the build under way builds, as the status bar names it.
@@ -2384,6 +2390,9 @@ pub struct App {
     /// What the broker names those windows by, in tests.
     #[cfg(test)]
     pub(crate) windows_answer: Option<String>,
+    /// The look at the other windows can't tell, in tests.
+    #[cfg(test)]
+    pub(crate) look_fails: bool,
     /// What this App is apart from any other, a fresh one in a server started again included:
     /// part of each Stop's token, as session ids start again with the process (Codex's r4
     /// look at #107, 4).
@@ -2470,7 +2479,7 @@ pub struct App {
     pub(crate) served: bool,
     /// What ran when a served quit was asked, by `stop_members`: the server stops it only if
     /// it's still what runs.
-    quit_members: Option<Vec<String>>,
+    quit_scope: Option<StopScope>,
 }
 
 impl App {
@@ -2604,6 +2613,8 @@ impl App {
             showing_answer: None,
             #[cfg(test)]
             windows_answer: None,
+            #[cfg(test)]
+            look_fails: false,
             incarnation: incarnation(),
             transcript_pages: HashMap::new(),
             all_turns: None,
@@ -2679,6 +2690,8 @@ impl App {
             stop_confirmed: false,
             stop_scope: None,
             stop_asked: None,
+            stop_by: None,
+            windows_here: None,
             build: None,
             building: String::new(),
             remove_after_build: Vec::new(),
@@ -2715,7 +2728,7 @@ impl App {
             #[cfg(test)]
             route: crate::server::state_harness::RouteCell::from_env(),
             served: false,
-            quit_members: None,
+            quit_scope: None,
         };
         app.dock.docked = app.docked();
         app.agents.docked = app.docked();
@@ -10234,11 +10247,11 @@ impl App {
         // Looked at again whatever runs now: a Stop agreed to for what's no longer so is
         // forgotten, and then lets no window's quit end the workspace (Codex's recheck of
         // #107, 13), nor quits for it, though nothing is busy now (its third look, 7).
-        if self.stop_lapsed() {
-            self.after_lapse();
-            return;
-        }
-        let agreed = self.stop_still_confirmed();
+        let agreed = match self.stop_check() {
+            StopCheck::Lapsed(still) => return self.ask_stop_again(still),
+            StopCheck::Holds => true,
+            StopCheck::NotAgreed => false,
+        };
         if !agreed && !self.dock.busy().is_empty() {
             self.run(Command::Quit);
             return;
@@ -10321,51 +10334,162 @@ impl App {
         self.stop_scope = Some(asked.unwrap_or_else(|| self.stop_scope_now()));
     }
 
-    /// Whether a Stop agreed to no longer holds, as what it would end changed: then it's
-    /// forgotten, and nothing is stopped for it (`after_lapse`). A Keep Running ends nothing,
-    /// so it never lapses here.
-    fn stop_lapsed(&mut self) -> bool {
-        self.stop_confirmed && !self.keep_running && !self.stop_still_confirmed()
-    }
-
-    /// After a Stop that lapsed: what's busy now is asked about; with nothing busy, nothing
-    /// is quit, and that's said, never a quit that ends what was never shown (Codex's third
-    /// look at #107, 7).
-    fn after_lapse(&mut self) {
-        if self.dock.busy().is_empty() {
-            self.say(
-                "What Stop would end changed since it was agreed to: nothing was stopped. Quit \
-                 again to choose",
-            );
-        } else {
-            self.run(Command::Quit);
-        }
-    }
-
-    /// Whether a Stop agreed to still holds: the same jobs run and the same windows show the
-    /// workspace. One that no longer does is forgotten.
-    fn stop_still_confirmed(&mut self) -> bool {
+    /// Whether a Stop agreed to still holds, looked at once for each step of a quit: one that
+    /// no longer stands, as what it would end changed or can't be told, is forgotten, and
+    /// asked again (`ask_stop_again`), never quit for nor let go unsaid. A Keep Running ends
+    /// nothing, so it never lapses (Codex on #107's Stop fix, 2).
+    fn stop_check(&mut self) -> StopCheck {
         if !self.stop_confirmed {
-            return false;
+            return StopCheck::NotAgreed;
         }
-        if self.stop_scope.as_ref() == Some(&self.stop_scope_now()) {
-            return true;
+        if self.keep_running {
+            return StopCheck::Holds;
+        }
+        let now = self.stop_scope_now();
+        let still = (self.stop_scope.as_ref()).map_or(Still::Changed, |then| then.still(&now));
+        if still == Still::Same {
+            return StopCheck::Holds;
         }
         self.stop_confirmed = false;
         self.stop_scope = None;
-        self.keep_running = false;
-        false
+        StopCheck::Lapsed(still)
     }
 
     /// What Stop and Quit would end, as this window is told it: what runs, by name, and the
     /// token naming exactly that, which a Stop chosen from it carries back (Codex's third look
     /// at #107, 6).
     pub(crate) fn stop_shown(&self) -> (Vec<String>, String) {
-        use std::hash::{Hash, Hasher};
         let scope = self.stop_scope_now();
-        let mut hash = std::collections::hash_map::DefaultHasher::new();
-        scope.hash(&mut hash);
-        (self.stop_set(), format!("{:016x}", hash.finish()))
+        let mut ends = self.stop_set();
+        // Said, so a Stop chosen from it was chosen knowing.
+        if !scope.known() {
+            ends.push("other windows showing it, which couldn't be checked".into());
+        }
+        (ends, token_of(&scope))
+    }
+
+    /// Whether a Stop chosen with `token` still stands for `now`, what Stop would end.
+    fn token_still(token: &str, now: &StopScope) -> Still {
+        let now = token_of(now);
+        let ends = |token: &str| token.trim_start_matches('?').get(..16).map(String::from);
+        if now == token {
+            Still::Same
+        } else if ends(token) != ends(&now) {
+            Still::Changed
+        } else if now.starts_with('?') != token.starts_with('?') {
+            Still::CantTell
+        } else {
+            Still::Changed
+        }
+    }
+
+    /// Quit, as the command: what a Stop agreed to is looked at once, and one that lapsed is
+    /// asked again; what's busy and not agreed to is asked about; then the unsaved files; then
+    /// it quits (Codex on #107's Stop fix, 2).
+    fn quit_command(&mut self) {
+        match self.stop_check() {
+            StopCheck::Lapsed(still) => return self.ask_stop_again(still),
+            StopCheck::NotAgreed if !self.dock.busy().is_empty() => {
+                return self.put_stop_question(None);
+            }
+            StopCheck::Holds | StopCheck::NotAgreed => {}
+        }
+        if self.editors.iter().any(|e| e.buffer.is_dirty()) {
+            self.confirm_leaving(Leaving::Quit);
+        } else {
+            self.quit_now();
+        }
+    }
+
+    /// A Stop let go is never let go unsaid: the window says why and asks again. Desktop's
+    /// dialog is Desktop's own, so a Desktop window tells it why with its quit's answer, and
+    /// its dialog comes back saying so; any other puts its question again (claude-5 on the
+    /// Keep Running test).
+    fn ask_stop_again(&mut self, still: Still) {
+        self.stop_confirmed = false;
+        self.stop_scope = None;
+        self.keep_running = false;
+        let why = still.why();
+        // Told to the window whose Stop it was, by what it is, not by which answered last.
+        match self.stop_by.take() {
+            Some(by) => self.with_view(by, |app| app.stop_let_go(why)),
+            None => self.stop_let_go(why),
+        }
+    }
+
+    /// A Stop let go in this window: a Desktop window's quit's answer says why, for its dialog
+    /// to come back with it; any other puts its question again, saying why.
+    pub(crate) fn stop_let_go(&mut self, why: &str) {
+        if self.view.desktop {
+            self.view.stop_refused = Some(why.to_string());
+            self.say(why);
+        } else {
+            self.put_stop_question(Some(why));
+        }
+    }
+
+    /// The question before a quit stops what runs, said and agreed to from one look at what
+    /// Stop would end: whatever it couldn't tell of the windows elsewhere, it says, so a Stop
+    /// chosen from it was chosen knowing (Codex on #107's Stop fix, 1). `why` says what it
+    /// asks again for.
+    fn put_stop_question(&mut self, why: Option<&str>) {
+        let can_keep = self.dock.sessions.iter().any(Session::can_outlive);
+        // What it ends is what's there as the question is drawn: anything started or come
+        // after asks again (Codex's recheck of #107, 13).
+        let scope = self.stop_scope_now();
+        let known = scope.known();
+        // Another window shows the same agents: closing this one leaves them there, and
+        // stopping them for it too is a choice of its own, never the first one.
+        let (desktop, others) = match scope.windows.1 {
+            Some(elsewhere) if can_keep => elsewhere,
+            _ => (0, 0),
+        };
+        self.stop_asked = Some(scope);
+        let mut said = why.map(|why| format!("{why}. ")).unwrap_or_default();
+        if !known && !said.contains("couldn't be checked") {
+            said.push_str("The other windows showing this workspace couldn't be checked. ");
+        }
+        if desktop + others > 0 {
+            let detail = format!("{said}{}", self.shared_quit_detail(desktop > 0));
+            self.put_question(Confirm {
+                title: if desktop > 0 {
+                    "Cellix Desktop is also showing this workspace".to_string()
+                } else {
+                    "Another Cellix is also showing this workspace".to_string()
+                },
+                detail: detail.trim_end().to_string(),
+                buttons: vec![
+                    ("Cancel", Choice::Cancel),
+                    ("Close Here Only", Choice::KeepRunning),
+                    ("Stop Everywhere", Choice::Stop),
+                ],
+                selected: 1,
+            });
+            return;
+        }
+        let mut buttons = vec![("Cancel", Choice::Cancel)];
+        if can_keep {
+            buttons.push(("Keep Running", Choice::KeepRunning));
+        }
+        buttons.push(("Stop and Quit", Choice::Stop));
+        let detail = format!("{said}{}", self.quit_detail(can_keep));
+        self.put_question(Confirm {
+            title: "Stop what's running?".to_string(),
+            detail: detail.trim_end().to_string(),
+            buttons,
+            selected: 0,
+        });
+    }
+
+    /// The Desktop window whose Stop this quit is, to be told if it's let go.
+    pub(crate) fn stop_by(&self) -> Option<view::ViewId> {
+        self.stop_by
+    }
+
+    /// Why this window's last Stop was let go, for its quit's answer to say: this window's
+    /// own, and only of its last request (Codex on #107's Stop fix, 5).
+    pub(crate) fn stop_refused(&self) -> Option<&str> {
+        self.view.stop_refused.as_deref()
     }
 
     /// Everything Stop ends, each by its identity, shells at their prompt too, and the
@@ -10376,11 +10500,11 @@ impl App {
         members.extend(self.other_views_staying_ids().map(|id| format!("v{id}")));
         members.sort();
         let here = self.other_views_staying();
-        let (elsewhere, named) = self.others_showing_named();
+        let looked = self.others_showing_named();
         StopScope {
             members,
-            windows: (here, elsewhere),
-            named,
+            windows: (here, looked.as_ref().map(|(elsewhere, _)| *elsewhere)),
+            named: looked.and_then(|(_, named)| named),
             incarnation: self.incarnation,
         }
     }
@@ -10393,6 +10517,7 @@ impl App {
                 self.stop_scope = None;
                 self.stop_asked = None;
                 self.keep_running = false;
+                self.stop_by = None;
                 #[cfg(unix)]
                 self.browser_question(browser_actions::terminal::Decision::Deny);
             }
@@ -12670,52 +12795,7 @@ impl App {
         }
         let area = self.focused_area();
         match command {
-            Command::Quit if self.stop_lapsed() => self.after_lapse(),
-            Command::Quit if !self.stop_still_confirmed() && !self.dock.busy().is_empty() => {
-                let can_keep = self.dock.sessions.iter().any(Session::can_outlive);
-                // Another window shows the same agents: closing this one leaves them there,
-                // and stopping them for it too is a choice of its own, never the first one.
-                let (desktop, others) = if can_keep {
-                    self.others_showing()
-                } else {
-                    (0, 0)
-                };
-                // What it ends is what's there as the question is drawn: anything started or
-                // come after asks again (Codex's recheck of #107, 13).
-                self.stop_asked = Some(self.stop_scope_now());
-                if desktop + others > 0 {
-                    self.put_question(Confirm {
-                        title: if desktop > 0 {
-                            "Cellix Desktop is also showing this workspace".to_string()
-                        } else {
-                            "Another Cellix is also showing this workspace".to_string()
-                        },
-                        detail: self.shared_quit_detail(desktop > 0),
-                        buttons: vec![
-                            ("Cancel", Choice::Cancel),
-                            ("Close Here Only", Choice::KeepRunning),
-                            ("Stop Everywhere", Choice::Stop),
-                        ],
-                        selected: 1,
-                    });
-                    return;
-                }
-                let mut buttons = vec![("Cancel", Choice::Cancel)];
-                if can_keep {
-                    buttons.push(("Keep Running", Choice::KeepRunning));
-                }
-                buttons.push(("Stop and Quit", Choice::Stop));
-                self.put_question(Confirm {
-                    title: "Stop what's running?".to_string(),
-                    detail: self.quit_detail(can_keep),
-                    buttons,
-                    selected: 0,
-                });
-            }
-            Command::Quit if self.editors.iter().any(|e| e.buffer.is_dirty()) => {
-                self.confirm_leaving(Leaving::Quit);
-            }
-            Command::Quit => self.quit_now(),
+            Command::Quit => self.quit_command(),
             // Settings shows as the only tab, so closing a tab closes it, not the file behind.
             Command::CloseTab if self.settings_page.is_some() => self.settings_page = None,
             Command::CloseTab if self.compass_page.is_some() => self.compass_page = None,
@@ -14547,16 +14627,27 @@ impl App {
     /// Desktop's Keep Running or Stop, chosen in its own question: Stop carries the token of
     /// what that question showed, `shown` (`quit_choosing`).
     pub(crate) fn request_desktop_quit(&mut self, keep: bool, shown: Option<&str>) -> bool {
+        // Each request is answered for itself: an earlier one's reason is never said for it
+        // (Codex on #107's Stop fix, 5).
+        self.view.stop_refused = None;
         let (can_keep, has_jobs, _) = self.desktop_work();
-        if !self.view.desktop
-            || self.quit
-            || (keep && has_jobs && !can_keep)
-            || self.asking.is_some()
+        if !self.view.desktop || self.quit || (keep && has_jobs && !can_keep) {
+            return false;
+        }
+        let busy = self.asking.is_some()
             || !matches!(
                 self.view.overlay,
                 Overlay::None | Overlay::Palette(_) | Overlay::Menu(_) | Overlay::Find(_)
-            )
-        {
+            );
+        if busy {
+            // A Stop isn't let go unsaid for a question or a page open in the workspace.
+            if !keep {
+                self.view.stop_refused = Some(
+                    "Nothing was stopped: this workspace has something open that needs an answer \
+                     first. Answer it, then close again"
+                        .to_string(),
+                );
+            }
             return false;
         }
         // Desktop confirmed the fate of jobs only. Leave the save question to Cellix.
@@ -14571,6 +14662,8 @@ impl App {
     /// taken: quit, or asked about.
     pub(crate) fn quit_choosing(&mut self, keep: bool, shown: Option<&str>) -> bool {
         self.stop_asked = None;
+        self.view.stop_refused = None;
+        self.stop_by = self.view.desktop.then_some(self.views.current);
         if keep {
             self.keep_running = true;
             self.confirm_stop();
@@ -14579,10 +14672,14 @@ impl App {
         }
         let now = self.stop_scope_now();
         match shown {
-            Some(token) if token != self.stop_shown().1 => {
-                self.say("What Stop would end changed since it was shown: nothing was stopped");
-                return false;
-            }
+            Some(token) => match Self::token_still(token, &now) {
+                Still::Same => {}
+                still => {
+                    // Asked here, it's answered here; Desktop's own dialog comes back.
+                    self.ask_stop_again(still);
+                    return !self.view.desktop;
+                }
+            },
             None if !now.members.is_empty() => {
                 self.cancel_desktop_quit();
                 self.run(Command::Quit);
@@ -14612,7 +14709,10 @@ impl App {
         self.drop_rerun();
         if !self.keep_running {
             if self.served {
-                self.quit_members = Some(self.stop_members());
+                // All it agreed to, windows too, for the last look before it stops (Codex on
+                // #107's Stop fix, 3).
+                self.quit_scope =
+                    Some((self.stop_scope.clone()).unwrap_or_else(|| self.stop_scope_now()));
             } else {
                 self.stop_for_quit();
             }
@@ -14620,15 +14720,17 @@ impl App {
         self.quit = true;
     }
 
-    /// Whether what runs is still what ran when the served quit was asked.
-    pub(crate) fn quit_still_holds(&self) -> bool {
-        self.quit_members.as_ref() == Some(&self.stop_members())
+    /// Whether what Stop would end is still what the served quit agreed to: what runs, and the
+    /// windows showing the workspace, looked at from the window that asked.
+    pub(crate) fn quit_still(&self) -> Still {
+        let now = self.stop_scope_now();
+        (self.quit_scope.as_ref()).map_or(Still::Changed, |then| then.still(&now))
     }
 
     /// A served quit that didn't happen: nothing of it is left to be done later.
     pub(crate) fn quit_let_go(&mut self) {
         self.quit = false;
-        self.quit_members = None;
+        self.quit_scope = None;
         self.cancel_desktop_quit();
     }
 
@@ -14670,29 +14772,61 @@ impl App {
     }
 
     /// How many other windows show this workspace, as its broker counts them: Cellix
-    /// Desktop's, and the rest (terminals, an agent's own window). None where no broker
-    /// answers, or one from before it counted them.
-    fn others_showing(&self) -> (usize, usize) {
-        self.others_showing_named().0
-    }
-
-    /// `others_showing`, and what names them, where the broker says (`route::showing_named`).
-    fn others_showing_named(&self) -> ((usize, usize), Option<String>) {
+    /// Desktop's, and the rest (terminals, an agent's own window), and what names them, where
+    /// the broker says: read in this process on a
+    /// server (`windows_here`), else asked of the folder's broker, twice if it doesn't say.
+    /// None where it can't be told: a broker there that didn't say, which is never taken for
+    /// none (claude-5 on the Keep Running test).
+    fn others_showing_named(&self) -> Option<((usize, usize), Option<String>)> {
+        #[cfg(test)]
+        if self.look_fails {
+            return None;
+        }
         #[cfg(test)]
         if let Some(showing) = self.showing_answer {
-            return (showing, self.windows_answer.clone());
+            return Some((showing, self.windows_answer.clone()));
         }
-        #[cfg(unix)]
-        if let Some((showing, named)) = cellix_agent::route::showing_named(self.workspace.root()) {
-            // This window is one of them.
-            let counts = if self.view.desktop {
-                (showing.desktop.saturating_sub(1), showing.terminal)
-            } else {
-                (showing.desktop, showing.terminal.saturating_sub(1))
-            };
-            return (counts, named);
+        let (showing, named) = match &self.windows_here {
+            Some(here) => here().map(|(showing, named)| (showing, Some(named)))?,
+            None => self.looked_elsewhere()?,
+        };
+        // This window is one of them.
+        let counts = if self.view.desktop {
+            (showing.desktop.saturating_sub(1), showing.terminal)
+        } else {
+            (showing.desktop, showing.terminal.saturating_sub(1))
+        };
+        Some((counts, named))
+    }
+
+    /// What the folder's broker says shows the workspace, asked over its socket: nothing there
+    /// is no window, one there that doesn't say is None.
+    #[cfg(unix)]
+    fn looked_elsewhere(&self) -> Option<(cellix_agent::route::Showing, Option<String>)> {
+        use cellix_agent::route::Looked;
+        match cellix_agent::route::showing_looked(self.workspace.root()) {
+            Looked::Said(showing, named) => Some((showing, named)),
+            // This window, then, as a broker counts it.
+            Looked::Nobody => Some((
+                cellix_agent::route::Showing {
+                    desktop: usize::from(self.view.desktop),
+                    terminal: usize::from(!self.view.desktop),
+                },
+                None,
+            )),
+            Looked::CantTell => None,
         }
-        ((0, 0), None)
+    }
+
+    #[cfg(not(unix))]
+    fn looked_elsewhere(&self) -> Option<(cellix_agent::route::Showing, Option<String>)> {
+        Some((
+            cellix_agent::route::Showing {
+                desktop: usize::from(self.view.desktop),
+                terminal: usize::from(!self.view.desktop),
+            },
+            None,
+        ))
     }
 
     /// What quitting says while another window shows the same agents: that closing here
@@ -32083,10 +32217,90 @@ impl KeptLoaded {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct StopScope {
     members: Vec<String>,
-    windows: (usize, (usize, usize)),
+    /// This server's other windows, and those elsewhere: None where they couldn't be told.
+    windows: (usize, Option<(usize, usize)>),
     named: Option<String>,
     incarnation: u64,
 }
+
+impl StopScope {
+    /// Whether what shows the workspace elsewhere was told.
+    fn known(&self) -> bool {
+        self.windows.1.is_some()
+    }
+
+    /// Whether `now` is still what this was: the same, changed as a look that told shows, or
+    /// not to be told, as one of the two couldn't see the other windows. Only a change seen is
+    /// a change (claude-5 on the Keep Running test).
+    fn still(&self, now: &StopScope) -> Still {
+        if self == now {
+            Still::Same
+        } else if self.ends() != now.ends() {
+            // What runs, or the windows here, changed as seen: a change, whatever else
+            // couldn't be told (Codex on #107's Stop fix, 1).
+            Still::Changed
+        } else if self.known() != now.known() {
+            Still::CantTell
+        } else {
+            Still::Changed
+        }
+    }
+
+    /// What it ends that's always known: what runs, this server's other windows, and which
+    /// server it is.
+    fn ends(&self) -> (&[String], usize, u64) {
+        (&self.members, self.windows.0, self.incarnation)
+    }
+}
+
+/// Whether a Stop agreed to, or a token shown, still stands for what Stop would end now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Still {
+    Same,
+    Changed,
+    CantTell,
+}
+
+/// Whether a Stop agreed to still holds as a quit goes on (`stop_check`).
+enum StopCheck {
+    /// None was agreed to.
+    NotAgreed,
+    Holds,
+    /// One was, and it no longer stands: forgotten, and asked again.
+    Lapsed(Still),
+}
+
+impl Still {
+    /// Why a Stop was let go, as the window says it when it asks again.
+    pub(crate) fn why(self) -> &'static str {
+        match self {
+            Still::Changed => "What Stop would end changed since it was shown: nothing was stopped",
+            _ => {
+                "The other windows showing this workspace couldn't be checked: nothing was \
+                 stopped"
+            }
+        }
+    }
+}
+
+/// The token a Stop carries for `scope`, marked where the windows elsewhere couldn't be told.
+/// It names what's always known apart from the windows elsewhere, so a token that differs in
+/// what runs is told for a change, whatever couldn't be told of the windows.
+fn token_of(scope: &StopScope) -> String {
+    use std::hash::{Hash, Hasher};
+    let hash = |what: &dyn Fn(&mut std::collections::hash_map::DefaultHasher)| {
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        what(&mut hash);
+        hash.finish()
+    };
+    let ends = hash(&|h| scope.ends().hash(h));
+    let elsewhere = hash(&|h| (scope.windows.1, &scope.named).hash(h));
+    let mark = if scope.known() { "" } else { "?" };
+    format!("{mark}{ends:016x}{elsewhere:016x}")
+}
+
+/// What reads the windows showing the workspace in this process: the server's route.
+pub(crate) type WindowsHere = Box<dyn Fn() -> Option<(cellix_agent::route::Showing, String)>>;
 
 /// A value no other App has had, in this process or another: the process, the moment, and a
 /// count, hashed.
@@ -44275,6 +44489,227 @@ chmod +x terminal-browser"#,
             before,
             "a window replaced at the same count"
         );
+    }
+
+    /// The question a Stop let go puts again, as it says why.
+    fn asked_detail(app: &App) -> String {
+        app.asking
+            .as_ref()
+            .map(|c| c.detail.clone())
+            .unwrap_or_default()
+    }
+
+    /// A Stop whose windows elsewhere can't be told now is never quit, nor let go unsaid: the
+    /// question comes back saying so. Here the folder's route says once which windows show
+    /// it, then takes each look and says nothing, as a busy one didn't in time; a Stop with
+    /// the token it had just shown was let go silently for that in the Keep Running test
+    /// (claude-5 on #107's merge). Chosen again, knowing, it stops.
+    #[test]
+    #[cfg(unix)]
+    fn a_stop_whose_windows_cant_be_told_is_asked_again_saying_so() {
+        use std::io::{BufRead, Write};
+        let (_dir, mut app) = project();
+        let socket = cellix_agent::socket_path(app.workspace.root());
+        fs::create_dir_all(socket.parent().unwrap()).unwrap();
+        let _ = fs::remove_file(&socket);
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let answering = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (answers, over) = (answering.clone(), done.clone());
+        // Stopped and joined at the end, with every connection it holds.
+        let broker = std::thread::spawn(move || {
+            let mut held = Vec::new();
+            while !over.load(std::sync::atomic::Ordering::SeqCst) {
+                let Ok((stream, _)) = listener.accept() else {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    continue;
+                };
+                let _ = stream.set_nonblocking(false);
+                if answers.load(std::sync::atomic::Ordering::SeqCst) {
+                    let mut line = String::new();
+                    let _ = std::io::BufReader::new(&stream).read_line(&mut line);
+                    let _ = writeln!(&stream, r#"{{"desktop":0,"terminal":1,"windows":"one"}}"#);
+                }
+                held.push(stream);
+            }
+        });
+        session(&mut app, "echo ready; sleep 30");
+        answering.store(true, std::sync::atomic::Ordering::SeqCst);
+        let shown = app.stop_shown().1;
+        answering.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(
+            !shown.starts_with('?'),
+            "shown as the broker told it: {shown}"
+        );
+        let asked = app.quit_choosing(false, Some(&shown));
+        assert!(!app.quit, "nothing quits on a look that couldn't tell");
+        let detail = asked_detail(&app);
+        assert!(
+            asked && detail.contains("couldn't be checked"),
+            "asked {asked}: {detail:?}"
+        );
+        app.press_button("Stop and Quit");
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        broker.join().unwrap();
+        let _ = fs::remove_file(&socket);
+        assert!(app.quit, "chosen again, knowing, it stops");
+    }
+
+    /// A Stop whose windows changed since it was shown, as a look that told says, is asked
+    /// again saying so: in a terminal its question comes back; in Desktop its quit's answer
+    /// says why, for Desktop's own dialog to come back with it (claude-5 on #107's merge).
+    #[test]
+    #[cfg(unix)]
+    fn a_stop_whose_windows_changed_is_asked_again_saying_so() {
+        let (_dir, mut app) = project();
+        app.showing_answer = Some((0, 0));
+        let shown = app.stop_shown().1;
+        app.showing_answer = Some((1, 0));
+        assert!(app.quit_choosing(false, Some(&shown)), "asked again");
+        assert!(!app.quit);
+        let detail = asked_detail(&app);
+        assert!(detail.contains("changed since it was shown"), "{detail:?}");
+
+        let (_dir, mut app) = project();
+        app.use_desktop("dark".into());
+        app.showing_answer = Some((0, 0));
+        let shown = app.stop_shown().1;
+        app.showing_answer = Some((1, 0));
+        assert!(!app.request_desktop_quit(false, Some(&shown)));
+        assert!(!app.quit);
+        let refused = app.summary().quit.refused.unwrap_or_default();
+        assert!(
+            refused.contains("changed since it was shown"),
+            "{refused:?}"
+        );
+        // Chosen again from what's shown now, it stops, and nothing is said refused.
+        let shown = app.stop_shown().1;
+        assert!(app.request_desktop_quit(false, Some(&shown)));
+        assert!(app.quit);
+        assert_eq!(app.summary().quit.refused, None);
+    }
+
+    /// A Stop agreed to that no longer holds once the unsaved file's question is answered, as
+    /// a window came or the windows can't be told, is asked again saying why: never quit for,
+    /// nor let go with only a word in the status line (claude-5 on #107's merge).
+    #[test]
+    #[cfg(unix)]
+    fn a_stop_that_lapses_is_asked_again_saying_why() {
+        for (change, why) in [
+            ("window", "changed since it was shown"),
+            ("unknown", "couldn't be checked"),
+        ] {
+            let (dir, mut app) = project();
+            app.showing_answer = Some((0, 0));
+            app.open(&dir.path().join("alpha.txt")).unwrap();
+            typed(&mut app, "x");
+            let shown = app.stop_shown().1;
+            assert!(app.quit_choosing(false, Some(&shown)));
+            assert!(
+                app.asking.is_some(),
+                "{change}: the unsaved file is asked about"
+            );
+            app.asking = None;
+            match change {
+                "window" => app.showing_answer = Some((1, 0)),
+                _ => app.look_fails = true,
+            }
+            app.choose(Choice::Save(Leaving::Quit));
+            assert!(!app.quit, "{change}: nothing quits");
+            let detail = asked_detail(&app);
+            assert!(detail.contains(why), "{change}: {detail:?}");
+        }
+    }
+
+    /// The first Quit with a job running, while the windows elsewhere can't be told, says so
+    /// in its question, and a Stop chosen from it, knowing, stops. A window that comes before
+    /// the answer is asked about as the shared question, Stop Everywhere and all: one look
+    /// says and agrees, never a second look that isn't said (Codex on #107's Stop fix, 1).
+    #[test]
+    #[cfg(unix)]
+    fn a_quit_whose_windows_cant_be_told_says_so_from_its_one_look() {
+        let (_dir, mut app) = project();
+        session(&mut app, "echo ready; sleep 30");
+        app.look_fails = true;
+        app.run(Command::Quit);
+        let detail = asked_detail(&app);
+        assert!(detail.contains("couldn't be checked"), "{detail:?}");
+        app.press_button("Stop and Quit");
+        assert!(app.quit, "chosen knowing, it stops");
+
+        let (_dir, mut app) = project();
+        session(&mut app, "echo ready; sleep 30");
+        app.look_fails = true;
+        app.run(Command::Quit);
+        app.look_fails = false;
+        app.showing_answer = Some((1, 0));
+        app.press_button("Stop and Quit");
+        assert!(!app.quit, "nothing stops for a window it never said");
+        assert!(app.asking(), "it's asked again");
+        app.dock.stop_all();
+    }
+
+    /// A token shown, then what runs changed while the windows elsewhere can't be told: that's
+    /// said as a change, which was seen, not as what couldn't be checked (Codex on #107's Stop
+    /// fix, 1).
+    #[test]
+    #[cfg(unix)]
+    fn a_change_in_what_runs_is_said_as_one_whatever_couldnt_be_told() {
+        let (_dir, mut app) = project();
+        app.use_desktop("dark".into());
+        app.showing_answer = Some((0, 0));
+        session(&mut app, "echo ready; sleep 30");
+        let shown = app.stop_shown().1;
+        app.look_fails = true;
+        session(&mut app, "echo ready; sleep 30");
+        assert!(!app.request_desktop_quit(false, Some(&shown)));
+        let refused = app.summary().quit.refused.unwrap_or_default();
+        assert!(refused.contains("changed since"), "{refused:?}");
+        app.dock.stop_all();
+    }
+
+    /// A Keep Running agreed to holds through the save question, whatever came since: it ends
+    /// nothing, so it never lapses into asking again (Codex on #107's Stop fix, 2).
+    #[test]
+    #[cfg(unix)]
+    fn a_keep_running_holds_through_the_save_question() {
+        let (dir, mut app) = project();
+        app.showing_answer = Some((0, 0));
+        session(&mut app, "echo ready; sleep 30");
+        app.dock.focused = false;
+        app.open(&dir.path().join("alpha.txt")).unwrap();
+        typed(&mut app, "x");
+        assert!(app.quit_choosing(true, None));
+        assert!(app.asking.is_some(), "the unsaved file is asked about");
+        app.asking = None;
+        app.showing_answer = Some((1, 0));
+        app.choose(Choice::Discard(Leaving::Quit));
+        assert!(app.quit, "Keep Running holds");
+        assert!(!app.asking(), "and isn't asked again");
+        app.dock.stop_all();
+    }
+
+    /// Each Desktop request is answered for itself: one let go after an earlier was isn't told
+    /// the earlier's reason, and one that can't be taken for something open in the workspace
+    /// says so rather than nothing (Codex on #107's Stop fix, 5).
+    #[test]
+    #[cfg(unix)]
+    fn each_desktop_stop_is_told_its_own_reason() {
+        let (_dir, mut app) = project();
+        app.use_desktop("dark".into());
+        app.showing_answer = Some((0, 0));
+        session(&mut app, "echo ready; sleep 30");
+        assert!(!app.request_desktop_quit(false, Some("stale")));
+        let first = app.summary().quit.refused.unwrap_or_default();
+        assert!(first.contains("changed since"), "{first:?}");
+        app.run(Command::Quit);
+        assert!(app.asking(), "a question is open in the workspace");
+        let shown = app.stop_shown().1;
+        assert!(!app.request_desktop_quit(false, Some(&shown)));
+        let second = app.summary().quit.refused.unwrap_or_default();
+        assert!(second.contains("needs an answer"), "{second:?}");
+        app.dock.stop_all();
     }
 
     #[test]
