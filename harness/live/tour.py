@@ -107,6 +107,10 @@ EXPECT = {
     "108-frame-suggest": "word",
     "108-terminal-state-settings": "Changes apply",
     "108-terminal-state-settings-light": "Changes apply",
+    "108-state-layout-delete": "Delete the layout Review day?",
+    "108-state-layout-delete-light": "Delete the layout Review day?",
+    "108-frame-layout-delete": "Delete the layout Review day?",
+    "108-frame-layout-changed": "changed since they were drawn",
     "108-state-replace": " of ",
     "108-state-replace-light": " of ",
     "108-frame-replace": " of ",
@@ -5567,6 +5571,44 @@ with scene_home.tour_root(binary) as made:
             shoot(name, [["until", "bounded queue"], *command("Open Settings"),
                          ["until", "Changes apply"], ["wait", 0.5]],
                   CODE_FILE, env={**in_shell(cache), "CELLIX_STATE": "on"}, **light)
+    # A saved layout's Delete in Settings, which can't be undone, asks first, naming it; and a
+    # press on a row whose list changed since it was drawn (another window deleted the layout,
+    # here the library rewritten beside the program) does nothing and says so (#134, 1.43).
+    # On the state route and on frames, at 252-layout-settings' size. Each has a HOME of its
+    # own, whose library holds one saved layout.
+    def saved_layout(home):
+        folder = os.path.join(home, ".config", "cellix")
+        os.makedirs(folder, exist_ok=True)
+        library = os.path.join(folder, "layouts.json")
+        with open(library, "w") as f:
+            json.dump({"default": 0, "saved": [{"name": "Review day", "cuts": [], "width": None,
+                       "height": None, "agents_view": False, "launches": []}]}, f)
+        return library
+    # Settings opened and filtered by typing, as a person would: a state window has no
+    # Manage Layouts of its own yet (#173).
+    settings_layouts = [["until", "bounded queue"], *command("Open Settings"),
+                        ["until", "Changes apply"], ["keys", "layout"], ["until", "Review day"],
+                        ["wait", 0.5]]
+    for name, state, light in (("108-state-layout-delete", True, {}),
+                               ("108-state-layout-delete-light", True, {"background": "eff1f5"}),
+                               ("108-frame-layout-delete", False, {})):
+        with tempfile.TemporaryDirectory(prefix="cx") as cache:
+            saved_layout(cache)
+            env = {**in_shell(cache), "HOME": cache, **({"CELLIX_STATE": "on"} if state else {})}
+            shoot(name, [*settings_layouts, ["click", ["Delete"]],
+                         ["until", "Delete the layout Review day?"], ["wait", 0.5]],
+                  CODE_FILE, size="180x48", env=env, **light)
+    # On frames only: a state window is sent the new list as soon as the file changes, and
+    # redraws without the row before a press can come, so its refusal is a race too narrow to
+    # picture; the server's tests hold a window's paint to prove it.
+    for name, state, light in (("108-frame-layout-changed", False, {}),):
+        with tempfile.TemporaryDirectory(prefix="cx") as cache:
+            library = saved_layout(cache)
+            env = {**in_shell(cache), "HOME": cache, **({"CELLIX_STATE": "on"} if state else {})}
+            emptied = f"printf '%s' '{{\"default\":0,\"saved\":[]}}' > {shlex.quote(library)}"
+            shoot(name, [*settings_layouts, ["run", emptied], ["click", ["Delete"]],
+                         ["until", "changed since they were drawn"], ["wait", 0.5]],
+                  CODE_FILE, size="180x48", env=env, **light)
     # Find's Replace (1.39): Ctrl+R opens the bar with its replace row, the words found and
     # what they become typed into it, on the state route as on frames.
     replace = [["until", "VecDeque"], ["wait", 0.3], ["keys", CTRL("r")], ["wait", 0.4],

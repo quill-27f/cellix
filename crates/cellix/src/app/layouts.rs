@@ -1532,7 +1532,7 @@ impl App {
             true
         }
     }
-    pub(super) fn save_layout(&mut self, name: &str, start: bool, default: bool) {
+    pub(crate) fn save_layout(&mut self, name: &str, start: bool, default: bool) {
         if name.is_empty()
             || self
                 .layout_names()
@@ -1596,6 +1596,41 @@ impl App {
             page.layout_default = index;
         }
     }
+    /// Asks before deleting the saved layout at `i` of the names Settings lists, naming it:
+    /// a deleted layout can't be had back.
+    pub(super) fn ask_delete_layout(&mut self, i: usize) {
+        let Some(name) = self
+            .layout_names()
+            .get(i)
+            .filter(|_| i >= BUILTINS.len())
+            .cloned()
+        else {
+            return;
+        };
+        self.put_question(Confirm {
+            title: format!("Delete the layout {name}?"),
+            detail: "It's gone from every window, and can't be had back.".to_string(),
+            buttons: vec![
+                ("Delete", Choice::DeleteLayout(name)),
+                ("Cancel", Choice::Cancel),
+            ],
+            selected: 1,
+        });
+    }
+
+    /// Deletes the saved layout called `name`, wherever it now stands in the list, or says it
+    /// has gone already.
+    pub(super) fn delete_layout_named(&mut self, name: &str) {
+        let saved = self.library().saved;
+        match saved.iter().position(|layout| layout.name == name) {
+            Some(at) => {
+                self.manage_layout(at + BUILTINS.len(), true);
+                self.say(format!("Deleted the layout {name}"));
+            }
+            None => self.say(format!("The layout {name} was deleted already")),
+        }
+    }
+
     pub(super) fn manage_layout(&mut self, i: usize, delete: bool) {
         let mut lib = self.library();
         if i >= lib.saved.len() + 3 {

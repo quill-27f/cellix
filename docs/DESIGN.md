@@ -5915,6 +5915,24 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   what the same press does in its own window. `opened` counts the times the app opened it at a
   place (Desktop's gear), so the window goes there and keeps its own place otherwise. Open
   Settings is a palette command a state window sends to the shell (`commands::on_window`).
+- A press acts on what was painted (#134). Some Settings presses name a row by its place in a
+  list another window can change: a saved layout's Default, Rename and Delete, Default agent's
+  choice of the person's runners, Your agents' Edit and Remove, Add as for a runner found, and
+  a language server's Install and Copy Command. Since 1.43 the window sends, in `Act.revision`,
+  the revision of that list as it painted it (`Shown::revision`, one per `List`, FNV-1a of the
+  rows' identities, so a change to another list or setting refuses nothing). The server checks
+  it against the list the press acts on, not its page, which can be older: the layout library
+  on disk, the person's runners, the servers the machine has (`App::rows_as_painted`). A
+  mismatch does nothing, takes the lists again so the window draws them, and says so in the
+  row's words ("The layouts changed since they were drawn, so nothing was done. Choose
+  again.": another window, an agent or the app itself, as an install ending, may have changed
+  it, and which can't be told).
+  Neither end sends or takes such a press with a peer from before 1.43, and each says what to
+  do rather than leave a dead button: a newer window on an older workspace, restart the
+  workspace; an older window, update Cellix where it runs. The frame route checks the same way
+  against the lists its page last drew (`SettingsPage::paint_rows`). Shortcuts name a command
+  of the fixed list, which never moves. A layout's Delete, which can't be undone, asks first,
+  naming it, and the answer deletes it by its name (`Choice::DeleteLayout`).
 - A state window's shortcuts are its view's key bindings (1.38). The server sends them in the
   shell (`Shell::keybindings`, ordered so they encode the same each time): the view's
   `settings.keybindings`, which Desktop's keyboard replaces (`WireCommand::Keyboard`, as on

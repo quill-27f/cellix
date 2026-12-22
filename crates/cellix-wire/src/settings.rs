@@ -249,3 +249,122 @@ pub struct Shown {
 
 /// The first minor whose servers send the Settings page and take its presses.
 pub const SETTINGS_MINOR: u16 = 37;
+
+/// The first minor whose window sends, with a press that names a row by its place in a list,
+/// the revision of that list it painted, and whose server refuses the press where the list has
+/// changed since: another window had deleted a layout, and Delete took the one after it (#134).
+/// Neither end sends or takes such a press with a peer from before.
+pub const ROWS_CHECKED_MINOR: u16 = 43;
+
+/// A list of the page's whose rows a press names by place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum List {
+    Layouts,
+    /// Your agents, the person's own runners.
+    Agents,
+    /// Runners found on the PATH that nothing has added.
+    Found,
+    /// Language servers, by whether each is installed.
+    Servers,
+}
+
+impl List {
+    /// What a press on a row that's moved says, in the row's own words. Another window, an
+    /// agent or the app itself may have changed it (an install ending, a runner turning up),
+    /// and which can't be told, so it says when.
+    pub fn changed(self) -> &'static str {
+        match self {
+            List::Layouts => {
+                "The layouts changed since they were drawn, so nothing was done. Choose again."
+            }
+            List::Agents => {
+                "Your agents changed since they were drawn, so nothing was done. Choose again."
+            }
+            List::Found => {
+                "The agents found changed since they were drawn, so nothing was done. Choose again."
+            }
+            List::Servers => {
+                "The language servers changed since they were drawn, so nothing was done. Choose again."
+            }
+        }
+    }
+}
+
+impl Press {
+    /// The list whose row this press names by place, if it names one. Shortcuts name a
+    /// command of the fixed list, which never moves.
+    pub fn list(&self) -> Option<List> {
+        Some(match self {
+            Press::LayoutDefault(_) | Press::LayoutRename(_) | Press::LayoutDelete(_) => {
+                List::Layouts
+            }
+            Press::DefaultCustom(_) | Press::EditAgent(_) | Press::RemoveAgent(_) => List::Agents,
+            Press::AddFound(_) => List::Found,
+            Press::InstallServer(_) | Press::CopyServer(_) => List::Servers,
+            _ => return None,
+        })
+    }
+}
+
+impl Shown {
+    /// A revision of `list` as this page holds it: the same rows in the same order give the
+    /// same number at either end, whatever else changed, so a busy second window refuses no
+    /// honest press. The app works it out of the lists a press acts on (`rows`), which can be
+    /// newer than any page sent.
+    pub fn revision(&self, list: List) -> u64 {
+        match list {
+            List::Layouts => rows(self.layouts.iter().map(String::as_str)),
+            List::Agents => agents(
+                &self.agents,
+                self.values.custom_agents.iter().map(String::as_str),
+            ),
+            List::Found => rows(
+                self.runners
+                    .iter()
+                    .flat_map(|(c, l)| [c.as_str(), l.as_str()]),
+            ),
+            List::Servers => servers(&self.found.servers),
+        }
+    }
+}
+
+/// The revision of a list by its rows' identities, in order (FNV-1a, which no build of either
+/// end can change).
+pub fn rows<'a>(identities: impl IntoIterator<Item = &'a str>) -> u64 {
+    let mut hash = Fnv::default();
+    for identity in identities {
+        identity.bytes().for_each(|b| hash.byte(b));
+        // An end, so ["ab", "c"] and ["a", "bc"] differ.
+        hash.byte(0);
+    }
+    hash.0
+}
+
+/// Your agents' revision: the person's runners, and those of them installed, which Default
+/// names by place.
+pub fn agents<'a>(agents: &'a [CustomAgent], installed: impl IntoIterator<Item = &'a str>) -> u64 {
+    let own = agents
+        .iter()
+        .flat_map(|a| [&*a.name, &*a.command, &*a.like]);
+    rows(own.chain(["\u{1}"]).chain(installed))
+}
+
+/// Language servers' revision, by whether each of `SERVERS` is installed.
+pub fn servers(installed: &[bool]) -> u64 {
+    rows(installed.iter().map(|on| if *on { "1" } else { "0" }))
+}
+
+/// FNV-1a, 64 bits.
+struct Fnv(u64);
+
+impl Default for Fnv {
+    fn default() -> Self {
+        Fnv(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Fnv {
+    fn byte(&mut self, b: u8) {
+        self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+    }
+}

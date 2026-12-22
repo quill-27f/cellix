@@ -269,3 +269,166 @@ fn a_window_before_bindings_is_sent_none() {
     });
     assert!(old.state.replica.shell.keybindings.is_empty());
 }
+
+/// Presses the middle of `words` where the window shows them.
+fn click_words(client: &mut StateClient, words: &str) {
+    let text = text_of(&client.grid);
+    let (y, line) = (text.lines().enumerate())
+        .find(|(_, line)| line.contains(words))
+        .unwrap_or_else(|| panic!("no {words} on the screen: {text}"));
+    let at = line.find(words).unwrap();
+    let x = line[..at].chars().count() + words.chars().count() / 2;
+    for kind in [MouseKind::Left, MouseKind::Up] {
+        client.input(Input::Mouse {
+            kind,
+            steps: 1,
+            x: x as f32 + 0.5,
+            y: y as f32 + 0.5,
+            mods: Mods::default(),
+        });
+    }
+}
+
+/// Opens Settings in `client` from its palette, as a person does.
+fn open_settings(core: &mut Core, client: &mut StateClient) {
+    client.input(Input::Key {
+        key: Key::Char('p'),
+        mods: Mods {
+            ctrl: true,
+            shift: true,
+            ..Default::default()
+        },
+        repeat: false,
+    });
+    client.typed("Open Settings");
+    client.key(Key::Enter, false);
+    settle_until(core, &mut [client], |c| held(c[0]).is_some());
+}
+
+/// The layouts saved, as the library on disk has them.
+fn saved_layouts(core: &Core) -> String {
+    let root = core.app().workspace.root().to_path_buf();
+    std::fs::read_to_string(root.join("layouts.json")).unwrap_or_default()
+}
+
+/// A layout's Delete in a state window acts on the layout the window painted there (1.43):
+/// another window deleting the one before it moved the rest up a place, and the press, which
+/// named a place, deleted the one after it. The server checks the list as the window painted
+/// it against the library as it is, refuses, and sends the page as it now stands; the window
+/// says why (#134).
+#[test]
+fn a_layouts_delete_in_a_state_window_acts_on_the_layout_it_painted() {
+    let (_dir, mut core) = core_with(&[("main.rs", "fn main() {}\n")]);
+    core.app_mut().save_layout("One", false, false);
+    core.app_mut().save_layout("Two", false, false);
+    let mut a = StateClient::attach(&mut core, (140, 60));
+    let mut b = StateClient::attach(&mut core, (140, 60));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    open_settings(&mut core, &mut b);
+    let shown = text_of(&b.grid);
+    assert!(shown.contains("One") && shown.contains("Two"), "{shown}");
+    open_settings(&mut core, &mut a);
+    // Window A deletes One, saying Delete to the question naming it; what that changed
+    // reaches A alone before B presses.
+    press(&mut a, Control::LayoutDelete(3));
+    settle_until(&mut core, &mut [&mut a], |c| {
+        text_of(&c[0].grid).contains("Delete the layout One?")
+    });
+    // Its Delete in the error colour, as the frame route's: what it does can't be had back.
+    let text = text_of(&a.grid);
+    let (y, line) = (text.lines().enumerate())
+        .find(|(_, line)| line.contains("[Delete]"))
+        .expect("the question's Delete");
+    let x = line[..line.find("[Delete]").unwrap()].chars().count() as u16 + 1;
+    assert_eq!(
+        a.grid.cell(x, y as u16).style.fg,
+        a.state.window.theme.error
+    );
+    click_words(&mut a, "[Delete]");
+    settle(&mut core, &mut [&mut a]);
+    let library = saved_layouts(&core);
+    assert!(
+        !library.contains("\"One\"") && library.contains("\"Two\""),
+        "{library}"
+    );
+    // B's Delete where it painted One.
+    press(&mut b, Control::LayoutDelete(3));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let library = saved_layouts(&core);
+    assert!(
+        library.contains("\"Two\""),
+        "Two was deleted for One: {library}"
+    );
+    settle_until(&mut core, &mut [&mut b], |c| {
+        text_of(&c[0].grid).contains(
+            "The layouts changed since they were drawn, so nothing was done. Choose again.",
+        )
+    });
+    let shown = text_of(&b.grid);
+    assert!(!shown.contains("One"), "the page as it now stands: {shown}");
+}
+
+/// A window from before 1.43 can't say which row it painted: a press that names one by place
+/// is refused, and nothing else is (#134).
+#[test]
+fn a_window_before_checked_rows_has_its_row_presses_refused() {
+    let (_dir, mut core) = core_with(&[("main.rs", "fn main() {}\n")]);
+    core.app_mut().save_layout("One", false, false);
+    let minor = cellix_wire::settings::ROWS_CHECKED_MINOR - 1;
+    let mut old = StateClient::attach_at(&mut core, (140, 60), minor);
+    settle(&mut core, &mut [&mut old]);
+    old.send(&ClientMsg::Command(WireCommand::OpenSettings(
+        SettingsScope::Window,
+    )));
+    settle_until(&mut core, &mut [&mut old], |c| held(c[0]).is_some());
+    // What it sends: a press at no revision.
+    let send = |old: &mut StateClient, serial, press| {
+        old.send(&ClientMsg::Act(cellix_wire::state::Act {
+            epoch: old.state.replica.epoch,
+            serial,
+            target: cellix_wire::state::SETTINGS,
+            revision: 0,
+            action: cellix_wire::state::Action::Settings(press),
+        }));
+    };
+    send(&mut old, 900, cellix_wire::settings::Press::LayoutDelete(3));
+    settle(&mut core, &mut [&mut old]);
+    assert!(
+        saved_layouts(&core).contains("\"One\""),
+        "deleted unchecked"
+    );
+    // Told in words what to do, not left with a dead button.
+    settle_until(&mut core, &mut [&mut old], |c| {
+        text_of(&c[0].grid).contains("update Cellix where this window runs")
+    });
+    let minimap = held(&old).unwrap().values.minimap;
+    send(&mut old, 901, cellix_wire::settings::Press::Minimap);
+    settle_until(&mut core, &mut [&mut old], |c| {
+        held(c[0]).is_some_and(|s| s.values.minimap != minimap)
+    });
+}
+
+/// A window of 1.43 on a workspace from before it sends no press that names a row by place,
+/// which that server couldn't check, and says what to do instead (#134).
+#[test]
+fn a_window_on_an_older_workspace_sends_no_row_press_and_says_what_to_do() {
+    let (_dir, mut core) = core_with(&[("main.rs", "fn main() {}\n")]);
+    core.app_mut().save_layout("One", false, false);
+    let mut window = StateClient::attach(&mut core, (140, 60));
+    settle(&mut core, &mut [&mut window]);
+    open_settings(&mut core, &mut window);
+    // As though its server spoke 1.42.
+    window.state.replica.minor = cellix_wire::settings::ROWS_CHECKED_MINOR - 1;
+    press(&mut window, Control::LayoutDelete(3));
+    settle(&mut core, &mut [&mut window]);
+    assert!(
+        !text_of(&window.grid).contains("Delete the layout One?"),
+        "the press went to the server"
+    );
+    assert!(saved_layouts(&core).contains("\"One\""));
+    assert!(
+        text_of(&window.grid).contains("restart the workspace to change it from here"),
+        "{}",
+        text_of(&window.grid)
+    );
+}

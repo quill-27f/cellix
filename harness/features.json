@@ -16981,5 +16981,54 @@
     "title": "The App suite's state route attaches its window as one of this version, with every minor's surfaces, through the same Link::for_minor the server uses at a client's hello (#134)",
     "test": "the_app_suites_state_route_attaches_as_a_window_of_this_version",
     "passes": true
+  },
+  {
+    "id": "settings-rows-as-painted-state",
+    "milestone": 17,
+    "title": "A Settings press naming a row by place in a state window acts only on the row painted there, checked by the server against the live list (wire 1.43, #134)",
+    "test": "a_layouts_delete_in_a_state_window_acts_on_the_layout_it_painted",
+    "passes": true
+  },
+  {
+    "id": "settings-rows-older-window",
+    "milestone": 17,
+    "title": "A state window before 1.43 has its Settings presses that name a row by place refused, and the rest taken (#134)",
+    "test": "a_window_before_checked_rows_has_its_row_presses_refused",
+    "passes": true
+  },
+  {
+    "id": "settings-rows-as-painted-frames",
+    "milestone": 17,
+    "title": "On the frame route a layout's Delete acts on the layout its page drew there, not the one that has moved into its place (#134)",
+    "test": "a_layouts_delete_acts_on_the_layout_painted_there",
+    "passes": true
+  },
+  {
+    "id": "settings-default-agent-as-painted",
+    "milestone": 17,
+    "title": "Default agent's pick of the person's runners acts on the runner painted there (#134)",
+    "test": "a_default_agent_pick_acts_on_the_runner_painted_there",
+    "passes": true
+  },
+  {
+    "id": "settings-install-as-painted",
+    "milestone": 17,
+    "title": "A language server's Install acts only while the machine still lacks it, as painted (#134)",
+    "test": "install_acts_on_the_server_as_painted",
+    "passes": true
+  },
+  {
+    "id": "settings-rows-older-workspace",
+    "milestone": 17,
+    "title": "A state window of 1.43 on an older workspace sends no Settings press that names a row by place and says to restart the workspace (#134)",
+    "test": "a_window_on_an_older_workspace_sends_no_row_press_and_says_what_to_do",
+    "passes": true
+  },
+  {
+    "id": "settings-layout-delete-asks",
+    "milestone": 17,
+    "title": "A saved layout's Delete asks first, naming it, and deletes it by name; Cancel keeps it (#134)",
+    "test": "layout_settings_rename_delete_and_start_new_workspaces",
+    "passes": true
   }
 ]

@@ -126,6 +126,9 @@ pub(super) struct Link {
     pub bindings: bool,
     /// Its client reads the workspace's problems in the shell (1.42).
     pub problems: bool,
+    /// Its client sends, with a Settings press on a row named by place, the revision of the
+    /// list it painted (1.43): one from before can't, and its such presses are refused.
+    pub rows_checked: bool,
     /// Its client reads which document and lines a refusal is about (1.30).
     pub refusals_named: bool,
     /// Its client reads the colours of code (1.31).
@@ -392,6 +395,7 @@ impl Link {
         new.programs = ProgramLink::new(minor >= PROGRAM_MINOR, display);
         new.compass = CompassLink::new(minor >= COMPASS_MINOR);
         new.settings = SettingsLink::new(minor >= SETTINGS_MINOR);
+        new.rows_checked = minor >= cellix_wire::settings::ROWS_CHECKED_MINOR;
         new
     }
 
@@ -414,6 +418,7 @@ impl Link {
             settings: SettingsLink::default(),
             bindings: false,
             problems: false,
+            rows_checked: false,
             refusals_named: false,
             colours: false,
             opens_from: false,
@@ -901,7 +906,7 @@ impl Link {
             }
             // 1.37's presses on the Settings page, from a window that draws it.
             Action::Settings(press) if self.settings.on() && id == SETTINGS => app
-                .state_settings_press(&press)
+                .state_settings_press(&press, self.rows_checked.then_some(act.revision))
                 .map_err(|why| (Outcome::Rejected, why)),
             // 1.32's presses in Compass, from a window that reads it.
             // 1.38's Open from Compass: what it opened goes to this window.

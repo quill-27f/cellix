@@ -876,6 +876,9 @@ enum Choice {
     PostAll,
     /// Take a runner out of the `agents` setting, the person having said Remove.
     RemoveAgent(usize),
+    /// Delete the saved layout of that name, the person having said Delete: by its name, so
+    /// one deleted or added elsewhere while the question stood moves nothing onto it (#134).
+    DeleteLayout(String),
     /// Removes a reply: its comment, and its place among the replies.
     DeleteReply(u32, usize),
     /// Write the review over the file there.
@@ -894,6 +897,7 @@ impl Choice {
         matches!(
             self,
             Choice::Worktree(WorktreeChoice::Discard(_) | WorktreeChoice::RemoveAnyway(_))
+                | Choice::DeleteLayout(_)
         )
     }
 
@@ -1307,6 +1311,7 @@ impl Choice {
             | Choice::DeleteComment(_)
             | Choice::PostAll
             | Choice::RemoveAgent(_)
+            | Choice::DeleteLayout(_)
             | Choice::DeleteReply(..)
             | Choice::SaveReview(_)
             | Choice::Git(_)
@@ -10254,6 +10259,7 @@ impl App {
                 }
             }),
             Choice::PostAll => self.start_bulk(checks::BulkJob::Post),
+            Choice::DeleteLayout(name) => self.delete_layout_named(&name),
             Choice::RemoveAgent(index) => {
                 if index < self.settings.agents.len() {
                     let removed = self.settings.agents.remove(index);
@@ -24106,7 +24112,9 @@ impl App {
             Key::Down | Key::Right | Key::Tab => page.step(area, 1),
             Key::Up | Key::Left | Key::BackTab => page.step(area, -1),
             Key::Enter | Key::Char(' ') => {
-                if let Some(control) = page.focused(area) {
+                if let Some(control) = page.focused(area)
+                    && self.frame_rows_as_painted(&control)
+                {
                     self.use_control(control);
                 }
             }
@@ -24145,7 +24153,9 @@ impl App {
         if on_tabs {
             self.settings_page = None;
         } else if let Some(control) = page.control_at(area, mouse.x, mouse.y) {
-            self.use_control(control);
+            if self.frame_rows_as_painted(&control) {
+                self.use_control(control);
+            }
         } else if let Some(page) = &mut self.settings_page {
             // A press in the filter puts its caret at the letter pressed.
             page.press_filter(area, (mouse.fine_x, mouse.y), &*self.view.measure);
@@ -24244,7 +24254,8 @@ impl App {
                 note = self.set_interface_size(size);
             }
             Control::LayoutDefault(i) => self.manage_layout(i, false),
-            Control::LayoutDelete(i) => self.manage_layout(i, true),
+            // It can't be undone: asked first, naming it.
+            Control::LayoutDelete(i) => self.ask_delete_layout(i),
             Control::LayoutRename(i) => self.ask("Rename layout", PromptAction::RenameLayout(i)),
             Control::SidePane(side) => {
                 self.settings.side_pane = Some(side.to_string());
@@ -25614,6 +25625,8 @@ impl App {
                     (self.view.hover, &*self.view.measure),
                     theme,
                 );
+                // What a press on a row names, as drawn here (#134).
+                page.paint_rows(values.custom_agents);
             });
             self.draw_sheet_edges(grid);
             self.draw_status(grid);
@@ -36698,6 +36711,90 @@ chmod +x terminal-browser"#,
         }
     }
 
+    /// Default agent's choice of the person's own runners acts on the one painted: another
+    /// window removing the one before it since moved the rest up a place, and the press made
+    /// the one after it the default. It does nothing and says why (#134).
+    #[test]
+    fn a_default_agent_pick_acts_on_the_runner_painted_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dir.path().into(), (170, 70));
+        let agent = |name: &str, command: &str| crate::settings::CustomAgent {
+            name: name.into(),
+            command: command.into(),
+            like: "claude".into(),
+        };
+        let bin = dir.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        for command in ["run-alpha", "run-beta"] {
+            fs::write(bin.join(command), "#!/bin/sh\n").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(bin.join(command), fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        app.side_path = Some(bin.into_os_string());
+        app.settings.agents = vec![agent("Alpha", "run-alpha"), agent("Beta", "run-beta")];
+        app.refresh_agents();
+        app.run(Command::OpenSettings);
+        app.settings_page.as_mut().unwrap().section = crate::settings_page::Section::Integrations;
+        let text = screen(&app).text();
+        assert!(text.contains("Alpha") && text.contains("Beta"), "{text}");
+        let alpha = settings_spot(&app, Control::DefaultCustom(0)).expect("Alpha offered");
+        // Another window removes Alpha.
+        app.settings.agents.remove(0);
+        app.refresh_agents();
+        click(&mut app, alpha.x + 1, alpha.y);
+        assert_ne!(
+            app.settings.ask_agent.as_deref(),
+            Some("Beta"),
+            "Beta was made the default for Alpha"
+        );
+        let text = screen(&app).text();
+        assert!(
+            text.contains(
+                "Your agents changed since they were drawn, so nothing was done. Choose again."
+            ),
+            "{text}"
+        );
+    }
+
+    /// Install acts on the server painted as missing: another window installing it since left
+    /// this page's row saying Install, and the press installed it again. It does nothing and
+    /// says why, and the row says it's there (#134).
+    #[cfg(unix)]
+    #[test]
+    fn install_acts_on_the_server_as_painted() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, machine) = stand_in_linux(&[("curl", "exit 0")]);
+        let project = dir.path().join("project");
+        fs::create_dir_all(&project).unwrap();
+        let mut app = App::new(project.clone(), (170, 70));
+        app.machine = machine;
+        app.run(Command::OpenSettings);
+        app.settings_page.as_mut().unwrap().section = crate::settings_page::Section::Editor;
+        assert!(settings_row(&app, "Markdown").contains("Install"));
+        screen(&app);
+        let markdown = server_index("Markdown");
+        let install = settings_spot(&app, Control::InstallServer(markdown)).expect("Install");
+        // Another window installs it.
+        let marksman = dir.path().join("bin/marksman");
+        fs::write(&marksman, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&marksman, fs::Permissions::from_mode(0o755)).unwrap();
+        app.handle(mouse(MouseKind::Left, install.x + 1, install.y));
+        app.handle(mouse(MouseKind::Up, install.x + 1, install.y));
+        assert!(
+            !settings_row(&app, "Markdown").contains("Installing"),
+            "installed again"
+        );
+        let text = screen(&app).text();
+        assert!(
+            text.contains("The language servers changed since they were drawn, so nothing was done. Choose again."),
+            "{text}"
+        );
+        assert!(settings_row(&app, "Markdown").contains("Found"));
+    }
+
     /// On Amazon Linux there's no Homebrew, and npm's global folder is the system's, so every
     /// Install in Settings failed: `brew install marksman` wasn't found, and `npm install -g`
     /// couldn't write without the sudo an install with no terminal can't ask for. Without
@@ -38408,8 +38505,73 @@ chmod +x terminal-browser"#,
         b.rejoin_sessions();
         assert_eq!(b.group_rects().len(), 2);
         press(&mut a, Control::LayoutDelete(3));
-        assert!(!screen(&a).text().contains("Pairing"));
+        // It asks first, naming it, its Delete in the error colour as what can't be had back
+        // (the ui-expert's review), and Cancel keeps it.
+        let asked = screen(&a);
+        assert!(asked.text().contains("Delete the layout Pairing?"));
+        let (x, y) = find(&asked, "[Delete]");
+        assert_eq!(asked.cell(x + 1, y).style.fg, a.view.theme.error);
+        let (x, y) = find(&screen(&a), "[Cancel]");
+        click(&mut a, x + 1, y);
+        assert!(screen(&a).text().contains("Pairing"));
+        press(&mut a, Control::LayoutDelete(3));
+        let (x, y) = find(&screen(&a), "[Delete]");
+        click(&mut a, x + 1, y);
+        // Gone from the list, whose rows say a saved one is yours; the status says so.
+        let text = screen(&a).text();
+        assert!(
+            !text
+                .lines()
+                .any(|l| l.contains("Pairing") && l.contains("yours")),
+            "{text}"
+        );
+        assert!(text.contains("Deleted the layout Pairing"), "{text}");
         assert_eq!(a.library().default, 0);
+    }
+
+    /// A press on a layout's Delete acts on the layout that was painted there: another window
+    /// deleting the one before it since moved the rest up a place, and the press deleted the
+    /// one after it. It does nothing, says why, and the page shows the layouts as they are
+    /// (#134).
+    #[test]
+    fn a_layouts_delete_acts_on_the_layout_painted_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = App::new(dir.path().into(), (190, 55));
+        a.run(Command::Layout(1));
+        a.save_layout("One", false, false);
+        a.save_layout("Two", false, false);
+        let mut b = App::new(dir.path().into(), (190, 55));
+        b.run(Command::ManageLayouts);
+        let text = screen(&b).text();
+        assert!(text.contains("One") && text.contains("Two"), "{text}");
+        let painted = settings_spot(&b, Control::LayoutDelete(3)).unwrap();
+        // Another window deletes One, after this one painted it.
+        a.run(Command::ManageLayouts);
+        screen(&a);
+        let one = settings_spot(&a, Control::LayoutDelete(3)).unwrap();
+        click(&mut a, one.x + 1, one.y);
+        // It can't be undone, so it asks, naming it.
+        assert!(screen(&a).text().contains("Delete the layout One?"));
+        let (x, y) = find(&screen(&a), "[Delete]");
+        click(&mut a, x + 1, y);
+        let saved = |app: &App| -> Vec<String> {
+            app.library().saved.into_iter().map(|l| l.name).collect()
+        };
+        assert_eq!(saved(&a), ["Two"]);
+        // This window's Delete on One, where it painted One.
+        click(&mut b, painted.x + 1, painted.y);
+        assert_eq!(saved(&b), ["Two"], "Two was deleted for One");
+        let text = screen(&b).text();
+        assert!(
+            text.contains(
+                "The layouts changed since they were drawn, so nothing was done. Choose again."
+            ),
+            "{text}"
+        );
+        assert!(
+            !text.contains("One"),
+            "the page shows the layouts as they are: {text}"
+        );
     }
 
     #[cfg(unix)]
