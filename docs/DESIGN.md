@@ -1832,7 +1832,9 @@ by an active scroll stay protected.
 A missing choice stays in the preference file. Settings names the bundled face
 in use until the choice is available. Font family lists installed monospaced
 faces. Interface words keep Inter. Choosing another point size also scales
-interface words and controls to keep the same proportions.
+interface words and controls to keep the same proportions. Font family's and Font size's
+pickers drop from their control, as VS Code's Settings dropdowns do: at its right
+edge, under it, or above it where the list wouldn't fit under it.
 
 Desktop imports local appearance preferences once, before reconnecting to
 workspaces. After that the gear owns the theme, code family, points, interface

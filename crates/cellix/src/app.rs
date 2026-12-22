@@ -22972,6 +22972,12 @@ impl App {
     /// its edges would stand on a sheet's line (`measures::clear_of_lines`). Go to Symbol's
     /// left line was on the file's sheet's.
     fn palette_screen(&self) -> Rect {
+        // One that drops from the control that opened it stands there.
+        if let Overlay::Palette(palette) = &self.view.overlay
+            && let Some(at) = palette.at
+        {
+            return at;
+        }
         let screen = Rect::new(0, 0, self.view.size.0, self.view.size.1);
         let area = Palette::area(screen);
         let edges = (f32::from(area.x), f32::from(area.right()));
@@ -23955,6 +23961,22 @@ impl App {
             .map_or_else(|e| format!("Couldn't save: {e}"), |()| String::new())
     }
 
+    /// Drops a picker a Settings control opens from that control, as VS Code's Settings'
+    /// dropdowns are, rather than at the window's top, where it stood over the page's own
+    /// search and far from what opened it (ui-expert, 0.39).
+    fn drop_from_control(&mut self, picker: &mut Palette, control: &Control) {
+        let area = self.sheet_area();
+        let Some(page) = self.settings_page.as_mut() else {
+            return;
+        };
+        let controls = page.controls(area);
+        if let Some((at, _)) = controls.iter().find(|(_, c)| c == control) {
+            picker.drop_from(*at, area.bottom());
+            // Lit while its picker is open, as a dropdown is, which says where it came from.
+            page.picking = Some(control.clone());
+        }
+    }
+
     fn use_control(&mut self, control: Control) {
         let mut note = String::new();
         let var = |name: &str| std::env::var(name).ok();
@@ -24015,6 +24037,7 @@ impl App {
                     .unwrap_or_default();
                 let items = families.iter().cloned().map(Item::FontFamily).collect();
                 let mut picker = Palette::asking(items, "Choose a monospace font");
+                self.drop_from_control(&mut picker, &Control::FontFamily);
                 picker.move_by(picked as isize);
                 self.view.overlay = Overlay::Palette(picker);
             }
@@ -24023,6 +24046,7 @@ impl App {
                     .map(|pt| Item::FontSize(format!("{pt} pt"), pt))
                     .collect();
                 let mut picker = Palette::asking(items, "Font size in points");
+                self.drop_from_control(&mut picker, &Control::FontSize);
                 picker.move_by((self.settings.code_font().points - 10) as isize);
                 self.view.overlay = Overlay::Palette(picker);
             }
@@ -25532,6 +25556,10 @@ impl App {
                         self.settings.ask_agent.as_deref(),
                     )),
                 custom_agents: &custom_names,
+                picking: match &self.view.overlay {
+                    Overlay::Palette(palette) if palette.at.is_some() => page.picking.clone(),
+                    _ => None,
+                },
             };
             let area = self.sheet_area();
             page.draw(

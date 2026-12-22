@@ -346,6 +346,8 @@ pub struct Values<'a> {
     /// name, in the order they were added: the Default agent row offers each after the
     /// built-ins.
     pub custom_agents: &'a [&'a str],
+    /// The control whose picker is open over the page, lit as a dropdown is while it's open.
+    pub picking: Option<Control>,
 }
 
 /// How code is laid out and coloured, each a switch in Appearance.
@@ -715,6 +717,8 @@ pub struct SettingsPage {
     pub scope: Option<Scope>,
     /// The control the keyboard is on, as an index into `controls`.
     pub focus: Option<usize>,
+    /// The control whose picker was opened last, which `Values::picking` names while it's open.
+    pub picking: Option<Control>,
     pub found: Found,
     /// What the last action did.
     pub note: String,
@@ -767,6 +771,7 @@ impl SettingsPage {
             section: Section::Appearance,
             scope: None,
             focus: None,
+            picking: None,
             found,
             note: String::new(),
             top: 0,
@@ -2188,7 +2193,7 @@ impl SettingsPage {
         if self.filtering() {
             let state = (&spots[..], values, hover, measure);
             self.draw_found(grid, page, state, theme);
-            self.draw_focus(grid, &spots, theme);
+            self.draw_focus(grid, &spots, values, theme);
             return;
         }
         self.draw_thumb(grid, area, theme);
@@ -2393,13 +2398,21 @@ impl SettingsPage {
                 self.draw_keyboard(grid, page, state, theme);
             }
         }
-        self.draw_focus(grid, &spots, theme);
+        self.draw_focus(grid, &spots, values, theme);
     }
 
-    /// The ring round the control the keyboard is on.
-    fn draw_focus(&self, grid: &mut Grid, spots: &[(Rect, Control)], theme: &Theme) {
+    /// The ring round the control the keyboard is on, but for one whose picker is open, which
+    /// is lit itself (`draw_font_setting`).
+    fn draw_focus(
+        &self,
+        grid: &mut Grid,
+        spots: &[(Rect, Control)],
+        values: &Values,
+        theme: &Theme,
+    ) {
         // A row taking new keys has its own outline: a second ring would only blur it.
         let ringed = self.focus.and_then(|f| spots.get(f));
+        let ringed = ringed.filter(|(_, c)| values.picking.as_ref() != Some(c));
         let ringed = ringed.filter(|(rect, _)| self.recording.is_none() && rect.h > 0);
         if let Some((rect, _)) = ringed {
             let ring = Bounds::inset(*rect, -0.15, -0.1);
@@ -3840,7 +3853,17 @@ fn draw_font_setting(
     );
     if field.w > 2 {
         let word = crate::context::elide(&label, f32::from(field.w - 2), measure);
+        let from = grid.paint.len();
         draw_button(grid, field, &word, false, (hover, measure), theme);
+        // While its picker is open the button has the line its field has, as a dropdown
+        // shows it's open, and says where the picker came from (ui-expert, 0.39).
+        if values.picking.as_ref() == Some(control) {
+            for paint in grid.paint.iter_mut().skip(from) {
+                if let cellix_render::Paint::Panel { border, .. } = paint {
+                    *border = Some(theme.focus);
+                }
+            }
+        }
     }
 }
 
@@ -4443,6 +4466,7 @@ mod tests {
             notify: false,
             default_agent: "auto",
             custom_agents: &[],
+            picking: None,
         }
     }
 
@@ -4697,6 +4721,7 @@ mod tests {
             notify: false,
             default_agent: "auto",
             custom_agents: &[],
+            picking: None,
         };
         let mut grid = Grid::new(AREA.w, AREA.h, theme.text);
         settings.draw(&mut grid, AREA, &values, (None, &measure), &theme);

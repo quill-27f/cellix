@@ -15609,5 +15609,12 @@
     "title": "A server older than 1.28 is sent no numbered tab key",
     "test": "a_numbered_tabs_key_is_sent_only_to_a_server_that_reads_it",
     "passes": true
+  },
+  {
+    "id": "settings-font-pickers-drop-from-their-control",
+    "milestone": 17,
+    "title": "Settings' Font family and Font size pickers drop from the control that opened them, at its right edge, above it where the list wouldn't fit under it",
+    "test": "settings_font_pickers_drop_from_their_control",
+    "passes": true
   }
 ]

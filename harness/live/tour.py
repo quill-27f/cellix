@@ -4443,7 +4443,11 @@ with scene_home.tour_root(binary) as made:
         shoot("font-picker", [*settings, ["click", ["JetBrainsMono"]]], CODE_FILE,
               size="165x53", expect="JetBrainsMono Nerd Font")
         shoot("font-points-light", [*settings, ["click", ["14 pt"]]], CODE_FILE,
-              size="165x53", background="eff1f5", expect="18 pt")
+              size="165x53", background="eff1f5", expect="17 pt")
+        # Where its list wouldn't fit under Font size, it stands above, its last row on the
+        # row above the control.
+        shoot("font-points-narrow", [*settings, ["click", ["14 pt"]]], CODE_FILE,
+              size="100x36", expect="17 pt")
         os.makedirs(f"{ROOT}/.cellix", exist_ok=True)
         with open(f"{ROOT}/.cellix/settings.json", "w") as f:
             json.dump({"font_family": "Missing Mono", "font_size": 18}, f)
