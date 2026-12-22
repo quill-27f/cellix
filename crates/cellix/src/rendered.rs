@@ -593,6 +593,10 @@ pub enum Dialect {
 impl Dialect {
     /// The dialect of a file, if it opens as a page.
     pub fn of(path: &Path) -> Option<Self> {
+        // A state window reads the same list to type a page's brackets as themselves.
+        if !cellix_core::opens_as_page(path) {
+            return None;
+        }
         match path.extension()?.to_str()? {
             "md" | "markdown" | "mdx" | "ipynb" => Some(Self::Markdown),
             "tex" | "ltx" => Some(Self::Latex),
@@ -3597,6 +3601,16 @@ pub fn hidden_prefix(line: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every extension a state window takes for a page's is one a frame opens as a page.
+    #[test]
+    fn every_page_extension_has_a_dialect() {
+        for extension in cellix_core::PAGE_EXTENSIONS {
+            let path = Path::new("paper").with_extension(extension);
+            assert!(Dialect::of(&path).is_some(), "{extension}");
+        }
+        assert_eq!(Dialect::of(Path::new("main.rs")), None);
+    }
 
     #[test]
     fn a_callout_shows_its_own_title() {

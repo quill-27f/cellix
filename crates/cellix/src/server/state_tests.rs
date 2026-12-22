@@ -878,11 +878,26 @@ fn suggestions_are_ranked_by_the_server_from_every_open_file_and_a_papers_keys()
         shown(&client).unwrap()[0],
         ("sec:intro".to_string(), SuggestionKind::Key)
     );
+    // A paper's brace is typed as itself, as on frames
+    // (`references_and_citations_complete_inside_their_braces`): none closed while the
+    // suggestions are open, none after the pick, and one typed after it isn't doubled.
+    let id = client.state.window.active().unwrap();
+    let line = |core: &Core| {
+        core.app()
+            .state_buffer(id)
+            .unwrap()
+            .text()
+            .lines()
+            .nth(2)
+            .map(str::to_string)
+    };
+    assert_eq!(line(&core).as_deref(), Some("See \\ref{sec:i"));
     client.key(Key::Tab, false);
     settle(&mut core, &mut [&mut client]);
-    let id = client.state.window.active().unwrap();
-    let text = core.app().state_buffer(id).unwrap().text();
-    assert_eq!(text.lines().nth(2), Some("See \\ref{sec:intro"));
+    assert_eq!(line(&core).as_deref(), Some("See \\ref{sec:intro"));
+    client.typed("}");
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(line(&core).as_deref(), Some("See \\ref{sec:intro}"));
 }
 
 /// A stand-in language server that offers two words wherever it's asked, says which line and

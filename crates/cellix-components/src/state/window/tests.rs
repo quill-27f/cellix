@@ -41,6 +41,11 @@ fn tab(id: ObjectId, label: &str, dirty: bool) -> Tab {
 
 /// A window of 40 × 8 cells holding all of `text` as document A, beside an unwatched B.
 fn fixture(text: &str) -> Fixture {
+    fixture_named(text, "a.txt")
+}
+
+/// As `fixture`, with document A at `path`.
+fn fixture_named(text: &str, path: &str) -> Fixture {
     let mut replica = Replica::new(&Start {
         version: VERSION,
         epoch: 2,
@@ -54,7 +59,7 @@ fn fixture(text: &str) -> Fixture {
             objects: vec![
                 Object::Shell(Shell {
                     revision: 1,
-                    tabs: vec![tab(A, "a.txt", false), tab(B, "b.txt", false)],
+                    tabs: vec![tab(A, path, false), tab(B, "b.txt", false)],
                     active: Some(A),
                     ..Shell::default()
                 }),
@@ -4548,4 +4553,49 @@ fn enter_keeps_the_indent_and_opens_a_block_between_brackets() {
         (f.shown(2), f.shown(3), f.shown(4)),
         ("fn a() {".to_string(), "    x".to_string(), "}".to_string())
     );
+}
+
+/// A bracket or quote typed is closed, a selection typed over is wrapped and stays selected
+/// inside, a closing one typed where it already stands is stepped over, Backspace takes an
+/// empty pair together, and beside a word a bracket is only itself, as a frame's editor types
+/// them (`Editor::type_char`, #134).
+#[test]
+fn brackets_and_quotes_close_wrap_and_step_over_as_typed() {
+    let mut f = fixture("word\n\n");
+    let (x, y) = (0..f.grid.height())
+        .find_map(|y| f.row(y).find("word").map(|x| (x as u16, y)))
+        .expect("the line drawn");
+    let selected = |f: &Fixture| f.window.panes[f.window.focus].selection();
+    f.press(x + 1, y);
+    f.press(x + 1, y);
+    f.key(Key::Char('"'), false);
+    assert_eq!(f.shown(0), "\"word\"");
+    assert_eq!(selected(&f), Some(((0, 1), (0, 5))), "still the word");
+    assert_eq!(edits(&f)[0], (A, 0, 4, "\"word\"".to_string()));
+
+    f.press(x, y + 1);
+    f.key(Key::Char('('), false);
+    assert_eq!(f.shown(1), "()");
+    let sent = edits(&f).len();
+    f.key(Key::Char(')'), false);
+    assert_eq!(edits(&f).len(), sent, "stepped over, nothing typed");
+    f.key(Key::Char('x'), false);
+    assert_eq!(f.shown(1), "()x");
+    f.key(Key::Left, false);
+    f.key(Key::Left, false);
+    f.key(Key::Backspace, false);
+    assert_eq!(f.shown(1), "x", "the empty pair goes together");
+
+    // Before a word, a bracket waits to be closed by hand.
+    f.key(Key::Char('['), false);
+    assert_eq!(f.shown(1), "[x");
+
+    // In a file a frame opens as a page, prose or a paper, each is typed as itself.
+    for path in ["notes.md", "paper.tex"] {
+        let mut f = fixture_named("see \n", path);
+        f.key(Key::End, false);
+        f.key(Key::Char('('), false);
+        f.key(Key::Char('"'), false);
+        assert_eq!(f.shown(0), "see (\"", "{path}");
+    }
 }

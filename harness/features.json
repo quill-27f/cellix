@@ -16953,5 +16953,12 @@
     "title": "A command with a tab inside shows it as a mark and its card takes Allow (0.39.2)",
     "test": "a_command_with_a_tab_inside_shows_it_and_takes_allow",
     "passes": true
+  },
+  {
+    "id": "state-brackets-close",
+    "milestone": 17,
+    "title": "In a state window a typed bracket or quote is closed, wraps a selection, steps over a closing one already there, and Backspace takes an empty pair, as on frames (#134)",
+    "test": "brackets_and_quotes_close_wrap_and_step_over_as_typed",
+    "passes": true
   }
 ]

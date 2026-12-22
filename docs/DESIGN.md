@@ -6138,6 +6138,16 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   one on a line of its own with the caret in the line between, as the frame route's
   `Editor::newline` does. The edit is one `Action::Edit`, shown at once like any typing; only
   where the caret goes differs. The window doesn't read `.editorconfig`: the level is Tab's.
+- **Brackets and quotes pair as they're typed.** A bracket or quote typed in a pane is
+  closed, wraps a selection (which stays selected inside), and a closing one typed where the
+  same one stands steps over it, sending nothing; Backspace between an empty pair takes both.
+  Beside a word a quote is an apostrophe and a bracket only itself, as `Editor::type_char`
+  has it. A wrap whose selection's middle isn't held types over it, as before pairs, rather
+  than wait for lines it would only put back. In a file a frame opens as a page (prose, a
+  paper, a table: `cellix_core::PAGE_EXTENSIONS`, the list `rendered::Dialect::of` keeps to)
+  each is typed as itself, as `type_char` pairs only off a page: a paper's `\ref{` stays open
+  while its labels are offered and after one is picked. The window goes by the extension
+  alone; a frame also opens a page of definitions, or a large one, as code and pairs there.
 - **Opening what a program's output names (1.33).** A Ctrl or Cmd press on the side pane's
   program opens what its output names there, as a Ctrl+press does on frames, even in a
   program that takes the mouse. The window reads the words (`ProgramPart::named_at`) with

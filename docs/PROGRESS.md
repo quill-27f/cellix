@@ -7293,3 +7293,11 @@ Next: the client's own side (its stop gives up on a terminal nobody reads, keepi
 - int-040's batch 12 and main at d3d14c94. By hand: app.rs, server.rs, harness/x, the ledger entry by entry; Review's presses and buttons-drawn moved beside its drawing in cellix-components (claude-surfaces), and so did To-dos' row presses and folded sub-tasks (claude-panels).
 - Eight Desktop features of 0.40 had no `"where": "desktop"`; the label check added in 0.39.2 found them.
 - Known: 0.39.2's to-do tests can't pass on the state route, since a state window doesn't draw the To-dos list yet (#134), as batch 12's own can't.
+
+## 2026-12-22 · Brackets and quotes pair in a state window (claude-state)
+
+- A #134 gap from claude-gate's list (`brackets_close_and_step_over`, `a_selection_is_wrapped_in_quotes`, `backspace_removes_an_empty_pair`): a state window typed brackets and quotes as plain letters. Now they close, wrap a selection, step over a closing one already there, and Backspace takes an empty pair, as `Editor::type_char` and `backspace` do. In `window/typing.rs`; `edit_placing` now takes the selection to leave inside what was put in.
+- Test `brackets_and_quotes_close_wrap_and_step_over_as_typed` (ledger `state-brackets-close`), red before. No tour: nothing is drawn differently.
+- The first verify failed `suggestions_are_ranked_by_the_server_from_every_open_file_and_a_papers_keys`: `\ref{` typed in a paper got a closing brace. The test was right: a frame opens a `.tex` as a page, and `Editor::type_char` pairs only off a page, so there the brace stays open while the labels are offered and after one is picked. The window now types a page's brackets and quotes as themselves, by `cellix_core::PAGE_EXTENSIONS` (which `Dialect::of` now keeps to, and `every_page_extension_has_a_dialect` holds in step). Both routes now assert the brace in the test: `references_and_citations_complete_inside_their_braces` on frames, the suggestions test on the state route (open, picked, then a `}` typed by hand isn't doubled).
+- Unverified: a wrap over a selection whose middle isn't held types over it rather than waiting for its lines. A page of definitions or a large page, which frames open as code and pair in, isn't paired in a state window.
+- Next: #153's foot once the bar-end fix is in int-040; otherwise more #134 gaps off the bar.

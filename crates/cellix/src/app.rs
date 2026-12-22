@@ -54469,10 +54469,25 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         app.run(Command::Move(cellix_input::Direction::LineEnd, false));
         typed(&mut app, "\\ref{");
         assert!(offered(&app, "sec:intro"), "the label is offered");
+        // A paper's brace is typed as itself, not closed (`Editor::type_char` pairs only
+        // off a page): a state window must leave it so too.
+        let first = |app: &App| {
+            app.active_text()
+                .unwrap()
+                .lines()
+                .next()
+                .map(str::to_string)
+        };
+        assert_eq!(first(&app).as_deref(), Some("See \\ref{"));
         enter(&mut app);
         typed(&mut app, " \\cite{kn");
         assert!(offered(&app, "knuth84"), "the key is offered");
         enter(&mut app);
+        assert_eq!(
+            first(&app).as_deref(),
+            Some("See \\ref{sec:intro \\cite{knuth84"),
+            "no brace closed, none doubled"
+        );
         let text = app.active_text().unwrap();
         assert!(text.contains("\\ref{sec:intro"), "{text}");
         assert!(text.contains("\\cite{knuth84"), "{text}");
