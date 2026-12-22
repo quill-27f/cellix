@@ -79,7 +79,7 @@ time.sleep(300)' "$SCCACHE_SERVER_PORT" > /dev/null 2>&1 < /dev/null &
       echo $! >> "{self.root}/strangers"
       exit 0
     fi
-    ( python3 -I "{server}" "$SCCACHE_SERVER_PORT" > /dev/null 2>&1 < /dev/null & )
+    ( python3 -I "{server}" "$SCCACHE_SERVER_PORT" ${{CELLIX_FAKE_RSS_MARK:-}} > /dev/null 2>&1 < /dev/null & )
     exit 0 ;;
   --show-stats) exit 0 ;;
   --stop-server)
@@ -90,7 +90,7 @@ esac
 """)
         os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
 
-    def run_guard(self, **extra):
+    def run_guard(self, *, args=(), job_words=None, **extra):
         env = {k: v for k, v in os.environ.items()
                if not k.startswith("CELLIX_GUARD") and k not in ("CI", "RUSTC_WRAPPER")
                and not k.startswith("SCCACHE") and k != "CELLIX_SCCACHE"}
@@ -100,7 +100,7 @@ esac
         job = ('echo "wrapper=${RUSTC_WRAPPER:-} dir=${SCCACHE_DIR:-} size=${SCCACHE_CACHE_SIZE:-}'
                f' idle=${{SCCACHE_IDLE_TIMEOUT:-}} pgid=$(ps -o pgid= -p $$ | tr -d " ")" >> "{self.calls}" # cargo')
         return subprocess.run(
-            ["bash", GUARD, "--label", "t", "--", "sh", "-c", job],
+            ["bash", GUARD, *args, "--label", "t", "--", "sh", "-c", job_words or job],
             cwd=self.root, env=env, capture_output=True, text=True, timeout=120)
 
     def lines(self):
@@ -137,6 +137,26 @@ esac
         self.assertIn("sccache --stop-server", " ".join(self.lines()))
         self.assertFalse(os.path.exists(os.path.join(self.root, "server")))
         self.assertIn(f"server-pgid={job_group}", self.lines())
+
+    def test_a_server_over_the_budget_stops_the_job_and_ends_with_it(self):
+        # The real sccache's server forks itself off and its client exits: it runs on in the
+        # job's group under launchd, with every rustc it starts, so the budget counts it by the
+        # group, not by who its parent was (claude-harness's review; its fake `ps` says the
+        # server is resident at 400 MB under a 200 MB budget).
+        self.fake_sccache()
+        mark = f"sccache-server-{os.getpid()}"
+        rss = os.path.join(QUIET, "rss")
+        done = self.run_guard(
+            args=("--mem-mb", "200"),
+            job_words=f'sleep 30; echo "wrapper=$RUSTC_WRAPPER" >> "{self.calls}" # cargo',
+            CELLIX_FAKE_RSS_MARK=mark, CELLIX_FAKE_RSS_KB=str(400 << 10),
+            PATH=os.pathsep.join([rss, QUIET, self.fakes, SYSTEM]))
+        self.assertEqual(done.returncode, 137, done.stderr)
+        self.assertIn("over memory budget", done.stderr)
+        # The group's stop ended the server: nothing listens where it did.
+        port = [l for l in self.lines() if l.startswith("sccache --start-server")][0].split()[2]
+        self.assertEqual(subprocess.run(["lsof", "-nP", f"-iTCP:{port[5:]}", "-sTCP:LISTEN", "-t"],
+                                        capture_output=True, text=True).stdout.strip(), "")
 
     def test_a_server_that_never_comes_up_leaves_the_job_building_without_the_cache(self):
         # --show-stats says yes with no server (claude-harness), so the port is what's looked at.
