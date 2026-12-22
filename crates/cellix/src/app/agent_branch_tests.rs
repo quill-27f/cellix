@@ -47,12 +47,8 @@ fn repository() -> (tempfile::TempDir, PathBuf) {
 /// A stand-in for Codex that runs `work` in the folder it's started in, then waits.
 fn stand_in(dir: &Path, work: &str) -> String {
     let fake = dir.join("fake-codex");
-    fs::write(&fake, format!("#!/bin/sh\n{work}\nexec sleep 60\n")).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::test_program::write_program(&fake, format!("#!/bin/sh\n{work}\nexec sleep 60\n"))
+        .unwrap();
     fake.display().to_string()
 }
 

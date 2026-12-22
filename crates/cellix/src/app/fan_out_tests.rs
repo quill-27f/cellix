@@ -52,16 +52,14 @@ struct Roles {
 /// An approved harness with its lead, reviewer and tester open in stand-ins, each having said
 /// it's ready, and Manage harness closed again.
 fn opened(dir: &Path, root: &Path) -> (App, Roles) {
-    use std::os::unix::fs::PermissionsExt;
     approved_with_roles(root);
     let mut app = App::new(root.to_path_buf(), (150, 60));
     app.agents.pretend_installed(&["claude", "codex"]);
     let typed = dir.join("typed");
     std::fs::create_dir_all(&typed).unwrap();
     let fake_agent = dir.join("fake-agent");
-    std::fs::write(&fake_agent, fake(&typed)).unwrap();
+    crate::test_program::write_program(&fake_agent, fake(&typed)).unwrap();
     let fake = fake_agent;
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
     app.agent_program = Some(fake.display().to_string());
     app.team.quiet = Duration::from_millis(100);
     // The lead from its role, as a person opens it, then the reviewer and the tester from

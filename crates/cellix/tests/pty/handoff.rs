@@ -19,9 +19,7 @@ pub(super) struct Machines {
 }
 
 fn executable(path: &Path, script: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::write(path, script).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_program::write_program(path, script).unwrap();
 }
 
 pub(super) fn git(dir: &Path, args: &[&str]) -> String {

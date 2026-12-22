@@ -2397,10 +2397,9 @@ fn windows_see_each_other_come_and_go() {
 /// A stand-in for the Cellix a restart starts, saying it's `version`: a new file each time, as
 /// an installer leaves.
 fn install(program: &std::path::Path, version: &str) {
-    use std::os::unix::fs::PermissionsExt;
     let fresh = program.with_extension("new");
-    std::fs::write(&fresh, format!("#!/bin/sh\necho 'cellix {version}'\n")).unwrap();
-    std::fs::set_permissions(&fresh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_program::write_program(&fresh, format!("#!/bin/sh\necho 'cellix {version}'\n"))
+        .unwrap();
     std::fs::rename(&fresh, program).unwrap();
 }
 

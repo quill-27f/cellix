@@ -1,5 +1,8 @@
 //! Checks the shipped Claude Code plugin, since no build step touches it.
 
+#[path = "../src/test_program.rs"]
+mod test_program;
+
 use std::path::Path;
 
 fn plugin_file(path: &str) -> String {
@@ -104,7 +107,6 @@ fn the_mod_passes_its_own_tests_in_claude_code() {
 #[test]
 #[cfg(unix)]
 fn the_opencode_plugin_hands_its_events_to_cellix() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let calls = dir.path().join("calls");
     std::fs::create_dir(&calls).unwrap();
@@ -113,8 +115,7 @@ fn the_opencode_plugin_hands_its_events_to_cellix() {
         "#!/bin/sh\nf=$(mktemp '{}/call.XXXXXX')\necho \"$*\" > \"$f\"\ncat >> \"$f\"\n",
         calls.display()
     );
-    std::fs::write(&stand_in, script).unwrap();
-    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_program::write_program(&stand_in, script).unwrap();
     // As a module of its own, which is how OpenCode reads it.
     let plugin = dir.path().join("cellix.mjs");
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("integrations/opencode/cellix.js");

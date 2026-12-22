@@ -422,15 +422,13 @@ fn an_offered_proposal_opens_on_the_review_with_its_reasons() {
 /// line, to the file this returns.
 #[cfg(unix)]
 fn stand_in(app: &mut App, dir: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let heard = dir.join("heard.txt");
     let fake = dir.join("agent");
     let script = format!(
         "#!/bin/sh\nprintf '%s\\n' started \"$@\" > '{0}.part'\nmv '{0}.part' '{0}'\nsleep 9\n",
         heard.display()
     );
-    fs::write(&fake, script).unwrap();
-    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_program::write_program(&fake, script).unwrap();
     app.agent_program = Some(fake.display().to_string());
     heard
 }

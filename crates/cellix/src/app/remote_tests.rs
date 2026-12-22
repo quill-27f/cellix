@@ -116,12 +116,7 @@ fn stand_in_for(dir: &Path, program: &str) {
          while IFS= read -r line; do printf '%s\\n' \"$line\"; done < '{rec}.out.'$n\n",
         rec = record.display(),
     );
-    fs::write(&record, script).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&record, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::test_program::write_program(&record, script).unwrap();
 }
 
 /// What the stand-in prints on its `run`th run.
@@ -1285,12 +1280,7 @@ fn holding_stand_in(dir: &Path, answer: &str) {
         go = dir.join("go").display(),
         out = out.display(),
     );
-    fs::write(&record, script).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&record, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::test_program::write_program(&record, script).unwrap();
 }
 
 /// How many runs the holding stand-in has had: a folder each, made whole or not at all, as
@@ -1651,16 +1641,7 @@ fn validate_all_takes_only_the_kind_the_pill_lists() {
 fn the_default_agent_row_offers_a_runner_and_keeps_its_name() {
     let (dir, mut app) = project();
     let script = "#!/bin/sh\nexec sleep 30\n";
-    fs::write(dir.path().join("bin/claude-ds"), script).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(
-            dir.path().join("bin/claude-ds"),
-            fs::Permissions::from_mode(0o755),
-        )
-        .unwrap();
-    }
+    crate::test_program::write_program(&dir.path().join("bin/claude-ds"), script).unwrap();
     app.settings.agents.push(crate::settings::CustomAgent {
         name: "Claude (DeepSeek)".to_string(),
         command: "claude-ds".to_string(),
@@ -1694,20 +1675,11 @@ fn the_default_agent_row_offers_a_runner_and_keeps_its_name() {
 fn the_your_agents_card_lists_adds_edits_and_removes_runners() {
     let (dir, mut app) = project();
     for name in ["claude-ds", "codex-fast"] {
-        fs::write(
-            dir.path().join(format!("bin/{name}")),
+        crate::test_program::write_program(
+            &dir.path().join(format!("bin/{name}")),
             "#!/bin/sh\nexec sleep 30\n",
         )
         .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(
-                dir.path().join(format!("bin/{name}")),
-                fs::Permissions::from_mode(0o755),
-            )
-            .unwrap();
-        }
     }
     app.settings.agents.push(crate::settings::CustomAgent {
         name: "Claude (DeepSeek)".to_string(),
@@ -1856,20 +1828,11 @@ fn the_add_agent_forms_raised_add_answers_where_it_is_painted() {
 #[test]
 fn the_add_agent_dialog_lists_what_a_runner_works_like_and_picks_by_a_press() {
     let (dir, mut app) = project();
-    fs::write(
-        dir.path().join("bin/claude-ds"),
+    crate::test_program::write_program(
+        &dir.path().join("bin/claude-ds"),
         "#!/bin/sh\nexec sleep 30\n",
     )
     .unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(
-            dir.path().join("bin/claude-ds"),
-            fs::Permissions::from_mode(0o755),
-        )
-        .unwrap();
-    }
     app.settings.agents.push(crate::settings::CustomAgent {
         name: "Claude Code (DeepSeek)".to_string(),
         command: "claude-ds".to_string(),
@@ -2265,12 +2228,7 @@ fn provider_project(state: serde_json::Value) -> (TempDir, App) {
         1,
     );
     let bin = dir.path().join("bin").join("claude");
-    fs::write(&bin, script).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::test_program::write_program(&bin, script).unwrap();
     let folder = dir.path().join(".shared-doc");
     fs::create_dir_all(folder.join("prompts")).unwrap();
     fs::write(folder.join("state.json"), state.to_string()).unwrap();

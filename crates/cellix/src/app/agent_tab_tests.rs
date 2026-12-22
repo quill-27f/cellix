@@ -42,12 +42,7 @@ fn mouse(kind: MouseKind, x: u16, y: u16) -> Event {
 fn stand_in(dir: &Path, title: &str) -> String {
     let fake = dir.join("fake-agent");
     let script = format!("#!/bin/sh\nprintf '\\033]0;{title}\\007'\nexec sleep 30\n");
-    fs::write(&fake, script).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::test_program::write_program(&fake, script).unwrap();
     fake.display().to_string()
 }
 

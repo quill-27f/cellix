@@ -86,6 +86,10 @@ mod spell;
 mod tasks;
 mod team_core;
 mod terminal;
+#[cfg(test)]
+pub(crate) mod test_program;
+#[cfg(all(test, unix))]
+mod test_program_tests;
 mod theme;
 mod threads;
 mod timeline;

@@ -443,7 +443,6 @@ pub(super) mod tests {
     /// one a line, to the file this returns.
     #[cfg(unix)]
     pub(in crate::app) fn stand_in(app: &mut App, dir: &Path, name: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let heard = dir.join(format!("{name}.txt"));
         let fake = dir.join(name);
         // Written whole and then moved into place: `printf` may write a line at a time, and
@@ -452,8 +451,7 @@ pub(super) mod tests {
             "#!/bin/sh\nprintf '%s\\n' started \"$@\" > '{0}.part'\nmv '{0}.part' '{0}'\nsleep 9\n",
             heard.display()
         );
-        fs::write(&fake, script).unwrap();
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write_program(&fake, script).unwrap();
         app.agent_program = Some(fake.display().to_string());
         heard
     }

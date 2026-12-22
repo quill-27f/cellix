@@ -16953,5 +16953,12 @@
     "title": "A command with a tab inside shows it as a mark and its card takes Allow (0.39.2)",
     "test": "a_command_with_a_tab_inside_shows_it_and_takes_allow",
     "passes": true
+  },
+  {
+    "id": "stand-in-programs-never-busy",
+    "milestone": 17,
+    "title": "A stand-in program a test writes or copies and then runs is never \"Text file busy\" on Linux: no handle to it is ever open for writing in the test process (0.40, #160)",
+    "test": "a_program_written_here_starts_while_other_threads_start_theirs",
+    "passes": true
   }
 ]

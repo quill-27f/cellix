@@ -1259,13 +1259,7 @@ fn every_floating_card_keeps_24_px_inside_its_edges() {
     app.linger = Linger::Settled;
     let bin = dir.path().join("bin");
     fs::create_dir(&bin).unwrap();
-    fs::write(bin.join("claude"), "#!/bin/sh\nexit 0\n").unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let ready = fs::Permissions::from_mode(0o755);
-        fs::set_permissions(bin.join("claude"), ready).unwrap();
-    }
+    crate::test_program::write_program(&bin.join("claude"), "#!/bin/sh\nexit 0\n").unwrap();
     app.side_path = Some(bin.into_os_string());
     app.run(Command::AskAgent);
     let (left, right) = sides(&app, "Ask Claude");
@@ -1518,12 +1512,7 @@ fn every_tip_under_a_bar_stands_10_px_under_its_line_under_its_control() {
 fn a_pane_tabs_tip_stands_inside_the_pane_from_the_tabs_start() {
     let (dir, mut app) = project((150, 40));
     let fake = dir.path().join("fake-agent");
-    fs::write(&fake, "#!/bin/sh\nexec sleep 30\n").unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::test_program::write_program(&fake, "#!/bin/sh\nexec sleep 30\n").unwrap();
     app.agent_program = Some(fake.display().to_string());
     app.open_agent("claude");
     let index = app.dock.sessions.len() - 1;

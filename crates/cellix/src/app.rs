@@ -35956,14 +35956,12 @@ mod tests {
     fn pane_browser_app() -> (TempDir, App) {
         let (dir, mut app, _log) = browser_app("<h1>hi</h1>\n", "page.html");
         let program = dir.path().join("terminal-browser");
-        fs::write(
+        crate::test_program::write_program(
             &program,
             "#!/bin/sh\nprintf 'showing %s' \"$(basename \"$2\")\"\n\
              printf '\\033_Ga=T,f=24,s=1,v=1,i=1,p=1,C=1,q=2;AQID\\033\\\\'\nsleep 30\n",
         )
         .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
         app.settings.browser = Some(vec![program.display().to_string()]);
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
         (dir, app)
@@ -36074,7 +36072,7 @@ mod tests {
         // whether it was told where to find Cellix.
         let program = dir.path().join("dist").join("bin").join("terminal-browser");
         fs::create_dir_all(program.parent().unwrap()).unwrap();
-        fs::write(
+        crate::test_program::write_program(
             &program,
             format!(
                 "#!/bin/sh\n[ \"$TERMINAL_BROWSER_TERMINAL_SOCKET\" = '{}' ] && found=yes\n\
@@ -36084,8 +36082,6 @@ mod tests {
             ),
         )
         .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
         let caller = json!({"pid": std::process::id(), "cwd": "/"});
         let command = [
             program.display().to_string(),
@@ -36522,13 +36518,7 @@ chmod +x terminal-browser"#,
         let installs = format!(
             "#!/bin/sh\nmkdir -p \"$HOME/.local/bin\" && printf '#!/bin/sh\\n' > {program} && chmod +x {program}\n"
         );
-        fs::write(bin.join("install-jdtls"), installs).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = fs::Permissions::from_mode(0o755);
-            fs::set_permissions(bin.join("install-jdtls"), mode).unwrap();
-        }
+        crate::test_program::write_program(&bin.join("install-jdtls"), installs).unwrap();
         app.machine = Machine {
             os: std::env::consts::OS,
             arch: std::env::consts::ARCH,
@@ -36591,7 +36581,6 @@ chmod +x terminal-browser"#,
     /// installs or fetches.
     #[cfg(unix)]
     fn stand_in_linux(programs: &[(&str, &str)]) -> (TempDir, Machine) {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let (bin, home) = (dir.path().join("bin"), dir.path().join("home"));
         fs::create_dir_all(&bin).unwrap();
@@ -36602,8 +36591,7 @@ chmod +x terminal-browser"#,
                 "#!/bin/sh\necho \"{name} $*\" >> '{}'\n{body}\n",
                 log.display()
             );
-            fs::write(bin.join(name), script).unwrap();
-            fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_program::write_program(&bin.join(name), script).unwrap();
         }
         for tool in ["mkdir", "mktemp", "chmod", "mv", "rm"] {
             let real = ["/bin", "/usr/bin"]
@@ -38663,16 +38651,11 @@ chmod +x terminal-browser"#,
         // A stand-in for loginctl, which notes who it was asked about.
         let noted = dir.path().join("lingering");
         let fake = dir.path().join("fake-loginctl");
-        fs::write(
+        crate::test_program::write_program(
             &fake,
             format!("#!/bin/sh\necho \"$@\" > {}\n", noted.display()),
         )
         .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
-        }
         app.linger_command = vec![fake.display().to_string(), "enable-linger".to_string()];
         assert!(
             !screen(&app).text().contains("stop when you disconnect"),
@@ -40038,12 +40021,8 @@ chmod +x terminal-browser"#,
         );
         // A stand-in for the agent's program, which says how it was started.
         let fake = dir.path().join("fake-agent");
-        fs::write(&fake, "#!/bin/sh\necho \"started with $*\"; sleep 9\n").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        crate::test_program::write_program(&fake, "#!/bin/sh\necho \"started with $*\"; sleep 9\n")
+            .unwrap();
         app.agent_program = Some(fake.display().to_string());
         app.rejoin_sessions();
 
@@ -40120,11 +40099,8 @@ chmod +x terminal-browser"#,
         codex_rollout(home.path(), "elsewhere", Path::new("/elsewhere"), "user", 5);
         codex_rollout(home.path(), "stale", root, "user", 7200);
         let fake = root.join("fake-agent");
-        fs::write(&fake, "#!/bin/sh\necho \"started with $*\"; sleep 9\n").unwrap();
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        crate::test_program::write_program(&fake, "#!/bin/sh\necho \"started with $*\"; sleep 9\n")
+            .unwrap();
         app.agent_program = Some(fake.display().to_string());
         app.codex_home = Some(home.path().to_path_buf());
         app.rejoin_sessions();
@@ -40184,11 +40160,8 @@ chmod +x terminal-browser"#,
             Some("f2946a26"),
         );
         let fake = dir.path().join("fake-agent");
-        fs::write(&fake, "#!/bin/sh\necho \"started with $*\"; sleep 9\n").unwrap();
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        crate::test_program::write_program(&fake, "#!/bin/sh\necho \"started with $*\"; sleep 9\n")
+            .unwrap();
         app.agent_program = Some(fake.display().to_string());
         app.rejoin_sessions();
         let (x, y) = find(&screen(&app), "[Resume]");
@@ -40206,11 +40179,8 @@ chmod +x terminal-browser"#,
         left_stopped(dir.path(), "Codex", "first\r\n", Some("one-1"));
         left_stopped(dir.path(), "Claude Code", "second\r\n", Some("two-2"));
         let fake = dir.path().join("fake-agent");
-        fs::write(&fake, "#!/bin/sh\necho \"started with $*\"; sleep 9\n").unwrap();
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        crate::test_program::write_program(&fake, "#!/bin/sh\necho \"started with $*\"; sleep 9\n")
+            .unwrap();
         app.agent_program = Some(fake.display().to_string());
         app.rejoin_sessions();
         assert_eq!(app.stopped_count(), 2);
@@ -44678,9 +44648,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     #[cfg(unix)]
     fn fake_latex(dir: &Path, reply: &str) -> Vec<String> {
         let script = dir.join("latex.sh");
-        fs::write(&script, format!("#!/bin/sh\n{reply}\n")).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write_program(&script, format!("#!/bin/sh\n{reply}\n")).unwrap();
         vec![script.display().to_string()]
     }
 
@@ -44833,9 +44801,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         fs::write(dir.path().join("paper.tex"), source).unwrap();
         let mut app = App::new(dir.path().to_path_buf(), (150, 40));
         let script = dir.path().join("latex.sh");
-        fs::write(&script, "#!/bin/sh\necho 'first line of the log'\necho 'paper.tex:3: Undefined control sequence'\nexit 1\n").unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write_program(&script, "#!/bin/sh\necho 'first line of the log'\necho 'paper.tex:3: Undefined control sequence'\nexit 1\n").unwrap();
         app.settings.latex_engine = Some(vec![script.display().to_string()]);
         app.open(&dir.path().join("paper.tex")).unwrap();
         app.run(Command::BuildPdf);
@@ -46240,7 +46206,6 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     /// asked to the file it returns and answers in a word.
     #[cfg(unix)]
     fn side_stand_in(app: &mut App, dir: &Path) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let bin = dir.join("side-bin");
         fs::create_dir_all(&bin).unwrap();
         let prompt = dir.join("side-prompt.txt");
@@ -46248,8 +46213,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             "#!/bin/sh\n/bin/cat > '{}'\nprintf '%s\\n' '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Short.\"}}'\n",
             prompt.display()
         );
-        fs::write(bin.join("claude"), script).unwrap();
-        fs::set_permissions(bin.join("claude"), fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write_program(&bin.join("claude"), script).unwrap();
         app.side_path = Some(bin.into_os_string());
         prompt
     }
@@ -54501,7 +54465,6 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     /// script. Every run of each is counted in a file named for it.
     #[cfg(unix)]
     fn fake_tex(dir: &Path, tools: &[(&str, &str)]) -> Vec<String> {
-        use std::os::unix::fs::PermissionsExt;
         let bin = dir.join("texbin");
         fs::create_dir_all(&bin).unwrap();
         for (name, body) in tools {
@@ -54509,8 +54472,8 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             // A probe, below, starts it without counting a run.
             let count =
                 format!("[ \"$1\" = --cellix-probe ] && exit 0\necho \"$@\" >> {name}.runs");
-            fs::write(&script, format!("#!/bin/sh\n{count}\n{body}\n")).unwrap();
-            fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_program::write_program(&script, format!("#!/bin/sh\n{count}\n{body}\n"))
+                .unwrap();
         }
         // On Linux a thread of another test that forks while a script is still open for
         // writing holds it open in its child until that child's exec, and starting the script
@@ -58756,7 +58719,6 @@ while True:
 #[cfg(all(test, unix))]
 #[test]
 fn a_job_whose_host_launch_has_an_unknown_outcome_isnt_started_again() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("project");
     std::fs::create_dir(&root).unwrap();
@@ -58769,7 +58731,7 @@ fn a_job_whose_host_launch_has_an_unknown_outcome_isnt_started_again() {
     // 4 s had its job started here, as a busy machine showed.
     let host = dir.path().join("host");
     let done = dir.path().join("done");
-    std::fs::write(
+    crate::test_program::write_program(
         &host,
         format!(
             "#!/bin/sh\necho launched >> '{}'\nsleep 4\nperl -e 'use Fcntl qw(:flock); \
@@ -58780,7 +58742,6 @@ fn a_job_whose_host_launch_has_an_unknown_outcome_isnt_started_again() {
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&host, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut app = App::new(root.clone(), (100, 30));
     app.host_program = Some(host);
     app.host_wait = std::time::Duration::from_secs(20);

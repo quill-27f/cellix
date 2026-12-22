@@ -1,3 +1,6 @@
+#[path = "../src/test_program.rs"]
+mod test_program;
+
 use std::process::Command;
 
 #[test]
@@ -545,7 +548,7 @@ fn a_folders_broker_starts_agents_after_an_upgrade_took_its_program() {
     let root = root.canonicalize().unwrap();
     // The version that was installed when the broker started.
     let installed = old.join("cellix");
-    std::fs::copy(env!("CARGO_BIN_EXE_cellix"), &installed).unwrap();
+    crate::test_program::copy_program(env!("CARGO_BIN_EXE_cellix").as_ref(), &installed).unwrap();
     // The version an upgrade put on PATH.
     let upgraded = std::path::Path::new(env!("CARGO_BIN_EXE_cellix"))
         .parent()
@@ -915,7 +918,7 @@ fn a_window_replaces_a_broker_whose_program_an_upgrade_took() {
     }
     let root = root.canonicalize().unwrap();
     let installed = old.join("cellix");
-    std::fs::copy(env!("CARGO_BIN_EXE_cellix"), &installed).unwrap();
+    crate::test_program::copy_program(env!("CARGO_BIN_EXE_cellix").as_ref(), &installed).unwrap();
     let mut stale = start_broker(&installed, &root, &home);
     wait_broker(&mut stale.0, &root);
     std::fs::remove_dir_all(&old).unwrap();
@@ -2889,7 +2892,6 @@ fn an_imported_methodology_carries_its_gates_and_capability_requirements_between
 #[cfg(unix)]
 fn harness_discovers_only_native_metadata_and_keeps_account_identity_private() {
     use serde_json::Value;
-    use std::os::unix::fs::PermissionsExt;
     let temp = tempfile::tempdir().unwrap();
     let workspace = temp.path().join("workspace");
     let nested = workspace.join("nested");
@@ -2901,8 +2903,7 @@ fn harness_discovers_only_native_metadata_and_keeps_account_identity_private() {
     std::fs::create_dir(&bin).unwrap();
     let trace = temp.path().join("requests");
     let executable = |path: &std::path::Path, body: &str| {
-        std::fs::write(path, body).unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write_program(path, body).unwrap();
     };
     executable(
         &bin.join("codex"),
@@ -3177,7 +3178,7 @@ fn task_guidance_loads_one_selected_versioned_methodology_including_portable_ext
 #[test]
 #[cfg(unix)]
 fn project_provider_config_directories_never_start_a_native_probe() {
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::os::unix::fs::symlink;
     let temp = tempfile::tempdir().unwrap();
     let outer = temp.path().join("project");
     let inner = outer.join("nested");
@@ -3196,12 +3197,11 @@ fn project_provider_config_directories_never_start_a_native_probe() {
     let marker = temp.path().join("started");
     for name in ["codex", "claude"] {
         let file = bin.join(name);
-        std::fs::write(
+        crate::test_program::write_program(
             &file,
             b"#!/bin/sh\nprintf invoked >> \"$CELLIX_TEST_MARKER\"\nexit 1\n",
         )
         .unwrap();
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     let probe = |provider: &str, var: &str, location: &std::path::Path| {
         let out = Command::new(env!("CARGO_BIN_EXE_cellix"))

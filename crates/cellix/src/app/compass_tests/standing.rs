@@ -288,7 +288,6 @@ fn a_scouts_suggestion_becomes_a_planned_run_with_one_press() {
 #[cfg(unix)]
 #[test]
 fn scout_the_literature_starts_an_agent_whose_files_fill_the_suggestions() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = study();
     fs::remove_file(dir.path().join("runs/suggestions.json")).unwrap();
     let bin = dir.path().join("bin");
@@ -296,9 +295,7 @@ fn scout_the_literature_starts_an_agent_whose_files_fill_the_suggestions() {
     let agent = bin.join("claude");
     // A stand-in for the person's agent: given the scouting steps as its first argument, it
     // writes what a scout writes and says so; anything else, it says what it got.
-    fs::write(
-        &agent,
-        r#"#!/bin/sh
+    crate::test_program::write_program(&agent, r#"#!/bin/sh
 for last do :; done
 case "$last" in
   "Scout the literature"*)
@@ -307,10 +304,7 @@ case "$last" in
   *) printf 'argv: %s\n' "$last" ;;
 esac
 while IFS= read -r line; do printf 'got: %s\n' "$line"; done
-"#,
-    )
-    .unwrap();
-    fs::set_permissions(&agent, fs::Permissions::from_mode(0o755)).unwrap();
+"#).unwrap();
     let mut app = App::new(dir.path().to_path_buf(), (170, 90));
     app.side_path = Some(bin.clone().into_os_string());
     app.agent_program = Some(agent.display().to_string());

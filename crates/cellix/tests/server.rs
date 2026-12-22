@@ -2,6 +2,9 @@
 
 #![cfg(unix)]
 
+#[path = "../src/test_program.rs"]
+mod test_program;
+
 use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -2477,15 +2480,13 @@ fn press_button(client: &mut Client, label: &str) {
 #[test]
 #[cfg(unix)]
 fn two_callers_for_one_name_through_the_broker_each_get_their_own_answer() {
-    use std::os::unix::fs::PermissionsExt;
     let place = Place::new();
     for who in ["alpha", "beta"] {
         let path = place.root.join(who);
         let script = format!(
             "#!/bin/sh\necho \"{who}-ready $*\"\nwhile IFS= read -r line; do echo \"{who}-got $line\"; done\n"
         );
-        std::fs::write(&path, script).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write_program(&path, script).unwrap();
     }
     let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
     client.wait_for("notes.txt");

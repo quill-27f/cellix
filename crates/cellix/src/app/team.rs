@@ -1035,13 +1035,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("alpha.txt"), "first line\n").unwrap();
         let fake = dir.path().join("fake-agent");
-        std::fs::write(&fake, FAKE).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::Permissions::from_mode(0o755);
-            std::fs::set_permissions(&fake, mode).unwrap();
-        }
+        crate::test_program::write_program(&fake, FAKE).unwrap();
         let mut app = App::new(dir.path().to_path_buf(), (240, 40));
         let fake = fake.display().to_string();
         app.agent_program = Some(fake.clone());

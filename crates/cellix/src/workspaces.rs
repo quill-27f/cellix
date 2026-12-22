@@ -3591,11 +3591,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_folder_opens_as_a_workspace_with_an_agent_started_in_it() {
-        use std::os::unix::fs::PermissionsExt;
         let (dir, first, second) = projects();
         let fake = dir.path().join("fake-agent");
-        fs::write(&fake, "#!/bin/sh\nsleep 9\n").unwrap();
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write_program(&fake, "#!/bin/sh\nsleep 9\n").unwrap();
         let program = fake.display().to_string();
         let start: Starter = Box::new(move |root, size| {
             let mut app = App::new(root, size);

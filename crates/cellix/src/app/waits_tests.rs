@@ -94,14 +94,12 @@ fn a_build_and_an_install_say_so_while_they_run() {
 #[test]
 #[cfg(unix)]
 fn a_build_is_named_once_while_it_runs() {
-    use std::os::unix::fs::PermissionsExt;
     let (dir, mut app) = project();
     let source = "\\documentclass{article}\n\\begin{document}\nHi\n\\end{document}\n";
     fs::write(dir.path().join("main.tex"), source).unwrap();
     // A stand-in engine, which takes its time and makes nothing.
     let engine = dir.path().join("engine.sh");
-    fs::write(&engine, "#!/bin/sh\nsleep 3\n").unwrap();
-    fs::set_permissions(&engine, fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_program::write_program(&engine, "#!/bin/sh\nsleep 3\n").unwrap();
     app.settings.latex_engine = Some(vec![engine.display().to_string()]);
     app.open(&dir.path().join("main.tex")).unwrap();
     app.run(cellix_input::Command::BuildPdf);
