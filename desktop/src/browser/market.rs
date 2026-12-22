@@ -181,6 +181,15 @@ impl Market {
     }
 }
 
+/// The box an extension link is pasted into. The pane holds the keys while it has focus
+/// (`browser::holds_keys`); nothing here has to say so.
+pub(super) fn link_box(ui: &mut Ui, link: &mut String, width: f32) -> egui::Response {
+    ui.add_sized(
+        [width, 28.],
+        egui::TextEdit::singleline(link).hint_text("Paste an extension link"),
+    )
+}
+
 impl Panel {
     fn request(&mut self, m: &mut Market, id: String) {
         self.open = true;
@@ -327,9 +336,10 @@ impl Panel {
                 .x;
             let reserved =
                 text_width + ui.spacing().button_padding.x * 2. + ui.spacing().item_spacing.x;
-            let link = ui.add_sized(
-                [(ui.available_width() - reserved).max(24.), 28.],
-                egui::TextEdit::singleline(&mut self.link).hint_text("Paste an extension link"),
+            let link = link_box(
+                ui,
+                &mut self.link,
+                (ui.available_width() - reserved).max(24.),
             );
             if ui.button("Review").clicked()
                 || (link.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
@@ -531,4 +541,182 @@ pub(crate) fn check_review() {
         );
         assert_eq!((install, cancel), (yes, !yes));
     }
+}
+
+/// The extension link box with the workspace beside it, as Desktop lays them out: the workspace
+/// takes the keyboard every frame unless the pane holds it (`terminal.rs`). A press in the box
+/// puts the cursor there, text and a paste land in it, Enter hands the link to Review and Escape
+/// gives the keys back, which the workspace then takes. The box was never clicked into nor typed
+/// in: nothing told the workspace the pane held the keys, so it took them back every frame. A
+/// box that has the keys when the pane closes or its tab changes gives them back, and Chromium is
+/// asked to let go of the keys only the frame a box first takes them, never while a page is
+/// being typed in.
+#[cfg(test)]
+pub(crate) fn check_link_box() {
+    use super::{Keys, PaneKeys};
+    use egui::{
+        Context, Event, Id, Key, Modifiers, PointerButton, RawInput, Rect, Sense, pos2, vec2,
+    };
+    struct Scene {
+        ctx: Context,
+        link: String,
+        keys: PaneKeys,
+        open: bool,
+        tab: usize,
+        holding: bool,
+        unfocused: u32,
+        entered: bool,
+    }
+    let ctx = Context::default();
+    crate::style::install(&ctx);
+    let screen = Rect::from_min_size(pos2(0., 0.), vec2(800., 300.));
+    let pane = Rect::from_min_size(pos2(400., 0.), vec2(400., 300.));
+    let workspace = Id::unique("workspace");
+    let mut scene = Scene {
+        ctx,
+        link: String::new(),
+        keys: PaneKeys::default(),
+        open: true,
+        tab: 0,
+        holding: false,
+        unfocused: 0,
+        entered: false,
+    };
+    let frame = |scene: &mut Scene, events: Vec<Event>| {
+        let ctx = scene.ctx.clone();
+        let mut out = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let grid = Rect::from_min_size(pos2(0., 0.), vec2(400., 300.));
+                ui.interact(grid, workspace, Sense::click_and_drag());
+                if !scene.holding {
+                    ui.memory_mut(|m| m.request_focus(workspace));
+                }
+                if scene.open {
+                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(pane.shrink(16.)));
+                    let box_ = link_box(&mut child, &mut scene.link, 200.);
+                    scene.entered |= box_.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                }
+                match scene.keys.frame(ui.ctx(), pane, scene.open, scene.tab) {
+                    Keys::Hold { unfocus } => {
+                        scene.holding = true;
+                        scene.unfocused += u32::from(unfocus);
+                    }
+                    Keys::Leave => scene.holding = false,
+                }
+            },
+        );
+        out.textures_delta.clear();
+    };
+    let key = |key, pressed| Event::Key {
+        key,
+        modifiers: Modifiers::NONE,
+        physical_key: None,
+        pressed,
+        repeat: false,
+    };
+    let at = pos2(500., 30.);
+    let press = |scene: &mut Scene| {
+        frame(scene, vec![Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            frame(
+                scene,
+                vec![Event::PointerButton {
+                    pos: at,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                }],
+            );
+        }
+        for _ in 0..3 {
+            frame(scene, vec![]);
+        }
+    };
+    for _ in 0..3 {
+        frame(&mut scene, vec![]);
+    }
+    assert!(!scene.holding, "nothing in the pane has the keys yet");
+    assert_eq!(
+        scene.unfocused, 0,
+        "a page being typed in is never unfocused"
+    );
+    press(&mut scene);
+    assert!(
+        scene.holding,
+        "a press in the box gives the pane the keys, and it keeps them"
+    );
+    assert_eq!(
+        scene.unfocused, 1,
+        "Chromium lets go of them once, as the box takes them"
+    );
+    frame(
+        &mut scene,
+        vec![Event::Text(
+            "https://chromewebstore.google.com/detail/x/".into(),
+        )],
+    );
+    frame(
+        &mut scene,
+        vec![Event::Paste("abcdefghijklmnopabcdefghijklmnop".into())],
+    );
+    assert_eq!(
+        scene.link, "https://chromewebstore.google.com/detail/x/abcdefghijklmnopabcdefghijklmnop",
+        "typed and pasted text lands in the box"
+    );
+    assert!(scene.holding, "the pane still holds the keys");
+    assert_eq!(
+        scene.unfocused, 1,
+        "and does not unfocus the page again while it does"
+    );
+    // Enter hands the link to Review.
+    frame(
+        &mut scene,
+        vec![key(Key::Enter, true), key(Key::Enter, false)],
+    );
+    assert!(scene.entered, "Enter reviews");
+    // Escape gives the keys back, and the workspace takes them.
+    press(&mut scene);
+    assert!(scene.holding);
+    frame(
+        &mut scene,
+        vec![key(Key::Escape, true), key(Key::Escape, false)],
+    );
+    for _ in 0..3 {
+        frame(&mut scene, vec![]);
+    }
+    assert!(!scene.holding, "Escape gives the keys back");
+    assert!(
+        scene.ctx.memory(|m| m.has_focus(workspace)),
+        "and the workspace takes them"
+    );
+    // The pane closing with the box focused gives them back.
+    press(&mut scene);
+    assert!(scene.holding);
+    scene.open = false;
+    for _ in 0..3 {
+        frame(&mut scene, vec![]);
+    }
+    assert!(!scene.holding, "the pane closed with the box focused");
+    assert!(
+        scene.ctx.memory(|m| m.has_focus(workspace)),
+        "the workspace has them"
+    );
+    // So does another tab coming to the front.
+    scene.open = true;
+    press(&mut scene);
+    assert!(scene.holding);
+    scene.tab = 1;
+    for _ in 0..3 {
+        frame(&mut scene, vec![]);
+    }
+    assert!(!scene.holding, "the tab changed under the focused box");
+    assert!(
+        scene.ctx.memory(|m| m.has_focus(workspace)),
+        "the workspace has them"
+    );
 }

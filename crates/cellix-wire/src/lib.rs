@@ -23,6 +23,7 @@ pub mod ledger;
 mod msg;
 pub mod profile;
 pub mod review;
+pub mod settings;
 pub mod state;
 
 /// The MessagePack value an unknown state change carries.
@@ -47,8 +48,10 @@ pub use summary::{
 /// different majors don't talk past the handshake.
 pub const MAJOR: u16 = 1;
 /// The protocol's minor version: an addition bumps it. 1.34 is claude-desk's #107, and 1.37 and
-/// 1.38 claude-panels' and claude-gate's, taken apart from this line of work.
-pub const MINOR: u16 = 39;
+/// 1.38 claude-panels' (Settings and key bindings in a state window) and claude-gate's, taken
+/// apart from this line of work. 1.40 is Give's menu in a state window's Compass, and where the
+/// status bar's words end over a server; 1.42 the problems' count in a state window's shell (#153).
+pub const MINOR: u16 = 42;
 /// The first minor whose Desktop answers the page audits (failures, layout, axe).
 pub const AUDITS_SINCE: u16 = 36;
 /// The first minor whose window reports its forwards and can be told to stop one (Ports).

@@ -195,9 +195,39 @@ pub(crate) struct Pending {
     /// An ask the person didn't answer while its call waited: the call has been answered, and
     /// what they choose is typed into the agent that asked.
     pub(crate) late: bool,
+    /// A card's own number, given as it's queued, which its row's key carries: an Allow
+    /// pressed on one card never answers another come under the same key (0.39.2).
+    pub(crate) card: u64,
+}
+
+/// The key of the card asking to start `name`, numbered `card`.
+pub(crate) fn card_key(name: &str, card: u64) -> String {
+    format!("start:{name}#{card}")
+}
+
+/// The number a card's key carries: none from a Cellix of before 0.39.2, whose keys name the
+/// agent alone.
+pub(crate) fn card_of_key(key: &str) -> Option<u64> {
+    key.strip_prefix("start:")?.rsplit_once('#')?.1.parse().ok()
+}
+
+/// The number of a card queued now, unique in this process.
+fn next_card() -> u64 {
+    static CARDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    CARDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 impl Pending {
+    /// The key a consent card is asked and answered under: the agent's name and the card's own
+    /// number, minted where the card is queued, so an answer to one card never answers another
+    /// asked for the same name (0.39.2).
+    pub(crate) fn card_key(&self) -> Option<String> {
+        match &self.step {
+            Step::Consent(start) => Some(card_key(&start.name, self.card)),
+            _ => None,
+        }
+    }
+
     /// The agent a message is on its way to.
     fn target(&self) -> Option<&str> {
         match &self.step {
@@ -447,58 +477,83 @@ impl Team {
     }
 
     /// Shows the card a folder's broker asks the person through this app, under `key`, on
-    /// behalf of `caller`. Its answer goes to the broker (`take_card`).
+    /// behalf of `caller`. Its answer goes to the broker (`take_card`), under the same key.
     pub(crate) fn show_card(
         &mut self,
         sessions: &mut [Session],
+        key: &str,
         start: Start,
         caller: Option<String>,
     ) {
         let (reply, _) = std::sync::mpsc::channel();
+        // The broker's number for it, which its answer carries back. A broker of before 0.39.2
+        // numbers none: its card is shown, numbered 0, and answers nothing (`App::answer_consent`).
+        let card = card_of_key(key).unwrap_or(0);
         // Asked again, as a window that comes is told what still asks, it's the same card, in
-        // its place: the broker answers only the card in front.
-        let same = |p: &Pending| matches!(&p.step, Step::Consent(s) if s.name == start.name);
+        // its place. Another asked for the same name is a card of its own.
+        let same = |p: &Pending| {
+            p.card == card && matches!(&p.step, Step::Consent(s) if s.name == start.name)
+        };
         if let Some(shown) = self.asking.iter_mut().find(|p| same(p)) {
             shown.caller = caller;
             shown.step = Step::Consent(start);
             self.mark_cards(sessions);
             return;
         }
-        self.asking.push_back(Pending {
-            caller,
-            reply,
-            until: Instant::now() + CONSENT_WAIT,
-            step: Step::Consent(start),
-            note: false,
-            late: false,
-        });
+        // In the queue's order, by the number the broker gave it, whatever order it's told
+        // of them in: the window's card in front is the broker's (0.39.2).
+        let at = (self.asking.iter())
+            .position(|p| p.card > card)
+            .unwrap_or(self.asking.len());
+        self.asking.insert(
+            at,
+            Pending {
+                caller,
+                reply,
+                until: Instant::now() + CONSENT_WAIT,
+                step: Step::Consent(start),
+                note: false,
+                late: false,
+                card,
+            },
+        );
         self.mark_cards(sessions);
     }
 
-    /// Takes the card in front, as the person answered it, for its answer to go to the
-    /// broker that asked: its key, as `Effect::Asking` named it.
+    /// Takes the card in front, as the broker does once it took the answer: its key, as
+    /// `Effect::Asking` named it. A window keeps its card until the broker says so
+    /// (`Note::Unasked`), so only a test takes one by hand.
+    #[cfg(test)]
     pub(crate) fn take_card(&mut self, sessions: &mut [Session]) -> Option<String> {
         let asked = self.asking.pop_front()?;
         self.mark_cards(sessions);
-        match asked.step {
-            Step::Consent(start) => Some(format!("start:{}", start.name)),
-            _ => None,
-        }
+        asked.card_key()
     }
 
     /// The key of the card in front, as `Effect::Asking` named it.
     pub(crate) fn front_card(&self) -> Option<String> {
-        match &self.asking.front()?.step {
-            Step::Consent(start) => Some(format!("start:{}", start.name)),
-            _ => None,
+        self.asking.front()?.card_key()
+    }
+
+    /// The person's answer to the card under `key`, as a window sent it: taken only while that
+    /// card is in front, the one every window shows first. An answer for another card, or one
+    /// already answered, answers nothing (0.39.2).
+    pub(crate) fn answer_card(
+        &mut self,
+        sessions: &mut [Session],
+        key: &str,
+        choice: &str,
+    ) -> bool {
+        if self.front_card().as_deref() != Some(key) {
+            return false;
         }
+        self.consent_answered(sessions, choice);
+        true
     }
 
     /// Lets go of the card under `key`, which the broker no longer asks.
     pub(crate) fn drop_card(&mut self, sessions: &mut [Session], key: &str) {
-        self.asking.retain(
-            |p| !matches!(&p.step, Step::Consent(start) if format!("start:{}", start.name) == key),
-        );
+        self.asking.retain(|p| p.card_key().as_deref() != Some(key));
         self.mark_cards(sessions);
     }
 
@@ -512,7 +567,7 @@ impl Team {
             return;
         };
         self.effects
-            .push(Effect::Answered(format!("start:{}", start.name)));
+            .push(Effect::Answered(card_key(&start.name, asked.card)));
         if choice == "Deny" {
             let error = format!(
                 "the person said no to starting {}; nothing was started",
@@ -888,6 +943,7 @@ impl Team {
             step,
             note: false,
             late: false,
+            card: 0,
         };
         match call {
             Call::Ls => answer(&reply, Answer::ok(self.team_list(sessions))),
@@ -1042,8 +1098,11 @@ impl Team {
                     let parent = caller_index(sessions, &from).map(|i| sessions[i].name.clone());
                     let asker = caller.clone();
                     let starting = start.clone();
+                    // Its number, minted here, where it's queued: the card and its answer
+                    // carry it, and the answer is compared with it at the front (0.39.2).
+                    let card = next_card();
                     self.effects.push(Effect::Asking {
-                        key: format!("start:{}", start.name),
+                        key: card_key(&start.name, card),
                         title: format!("{} wants to start {}", start.by, start.what()),
                         // Which one, by its tab's name, on the quiet line under it.
                         detail: match &start.tab {
@@ -1055,7 +1114,9 @@ impl Team {
                         start: starting,
                     });
                     let until = Instant::now() + CONSENT_WAIT;
-                    self.asking.push_back(pending(Step::Consent(start), until));
+                    let mut asked = pending(Step::Consent(start), until);
+                    asked.card = card;
+                    self.asking.push_back(asked);
                     self.mark_cards(sessions);
                     return;
                 }
@@ -1683,7 +1744,7 @@ impl Team {
             };
             if gone(&asked) {
                 self.effects
-                    .push(Effect::Answered(format!("start:{}", start.name)));
+                    .push(Effect::Answered(card_key(&start.name, asked.card)));
                 changed = true;
                 continue;
             }
@@ -1718,6 +1779,7 @@ impl Team {
             until: Instant::now() + CONSENT_WAIT,
             note: true,
             late: false,
+            card: 0,
             step: Step::Message {
                 name,
                 text: team::note(&text),
@@ -1786,6 +1848,7 @@ impl Team {
                 until: Instant::now() + TAKING,
                 note: true,
                 late: false,
+                card: 0,
                 step: Step::Message {
                     name: parent,
                     text: notes.join("\n"),

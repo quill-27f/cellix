@@ -21,8 +21,17 @@ export CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=1
 docker() {
     # The check's image is there already, so the run goes straight to it.
     [[ $1 == image ]] && return 0
-    # The trim after a prune, run on the Mac: recorded, nothing more.
-    if [[ " $* " == *" --privileged "* ]]; then printf '%s\n' "$*" >> trimmed; return 0; fi
+    # The trim after a prune, run on the Mac: recorded, and answered as the machine's fstrim
+    # would, busybox's refusing -a with its usage.
+    if [[ " $* " == *" --privileged "* ]]; then
+        printf '%s\n' "$*" >> trimmed
+        if [[ -n $busybox && " $* " == *" fstrim -av "* ]]; then
+            echo "Usage: fstrim [-Vv] [-o OFS] [-l LEN] [-m MINLEN] MOUNTPOINT"
+            return 1
+        fi
+        echo "/var/lib/docker: 2147483648 bytes trimmed"
+        return 0
+    fi
     local mounts=0
     while (( $# )); do
         case "$1" in
@@ -39,6 +48,7 @@ docker() {
     tar -cf - test.log prune.log || return 2
     return 17
 }
+busybox=
 pruned="pruned 0: the Mac has 80 GB free and the target holds 22 GB"
 result=0
 ( source "$script" "$tree" ) > paths || result=$?
@@ -59,8 +69,24 @@ result=0
 test "$result" = 17
 if [[ $(uname) == Darwin ]]; then
     grep -q -- '--privileged --pid=host .*--entrypoint nsenter .* -t 1 -m -- fstrim -av' trimmed
+    test "$(wc -l < trimmed)" -eq 1
 else
     test ! -e trimmed
+fi
+
+# OrbStack's machine has had busybox's fstrim, which takes one mount point and no -a: its usage
+# came back and the disk image stayed as it was (claude-2, 2026-12-21). Docker's is trimmed.
+if [[ $(uname) == Darwin ]]; then
+    rm -rf trimmed target/linux-check-"$tree"
+    busybox=1
+    result=0
+    ( source "$script" "$tree" ) > paths || result=$?
+    test "$result" = 17
+    grep -q -- ' -t 1 -m -- fstrim -av$' trimmed
+    grep -q -- ' -t 1 -m -- fstrim -v /var/lib/docker$' trimmed
+    grep -q '^/var/lib/docker: 2147483648 bytes trimmed$' target/linux-check-"$tree"/run.*/prune.log
+    ! grep -q 'trim failed' target/linux-check-"$tree"/run.*/prune.log || exit 1
+    busybox=
 fi
 
 # Inside: a Desktop step that never checked Desktop proved nothing. In the check's image an

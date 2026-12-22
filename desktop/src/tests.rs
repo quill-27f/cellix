@@ -338,6 +338,16 @@ fn told_to_stop(listener: &std::os::unix::net::UnixListener) -> bool {
     told
 }
 
+/// A folder short enough for a socket's path under it. A runner's TMPDIR is long, and a path
+/// past SUN_LEN, 104 bytes on macOS, can't be bound: 0.39.0's macOS CI failed these tests so.
+#[cfg(unix)]
+fn short_dir() -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix("cx")
+        .tempdir_in("/tmp")
+        .unwrap()
+}
+
 /// Stopping what a test left reaches only a host that says it's the one its notes name, and
 /// only in the test's own cache: another listening at a session's path, or one a link in the
 /// cache leads to, was told to stop (noend final review, 7).
@@ -345,7 +355,7 @@ fn told_to_stop(listener: &std::os::unix::net::UnixListener) -> bool {
 #[test]
 fn stopping_what_a_test_left_reaches_only_its_own_hosts() {
     use std::os::unix::net::UnixListener;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = short_dir();
     let sessions = dir.path().join("cache/cellix/sessions/0123456789abcdef");
     std::fs::create_dir_all(&sessions).unwrap();
     std::fs::create_dir_all(dir.path().join("linked/cellix")).unwrap();
@@ -442,7 +452,7 @@ fn genuine_session(
 #[cfg(unix)]
 #[test]
 fn stopping_what_a_test_left_never_goes_through_a_linked_cache() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = short_dir();
     let sessions = dir
         .path()
         .join("elsewhere/cellix/sessions/0123456789abcdef");
@@ -465,7 +475,7 @@ fn stopping_what_a_test_left_never_goes_through_a_linked_cache() {
 #[cfg(unix)]
 #[test]
 fn stopping_what_a_test_left_ends_only_what_came_after_it_began_in_its_own_cache() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = short_dir();
     let told = |heard: &std::sync::Arc<std::sync::Mutex<Vec<u8>>>| {
         std::thread::sleep(std::time::Duration::from_millis(300));
         heard.lock().unwrap().windows(5).any(|f| f == b"k\0\0\0\0")
@@ -505,7 +515,7 @@ fn stopping_what_a_test_left_ends_only_what_came_after_it_began_in_its_own_cache
 #[cfg(unix)]
 #[test]
 fn stopping_what_a_test_left_keeps_to_its_time() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = short_dir();
     let sessions = dir.path().join("cache/cellix/sessions/0123456789abcdef");
     std::fs::create_dir_all(&sessions).unwrap();
     let cache_began = Began::now(&dir.path().join("cache"));
@@ -2714,6 +2724,8 @@ fn the_update_dialog_has_the_close_dialogs_buttons_and_hairline() {
 
 /// Closing a machine's workspaces names the machine once, under the title, and each
 /// workspace by its name alone (ui-expert's review of the quit scenes, 2026-12-21).
+// `painted` is Unix's; Windows still compiles Desktop's tests (0.39.0's CI).
+#[cfg(unix)]
 #[test]
 fn closing_a_machine_names_the_machine_once() {
     let dir = tempfile::tempdir().unwrap();
@@ -3182,6 +3194,58 @@ fn extension_actions_open_a_local_tab_and_leave_the_original_draft_alone() {
 fn only_local_browser_options_open_the_chromium_extension_manager() {
     #[cfg(target_os = "macos")]
     crate::browser::controls::check_extensions();
+}
+
+#[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the embedded Chromium view belongs to macOS"
+)]
+fn the_extension_link_box_takes_a_press_typing_and_a_paste_and_gives_the_keys_back() {
+    #[cfg(target_os = "macos")]
+    crate::browser::market::check_link_box();
+}
+
+#[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "the browser pane belongs to macOS")]
+fn a_port_stays_reserved_for_as_long_as_a_page_is_open_on_it() {
+    #[cfg(target_os = "macos")]
+    crate::browser::forward::tests::check_reserved_port();
+}
+
+#[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "the browser pane belongs to macOS")]
+fn a_retired_port_whose_rebind_failed_is_still_kept_out_of_reuse() {
+    #[cfg(target_os = "macos")]
+    crate::browser::forward::tests::check_retired_port();
+}
+
+#[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "the browser pane belongs to macOS")]
+fn an_emulated_tab_says_so_and_clear_is_one_press() {
+    #[cfg(target_os = "macos")]
+    crate::browser::controls::emulation_tests::check_emulated_tab();
+}
+
+#[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "the browser pane belongs to macOS")]
+fn a_loading_page_shows_stop_and_a_line_inside_the_fields_straight_part() {
+    #[cfg(target_os = "macos")]
+    crate::browser::controls::loading_tests::check_loading_line();
+}
+
+#[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "the browser pane belongs to macOS")]
+fn a_strip_that_is_clearing_says_so_and_offers_nothing_to_press() {
+    #[cfg(target_os = "macos")]
+    crate::browser::controls::emulation_tests::check_clearing_strip();
+}
+
+#[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "the browser pane belongs to macOS")]
+fn a_tab_that_was_asked_for_nothing_is_idle_but_an_action_still_waits_for_it() {
+    #[cfg(target_os = "macos")]
+    crate::browser::controls::loading_tests::check_idle_tab();
 }
 
 #[test]

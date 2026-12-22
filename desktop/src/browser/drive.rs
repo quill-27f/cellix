@@ -440,7 +440,7 @@ impl Browser {
                 .verb
                 .destination()
                 .is_some_and(|url| url.contains('#') && url == state.url);
-            if state.busy || (state.generation == p.generation && !fragment) {
+            if state.waiting() || (state.generation == p.generation && !fragment) {
                 return;
             }
             if site(&state.url).as_ref() != Ok(&p.origin) {
@@ -472,7 +472,7 @@ impl Browser {
             self.finish_action(result);
             return;
         }
-        if state.busy {
+        if state.waiting() {
             return;
         }
         let task = p.task.clone();

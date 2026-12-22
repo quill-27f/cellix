@@ -132,7 +132,8 @@ class Reap(unittest.TestCase):
 
     def guard(self, script, grace="3", timeout=300, path=None, own=None, guard=GUARD):
         env = {**os.environ, "CELLIX_GUARD_REAP_GRACE": grace, "CELLIX_GUARD_WAIT": "120",
-               "CELLIX_GUARD_SLOTS": "1", "PATH": f"{QUIET}:{os.environ['PATH']}"}
+               "CELLIX_GUARD_SLOTS": "1", "CELLIX_SCCACHE": "off",
+               "PATH": f"{QUIET}:{os.environ['PATH']}"}
         env.pop("CELLIX_GUARD_OWN", None)
         if own:
             env["CELLIX_GUARD_OWN"] = own
@@ -563,6 +564,28 @@ class Reap(unittest.TestCase):
         subprocess.run(["sh", "-c", found[0][1]], check=True)
         self.assertTrue(gone_within(apart))
 
+    def test_memory_held_in_the_jobs_group_by_one_its_parent_left_counts(self):
+        # sccache's server forks itself off and its parent exits: it runs on in the job's group
+        # under launchd, with every rustc it starts, and the budget, counting only what descends
+        # from the job, read none of it (claude-ports' #140). Whatever is in the job's group
+        # counts, with what descends from it, and the group's stop ends it.
+        mark = f"left-in-group-{os.getpid()}"
+        env = {**self.env(), "CELLIX_FAKE_RSS_MARK": mark, "CELLIX_FAKE_RSS_KB": str(400 << 10)}
+        env["PATH"] = f"{RSS}:{env['PATH']}"
+        held = f"python3 -I -c 'import time; time.sleep(60)' {mark}"
+        job = f"( {held} & echo $! >> {self.pids} ); sleep 30; exit 0"
+        with tempfile.TemporaryFile("w+") as err:
+            ran = subprocess.run([GUARD, "--mem-mb", "200", "--label", "reaptest", "--",
+                                  "sh", "-c", job], cwd=self.repo, stdout=subprocess.DEVNULL,
+                                 stderr=err, env=env, timeout=150)
+            err.seek(0)
+            said = err.read()
+        [left] = self.started()
+        self.addCleanup(lambda: alive(left) and os.kill(left, signal.SIGKILL))
+        self.assertEqual(ran.returncode, 137, said)
+        self.assertIn("over memory budget: 4", said)
+        self.assertTrue(gone_within(left), "the group's stop left it running")
+
     def test_a_group_whose_leader_ended_just_before_the_stop_is_still_stopped(self):
         # The leader can end while the guard samples a timed-out job; the rest of its group
         # still runs past its time, and the group's number can't be another's while any of it
@@ -615,12 +638,17 @@ class Reap(unittest.TestCase):
         # that process (claude-review's guard recheck, N2; claude-2).
         apart = ("python3 -I -c 'import os, sys; os.setsid(); "
                  "os.execv(sys.argv[1], sys.argv[1:])'")
-        big = "python3 -I -c 'import time; b = b\"x\" * (400 << 20); time.sleep(60)'"
-        job = f"{apart} {self.program} 300 & echo $! >> {self.pids}; sleep 1; {big}"
+        # `ps` says it's resident at 400 MB, as in the test above: a real 400 MB, with swap
+        # nearly full, wasn't, and the job ran its minute out (0.39.2's verify).
+        mark = f"held-in-group-{os.getpid()}"
+        env = {**self.env(), "CELLIX_FAKE_RSS_MARK": mark, "CELLIX_FAKE_RSS_KB": str(400 << 10)}
+        env["PATH"] = f"{RSS}:{env['PATH']}"
+        big = f"python3 -I -c 'import time; time.sleep(60)' {mark}"
+        job = f"{apart} {self.program} 300 & echo $! >> {self.pids}; sleep 1; {big}; exit 0"
         with tempfile.TemporaryFile("w+") as err:
             ran = subprocess.run([GUARD, "--mem-mb", "200", "--label", "reaptest", "--",
                                   "sh", "-c", job], cwd=self.repo, stdout=subprocess.DEVNULL,
-                                 stderr=err, env=self.env(), timeout=150)
+                                 stderr=err, env=env, timeout=150)
             err.seek(0)
             said = err.read()
         [pid] = self.started()
@@ -705,20 +733,21 @@ OWN = "/tmp/cxc.ABC"
 class Table:
     """A process table the reaper reads as it would the system's, with what happens between
     reads: `on[(read, pid, n)]` runs before the nth such read of pid, `on[("pids", n)]` before
-    the nth listing. One in `failing` can't be read. A signal, should anything send one, is
-    only recorded."""
+    the nth listing. One in `failing` can't be read, and one read, as `("exe", pid)`, in
+    `unreadable` fails. A signal, should anything send one, is only recorded."""
 
     def __init__(self, reap, procs):
         self.reap = reap
         self.procs = {pid: dict(p) for pid, p in procs.items()}
         self.on, self.reads, self.failing, self.sent = {}, {}, set(), []
+        self.unreadable = set()
 
     def _read(self, what, pid):
         n = self.reads[(what, pid)] = self.reads.get((what, pid), 0) + 1
         hook = self.on.pop((what, pid, n), None)
         if hook:
             hook(self)
-        if pid in self.failing:
+        if pid in self.failing or (what, pid) in self.unreadable:
             raise self.reap.Unsure(f"pid {pid} can't be read")
         return self.procs.get(pid)
 
@@ -1008,6 +1037,21 @@ class Report(unittest.TestCase):
         lines = self.sweep(table)
         self.assertNotIn(("unsure", 50), lines)
         self.assertIn(("unsure", 51), lines)
+
+    def test_one_whose_program_cant_be_read_in_a_folder_elsewhere_isnt_the_jobs(self):
+        # Another job's broker, started during this one in its own run's folder, its program
+        # removed as it ran: its program couldn't be read, so it was said as maybe this job's,
+        # and a job that passed failed (claude-harness' verify of 129f0c39). Its folder is
+        # elsewhere and nothing else ties it to the job: read whole, it would be no more than
+        # unowned. One in the run's own folder, or in the job's group, still is unsure.
+        table = Table(self.reap, {50: proc(pgid=77, cwd="/tmp/cxOTHER/work"),
+                                  51: proc(pgid=78, cwd=OWN + "/work"),
+                                  52: proc(cwd="/tmp/cxOTHER/work")})
+        table.unreadable |= {("exe", 50), ("exe", 51), ("exe", 52)}
+        lines = self.sweep(table)
+        self.assertNotIn(("unsure", 50), lines)
+        self.assertIn(("unsure", 51), lines)
+        self.assertIn(("unsure", 52), lines)
 
     def test_one_caught_mid_exec_in_the_jobs_group_is_still_looked_for(self):
         # Its program read as the shell it was, its arguments not read as it became one built

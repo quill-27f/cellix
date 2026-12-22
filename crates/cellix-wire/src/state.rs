@@ -30,6 +30,14 @@ pub const TREE: ObjectId = 2;
 /// Compass's identity (1.32): there is one per server, and its presses are acts on it.
 pub const COMPASS: ObjectId = 3;
 
+/// The Settings page's identity (1.37): one a window, while it's open there, and its presses
+/// are acts on it.
+pub const SETTINGS: ObjectId = 4;
+/// The first minor whose shell carries the view's key bindings.
+pub const BINDINGS_MINOR: u16 = 38;
+/// The first minor whose shell counts the workspace's problems.
+pub const PROBLEMS_MINOR: u16 = 42;
+
 /// The server's choice of the state route, after Welcome. Binds what follows to its runtime
 /// and view; a new epoch means everything held before is gone.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,6 +58,10 @@ fn is_zero(n: &u64) -> bool {
 
 fn is_zero16(n: &u16) -> bool {
     *n == 0
+}
+
+fn no_problems(problems: &(u32, u32)) -> bool {
+    *problems == (0, 0)
 }
 
 fn is_false(b: &bool) -> bool {
@@ -209,6 +221,15 @@ pub struct Shell {
     /// The side pane's programs, in its order (1.30).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub programs: Vec<ProgramTab>,
+    /// The keys the person set or imported for this window's view, each command's title with
+    /// its keys as Settings writes them (`Keyboard::keybindings`), in place of the defaults
+    /// (1.38). The window reads its keys through them as the frame App does.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub keybindings: std::collections::BTreeMap<String, Vec<String>>,
+    /// The problems the language servers and tasks found in the workspace, as the frame
+    /// route's status bar counts them: the errors, and the rest (1.42).
+    #[serde(default, skip_serializing_if = "no_problems")]
+    pub problems: (u32, u32),
 }
 
 /// One name in a folder of the tree (1.16).
@@ -319,6 +340,8 @@ pub enum Object {
     },
     /// What Compass read and is doing, whole (1.32).
     Compass(Box<crate::compass::Shown>),
+    /// The Settings page open in this window, whole (1.37).
+    Settings(Box<crate::settings::Shown>),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
@@ -427,7 +450,15 @@ pub enum Change {
         id: ObjectId,
         typed: u32,
         items: Vec<Suggestion>,
+        /// A language server was asked too and hasn't answered (1.39): the window asks again
+        /// as the word grows, even with none, until an answer without it comes. Before 1.39 a
+        /// window stopped asking once none came, so a word only the language server knew,
+        /// typed on faster than it answered, never came.
+        #[serde(default, skip_serializing_if = "is_false")]
+        more: bool,
     },
+    /// The Settings page, whole, as it changed (1.37); `Gone(SETTINGS)` once it's closed.
+    Settings(Box<crate::settings::Shown>),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
@@ -591,6 +622,8 @@ pub enum Action {
         index: u32,
         ms: u32,
     },
+    /// A press on the Settings page that changes something, on `SETTINGS` (1.37).
+    Settings(crate::settings::Press),
     /// Find's Replace and Replace All (1.39): where `query` matches, with Find's switches, the
     /// words become `with`, a regular expression's groups put in as `$1`. `only` is the match
     /// the bar is on, bytes from and to at the act's revision, which the server moves past

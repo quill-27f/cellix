@@ -30,6 +30,9 @@ impl App {
         if self.view.desktop || self.view.in_pane {
             return None;
         }
+        if let Some(end) = self.end_items() {
+            return end.workspaces.map(super::status_end::cells_of);
+        }
         let next = self.status_compass().or_else(|| self.status_bell());
         let end = match next.or_else(|| self.status_settings()) {
             Some((at, _)) => at.saturating_sub(1),
@@ -55,10 +58,16 @@ impl App {
         let showing = self.view.above.get() == Some(Tab::Workspaces);
         let icon = status_icon(self.view.measure.as_ref());
         let side = icon + STATUS_PAD;
-        let middle = at as f32 + f32::from(BELL_WIDTH) - side;
-        let (top, bottom) = status_chip(self.view.measure.as_ref());
+        // Where there are pixels, as the bar's items at its end are placed.
+        let placed = self.end_items().and_then(|e| e.workspaces);
+        let (left, right) = placed.unwrap_or_else(|| {
+            let middle = at as f32 + f32::from(BELL_WIDTH) - side;
+            (middle - side, middle + side)
+        });
+        let middle = (left + right) / 2.0;
+        let (top, bottom) = super::status_end::item_chip(self.view.measure.as_ref());
         let level = y as f32 + (top + bottom) / 2.0;
-        let chip = Bounds::cells(middle - side, y as f32 + top, side * 2.0, bottom - top);
+        let chip = Bounds::cells(left, y as f32 + top, right - left, bottom - top);
         if let Some(fill) = self.status_fill(hovered, showing) {
             grid.panel(chip, 22, Some(fill), None);
         }

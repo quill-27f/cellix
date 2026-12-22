@@ -2280,9 +2280,36 @@ impl App {
         (wide.then_some("Compass"), needs)
     }
 
-    /// Where the Compass item sits in the status bar, as (start, end) columns: before the
-    /// bell, when anything is tracked.
-    pub(crate) fn status_compass(&self) -> Option<(u16, u16)> {
+    /// The item's chip from its place `at`, as where it starts and ends, in columns: the air
+    /// rule's 8 px before the mark's ink and after the words'. Sized by its cells, it had 10
+    /// before the mark and 54 after the words (the ui-expert's review). None without pixels,
+    /// where the item keeps the cells it was always given.
+    pub(super) fn compass_chip(&self, at: f32) -> Option<(f32, f32)> {
+        let measure = self.view.measure.as_ref();
+        let air = crate::measures::columns(crate::measures::LINE_AIR, measure)?;
+        let icon = status_icon(measure);
+        let (name, needs) = self.compass_words();
+        // Placed as `draw_status_compass` places them.
+        let mark = 1.0 + STATUS_PAD;
+        let (mut end, mut x) = (mark + icon, 3.0);
+        if let Some(name) = name {
+            x += measure.width(name, STATUS_FONT);
+            end = x;
+            x += 0.7;
+        }
+        if let Some(needs) = &needs {
+            end = x + 1.2 + measure.width(needs, STATUS_FONT);
+        }
+        let (before, after) = (
+            air - super::status_end::ICON_BEARING,
+            air - super::status_end::WORDS_END_BEARING,
+        );
+        Some((at + (mark - icon - before).max(0.0), at + end + after))
+    }
+
+    /// The columns the Compass item's cells take, when anything is tracked: its place on the
+    /// cell tier, and what the bar counts it as needing on every tier.
+    pub(crate) fn compass_cells(&self) -> Option<u16> {
         if self.view.desktop || self.view.in_pane || self.compass.tracking.tracked.is_empty() {
             return None;
         }
@@ -2293,6 +2320,17 @@ impl App {
         }
         if let Some(needs) = &needs {
             width += 2 + self.status_span(needs) + 1;
+        }
+        Some(width)
+    }
+
+    /// Where the Compass item sits in the status bar, as (start, end) columns: before the
+    /// bell, when anything is tracked.
+    pub(crate) fn status_compass(&self) -> Option<(u16, u16)> {
+        let width = self.compass_cells()?;
+        // Where there are pixels, as the bar's items at its end are placed.
+        if let Some(end) = self.end_items() {
+            return end.compass.map(super::status_end::cells_of);
         }
         let end = match self.status_bell().or_else(|| self.status_settings()) {
             Some((at, _)) => at.saturating_sub(1),
@@ -2329,16 +2367,17 @@ impl App {
             .is_some_and(|h| h.1 == y && h.0 >= at && h.0 < end);
         let showing = self.view.above.get() == Some(crate::above::Tab::Projects);
         let (name, needs) = self.compass_words();
-        // A count ending in “you” needs the height of a control to
-        // clear the foot of the chip on a roomy graphical row.
-        let (top, bottom) = if needs.is_some() && crate::measures::roomy(self.view.measure.as_ref())
-        {
-            (0.09, 0.91)
-        } else {
-            status_chip(self.view.measure.as_ref())
+        // The height of every item's chip: a count ending in “you” needs it to clear the
+        // chip's foot on a roomy graphical row.
+        let (top, bottom) = super::status_end::item_chip(self.view.measure.as_ref());
+        // Where the bar's items are placed, its mark and words from the chip's start.
+        let placed = self.end_items().and_then(|e| e.compass);
+        let from = match (placed, self.compass_chip(0.0)) {
+            (Some((left, _)), Some((offset, _))) => left - offset,
+            _ => f32::from(at),
         };
-        let left = at as f32 + 0.4;
-        let right = end as f32 - 0.4;
+        let (left, right) =
+            (self.compass_chip(from)).unwrap_or((at as f32 + 0.4, end as f32 - 0.4));
         let chip = Bounds::cells(left, y as f32 + top, right - left, bottom - top);
         if let Some(fill) = self.status_fill(hovered, showing) {
             grid.panel(chip, 22, Some(fill), None);
@@ -2350,15 +2389,15 @@ impl App {
         };
         let style = Style { fg: color, ..bar };
         let icon = status_icon(self.view.measure.as_ref());
-        let middle = at as f32 + 1.0 + STATUS_PAD;
+        let middle = from + 1.0 + STATUS_PAD;
         let level = y as f32 + (top + bottom) / 2.0;
-        grid.glyph(at as f32 + 1.0, y, Icon::Compass, color, "◈", bar);
+        grid.glyph(from + 1.0, y, Icon::Compass, color, "◈", bar);
         if let Some(Paint::Icon { bounds, .. }) = grid.paint.last_mut() {
             *bounds = Bounds::cells(middle - icon, level - icon / 2.0, icon * 2.0, icon);
         }
         // Placed by what the words measure, so the count stands as near its name as the
         // name does its mark; the cells follow on.
-        let (mut x, mut cell) = (f32::from(at + 3), at + 3);
+        let (mut x, mut cell) = (from + 3.0, at + 3);
         if let Some(name) = name {
             cell = grid.label_at(x, cell, y, name, style, end, 90) + 1;
             x += self.view.measure.width(name, STATUS_FONT) + 0.7;

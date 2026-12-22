@@ -885,10 +885,11 @@ fn suggestions_are_ranked_by_the_server_from_every_open_file_and_a_papers_keys()
     assert_eq!(text.lines().nth(2), Some("See \\ref{sec:intro"));
 }
 
-/// A stand-in language server that offers one word wherever it's asked, and says which line
-/// and column it was asked at in a file beside it.
+/// A stand-in language server that offers two words wherever it's asked, says which line and
+/// column it was asked at in a file beside it, and answers after the seconds `delay.txt`
+/// beside it says, if it's there.
 const OFFERING_SERVER: &str = r#"
-import json, sys, os
+import json, sys, os, time
 def read():
     n = 0
     while True:
@@ -909,9 +910,12 @@ while True:
         send({"jsonrpc": "2.0", "id": i, "result": {"capabilities": {}}})
     elif method == "textDocument/completion":
         p = m["params"]["position"]
-        with open(os.path.join(os.path.dirname(__file__), "asked.txt"), "a") as f:
+        here = os.path.dirname(__file__)
+        with open(os.path.join(here, "asked.txt"), "a") as f:
             f.write("%d:%d\n" % (p["line"], p["character"]))
-        send({"jsonrpc": "2.0", "id": i, "result": [{"label": "count_of_rows"}]})
+        if os.path.exists(os.path.join(here, "delay.txt")):
+            time.sleep(float(open(os.path.join(here, "delay.txt")).read()))
+        send({"jsonrpc": "2.0", "id": i, "result": [{"label": "count_of_rows"}, {"label": "qzx_rows"}]})
     elif i is not None:
         send({"jsonrpc": "2.0", "id": i, "result": None})
 "#;
@@ -990,6 +994,77 @@ fn a_language_servers_words_join_a_state_windows_suggestions() {
     let id = client.state.window.active().unwrap();
     let text = core.app().state_buffer(id).unwrap().text();
     assert_eq!(text.lines().nth(2), Some("count_of_rows}"));
+}
+
+/// A word only the language server knows, typed on before it answers (1.39): the server's
+/// own words are none, so before 1.39 the window stopped asking as the word grew, and the
+/// language server's answer, about the word as it was, was dropped. Now the first answer
+/// says more may come, the next letter asks again, and its answer brings the word.
+#[test]
+fn a_word_only_the_language_server_knows_comes_though_typed_on_before_it_answers() {
+    use cellix_wire::state::SuggestionKind;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    std::fs::write(root.join("server.py"), OFFERING_SERVER).unwrap();
+    std::fs::write(root.join("delay.txt"), "0.5").unwrap();
+    std::fs::create_dir(root.join(".cellix")).unwrap();
+    let settings = serde_json::json!({"language_servers": {
+        "Rust": ["python3", "-I", root.join("server.py")]
+    }});
+    std::fs::write(root.join(".cellix/settings.json"), settings.to_string()).unwrap();
+    std::fs::write(root.join("main.rs"), "fn main() {\n    let x = 1;\n}\n").unwrap();
+    let mut app = App::new(root.clone(), (100, 30));
+    app.open(&root.join("main.rs")).unwrap();
+    let mut core = Core::new(app, None);
+    let mut client = StateClient::attach(&mut core, (80, 12));
+    settle(&mut core, &mut [&mut client]);
+    let area = client.state.window.layout().panes[0];
+    client.input(Input::Mouse {
+        kind: MouseKind::Left,
+        steps: 1,
+        x: f32::from(area.x + 5) + 0.5,
+        y: f32::from(area.y + 2) + 0.5,
+        mods: Mods::default(),
+    });
+    client.typed("qz");
+    // The server's own answer, none, is in well before the language server's.
+    settle(&mut core, &mut [&mut client]);
+    assert!(
+        (client.state.window.suggesting.as_ref()).is_some_and(|s| s.items.is_empty()),
+        "none of the server's own"
+    );
+    client.typed("x");
+    settle_until(&mut core, &mut [&mut client], |c| {
+        (c[0].state.window.suggesting.as_ref()).is_some_and(|s| !s.items.is_empty())
+    });
+    let items = &client.state.window.suggesting.as_ref().unwrap().items;
+    assert_eq!(items[0].label, "qzx_rows");
+    assert_eq!(items[0].kind, SuggestionKind::Symbol);
+}
+
+/// A press on a state window's scrollbar, through the server: the pane jumps to the place of
+/// the file the press stands for, and the lines there, never sent before, come and show.
+#[test]
+fn a_press_on_a_state_windows_scrollbar_brings_that_part_of_the_file() {
+    let long: String = (0..3000).map(|n| format!("row {n}\n")).collect();
+    let (_dir, mut core) = core_with(&[("long.txt", long.as_str())]);
+    let mut client = StateClient::attach(&mut core, (80, 12));
+    settle(&mut core, &mut [&mut client]);
+    let area = client.state.window.layout().panes[0];
+    assert!(!text_of(&client.grid).contains("row 1500"));
+    client.input(Input::Mouse {
+        kind: MouseKind::Left,
+        steps: 1,
+        x: f32::from(area.right() - 1) + 0.5,
+        y: f32::from(area.y + area.h / 2) + 0.5,
+        mods: Mods::default(),
+    });
+    let top = client.state.window.panes[0].view().top;
+    assert!((1000..2000).contains(&top), "about the middle: {top}");
+    let wanted = format!("row {}", top + 1);
+    settle_until(&mut core, &mut [&mut client], |c| {
+        text_of(&c[0].grid).contains(&wanted)
+    });
 }
 
 /// Find's Replace in a state window, through the server (1.39): Ctrl+R, the words, Tab into
@@ -1134,4 +1209,40 @@ fn a_file_the_client_opens_by_name_comes_to_the_front_at_its_line() {
     old.send(&ClientMsg::Command(WireCommand::OpenFile("b.txt:1".into())));
     settle(&mut core, &mut [&mut client, &mut old]);
     assert_eq!(old.label_of_active().as_deref(), Some("a.txt"));
+}
+
+/// What the language servers found reaches a state window's shell as the frame route's status
+/// bar counts it, the errors and the rest, and goes when they take it back (1.42, #153). A
+/// window from before 1.42 is sent no count.
+#[test]
+fn a_state_windows_shell_counts_the_workspaces_problems() {
+    use cellix_lang::lsp::Diagnostic;
+    let (_dir, mut core) = two_files();
+    let mut client = StateClient::attach(&mut core, (100, 30));
+    let minor = cellix_wire::state::PROBLEMS_MINOR - 1;
+    let mut old = StateClient::attach_at(&mut core, (100, 30), minor);
+    settle_until(&mut core, &mut [&mut client, &mut old], |c| {
+        c.iter().all(|c| c.state.replica.started())
+    });
+    let problem = |line, severity| Diagnostic {
+        line,
+        column: 0,
+        message: format!("problem {line}"),
+        severity,
+    };
+    let root = core.app().workspace.root().to_path_buf();
+    let found = vec![problem(0, 1), problem(1, 2), problem(2, 3)];
+    core.app_mut()
+        .put_diagnostics(root.join("notes.txt"), found);
+    core.app_mut()
+        .put_diagnostics(root.join("other.txt"), vec![problem(0, 1)]);
+    settle_until(&mut core, &mut [&mut client, &mut old], |c| {
+        c[0].state.replica.shell.problems == (2, 2)
+    });
+    assert_eq!(old.state.replica.shell.problems, (0, 0));
+    core.app_mut()
+        .put_diagnostics(root.join("notes.txt"), Vec::new());
+    settle_until(&mut core, &mut [&mut client, &mut old], |c| {
+        c[0].state.replica.shell.problems == (1, 0)
+    });
 }

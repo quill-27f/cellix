@@ -9100,6 +9100,13 @@
     "passes": true
   },
   {
+    "id": "compass-bar-item-lit-and-fitted",
+    "milestone": 19,
+    "title": "Lit while what it opens shows, each of the bar's items at its right end stands off the status bar in the light theme as in the dark, all one height with 8 px either side of what it holds, and one gap apart",
+    "test": "the_bar_items_lit_chip_shows_and_fits_what_it_holds",
+    "passes": true
+  },
+  {
     "id": "compass-project-map",
     "milestone": 19,
     "title": "A project's row opens its page, whose map's marks show each event's detail and evidence",
@@ -10857,6 +10864,13 @@
     "passes": true
   },
   {
+    "id": "transfer-split-anywhere",
+    "milestone": 15,
+    "title": "a file transfer's packets come back whole wherever the terminal's write is split, paste events on or off: a packet's ESC read alone is waited for, not given back as a key",
+    "test": "a_transfer_split_anywhere_comes_back_whole",
+    "passes": true
+  },
+  {
     "id": "test-run-by-its-program",
     "milestone": 15,
     "title": "A test run is a command part that starts with a test program; a command only holding one's words (an agent's build ending in grep) isn't one",
@@ -11083,8 +11097,8 @@
   {
     "id": "notifications-answer-card",
     "milestone": 15,
-    "title": "Cellix's own ask to start an agent is answered with Allow or Deny from its row in Notifications",
-    "test": "the_card_in_front_is_answered_from_notifications",
+    "title": "Cellix's own ask to start an agent: its row in Notifications opens the card, which answers it, and says so once it has gone; no list answers it in 0.39.2",
+    "test": "the_card_in_front_is_opened_from_notifications_not_answered",
     "passes": true
   },
   {
@@ -11599,6 +11613,13 @@
     "passes": true
   },
   {
+    "id": "air-refuses-pictures-not-2x",
+    "milestone": 15,
+    "title": "Desktop's scenes say the scale of the screen they're drawn on beside each picture, and the air check refuses one that isn't 2x, saying why and how to take it again, before it measures or accepts anything",
+    "test": "air_refuses_a_picture_drawn_at_1x_and_says_why",
+    "passes": true
+  },
+  {
     "id": "review-list-order-and-air",
     "milestone": 15,
     "title": "Review's file list follows Source Control's order with one agent or none, and keeps a row of air under its header line",
@@ -11780,8 +11801,8 @@
   {
     "id": "acp-permission-notifications",
     "milestone": 15,
-    "title": "An ACP agent's permission is answered from its Notifications row, Deny leaving the file as it was",
-    "test": "an_acp_permission_denied_from_notifications_leaves_the_file",
+    "title": "An ACP agent's permission: its Notifications row opens the tab, whose card answers it; an Answer from a list leaves the file",
+    "test": "an_acp_permission_opens_from_notifications_and_is_answered_on_its_card",
     "passes": true
   },
   {
@@ -14857,14 +14878,16 @@
     "milestone": 17,
     "title": "A Desktop window offering state (CELLIX_STATE=on) draws a file from the server's data, scrolls the lines it holds and shows a typed letter within one 60 Hz frame over a link 300 ms slow each way, and the server's correction wins where another window deleted the line first (#111)",
     "test": "desktop_state_window_scrolls_and_echoes_before_its_slow_server_and_takes_its_correction",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "desktop-state-unreadable-back-to-frames",
     "milestone": 17,
     "title": "A Desktop state view asks again after one unreadable snapshot and, after a second in a row, tells its holder to connect again and offers frames only (#111)",
     "test": "desktop_state_view_goes_back_to_frames_after_two_unreadable_snapshots",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "state-move-waits-for-its-line",
@@ -15060,7 +15083,8 @@
     "milestone": 17,
     "title": "A late reply to a cancelled upload is nothing to the next one",
     "test": "a_late_reply_to_a_cancelled_upload_is_ignored",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "download-folder-skips-unoffered",
@@ -15074,14 +15098,16 @@
     "milestone": 17,
     "title": "A copy opened on this computer is read-only and carries the Mac's quarantine mark; a download is writable; links and installers aren't opened for the person",
     "test": "a_copy_is_read_only_and_marked_but_a_download_is_writable",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "copy-over-limit-stops",
     "milestone": 17,
     "title": "A copy over the limit stops, says the limit and leaves nothing",
     "test": "a_copy_over_the_limit_stops_and_says_so",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "upload-waits-in-its-own-folder",
@@ -15102,14 +15128,16 @@
     "milestone": 17,
     "title": "A late Written for a cancelled upload leaves the next upload's banner alone",
     "test": "a_late_written_for_a_cancelled_upload_leaves_the_next_ones_banner_alone",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "copy-cancel-through-the-view",
     "milestone": 17,
     "title": "Cancel on a copy to this computer stops it, removes what came and says so; Reveal says it is showing a copy, not that it opened one",
     "test": "cancelling_a_copy_to_this_computer_removes_it_and_says_so",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "windows-see-each-other",
@@ -15235,21 +15263,24 @@
     "milestone": 17,
     "title": "A Desktop state window whose slow link drops keeps showing its last grid, stale, and over a new link as slow finds the file and the line it was scrolled to again, never showing the file's top on the way (#111)",
     "test": "desktop_state_window_keeps_its_place_across_a_slow_reconnect",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "desktop-state-resize-from-held-lines",
     "milestone": 17,
     "title": "A Desktop state window resized over a link 300 ms slow each way lays out the lines it holds at the new size within one 60 Hz frame, its place kept, and the lines it lacked come after the round trip, never a wrong one (#111)",
     "test": "desktop_state_window_resizes_from_the_lines_it_holds_over_a_slow_link",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "desktop-state-program-pictures",
     "milestone": 17,
     "title": "A picture a program placed in a Desktop state window's side pane shows once its bitmap comes, even after its place and with nothing else changed, isn't drawn before, and goes when the server forgets it (#111, 1.30)",
     "test": "desktop_state_window_shows_a_programs_picture_once_its_bitmap_comes",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "compass-on-the-state-route",
@@ -15389,7 +15420,8 @@
     "milestone": 17,
     "title": "Desktop acknowledges a frame once it has painted it where the view is on the screen; a view behind or minimised acknowledges as frames come, so it's current the moment it's shown",
     "test": "a_view_acknowledges_a_frame_once_painted_and_one_behind_as_it_comes",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "frame-dialog-layout-numbers-unique",
@@ -15445,7 +15477,8 @@
     "milestone": 17,
     "title": "Desktop's input of an update goes before the acknowledgement of the frame painted in it, and a view back from behind drops that update's input",
     "test": "the_input_of_an_update_goes_before_its_frames_acknowledgement",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "dialog-arm-300ms",
@@ -15487,7 +15520,8 @@
     "milestone": 17,
     "title": "Desktop times a dialog from the paint that shows it, and again after it was behind, not from the frame taken in",
     "test": "a_dialog_stands_seen_only_from_the_paint_that_shows_it",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "dialog-seen-resize-read",
@@ -15501,7 +15535,8 @@
     "milestone": 17,
     "title": "A Desktop view back from behind keeps the input of that update for the editor, and drops it only where a dialog is up",
     "test": "the_input_of_an_update_goes_before_its_frames_acknowledgement",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "forward-retired-port-rebind",
@@ -15594,7 +15629,8 @@
     "milestone": 17,
     "title": "A strip that is clearing says so and offers nothing to press",
     "test": "a_strip_that_is_clearing_says_so_and_offers_nothing_to_press",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "browser-sweep-second-ctrl-c",
@@ -15653,6 +15689,20 @@
     "passes": true
   },
   {
+    "id": "state-later-choice-beats-a-late-open",
+    "milestone": 17,
+    "title": "A state window doesn't put a file still opening in front once the person has chosen another tab since: the open arrives behind what they chose",
+    "test": "a_file_still_opening_gives_way_to_a_later_choice",
+    "passes": true
+  },
+  {
+    "id": "state-deleted-row-leaves-tree-selection",
+    "milestone": 17,
+    "title": "A state window's tree lets go of a chosen row once its folder's listing no longer has it, so a file made again under its name isn't chosen; a row under a closed folder is kept until that folder goes",
+    "test": "a_deleted_row_leaves_the_tree_s_selection",
+    "passes": true
+  },
+  {
     "id": "state-question-default-never-a-loss",
     "milestone": 17,
     "title": "A question that would start on an answer that can't be taken back starts on its safe answer, or with no Cancel the first that loses nothing",
@@ -15664,7 +15714,8 @@
     "milestone": 17,
     "title": "A real shell in a Desktop state window's side pane, typed into from the window, prints a kitty-graphics picture and the window draws its pixels, against the CLI built here (#111, 1.30; live, by harness/x desktop-live)",
     "test": "live_desktop_state_window_draws_a_real_programs_picture",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "compass-presses-in-a-drawn-window",
@@ -15685,6 +15736,34 @@
     "milestone": 17,
     "title": "A state window's Compass page shows, cell for cell, what Compass's view draws there from the server's own Compass",
     "test": "a_state_windows_compass_page_is_what_the_servers_compass_draws",
+    "passes": true
+  },
+  {
+    "id": "compass-open-in-a-state-window",
+    "milestone": 17,
+    "title": "In a state window's Compass, a press on a project's file asks the server to open it from that project's folder at its line, and the page makes way for it; a window under a server before 1.38 says it can't and keeps the page",
+    "test": "a_projects_file_pressed_in_compass_is_opened_by_the_server",
+    "passes": true
+  },
+  {
+    "id": "compass-open-on-the-server",
+    "milestone": 17,
+    "title": "A state window's Compass Open (1.38) opens a tracked project's file at its line, or a Brief's evidence at the line it names, and tells that window which document; a root that isn't tracked, a file outside the project's folder by .. or a link, and a window before 1.38 are refused",
+    "test": "compass_opens_a_tracked_projects_file_for_a_state_window_and_nothing_outside_it",
+    "passes": true
+  },
+  {
+    "id": "give-menu-in-a-state-window",
+    "milestone": 17,
+    "title": "In a state window's Compass, a recommendation's Give says who one press gives it to, and its ▾ opens the menu of everyone the server offers (open tabs with whether they're free, new agents, the harness), whose pick asks the server to give it there (1.40); under an older server it says it can't",
+    "test": "gives_menu_in_compass_offers_who_the_server_does_and_gives_it_there",
+    "passes": true
+  },
+  {
+    "id": "give-to-from-a-state-window-on-the-server",
+    "milestone": 17,
+    "title": "A state window is sent who Give gives to, the same as the server's own ▾ offers, and a recommendation given from its menu (1.40) is given as that menu gives it, what it came to said to the window; a project it doesn't track, a preview, a recommendation no longer in the Brief and someone unknown are refused",
+    "test": "a_state_windows_give_goes_where_its_menu_said_and_nowhere_else",
     "passes": true
   },
   {
@@ -15800,6 +15879,34 @@
     "passes": true
   },
   {
+    "id": "state-window-scrollbar-press",
+    "milestone": 17,
+    "title": "A press on a state window's scrollbar brings that place of the file to the middle of the pane and a drag from it follows the pointer, as on frames, the caret staying and the pointer the arrow over it",
+    "test": "a_press_and_drag_on_the_scrollbar_scroll_through_the_file",
+    "passes": true
+  },
+  {
+    "id": "state-server-scrollbar-press",
+    "milestone": 17,
+    "title": "Through the server, a press on a state window's scrollbar brings lines never sent before from the middle of a long file",
+    "test": "a_press_on_a_state_windows_scrollbar_brings_that_part_of_the_file",
+    "passes": true
+  },
+  {
+    "id": "state-window-suggest-more",
+    "milestone": 17,
+    "title": "While a language server may still answer (wire 1.39), a state window keeps asking as the word grows on an answer with none, and keeps a list asked for before a word open; none with no more to come stops it",
+    "test": "a_language_server_still_to_answer_keeps_the_window_asking",
+    "passes": true
+  },
+  {
+    "id": "state-server-suggest-more",
+    "milestone": 17,
+    "title": "Through the server, a word only the language server knows comes to a state window's list though typed on past an empty list before the language server answered",
+    "test": "a_word_only_the_language_server_knows_comes_though_typed_on_before_it_answers",
+    "passes": true
+  },
+  {
     "id": "state-server-open-file-at-line",
     "milestone": 17,
     "title": "A file a state window's client opens by name and line (OpenFile, as Desktop's Ctrl+click in its shell panel sends) comes to the front of that window with its caret on the line, the server telling it which document; a window before 1.33 isn't told",
@@ -15811,7 +15918,8 @@
     "milestone": 17,
     "title": "Over a Desktop state window the pointer is the window's own shape for where the mouse is (text over a file's words, a hand over its tab and the tree), at once over a link 300 ms slow each way (#111)",
     "test": "desktop_state_window_takes_its_pointer_from_the_window_at_once",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "state-window-link-menu",
@@ -15867,7 +15975,8 @@
     "milestone": 17,
     "title": "Desktop's needs-you cards have an amber border and dot, and their buttons are pills",
     "test": "a_needs_you_card_is_amber_and_its_buttons_are_pills",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "late-cell-size-press",
@@ -15930,7 +16039,8 @@
     "milestone": 17,
     "title": "Desktop sends Control and a digit as the numbered tab's key, Command and a digit not",
     "test": "control_and_a_digit_is_a_numbered_tab_and_command_and_a_digit_is_not",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "tabs-ctrl-digit-wire-1-28",
@@ -15944,6 +16054,20 @@
     "milestone": 17,
     "title": "A server older than 1.28 is sent no numbered tab key",
     "test": "a_numbered_tabs_key_is_sent_only_to_a_server_that_reads_it",
+    "passes": true
+  },
+  {
+    "id": "state-settings",
+    "milestone": 17,
+    "title": "A state window opens Settings from the palette or at the scope Desktop's gear names, draws it where the files stand alone on its tab row, and a press there changes the setting on the server, which sends the page back as it stands; Esc puts it away; a window before 1.37 is never sent it (#115)",
+    "test": "settings_opens_in_a_state_window_and_its_presses_change_the_setting",
+    "passes": true
+  },
+  {
+    "id": "state-key-bindings",
+    "milestone": 17,
+    "title": "A state window's shortcuts are its view's bindings, which the server sends in the shell: cellix-input's defaults (Ctrl+, opens Settings, Ctrl and a digit shows that tab) and what the person set or imported in their place, Desktop's imported Cmd+Shift+8 included; the palette shows the person's keys; a window before 1.38 is sent none",
+    "test": "a_state_window_reads_its_views_key_bindings",
     "passes": true
   },
   {
@@ -16077,28 +16201,32 @@
     "milestone": 17,
     "title": "Desktop's Restart Workspace Server runs the restart on the workspace's machine, and the workspace follows the new server",
     "test": "desktops_restart_replaces_a_workspaces_server_and_it_follows",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "desktop-restart-over-ssh",
     "milestone": 17,
     "title": "Over SSH, Desktop restarts a workspace's server over its own connection there, and the workspace follows the new server",
     "test": "over_ssh_desktops_restart_replaces_a_workspaces_server_and_it_follows",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "desktop-restart-asks-for-hung",
     "milestone": 17,
     "title": "Desktop asks before ending a workspace server that doesn't answer, saying what is lost, then joins the new server",
     "test": "desktop_asks_before_ending_a_server_that_doesnt_answer",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "desktop-restart-says-next-step",
     "milestone": 17,
     "title": "A restart Desktop couldn't do says why on the workspace's banner, with the command that does it on that machine",
     "test": "a_restart_that_fails_says_why_and_the_command_that_does_it",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "restart-acts-only-on-a-certain-listener",
@@ -16147,63 +16275,72 @@
     "milestone": 17,
     "title": "Desktop asks about a server that doesn't answer by the identity its machine's Cellix gave it, and offers no end where none was given; only digits and dashes go on to the machine's shell",
     "test": "a_hung_server_is_asked_about_by_the_identity_its_machine_gave",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "desktop-hung-questions-queue",
     "milestone": 17,
     "title": "Desktop's questions about servers that don't answer wait in turn, each with its own controls: an answer reaches only its own, and an end goes to the server it named with --force --expect",
     "test": "hung_questions_wait_in_turn_and_each_end_names_its_server",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "desktop-follows-only-forced-end",
     "milestone": 17,
     "title": "Desktop follows a restart only where its server was really ended by force",
     "test": "only_a_real_forced_end_is_followed",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "desktop-follow-tied-to-runtime",
     "milestone": 17,
     "title": "A forced end's follow acts only on the runtime that was ended, and is retired once the workspace is on another",
     "test": "a_follow_acts_only_on_the_runtime_that_was_ended",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "desktop-restart-plain-command",
     "milestone": 17,
     "title": "A restart Desktop couldn't do gives the plain, asking restart command for the workspace's machine, never the forced one, and names the machine as Desktop does",
     "test": "a_failed_restart_names_the_command_that_does_it_there",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "desktop-offers-its-cellix-on-an-old-bar",
     "milestone": 17,
     "title": "An older server's bar offers Desktop's own Cellix, on what the bar left blank; a press restarts the workspace's server through Restart Workspace Server and the offer is gone",
     "test": "an_older_servers_bar_offers_desktops_cellix_and_a_press_restarts_into_it",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "desktop-offers-its-cellix-over-ssh",
     "milestone": 17,
     "title": "Over SSH, an older server's bar offers the Cellix Desktop installs on the machine, naming the machine, and a press restarts the server there",
     "test": "over_ssh_an_older_servers_bar_offers_desktops_cellix_and_a_press_restarts_into_it",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "offer-stands-by-the-painted-items",
     "milestone": 17,
     "title": "The offer stands just left of the bar's items as they're painted, not the cells their letters would take",
     "test": "the_offer_stands_by_the_items_as_painted_not_their_cells",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "offer-only-on-blank",
     "milestone": 17,
     "title": "The offer stands only on what the bar left blank, shortens to the version, and isn't drawn where the bar offers a restart itself",
     "test": "the_offer_stands_only_on_what_the_bar_left_blank",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "restart-start-takes-the-folder-first",
@@ -16224,34 +16361,60 @@
     "milestone": 17,
     "title": "Once the offer's restart is done, an older server back is said to be an older window's, in the offer's place, with nothing to press",
     "test": "an_older_server_back_after_the_offers_restart_is_said_not_offered_again",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "offer-waits-while-restarting-or-stale",
     "milestone": 17,
     "title": "The offer isn't drawn while the workspace's server restarts or while the link to it is stale",
     "test": "the_offer_waits_while_the_server_restarts_and_while_the_link_is_stale",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "offer-only-to-servers-that-step-down",
     "milestone": 17,
     "title": "A server that says it's older than 0.38.0, when servers began stepping down, isn't offered a restart",
     "test": "a_server_from_before_servers_stepped_down_isnt_offered_a_restart",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "offer-note-has-nothing-to-press",
     "milestone": 17,
     "title": "The note in the offer's place has no Restart Server and no region to press, and shortens where the bar is narrow",
     "test": "a_note_in_the_offers_place_has_nothing_to_press",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "notice-buttons-pill-height-first-frame",
     "milestone": 17,
     "title": "A notice's buttons are the Ports pill's height on the very first frame",
     "test": "a_notices_buttons_are_the_pill_height_on_the_first_frame",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "server-ends-its-git-helpers",
+    "milestone": 17,
+    "title": "A git Cellix reads with never outlives what asked: a file's history past its time is ended with what it started, and a server ends every git it started as it stops, and starts no more",
+    "test": "a_git_never_outlives_what_asked_for_it",
+    "passes": true
+  },
+  {
+    "id": "cellix-ends-its-git-helpers",
+    "milestone": 17,
+    "title": "A Cellix ends the gits it read with as it quits or is hung up on, as Desktop's tab is when it disconnects, so none runs on after it",
+    "test": "a_cellix_hung_up_on_leaves_none_of_its_gits_running",
+    "passes": true
+  },
+  {
+    "id": "ports-reason-under-address",
+    "milestone": 17,
+    "title": "The quiet reason under a port starts where its address does",
+    "test": "the_reason_under_a_port_starts_where_its_address_does",
     "passes": true
   },
   {
@@ -16273,13 +16436,522 @@
     "milestone": 17,
     "title": "Desktop's state window, spun at twenty notches a second over a stand-in link of 100 ms at 1 Mbit/s and 300 ms at 256 kbit/s, and the 100 ms one with answers 600 ms late as on a loaded machine, goes where the notches put it at once and shows lines in view waiting only at the start, for no longer than two of the round trips the run saw (#111)",
     "test": "desktop_state_window_keeps_up_with_a_fast_wheel_run_over_a_slow_narrow_link",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "state-read-ahead-per-document",
     "milestone": 17,
     "title": "A state window's read-ahead is a pane's own in each document, and a jump past all it asked for goes back to a screen either side, however far a wheel run had it looking (#111)",
     "test": "a_pane_looks_ahead_in_each_document_by_its_own_pace",
+    "passes": true
+  },
+  {
+    "id": "browser-checks-recipe-shipped",
+    "milestone": 17,
+    "title": "Every agent's plugin (Claude Code, Codex, Gemini) carries the recipe for checking a page: sizes, schemes and the audits",
+    "test": "every_agent_has_the_recipe_for_checking_a_page",
+    "passes": true
+  },
+  {
+    "id": "browser-checks-recipe-names-real-commands",
+    "milestone": 17,
+    "title": "The recipe names only commands `cellix browser` has",
+    "test": "the_page_check_recipe_names_only_commands_the_cli_has",
+    "passes": true
+  },
+  {
+    "id": "bar-tiles-pointer-hand",
+    "milestone": 17,
+    "title": "The pointer is a hand over the workspaces' bar's tiles, New Workspace and Resume, the arrow between them, and the workspace's own off the bar, on either route",
+    "test": "the_pointer_is_a_hand_over_the_bars_tiles",
+    "passes": true
+  },
+  {
+    "id": "theme-dark-scrollbar-contrast",
+    "milestone": 17,
+    "title": "The dark theme's scrollbar thumb reads on the sheet at 1.8 to 1 or better, past VS Code's, its bar being narrower; what shared its wash keeps it",
+    "test": "the_dark_scrollbar_thumb_reads_on_the_sheet",
+    "passes": true
+  },
+  {
+    "id": "state-shell-problems",
+    "milestone": 17,
+    "title": "A state window's shell counts the workspace's problems, the errors and the rest, as the frame route's status bar does, and the count goes when the language server takes them back; a window before 1.42 is sent none (#153)",
+    "test": "a_state_windows_shell_counts_the_workspaces_problems",
+    "passes": true
+  },
+  {
+    "id": "state-double-press-word-line",
+    "milestone": 17,
+    "title": "In a state window a second press on a word selects it and a third its line with its end, as on frames; a fourth is a press again, and a press on another row counts afresh (#134)",
+    "test": "a_double_press_selects_the_word_and_a_third_the_line",
+    "passes": true
+  },
+  {
+    "id": "state-enter-keeps-indent",
+    "milestone": 17,
+    "title": "In a state window Enter keeps the line's indent, adds a level after an opening bracket and puts a closing one on its own line, as on frames (#134)",
+    "test": "enter_keeps_the_indent_and_opens_a_block_between_brackets",
+    "passes": true
+  },
+  {
+    "id": "settings-font-pickers-drop-from-their-control",
+    "milestone": 17,
+    "title": "Settings' Font family and Font size pickers drop from the control that opened them, at its right edge, above it where the list wouldn't fit under it",
+    "test": "settings_font_pickers_drop_from_their_control",
+    "passes": true
+  },
+  {
+    "id": "desktop-first-launch-asks-webkit",
+    "milestone": 17,
+    "title": "Desktop's first launch on a Mac asks WebKit for the profiles older versions kept, and doesn't crash",
+    "test": "the_first_launch_can_ask_webkit_for_its_old_profiles",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "remote-review-close-takes-comments-out",
+    "milestone": 17,
+    "title": "Closing a remote doc's tab takes its comments out of the Comments tab and its count, keeps them (drafts included), and reopening shows them again",
+    "test": "closing_a_remote_docs_tab_takes_its_comments_out_of_the_comments_tab",
+    "passes": true
+  },
+  {
+    "id": "remote-review-close-says-unsent-kept",
+    "milestone": 17,
+    "title": "Closing a remote doc with unsent drafts says how many are kept and how to send them",
+    "test": "closing_a_remote_doc_says_how_many_unsent_comments_it_keeps",
+    "passes": true
+  },
+  {
+    "id": "rows-shown-frameless-draws-keep-the-rows",
+    "milestone": 17,
+    "title": "A server's window keeps the rows of the frame it acknowledged however many draws after it make no frame",
+    "test": "draws_that_make_no_frame_leave_the_rows_shown",
+    "passes": true
+  },
+  {
+    "id": "rows-shown-sent-frame-waits-for-its-ack",
+    "milestone": 17,
+    "title": "A sent frame's rows wait for its acknowledgement however many draws without a frame come after it",
+    "test": "a_sent_frame_s_rows_wait_for_its_acknowledgement",
+    "passes": true
+  },
+  {
+    "id": "rows-shown-identity-only-one-press-later",
+    "milestone": 17,
+    "title": "A row whose identity changed but not its look is taken one press later, once the refusal's frame is shown",
+    "test": "a_row_that_changed_only_its_identity_is_taken_one_press_later",
+    "passes": true
+  },
+  {
+    "id": "rows-shown-slow-window-reads-last-acked",
+    "milestone": 17,
+    "title": "A window slow to acknowledge, or hidden, reads the rows of the last frame it acknowledged, never none",
+    "test": "a_slow_or_hidden_window_reads_the_last_frame_it_acknowledged",
+    "passes": true
+  },
+  {
+    "id": "rows-shown-row-back-starts-again",
+    "milestone": 17,
+    "title": "A row that left the window in a frame shown and came back starts its time again, with no press between",
+    "test": "a_row_that_left_and_came_back_starts_its_time_again",
+    "passes": true
+  },
+  {
+    "id": "rows-shown-press-only-on-shown-button",
+    "milestone": 17,
+    "title": "A press finds only a button the frame shown had under it: not plain text, a hover button before its frame, or where a button was",
+    "test": "a_press_finds_only_a_button_the_window_showed",
+    "passes": true
+  },
+  {
+    "id": "review-hunk-press-acts-on-hunk-seen",
+    "milestone": 17,
+    "title": "Review's Keep and Discard, and Discard's reason, act on the hunk the person saw on that row, or on none",
+    "test": "a_hunk_s_button_acts_on_the_hunk_the_person_saw_or_on_none",
+    "passes": true
+  },
+  {
+    "id": "review-hunk-press-waits-for-a-moved-hunk",
+    "milestone": 17,
+    "title": "A hunk's button takes no press until a different hunk that moved under it has stood DIALOG_ARM",
+    "test": "a_hunk_s_button_waits_until_a_hunk_that_moved_under_it_has_stood",
+    "passes": true
+  },
+  {
+    "id": "review-press-only-on-shown-button",
+    "milestone": 17,
+    "title": "A press on a staged hunk's Staged, where its buttons stood, does nothing",
+    "test": "a_press_where_no_button_was_shown_does_nothing",
+    "passes": true
+  },
+  {
+    "id": "desktop-browser-empty-tab-is-idle",
+    "milestone": 17,
+    "title": "A new tab that was asked for nothing shows Reload, no loading line and no steady repaint; an agent's action still waits for its blank page",
+    "test": "a_tab_that_was_asked_for_nothing_is_idle_but_an_action_still_waits_for_it",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-browser-loading-line-inside-the-field",
+    "milestone": 17,
+    "title": "The browser's loading line runs inside the address field's straight part, never past its corners",
+    "test": "a_loading_page_shows_stop_and_a_line_inside_the_fields_straight_part",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-extension-link-box-takes-the-keys",
+    "milestone": 17,
+    "title": "The extensions panel's link box can be clicked into, typed and pasted in, and gives the keys back; one rule holds the keys for any text box in the browser pane",
+    "test": "the_extension_link_box_takes_a_press_typing_and_a_paste_and_gives_the_keys_back",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "docked-pane-icons-under-a-drawer",
+    "milestone": 17,
+    "title": "Docked, with a view open over the file as a drawer, the panels' icons still lead the pane's header, so its first tab starts after them and not after an empty gap (0.39.2)",
+    "test": "under_a_drawer_the_docked_panes_icons_still_lead_its_header",
+    "passes": true
+  },
+  {
+    "id": "stacked-pane-rule-over-program",
+    "milestone": 17,
+    "title": "Under the file, the line under the pane's tabs runs its whole width over a running program, not one column of it (0.39.2)",
+    "test": "under_the_file_the_line_under_the_panes_tabs_stays_over_its_program",
+    "passes": true
+  },
+  {
+    "id": "drawer-press-takes-what-shows",
+    "milestone": 17,
+    "title": "Under a drawer over the file a press takes what shows where it lands: the docked pane's icons, and the drawer's own hide button rather than the pane's toggle unseen under it (0.39.2)",
+    "test": "under_a_drawer_a_press_takes_what_shows_where_it_lands",
+    "passes": true
+  },
+  {
+    "id": "drawer-at-80-columns-icons-beside",
+    "milestone": 17,
+    "title": "At 80 columns and over, a drawer leaves the icons at the top right where they were, those beside it shown and pressed as without it (0.39.2)",
+    "test": "at_80_columns_a_drawer_leaves_the_icons_beside_it_as_they_were",
+    "passes": true
+  },
+  {
+    "id": "acp-write-never-over-a-change-on-disk",
+    "milestone": 17,
+    "title": "An ACP agent's write never erases a change made on disk since the agent read the file: it's refused and the agent told to read again (0.39.2)",
+    "test": "an_acp_write_never_erases_a_change_made_since_the_agent_read_the_file",
+    "passes": true
+  },
+  {
+    "id": "acp-write-never-over-a-save-just-after-its-read",
+    "milestone": 17,
+    "title": "An ACP agent's write never erases a save made the moment after Cellix handed it the file: what's kept of the read comes from that read (0.39.2)",
+    "test": "an_acp_write_never_erases_a_save_made_just_after_the_agent_read_the_file",
+    "passes": true
+  },
+  {
+    "id": "acp-crlf-file-written-twice",
+    "milestone": 17,
+    "title": "An ACP agent's second write in a row to a CRLF file open in the editor lands on its first (0.39.2)",
+    "test": "an_acp_agent_writes_a_crlf_file_twice_in_a_row",
+    "passes": true
+  },
+  {
+    "id": "todo-press-acts-on-the-row-seen",
+    "milestone": 17,
+    "title": "A press on a to-do's row (its box, ×, Give, words, + or menu) acts only on the to-do the row showed in the frame the person saw; where an agent's change put another there, nothing is done, they're told, and the list as it is is drawn (0.39.2)",
+    "test": "a_press_acts_only_on_the_to_do_its_row_showed",
+    "passes": true
+  },
+  {
+    "id": "todo-row-moved-waits-dialog-arm",
+    "milestone": 17,
+    "title": "A to-do's box, × and Give take no press until its row has shown that to-do for DIALOG_ARM; its words open at once (0.39.2)",
+    "test": "a_row_that_moved_just_before_a_press_takes_it_only_once_it_has_stood",
+    "passes": true
+  },
+  {
+    "id": "todo-clear-done-takes-what-was-seen",
+    "milestone": 17,
+    "title": "Clear done takes the done to-dos its fold stood for in the frame the person saw, and none finished since (0.39.2)",
+    "test": "clear_done_takes_only_the_done_to_dos_that_were_seen",
+    "passes": true
+  },
+  {
+    "id": "todo-press-ignores-what-it-doesnt-act-by",
+    "milestone": 17,
+    "title": "A to-do press compares only what it acts by: id and title, its state for the box, owner and Give's words for Give; a parent's progress or an agent's active words changing doesn't refuse it (0.39.2)",
+    "test": "a_change_a_press_doesnt_act_by_doesnt_refuse_it",
+    "passes": true
+  },
+  {
+    "id": "todo-button-not-shown-takes-no-press",
+    "milestone": 17,
+    "title": "A to-do's ×, + and Give, drawn only on the row under the pointer, take no press where the frame shown didn't have them there; once drawn, they do (0.39.2)",
+    "test": "a_button_not_in_the_frame_shown_takes_no_press",
+    "passes": true
+  },
+  {
+    "id": "todo-row-back-waits-again",
+    "milestone": 17,
+    "title": "A to-do row that left the window and came back waits DIALOG_ARM again before its × or Give takes a press (0.39.2)",
+    "test": "a_row_that_left_the_window_and_came_back_waits_again",
+    "passes": true
+  },
+  {
+    "id": "todo-open-parents-finished-fold",
+    "milestone": 17,
+    "title": "Under an open parent its open sub-tasks show and its finished ones fold under a chip of their own after them, one level in, closed at first and kept open or closed while Cellix runs; the parent keeps its count (0.39.2)",
+    "test": "an_open_parents_finished_sub_tasks_fold_under_their_own_chip",
+    "passes": true
+  },
+  {
+    "id": "todo-clear-done-spares-open-parents-children",
+    "milestone": 17,
+    "title": "Clear done takes no finished sub-task of a parent still open, shown under its fold or not (0.39.2)",
+    "test": "clear_done_takes_no_finished_sub_task_of_an_open_parent",
+    "passes": true
+  },
+  {
+    "id": "todo-parent-chip-rows-shown",
+    "milestone": 17,
+    "title": "A parent's fold chip takes a press only where the frame shown had it, as every to-do row does (0.39.2)",
+    "test": "a_parents_chip_takes_a_press_only_where_it_was_drawn",
+    "passes": true
+  },
+  {
+    "id": "todo-list-cli-keeps-finished-children",
+    "milestone": 17,
+    "title": "cellix todo list lists an open parent's finished sub-tasks, which the sidebar folds away (0.39.2)",
+    "test": "todo_list_keeps_an_open_parents_finished_sub_tasks",
+    "passes": true
+  },
+  {
+    "id": "todo-parent-chip-joined-to-tree",
+    "milestone": 17,
+    "title": "Where there are pictures a parent's chip of finished sub-tasks is joined to its tree: the last elbow reaches the chip (0.39.2)",
+    "test": "a_parents_chip_is_joined_to_its_tree",
+    "passes": true
+  },
+  {
+    "id": "press-acts-on-the-row-shown",
+    "milestone": 17,
+    "title": "A press on a notification acts on the row the person saw, or on nothing and says so: a row come or gone just before never takes it, on Desktop's page and the terminal's layer",
+    "test": "a_notification_press_acts_on_the_row_that_was_drawn_or_on_none",
+    "passes": true
+  },
+  {
+    "id": "press-waits-for-a-row-to-be-read",
+    "milestone": 17,
+    "title": "Dismiss, Allow, Deny and a card's Stop take no press in the first 300 ms after another row came under them",
+    "test": "a_notification_that_moved_under_the_pointer_takes_no_press_at_once",
+    "passes": true
+  },
+  {
+    "id": "layer-press-acts-on-the-row-shown",
+    "milestone": 17,
+    "title": "On the terminal's layer, a press on a notification acts on the row the person saw, or on nothing",
+    "test": "a_layer_notification_press_acts_on_the_row_that_was_drawn_or_on_none",
+    "passes": true
+  },
+  {
+    "id": "card-stop-acts-on-the-card-shown",
+    "milestone": 17,
+    "title": "A workspace card's Stop stops the card the person saw, or nothing, never one that moved under the pointer",
+    "test": "a_cards_stop_acts_on_the_card_that_was_drawn_or_on_none",
+    "passes": true
+  },
+  {
+    "id": "card-stop-waits-for-a-card-to-be-read",
+    "milestone": 17,
+    "title": "A card's Stop takes no press in the first 300 ms after another card came under it",
+    "test": "a_card_that_moved_under_the_pointer_takes_no_stop_at_once",
+    "passes": true
+  },
+  {
+    "id": "consent-cards-numbered-by-their-queue",
+    "milestone": 17,
+    "title": "Two agents asking to start the same name each get their own card, numbered where it's queued; the broker takes an answer only for its card in front",
+    "test": "two_callers_asking_for_one_name_each_get_their_own_card_and_answer",
+    "passes": true
+  },
+  {
+    "id": "consent-card-answers-the-question-shown",
+    "milestone": 17,
+    "title": "The consent card's buttons answer the question the window showed, or nothing, and wait 300 ms after a new one came",
+    "test": "the_consent_card_answers_only_the_question_it_showed",
+    "passes": true
+  },
+  {
+    "id": "acp-card-answers-the-request-shown",
+    "milestone": 17,
+    "title": "An ACP agent's permission card answers the request it showed, or nothing, and waits 300 ms after a new one came",
+    "test": "an_acp_cards_allow_answers_only_the_request_it_showed",
+    "passes": true
+  },
+  {
+    "id": "acp-answer-exact-option",
+    "milestone": 17,
+    "title": "An ACP answer picks exactly the option it names: Allow never means always, nor Deny never again; each ask is numbered afresh",
+    "test": "an_answer_picks_exactly_its_option_and_each_ask_is_numbered_afresh",
+    "passes": true
+  },
+  {
+    "id": "acp-row-open-names-its-ask",
+    "milestone": 17,
+    "title": "An ACP agent's row opens its own ask, and says so once that ask has gone",
+    "test": "an_acp_rows_open_names_its_ask_and_says_when_it_has_gone",
+    "passes": true
+  },
+  {
+    "id": "desktop-notifications-offer-open-not-allow",
+    "milestone": 17,
+    "title": "Desktop's Notifications offers Go to Tab, not Allow or Deny, on an agent's permission, and it opens the card",
+    "test": "an_acp_row_on_desktops_notifications_offers_open_not_allow",
+    "passes": true
+  },
+  {
+    "id": "layer-notifications-offer-open-not-allow",
+    "milestone": 17,
+    "title": "The terminal's Notifications offers Go to Tab, not Allow or Deny, on an agent's permission",
+    "test": "an_acp_row_on_the_layer_offers_open_not_allow",
+    "passes": true
+  },
+  {
+    "id": "server-refuses-answer-from-lists",
+    "milestone": 17,
+    "title": "The workspace refuses an Answer from any list, an older window's too, and offers none in its summary",
+    "test": "the_server_refuses_an_answer_from_any_list",
+    "passes": true
+  },
+  {
+    "id": "consent-card-takes-the-shown-button",
+    "milestone": 17,
+    "title": "The consent card takes the button the shown frame had under the pointer, never one from the layout since (0.39.2)",
+    "test": "the_consent_card_takes_the_button_the_shown_frame_had_under_the_pointer",
+    "passes": true
+  },
+  {
+    "id": "acp-card-takes-the-shown-button",
+    "milestone": 17,
+    "title": "An ACP agent's card takes the button the shown frame had under the pointer, never one from the layout since (0.39.2)",
+    "test": "an_acp_card_takes_the_button_the_shown_frame_had_under_the_pointer",
+    "passes": true
+  },
+  {
+    "id": "card-waits-after-a-resize",
+    "milestone": 17,
+    "title": "After a resize a card answers nothing until a frame at the new size is shown and has stood (0.39.2)",
+    "test": "after_a_resize_the_consent_card_waits_for_a_frame_shown_at_the_new_size",
+    "passes": true
+  },
+  {
+    "id": "card-waits-after-the-layer",
+    "milestone": 17,
+    "title": "A card under the terminal's layer stands its time again once the layer has gone (0.39.2)",
+    "test": "a_card_under_the_layer_waits_again_once_the_layer_is_gone",
+    "passes": true
+  },
+  {
+    "id": "window-keeps-the-queues-order",
+    "milestone": 17,
+    "title": "A window shows the broker's cards in the queue's order and keeps one until the broker takes its answer (0.39.2)",
+    "test": "a_window_keeps_the_queues_order_and_its_card_until_the_broker_takes_the_answer",
+    "passes": true
+  },
+  {
+    "id": "go-to-tab-on-a-queued-card",
+    "milestone": 17,
+    "title": "Go to Tab on a request queued behind another says another comes first, and which (0.39.2)",
+    "test": "go_to_tab_on_a_queued_card_says_another_comes_first",
+    "passes": true
+  },
+  {
+    "id": "card-cut-short-at-its-side-grants-nothing",
+    "milestone": 17,
+    "title": "A card cut short at the window's side grants nothing and says how to see it (0.39.2)",
+    "test": "a_card_cut_short_at_its_side_grants_nothing_and_says_how_to_see_it",
+    "passes": true
+  },
+  {
+    "id": "card-cut-short-at-the-foot-grants-nothing",
+    "milestone": 17,
+    "title": "A card cut short by the window's foot draws what fits and grants nothing (0.39.2)",
+    "test": "a_card_cut_short_by_the_windows_foot_draws_and_grants_nothing",
+    "passes": true
+  },
+  {
+    "id": "acp-card-under-the-consent-card-grants-nothing",
+    "milestone": 17,
+    "title": "An ACP agent's card the consent card covers grants nothing from its buttons below (0.39.2)",
+    "test": "an_acp_card_under_the_consent_card_grants_nothing",
+    "passes": true
+  },
+  {
+    "id": "card-title-marks-its-cut-on-both-tiers",
+    "milestone": 17,
+    "title": "A card's title cut short is marked with an ellipsis on cells and pixels alike (0.39.2)",
+    "test": "a_long_commands_title_is_marked_where_it_is_cut_on_cells_and_pixels",
+    "passes": true
+  },
+  {
+    "id": "commands-differing-past-the-cut-show-their-ends",
+    "milestone": 17,
+    "title": "Two commands that differ only past the cut both show the mark and their own ends; one that just fits shows none (0.39.2)",
+    "test": "commands_that_differ_past_the_cut_show_the_mark_and_their_ends",
+    "passes": true
+  },
+  {
+    "id": "command-of-several-lines-counts-the-rest",
+    "milestone": 17,
+    "title": "A command of several lines shows its first and how many more it has (0.39.2)",
+    "test": "a_command_of_several_lines_says_how_many_more_it_has",
+    "passes": true
+  },
+  {
+    "id": "acp-card-title-marks-its-cut",
+    "milestone": 17,
+    "title": "An ACP agent's card title cut short in a narrow pane is marked with an ellipsis (0.39.2)",
+    "test": "an_acp_cards_title_ends_in_an_ellipsis_where_it_is_cut",
+    "passes": true
+  },
+  {
+    "id": "card-title-laid-out-as-the-grid-lays-it",
+    "milestone": 17,
+    "title": "A card's title keeps its last letter beside the tab name, laid out in the grid's own cells (0.39.2)",
+    "test": "a_title_keeps_its_last_letter_as_the_grid_lays_it",
+    "passes": true
+  },
+  {
+    "id": "card-hidden-line-count-never-cut",
+    "milestone": 17,
+    "title": "The count of a title's hidden lines is never cut (0.39.2)",
+    "test": "a_titles_hidden_line_count_is_never_cut",
+    "passes": true
+  },
+  {
+    "id": "card-reads-its-words-back-before-it-grants",
+    "milestone": 17,
+    "title": "A card whose words read back whole from the grid takes Allow (0.39.2)",
+    "test": "a_card_whose_words_read_back_whole_takes_allow",
+    "passes": true
+  },
+  {
+    "id": "card-title-floor-and-said-count",
+    "milestone": 17,
+    "title": "A card's title in under 24 columns grants nothing, and its count of further lines is laid out, never read from its words (0.39.2)",
+    "test": "a_title_too_narrow_or_counting_in_its_own_words_is_not_counted",
+    "passes": true
+  },
+  {
+    "id": "card-shows-a-tab-and-takes-allow",
+    "milestone": 17,
+    "title": "A command with a tab inside shows it as a mark and its card takes Allow (0.39.2)",
+    "test": "a_command_with_a_tab_inside_shows_it_and_takes_allow",
     "passes": true
   }
 ]

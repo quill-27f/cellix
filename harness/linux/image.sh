@@ -9,4 +9,8 @@ DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
     libx11-dev libxcb-shape0-dev libxcb-xfixes0-dev libdbus-1-dev pkg-config \
     </dev/null >/dev/null
 rustup component add clippy rustfmt </dev/null
+# The tools the Mac's guard uses (to-do #140), at the versions the Mac has: a compile cache and
+# a test runner that prints each test by name. Built here once, into the image, so a check
+# neither builds them nor reaches for them; the cache itself is in the check's volume.
+CARGO_HOME=/usr/local/cargo cargo install --locked sccache@0.22.0 cargo-nextest@0.9.154 </dev/null
 touch /etc/cellix-check-image

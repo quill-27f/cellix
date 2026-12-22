@@ -1237,6 +1237,10 @@ words in the row below its own, as its change bar does. The caret's line is brig
 
 Cellix tells the terminal which pointer to show with OSC 22: a hand on what can be pressed, a bar on
 text, an arrow elsewhere. Left to itself a terminal picks one from its own state, which can stick.
+The workspaces' bar at the foot says its own, since it takes the moves over it (`Workspaces::pointer`):
+a hand over a workspace's tile, New Workspace and Resume, the arrow between them, and the workspace
+in front's off it, on either route. Until 21 December 2026 it said nothing, and the pointer kept
+the shape of what it was over before, the text bar coming off a file.
 
 A link takes the hand: on a page or in a terminal while Ctrl is held, since that's what a press
 there needs, and on a comment's card, where a plain press opens it. Ctrl held is learnt from the
@@ -1572,7 +1576,11 @@ and one where there are pixels, where a hairline is a stroke: two lanes there pu
 three columns in, not five, and the space the graph takes from a narrow sidebar's words is
 what the user asked about on 27 November 2026. A commit opens to its files under it; a file
 opens the diff view against the commit's first parent. The open file's commits are the
-Explorer's Timeline.
+Explorer's Timeline. Every git Cellix reads with runs in a process group of its own, and a
+file's history is given 20 s: past that it's ended, with what it started, and the file shows
+none. A server ends every git it started as it stops, and starts no more, so none outlives it
+(a slow `git log --follow` ran on 30 s after one said it had stopped). A Cellix in a terminal, or
+Desktop's, ends its own as it quits or is hung up on, since a hang-up never reaches their groups.
 
 The branches and tags at a commit stand before its message as chips, as VS Code's graph has
 them: each name in its commit's lane colour on a wash of it, in a chip's words and at a
@@ -1594,6 +1602,12 @@ place in the list, since every worktree shares one list and agents push and pop 
 `theme` is `auto`, `dark` or `light`. `auto` is the default: Cellix asks the terminal for
 its background with OSC 11 and takes the matching theme, staying dark if nothing answers.
 Dark is herdr's graphite and light is Catppuccin Latte's surfaces (under Look).
+
+A scrollbar's thumb in the dark theme is white at 20% over the sheet, 1.9 to 1 (from
+21 December 2026). It had been the strong wash the minimap's view and a page's edge still
+share, 1.57 to 1: below VS Code's dark thumb (1.68 on its editor), and ours is a bar
+0.4 of a column wide where VS Code's is 14 px, so it read faint. The light theme's is
+unchanged.
 
 ## Quit, at the foot
 
@@ -1832,7 +1846,9 @@ by an active scroll stay protected.
 A missing choice stays in the preference file. Settings names the bundled face
 in use until the choice is available. Font family lists installed monospaced
 faces. Interface words keep Inter. Choosing another point size also scales
-interface words and controls to keep the same proportions.
+interface words and controls to keep the same proportions. Font family's and Font size's
+pickers drop from their control, as VS Code's Settings dropdowns do: at its right
+edge, under it, or above it where the list wouldn't fit under it.
 
 Desktop imports local appearance preferences once, before reconnecting to
 workspaces. After that the gear owns the theme, code family, points, interface
@@ -3100,6 +3116,17 @@ that ran on all the same is still named once the folder has gone; the reaper rea
 file, and no more than its first line of 512 bytes. People's Cellix keeps their own cache, and
 nothing reads the name.
 
+Builds go through one compile cache (to-do #140). The guard points a job's rustc at sccache when it
+is installed, with the cache beside `guard.log` in the common git dir (3 GB, `CELLIX_SCCACHE_SIZE`),
+so eleven worktrees build a crate once. Each cargo job has an sccache server of its own (`harness/sccache-job.sh`), on a port of its own, in the job's
+process group, so the memory budget counts what it compiles, a stop ends it and nothing outlives the job. Cargo's incremental builds stay on and
+local: sccache skips them, and they make an edit's rebuild about 10 s of CPU where without them it is
+about 65. `CELLIX_SCCACHE=off`, or a `RUSTC_WRAPPER` of the person's own, leaves a job as it was;
+without sccache the guard says so once. `harness/test_guard_sccache.py` holds it. The check runs its tests with cargo-nextest when it is installed (`harness/nextest-run.py`): each test in
+a process of its own, the same results, and libtest's `test X ... ok` printed beside nextest's lines so
+`harness/x verify` proves a feature's test the same way; `CELLIX_SHARDS=N` splits a part into guarded jobs.
+The Linux check's image has the same two tools, at the Mac's versions, and keeps its compile cache in its volume.
+
 Hosts and the folder's broker start apart from the terminal or app that started Cellix
 (`apart.rs`), since a session of their own (setsid) stops a hang-up but not what the system does
 when that terminal goes. On macOS every process an app starts stays in the app's launchd job and
@@ -3386,8 +3413,10 @@ hasn't begun or was left when the turn ended, and the attention colour's dot on 
 card asks about. A permission is a card over the status line, as the consent card is: "Codex wants
 to edit README.md" (the tool call's title, its first letter made small where it starts with a
 word; "wants to: `cargo test`" where it doesn't), a word on what it means, and Deny, Always Allow
-(where the agent offers it) and Allow, Allow filled; its row in Notifications has Allow and Deny
-too. Sign-in is the same card with the agent's ways as its buttons. The status line under it starts
+(where the agent offers it) and Allow, Allow filled, each shown only where the agent offers
+exactly that option, and Always Deny in Deny's place where it offers only a permanent no: Allow
+never stands in for always (0.39.2). Its row in Notifications opens the tab, as an agent's own
+question's does, and doesn't answer it (`above::LISTS_ANSWER`, until 0.40). Sign-in is the same card with the agent's ways as its buttons. The status line under it starts
 in the marks' column whatever its state, says what's going on in the words' colour and the keys for
 it quietly, in parts that fit: "Working · 1 message waits · <1m · Esc to stop" with a quiet Stop,
 "Enter to send · Shift+Enter for a new line" when ready, "Ended" with Start Again filled, the one way
@@ -3542,8 +3571,12 @@ a parent's children go the same way under it, and `cellix todo list` lists them 
 
 One level of sub-tasks: a parent's state is its children's — done when all are, in progress when
 any is, to do when none is — and its own state is ignored while it has children. A press on its
-box groups them; a done child under an unfinished parent stays visible. Done top-level groups
-fold under "Show N done", and Clear done takes only those.
+box groups them. Done top-level groups fold under "Show N done", and Clear done takes only
+those. Under an unfinished parent its open children show, and its finished ones fold under a
+chip of their own after them, one level in, closed at first and kept open or closed as the
+list's is while Cellix runs; the parent keeps its count, the chip has no Clear done, and
+`cellix todo list` still lists every child (0.39.2: a long-running parent's ticks hid what was
+left).
 
 The view: what is under way first, then what is to do, and done folded away. A mark is one 16 px
 column where there are pictures and the glyphs ☐ / ◐ / ☑ on cells; the marks start on the
@@ -4447,7 +4480,21 @@ workspace, with the bar at the foot still under it (approved in Claude Design, b
 - **The bar under it**: the workspace it was opened from is outlined and the others dimmed. The
   bar's right end opens it: a workspaces button (`Icon::Workspaces`, four squares, the bell's
   size) on Workspaces, Compass's item on All projects, the bell on Notifications; pressing the
-  item of the tab in front puts it away. The button counts in the room the status bar keeps
+  item of the tab in front puts it away. That item stands lit on `Theme::status_lit`: the tint,
+  deepened toward the accent to 1.35 to 1 on the bar (`STATUS_LIT`), since the light theme's
+  tint was 1.14, no more than the hover's. Where there are pixels, the bar's items at its
+  right end are placed from the power mark leftward (`App::end_items`), whose ink ends where the
+  bar's words end at its end, a column in, as the first item's starts a column in at its left
+  (in the middle of its cell it ended 42 px in, the ui-expert's review of 0.39): Settings, the bell,
+  Compass's item and the Workspaces button, each chip fitted to its ink with 8 px either side
+  (`LINE_AIR`) and all one height, the height Compass's count needs for the tail of "you"
+  (`item_chip`), and one gap between each one's ink and the next's, `STATUS_ITEM_GAP`, 40 px;
+  the line before the power mark stands that gap from the ink either side, and the words
+  before the items (the machine's name, or the file's details) end that gap before the first.
+  By their cells they stood 38 to 58 px apart, with chips of 39 and 42 px and 8 to 14 px of
+  air. A press finds each by the cells its chip covers, the power mark's too (`App::on_quit`).
+  While a server's workspace says it stopped, or anything else in place of its bar, its items
+  aren't drawn and take no room. On the cell tier they keep their cells. The button counts in the room the status bar keeps
   where it shares the workspaces' row (`status_full_room`), as Compass's item does. A press on
   anything else at the foot puts the layer away first, since what it does is in a workspace; so
   does any command's key but the layer's own, which then runs. The palette has View: Show
@@ -4476,8 +4523,16 @@ workspace, with the bar at the foot still under it (approved in Claude Design, b
   Tab, Open Plan, Show Session, Open Thread, See Failures) and an × to let it go. An agent's own
   question is answered in its own dialog, so its row goes to the very tab that asked, found by the
   session its news came from (two Claude Code tabs went to the first of that name); Cellix's own
-  question, one agent's leave to start another, has Allow, the accent, and Deny on its row
-  instead, which answer the card in front as its buttons do (to-do 63). An ask let go with its ×
+  question, one agent's leave to start another, goes to its card the same way. In 0.39.2 no row
+  answers a request (`above::LISTS_ANSWER`): a list can't yet prove on the wire which request the
+  person saw, so a row that changed just before a press could approve another, and the server
+  refuses an Answer from any list, an older window's too. Answering from the lists comes back in
+  0.40 with the request's id, the frame shown and the time it stood, negotiated both ways. A press
+  on a row or a card goes by the frame the window showed (`crate::rows_shown`): the line under the
+  pointer must show the same row now, else nothing happens and the status bar says so, and Dismiss
+  and Stop wait `DIALOG_ARM` after another row came under them. A consent card's key carries the
+  number its queue gave it (`start:name#N`), which the window's answer carries back and the broker
+  compares with the card in front (to-do 63; 0.39.2). An ask let go with its ×
   stays out until that ask is over. A press on
   the row or its action puts the layer away and opens the thing in its workspace, as the inbox
   row did. Empty, it says what would come there, with Notification Settings and Start an Agent.
@@ -5650,6 +5705,27 @@ that changed since does nothing. The window's selection, what's expanded and Sho
 the window. Ask Compass carries its question. Give's menu of agents and Discuss, which open
 surfaces of their own, aren't sent yet.
 
+From 1.38 (`compass::OPEN_SINCE`) a press on a project's file in its page, a paper's section,
+a run's file or figure, or a configured architecture's source, is `Press::Open`: the project's
+root, the file, its line, and whether the file is a Brief's evidence link (which may end in
+`:line`). The server opens it in the workspace as its own window's Compass does, and tells that
+window alone which document with `Change::Opened`, as 1.33's `OpenFrom`, so it comes to the
+front at its line where the page stood. It refuses a root that isn't a tracked project's, and a
+file that isn't inside the project's folder: a path that isn't plain names (`..`, a root of its
+own) or that a link leads out of, checked on the canonical path (`brief::inside`). A window
+under a 1.33 to 1.37 server says it can't, and leaves the page up.
+
+From 1.40 (`compass::GIVE_SINCE`) Compass is sent with who Give gives to here, `Shown::give`:
+the one press of a recommendation's Give (its words and mark, as "Give to Claude"), and its ▾'s
+menu in headed groups, each one's label, mark, whether its tab is free, and a `GiveTo` (an open
+tab by its serial, a new agent of a program, the harness's lead or one of its roles). The server
+makes both from what its own window's ▾ offers (`App::givers`), so the two menus can't differ.
+The window draws the menu with its own (`window.menu`, as the link menu), and a row picked is
+`BriefPress::GiveTo`: the server gives it as its own menu does, the recommendation made the
+to-do it's given as, and refuses a project it doesn't track, a preview, a recommendation the
+Brief no longer has, and someone it doesn't know. A window under a server before 1.40 says it
+can't, and "Give to…" stays the words.
+
 ## Crates (proposed)
 
 | Crate | Role |
@@ -5823,6 +5899,33 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   replays from the log and re-exports). The app's `Todos` derefs to it and keeps the reading
   of `.cellix/todos.jsonl`. A program's mark (`icon_colour`, `initial`, `paint_program_mark`)
   came along into `icons`, which the dock re-exports.
+- Settings opens in a state window (1.37). The server sends the page open in that window as
+  `Object::Settings`/`Change::Settings` (`cellix_wire::settings::Shown`: the values, what was
+  found on the machine, the person's agents, shortcuts and layouts, an install under way),
+  whole as it changes and `Gone(SETTINGS)` once it's put away; each window has its own page,
+  as each view has. The window draws it where the files stand, alone on its tab row, with the
+  page's own component. Where it stands on the page (a section, a scope, the filter) is the
+  window's: `SettingsPage::navigate`, which the frame route's presses use too. A press that
+  changes something goes back as `Action::Settings(Press)` on `SETTINGS`, and the server does
+  what the same press does in its own window. `opened` counts the times the app opened it at a
+  place (Desktop's gear), so the window goes there and keeps its own place otherwise. Open
+  Settings is a palette command a state window sends to the shell (`commands::on_window`).
+- A state window's shortcuts are its view's key bindings (1.38). The server sends them in the
+  shell (`Shell::keybindings`, ordered so they encode the same each time): the view's
+  `settings.keybindings`, which Desktop's keyboard replaces (`WireCommand::Keyboard`, as on
+  frames), so what the person set or imported reaches the window that way, wherever it's drawn.
+  The window reads a Ctrl, Command, Alt or function key through `keys::Bindings::command` over
+  `cellix_wire::key_event`, as the frame App does: the person's keys first, then cellix-input's
+  defaults unless replaced, Command read as Ctrl. What a key is bound to it does itself (the
+  palette, Find, Complete, Save, Close, Copy, a numbered tab) or runs as the palette runs it
+  (`run_command`, the palette's own list); a command it doesn't list leaves the key as it was.
+  The palette shows the person's keys beside their commands.
+- The workspace's problems reach a state window in its shell (1.42, #153): `Shell::problems`,
+  the errors and the rest, counted from `all_problems` as the frame route's status bar counts
+  them, so its foot can say what the frame route's says. The bell and Quit need nothing more on
+  the wire: every client is sent the `Summary`, whose inbox gives the bell its count and colour
+  (`inbox::count`, `bell_colour`) and whose `quit` says where a quit asked with
+  `WireCommand::RequestQuit` has got to, as on frames.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as
@@ -6017,9 +6120,24 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   shape (`state::Client::pointer`), as a frame window's server sends `ServerMsg::Pointer`,
   by the frame route's rules (`App::pointer`): a bar over the editor's text and a program's,
   a hand over the tab rows and the tree, the two-way arrow on the side pane's line and while
-  it's dragged, and the arrow elsewhere and under a question or the palette. Clients read it
-  after each input: the terminal client sets it by OSC 22 as it does a frame's, and Desktop
-  sets its cursor.
+  it's dragged, and the arrow over a scrollbar, elsewhere and under a question or the
+  palette. Clients read it after each input: the terminal client sets it by OSC 22 as it does
+  a frame's, and Desktop sets its cursor.
+- **The scrollbar.** A press on a pane's scrollbar column brings the line that row of the
+  track stands for to the middle of the pane, as far as the file goes, and the drag that
+  follows is the scrollbar's until the button comes up, as the frame route's editor scrolls
+  (`Editor::scroll_to_row`); the caret stays. It moves the view only: the lines there are
+  asked for as the wheel's are, a jump past all asked asking a screen either side.
+- **Double and triple presses.** A second press on a pane's text within 400 ms, on the same
+  row and within a column of the first, selects the word there and a third the line with its
+  end, as the frame route's editor does (`App::count_click`); a fourth is a press again, and
+  Shift keeps extending. A word is `cellix_core::is_word`'s, the rule the editor uses. Where
+  the line isn't held yet, the press only places the caret.
+- **Enter keeps the indent.** Enter in a pane puts in the line's indent after the line end,
+  a level more (Tab's four spaces) after an opening bracket, and between a pair the closing
+  one on a line of its own with the caret in the line between, as the frame route's
+  `Editor::newline` does. The edit is one `Action::Edit`, shown at once like any typing; only
+  where the caret goes differs. The window doesn't read `.editorconfig`: the level is Tab's.
 - **Opening what a program's output names (1.33).** A Ctrl or Cmd press on the side pane's
   program opens what its output names there, as a Ctrl+press does on frames, even in a
   program that takes the mouse. The window reads the words (`ProgramPart::named_at`) with
@@ -6092,9 +6210,13 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   view's list. The server's own words go at once; when the language server answers the
   window's last ask, while the document is as it was asked, the list is sent again with its
   words ranked in, as a frame's grows when its language server answers. An answer that comes
-  after the document moved on is dropped: the window's next ask is answered instead. So a word
-  only the language server knows, typed on past an empty list faster than it answers, comes
-  with Complete. No wire change: a window takes a later `Suggestions` for the ask it made.
+  after the document moved on is dropped: the window's next ask is answered instead. The
+  language server is asked as the frame route asks it: with Complete, or once a word is long
+  enough for a list. A window takes a later `Suggestions` for the ask it made. From 1.39 the
+  first says `more` while the language server hasn't answered, and a window stops asking as a
+  word grows only on none with no more to come, so a word only the language server knows,
+  typed on faster than it answers, still comes, as on frames; where the language server then
+  has nothing either, the server says so, none and no more, and the window stops asking.
 - **A link's menu in a program's output.** A plain secondary press on what a program's output
   names opens the frame route's link menu under the pointer: Open Link and Copy Link on a web
   address, Open File and Copy Path on a word that looks like a file. The menu is the frame
@@ -7448,7 +7570,10 @@ workspace follows the new server, which is Desktop's own, there's nothing more t
 works for any old server, since Desktop paints the grid it receives and needs nothing from it.
 The press's restart runs `cellix server restart --start`, which starts Desktop's server for the
 folder before it asks the old one to step down. That server waits on the folder's broker lock
-and takes it as soon as the old one lets go. An older Cellix's window reconnecting only tries the
+and takes it as soon as the old one lets go. The old one is asked only once that server is in line for the
+folder. The restart waits up to 30 s for that, and says after 3 s that it's waiting. A new server
+that ends first, or isn't in line by then, is ended. The old one is left running, and the
+restart fails with the reason, which Desktop's failure banner shows with the command to run. An older Cellix's window reconnecting only tries the
 lock, so it finds it taken and joins Desktop's server. Without `--start`, with nothing kept running,
 the first window to reconnect chose the version. If an older server still comes back after the
 offer's restart, the bar says "An older Cellix window started <version> again" in the offer's

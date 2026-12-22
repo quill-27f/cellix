@@ -150,7 +150,7 @@ impl Window {
 
     /// Takes the words a batch brought, once the server has taken the ask they answer.
     pub(super) fn suggested(&mut self, replica: &Replica, applied: &Applied) {
-        let Some((id, items, typed)) = &applied.suggested else {
+        let Some((id, items, typed, more)) = &applied.suggested else {
             return;
         };
         let Some(suggesting) = &mut self.suggesting else {
@@ -160,12 +160,13 @@ impl Window {
             return;
         }
         // None for a word typed, and none will come as it grows; none before a word is typed
-        // closes it.
-        if items.is_empty() && *typed == 0 {
+        // closes it. Not while a language server may still answer (1.39): it may know words
+        // no file here has.
+        if items.is_empty() && *typed == 0 && !more {
             self.suggesting = None;
             return;
         }
-        suggesting.dry = items.is_empty();
+        suggesting.dry = items.is_empty() && !more;
         suggesting.items = items.clone();
         suggesting.typed = *typed;
         suggesting.selected = 0;

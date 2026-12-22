@@ -171,6 +171,8 @@ fn catch_stops(left: Left) {
                 socket.remove();
             }
         }
+        // And the gits it read with, which no hang-up reaches.
+        cellix_review::end_helpers();
         std::process::exit(0);
     });
 }
@@ -819,8 +821,10 @@ fn bytes_of(event: &ct::Event) -> Option<Vec<u8>> {
 /// terminal's pipe runs dry. So is what may start an answer while answers are owed, and,
 /// where paste events are on, whatever the answers' filter holds, since it's held before the
 /// clipboard's reader sees it and may start a message: an Alt+] alone waited there before.
+/// So does a file transfer under way, whose packets each start with an ESC.
 fn patience(osc: &Osc, replies: &cellix_term::Replies<ct::Event>, now: Instant) -> Duration {
-    let waiting = osc.reading() || replies.waiting(now) || (osc.on && replies.holding());
+    let listening = osc.on || osc.transfer_on;
+    let waiting = osc.reading() || replies.waiting(now) || (listening && replies.holding());
     if waiting { OSC_PATIENCE } else { LOOK }
 }
 
@@ -2460,7 +2464,7 @@ pub fn run(options: Options) -> io::Result<()> {
                     out.write_all(packet.as_bytes())?;
                 }
                 // The terminal's own idea of the pointer drifts, so it's told each time.
-                let pointer = spaces.space().pointer();
+                let pointer = spaces.pointer();
                 if shape != Some(pointer) {
                     write!(out, "\x1b]22;{pointer}\x1b\\")?;
                     shape = Some(pointer);
@@ -3806,6 +3810,57 @@ mod tests {
         assert_eq!(patience(&Osc::new(false), &replies, now), LOOK);
         let nothing = cellix_term::Replies::default();
         assert_eq!(patience(&Osc::new(true), &nothing, now), LOOK);
+    }
+
+    /// A file transfer's packets come back whole wherever the terminal's write is split, with
+    /// the rest a moment later, as under load: paste events on or off. The answers' filter
+    /// held a packet's ESC, read last on its own, and with paste events off it was waited for
+    /// only a tenth of a millisecond, then given back as Esc: the packet's rest came as keys,
+    /// and Receive Files said the terminal had sent 8322 of 12418 bytes.
+    #[test]
+    fn a_transfer_split_anywhere_comes_back_whole() {
+        let packets = [
+            "\x1b]5113;ac=data;id=cellix;fid=f1;d=AAEC/w==\x1b\\",
+            "\x1b]5113;ac=data;id=cellix;fid=f1;d=Zm9v+A==\x1b\\",
+            "\x1b]5113;ac=end_data;id=cellix;fid=f1\x1b\\",
+        ];
+        let stream = packets.concat();
+        let want: Vec<String> = packets
+            .iter()
+            .map(|p| p["\x1b]5113;".len()..p.len() - 2].to_string())
+            .collect();
+        // The rest comes later than a glance and sooner than a message is waited for.
+        let gap = OSC_PATIENCE / 10;
+        for on in [false, true] {
+            for at in 1..stream.len() {
+                let mut replies = cellix_term::Replies::default();
+                let mut osc = Osc::new(on);
+                osc.transfer_on = true;
+                let (mut keys, mut said) = (Vec::new(), Vec::new());
+                for read in [&stream[..at], &stream[at..]] {
+                    // As `read_events`, with crossterm's keys for this read.
+                    for event in sent_as_keys(read, false) {
+                        let bytes = bytes_of(&event);
+                        for event in replies.take(event, bytes.as_deref()) {
+                            through_osc(&mut osc, event, &mut keys, &mut said);
+                        }
+                    }
+                    let last = read.len() == stream.len() - at;
+                    if last || patience(&osc, &replies, Instant::now()) < gap {
+                        for event in replies.release() {
+                            through_osc(&mut osc, event, &mut keys, &mut said);
+                        }
+                        keys.extend(osc.release());
+                    }
+                }
+                let bodies: Vec<String> = said.into_iter().map(|(_, body)| body).collect();
+                assert_eq!(bodies, want, "paste events {on}, split at {at}");
+                assert!(
+                    keys.is_empty(),
+                    "paste events {on}, split at {at}: {keys:?}"
+                );
+            }
+        }
     }
 
     #[test]

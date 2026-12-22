@@ -274,6 +274,13 @@ pub struct Palette {
     direct: Option<(usize, bool)>,
     /// Whether that item is all there is to list, as a line of the file in view is.
     alone: bool,
+    /// The screen it stands on in place of the window's, when it drops from the control that
+    /// opened it (`Palette::drop_from`), as Settings' font pickers do.
+    pub at: Option<Rect>,
+    /// Whether it stands above that control, where its list wouldn't fit under it.
+    above: bool,
+    /// The most rows of the list it shows: `ROWS`, or `DROPPED_ROWS` dropped from a control.
+    most: u16,
 }
 
 /// What Quick Open is asked for when what's typed is more than letters to match: a path
@@ -455,6 +462,9 @@ impl Palette {
             place: None,
             direct: None,
             alone: false,
+            at: None,
+            above: false,
+            most: ROWS,
         };
         palette.filter();
         palette
@@ -797,7 +807,7 @@ impl Palette {
         if let Some(picked) = picked {
             self.selected = self.matches.iter().position(|&i| i == picked).unwrap_or(0);
         }
-        let last = self.matches.len().saturating_sub(ROWS as usize) as isize;
+        let last = self.matches.len().saturating_sub(usize::from(self.most)) as isize;
         self.top = (self.selected as isize - stood).clamp(0, last.max(0)) as usize;
     }
 
@@ -981,19 +991,21 @@ impl Palette {
     /// Moves the pick a screen of the list up or down, less a row, so the last one seen is
     /// the first.
     pub fn page(&mut self, down: bool) {
-        self.move_by(if down { shared::PAGE } else { -shared::PAGE });
+        let rows = self.most as isize - 1;
+        self.move_by(if down { rows } else { -rows });
     }
 
     /// Scrolls the list by notches of the wheel. The pick stays on its row, in view or not.
     pub fn wheel(&mut self, notches: isize) {
-        self.top = shared::wheeled(self.matches.len(), self.top, notches);
+        self.top = shared::wheeled_of(self.matches.len(), self.most, self.top, notches);
     }
 
     /// Scrolls the list so the picked row is in it, with the rule or the name over it when
     /// it's the first of its group.
     fn show_picked(&mut self) {
         let divider = |row: usize| self.items[self.matches[row]].divider();
-        self.top = shared::in_view(self.matches.len(), self.selected, self.top, divider);
+        let (len, rows) = (self.matches.len(), self.most);
+        self.top = shared::in_view_of(len, rows, self.selected, self.top, divider);
     }
 
     pub fn current(&self) -> Option<&Item> {
@@ -1002,6 +1014,37 @@ impl Palette {
 
     pub fn area(screen: Rect) -> Rect {
         shared::area(screen)
+    }
+
+    /// Stands it dropped from `control`, as a dropdown does rather than as the window's
+    /// palette: at the control's right edge, as wide as the control, its widest row or its
+    /// hint need, `DROPPED_ROWS` at most, its field on the row under the control, or its last
+    /// row on the one above where the list wouldn't fit under it by `bottom`. With room on
+    /// neither side, it stands where it has the most. Before the pick is moved, which keeps
+    /// it among the rows shown.
+    pub fn drop_from(&mut self, control: Rect, bottom: u16) {
+        self.most = shared::DROPPED_ROWS;
+        let chars = |text: &str| text.chars().count() as u16;
+        let widest = self.items.iter().map(|item| chars(item.label())).max();
+        // Two columns either side of a row's words, and three of the field's to its hint.
+        let width = (widest.unwrap_or(0) + 4)
+            .max(chars(self.hint) + 6)
+            .max(control.w)
+            .min(shared::WIDTH)
+            .min(control.right());
+        let tall = self.view().rows() + shared::HEADER_ROWS;
+        let below = control.bottom();
+        let (y, above) = if below + tall <= bottom {
+            (below, false)
+        } else if control.y >= tall + 3 {
+            (control.y - tall, true)
+        } else if bottom.saturating_sub(below) >= control.y.saturating_sub(3) {
+            (bottom.saturating_sub(tall).max(3), false)
+        } else {
+            (3, true)
+        };
+        self.above = above;
+        self.at = Some(Rect::new(control.right() - width, y, width, tall));
     }
 
     /// The palette as the shared drawing sees it: its field, and where its list stands.
@@ -1016,6 +1059,8 @@ impl Palette {
             count: self.matches.len(),
             top: self.top,
             selected: self.selected,
+            most: self.most,
+            above: self.above,
         }
     }
 

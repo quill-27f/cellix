@@ -429,8 +429,10 @@ mod tests {
     fn threads_outlive_the_session() {
         let dir = tempfile::tempdir().unwrap();
         assert!(load(dir.path()).unwrap().is_empty());
-        save(dir.path(), &[thread()]).unwrap();
-        assert_eq!(load(dir.path()).unwrap(), [thread()]);
+        // One thread, not two: each carries the second it was made, and the clock may tick between.
+        let saved = [thread()];
+        save(dir.path(), &saved).unwrap();
+        assert_eq!(load(dir.path()).unwrap(), saved);
     }
 
     #[test]

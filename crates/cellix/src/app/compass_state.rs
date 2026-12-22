@@ -17,7 +17,84 @@ impl App {
     /// What a state window is sent of Compass: what it read and is doing, with the tracked
     /// project of this workspace's folder.
     pub(crate) fn state_compass(&self) -> model::Shown {
-        self.compass.shown(&[self.workspace.root()])
+        let mut shown = self.compass.shown(&[self.workspace.root()]);
+        shown.give = Some(self.state_givers());
+        shown
+    }
+
+    /// Gives a recommendation of the project at `root` to one its ▾'s menu offered a state
+    /// window (1.40), as this window's own menu gives it: made a to-do here, so only from the
+    /// workspace's own project, and not from a preview.
+    fn state_brief_give(
+        &mut self,
+        root: std::path::PathBuf,
+        preview: bool,
+        id: &str,
+        to: cellix_wire::compass::GiveTo,
+    ) -> Result<(), String> {
+        use crate::give::GiveTo;
+        let to = match to {
+            cellix_wire::compass::GiveTo::Tab(serial) => GiveTo::Tab(serial),
+            cellix_wire::compass::GiveTo::New(program) => GiveTo::New(program),
+            cellix_wire::compass::GiveTo::Lead => GiveTo::Lead,
+            cellix_wire::compass::GiveTo::Role(stem) => GiveTo::Role(stem),
+            cellix_wire::compass::GiveTo::Unknown(_) => {
+                return Err("Not something this server does".into());
+            }
+        };
+        if preview {
+            return Err("Track this workspace to give its recommendations".into());
+        }
+        let brief = (self.compass.briefs.get(&root))
+            .ok_or_else(|| "That isn't a project Compass tracks here".to_string())?;
+        if !brief.recommendations.iter().any(|rec| rec.id == id) {
+            return Err("That recommendation isn't in the Brief now".into());
+        }
+        let here = self.workspace.root() == root
+            || dunce::canonicalize(self.workspace.root()).is_ok_and(|workspace| {
+                dunce::canonicalize(&root).is_ok_and(|project| workspace == project)
+            });
+        if !here {
+            return Err(format!(
+                "Open {} as a workspace to use its To-dos and comments.",
+                root.display()
+            ));
+        }
+        // What stops it is the window's to hear; what it came to is said here too.
+        if let Some(said) = self.give_now(crate::give::Giving::Brief(root, id.to_string()), to)? {
+            self.say_given(said, false);
+        }
+        Ok(())
+    }
+
+    /// Opens `file` of the tracked project at `root` for a state window's Compass (1.38), as
+    /// this window's own Compass opens it: a Brief's evidence, which may end in `:line`, where
+    /// `evidence`, otherwise a path from the project's folder. Refused for a root that isn't a
+    /// tracked project's, and for a file outside its folder, by `..`, a root of its own or a
+    /// link out. Says which document it is, and the evidence's line.
+    pub(crate) fn state_compass_open(
+        &mut self,
+        root: &std::path::Path,
+        file: &str,
+        evidence: bool,
+    ) -> Result<(cellix_wire::state::ObjectId, Option<u32>), String> {
+        if !(self.compass.tracking.tracked.iter()).any(|t| t.folder == root) {
+            return Err("That isn't a project Compass tracks here".into());
+        }
+        let (path, line) = if evidence {
+            super::brief::evidence_file(root, file).map_err(|e| e.to_string())?
+        } else {
+            let path = super::brief::inside(root, std::path::Path::new(file))
+                .map_err(|e| format!("Couldn't open {file}: {e}"))?;
+            (path, None)
+        };
+        self.open(&path)
+            .map_err(|e| format!("Couldn't open {file}: {e}"))?;
+        let object = (self.editors.iter())
+            .find(|e| e.buffer.path() == Some(path.as_path()))
+            .map(|e| e.object)
+            .ok_or_else(|| format!("{file} isn't a text file"))?;
+        Ok((object, line.and_then(|n| u32::try_from(n).ok())))
     }
 
     /// Does what a state window's Compass press asks.
@@ -85,12 +162,19 @@ impl App {
             Press::Brief {
                 root,
                 preview,
+                press: BriefPress::GiveTo(id, to),
+            } => return self.state_brief_give(root, preview, &id, to),
+            Press::Brief {
+                root,
+                preview,
                 press,
             } => {
                 let (hit, selected) = brief_hit(press)?;
                 self.brief_do(root, (preview, &selected), hit, None);
                 return Ok(());
             }
+            // Answered with the document it opened, which the server tells that window alone.
+            Press::Open { .. } => return Err("Not something this server does".into()),
             Press::Unknown(_) => return Err("Not something this server does".into()),
         };
         self.use_compass_hit(hit);
@@ -113,6 +197,8 @@ fn brief_hit(press: BriefPress) -> Result<(Hit, BTreeMap<String, Recommendation>
         BriefPress::Write => Hit::BriefWrite,
         BriefPress::Evidence(link) => Hit::BriefEvidence(link),
         BriefPress::Give(id) => Hit::BriefGive(id),
+        // Done before a press becomes a hit (`state_brief_give`).
+        BriefPress::GiveTo(..) => return Err("Not something this server does".into()),
         BriefPress::Act(id, act) => Hit::BriefAction(id, one(act)),
         BriefPress::Selected(act, recs) => {
             selected = (recs.into_iter())

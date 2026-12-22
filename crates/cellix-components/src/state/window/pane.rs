@@ -537,6 +537,14 @@ impl Pane {
             }
         }
     }
+
+    /// The scrollbar's column at its right, as it was last drawn, where it shows a file and
+    /// is wide enough for one.
+    pub fn track(&self) -> Option<Rect> {
+        let area = self.area;
+        (self.doc.is_some() && self.text_right < area.right())
+            .then(|| Rect::new(area.right() - 1, area.y, 1, area.h))
+    }
 }
 
 /// Find's matches on `line`, each with whether it's the one Find is on. They come in order,

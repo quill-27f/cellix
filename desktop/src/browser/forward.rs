@@ -574,7 +574,7 @@ impl Tunnel {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use super::*;
     #[test]
     fn only_the_forwarded_origin_is_mapped_back_for_comments() {
@@ -726,8 +726,8 @@ pub(super) mod tests {
         );
     }
 
-    #[test]
-    fn a_port_stays_reserved_for_as_long_as_a_page_is_open_on_it() {
+    /// Run by its name from `crate::tests`, as this module is built only on macOS.
+    pub(crate) fn check_reserved_port() {
         let mut tunnel = with_master(fine);
         let page = open(&mut tunnel, "http://localhost:3000").unwrap();
         assert!(tunnel.stop(3000));
@@ -754,8 +754,8 @@ pub(super) mod tests {
         );
     }
 
-    #[test]
-    fn a_retired_port_whose_rebind_failed_is_still_kept_out_of_reuse() {
+    /// Run by its name from `crate::tests`, as this module is built only on macOS.
+    pub(crate) fn check_retired_port() {
         let mut tunnel = with_master(fine);
         let page = open(&mut tunnel, "http://localhost:3000").unwrap();
         let port = local_port(&page);

@@ -20,6 +20,9 @@ pub struct Then {
     pub say: Option<String>,
     /// The page's opened part should be scrolled into view, as the frame route reveals it.
     pub reveal: bool,
+    /// Give's ▾ was pressed: the menu of everyone else, for this recommendation of the project
+    /// at this folder, from its preview or not (1.40).
+    pub give_menu: Option<(PathBuf, bool, String)>,
 }
 
 impl Then {
@@ -229,8 +232,23 @@ pub fn take(
         Hit::AnswerAll(_) => not_here("Answering every note at once"),
         Hit::CatchUpTab => not_here("The catch-up's tab"),
         Hit::ManageHarness(_) => not_here("Manage harness"),
+        // The page's project's file, which the server opens in the workspace (1.38).
         Hit::OpenAt(..) | Hit::OpenArchitecture(_) => {
-            not_here("Opening a project's file from Compass")
+            let Some(root) = page.as_ref().and_then(|p| p.project.clone()) else {
+                return not_here("Opening a file from here");
+            };
+            let (file, line, evidence) = match hit {
+                Hit::OpenAt(file, line) => (file, line, false),
+                Hit::OpenArchitecture(file) => (file, None, true),
+                _ => unreachable!("matched above"),
+            };
+            let line = line.and_then(|n| u32::try_from(n).ok());
+            Then::send(Press::Open {
+                root,
+                file,
+                line,
+                evidence,
+            })
         }
         Hit::BriefSummarySettings => not_here("Settings"),
         Hit::BriefRefresh
@@ -386,7 +404,10 @@ fn brief(hit: Hit, compass: &dyn Source, page: &mut Option<Page>) -> Then {
             Then::reveal()
         }
         Hit::BriefTodo(_) => not_here("A recommendation's to-do"),
-        Hit::BriefGiveMenu(_) => not_here("Giving to someone else"),
+        Hit::BriefGiveMenu(id) => Then {
+            give_menu: Some((root.clone(), preview, id)),
+            ..Then::default()
+        },
         _ => Then::default(),
     }
 }

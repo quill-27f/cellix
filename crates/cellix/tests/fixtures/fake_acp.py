@@ -122,6 +122,10 @@ def turn(message, cwd):
         if outcome.get("optionId") in ("allow", "always"):
             new = content + "edited by the fake agent\n"
             ask("fs/write_text_file", {"sessionId": session, "path": notes, "content": new})
+            # "twice": a second write on the first, with no read between.
+            if "twice" in text:
+                new = new + "and again\n"
+                ask("fs/write_text_file", {"sessionId": session, "path": notes, "content": new})
             update(session, {"sessionUpdate": "tool_call_update", "toolCallId": "edit-1",
                              "status": "completed",
                              "content": [{"type": "diff", "path": notes,

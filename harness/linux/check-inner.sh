@@ -31,6 +31,12 @@ df -T "${CARGO_HOME:-$HOME/.cargo}" "$CARGO_TARGET_DIR" "$src" "$out"
 bash "${CELLIX_CHECK_PRUNE:-/prune.sh}" "$CARGO_TARGET_DIR" >"$out/prune.log" 2>&1 ||
     echo "prune failed (exit $?)" >>"$out/prune.log"
 cat "$out/prune.log"
+# One compile cache in the check's volume, inside cargo's (to-do #140): sccache
+# is in the image at the Mac's version. A plain rust image has none, and builds as before.
+if command -v sccache > /dev/null 2>&1; then
+    export SCCACHE_DIR=${SCCACHE_DIR:-/cache/cargo/sccache} SCCACHE_CACHE_SIZE=${SCCACHE_CACHE_SIZE:-3G}
+    export RUSTC_WRAPPER=sccache
+fi
 status=0
 check() {
     local file=$out/$1.log
@@ -63,5 +69,9 @@ desktop desktop-test cargo test --manifest-path desktop/Cargo.toml --locked
 desktop desktop-clippy cargo clippy --manifest-path desktop/Cargo.toml --locked \
     --all-targets --features cli-smoke -- -D warnings
 grep -h '^test result:' "$out"/{test,pty-inproc,desktop-test}.log | grep -v 'ok. 0 passed' || true
+if [[ -n ${RUSTC_WRAPPER:-} ]]; then
+    sccache --show-stats 2>&1 | grep -E 'Compile requests|Cache hits  |Cache misses' || true
+    sccache --stop-server > /dev/null 2>&1 || true
+fi
 echo "linux check exit $status"
 exit "$status"

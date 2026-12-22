@@ -6,6 +6,10 @@ use std::path::{Path, PathBuf};
 /// agent, as a skill each reads, and what `cellix agent --skill` prints.
 pub const AGENT_SKILL: &str = include_str!("../integrations/skills/cellix-agents/SKILL.md");
 
+/// How to check a page in Cellix's browser (sizes, schemes and the audits), shared the same way.
+pub const BROWSER_SKILL: &str =
+    include_str!("../integrations/skills/cellix-browser-checks/SKILL.md");
+
 /// The guide without the lines that make it a skill, as an agent reads it on its own.
 pub fn agent_guide() -> &'static str {
     let body = AGENT_SKILL
@@ -15,7 +19,7 @@ pub fn agent_guide() -> &'static str {
 }
 
 /// Carried in the binary, so a fresh server needs nothing but Cellix.
-const FILES: [(&str, &str); 6] = [
+const FILES: [(&str, &str); 7] = [
     (
         ".claude-plugin/plugin.json",
         include_str!("../integrations/claude-code/.claude-plugin/plugin.json"),
@@ -37,10 +41,11 @@ const FILES: [(&str, &str); 6] = [
         include_str!("../integrations/claude-code/skills/cellix-review/SKILL.md"),
     ),
     ("skills/cellix-agents/SKILL.md", AGENT_SKILL),
+    ("skills/cellix-browser-checks/SKILL.md", BROWSER_SKILL),
 ];
 
 /// The Codex plugin, under the marketplace folder Codex reads it from.
-const CODEX_FILES: [(&str, &str); 5] = [
+const CODEX_FILES: [(&str, &str); 6] = [
     (
         "plugins/cellix/plugin.json",
         include_str!("../integrations/codex/plugin.json"),
@@ -55,6 +60,10 @@ const CODEX_FILES: [(&str, &str); 5] = [
     ),
     ("plugins/cellix/skills/cellix-agents/SKILL.md", AGENT_SKILL),
     (
+        "plugins/cellix/skills/cellix-browser-checks/SKILL.md",
+        BROWSER_SKILL,
+    ),
+    (
         ".agents/plugins/marketplace.json",
         include_str!("../integrations/codex/marketplace.json"),
     ),
@@ -62,7 +71,7 @@ const CODEX_FILES: [(&str, &str); 5] = [
 
 /// Gemini CLI reads an extension's skills from its `skills` folder, and its GEMINI.md in every
 /// session.
-const GEMINI_FILES: [(&str, &str); 4] = [
+const GEMINI_FILES: [(&str, &str); 5] = [
     (
         "gemini-extension.json",
         include_str!("../integrations/gemini/gemini-extension.json"),
@@ -76,6 +85,7 @@ const GEMINI_FILES: [(&str, &str); 4] = [
         include_str!("../integrations/gemini/GEMINI.md"),
     ),
     ("skills/cellix-agents/SKILL.md", AGENT_SKILL),
+    ("skills/cellix-browser-checks/SKILL.md", BROWSER_SKILL),
 ];
 
 /// OpenCode's plugin and Copilot CLI's hooks: one file each, in a folder of the agent's that
@@ -334,6 +344,22 @@ mod tests {
         write_to(dir.path()).unwrap();
         assert_eq!(fs::read_to_string(&module).unwrap(), FILES[2].1);
         assert_eq!(fs::metadata(&skill).unwrap().modified().unwrap(), before);
+    }
+
+    /// Every agent gets the recipe for checking a page, in the form it reads.
+    #[test]
+    fn every_agent_has_the_recipe_for_checking_a_page() {
+        for files in [&FILES[..], &CODEX_FILES[..], &GEMINI_FILES[..]] {
+            let dir = tempfile::tempdir().unwrap();
+            write_files_for(dir.path(), files, false).unwrap();
+            let skill = files
+                .iter()
+                .find(|(name, _)| name.ends_with("cellix-browser-checks/SKILL.md"))
+                .expect("the recipe is shipped");
+            let written = fs::read_to_string(dir.path().join(skill.0)).unwrap();
+            assert!(written.starts_with("---\nname: cellix-browser-checks\ndescription: "));
+            assert!(written.contains("audit axe"));
+        }
     }
 
     /// Every agent gets the same guide to starting and messaging others, each in the form it

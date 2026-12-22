@@ -5,7 +5,7 @@
 use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 use cellix_wire::{
@@ -51,6 +51,12 @@ impl Place {
         }
     }
 
+    /// The cache, which holds the session hosts' sockets: in the short folder, as a Mac's own
+    /// temporary folder is too long for one, and no host started on GitHub's.
+    fn cache(&self) -> PathBuf {
+        self.tmp.join("cache")
+    }
+
     fn cellix(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_cellix"));
         command
@@ -58,7 +64,7 @@ impl Place {
             .env("HOME", &self.home)
             .env("TMPDIR", &self.tmp)
             .env("XDG_CONFIG_HOME", self.home.join(".config"))
-            .env("XDG_CACHE_HOME", self.home.join(".cache"))
+            .env("XDG_CACHE_HOME", self.cache())
             .env("XDG_DATA_HOME", self.home.join(".local/share"))
             .env("SHELL", "/bin/sh")
             // Never launchd's: a test's server is its own session's.
@@ -89,7 +95,7 @@ impl Place {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut hasher = DefaultHasher::new();
         self.root.hash(&mut hasher);
-        (self.home.join(".cache/cellix/sessions"))
+        (self.cache().join("cellix/sessions"))
             .join(format!("{:016x}", hasher.finish()))
             .join("state.json")
     }
@@ -547,6 +553,7 @@ while IFS= read -r line; do echo "answered-$$-$line"; done"#,
         .unwrap();
     // A non-interactive CLI asks before starting an agent. Give permission for this run.
     client.wait_for("[Allow]");
+    std::thread::sleep(READ);
     let (x, y) = client
         .text()
         .lines()
@@ -882,6 +889,7 @@ fn start_program(client: &mut Client, place: &Place, name: &str, script: &str) -
         .spawn()
         .unwrap();
     client.wait_for("[Allow]");
+    std::thread::sleep(READ);
     let (x, y) = client
         .text()
         .lines()
@@ -1131,7 +1139,7 @@ fn a_gone_folder_ends_nothing_and_its_server_stays_while_it_holds_sessions() {
     let _ = client.detach();
     let moved = place.root.with_file_name("moved");
     std::fs::rename(&place.root, &moved).unwrap();
-    let log: Vec<_> = std::fs::read_dir(place.home.join(".cache/cellix/sessions"))
+    let log: Vec<_> = std::fs::read_dir(place.cache().join("cellix/sessions"))
         .unwrap()
         .flatten()
         .map(|folder| folder.path().join("server.log"))
@@ -1421,6 +1429,19 @@ fn server_restart_replaces_a_server_that_doesnt_say_its_process() {
 /// starting its own again and again as a window reconnecting does, finds it taken.
 #[test]
 fn server_restart_start_takes_the_folder_before_an_older_window_starts_its_own() {
+    takes_the_folder_before_an_older_window(None);
+}
+
+/// The same with a new server slower to start than the 5 s the restart once gave it, as a
+/// debug one beside other work is: the old one was asked to go before it was in line, an
+/// older window's server took the folder, and the restart said it was done (#109, verify57).
+/// The old one is asked only once the new one is in line, and the restart says it's waiting.
+#[test]
+fn server_restart_start_waits_for_a_new_server_slow_to_start_and_says_so() {
+    takes_the_folder_before_an_older_window(Some("7000"));
+}
+
+fn takes_the_folder_before_an_older_window(delay: Option<&str>) {
     use std::os::unix::net::UnixStream;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -1471,10 +1492,15 @@ fn server_restart_start_takes_the_folder_before_an_older_window_starts_its_own()
             started
         })
     };
-    let restarted = server(
-        &place,
-        &["restart", "--start", &folder.display().to_string()],
-    );
+    let mut restart = place.cellix();
+    restart
+        .args(["server", "restart", "--start"])
+        .arg(&folder)
+        .stdin(Stdio::null());
+    if let Some(ms) = delay {
+        restart.env("CELLIX_SERVE_DELAY_FOR_TEST", ms);
+    }
+    let restarted = restart.output().unwrap();
     assert!(restarted.status.success(), "{restarted:?}");
     client.wait_heard(|m| {
         matches!(
@@ -1493,6 +1519,12 @@ fn server_restart_start_takes_the_folder_before_an_older_window_starts_its_own()
     done.store(true, Ordering::SeqCst);
     let left = racer.join().unwrap();
     assert_eq!(now, env!("CARGO_PKG_VERSION"), "{restarted:?}");
+    let said = String::from_utf8_lossy(&restarted.stderr);
+    assert_eq!(
+        said.contains(WAITING),
+        delay.is_some(),
+        "said it's waiting only for a slow start: {said:?}"
+    );
     assert_eq!(again.detach(), 0);
     // With no window left, the server ends, and the older window's tries with it.
     wait_until("the server outlived its last window", || {
@@ -1501,6 +1533,99 @@ fn server_restart_start_takes_the_folder_before_an_older_window_starts_its_own()
     for mut child in left {
         assert_eq!(wait_exit(&mut child), 0);
     }
+}
+
+/// What `cellix server restart --start` says while it waits for the new server.
+const WAITING: &str = "cellix server: waiting for the new server for ";
+
+/// The server's identity for its lifetime, as its welcome to `client` says it.
+fn runtime(client: &mut Client) -> String {
+    match client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_))) {
+        ServerMsg::Welcome(welcome) => welcome.runtime,
+        _ => unreachable!(),
+    }
+}
+
+/// A new server that ends as it starts never takes the folder: the old one isn't asked to go,
+/// its window stays on it, and the restart fails, saying why. The old one was asked to go all
+/// the same, and the folder was left to whichever window reconnected first (#109 review).
+#[test]
+fn a_restart_whose_new_server_ends_as_it_starts_leaves_the_old_one_and_says_why() {
+    let place = Place::new();
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    let first = runtime(&mut client);
+    let restarted = place
+        .cellix()
+        .args(["server", "restart", "--start"])
+        .arg(&folder)
+        .env("CELLIX_SERVE_FAIL_FOR_TEST", "1")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&restarted.stderr);
+    assert_eq!(restarted.status.code(), Some(1), "{restarted:?}");
+    assert!(
+        said.trim_end().ends_with(&format!(
+            "cellix server: the server for {} was left running: the new one, started to take \
+             its place, ended as it started",
+            folder.display()
+        )),
+        "{said:?}"
+    );
+    // The old one still serves the folder, with its window on it.
+    let mut again = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    assert_eq!(runtime(&mut again), first);
+    assert!(!place.socket().with_extension("after").exists());
+    assert_eq!(again.detach(), 0);
+    assert_eq!(client.detach(), 0);
+}
+
+/// One that isn't in line for the folder within 30 s doesn't take it later either: it's
+/// ended, the old one isn't asked to go, and the restart fails, saying why, as it said it was
+/// waiting (#109 review).
+#[test]
+fn a_restart_whose_new_server_never_gets_in_line_ends_it_and_says_why() {
+    let place = Place::new();
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    let first = runtime(&mut client);
+    let began = Instant::now();
+    let restarted = place
+        .cellix()
+        .args(["server", "restart", "--start"])
+        .arg(&folder)
+        .env("CELLIX_SERVE_DELAY_FOR_TEST", "45000")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&restarted.stderr);
+    assert_eq!(restarted.status.code(), Some(1), "{restarted:?}");
+    assert!(began.elapsed() >= Duration::from_secs(30), "{said:?}");
+    assert!(said.contains(WAITING), "{said:?}");
+    assert!(
+        said.trim_end().ends_with(&format!(
+            "cellix server: the server for {} was left running: the new one, started to take \
+             its place, wasn't ready within 30 s",
+            folder.display()
+        )),
+        "{said:?}"
+    );
+    let mut again = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    assert_eq!(runtime(&mut again), first);
+    assert_eq!(again.detach(), 0);
+    // What it started is ended, not left to take the folder once it's ready.
+    let after = format!("serve --after {}", folder.display());
+    wait_until("the new server was left running", || {
+        let listed = Command::new("ps")
+            .args(["-A", "-o", "command="])
+            .output()
+            .unwrap();
+        !String::from_utf8_lossy(&listed.stdout)
+            .lines()
+            .any(|line| line.trim_end().ends_with(&after))
+    });
+    assert_eq!(client.detach(), 0);
 }
 
 /// A server `cellix server restart --start` left in line for the folder, as it is while the
@@ -2272,10 +2397,16 @@ fn a_restart_never_ends_what_cant_move_unasked() {
         end_unheld: false,
     });
     let deadline = Instant::now() + WAIT;
-    while older.child.try_wait().unwrap().is_none() {
+    // Everything it's sent until it's let go: it may close while this waits for a message.
+    loop {
         assert!(Instant::now() < deadline, "the older peer was never let go");
-        older.receive(Duration::from_millis(100));
+        match older.said.recv_timeout(Duration::from_millis(100)) {
+            Ok(msg) => older.take(msg),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
     }
+    assert_eq!(wait_exit(&mut older.child), 0, "it was let go, not dropped");
     assert!(
         !older
             .heard
@@ -2306,4 +2437,149 @@ fn a_restart_never_ends_what_cant_move_unasked() {
     let stopped = server(&place, &["stop", "--yes", "--", &folder]);
     assert!(stopped.status.success(), "{stopped:?}");
     wait_until("the stop left the new server running", || !alive(new));
+}
+
+/// How long a test reads a card before it presses one of its buttons, as a person does: a
+/// card takes no press in the first 300 ms it stands (`DIALOG_ARM`, 0.39.2).
+const READ: Duration = Duration::from_millis(400);
+
+/// Presses the button the screen shows as `[label]`, in the middle of its first letter.
+fn press_button(client: &mut Client, label: &str) {
+    let button = format!("[{label}]");
+    let (x, y) = client
+        .text()
+        .lines()
+        .enumerate()
+        .find_map(|(y, row)| {
+            let (before, _) = row.split_once(button.as_str())?;
+            Some((before.chars().count() as f32 + 1.5, y as f32 + 0.5))
+        })
+        .unwrap_or_else(|| panic!("no {button}:\n{}", client.text()));
+    for kind in [cellix_wire::MouseKind::Left, cellix_wire::MouseKind::Up] {
+        client.send(&ClientMsg::Input(Input::Mouse {
+            steps: 1,
+            kind,
+            x,
+            y,
+            mods: Mods::default(),
+        }));
+    }
+}
+
+/// Two agents of the folder's team ask its broker, a real `cellix serve`, to start the same
+/// name, each its own program, each from its own session as an agent does. Each is a card of
+/// its own, numbered where the broker queued it, and the card's key crosses from the broker to
+/// the window and comes back with the person's answer: Deny on the card in front refuses that
+/// caller alone; the second's card then comes to the front, and Allow there starts the second
+/// and only the second, with its own task. Neither is answered from a list, even by its key.
+/// Under a name alone, the second card was lost behind the first, and an answer could reach the
+/// wrong caller (codex-106's review of 0.39.2, 1; claude-5).
+#[test]
+#[cfg(unix)]
+fn two_callers_for_one_name_through_the_broker_each_get_their_own_answer() {
+    use std::os::unix::fs::PermissionsExt;
+    let place = Place::new();
+    for who in ["alpha", "beta"] {
+        let path = place.root.join(who);
+        let script = format!(
+            "#!/bin/sh\necho \"{who}-ready $*\"\nwhile IFS= read -r line; do echo \"{who}-got $line\"; done\n"
+        );
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    client.wait_for("notes.txt");
+    // The two agents that ask, each allowed to start as the person would. Told `ask WHO`, one
+    // runs `cellix agent run` from its own session, as an agent does, and writes what it heard
+    // beside the program.
+    let asker = r#"echo "helper-ready-$$"
+while IFS= read -r line; do
+  case "$line" in
+    ask\ *) who=${line#ask }; cellix agent run --name helper --task "task-$who" "$PWD/$who" > "$PWD/$who.out" 2>&1; echo "exit $?" >> "$PWD/$who.out" ;;
+  esac
+done"#;
+    start_program(&mut client, &place, "one", asker);
+    start_program(&mut client, &place, "two", asker);
+    let ask = |by: &str, who: &str| {
+        let line = format!("ask {who}");
+        let sent = (place.cellix())
+            .args(["agent", "send", by, &line])
+            .output()
+            .unwrap();
+        assert!(sent.status.success(), "{sent:?}");
+    };
+    let heard = |who: &str| {
+        let out = place.root.join(format!("{who}.out"));
+        std::fs::read_to_string(out).unwrap_or_default()
+    };
+    ask("one", "alpha");
+    client.wait_for("wants to start alpha");
+    ask("two", "beta");
+    // Both are asked: a row each, under keys of their own, and neither offers an answer.
+    let queued = |m: &ServerMsg| match m {
+        ServerMsg::Summary(s) => {
+            (s.inbox.iter())
+                .filter(|i| i.key.starts_with("start:helper#"))
+                .count()
+                == 2
+        }
+        _ => false,
+    };
+    let ServerMsg::Summary(summary) = client.wait_heard(queued) else {
+        unreachable!()
+    };
+    let keys: Vec<String> = (summary.inbox.iter())
+        .filter(|i| i.key.starts_with("start:helper#"))
+        .map(|i| i.key.clone())
+        .collect();
+    assert_ne!(keys[0], keys[1], "a key each");
+    assert!(summary.inbox.iter().all(|i| !i.answerable), "{summary:?}");
+    // An Answer from a list, as an older window would send, answers neither.
+    for key in &keys {
+        let answer = WireCommand::Answer {
+            key: key.clone(),
+            allow: true,
+        };
+        client.send(&ClientMsg::Command(answer));
+    }
+    let read = || {
+        let out = (place.cellix())
+            .args(["agent", "read", "helper"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr)
+    };
+    // The first's card is still in front, and nothing has started.
+    std::thread::sleep(READ);
+    client.wait_for("wants to start alpha");
+    assert!(
+        !read().contains("-ready"),
+        "started from a list: {}",
+        read()
+    );
+    // Deny on it refuses the first caller alone.
+    press_button(&mut client, "Deny");
+    wait_until("the first never heard", || heard("alpha").contains("exit "));
+    assert!(!heard("alpha").contains("exit 0"), "{}", heard("alpha"));
+    // The second's card comes to the front, its own: Allow there starts the second.
+    client.wait_for("wants to start beta");
+    std::thread::sleep(READ);
+    // What the window shows is still the second's.
+    client.wait_for("wants to start beta");
+    press_button(&mut client, "Allow");
+    wait_until("the second never heard", || heard("beta").contains("exit "));
+    assert!(heard("beta").contains("exit 0"), "{}", heard("beta"));
+    wait_until("the second never started", || read().contains("beta-"));
+    wait_until("the second never had its task", || {
+        read().contains("task-beta")
+    });
+    let said = read();
+    assert!(!said.contains("alpha"), "the first started: {said}");
+    client.wait_gone("wants to start");
+    client.send(&ClientMsg::Shutdown {
+        keep_sessions: false,
+        end_unheld: false,
+    });
+    client.wait_heard(|m| matches!(m, ServerMsg::Bye { .. }));
+    assert_eq!(client.detach(), 0);
 }

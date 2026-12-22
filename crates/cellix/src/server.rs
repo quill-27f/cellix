@@ -25,6 +25,9 @@ use crate::app::view::{Outgoing, ViewId};
 
 #[cfg(unix)]
 mod files;
+#[cfg(not(unix))]
+#[path = "server/files_unsupported.rs"]
+mod files;
 #[cfg(unix)]
 mod headless;
 pub mod input;
@@ -34,6 +37,7 @@ mod serve;
 mod state;
 mod state_compass;
 mod state_program;
+mod state_settings;
 mod state_tree;
 #[cfg(unix)]
 pub use serve::{
@@ -167,6 +171,9 @@ struct Client {
     /// The dialog layouts frames sent to it drew, as (the frame's number, the layout's): its
     /// window shows one once it acknowledges that frame (`App::dialog_shown`).
     dialogs: Vec<(u64, u64)>,
+    /// The draws frames sent to it were made from, as (the frame's number, the draw's): its
+    /// window shows a draw once it acknowledges that frame (`App::draw_shown`).
+    draws: Vec<(u64, u64)>,
     /// The question of the last dialog layout a frame carried to it: a new one needs a frame
     /// of its own, even in the same pixels (Codex's final recheck, 2).
     dialog_question: Option<u64>,
@@ -622,12 +629,16 @@ impl Core {
             new.opens_from = hello.minor >= state::OPEN_FROM_MINOR;
             new.searches = hello.minor >= state::SEARCH_MINOR;
             new.suggests = hello.minor >= state::SUGGEST_MINOR;
+            new.bindings = hello.minor >= cellix_wire::state::BINDINGS_MINOR;
+            new.problems = hello.minor >= cellix_wire::state::PROBLEMS_MINOR;
+            new.compass_opens = hello.minor >= state::COMPASS_OPEN_MINOR;
             new.replaces = hello.minor >= state::REPLACE_MINOR;
             new.programs = state_program::ProgramLink::new(
                 hello.minor >= state::PROGRAM_MINOR,
                 hello.display.link,
             );
             new.compass = state_compass::CompassLink::new(hello.minor >= state::COMPASS_MINOR);
+            new.settings = state_settings::SettingsLink::new(hello.minor >= state::SETTINGS_MINOR);
             let rows = hello.display.rows;
             let shared = &mut self.shared;
             let first = self.app.with_view(view, |app| new.first(app, shared, rows));
@@ -699,6 +710,7 @@ impl Core {
             showing: None,
             question_sent: None,
             dialogs: Vec::new(),
+            draws: Vec::new(),
             dialog_question: None,
             seen: None,
             sent: ledger::Sent::new(hello.display.link),
@@ -864,6 +876,7 @@ impl Core {
                 client.acked = client.acked.max(seq.min(client.sender.seq()));
                 self.question_acked(index);
                 self.dialog_acked(index);
+                self.draw_acked(index);
                 return;
             }
             ClientMsg::Watch(watch) => {
@@ -991,6 +1004,9 @@ impl Core {
                 client.sender.restart();
                 client.stale = true;
                 self.app.with_view(view, App::forget_dialog_layouts);
+                // And its cards and rows: a press waits for a frame shown at the new size
+                // (codex-106's recheck of 0.39.2).
+                self.app.with_view(view, App::forget_shown_rows);
             }
             ClientMsg::Focus(focused) => {
                 self.clients[index].focused = focused;
@@ -1190,7 +1206,7 @@ impl Core {
                 self.app.with_view(view, |app| app.look_at_agent(&session))
             }
             WireCommand::Attend(key) => self.app.with_view(view, |app| app.attend(&key)),
-            WireCommand::Dismiss(key) => self.app.inbox.dismiss(&key),
+            WireCommand::Dismiss(key) => self.app.dismiss_listed(&key),
             WireCommand::Answer { key, allow } => self
                 .app
                 .with_view(view, |app| app.answer_from_list(&key, allow)),
@@ -1413,11 +1429,13 @@ impl Core {
                 if client.send(&msg) {
                     // Terminal windows consume Notify. Desktop (including
                     // the embedded PTY) coalesces the matching inbox rows.
-                    if !client.announce.contains(&item.key) {
+                    // As the summary names it, with its request (0.39.2).
+                    let key = self.app.listed_key(&item.key);
+                    if !client.announce.contains(&key) {
                         if client.announce.len() >= 100 {
                             client.announce.remove(0);
                         }
-                        client.announce.push(item.key);
+                        client.announce.push(key);
                     }
                     break;
                 }
@@ -1458,6 +1476,7 @@ impl Core {
         let mut next = Grid::new(1, 1, cellix_render::Style::default());
         self.app.draw_view(view, &mut next);
         self.grid_draws += 1;
+        let draw = self.app.with_view(view, App::draw_number);
         if !client.caps.regions {
             next.clear_regions();
         }
@@ -1524,8 +1543,14 @@ impl Core {
             }
             self.dialog_acked(index);
         }
+        let framed = made.is_some();
+        self.app.with_view(view, |app| app.draw_made(draw, framed));
         let client = &mut self.clients[index];
         let (frame, heads) = made?;
+        client.draws.push((client.sender.seq(), draw));
+        if client.draws.len() > 16 {
+            client.draws.remove(0);
+        }
         let forget = client.sent.take_forget();
         let mut sent = true;
         if !forget.is_empty() {
@@ -1552,6 +1577,20 @@ impl Core {
             client.showing = None;
             self.app.question_shown(client.view, id);
         }
+    }
+
+    /// Tells the workspace which draw a frame window shows: the last whose frame it has
+    /// acknowledged, so a press on a row goes by what the person saw (`crate::rows_shown`).
+    fn draw_acked(&mut self, index: usize) {
+        let client = &mut self.clients[index];
+        let acked = client.acked;
+        let Some(at) = client.draws.iter().rposition(|(seq, _)| *seq <= acked) else {
+            return;
+        };
+        let (_, number) = client.draws[at];
+        client.draws.drain(..=at);
+        let view = client.view;
+        self.app.draw_shown(view, number);
     }
 
     /// Tells the workspace which dialog layout a frame window shows: the last drawn with a
@@ -1787,6 +1826,8 @@ mod state_palette_tests;
 mod state_program_tests;
 #[cfg(test)]
 mod state_question_tests;
+#[cfg(test)]
+mod state_settings_tests;
 #[cfg(test)]
 mod state_tabs_tests;
 #[cfg(test)]

@@ -9,6 +9,10 @@ case "$*" in
     /bin/ps -A -o pid=,ppid=,rss=,command= | awk "$marked"'
       ends { $3 = ENVIRON["CELLIX_FAKE_RSS_KB"] }
       { print $1, $2, $3 }' ;;
+  "-A -o pid=,ppid=,pgid=,rss=")
+    /bin/ps -A -o pid=,ppid=,pgid=,rss=,command= | awk "$marked"'
+      ends { $4 = ENVIRON["CELLIX_FAKE_RSS_KB"] }
+      { print $1, $2, $3, $4 }' ;;
   "-o rss= -p "*)
     if /bin/ps -o command= -p "$4" 2>/dev/null | awk "$marked"' ends { f = 1 } END { exit !f }'; then
       echo "$CELLIX_FAKE_RSS_KB"

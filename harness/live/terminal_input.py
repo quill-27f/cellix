@@ -13,10 +13,17 @@ import perf
 
 class Page(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/Galas/missing.css":
+            self.send_response(404)
+            self.send_header("Content-type", "text/css")
+            self.end_headers()
+            return
         self.send_response(200)
         self.send_header("Content-type", "text/html")
         self.end_headers()
-        name = "emulate.html" if self.path == "/Galas/emulate" else "computer.html"
+        name = {"/Galas/emulate": "emulate.html", "/Galas/audit": "audit.html"}.get(
+            self.path, "computer.html"
+        )
         self.wfile.write(Path(__file__).with_name(name).read_bytes())
 
 
@@ -144,20 +151,25 @@ exec {exe} "$@" 2>>{log}
                     [exe, *args], stdout=f, stderr=f, env=env, cwd=base / "p", text=True
                 )
             until = time.monotonic() + timeout
+            labels = {b"\r": "Don\u2019t allow", b"\x1b[D\r": "Allow once", "project": "Allow for this project"}
+            pressed = 0.0
             while p.poll() is None and time.monotonic() < until:
                 t.pump(0.02)
                 if choice and "Allow browser access?" in t.said():
-                    print("ASK", choice, flush=True)
-                    if choice == "project":
-                        x, y = t.painted_at("Allow for this project")
+                    # The question's buttons take no press for a moment after it comes (#149),
+                    # drawn dim until then, so press the button by its words, as a person
+                    # does, and again if the question is still there.
+                    if time.monotonic() - pressed > 0.35:
+                        print("ASK", choice, flush=True)
+                        x, y = t.painted_at(labels[choice], whole=True)
                         os.write(t.master, t.click((x + 1, int(y))))
-                    else:
-                        os.write(t.master, choice)
+                        pressed = time.monotonic()
+                elif choice and pressed:
                     choice = None
             if p.poll() is None:
                 p.kill()
                 p.wait()
-                raise AssertionError((args, t.said()[:1600]))
+                raise AssertionError((args, t.said()[:3200]))
             output = outfile.read_text()
             print(mode, args, p.returncode, output[:190], flush=True)
             assert (p.returncode != 0) == fail, output

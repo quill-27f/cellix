@@ -1284,7 +1284,10 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let mut ended = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "no_test_has_this_name"])
+            // Nothing of it reaches the runner's output, where it would land among other
+            // tests' lines and hide their results from verify's count.
             .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .spawn()
             .unwrap();
         let pid = ended.id();

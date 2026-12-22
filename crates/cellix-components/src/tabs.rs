@@ -506,3 +506,53 @@ pub fn draw(
 
 #[cfg(test)]
 mod tests;
+
+/// A page's tab, standing alone at the start of `area`, the tab row, as Settings' does: its
+/// mark in the tab's own colour, its name and its ×, with the accent's line under it as under
+/// every tab in front. Both routes draw it; what's round it on the row is theirs. The tab's
+/// room is returned, for its presses.
+pub fn draw_page(grid: &mut Grid, look: Look, area: Rect, name: &str, icon: Icon) -> Rect {
+    let (measure, theme) = (look.measure, look.theme);
+    let wide = measure.width(name, Font::default());
+    let tab = Rect::new(area.x, area.y, columns(measure, wide), 1);
+    let active = theme.tab_active;
+    if measure.in_cells() {
+        let style = crate::console::selected(active, theme.accent);
+        grid.fill(tab, style);
+        let close = tab.right().saturating_sub(2);
+        let (x, y) = (area.x, area.y);
+        grid.label_at(f32::from(x) + 1.5, x + 2, y, name, style, close, 100);
+        grid.glyph(close as f32, area.y, Icon::Close, theme.tab.fg, "×", style);
+        return tab;
+    }
+    let style = active;
+    grid.fill(tab, style);
+    let top = tab.y as f32 + 1.0 - LINE;
+    let edge = Bounds::cells(tab.x as f32, top, tab.w as f32, LINE);
+    grid.panel(edge, 0, Some(theme.accent), None);
+    let third = (f32::from(tab.w) - measures::tab_painted(wide, 0.0)) / 3.0;
+    let lead = f32::from(tab.x) + third;
+    let mark = Bounds::cells(
+        lead + measures::TAB_MARK,
+        f32::from(tab.y) + (1.0 - ICON_SIZE) / 2.0,
+        ICON_SIZE * 2.0,
+        ICON_SIZE,
+    );
+    grid.paint.push(Paint::Icon {
+        bounds: mark,
+        icon,
+        color: theme.tab.fg,
+    });
+    let last = tab.right().saturating_sub(1);
+    let at = lead + measures::TAB_NAME;
+    grid.label_at(at, tab.x + 3, tab.y, name, style, last, 100);
+    let close = at + wide + measures::TAB_CLOSE_AIR + third;
+    grid.glyph_in(
+        (close, last),
+        tab.y,
+        (Icon::Close, theme.tab.fg),
+        "×",
+        style,
+    );
+    tab
+}

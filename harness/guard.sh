@@ -83,16 +83,20 @@ load_limit() { awk -v c="$(sysctl -n hw.ncpu 2>/dev/null)" -v f="$slot_load" 'BE
 over() { awk -v l="${1:-0}" -v m="$2" 'BEGIN { exit !(l >= m) }'; }
 gpu_stat() { ioreg -r -d 1 -w 0 -c IOAccelerator 2>/dev/null | grep -o "\"$1\"=[0-9]*" | head -1 | cut -d= -f2; }
 
-# Prints "total_mb pid pid ..." for pid and all its descendants, by their parents, in a session of
-# their own or not: what the budgets count. The cellix a PTY test drives, and what Cellix starts
+# Prints "total_mb pid pid ..." for pid, every process in its group, and all their descendants, by
+# their parents, in a session of their own or not: what the budgets count. The group counts whoever
+# its parent is: sccache's server forks itself off and its parent exits, so it and every rustc it
+# runs live on in the job's group under launchd, and counting by parents alone read none of it
+# (claude-ports' #140). The cellix a PTY test drives, and what Cellix starts
 # apart, as ACP agents and hooks, run outside the job's group, and a leak there is what a 137 is
 # for (claude-review of fb7c9285). A stop ends only the group; what of this survives it is listed
 # with what it holds (`apart`).
 tree() {
-  ps -A -o pid=,ppid=,rss= | awk -v root="$1" '
-    { ppid[$1] = $2; rss[$1] = $3 }
+  ps -A -o pid=,ppid=,pgid=,rss= | awk -v root="$1" '
+    { ppid[$1] = $2; pgid[$1] = $3; rss[$1] = $4 }
     END {
       keep[root] = 1
+      for (p in pgid) if (pgid[p] == root) keep[p] = 1
       do { grew = 0
         for (p in ppid) if (!(p in keep) && (ppid[p] in keep)) { keep[p] = 1; grew = 1 }
       } while (grew)
@@ -305,6 +309,13 @@ admit() {
         n=$(find -P "$root" -mindepth 2 -maxdepth 2 -type d -name 's-*' -mmin +"$age" \
           -exec sh -c 'for d; do rm -rf "$d" && printf x; done' sh {} + 2>/dev/null | wc -c)
         pruned=$((pruned + n))
+        # A crate's builds in deps that a newer build of it replaced, left alone for 12 hours
+        # (harness/prune_deps.py): they're under the day rule's reach for most of a day.
+        if [ -d "$(dirname "$root")/deps" ] && [ ! -L "$(dirname "$root")/deps" ]; then
+          n=$(python3 -I "$(dirname "$0")/prune_deps.py" "$(dirname "$root")/deps" 720 2>/dev/null)
+          case $n in ''|*[!0-9]*) n=0 ;; esac
+          pruned=$((pruned + n))
+        fi
         # The same profile's artifacts no build has written for a day: each rebuild leaves the
         # last one's hashed files in deps and build, and they held 44 GB in one worktree.
         n=$(find -P "$(dirname "$root")/deps" "$(dirname "$root")/build" -mindepth 1 -maxdepth 1 \
@@ -604,6 +615,30 @@ released() {
   echo reaped >&7
   wait "$relay_pid" 2>/dev/null
 }
+
+# One compile cache for every worktree (to-do #140): a job's rustc goes through sccache when it is
+# installed, its disk cache beside guard.log in the common git dir (3 GB), so a crate built in one
+# worktree is not built again in the next (a cold build took about 740 s of CPU, and about 400
+# with the cache warm). Cargo's own incremental builds stay on and stay local: sccache skips them,
+# and they make an edit's rebuild about 10 s of CPU where without them it is about 65. The server
+# is the job's own (harness/sccache-job.sh): on a port of its own, in the job's process group, so
+# the memory budget counts the compiles it runs and a stop ends them (a server started here would
+# run them outside the job, and its budget would read low). CELLIX_SCCACHE=off, or a RUSTC_WRAPPER
+# of the person's own, leaves a job as it was; without sccache the guard says so once.
+compiles=no
+case "$*" in *cargo*|*rustc*|*nextest-run*) compiles=yes ;; esac
+if [ "$compiles" = yes ] && [ "${CELLIX_SCCACHE:-on}" != off ] && [ -z "${RUSTC_WRAPPER:-}" ]; then
+  if command -v sccache > /dev/null 2>&1; then
+    export SCCACHE_DIR=${SCCACHE_DIR:-$state/sccache}
+    export SCCACHE_CACHE_SIZE=${SCCACHE_CACHE_SIZE:-${CELLIX_SCCACHE_SIZE:-3G}}
+    export RUSTC_WRAPPER=sccache
+    label=${label:-$1} # the log names the command, not the wrapper
+    set -- "$(dirname "$0")/sccache-job.sh" "$@"
+  elif [ ! -e "$state/sccache-said" ]; then
+    : > "$state/sccache-said"
+    echo "guard: no shared compile cache: sccache isn't installed (brew install sccache); jobs build as before" >&2
+  fi
+fi
 
 # The job's leader makes a process group of its own (`hold_group`), so ^C reaches the guard
 # first.

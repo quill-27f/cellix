@@ -631,20 +631,44 @@ mod tests {
         &std::fs::read_to_string(workspace.join("harness/features.json")).unwrap(),
     )
     .unwrap();
-    let wanted: HashSet<String> = features
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|f| f["passes"].as_bool() == Some(true))
-        .filter_map(|f| f["test"].as_str().map(str::to_string))
-        .collect();
+    let named = |desktop: bool| -> HashSet<String> {
+        features
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["passes"].as_bool() == Some(true))
+            .filter(|f| (f["where"].as_str() == Some("desktop")) == desktop)
+            .filter_map(|f| f["test"].as_str().map(str::to_string))
+            .collect()
+    };
+    let (wanted, desktops) = (named(false), named(true));
     let tests = tests_under(&workspace.join("crates"));
     assert!(
         tests.len() > 1000,
         "only {} tests read: the reader is broken",
         tests.len()
     );
-    let missing = left_out(&tests, &wanted);
+    let mut missing = left_out(&tests, &wanted);
+    // Desktop's own, a crate apart: CI's Linux and macOS jobs each want them in their log.
+    let desktop = tests_under(&workspace.join("desktop"));
+    assert!(
+        desktop.len() > 200,
+        "only {} Desktop tests read: the reader is broken",
+        desktop.len()
+    );
+    missing.extend(left_out(&desktop, &desktops));
+    // Each feature's `where` names the tree its test is in: CI looks for it in that job's log.
+    let has = |tests: &[Found], name: &String| tests.iter().any(|t| t.name == *name);
+    let mut astray: Vec<&String> = (wanted.iter())
+        .filter(|t| !has(&tests, t) && has(&desktop, t))
+        .chain((desktops.iter()).filter(|t| !has(&desktop, t) && has(&tests, t)))
+        .collect();
+    astray.sort();
+    assert!(
+        astray.is_empty(),
+        "harness/features.json: a test in desktop/ needs \"where\": \"desktop\", and no other \
+         has it: {astray:?}"
+    );
     let report: Vec<String> = missing
         .iter()
         .map(|(name, os, defs)| {

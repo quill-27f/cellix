@@ -103,7 +103,7 @@ fn run(web: &Web, args: &[String]) {
     if expected == "sentinel" {
         web.act("go", url);
         until(web, "local cookie", |s| {
-            s.title == "Local profile" && !s.busy
+            s.title == "Local profile" && !s.waiting()
         });
         return;
     }
@@ -124,7 +124,7 @@ fn run(web: &Web, args: &[String]) {
         web.act("go", url);
         let returning = expected == "private-returning";
         let title = if returning { "Signed in" } else { "Sign in" };
-        until(web, "private sign-in", |s| s.title == title && !s.busy);
+        until(web, "private sign-in", |s| s.title == title && !s.waiting());
         let shot = action(web, url, Verb::Screenshot).unwrap();
         assert!(shot.len() > 200);
         if returning {
@@ -171,7 +171,7 @@ fn run(web: &Web, args: &[String]) {
             let folder = CString::new(args[2].as_str()).unwrap();
             web.act("go", url);
             until(web, "local page", |s| {
-                (s.title == "Fresh" || s.title == "Extension ready") && !s.busy
+                (s.title == "Fresh" || s.title == "Extension ready") && !s.waiting()
             });
             web.act("extensions", "");
             // SAFETY: the isolated live harness drives its own window on the main thread.
@@ -195,7 +195,7 @@ fn run(web: &Web, args: &[String]) {
             "Extension ready"
         };
         until(web, "content script and worker", |s| {
-            s.url.ends_with("/extension") && s.title == title && !s.busy
+            s.url.ends_with("/extension") && s.title == title && !s.waiting()
         });
         if expected != "disable" {
             let step = |label: &str| toolbar(web, label);
@@ -219,7 +219,9 @@ fn run(web: &Web, args: &[String]) {
         let first = url::Url::parse(url).unwrap();
         let other = url::Url::parse(&args[3]).unwrap();
         // The first forwarded address often arrives after the native tab.
-        until(web, "tab ready before the forward", |state| !state.busy);
+        until(web, "tab ready before the forward", |state| {
+            !state.waiting()
+        });
         web.act(
             "ports",
             &format!(
@@ -243,7 +245,7 @@ fn run(web: &Web, args: &[String]) {
     let mut icon = false;
     until(web, expected, |s| {
         icon |= s.icon.as_ref().is_some_and(|png| png.starts_with("iVBOR"));
-        icon && s.title == *expected && s.diagnostics.contains("harvest") && !s.busy
+        icon && s.title == *expected && s.diagnostics.contains("harvest") && !s.waiting()
     });
     for (text, found) in [("Bramley", true), ("missing text", false)] {
         web.act("find", text);
@@ -342,7 +344,7 @@ fn run(web: &Web, args: &[String]) {
     // SAFETY: this test owns the popup and runs on the AppKit thread.
     unsafe { cellix_page_test_place(popup.handle()) };
     let child = until(&popup, "popup shares the signed-in profile", |s| {
-        s.title == "Returning" && s.url.ends_with("/popup") && !s.busy
+        s.title == "Returning" && s.url.ends_with("/popup") && !s.waiting()
     });
     let text = action(&popup, &child.url, Verb::Read).unwrap();
     assert!(text.contains("opener present"), "{text}");
@@ -362,10 +364,12 @@ fn run(web: &Web, args: &[String]) {
     });
     web.act("hard-reload", "");
     until(web, "hard reload", |s| {
-        s.generation != entry.generation && !s.busy && s.title == "Returning"
+        s.generation != entry.generation && !s.waiting() && s.title == "Returning"
     });
     web.act("back", "");
-    until(web, "original history entry", |s| s.url == *url && !s.busy);
+    until(web, "original history entry", |s| {
+        s.url == *url && !s.waiting()
+    });
     use cellix_wire::browser::computer::Input;
     web.command(
         &Task {

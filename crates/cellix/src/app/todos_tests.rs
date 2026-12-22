@@ -109,6 +109,13 @@ fn ctrl_enter(app: &mut App) {
 #[test]
 fn the_todos_view_lists_what_is_left_by_state_and_who_owns_it() {
     let (dir, mut app) = seeded();
+    // The parent's finished sub-task under its own fold, opened as the person left it: closed
+    // is `an_open_parents_finished_sub_tasks_fold_under_their_own_chip`.
+    let fix = todos::find(&todos::list(dir.path()), "Fix the order")
+        .unwrap()
+        .id
+        .clone();
+    app.todos.children_done_open.insert(fix);
     assert!(app.view.sidebar_view == SidebarView::Todos);
     assert!(app.rail_on(Command::ShowTodos));
     let grid = screen(&app);
@@ -120,6 +127,7 @@ fn the_todos_view_lists_what_is_left_by_state_and_who_owns_it() {
         "TO DO",
         "Show 2 done",
         "Fix the order",
+        "Hide 1 done",
         "Read the sort",
         "Swap the lists",
         "Run the tests",
@@ -137,13 +145,15 @@ fn the_todos_view_lists_what_is_left_by_state_and_who_owns_it() {
         );
     }
 
-    // In progress first, then to do, then the fold; a parent's children follow it.
+    // In progress first, then to do, then the fold; a parent's children follow it, what's
+    // left of them first and its own fold of finished ones after.
     let order = [
         row_of(&grid, "IN PROGRESS"),
         row_of(&grid, "Fix the order"),
-        row_of(&grid, "Read the sort"),
         row_of(&grid, "Swap the lists"),
         row_of(&grid, "Run the tests"),
+        row_of(&grid, "Hide 1 done"),
+        row_of(&grid, "Read the sort"),
         row_of(&grid, "Run the tour"),
         row_of(&grid, "TO DO"),
         row_of(&grid, "Add export button"),
@@ -456,6 +466,7 @@ fn a_to_do_opens_in_its_dialog_to_be_added_renamed_and_removed() {
 
     // The × at the row's end removes it, leaving the rest.
     let notes = row_of(&grid, "New Write notes");
+    point_at(&mut app, notes);
     click(&mut app, area.right() - 2, notes);
     let grid = screen(&app);
     let text = grid.text();
@@ -565,6 +576,12 @@ fn parented() -> (TempDir, App) {
 #[test]
 fn a_parent_is_done_only_when_all_its_children_are() {
     let (dir, mut app) = parented();
+    // Its finished sub-task under its own fold, opened as the person left it.
+    let ship = todos::find(&todos::list(dir.path()), "Ship the release")
+        .unwrap()
+        .id
+        .clone();
+    app.todos.children_done_open.insert(ship);
     let grid = screen(&app);
     let text = grid.text();
     assert!(
@@ -654,7 +671,9 @@ fn a_parent_is_done_only_when_all_its_children_are() {
     // The + under the pointer opens the dialog for a child, under the parent, and the
     // progress follows.
     let parent = row_of(&grid, "Ship the release");
-    // On cells the + stands in the owner's place, three columns in from the row's end.
+    // On cells the + stands in the owner's place, three columns in from the row's end, drawn
+    // under the pointer.
+    point_at(&mut app, parent);
     click(&mut app, area.right() - 4, parent);
     assert!(
         screen(&app).text().contains("New To-do"),
@@ -662,6 +681,12 @@ fn a_parent_is_done_only_when_all_its_children_are() {
     );
     typed(&mut app, "Check the docs");
     ctrl_enter(&mut app);
+    // The pointer off the row, where on cells the + and × take the progress's place.
+    app.handle(mouse(
+        cellix_input::MouseKind::Move,
+        area.x + 5,
+        area.bottom() - 1,
+    ));
     let grid = screen(&app);
     let text = grid.text();
     assert!(text.contains("Check the docs"), "{text}");
@@ -675,6 +700,7 @@ fn a_parent_is_done_only_when_all_its_children_are() {
 
     // The × removes the parent, and its children with it.
     let parent = row_of(&grid, "Ship the release");
+    point_at(&mut app, parent);
     click(&mut app, area.right() - 2, parent);
     let grid = screen(&app);
     let text = grid.text();
@@ -1442,6 +1468,8 @@ fn a_child_of_a_removed_parent_is_not_written_at_the_top() {
     let area = app.sidebar_area().unwrap();
     // The + on the parent's row opens the dialog for a child (cells: in the owner's place).
     let row = row_of(&screen(&app), "Ship the release");
+    // Drawn under the pointer, as a person's is there before they press.
+    point_at(&mut app, row);
     click(&mut app, area.right() - 4, row);
     assert!(
         screen(&app).text().contains("New To-do"),
@@ -2865,4 +2893,552 @@ fn the_heading_menu_clears_the_first_lines_descenders() {
         "panel at {}, first line starts at {first}",
         top as f32 / UNIT as f32
     );
+}
+
+/// Three to-dos of the person's, A over B over C, in a list drawn once.
+fn three() -> (TempDir, App, [String; 3]) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let ids = ["A first", "B second", "C third"]
+        .map(|words| todos::add(root, words, "you", "you", None, "").unwrap());
+    let mut app = App::new(root.to_path_buf(), (160, 30));
+    app.run(Command::ShowTodos);
+    (dir, app, ids)
+}
+
+/// The column of `row` where a press finds `want`.
+fn hit_column(app: &App, row: u16, want: fn(crate::todos::Hit) -> bool) -> u16 {
+    let area = app.sidebar_area().unwrap();
+    (area.x..area.right())
+        .find(|x| {
+            app.todos
+                .hit(area, *x, row, &*app.view.measure)
+                .is_some_and(want)
+        })
+        .unwrap_or_else(|| panic!("nothing to press on row {row}"))
+}
+
+/// A stand-in agent that says it's up and echoes each line typed into it.
+#[cfg(unix)]
+const ECHO: &str = "#!/bin/sh\nprintf 'fake agent up\\n'\n\
+    while IFS= read -r line; do printf 'got: %s\\n' \"$line\"; done\n";
+
+/// Claude Code as if installed, run as a stand-in that echoes: Give, the row's button, gives
+/// to a new one of it.
+#[cfg(unix)]
+fn with_agent(app: &mut App, dir: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    app.agents.pretend_installed(&["claude"]);
+    let file = dir.join("echo-agent");
+    fs::write(&file, ECHO).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    app.agent_program = Some(file.display().to_string());
+    // Give's words come from the agents, as the app finds them after an event.
+    app.handle(mouse(cellix_input::MouseKind::Move, 0, 0));
+}
+
+/// The pointer on `row` of the list, where its ×, + and Give are drawn, and the list drawn so.
+fn point_at(app: &mut App, row: u16) {
+    let area = app.sidebar_area().unwrap();
+    app.handle(mouse(cellix_input::MouseKind::Move, area.x + 5, row));
+    screen(app);
+}
+
+fn titles(root: &std::path::Path) -> Vec<(String, State)> {
+    todos::list(root)
+        .iter()
+        .map(|item| (item.text.clone(), item.state))
+        .collect()
+}
+
+/// An agent changes the list after it was drawn and before a press on it arrives: the press
+/// was meant for the to-do the person saw on its row, and acts on no other. Nothing is done,
+/// the person is told, and the list as it is now is drawn, where a press acts again.
+#[cfg(unix)]
+#[test]
+fn a_press_acts_only_on_the_to_do_its_row_showed() {
+    use crate::todos::Hit;
+    let (dir, mut app, [a, ..]) = three();
+    let root = dir.path();
+    with_agent(&mut app, root);
+    let grid = screen(&app);
+    let b_row = row_of(&grid, "B second");
+    point_at(&mut app, b_row);
+    let remove = hit_column(&app, b_row, |h| matches!(h, Hit::Remove { .. }));
+    let tick = hit_column(&app, b_row, |h| matches!(h, Hit::Box { .. }));
+
+    // A goes, as the app reads at its next tick: C stands on B's row before it's drawn.
+    todos::remove(root, &a).unwrap();
+    app.todos.reload(root);
+    click(&mut app, remove, b_row);
+    let left = titles(root);
+    assert!(
+        left.iter().any(|(t, _)| t == "B second") && left.iter().any(|(t, _)| t == "C third"),
+        "a press on B's × removed another: {left:?}"
+    );
+    assert!(
+        app.message.borrow().contains("nothing was done"),
+        "said: {:?}",
+        app.message.borrow()
+    );
+    let grid = screen(&app);
+    assert_eq!(
+        row_of(&grid, "C third"),
+        b_row,
+        "the list drawn as it is now"
+    );
+
+    // An agent starts one: IN PROGRESS comes in over the rest, and the row a tick was
+    // meant for shows another.
+    let grid = screen(&app);
+    let b_row = row_of(&grid, "B second");
+    let run = todos::add(root, "Run the build", "Codex", "codex:s2", None, "").unwrap();
+    todos::set(root, &run, State::Doing).unwrap();
+    app.todos.reload(root);
+    click(&mut app, tick, b_row);
+    assert!(
+        titles(root).iter().all(|(_, state)| *state != State::Done),
+        "a tick meant for B ticked another: {:?}",
+        titles(root)
+    );
+
+    // Give, on a row now showing another: nothing is given.
+    let grid = screen(&app);
+    let c_row = row_of(&grid, "C third");
+    point_at(&mut app, c_row);
+    let give = hit_column(&app, c_row, |h| matches!(h, Hit::Give { .. }));
+    let b = todos::find(&todos::list(root), "B second")
+        .unwrap()
+        .id
+        .clone();
+    todos::remove(root, &b).unwrap();
+    todos::add(root, "D fourth", "you", "you", None, "").unwrap();
+    app.todos.reload(root);
+    click(&mut app, give, c_row);
+    assert!(
+        app.dock.sessions.is_empty(),
+        "Give pressed for a row that moved"
+    );
+
+    // Drawn afresh, the row shows what a press acts on, and it does.
+    let grid = screen(&app);
+    let c_row = row_of(&grid, "C third");
+    point_at(&mut app, c_row);
+    let remove = hit_column(&app, c_row, |h| matches!(h, Hit::Remove { .. }));
+    click(&mut app, remove, c_row);
+    let left = titles(root);
+    assert!(!left.iter().any(|(t, _)| t == "C third"), "{left:?}");
+    assert!(left.iter().any(|(t, _)| t == "D fourth"), "{left:?}");
+}
+
+/// A row that came to show another to-do 100 ms before a press doesn't take a press that
+/// ticks, removes or gives it: the person has had no time to see the change. Once it has
+/// stood `DIALOG_ARM`, it does; a press that only opens something is taken at once.
+#[test]
+fn a_row_that_moved_just_before_a_press_takes_it_only_once_it_has_stood() {
+    use crate::todos::Hit;
+    let (dir, mut app, [a, ..]) = three();
+    let root = dir.path();
+    app.arm_dialogs();
+    let clock = app.stop_clock();
+    let grid = screen(&app);
+    let b_row = row_of(&grid, "B second");
+    point_at(&mut app, b_row);
+    clock.advance(super::DIALOG_ARM);
+    screen(&app);
+
+    // A goes and the list is drawn: C now on B's row, for 100 ms.
+    todos::remove(root, &a).unwrap();
+    app.todos.reload(root);
+    let grid = screen(&app);
+    assert_eq!(row_of(&grid, "C third"), b_row);
+    clock.advance(std::time::Duration::from_millis(100));
+    let remove = hit_column(&app, b_row, |h| matches!(h, Hit::Remove { .. }));
+    let tick = hit_column(&app, b_row, |h| matches!(h, Hit::Box { .. }));
+    click(&mut app, remove, b_row);
+    click(&mut app, tick, b_row);
+    assert_eq!(
+        titles(root),
+        vec![
+            ("B second".to_string(), State::Todo),
+            ("C third".to_string(), State::Todo)
+        ],
+        "a row 100 ms old took a press"
+    );
+    assert!(
+        app.message.borrow().contains("just changed"),
+        "said: {:?}",
+        app.message.borrow()
+    );
+    // Its words open its dialog at once: that loses nothing.
+    let words = hit_column(&app, b_row, |h| matches!(h, Hit::Words { .. }));
+    click(&mut app, words, b_row);
+    assert!(
+        matches!(&app.view.overlay, Overlay::TodoForm(form) if form.title.text() == "C third"),
+        "the words open what the row shows"
+    );
+    app.view.overlay = Overlay::None;
+
+    // Once it has stood, the × takes C.
+    clock.advance(super::DIALOG_ARM);
+    screen(&app);
+    click(&mut app, remove, b_row);
+    assert_eq!(titles(root), vec![("B second".to_string(), State::Todo)]);
+}
+
+/// Clear done takes the done to-dos its fold stood for in the list the person saw, and one
+/// finished since, which they haven't seen go under it, stays.
+#[test]
+fn clear_done_takes_only_the_done_to_dos_that_were_seen() {
+    use crate::todos::Hit;
+    let (dir, mut app, [a, ..]) = three();
+    let root = dir.path();
+    todos::set(root, &a, State::Done).unwrap();
+    app.todos.reload(root);
+    // Clear done stands on the fold while the done to-dos are shown under it.
+    app.todos.done_open = true;
+    let grid = screen(&app);
+    let fold = row_of(&grid, "Hide 1 done");
+    let clear = hit_column(&app, fold, |h| matches!(h, Hit::Clear));
+    // An agent finishes one of its own as the press is on its way.
+    let late = todos::add(root, "Late one", "Codex", "codex:s2", None, "").unwrap();
+    todos::set(root, &late, State::Done).unwrap();
+    app.todos.reload(root);
+    click(&mut app, clear, fold);
+    let left = titles(root);
+    assert!(!left.iter().any(|(t, _)| t == "A first"), "{left:?}");
+    assert!(
+        left.contains(&("Late one".to_string(), State::Done)),
+        "one finished since went too: {left:?}"
+    );
+}
+
+/// What a press doesn't act by may change under it: a sub-task ticked beside another changes
+/// its parent's progress, and a press on the other's box still ticks it.
+#[test]
+fn a_change_a_press_doesnt_act_by_doesnt_refuse_it() {
+    use crate::todos::Hit;
+    let (dir, mut app) = parented();
+    let root = dir.path();
+    let id = |words: &str| todos::find(&todos::list(root), words).unwrap().id.clone();
+    let parent = id("Ship the release");
+    todos::add(root, "Tidy the docs", "you", "you", Some(&parent), "").unwrap();
+    // Finished after it, so the one that goes under the parent's fold moves no row up to it.
+    todos::add(root, "Close the milestone", "you", "you", Some(&parent), "").unwrap();
+    app.todos.reload(root);
+    let grid = screen(&app);
+    let docs = row_of(&grid, "Tidy the docs");
+    let tick = hit_column(&app, docs, |h| matches!(h, Hit::Box { .. }));
+    let ship = row_of(&grid, "Ship the release");
+    let words = hit_column(&app, ship, |h| matches!(h, Hit::Words { .. }));
+    todos::set(root, &id("Close the milestone"), State::Done).unwrap();
+    app.todos.reload(root);
+    // Not drawn since: the press was made on what the earlier frame showed, and the row there
+    // is still the same to-do, though its parent's progress changed.
+    let area = app.sidebar_area().unwrap();
+    let now = app.todos.row_seen(area, docs).unwrap();
+    assert_eq!(
+        now.id(),
+        Some(id("Tidy the docs").as_str()),
+        "the row stays"
+    );
+    // The parent's own row shows its progress, 1 of 4 then 2 of 4: its words still open it.
+    click(&mut app, words, ship);
+    let parent_id = parent.clone();
+    assert!(
+        matches!(&app.view.overlay, Overlay::TodoForm(form) if form.id.as_deref() == Some(parent_id.as_str())),
+        "said {:?}",
+        app.message.borrow()
+    );
+    app.view.overlay = Overlay::None;
+    click(&mut app, tick, docs);
+    assert!(
+        titles(root).contains(&("Tidy the docs".to_string(), State::Done)),
+        "{:?}, said {:?}",
+        titles(root),
+        app.message.borrow()
+    );
+}
+
+/// A press acts only on a button the frame shown had: the × and Give are drawn on the row
+/// under the pointer, so a press on their place before the pointer has been shown there takes
+/// nothing, and the next, once they're drawn, does.
+#[cfg(unix)]
+#[test]
+fn a_button_not_in_the_frame_shown_takes_no_press() {
+    use crate::todos::Hit;
+    let (dir, mut app, _) = three();
+    let root = dir.path();
+    with_agent(&mut app, root);
+    let grid = screen(&app);
+    let b_row = row_of(&grid, "B second");
+    let remove = hit_column(&app, b_row, |h| matches!(h, Hit::Remove { .. }));
+    let give = hit_column(&app, b_row, |h| matches!(h, Hit::Give { .. }));
+    // Drawn with no pointer on it: neither the × nor Give was there to press.
+    click(&mut app, remove, b_row);
+    assert!(
+        titles(root).iter().any(|(t, _)| t == "B second"),
+        "an undrawn × removed B"
+    );
+    assert!(
+        app.message.borrow().contains("wasn't showing"),
+        "said: {:?}",
+        app.message.borrow()
+    );
+    click(&mut app, give, b_row);
+    assert!(app.dock.sessions.is_empty(), "an undrawn Give gave B");
+    // Drawn under the pointer, both take a press.
+    point_at(&mut app, b_row);
+    click(&mut app, remove, b_row);
+    assert!(!titles(root).iter().any(|(t, _)| t == "B second"));
+    let grid = screen(&app);
+    let c_row = row_of(&grid, "C third");
+    point_at(&mut app, c_row);
+    let give = hit_column(&app, c_row, |h| matches!(h, Hit::Give { .. }));
+    click(&mut app, give, c_row);
+    assert_eq!(
+        app.dock.sessions.len(),
+        1,
+        "Give, drawn, gives; said {:?}",
+        app.message.borrow()
+    );
+    assert!(titles(root).contains(&("C third".to_string(), State::Doing)));
+}
+
+/// A row that left the window and came back has stood there only since it came back: the
+/// × and Give wait `DIALOG_ARM` again.
+#[cfg(unix)]
+#[test]
+fn a_row_that_left_the_window_and_came_back_waits_again() {
+    use crate::todos::Hit;
+    let (dir, mut app, _) = three();
+    let root = dir.path();
+    with_agent(&mut app, root);
+    app.arm_dialogs();
+    let clock = app.stop_clock();
+    let grid = screen(&app);
+    let b_row = row_of(&grid, "B second");
+    point_at(&mut app, b_row);
+    clock.advance(super::DIALOG_ARM);
+    point_at(&mut app, b_row);
+    let remove = hit_column(&app, b_row, |h| matches!(h, Hit::Remove { .. }));
+    let give = hit_column(&app, b_row, |h| matches!(h, Hit::Give { .. }));
+    // Away to the outline and back: the list is drawn anew, B on its row again.
+    app.run(Command::ShowOutline);
+    screen(&app);
+    app.run(Command::ShowTodos);
+    point_at(&mut app, b_row);
+    assert_eq!(row_of(&screen(&app), "B second"), b_row);
+    clock.advance(std::time::Duration::from_millis(100));
+    click(&mut app, give, b_row);
+    assert!(
+        app.dock.sessions.is_empty(),
+        "Give took a press 100 ms after its row came back"
+    );
+    click(&mut app, remove, b_row);
+    assert!(
+        titles(root).iter().any(|(t, _)| t == "B second"),
+        "the × took a press 100 ms after its row came back"
+    );
+    // Once it has stood, the × takes B; then Give, once C's row has stood, gives C.
+    clock.advance(super::DIALOG_ARM);
+    point_at(&mut app, b_row);
+    click(&mut app, remove, b_row);
+    assert!(
+        !titles(root).iter().any(|(t, _)| t == "B second"),
+        "said {:?}",
+        app.message.borrow()
+    );
+    let grid = screen(&app);
+    let c_row = row_of(&grid, "C third");
+    point_at(&mut app, c_row);
+    clock.advance(super::DIALOG_ARM);
+    point_at(&mut app, c_row);
+    let give = hit_column(&app, c_row, |h| matches!(h, Hit::Give { .. }));
+    click(&mut app, give, c_row);
+    assert_eq!(
+        app.dock.sessions.len(),
+        1,
+        "said {:?}",
+        app.message.borrow()
+    );
+}
+
+/// An open parent with two of its four sub-tasks finished, and one finished to-do of its own.
+fn half_done() -> (TempDir, App) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let parent = todos::add(root, "Ship the release", "you", "you", None, "").unwrap();
+    for (words, finished) in [
+        ("Write the notes", true),
+        ("Run the checks", false),
+        ("Tag the build", true),
+        ("Sign the binaries", false),
+    ] {
+        let id = todos::add(root, words, "you", "you", Some(&parent), "").unwrap();
+        if finished {
+            todos::set(root, &id, State::Done).unwrap();
+        }
+    }
+    let old = todos::add(root, "Read old tests", "you", "you", None, "").unwrap();
+    todos::set(root, &old, State::Done).unwrap();
+    let mut app = App::new(root.to_path_buf(), (160, 30));
+    app.run(Command::ShowTodos);
+    (dir, app)
+}
+
+/// The column `words` start at on `row`.
+fn words_at(grid: &Grid, row: u16, words: &str) -> u16 {
+    let text = grid.row_text(row);
+    let at = text
+        .find(words)
+        .unwrap_or_else(|| panic!("{words:?} isn't on row {row}: {text}"));
+    text[..at].chars().count() as u16
+}
+
+/// Where there are pictures the chip's elbow reaches the chip, as a sub-task's reaches its
+/// box, rather than stopping at a box's place with no box there (0.39.2, ui-expert).
+#[test]
+fn a_parents_chip_is_joined_to_its_tree() {
+    let (_dir, mut app) = half_done();
+    app.set_measure(Rc::new(FontMeasure::new(17, 37)));
+    let grid = screen(&app);
+    let chip = row_of(&grid, "Show 2 done");
+    let middle = cellix_render::units(chip as f32 + 0.5);
+    let left = grid
+        .paint
+        .iter()
+        .find_map(|paint| match paint {
+            Paint::Panel { bounds, .. } if bounds.y < middle && middle < bounds.y + bounds.h => {
+                Some(bounds.x)
+            }
+            _ => None,
+        })
+        .expect("the chip is painted on its row");
+    let reach = grid
+        .paint
+        .iter()
+        .filter_map(|paint| match paint {
+            Paint::Hairline { bounds, .. } if bounds.h == 0 && bounds.y == middle => {
+                Some(bounds.x + bounds.w)
+            }
+            _ => None,
+        })
+        .max()
+        .expect("an elbow across to the chip");
+    assert!(
+        reach <= left && left - reach <= cellix_render::units(0.1),
+        "the elbow ends at {reach}, the chip starts at {left}"
+    );
+}
+
+/// Under an open parent what's left shows, and its finished sub-tasks fold under a chip of
+/// their own after them, one level in, closed at first, as finished to-dos do under the
+/// list's: the parent keeps its count. A press opens and closes it, and it stays as it was
+/// left while Cellix runs.
+#[test]
+fn an_open_parents_finished_sub_tasks_fold_under_their_own_chip() {
+    let (_dir, mut app) = half_done();
+    let grid = screen(&app);
+    let text = grid.text();
+    for words in ["Run the checks", "Sign the bin", "Show 1 done"] {
+        assert!(text.contains(words), "{words:?}:\n{text}");
+    }
+    for words in ["Write the notes", "Tag the build"] {
+        assert!(!text.contains(words), "{words:?} shows:\n{text}");
+    }
+    assert!(
+        grid.row_text(row_of(&grid, "Ship the release"))
+            .contains("2/4"),
+        "the parent keeps its count: {}",
+        grid.row_text(row_of(&grid, "Ship the release"))
+    );
+    let chip = row_of(&grid, "Show 2 done");
+    assert_eq!(
+        chip,
+        row_of(&grid, "Sign the bin") + 1,
+        "after the open ones:\n{text}"
+    );
+    let top = row_of(&grid, "Show 1 done");
+    assert!(
+        words_at(&grid, chip, "Show 2 done") > words_at(&grid, top, "Show 1 done"),
+        "one level in:\n{text}"
+    );
+
+    // Opened, its finished sub-tasks come out under it; closed, they fold away again.
+    click(&mut app, words_at(&grid, chip, "Show 2 done") + 1, chip);
+    let grid = screen(&app);
+    let text = grid.text();
+    let hide = row_of(&grid, "Hide 2 done");
+    for words in ["Write the notes", "Tag the build"] {
+        assert!(row_of(&grid, words) > hide, "{words:?} under it:\n{text}");
+    }
+    assert!(!grid.row_text(hide).contains("Clear"), "no Clear done here");
+
+    // As it was left, after the view is away and back.
+    app.run(Command::ShowOutline);
+    screen(&app);
+    app.run(Command::ShowTodos);
+    let grid = screen(&app);
+    assert!(grid.text().contains("Tag the build"), "{}", grid.text());
+    let hide = row_of(&grid, "Hide 2 done");
+    click(&mut app, words_at(&grid, hide, "Hide 2 done") + 1, hide);
+    let text = screen(&app).text();
+    assert!(
+        !text.contains("Tag the build") && text.contains("Show 2 done"),
+        "{text}"
+    );
+}
+
+/// Clear done keeps its rule: it takes the finished to-dos, and no finished sub-task of a
+/// parent still open, shown under its fold or not.
+#[test]
+fn clear_done_takes_no_finished_sub_task_of_an_open_parent() {
+    use crate::todos::Hit;
+    let (dir, mut app) = half_done();
+    let root = dir.path();
+    app.todos.done_open = true;
+    let grid = screen(&app);
+    let chip = row_of(&grid, "Show 2 done");
+    click(&mut app, words_at(&grid, chip, "Show 2 done") + 1, chip);
+    let grid = screen(&app);
+    let fold = row_of(&grid, "Hide 1 done");
+    let clear = hit_column(&app, fold, |h| matches!(h, Hit::Clear));
+    click(&mut app, clear, fold);
+    let left = titles(root);
+    assert!(!left.iter().any(|(t, _)| t == "Read old tests"), "{left:?}");
+    for words in ["Write the notes", "Tag the build"] {
+        assert!(
+            left.iter().any(|(t, _)| t == words),
+            "{words:?} went: {left:?}"
+        );
+    }
+}
+
+/// The chip's row is kept as drawn, as every row is: a press on it where an agent's change
+/// put something else there opens nothing.
+#[test]
+fn a_parents_chip_takes_a_press_only_where_it_was_drawn() {
+    let (dir, mut app) = half_done();
+    let root = dir.path();
+    let grid = screen(&app);
+    let chip = row_of(&grid, "Show 2 done");
+    let x = words_at(&grid, chip, "Show 2 done") + 1;
+    // A sub-task added under the parent: the chip moves down a row, a to-do on its place.
+    let parent = todos::find(&todos::list(root), "Ship the release")
+        .unwrap()
+        .id
+        .clone();
+    todos::add(root, "Notarise it", "Codex", "codex:s2", Some(&parent), "").unwrap();
+    app.todos.reload(root);
+    click(&mut app, x, chip);
+    assert!(
+        app.todos.children_done_open.is_empty(),
+        "opened from another row"
+    );
+    let grid = screen(&app);
+    assert!(!grid.text().contains("Tag the build"), "{}", grid.text());
+    let chip = row_of(&grid, "Show 2 done");
+    click(&mut app, words_at(&grid, chip, "Show 2 done") + 1, chip);
+    assert!(screen(&app).text().contains("Tag the build"));
 }

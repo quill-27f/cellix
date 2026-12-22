@@ -108,6 +108,10 @@ fn shifted(color: Rgb, by: (i16, i16, i16)) -> Rgb {
 
 /// VS Code's Modern themes, since that's the look people already know. Surfaces are quiet
 /// and the accent is kept for what's active.
+/// How far a lit status item's chip stands off the status row, as a contrast ratio: a
+/// little over what the hover's does in the dark theme (1.16), so lit and pointed at differ.
+pub const STATUS_LIT: f32 = 1.35;
+
 impl Theme {
     /// Text a tracked change adds: dark, the green of what's added.
     pub fn inserted(&self) -> Rgb {
@@ -132,6 +136,18 @@ impl Theme {
     pub fn failed_tint(&self) -> Rgb {
         let share = if self.is_light() { 0.12 } else { 0.16 };
         mix(self.text.bg, self.deleted(), share)
+    }
+
+    /// What a status item's chip stands on while what it opens shows: the tint, deepened
+    /// toward the accent where it would be all but the status row's own colour. The light
+    /// theme's tint was 1.14 to 1 on the row, no more than the hover's 1.11 (the ui-expert's
+    /// review of Compass's item); the dark theme's is 1.96 and stays as it is.
+    pub fn status_lit(&self) -> Rgb {
+        let ground = self.status.bg;
+        (0..=50)
+            .map(|step| mix(self.tint, self.accent, step as f32 / 100.0))
+            .find(|lit| contrast(*lit, ground) >= STATUS_LIT)
+            .unwrap_or_else(|| mix(self.tint, self.accent, 0.5))
     }
 
     /// The word on that chip: the failed colour, deepened where it would read under 4.5 to 1
@@ -718,7 +734,10 @@ impl Default for Theme {
             line: hover(sheet),
             number_active: text,
             guide: hairline(sheet),
-            scrollbar: strong(sheet),
+            // White at 20% over the sheet, 1.9 to 1: VS Code's thumb is 1.68 on its editor,
+            // but ours is a 0.4-column bar where its is 14 px, and at the strong wash (1.57)
+            // the narrower bar read faint.
+            scrollbar: mix(sheet, white, 0.2),
             error: red,
             heading: text,
             // The light theme's blue, raised to read on a picked row in the sidebar (4.7 to 1)
@@ -991,6 +1010,19 @@ mod tests {
             let ratio = contrast(theme.ignored, ground);
             assert!(ratio >= 4.5, "{name}: ignored is {ratio:.2} to 1");
         }
+    }
+
+    /// The dark theme's scrollbar thumb reads on the sheet at least as well as VS Code's
+    /// does on its editor (#79797966 on #1e1e1e, 1.68 to 1), being the narrower bar: at the
+    /// line's strong wash it was 1.56. What shares that wash keeps it.
+    #[test]
+    fn the_dark_scrollbar_thumb_reads_on_the_sheet() {
+        let dark = Theme::default();
+        let sheet = dark.text.bg;
+        let ratio = contrast(dark.scrollbar, sheet);
+        assert!(ratio >= 1.8, "the thumb is {ratio:.2} to 1");
+        assert_eq!(dark.minimap_view, dark.page_edge, "unchanged beside it");
+        assert!(contrast(dark.minimap_view, sheet) < 1.6);
     }
 
     /// A PDF's page stands off its white face in both themes: the light theme's border was

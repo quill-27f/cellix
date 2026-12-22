@@ -176,6 +176,24 @@ impl Started {
             Self::Job { .. } => None,
         }
     }
+
+    /// Ends it, if it still runs: asked to, as a logout would, by SIGTERM or by unloading
+    /// its job. Its process is the child of none, reaped as it ends, so a number it no longer
+    /// holds is free only once it has ended, and it's asked whether it runs just before.
+    pub fn end(&self) {
+        match self {
+            Self::Process(pid) => {
+                if self.running() == Some(true) {
+                    // SAFETY: a signal to a process started here, still running as just asked.
+                    unsafe { libc::kill(*pid, libc::SIGTERM) };
+                }
+            }
+            #[cfg(target_os = "macos")]
+            Self::Job { label, .. } => launchd::remove(label),
+            #[cfg(not(target_os = "macos"))]
+            Self::Job { .. } => {}
+        }
+    }
 }
 
 /// `start`, and what it started, to watch.

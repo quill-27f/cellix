@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Instant;
 
+use crate::measures::{LINE_AIR, STATUS_ITEM_GAP};
 use cellix_input::{Command, Event, Key, KeyEvent, MouseEvent, MouseKind};
 use cellix_render::{Bounds, Font, Grid, Icon, Measure, Rect, Rgb, Style};
 
@@ -166,6 +167,9 @@ pub struct Workspaces {
     layout_top: usize,
     size: (u16, u16),
     hover: Option<(u16, u16)>,
+    /// Whether the bar's last move was on what a press there acts on: a tile, New Workspace
+    /// or Resume.
+    pointed: bool,
     /// Quitting goes through each workspace in turn, so each asks about its own work. It
     /// holds the folder of the one asked last.
     quitting: Option<PathBuf>,
@@ -194,6 +198,10 @@ pub struct Workspaces {
     agents_look: Instant,
     /// The layer above every workspace, while it's up.
     pub layer: Option<Layer>,
+    /// This window's draws, and the layer's rows as each showed them: a press on a row acts on
+    /// the row the person saw there (`crate::rows_shown`, claude-5 for 0.39.2).
+    layer_draws: std::cell::RefCell<crate::rows_shown::Draws>,
+    layer_rows: std::cell::RefCell<crate::rows_shown::RowsShown<crate::above::Line>>,
 }
 
 /// How often a workspace whose folder another Cellix took looks to take it back.
@@ -239,6 +247,7 @@ impl Workspaces {
             layout_top: 0,
             size,
             hover: None,
+            pointed: false,
             quitting: None,
             closing: None,
             quit: false,
@@ -254,6 +263,8 @@ impl Workspaces {
             behind: false,
             agents_look: Instant::now(),
             layer: None,
+            layer_draws: std::cell::RefCell::default(),
+            layer_rows: std::cell::RefCell::default(),
         }
     }
 
@@ -551,6 +562,22 @@ impl Workspaces {
         }
         self.settle();
         true
+    }
+
+    /// The pointer's shape for what's under it: on the bar, which takes the moves there, a
+    /// hand over what a press acts on and the arrow between, as over the status bar's own
+    /// items; elsewhere the workspace in front's.
+    pub fn pointer(&self) -> &'static str {
+        match self.hover {
+            Some((_, y)) if !self.choosing && self.on_bar(y) => {
+                if self.pointed {
+                    "pointer"
+                } else {
+                    "default"
+                }
+            }
+            _ => self.space().pointer(),
+        }
     }
 
     pub fn handle(&mut self, event: Event) {
@@ -1108,8 +1135,23 @@ impl Workspaces {
     fn machine_x(&self) -> Option<f32> {
         // In the status bar's row it stands before Compass and the bell.
         let edge = f32::from(self.size.0) - 1.0;
-        let end = match self.space().status_tail() {
-            Some(tail) if self.one_bar() => f32::from(tail) - 1.0,
+        // The bar's one gap before its items, where they're placed by pixels.
+        let end = match (self.space().status_words_end(), self.space().status_tail()) {
+            (Some(words), Some(_)) if self.one_bar() => words,
+            // Over a server, which says only the cell the first item starts in: its ink is at
+            // least the chip's air into it, so the name ends at least the one gap before that.
+            // At a column before the cell it stood 30 to 33 px from the item (the ui-expert's
+            // review of 0.39); its exact end comes with 1.40's words_end.
+            (_, Some(tail)) if self.one_bar() => {
+                let measure = self.measure();
+                match (
+                    crate::measures::columns(LINE_AIR, measure.as_ref()),
+                    crate::measures::columns(STATUS_ITEM_GAP, measure.as_ref()),
+                ) {
+                    (Some(air), Some(gap)) => f32::from(tail) + air - gap,
+                    _ => f32::from(tail) - 1.0,
+                }
+            }
             _ => edge,
         };
         let x = end - self.text_width(&self.machine);
@@ -1185,6 +1227,7 @@ impl Workspaces {
     fn bar_mouse(&mut self, mouse: MouseEvent) {
         self.hover = Some((mouse.x, mouse.y));
         let hit = self.bar_hit(&mouse);
+        self.pointed = hit.is_some();
         match (mouse.kind, hit) {
             (MouseKind::Left, Some(BarHit::Tile(index))) => self.switch(index),
             (MouseKind::Left, Some(BarHit::Close(index)))
@@ -1439,13 +1482,21 @@ impl Workspaces {
     }
 
     fn draw_terminal(&self, grid: &mut Grid) {
+        // Each draw is shown as it's written: one without the layer takes its rows away.
+        let now = self.press_clock().0;
+        self.layer_draws.borrow_mut().begin(false, now);
         if self.choosing {
             grid.with_cells(self.measure().in_cells(), |grid| self.draw_choice(grid));
             return;
         }
         self.tell_chrome();
         if self.layer.is_some() {
-            // Under the layer only the foot shows, so only the foot is drawn.
+            // Under the layer only the foot shows, so only the foot is drawn. The workspace's
+            // own draw shows none of it, so a card under the layer stands its time again once
+            // the layer has gone (codex-106's recheck of 0.39.2).
+            if let Some(app) = self.space().as_local() {
+                app.draw_hidden();
+            }
             self.space().draw_foot(grid);
             grid.with_cells(self.measure().in_cells(), |grid| self.draw_layer(grid));
         } else {
@@ -2070,7 +2121,13 @@ impl Workspaces {
         grid.button(quit.x, quit.y, &cells, QUIT, quiet, style);
         if let Some(cell) = self.quit_button() {
             let on_it = self.hover.is_some_and(|(x, y)| cell.contains(x, y));
-            crate::app::draw_quit(grid, cell, on_it || leaving, (theme, measure.as_ref()));
+            crate::app::draw_quit(
+                grid,
+                cell,
+                on_it || leaving,
+                (theme, measure.as_ref()),
+                None,
+            );
         }
         // What the pointer is on says what it does, where the keys are named otherwise.
         let hint = if leaving {
@@ -2436,7 +2493,10 @@ impl Workspaces {
                     place: place.clone(),
                     here: index == self.active,
                     answerable: workspace.space.answerable(&item.key),
-                    item: item.clone(),
+                    item: crate::inbox::Waiting {
+                        key: workspace.space.listed_key(&item.key),
+                        ..item.clone()
+                    },
                 });
             }
         }
@@ -2448,9 +2508,9 @@ impl Workspaces {
 
     /// Lays the layer out, drawing it where there's a grid: where its controls are, and how
     /// many rows its tab in front has.
-    fn lay_out_layer(&self, grid: Option<&mut Grid>) -> (Vec<(Rect, LayerHit)>, u16) {
+    fn lay_out_layer(&self, grid: Option<&mut Grid>) -> crate::above::Laid {
         let Some(layer) = &self.layer else {
-            return (Vec::new(), 0);
+            return crate::above::Laid::default();
         };
         let cards = self.cards();
         let rows = self.waiting();
@@ -2476,7 +2536,18 @@ impl Workspaces {
     }
 
     fn draw_layer(&self, grid: &mut Grid) {
-        self.lay_out_layer(Some(grid));
+        let laid = self.lay_out_layer(Some(grid));
+        let draws = self.layer_draws.borrow();
+        self.layer_rows.borrow_mut().drew(&draws, laid.lines());
+    }
+
+    /// The time, and how long a row must stand before a press on it that approves, removes or
+    /// stops something takes: the workspace in front's clock where it's in this process.
+    fn press_clock(&self) -> (Instant, std::time::Duration) {
+        match self.list.get(self.active).and_then(|w| w.space.as_local()) {
+            Some(app) => app.press_clock(),
+            None => (Instant::now(), crate::app::DIALOG_ARM),
+        }
     }
 
     /// Whether a place on the foot is one of the items that open the layer: Workspaces',
@@ -2529,14 +2600,38 @@ impl Workspaces {
                 self.scroll_layer(delta);
             }
             MouseKind::Left => {
-                let hit = self
-                    .lay_out_layer(None)
-                    .0
-                    .into_iter()
+                let laid = self.lay_out_layer(None);
+                let hit = (laid.spots.iter())
                     // What was drawn last is on top: a button on a card is its own.
                     .rev()
                     .find(|(rect, _)| rect.contains(mouse.x, mouse.y))
-                    .map(|(_, hit)| hit);
+                    .map(|(_, hit)| hit.clone());
+                // A press on a row acts on the row the window showed there, unchanged, and one
+                // that approves, removes or stops only once it has stood there long enough to
+                // be read (claude-5, for 0.39.2).
+                if let Some(hit) = &hit
+                    && hit.on_row()
+                {
+                    let shown = self
+                        .layer_rows
+                        .borrow_mut()
+                        .at(&self.layer_draws.borrow(), mouse.y)
+                        .map(|(line, since)| (line.clone(), since));
+                    let shown = shown.as_ref().map(|(line, since)| (line, *since));
+                    let (now, arm) = self.press_clock();
+                    let at = (mouse.x, mouse.y);
+                    match crate::above::pressed(&laid, shown, at, (now, arm, hit.armed())) {
+                        crate::above::Pressed::Act => {}
+                        crate::above::Pressed::Changed => {
+                            self.space().say(crate::above::CHANGED);
+                            return;
+                        }
+                        crate::above::Pressed::JustMoved => {
+                            self.space().say(crate::above::JUST_MOVED);
+                            return;
+                        }
+                    }
+                }
                 let choosing = self.layer.as_ref().is_some_and(|l| l.choosing);
                 match hit {
                     // With the list of workspaces open, a press anywhere else shuts it.
@@ -2555,7 +2650,7 @@ impl Workspaces {
     }
 
     fn scroll_layer(&mut self, delta: isize) {
-        let (_, rows) = self.lay_out_layer(None);
+        let rows = self.lay_out_layer(None).rows;
         let shown = self.layer_area().h.saturating_sub(2);
         if let Some(layer) = &mut self.layer {
             layer.scroll(delta, (rows, shown));
@@ -2622,8 +2717,11 @@ impl Workspaces {
                     self.resume_in(at);
                 }
             }
-            LayerHit::Stop(index) => {
-                let Some(card) = self.cards().into_iter().nth(index) else {
+            LayerHit::Stop(named) => {
+                // The card the person saw, unchanged, or nothing (claude-5, for 0.39.2).
+                let cards = self.cards();
+                let Some(card) = named.in_cards(&cards).cloned() else {
+                    self.space().say(crate::above::CHANGED);
                     return;
                 };
                 match card.index {
@@ -2668,8 +2766,8 @@ impl Workspaces {
                     workspace.space.clear_finished();
                 }
             }
-            LayerHit::Attend(index) => {
-                let Some(row) = self.waiting().into_iter().nth(index) else {
+            LayerHit::Attend(named) => {
+                let Some(row) = self.row_named(&named) else {
                     return;
                 };
                 // What Compass has for the person opens the project's page, as All projects'
@@ -2688,16 +2786,16 @@ impl Workspaces {
             }
             // Allow or Deny on Cellix's own question, answered where it's listed: the layer
             // stays, and the row goes as the card does.
-            LayerHit::Answer(index, allow) => {
-                let Some(row) = self.waiting().into_iter().nth(index) else {
+            LayerHit::Answer(named, allow) => {
+                let Some(row) = self.row_named(&named) else {
                     return;
                 };
                 if let Some(at) = self.find(&row.root) {
                     self.list[at].space.answer_from_list(&row.item.key, allow);
                 }
             }
-            LayerHit::Dismiss(index) => {
-                let Some(row) = self.waiting().into_iter().nth(index) else {
+            LayerHit::Dismiss(named) => {
+                let Some(row) = self.row_named(&named) else {
                     return;
                 };
                 if let Some(at) = self.find(&row.root) {
@@ -2713,6 +2811,17 @@ impl Workspaces {
                 self.space_mut().run(Command::ListAgents);
             }
         }
+    }
+
+    /// The notification a press names, as the person saw it, or None, said: a row come or
+    /// gone just before never takes a press meant for another (claude-5, for 0.39.2).
+    fn row_named(&self, named: &crate::above::Row) -> Option<crate::inbox::Listed> {
+        let rows = self.waiting();
+        let row = named.in_list(&rows).cloned();
+        if row.is_none() {
+            self.space().say(crate::above::CHANGED);
+        }
+        row
     }
 
     /// Resumes what stopped with the machine in one workspace, and says so.
@@ -3421,6 +3530,60 @@ mod tests {
             mods: Mods::default(),
         }));
         assert_eq!(chip(&spaces), theme.secondary(bar, true), "pointed at");
+    }
+
+    /// The pointer is a hand over what a press on the bar acts on, a workspace's tile, New
+    /// Workspace and Resume, as over the status bar's own items: the bar takes the move there,
+    /// so the workspace in front kept saying what was under the pointer before it, the bar
+    /// over the text in a file. Between them it's the arrow, and off the bar the workspace's
+    /// own again.
+    #[test]
+    fn the_pointer_is_a_hand_over_the_bars_tiles() {
+        let (_dir, first, second) = projects();
+        let mut spaces = spaces();
+        spaces.open(first.clone());
+        spaces.open(second);
+        spaces.handle(Event::Resize(90, 30));
+        spaces.app_mut().open(&first.join("notes.txt")).ok();
+        let moved = |spaces: &mut Workspaces, x: f32, y: u16| {
+            spaces.handle(Event::Mouse(MouseEvent {
+                kind: MouseKind::Move,
+                x: x as u16,
+                y,
+                fine_x: x + 0.5,
+                fine_y: f32::from(y) + 0.5,
+                mods: Mods::default(),
+            }));
+            spaces.pointer()
+        };
+        // In the file, right of the sidebar and under the tabs.
+        let code = (60.0, 6);
+        assert_eq!(moved(&mut spaces, code.0, code.1), "text", "over the file");
+        let y = spaces.size().1 - 1;
+        let (spans, _) = spaces.spans();
+        let tile = spans[0].start + 1.0;
+        assert_eq!(moved(&mut spaces, tile, y), "pointer", "a workspace's tile");
+        let (new, _) = spaces.new_button();
+        assert_eq!(moved(&mut spaces, new + 1.0, y), "pointer", "New Workspace");
+        let between = (spans[1].end + new) / 2.0;
+        assert!(
+            spaces
+                .bar_hit(&MouseEvent {
+                    kind: MouseKind::Move,
+                    x: between as u16,
+                    y,
+                    fine_x: between + 0.5,
+                    fine_y: f32::from(y) + 0.5,
+                    mods: Mods::default(),
+                })
+                .is_none()
+        );
+        assert_eq!(moved(&mut spaces, between, y), "default", "between them");
+        assert_eq!(
+            moved(&mut spaces, code.0, code.1),
+            "text",
+            "the file's again"
+        );
     }
 
     /// A worktree made for an agent opens as a workspace of its own, in front, with the
@@ -4749,6 +4912,69 @@ mod tests {
         assert!(grid.row_text(19).contains("api-server"), "{}", grid.text());
     }
 
+    /// Over a server the window has only the cell the bar's first item starts in, and its
+    /// ink is at least the chip's air into it: the machine's name ends at least the bar's one
+    /// gap before it, and less than a column more. At a column before the cell it stood 30 to
+    /// 33 px from the item (the ui-expert's review of 0.39); its exact end comes with 1.40.
+    #[test]
+    fn over_a_server_the_machines_name_keeps_a_gap_from_the_bars_items() {
+        use std::cell::RefCell;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap().join("api-server");
+        fs::create_dir(&root).unwrap();
+        let held: Starter = Box::new(move |root, size| {
+            let app = App::new(root, size);
+            let core = Rc::new(RefCell::new(crate::server::Core::new(app, None)));
+            let display = cellix_wire::Display {
+                cols: size.0,
+                rows: size.1,
+                ..cellix_wire::Display::default()
+            };
+            let remote = crate::client::Remote::in_process(core, &display)
+                .expect("the server in this process takes its window");
+            Workspace {
+                space: Space::Remote(Box::new(remote)),
+                server: None,
+            }
+        });
+        let mut spaces = Workspaces::new((160, 44), "dev-box".to_string(), held);
+        spaces.open(root);
+        let measure: Rc<dyn Measure> =
+            Rc::new(cellix_render::FontMeasure::new(16, 50).with_type_row(36));
+        spaces.resize_display(
+            measure.clone(),
+            cellix_wire::Display {
+                cols: 160,
+                rows: 44,
+                ..cellix_wire::Display::default()
+            },
+        );
+        let mut tail = None;
+        for _ in 0..200 {
+            spaces.poll();
+            let mut grid = Grid::new(160, 44, spaces.space().background());
+            spaces.draw(&mut grid);
+            spaces.presented();
+            tail = spaces.space().status_tail();
+            if tail.is_some() && spaces.one_bar() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let tail = f32::from(tail.expect("the server's items"));
+        assert!(spaces.one_bar(), "the name in the bar's row");
+        let x = spaces.machine_x().expect("room for the name");
+        let ends = x + spaces.text_width("dev-box");
+        let air = crate::measures::columns(crate::measures::LINE_AIR, measure.as_ref()).unwrap();
+        let gap =
+            crate::measures::columns(crate::measures::STATUS_ITEM_GAP, measure.as_ref()).unwrap();
+        let apart = tail + air - ends;
+        assert!(
+            apart >= gap - 0.01 && apart < gap + 1.0,
+            "the name ends {apart} columns before the first ink can start; a gap is {gap}"
+        );
+    }
+
     /// What a layer covers isn't on the screen, so a frame taken in under it isn't
     /// acknowledged: a question that came as Notifications came up never counts as shown
     /// till the workspace is presented without the layer. A frame is taken in under the
@@ -5040,5 +5266,259 @@ mod tests {
             "closing Notifications and resizing",
         );
         assert!(matches!(remote.space(), Space::Remote(r) if r.frame_fits()));
+    }
+
+    /// A notification for the layer, `seconds` old, in the workspace in front.
+    fn noted(spaces: &mut Workspaces, key: &str, title: &str, seconds: u64) {
+        spaces.app_mut().inbox.note(crate::inbox::Waiting {
+            kind: crate::inbox::Kind::Finished,
+            key: key.to_string(),
+            title: title.to_string(),
+            detail: "Stand-in".to_string(),
+            since: Instant::now() - std::time::Duration::from_secs(seconds),
+            target: crate::inbox::Target::Session("Stand-in".to_string()),
+        });
+    }
+
+    /// The layer's Notifications with `title` under the pointer, drawn: where its × is.
+    fn pointed_close(spaces: &mut Workspaces, title: &str) -> (u16, u16) {
+        let y = (0..spaces.size().1)
+            .find(|y| screen(spaces).row_text(*y).contains(title))
+            .unwrap_or_else(|| panic!("{title} not listed:\n{}", screen(spaces).text()));
+        click(spaces, MouseKind::Move, (20, y));
+        let row = screen(spaces).row_text(y);
+        let at = row.rfind('×').unwrap_or_else(|| panic!("no × on {row:?}"));
+        (row[..at].chars().count() as u16, y)
+    }
+
+    /// Three workspaces open, each its own folder, and the layer's Workspaces in front.
+    fn three_open() -> (tempfile::TempDir, Workspaces, [PathBuf; 3]) {
+        let dir = tempfile::tempdir().unwrap();
+        let roots = ["alpha", "beta", "gamma"].map(|name| {
+            let root = dir.path().join(name);
+            fs::create_dir(&root).unwrap();
+            root
+        });
+        let mut spaces = spaces();
+        for root in &roots {
+            spaces.open(root.clone());
+        }
+        spaces.show_tab(Tab::Workspaces);
+        (dir, spaces, roots)
+    }
+
+    /// Where each card's Stop is drawn, in the cards' order.
+    fn stops(spaces: &Workspaces) -> Vec<(u16, u16)> {
+        let grid = screen(spaces);
+        let mut found = Vec::new();
+        for y in 0..grid.height() {
+            let row = grid.row_text(y);
+            for (at, _) in row.match_indices("Stop") {
+                found.push((row[..at].chars().count() as u16 + 1, y));
+            }
+        }
+        found
+    }
+
+    /// A press on the layer's Notifications acts on the row the person saw, or on nothing: one
+    /// that came after the frame they saw, pushing it down, never takes the press meant for it
+    /// (claude-5, for 0.39.2).
+    #[test]
+    fn a_layer_notification_press_acts_on_the_row_that_was_drawn_or_on_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("api");
+        fs::create_dir(&root).unwrap();
+        let mut spaces = spaces();
+        spaces.open(root);
+        noted(&mut spaces, "first", "First finished", 60);
+        spaces.show_tab(Tab::Notifications);
+        let at = pointed_close(&mut spaces, "First finished");
+        noted(&mut spaces, "second", "Second finished", 0);
+        click(&mut spaces, MouseKind::Left, at);
+        click(&mut spaces, MouseKind::Up, at);
+        let keys = |spaces: &Workspaces| -> Vec<String> {
+            (spaces.app().inbox.items.iter())
+                .map(|w| w.key.clone())
+                .collect()
+        };
+        assert_eq!(keys(&spaces), ["first", "second"], "nothing went");
+        // Drawn again, the press goes to the row shown.
+        screen(&spaces);
+        click(&mut spaces, MouseKind::Left, at);
+        click(&mut spaces, MouseKind::Up, at);
+        assert_eq!(keys(&spaces), ["first"]);
+    }
+
+    /// A card's Stop acts on the workspace whose card the person saw, or on none: one closed
+    /// after the frame they saw, which moved the next card under the pointer, never has the
+    /// press stop that one (claude-5, for 0.39.2).
+    #[test]
+    fn a_cards_stop_acts_on_the_card_that_was_drawn_or_on_none() {
+        let (_dir, mut spaces, [alpha, beta, gamma]) = three_open();
+        let drawn = stops(&spaces);
+        assert_eq!(drawn.len(), 3, "a Stop on each card");
+        let beta_stop = drawn[1];
+        // The first closes before the press, and isn't drawn: the next cards move up.
+        spaces.stop_from_layer(0);
+        click(&mut spaces, MouseKind::Left, beta_stop);
+        click(&mut spaces, MouseKind::Up, beta_stop);
+        assert!(spaces.find(&alpha).is_none());
+        assert!(
+            spaces.find(&beta).is_some(),
+            "the card seen is elsewhere now"
+        );
+        assert!(
+            spaces.find(&gamma).is_some(),
+            "and not the one that moved under it"
+        );
+    }
+
+    /// A card's Stop under a card that came there 100 ms before the press doesn't take it; once
+    /// that card has stood there `DIALOG_ARM`, it does (claude-5, for 0.39.2).
+    #[test]
+    fn a_card_that_moved_under_the_pointer_takes_no_stop_at_once() {
+        let (_dir, mut spaces, [_, beta, gamma]) = three_open();
+        let beta_stop = stops(&spaces)[1];
+        spaces.stop_from_layer(0);
+        // The layer goes by the clock of the workspace in front, whose dialogs wait as the
+        // binary's do.
+        let clock = spaces.app_mut().stop_clock();
+        spaces.app_mut().arm_dialogs();
+        // Drawn: gamma's card is where beta's was.
+        assert_eq!(stops(&spaces)[1], beta_stop);
+        clock.advance(std::time::Duration::from_millis(100));
+        click(&mut spaces, MouseKind::Left, beta_stop);
+        click(&mut spaces, MouseKind::Up, beta_stop);
+        assert!(
+            spaces.find(&gamma).is_some(),
+            "nothing stops 100 ms after it came"
+        );
+        assert!(spaces.find(&beta).is_some());
+        clock.advance(crate::app::DIALOG_ARM);
+        screen(&spaces);
+        click(&mut spaces, MouseKind::Left, beta_stop);
+        click(&mut spaces, MouseKind::Up, beta_stop);
+        assert!(
+            spaces.find(&gamma).is_none(),
+            "once it has stood there, its Stop takes"
+        );
+        assert!(spaces.find(&beta).is_some());
+    }
+
+    /// A layer over a workspace's card hides it: once the layer is gone, the card stands its
+    /// time again before its buttons answer, as a card that has just come does (claude-5, b).
+    #[test]
+    #[cfg(unix)]
+    fn a_card_under_the_layer_waits_again_once_the_layer_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("api");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("notes.txt"), "remember the milk\n").unwrap();
+        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_acp.py");
+        let mut spaces = spaces();
+        spaces.open(root.clone());
+        let clock = spaces.app_mut().stop_clock();
+        spaces.app_mut().arm_dialogs();
+        spaces
+            .app_mut()
+            .start_acp("Fake ACP", &format!("python3 -I {fake}"));
+        let index = spaces.app_mut().tabs_for_test() - 1;
+        let deadline = Instant::now() + std::time::Duration::from_secs(30);
+        let mut prompted = false;
+        while !spaces.app().acp_ask_for_test(index).1 {
+            assert!(Instant::now() < deadline, "the ask never came");
+            if !prompted {
+                prompted = (spaces.app_mut()).acp_prompt_for_test(index, "please edit the notes");
+            }
+            spaces.app_mut().poll();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let grid = screen(&spaces);
+        let row = (0..grid.height())
+            .rev()
+            .find(|y| grid.row_text(*y).contains("[Deny]"));
+        let y = row.unwrap_or_else(|| panic!("no Deny:\n{}", grid.text()));
+        let x = grid.row_text(y).find("[Deny]").unwrap();
+        let x = grid.row_text(y)[..x].chars().count() as u16 + 1;
+        clock.advance(crate::app::DIALOG_ARM);
+        // The layer over it, drawn; then gone, drawn again.
+        spaces.show_tab(Tab::Notifications);
+        screen(&spaces);
+        spaces.layer = None;
+        let grid = screen(&spaces);
+        assert!(grid.row_text(y).contains("[Deny]"), "{}", grid.text());
+        click(&mut spaces, MouseKind::Left, (x, y));
+        click(&mut spaces, MouseKind::Up, (x, y));
+        for _ in 0..20 {
+            spaces.app_mut().poll();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(spaces.app().acp_ask_for_test(index).1, "answered at once");
+        assert_eq!(
+            spaces.app().message_for_test().as_str(),
+            crate::app::CARD_JUST_CAME
+        );
+        // Stood again: its Deny answers.
+        clock.advance(crate::app::DIALOG_ARM);
+        screen(&spaces);
+        click(&mut spaces, MouseKind::Left, (x, y));
+        click(&mut spaces, MouseKind::Up, (x, y));
+        let deadline = Instant::now() + std::time::Duration::from_secs(10);
+        while spaces.app().acp_ask_for_test(index).1 {
+            assert!(Instant::now() < deadline, "never answered");
+            spaces.app_mut().poll();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(
+            fs::read_to_string(root.join("notes.txt")).unwrap(),
+            "remember the milk\n"
+        );
+    }
+
+    /// On the terminal layer's Notifications, an ACP agent's permission offers no Allow or Deny
+    /// in 0.39.2, hovered or not: its button opens the tab, where its card is (claude-5, for
+    /// 0.39.2).
+    #[test]
+    #[cfg(unix)]
+    fn an_acp_row_on_the_layer_offers_open_not_allow() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("api");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("notes.txt"), "remember the milk\n").unwrap();
+        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_acp.py");
+        let mut spaces = spaces();
+        spaces.open(root);
+        spaces
+            .app_mut()
+            .start_acp("Fake ACP", &format!("python3 -I {fake}"));
+        let index = spaces.app_mut().tabs_for_test() - 1;
+        let deadline = Instant::now() + std::time::Duration::from_secs(30);
+        let mut prompted = false;
+        while !spaces.app().acp_ask_for_test(index).1 {
+            assert!(Instant::now() < deadline, "the ask never came");
+            if !prompted {
+                prompted = (spaces.app_mut()).acp_prompt_for_test(index, "please edit the notes");
+            }
+            spaces.app_mut().poll();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        spaces.show_tab(Tab::Notifications);
+        let shown = (spaces.app()).listed_key(&spaces.app().acp_ask_for_test(index).0);
+        let laid = spaces.lay_out_layer(None);
+        let row = laid.spots.iter().find_map(|(rect, hit)| match hit {
+            LayerHit::Attend(row) if row.key == shown => Some(*rect),
+            _ => None,
+        });
+        let row = row.unwrap_or_else(|| panic!("its row isn't listed"));
+        click(&mut spaces, MouseKind::Move, (row.x + 2, row.y));
+        let grid = screen(&spaces);
+        let laid = spaces.lay_out_layer(None);
+        let answers = (laid.spots.iter()).any(|(_, hit)| matches!(hit, LayerHit::Answer(..)));
+        assert!(!answers, "no Allow or Deny:\n{}", grid.text());
+        assert!(
+            grid.row_text(row.y).contains("Go to Tab"),
+            "{}",
+            grid.text()
+        );
     }
 }

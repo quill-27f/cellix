@@ -49,3 +49,21 @@ Fixture site with breakpoints, a dark scheme and a deliberate overflow at ≤ 48
 1. Emulation + captures in `cdp.rs` with terminal-browser tests (no Desktop build).
 2. Audits, sweep, manifest, overflow fixture proof.
 3. Desktop background tabs, tab list, plugin skill recipe (Claude Code, Codex, Gemini).
+
+## Results (2026-12-22, claude-browser)
+
+Each item with its proof, or the limitation it ships with. "Live" is `harness/x browser-linux`: the
+real binary, a real Chromium in the Linux container, a fixture site, locally and over SSH.
+
+| Item | Proof | Limitation |
+|---|---|---|
+| Emulation (viewport, DPR, touch, scheme, motion, forced colors, print, CPU and network, geo, timezone, locale, reset), kept per tab | Unit tests on a fake page (`cdp/tests.rs`, wire 1.22); live: set, click, scroll, read, reset in `browser_emulation.py` | Desktop's `page.mm` path is built by verify, not driven against a window in this pass |
+| Full-page and element capture | Unit tests; live in the same script | Bounded by the 32 MP cap |
+| Sweep with a manifest | Unit tests (`browser_cli/sweep`); live: sizes by schemes, a failed cell reported alone, the sweep's tab closed after | Takes a foreground tab, then closes it |
+| Audit failures | Unit tests, red seen; live: the console error and the 404 listed, a plain `console.log` not | A subframe's failed load can appear, as `Log.entryAdded` has no frame |
+| Audit layout | Unit tests, red seen (limit from the emulated width, not `innerWidth`); live at 390 px and in phone mode after a navigate: "the content is 600 px wide in 390 px", a layout shift, timings | |
+| Audit axe | Unit tests, red seen; live: `image-alt` critical and `color-contrast` serious with boxes. axe-core 4.11.4 vendored unmodified, MPL-2.0 beside it; the binary holds its 564,211 bytes once (0.47% of a 120 MB release build) | |
+| The overflow-bug fixture proof | `harness/live/audit.html` (600 px block at 390 px, a missing stylesheet, a console error, pale text, no alt, a late block): the three audits above on Linux, locally and over SSH | Mac and Desktop not rerun in this pass: `browser_flow.py` has the same fixture and needs `harness/guard.sh --gpu` |
+| The plugin skill recipe | `cellix-browser-checks` in the Claude Code, Codex and Gemini plugins; tests that each unpacks it and that every command it names is in the CLI's help | No agent has been run with it loaded |
+| An older Desktop | "Update Desktop to audit pages" at once (`a_desktop_before_the_audits_is_told_so_at_once`, wire 1.36) | |
+| Background tabs | Not built | The terminal browser can't: Electron answers `Target.createTarget` with "Not supported". Desktop's off-screen CEF browser is #161 for 0.41, with its own design. Release notes say so |

@@ -827,6 +827,41 @@ fn a_file_pressed_in_the_tree_opens_in_front() {
     assert!(f.acts().is_empty(), "{:?}", f.acts());
 }
 
+/// A file still opening isn't put in front once the person has chosen another since: a file
+/// already open pressed in the tree, a tab pressed, or Ctrl+1 for the first tab. The open
+/// arrives behind what they chose.
+#[test]
+fn a_file_still_opening_gives_way_to_a_later_choice() {
+    let listed = Shell {
+        revision: 2,
+        tabs: vec![tab(A, "a.txt", false), tab(B, "b.txt", false)],
+        active: Some(A),
+        root: "project".into(),
+        ..Shell::default()
+    };
+    let tab_a = {
+        let f = with_tree();
+        let tabs = f.window.layout().tabs;
+        (tabs.x + 2, tabs.y)
+    };
+    for (how, again) in [
+        ("a.txt in the tree", Some((4, 2))),
+        ("a.txt's tab", Some(tab_a)),
+        ("Ctrl+1", None),
+    ] {
+        let mut f = with_tree();
+        f.press(4, 3);
+        let serial = f.acts().last().expect("an act").serial;
+        match again {
+            Some((x, y)) => f.press(x, y),
+            None => f.key(Key::Number(1), true),
+        }
+        assert_eq!(f.window.active(), Some(A), "{how}");
+        f.batch(serial, vec![Change::Shell(listed.clone())]);
+        assert_eq!(f.window.active(), Some(A), "b.txt stayed behind {how}");
+    }
+}
+
 /// A refused open says why, and the file the server lists later isn't put in front for it.
 #[test]
 fn a_refused_open_from_the_tree_says_why() {
@@ -900,6 +935,73 @@ fn ctrl_and_shift_choose_rows_in_the_tree_without_opening() {
     // A plain press chooses one row again.
     press(&mut f, 2, false, false);
     assert_eq!(chosen(&f), ["a.txt"]);
+}
+
+/// A row chosen in the tree is let go once its folder's listing no longer has it, so a file
+/// made again under its name isn't chosen; one under a closed folder is kept, as the window
+/// can't see it, until that folder itself goes.
+#[test]
+fn a_deleted_row_leaves_the_tree_s_selection() {
+    use cellix_wire::state::TREE;
+    let mut f = with_tree();
+    let ctrl = |f: &mut Fixture, y: u16| {
+        f.input(Input::Mouse {
+            kind: MouseKind::Left,
+            steps: 1,
+            x: 4.5,
+            y: f32::from(y) + 0.5,
+            mods: Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        });
+    };
+    let root = |b: bool| {
+        let mut rows = vec![entry("src", true, SRC), entry("a.txt", false, 0)];
+        if b {
+            rows.push(entry("b.txt", false, 0));
+        }
+        rows
+    };
+    // src opened, and let go with Ctrl; then src/main.rs and b.txt chosen with it.
+    f.press(4, 1);
+    f.batch(
+        0,
+        vec![folder(SRC, "src", vec![entry("main.rs", false, 0)])],
+    );
+    ctrl(&mut f, 1);
+    assert!(f.window.tree.selection().is_empty());
+    ctrl(&mut f, 2);
+    ctrl(&mut f, 4);
+    assert_eq!(f.window.tree.selection(), ["src/main.rs", "b.txt"]);
+
+    // b.txt deleted: it leaves the selection, and isn't chosen when made again.
+    f.batch(0, vec![folder(TREE, "", root(false))]);
+    assert_eq!(f.window.tree.selection(), ["src/main.rs"]);
+    assert_eq!(f.window.tree.focus.as_deref(), Some("src/main.rs"));
+    f.batch(0, vec![folder(TREE, "", root(true))]);
+    assert_eq!(f.window.tree.selection(), ["src/main.rs"]);
+    assert!(!f.window.tree.is_chosen("b.txt"));
+
+    // src's main.rs deleted while src is open: it goes too.
+    f.batch(0, vec![folder(SRC, "src", vec![entry("lib.rs", false, 0)])]);
+    assert!(
+        f.window.tree.selection().is_empty(),
+        "{:?}",
+        f.window.tree.selection()
+    );
+
+    // A row under a closed folder is kept: the window has no listing of it.
+    f.press(4, 1);
+    assert!(f.row(2).contains("a.txt"), "src closed: {}", f.row(2));
+    f.window.tree.chosen = vec!["src/lib.rs".into(), "a.txt".into()];
+    f.window.tree.focus = Some("src/lib.rs".into());
+    f.batch(0, vec![folder(TREE, "", root(true))]);
+    assert_eq!(f.window.tree.selection(), ["src/lib.rs", "a.txt"]);
+    // Until src itself is gone.
+    f.batch(0, vec![folder(TREE, "", vec![entry("a.txt", false, 0)])]);
+    assert_eq!(f.window.tree.selection(), ["a.txt"]);
+    assert_eq!(f.window.tree.focus.as_deref(), Some("a.txt"));
 }
 
 /// The workspace's question over the window takes its keys and presses: a letter no answer
@@ -3704,6 +3806,7 @@ fn typing_a_word_asks_the_server_what_completes_it_and_tab_puts_the_picked_one_i
             id: A,
             typed: 3,
             items,
+            more: false,
         });
         f.batch(through, changes);
     };
@@ -3818,6 +3921,334 @@ fn typing_a_word_asks_the_server_what_completes_it_and_tab_puts_the_picked_one_i
     assert_eq!(asks(&f).len(), asked_before + 1);
 }
 
+/// The scrollbar, pressed and dragged as the frame route's: a press on its column brings the
+/// place of the file it stands for to the middle of the pane, a drag follows the pointer up
+/// and down it, and the caret stays where it was. Over it the pointer is the arrow.
+#[test]
+fn a_press_and_drag_on_the_scrollbar_scroll_through_the_file() {
+    use cellix_wire::Pointer;
+    let text: String = (0..300).map(|n| format!("line {n}\n")).collect();
+    let mut f = fixture(&text);
+    let out = f.window.resize(&mut f.replica, (80, 12));
+    f.take(out);
+    let focus = f.window.focus;
+    let area = f.window.panes[focus].area();
+    let x = area.right() - 1;
+    let mouse = |f: &mut Fixture, kind: MouseKind, x: u16, y: u16| {
+        f.input(Input::Mouse {
+            kind,
+            steps: 1,
+            x: f32::from(x) + 0.5,
+            y: f32::from(y) + 0.5,
+            mods: Mods::default(),
+        });
+    };
+    let top = |f: &Fixture| f.window.panes[focus].view().top;
+    let (lines, rows) = (301, u32::from(area.h));
+    // Where a press on row `y` of the track puts the view's top, as the frame route's.
+    let expected = |y: u16| {
+        let line = u32::from(y - area.y) * lines / rows;
+        line.saturating_sub(rows / 2).min(lines - rows)
+    };
+    let caret = f.window.panes[focus].view().caret;
+
+    mouse(&mut f, MouseKind::Left, x, area.y + area.h / 2);
+    assert_eq!(top(&f), expected(area.y + area.h / 2));
+    assert!(top(&f) > 100, "about the middle of the file: {}", top(&f));
+    // Its first row is that line's, though its text isn't here yet.
+    let number = (top(&f) + 1).to_string();
+    let row = f.row(area.y);
+    assert!(row.trim_start().starts_with(&number), "{row}");
+    // A drag follows the pointer down the track, and up to its top.
+    mouse(&mut f, MouseKind::Drag, x, area.bottom() - 1);
+    assert_eq!(top(&f), expected(area.bottom() - 1));
+    mouse(&mut f, MouseKind::Drag, x, area.y);
+    assert_eq!(top(&f), 0);
+    mouse(&mut f, MouseKind::Up, x, area.y);
+    assert_eq!(f.window.panes[focus].view().caret, caret, "the caret stays");
+    assert_eq!(f.window.panes[focus].selection(), None);
+
+    // Once let go, a drag is the text's again.
+    mouse(&mut f, MouseKind::Drag, x, area.bottom() - 1);
+    assert_eq!(top(&f), 0);
+
+    // The arrow over it, the text bar over the code.
+    mouse(&mut f, MouseKind::Move, x, area.y + 2);
+    assert_eq!(f.window.pointer(&f.replica), Pointer::Default);
+    mouse(&mut f, MouseKind::Move, area.x + 8, area.y + 2);
+    assert_eq!(f.window.pointer(&f.replica), Pointer::Text);
+}
+
+/// While a language server may still answer (1.39), an answer with no words neither stops the
+/// window asking as the word grows nor closes a list asked for before a word: the language
+/// server may know words no file here has. Once one comes with no more to come, it does.
+#[test]
+fn a_language_server_still_to_answer_keeps_the_window_asking() {
+    let mut f = fixture("let counter = 1;\nc");
+    let out = f.window.resize(&mut f.replica, (80, 12));
+    f.take(out);
+    f.replica.minor = 39;
+    let asks = |f: &Fixture| {
+        (f.acts().into_iter())
+            .filter(|act| matches!(act.action, Action::Suggest { .. }))
+            .count()
+    };
+    let last = |f: &Fixture| f.acts().last().unwrap().serial;
+    // The server's answer, after the splices of the edits it took before the ask.
+    let mut confirmed = 0;
+    let mut answer = |f: &mut Fixture, typed: u32, more: bool| {
+        let through = f.acts().last().unwrap().serial;
+        let taken: Vec<(u64, u64, u64, String)> = (f.acts().into_iter())
+            .filter(|act| act.serial > confirmed && act.serial <= through)
+            .filter_map(|act| match &act.action {
+                Action::Edit { at, remove, insert } => {
+                    Some((act.serial, *at, *remove, insert.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        confirmed = confirmed.max(through);
+        let mut changes: Vec<Change> = (taken.into_iter())
+            .map(|(serial, at, remove, insert)| f.splice(at, remove, &insert, serial))
+            .collect();
+        changes.push(Change::Suggestions {
+            id: A,
+            typed,
+            items: Vec::new(),
+            more,
+        });
+        f.batch(through, changes);
+    };
+    f.key(Key::Down, false);
+    f.key(Key::End, false);
+
+    // None yet, with more to come: the next letter asks again.
+    f.key(Key::Char('q'), false);
+    assert_eq!(asks(&f), 1);
+    answer(&mut f, 2, true);
+    f.key(Key::Char('z'), false);
+    assert_eq!(asks(&f), 2, "a language server may still know it");
+    // None, and no more to come: typing on doesn't ask.
+    answer(&mut f, 3, false);
+    f.key(Key::Char('z'), false);
+    assert_eq!(asks(&f), 2);
+
+    // Asked for with Ctrl+Space before a word, none yet keeps the list waiting; none and no
+    // more closes it.
+    f.key(Key::Home, false);
+    f.key(Key::Char(' '), true);
+    assert_eq!(asks(&f), 3);
+    let asked = last(&f);
+    answer(&mut f, 0, true);
+    assert!(
+        f.window.suggesting.is_some(),
+        "waits for the language server"
+    );
+    assert!(f.window.suggest_area().is_none(), "nothing to show yet");
+    assert_eq!(last(&f), asked);
+    answer(&mut f, 0, false);
+    assert!(f.window.suggesting.is_none());
+}
+
+/// A measure with pictures whose rows are Cellix's own, taller than the terminal's line.
+struct Airy;
+
+impl cellix_render::Measure for Airy {
+    fn advances(&self, text: &str, font: cellix_render::Font) -> std::rc::Rc<Vec<f32>> {
+        CellMeasure.advances(text, font)
+    }
+
+    fn in_cells(&self) -> bool {
+        false
+    }
+
+    fn row_air(&self) -> f32 {
+        1.5
+    }
+}
+
+/// A window's grid says its rows are roomy where its measure's are, as the frame route's
+/// does, so a field or a button stands in the middle of its row rather than drawn for a
+/// terminal's short line: Settings' filter stood 4 px from its edge without it.
+#[test]
+fn a_window_grid_is_roomy_where_its_rows_are() {
+    let mut f = fixture("hello\n");
+    f.window.draw(&f.replica, &mut f.grid, &Airy);
+    assert!(f.grid.roomy, "rows of Cellix's own");
+    f.window.draw(&f.replica, &mut f.grid, &Pictures);
+    assert!(!f.grid.roomy, "the terminal's line");
+}
+
+/// Ctrl and a reported digit shows that tab of the row, Ctrl+9 the last, past the last
+/// nothing, by the default keymap the window reads its keys through (#139, 1.38).
+#[test]
+fn ctrl_and_a_digit_shows_that_tab() {
+    let mut f = fixture("a\n");
+    assert_eq!(f.window.active(), Some(A));
+    f.key(Key::Number(2), true);
+    assert_eq!(f.window.active(), Some(B));
+    f.key(Key::Number(1), true);
+    assert_eq!(f.window.active(), Some(A));
+    f.key(Key::Number(9), true);
+    assert_eq!(f.window.active(), Some(B));
+    f.key(Key::Number(5), true);
+    assert_eq!(f.window.active(), Some(B), "past the last");
+}
+
+/// The keys the shell carries for the window's view are its keys (1.38): one the person
+/// bound runs its command, the default it replaced no longer does, and the palette shows the
+/// person's key beside the command, as a frame window's does.
+#[test]
+fn the_views_bindings_are_the_windows_keys() {
+    let mut f = fixture("one\ntwo\n");
+    let out = f.window.resize(&mut f.replica, (80, 24));
+    f.take(out);
+    let serial = f.window.serial;
+    let mut keybindings = std::collections::BTreeMap::new();
+    keybindings.insert("Edit: Undo".to_string(), vec!["Ctrl+Shift+8".to_string()]);
+    f.batch(
+        serial,
+        vec![Change::Shell(Shell {
+            revision: 3,
+            tabs: f.replica.shell.tabs.clone(),
+            active: Some(A),
+            keybindings,
+            ..Shell::default()
+        })],
+    );
+    let undo = |f: &Fixture| {
+        (f.acts().iter())
+            .filter(|a| matches!(&a.action, Action::Command(id) if id == "undo"))
+            .count()
+    };
+    let ctrl = |shift| Mods {
+        ctrl: true,
+        shift,
+        ..Mods::default()
+    };
+    let press = |f: &mut Fixture, key, mods| {
+        f.input(Input::Key {
+            key,
+            mods,
+            repeat: false,
+        })
+    };
+    press(&mut f, Key::Char('8'), ctrl(true));
+    assert_eq!(undo(&f), 1, "the person's key");
+    press(&mut f, Key::Char('z'), ctrl(false));
+    assert_eq!(undo(&f), 1, "the default it replaced");
+    press(&mut f, Key::Char('p'), ctrl(true));
+    f.input(Input::Text("undo".into()));
+    let shown = (0..24).map(|y| f.row(y)).collect::<Vec<_>>().join("\n");
+    assert!(
+        shown.contains("Edit: Undo") && shown.contains("Ctrl+Shift+8"),
+        "{shown}"
+    );
+    assert!(!shown.contains("Ctrl+Z"), "{shown}");
+}
+
+/// Compass's Open (1.38): a press on a project's file in its page, here a section of the
+/// paper, asks the server to open it from that project's folder at the section's line, and
+/// the page makes way for the file, which comes to the front as the server says (as 1.33's
+/// `Opened`). A server before 1.38 can't, and the window says so, leaving the page up.
+#[test]
+fn a_projects_file_pressed_in_compass_is_opened_by_the_server() {
+    use cellix_wire::WireCommand;
+    use cellix_wire::compass::{Kind, Press, Research, Section};
+    use cellix_wire::state::COMPASS;
+
+    let mut f = fixture("alpha\nbeta\n");
+    let out = f.window.resize(&mut f.replica, (120, 70));
+    f.take(out);
+    let (mut shown, root) = crate::compass::tests::shown();
+    shown.projects[0].kind = Kind::Research;
+    shown.projects[0].research = Some(Research {
+        paper: Some("paper/main.md".into()),
+        manuscript: vec![Section {
+            title: "Method".into(),
+            file: "paper/main.md".into(),
+            line: 12,
+            words: 300,
+            todo: false,
+            empty: false,
+            out_of_date: false,
+        }],
+        ..Research::default()
+    });
+    f.batch(0, vec![Change::Compass(Box::new(shown))]);
+    let foot = 69;
+    let open_page = |f: &mut Fixture| {
+        let button = at_words(f, foot, "Compass").expect("the button");
+        f.press(button, foot);
+        let y = (2..foot)
+            .find(|y| f.row(*y).trim_start().starts_with("sync"))
+            .unwrap_or_else(|| panic!("a row for sync: {}", f.grid.text()));
+        let x = at_words(f, y, "sync").unwrap();
+        f.press(x + 1, y);
+        // The paper is in the Research view.
+        let tabs = (2..foot)
+            .find(|y| f.row(*y).contains("Brief") && f.row(*y).contains("Research"))
+            .unwrap_or_else(|| panic!("the views: {}", f.grid.text()));
+        let x = at_words(f, tabs, "Research").unwrap();
+        f.press(x + 1, tabs);
+        (2..foot)
+            .find(|y| f.row(*y).contains("› Method"))
+            .unwrap_or_else(|| panic!("the paper's section: {}", f.grid.text()))
+    };
+    let opens = |f: &Fixture| -> Vec<Press> {
+        (f.acts().into_iter())
+            .filter(|a| a.target == COMPASS)
+            .filter_map(|a| match &a.action {
+                Action::Compass(press @ Press::Open { .. }) => Some(press.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // Before 1.38 it says it can't, and the page stays.
+    f.replica.minor = 33;
+    let y = open_page(&mut f);
+    let x = at_words(&f, y, "Method").unwrap();
+    f.press(x, y);
+    assert!(opens(&f).is_empty());
+    assert!(
+        f.grid
+            .text()
+            .contains("isn't in this window with this server yet"),
+        "{}",
+        f.grid.text()
+    );
+    assert!(f.row(0).contains("Compass: sync"), "{:?}", f.row(0));
+    f.key(Key::Esc, false);
+
+    f.sent.clear();
+    f.replica.minor = cellix_wire::compass::OPEN_SINCE;
+    let y = open_page(&mut f);
+    let x = at_words(&f, y, "Method").unwrap();
+    f.press(x, y);
+    assert_eq!(
+        opens(&f),
+        [Press::Open {
+            root,
+            file: "paper/main.md".into(),
+            line: Some(12),
+            evidence: false,
+        }]
+    );
+    assert_eq!(
+        commands(&f),
+        [
+            WireCommand::ShowCompass(true),
+            WireCommand::ShowCompass(false)
+        ]
+    );
+    assert!(
+        f.row(0).contains("a.txt"),
+        "the file's tabs: {:?}",
+        f.row(0)
+    );
+}
+
 /// A secondary press on a web address in a program's output opens the frame route's menu under
 /// the pointer, with Open Link and Copy Link, as on frames; on what looks like a file, Open
 /// File and Copy Path. Open Link asks the server to open it, as a Ctrl+press does, and Copy
@@ -3926,4 +4357,195 @@ fn a_secondary_press_on_a_link_in_a_programs_output_opens_its_menu() {
     // A plain word.
     mouse(&mut f, MouseKind::Right, at(1, 1));
     assert!(f.window.menu.is_none());
+}
+
+/// Give's menu (1.40): a recommendation's Give says who one press gives it to, as the server's
+/// own window says it, and its ▾ opens the menu of everyone else the server offers, under the
+/// pointer: its open tabs with whether they're free, and a new agent of each kind. A row picked
+/// asks the server to give it there. A server before 1.40 doesn't say who, and the window says
+/// so rather than offer nothing.
+#[test]
+fn gives_menu_in_compass_offers_who_the_server_does_and_gives_it_there() {
+    use cellix_render::Icon;
+    use cellix_wire::compass::brief::Brief;
+    use cellix_wire::compass::{BriefPress, GiveTo, Giver, Givers, Press};
+    use cellix_wire::state::COMPASS;
+
+    let mut f = fixture("alpha\nbeta\n");
+    let out = f.window.resize(&mut f.replica, (120, 70));
+    f.take(out);
+    let (mut shown, root) = crate::compass::tests::shown();
+    shown.briefs = vec![(
+        root.clone(),
+        Brief {
+            recommendations: vec![crate::compass::tests::recommendation("a")],
+            ..Brief::default()
+        },
+    )];
+    let giver = |label: &str, icon, note: Option<&str>, to| Giver {
+        label: label.into(),
+        icon: Some(icon),
+        note: note.map(str::to_string),
+        to,
+    };
+    shown.give = Some(Givers {
+        default: Some(giver(
+            "Give to Claude",
+            Icon::AgentClaude,
+            None,
+            GiveTo::New("claude".into()),
+        )),
+        groups: vec![
+            (
+                "Open tabs".into(),
+                vec![giver(
+                    "Claude 2",
+                    Icon::AgentClaude,
+                    Some("working"),
+                    GiveTo::Tab(7),
+                )],
+            ),
+            (
+                "New".into(),
+                vec![giver(
+                    "Codex",
+                    Icon::AgentCodex,
+                    None,
+                    GiveTo::New("codex".into()),
+                )],
+            ),
+        ],
+    });
+    f.batch(0, vec![Change::Compass(Box::new(shown))]);
+    let foot = 69;
+    let open_brief = |f: &mut Fixture| {
+        let button = at_words(f, foot, "Compass").expect("the button");
+        f.press(button, foot);
+        let y = (2..foot)
+            .find(|y| f.row(*y).trim_start().starts_with("sync"))
+            .unwrap_or_else(|| panic!("a row for sync: {}", f.grid.text()));
+        let x = at_words(f, y, "sync").unwrap();
+        f.press(x + 1, y);
+        (2..foot)
+            .find(|y| f.row(*y).contains("Give to"))
+            .unwrap_or_else(|| panic!("the recommendation's Give: {}", f.grid.text()))
+    };
+    let given = |f: &Fixture| -> Vec<Press> {
+        (f.acts().into_iter())
+            .filter(|a| a.target == COMPASS)
+            .filter_map(|a| match &a.action {
+                Action::Compass(press @ Press::Brief { .. }) => Some(press.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let arrow = |f: &Fixture, y: u16| {
+        let row = f.row(y);
+        let at = row.find('▾').unwrap_or_else(|| panic!("Give's ▾: {row:?}"));
+        row[..at].chars().count() as u16
+    };
+
+    // Before 1.40 the ▾ says it can't.
+    f.replica.minor = 39;
+    let y = open_brief(&mut f);
+    let x = arrow(&f, y);
+    f.press(x, y);
+    assert!(f.window.menu.is_none());
+    assert!(given(&f).is_empty());
+    assert!(
+        f.grid
+            .text()
+            .contains("Giving to someone else isn't in this window"),
+        "{}",
+        f.grid.text()
+    );
+    f.key(Key::Esc, false);
+
+    f.sent.clear();
+    f.replica.minor = cellix_wire::compass::GIVE_SINCE;
+    let y = open_brief(&mut f);
+    assert!(
+        f.row(y).contains("Give to Claude"),
+        "the server's words: {:?}",
+        f.row(y)
+    );
+    let x = arrow(&f, y);
+    f.press(x, y);
+    let menu = f.window.menu.as_ref().expect("Give's menu");
+    assert_eq!(
+        menu.labels(),
+        ["Open tabs", "Claude 2", "New", "Codex"],
+        "{}",
+        f.grid.text()
+    );
+    assert!(f.grid.text().contains("working"), "{}", f.grid.text());
+    let row = (0..foot)
+        .find(|r| f.row(*r).contains("Codex") && *r > y)
+        .unwrap_or_else(|| panic!("Codex's row: {}", f.grid.text()));
+    let x = at_words(&f, row, "Codex").unwrap();
+    f.press(x, row);
+    assert!(f.window.menu.is_none());
+    assert_eq!(
+        given(&f),
+        [Press::Brief {
+            root,
+            preview: false,
+            press: BriefPress::GiveTo("a".into(), GiveTo::New("codex".into())),
+        }]
+    );
+}
+
+/// A second press on a word in quick succession selects it, and a third the whole line with
+/// its end, as on the frame route; a fourth is a press again, and a press on another row
+/// starts counting afresh (#134).
+#[test]
+fn a_double_press_selects_the_word_and_a_third_the_line() {
+    let mut f = fixture("alpha\nsecond line_two here\nthird\n");
+    let (x, y) = (0..f.grid.height())
+        .find_map(|y| f.row(y).find("line_two").map(|x| (x as u16, y)))
+        .expect("the line drawn");
+    let selected = |f: &Fixture| f.window.panes[f.window.focus].selection();
+    f.press(x + 2, y);
+    assert_eq!(selected(&f), None, "one press places the caret");
+    f.press(x + 2, y);
+    assert_eq!(selected(&f), Some(((1, 7), (1, 15))), "the word, _ and all");
+    f.press(x + 2, y);
+    assert_eq!(
+        selected(&f),
+        Some(((1, 0), (2, 0))),
+        "the line with its end"
+    );
+    f.press(x + 2, y);
+    assert_eq!(selected(&f), None);
+    // Off the word's row, the count starts again.
+    f.press(x + 2, y + 1);
+    assert_eq!(selected(&f), None);
+    f.press(x + 1, y + 1);
+    assert_eq!(selected(&f), Some(((2, 0), (2, 5))));
+    f.key(Key::Char('c'), true);
+    assert_eq!(f.copied.last().map(String::as_str), Some("third"));
+}
+
+/// Enter keeps the line's indent, as a frame's editor's does; after an opening bracket it adds
+/// a level, and between a pair it puts the closing one on a line of its own with the caret in
+/// the line between (#134).
+#[test]
+fn enter_keeps_the_indent_and_opens_a_block_between_brackets() {
+    let mut f = fixture("    alpha\nfn a() {}\n");
+    f.key(Key::End, false);
+    f.key(Key::Enter, false);
+    f.key(Key::Char('b'), false);
+    assert_eq!(f.shown(1), "    b");
+    assert_eq!(edits(&f)[0], (A, 9, 0, "\n    ".to_string()));
+
+    let (x, y) = (0..f.grid.height())
+        .find_map(|y| f.row(y).find("{}").map(|x| (x as u16, y)))
+        .expect("the braces drawn");
+    f.press(x + 1, y);
+    f.key(Key::Enter, false);
+    f.key(Key::Char('x'), false);
+    assert_eq!(
+        (f.shown(2), f.shown(3), f.shown(4)),
+        ("fn a() {".to_string(), "    x".to_string(), "}".to_string())
+    );
 }

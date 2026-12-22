@@ -36,7 +36,7 @@ impl App {
         self.view.page = Some(layer);
     }
 
-    pub(super) fn draw_desktop_page(&self, grid: Option<&mut Grid>) -> (Vec<(Rect, Hit)>, u16) {
+    pub(super) fn draw_desktop_page(&self, grid: Option<&mut Grid>) -> crate::above::Laid {
         let Some(layer) = &self.view.page else {
             return Default::default();
         };
@@ -63,7 +63,7 @@ impl App {
     }
 
     fn scroll_desktop_page(&mut self, by: isize) {
-        let (_, rows) = self.draw_desktop_page(None);
+        let rows = self.draw_desktop_page(None).rows;
         let shown = self.size().1.saturating_sub(3);
         if let Some(page) = &mut self.view.page {
             page.scroll(by, (rows, shown));
@@ -95,13 +95,36 @@ impl App {
                     MouseKind::ScrollUp => self.scroll_desktop_page(-3),
                     MouseKind::ScrollDown => self.scroll_desktop_page(3),
                     MouseKind::Left => {
-                        let hit = self
-                            .draw_desktop_page(None)
-                            .0
-                            .into_iter()
-                            .rev()
+                        let laid = self.draw_desktop_page(None);
+                        let hit = (laid.spots.iter().rev())
                             .find(|(rect, _)| rect.contains(m.x, m.y))
-                            .map(|(_, hit)| hit);
+                            .map(|(_, hit)| hit.clone());
+                        // A press on a row acts on the row the window showed there, unchanged,
+                        // and one that approves or removes only once it has stood there long
+                        // enough to be read (claude-5, for 0.39.2).
+                        if let Some(hit) = &hit
+                            && hit.on_row()
+                        {
+                            let shown = self
+                                .view
+                                .page_rows
+                                .borrow_mut()
+                                .at(&self.view.draws.borrow(), m.y)
+                                .map(|(line, since)| (line.clone(), since));
+                            let shown = shown.as_ref().map(|(line, since)| (line, *since));
+                            let look = (self.clock.now(), self.dialog_arm, hit.armed());
+                            match crate::above::pressed(&laid, shown, (m.x, m.y), look) {
+                                crate::above::Pressed::Act => {}
+                                crate::above::Pressed::Changed => {
+                                    self.say(crate::above::CHANGED);
+                                    return true;
+                                }
+                                crate::above::Pressed::JustMoved => {
+                                    self.say(crate::above::JUST_MOVED);
+                                    return true;
+                                }
+                            }
+                        }
                         if self.view.page.as_ref().unwrap().choosing
                             && !matches!(hit, Some(Hit::Place(_) | Hit::Chooser))
                         {
@@ -166,13 +189,20 @@ impl App {
                 page.tops[2] = 0;
             }
             Hit::ClearFinished => self.inbox.clear_finished(),
-            Hit::Attend(i) | Hit::Answer(i, _) | Hit::Dismiss(i) => {
-                let Some(row) = self.inbox_listed().into_iter().nth(i) else {
+            Hit::Attend(ref named) | Hit::Answer(ref named, _) | Hit::Dismiss(ref named) => {
+                // The row the person saw, unchanged, or nothing: a row come or gone just
+                // before never takes a press meant for another (claude-5, for 0.39.2).
+                let listed = self.inbox_listed();
+                let Some(row) = named.in_list(&listed).cloned() else {
+                    self.say(crate::above::CHANGED);
                     return;
                 };
+                let own = row.root == self.workspace.root();
                 match hit {
-                    Hit::Answer(_, allow) => self.answer_from_list(&row.item.key, allow),
-                    Hit::Dismiss(_) => self.inbox.dismiss(&row.item.key),
+                    // Another workspace's request is answered in its own, never here.
+                    Hit::Answer(_, allow) if own => self.answer_from_list(&row.item.key, allow),
+                    Hit::Answer(..) => {}
+                    Hit::Dismiss(_) => self.dismiss_listed(&row.item.key),
                     _ => {
                         self.view.page = None;
                         if row.item.kind == crate::inbox::Kind::Compass {

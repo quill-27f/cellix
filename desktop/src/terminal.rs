@@ -43,6 +43,10 @@ use zeroize::Zeroizing;
 const OUTPUT_QUEUE: usize = 1024;
 /// How long one frame may spend taking in output before it paints what it has.
 const DRAIN_BUDGET: Duration = Duration::from_millis(8);
+/// How long what a client writes is still read, and dropped, once its tab is gone: long enough
+/// for it to write its way out of a frame and end (#174), not so long that one which never
+/// ends keeps a thread reading.
+const READ_OUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 10 });
 
 struct Events(Sender<Signal>);
 impl EventListener for Events {
@@ -92,6 +96,10 @@ struct Pty {
     ended: bool,
     lease: Option<std::sync::Arc<()>>,
     wake: std::sync::Arc<std::sync::OnceLock<Context>>,
+    /// Whether its reader still reads the terminal: until the client ends, or `READ_OUT` after
+    /// its tab went.
+    #[cfg_attr(not(test), allow(dead_code))]
+    reading: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Drop for Pty {
@@ -148,7 +156,7 @@ impl Pty {
         let pty = native_pty_system()
             .openpty(size)
             .map_err(|e| e.to_string())?;
-        let mut reader = pty.master.try_clone_reader().map_err(|e| e.to_string())?;
+        let mut reader = reader_of(pty.master.as_ref())?;
         let mut writer = pty.master.take_writer().map_err(|e| e.to_string())?;
         let mut child = pty.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
         drop(pty.slave);
@@ -168,13 +176,17 @@ impl Pty {
         });
         let wake = std::sync::Arc::new(std::sync::OnceLock::<Context>::new());
         let output_ready = wake.clone();
+        let reading = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let still_reading = reading.clone();
         thread::spawn(move || {
             let mut buf = [0; 16384];
+            let mut unshown = false;
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) => break,
                     Ok(n) => {
                         if send.send(Output::Data(buf[..n].to_vec())).is_err() {
+                            unshown = true;
                             break;
                         }
                         if let Some(ctx) = output_ready.get() {
@@ -185,6 +197,13 @@ impl Pty {
                     Err(_) => break,
                 }
             }
+            // Its tab gone, the client is hung up, and may be in the middle of a frame: what it
+            // still writes is read and dropped, so it can finish and end rather than wait on a
+            // terminal that's full and still open.
+            if unshown {
+                read_out(&reader, READ_OUT);
+            }
+            still_reading.store(false, std::sync::atomic::Ordering::SeqCst);
             let status = child.wait().map(|s| s.exit_code() as i32).unwrap_or(-1);
             let _ = send.send(Output::Exit(status));
             if let Some(ctx) = output_ready.get() {
@@ -200,9 +219,88 @@ impl Pty {
             ended: false,
             lease: None,
             wake,
+            reading,
         })
     }
 }
+
+/// What reads a terminal's output: its own descriptor of the terminal, so what's left to read
+/// once nothing shows it can be waited for with a limit (`read_out`). Closed on exec, as no
+/// program the client starts may hold the terminal open.
+#[cfg(unix)]
+fn reader_of(master: &(dyn MasterPty + Send)) -> Result<std::fs::File, String> {
+    use std::os::fd::FromRawFd;
+    let fd = master.as_raw_fd().ok_or("the terminal has no descriptor")?;
+    // SAFETY: a new descriptor of the terminal, which the File owns and closes.
+    let copy = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0) };
+    if copy < 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    Ok(unsafe { std::fs::File::from_raw_fd(copy) })
+}
+
+#[cfg(not(unix))]
+fn reader_of(master: &(dyn MasterPty + Send)) -> Result<Box<dyn Read + Send>, String> {
+    master.try_clone_reader().map_err(|e| e.to_string())
+}
+
+/// Reads what a client still writes once nothing shows it, and drops it, until it closes the
+/// terminal or `most` has passed. A client hung up as its tab went could be in the middle of a
+/// frame bigger than the terminal holds, and its stop waited on that write for as long as
+/// Desktop ran (#174). One that never ends is left after `most`, as before.
+#[cfg(unix)]
+fn read_out(reader: &std::fs::File, most: Duration) {
+    use std::os::fd::AsRawFd;
+    let fd = reader.as_raw_fd();
+    // A set holds only descriptors below FD_SETSIZE.
+    if usize::try_from(fd).map_or(true, |fd| fd >= libc::FD_SETSIZE) {
+        return;
+    }
+    let deadline = std::time::Instant::now() + most;
+    let mut buf = [0; 16384];
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        // SAFETY: a set of one open descriptor below FD_SETSIZE, and a timeout, both on the
+        // stack for the call.
+        let ready = unsafe {
+            let mut set: libc::fd_set = std::mem::zeroed();
+            libc::FD_ZERO(&mut set);
+            libc::FD_SET(fd, &mut set);
+            let mut wait = libc::timeval {
+                tv_sec: left.as_secs() as libc::time_t,
+                tv_usec: left.subsec_micros() as libc::suseconds_t,
+            };
+            libc::select(
+                fd + 1,
+                &mut set,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut wait,
+            )
+        };
+        if ready < 0 {
+            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return;
+        }
+        if ready == 0 {
+            return;
+        }
+        match (&*reader).read(&mut buf) {
+            Ok(0) => return,
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return,
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn read_out<R>(_reader: &R, _most: Duration) {}
 
 fn screen(size: PtySize) -> (Term<Events>, Receiver<Signal>) {
     let (sender, receiver) = mpsc::channel();
@@ -3255,6 +3353,110 @@ fn palette(i: usize, light: bool) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A terminal of `script`'s, in `dir`, as a tab starts its client.
+    #[cfg(unix)]
+    fn started(dir: &std::path::Path, script: &str) -> Pty {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", script]).current_dir(dir);
+        let size = PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        };
+        Pty::start(command, 0, size, false).unwrap()
+    }
+
+    /// Waits up to `most` for `until`.
+    #[cfg(unix)]
+    fn within(most: std::time::Duration, until: impl Fn() -> bool) -> bool {
+        let deadline = std::time::Instant::now() + most;
+        while std::time::Instant::now() < deadline {
+            if until() {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        until()
+    }
+
+    /// Ends the group of the client whose pid `file` holds, as the test ends, passed or not:
+    /// its own session, which this test started.
+    #[cfg(unix)]
+    struct EndsClient(std::path::PathBuf);
+
+    #[cfg(unix)]
+    impl Drop for EndsClient {
+        fn drop(&mut self) {
+            let pid = std::fs::read_to_string(&self.0).unwrap_or_default();
+            if let Ok(pid) = pid.trim().parse::<i32>()
+                && pid > 1
+            {
+                // SAFETY: only a signal, to the group of the shell this test started.
+                unsafe {
+                    libc::killpg(pid, libc::SIGKILL);
+                }
+            }
+        }
+    }
+
+    /// A client hung up as its tab goes, with a screen still to write, writes it and ends.
+    /// Desktop's Compass test left clients for 30 s whose stop waited on a write to a terminal
+    /// that nothing read any more but was still open (#174).
+    #[cfg(unix)]
+    #[test]
+    fn a_client_hung_up_as_its_tab_goes_can_write_its_way_out() {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let (ready, gone) = (dir.path().join("ready"), dir.path().join("gone"));
+        // Hung up, it writes far more than a terminal holds, then says it ended.
+        let script = format!(
+            "trap 'head -c 4000000 /dev/zero; touch {gone}; exit 0' HUP; echo $$ > {ready}; \
+             while :; do sleep 0.05; done",
+            gone = gone.display(),
+            ready = ready.display(),
+        );
+        let _ends = EndsClient(ready.clone());
+        let pty = started(dir.path(), &script);
+        assert!(
+            within(std::time::Duration::from_secs(10), || ready.exists()),
+            "the client never started"
+        );
+        drop(pty);
+        assert!(
+            within(std::time::Duration::from_secs(5), || gone.exists()),
+            "the client still waits on a terminal nothing reads"
+        );
+    }
+
+    /// One that never ends is read only for a while once its tab is gone, then left as
+    /// before: no thread reads its terminal for ever.
+    #[cfg(unix)]
+    #[test]
+    fn a_client_that_never_ends_is_read_only_for_a_while() {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let ready = dir.path().join("ready");
+        // It takes no notice of the hang-up, and writes for as long as it's let.
+        let script = format!("trap '' HUP; echo $$ > {}; exec yes", ready.display());
+        let _ends = EndsClient(ready.clone());
+        let pty = started(dir.path(), &script);
+        assert!(
+            within(std::time::Duration::from_secs(10), || ready.exists()),
+            "the client never started"
+        );
+        let reading = pty.reading.clone();
+        drop(pty);
+        assert!(
+            reading.load(std::sync::atomic::Ordering::SeqCst),
+            "what it writes isn't read on"
+        );
+        assert!(
+            within(READ_OUT + std::time::Duration::from_secs(3), || {
+                !reading.load(std::sync::atomic::Ordering::SeqCst)
+            }),
+            "its terminal is still read"
+        );
+    }
     #[test]
     fn paste_cannot_end_the_bracket_and_inject_a_second_command() {
         assert_eq!(
@@ -4853,6 +5055,11 @@ done
 "#,
             );
         }
+        // Its output goes to a file, not the runner's, where it lands among other tests' lines
+        // and hides their results from verify's count; a file, not a pipe, so nothing it started
+        // that keeps it can hold the test up.
+        let said = home.join("child.log");
+        let log = std::fs::File::create(&said).unwrap();
         let status = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -4867,10 +5074,16 @@ done
             .env("SHELL", "/bin/sh")
             .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
             .current_dir(project)
+            .stdout(log.try_clone().unwrap())
+            .stderr(log)
             .status()
             .unwrap();
         std::fs::write(home.join("done"), "").unwrap();
-        assert!(status.success());
+        assert!(
+            status.success(),
+            "{}",
+            std::fs::read_to_string(&said).unwrap_or_default()
+        );
         let starts = std::fs::read_to_string(home.join("starts")).unwrap();
         assert_eq!(starts.lines().count(), 2, "one agent per project");
         return;

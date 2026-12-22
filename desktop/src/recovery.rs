@@ -1630,7 +1630,12 @@ mod tests {
             std::fs::write(path, text).unwrap();
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
         };
-        write(&agents.join("claude"), "#!/bin/sh\necho stand-in\n");
+        // A name no machine has: a PATH the tests inherit comes first, and one with a real
+        // `claude` in ~/.local/bin found that instead (22 December 2026).
+        write(
+            &agents.join("cellix-test-claude"),
+            "#!/bin/sh\necho stand-in\n",
+        );
         let shell = dir.join("login-shell");
         write(
             &shell,
@@ -1641,11 +1646,11 @@ mod tests {
                 a = agents.display()
             ),
         );
-        // The client: what it finds as `claude`, and what it was told of the shell's PATH.
+        // The client: what it finds as that agent, and what it was told of the shell's PATH.
         let client = dir.join("cellix");
         write(
             &client,
-            "#!/bin/sh\ncommand -v claude > \"$3/found\"\nprintf %s \"$CELLIX_SHELL_PATH\" > \"$3/said\"\n",
+            "#!/bin/sh\ncommand -v cellix-test-claude > \"$3/found\"\nprintf %s \"$CELLIX_SHELL_PATH\" > \"$3/said\"\n",
         );
         let local = Profile::Local {
             executable: client,
@@ -1671,7 +1676,10 @@ mod tests {
         );
         let (status, found, said) = run(asked);
         assert!(status.success());
-        assert_eq!(found.trim(), agents.join("claude").display().to_string());
+        assert_eq!(
+            found.trim(),
+            agents.join("cellix-test-claude").display().to_string()
+        );
         assert_eq!(said, "read");
 
         // A failed probe must still let the client start a tool installed by fnm.

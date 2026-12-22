@@ -17,6 +17,9 @@ pub const WIDTH: u16 = 64;
 pub const INTERFACE_SIZE_PERCENT: u8 = 100;
 /// Rows of the list in view at once.
 pub const ROWS: u16 = 12;
+/// The most rows a picker dropped from a control lists, so it stays near what opened it and
+/// covers less of the page, above it as under it (ui-expert, 0.39).
+pub const DROPPED_ROWS: u16 = 8;
 /// Space from the panel's edge to the icon and the text of the list, which line up: two
 /// columns, as text stands inside whatever holds it.
 const TEXT_INSET: f32 = 2.0;
@@ -76,7 +79,9 @@ pub fn area(screen: Rect) -> Rect {
     let width = WIDTH.min(screen.w);
     Rect::new(
         screen.x + (screen.w - width) / 2,
-        3,
+        // Below the breadcrumbs, so its edge doesn't run through them, or where its screen
+        // starts lower down, as a picker dropped from a control's does.
+        screen.y.max(3),
         width,
         ROWS + HEADER_ROWS,
     )
@@ -158,13 +163,18 @@ pub struct Shown<'a> {
     pub count: usize,
     pub top: usize,
     pub selected: usize,
+    /// The most rows of the list it shows: `ROWS`, or `DROPPED_ROWS` dropped from a control.
+    pub most: u16,
+    /// Whether it stands above the control it dropped from, where its list wouldn't fit
+    /// under it: its shadow then stops at its own foot rather than fall on that control.
+    pub above: bool,
 }
 
 impl Shown<'_> {
     /// How many rows of the list are drawn: at least one, which says so when there's
     /// nothing to list, so the field never moves as the list empties and fills.
     pub fn rows(&self) -> u16 {
-        self.count.clamp(1, ROWS as usize) as u16
+        self.count.clamp(1, usize::from(self.most)) as u16
     }
 
     /// What it covers now, with the rows it has.
@@ -182,7 +192,10 @@ impl Shown<'_> {
         }
         let lift = if measure.in_cells() { 0.0 } else { LIST_LIFT };
         let row = (y - (f32::from(area.y + HEADER_ROWS) - lift)).floor();
-        let shown = self.count.saturating_sub(self.top).min(ROWS as usize);
+        let shown = self
+            .count
+            .saturating_sub(self.top)
+            .min(usize::from(self.most));
         (row >= 0.0 && (row as usize) < shown).then(|| self.top + row as usize)
     }
 
@@ -253,6 +266,8 @@ impl Shown<'_> {
             // The folder picker can float over several different surfaces.
             // Let the rounded panel supply its own background at the corners.
             grid.over_background(|grid| raised(grid, area, theme));
+        } else if self.above && fine {
+            raised_over(grid, area, theme);
         } else {
             raised(grid, area, theme);
         }
@@ -277,7 +292,7 @@ impl Shown<'_> {
             let y = area.y + HEADER_ROWS;
             grid.label_at(inset, area.x + 2, y, self.nothing, quiet, end, 100);
         }
-        let last = self.count.min(self.top + ROWS as usize);
+        let last = self.count.min(self.top + usize::from(self.most));
         for at in self.top..last {
             let y = area.y + HEADER_ROWS + (at - self.top) as u16;
             let lit = (at == self.selected, pointed == Some(at));
@@ -321,7 +336,7 @@ impl Shown<'_> {
     /// the picked row's band and the panel's edge: as much of the list's height as the rows
     /// in view are of all the rows, and as far down it as they are.
     fn draw_thumb(&self, grid: &mut Grid, area: Rect, theme: &Theme) {
-        let (all, shown) = (self.count as f32, f32::from(ROWS));
+        let (all, shown) = (self.count as f32, f32::from(self.most));
         if all <= shown {
             return;
         }
@@ -786,6 +801,49 @@ pub fn raised(grid: &mut Grid, area: Rect, theme: &Theme) {
     grid.popup(bounds, 28, theme.popup, theme.popup_border);
 }
 
+/// `raised`, standing on the row above what opened it: its shadow falls to the sides and
+/// ends at its own foot, as a shadow under it would fall on what opened it. The shadow is a
+/// bare panel's, as much shorter as a shadow falls (`raster`'s 0.35 of a row), under one
+/// that casts none.
+fn raised_over(grid: &mut Grid, area: Rect, theme: &Theme) {
+    let base = Style {
+        fg: theme.text.fg,
+        bg: theme.popup,
+        ..theme.bar
+    };
+    grid.fill(area, base);
+    let bounds = Bounds::inset(area, 0.0, -PANEL_PADDING);
+    let short = Bounds {
+        h: bounds.h - cellix_render::UNIT * 35 / 100,
+        ..bounds
+    };
+    grid.paint.push(cellix_render::Paint::Panel {
+        bounds: short,
+        radius: 28,
+        fill: None,
+        border: None,
+        shadow: true,
+        dashed: false,
+        inset: false,
+    });
+    grid.paint.push(cellix_render::Paint::Panel {
+        bounds,
+        radius: 28,
+        fill: Some(theme.popup),
+        border: Some(theme.popup_border),
+        shadow: false,
+        dashed: false,
+        inset: false,
+    });
+    let card = grid.paint.len() - 2;
+    grid.tag_since(
+        card,
+        cellix_render::RegionKind::Card,
+        bounds,
+        cellix_render::region::key(bounds),
+    );
+}
+
 /// How far inside its row a one-row box's selection stands, at its top and its foot, in rows:
 /// it takes 0.69 of the terminal's line, round the words' ascenders and descenders and clear of
 /// the box's line. Paint of 0.7 of the line or more is a control that grows with a taller row
@@ -920,7 +978,18 @@ pub const PAGE: isize = ROWS as isize - 1;
 /// The first row in view once the list of `len` is scrolled so the picked row is in it, with
 /// the rule or the name over it when it's the first of its group.
 pub fn in_view(len: usize, selected: usize, top: usize, divider: impl Fn(usize) -> bool) -> usize {
-    let rows = ROWS as usize;
+    in_view_of(len, ROWS, selected, top, divider)
+}
+
+/// `in_view`, for a list that shows `rows` at most.
+pub fn in_view_of(
+    len: usize,
+    rows: u16,
+    selected: usize,
+    top: usize,
+    divider: impl Fn(usize) -> bool,
+) -> usize {
+    let rows = usize::from(rows);
     let mut top = top;
     if selected < top {
         top = selected;
@@ -937,7 +1006,12 @@ pub fn in_view(len: usize, selected: usize, top: usize, divider: impl Fn(usize) 
 /// The first row in view after `notches` of the wheel: the pick stays on its row, in view or
 /// not.
 pub fn wheeled(len: usize, top: usize, notches: isize) -> usize {
-    let last = len.saturating_sub(ROWS as usize) as isize;
+    wheeled_of(len, ROWS, top, notches)
+}
+
+/// `wheeled`, for a list that shows `rows` at most.
+pub fn wheeled_of(len: usize, rows: u16, top: usize, notches: isize) -> usize {
+    let last = len.saturating_sub(usize::from(rows)) as isize;
     (top as isize + notches * NOTCH).clamp(0, last) as usize
 }
 

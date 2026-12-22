@@ -105,10 +105,14 @@ impl Space {
     pub fn acknowledge(&mut self, seq: u64) {
         if let Self::Remote(remote) = self {
             remote.send(ClientMsg::Ack { seq });
+            // A server in this process reads it at its next turn, which may be the next press:
+            // a card's wait would start with that press, and refuse it.
+            if remote.core.is_some() {
+                remote.next = Some(Instant::now());
+            }
         }
     }
 
-    #[cfg(test)]
     pub fn as_local(&self) -> Option<&App> {
         match self {
             Self::Local(app) => Some(app),
@@ -315,6 +319,14 @@ impl Space {
     }
 
     /// What waits in this workspace.
+    /// `key` of one of `inbox_items` as its row carries it: a remote's already does.
+    pub fn listed_key(&self, key: &str) -> String {
+        match self {
+            Self::Local(app) => app.listed_key(key),
+            Self::Remote(_) => key.to_string(),
+        }
+    }
+
     pub fn inbox_items(&self) -> &[Waiting] {
         match self {
             Self::Local(app) => &app.inbox.items,
@@ -343,7 +355,7 @@ impl Space {
 
     pub fn dismiss(&mut self, key: &str) {
         match self {
-            Self::Local(app) => app.inbox.dismiss(key),
+            Self::Local(app) => app.dismiss_listed(key),
             Self::Remote(remote) => {
                 remote.inbox.retain(|item| item.key != key);
                 remote.command(WireCommand::Dismiss(key.to_string()));
@@ -546,35 +558,45 @@ impl Space {
     pub fn status_tail(&self) -> Option<u16> {
         match self {
             Self::Local(app) => app.status_tail(),
-            Self::Remote(remote) => remote.facts.status_items.tail,
+            Self::Remote(remote) => remote.status_items().and_then(|items| items.tail),
+        }
+    }
+
+    /// Where the words before the bar's items at its right end must end, in columns, where
+    /// those items are placed by pixels: None from a server, which says where they start in
+    /// cells.
+    pub fn status_words_end(&self) -> Option<f32> {
+        match self {
+            Self::Local(app) => app.end_items().map(|e| e.words_end),
+            Self::Remote(_) => None,
         }
     }
 
     pub fn status_full_room(&self) -> u16 {
         match self {
             Self::Local(app) => app.status_full_room(),
-            Self::Remote(remote) => remote.facts.status_items.full,
+            Self::Remote(remote) => remote.status_items().map_or(0, |items| items.full),
         }
     }
 
     pub fn status_bell(&self) -> Option<(u16, u16)> {
         match self {
             Self::Local(app) => app.status_bell(),
-            Self::Remote(remote) => remote.facts.status_items.bell,
+            Self::Remote(remote) => remote.status_items().and_then(|items| items.bell),
         }
     }
 
     pub fn status_workspaces(&self) -> Option<(u16, u16)> {
         match self {
             Self::Local(app) => app.status_workspaces(),
-            Self::Remote(remote) => remote.facts.status_items.workspaces,
+            Self::Remote(remote) => remote.status_items().and_then(|items| items.workspaces),
         }
     }
 
     pub fn status_compass(&self) -> Option<(u16, u16)> {
         match self {
             Self::Local(app) => app.status_compass(),
-            Self::Remote(remote) => remote.facts.status_items.compass,
+            Self::Remote(remote) => remote.status_items().and_then(|items| items.compass),
         }
     }
 
@@ -1738,6 +1760,12 @@ impl Remote {
         }
     }
 
+    /// The bar's items the server drew, while they're drawn: a notice says what it says in
+    /// their place, so they take no room (321-server-stopped).
+    fn status_items(&self) -> Option<&wire::StatusItems> {
+        self.notice.is_none().then_some(&self.facts.status_items)
+    }
+
     fn draw_frame(&self, grid: &mut Grid) {
         fit(&self.grid, grid, self.theme.activity);
     }
@@ -2268,8 +2296,9 @@ impl Remote {
         self.inbox = (summary.inbox.iter())
             .filter_map(|item| waiting_in(item, now))
             .collect();
+        // An older server may still offer to answer from its list: not here, in 0.39.2.
         self.answerable = (summary.inbox.iter())
-            .filter(|item| item.answerable)
+            .filter(|item| item.answerable && crate::above::LISTS_ANSWER)
             .map(|item| item.key.clone())
             .collect();
         // The server can also receive Quit through a command inside its own palette.
@@ -2987,6 +3016,32 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(root.join("notes.txt")).unwrap(),
             "one\n"
+        );
+    }
+
+    /// A server in this process is given its turn as soon as a frame is presented: read only
+    /// with the next press, the acknowledgement started a card's wait at that press, which
+    /// was refused every time (0.39.2's CI).
+    #[test]
+    fn a_server_in_this_process_reads_an_acknowledgement_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::new(dunce::canonicalize(dir.path()).unwrap(), (80, 20));
+        let core = Rc::new(RefCell::new(crate::server::Core::new(app, None)));
+        let display = wire::Display {
+            cols: 80,
+            rows: 20,
+            ..wire::Display::default()
+        };
+        let mut space = Space::Remote(Box::new(Remote::in_process(core, &display).unwrap()));
+        if let Space::Remote(remote) = &mut space {
+            remote.next = None;
+        }
+        space.acknowledge(1);
+        assert!(
+            space
+                .update_deadline()
+                .is_some_and(|at| at <= Instant::now()),
+            "the server's turn is due now"
         );
     }
 
@@ -3856,6 +3911,26 @@ mod tests {
         assert_eq!(space.status_bell(), Some((10, 12)));
         assert_eq!(space.status_tail(), Some(26));
         assert!(space.transfer_waiting());
+        // Stopped, the bar says so in place of its items, which take no room: the machine's
+        // name stood 341 px from the edge where they had been (321-server-stopped).
+        if let Space::Remote(remote) = &mut space {
+            remote.notice = Some(Notice::Stopped("It stopped again".to_string()));
+        }
+        assert_eq!(
+            (
+                space.status_workspaces(),
+                space.status_bell(),
+                space.status_tail()
+            ),
+            (None, None, None)
+        );
+        assert_eq!(
+            (space.status_compass(), space.status_full_room()),
+            (None, 0)
+        );
+        if let Space::Remote(remote) = &mut space {
+            remote.notice = None;
+        }
         space.run(Command::OpenSettings);
         space.set_closing_workspace(true);
         space.run(Command::Quit);

@@ -40,6 +40,7 @@ class Queue(unittest.TestCase):
         env = {k: v for k, v in os.environ.items()
                if not k.startswith("CELLIX_GUARD") and k != "CI"}
         # Pruning only where a test asks for it.
+        env["CELLIX_SCCACHE"] = "off"  # no real server from a fake repo (claude-harness)
         env.update(CELLIX_GUARD_SLOTS=str(slots), CELLIX_GUARD_WAIT="120",
                    CELLIX_GUARD_SLOT_LOAD=slot_load, CELLIX_GUARD_PRUNE_GB="0")
         env["PATH"] = QUIET + os.pathsep + env.get("PATH", "")
@@ -279,6 +280,64 @@ class Queue(unittest.TestCase):
         self.until_started("job")
         self.assertFalse(os.path.exists(old))
         self.assertTrue(os.path.exists(new))
+
+    def test_low_disk_prunes_a_crates_older_build_in_deps_beside_a_newer_one(self):
+        # The Mac's targets keep every build of a crate in deps/, named <crate>-<hash>: on
+        # 2026-12-21 a worktree held 38 test binaries a newer build had replaced (2 GB), all
+        # under a day old, so only a hand prune found them (claude-2).
+        debug = os.path.join(self.root, "target", "debug")
+        deps = os.path.join(debug, "deps")
+        os.makedirs(os.path.join(debug, "incremental"), exist_ok=True)
+        os.makedirs(deps)
+        open(os.path.join(debug, ".cargo-lock"), "w").close()
+        old, new, lone = time.time() - 13 * 3600, time.time() - 600, time.time() - 13 * 3600
+
+        def make(names, when):
+            paths = [os.path.join(deps, n) for n in names]
+            for p in paths:
+                if p.endswith(".dSYM"):
+                    os.makedirs(os.path.join(p, "Contents"))
+                    open(os.path.join(p, "Contents", "Info.plist"), "w").close()
+                else:
+                    open(p, "w").close()
+                os.utime(p, (when, when))
+            return paths
+
+        # A test binary with what rustc leaves beside it, and the build that replaced it.
+        a, b = "a" * 16, "b" * 16
+        replaced = make([f"cellix-{a}", f"cellix-{a}.d", f"cellix-{a}.dSYM",
+                         f"cellix-{a}.x1y2z3.0abc.rcgu.o"], old)
+        kept = make([f"cellix-{b}", f"cellix-{b}.d"], new)
+        # A library, whose .rlib and .rmeta carry lib before the name and whose .d doesn't:
+        # libc's are liblibc-<hash>.rlib and libc-<hash>.d.
+        c, d = "c" * 16, "d" * 16
+        replaced += make([f"liblibc-{c}.rlib", f"liblibc-{c}.rmeta", f"libc-{c}.d"], old)
+        kept += make([f"liblibc-{d}.rlib", f"liblibc-{d}.rmeta", f"libc-{d}.d"], new)
+        # A crate built once, long ago, is still the one cargo uses: nothing newer replaced it.
+        kept += make([f"libsyn-{'e' * 16}.rlib", f"syn-{'e' * 16}.d"], lone)
+        # A build of the same crate with other features, written long ago but read by a build
+        # since, is still in use: rustc reads a dependency's .rmeta, a test run its binary.
+        g = "1" * 16
+        for p in make([f"liblibc-{g}.rlib", f"liblibc-{g}.rmeta", f"libc-{g}.d"], old):
+            os.utime(p, (new, old))
+            kept.append(p)
+        # Another crate's name that merely starts the same isn't a newer build of it.
+        kept += make([f"libcellix_wire-{'f' * 16}.rlib", f"cellix_wire-{'f' * 16}.d"], old)
+        # A link is never followed or removed.
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        link = os.path.join(deps, f"cellix-{'9' * 16}")
+        os.symlink(outside.name, link)
+        os.utime(link, (old, old), follow_symlinks=False)
+        self.start("job", 2, 0, CELLIX_GUARD_PRUNE_GB="100000")
+        self.until_started("job")
+        self.jobs[-1].wait()
+        for p in replaced:
+            self.assertFalse(os.path.lexists(p), f"{os.path.basename(p)} stayed")
+        for p in kept + [link]:
+            self.assertTrue(os.path.lexists(p), f"{os.path.basename(p)} went")
+        log = open(os.path.join(self.root, ".git", "cellix-guard", "guard.log")).read()
+        self.assertIn(f"pruned {len(replaced)} stale incremental sessions and artifacts", log)
 
     def test_low_disk_never_prunes_a_worktree_another_job_is_building_in(self):
         # Codex's batch 7 review, 1: a second slot's guard pruned the first job's build.

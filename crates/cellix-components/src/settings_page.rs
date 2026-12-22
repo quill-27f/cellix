@@ -5,6 +5,9 @@ use cellix_render::{Bounds, Font, Grid, Icon, Measure, Rect, Rgb, Style};
 use crate::field::TextBox;
 use crate::keys::{self, Shortcut};
 use crate::servers::{Plan, SERVERS, Server};
+pub use cellix_wire::settings::{EditorView, Found, Section};
+
+mod shown;
 use crate::settings::Scope;
 use crate::settings::{COMPASS_SUMMARIES, DEFAULT_AGENTS};
 use crate::support::{Client, Feature, Support};
@@ -31,6 +34,10 @@ const THEMES: [(&str, &str, &str); 3] = [
     ("dark", "Dark", "Always dark"),
     ("light", "Light", "Always light"),
 ];
+/// The commands the Codex and Gemini CLI cards copy, where the agent isn't installed.
+const CODEX_INSTALL: &str = "npm install -g @openai/codex";
+const GEMINI_INSTALL: &str = "npm install -g @google/gemini-cli";
+
 const KEYMAPS: [(&str, &str); 3] = [("simple", "Standard"), ("vim", "Vim"), ("neovim", "Neovim")];
 /// When files save themselves, as `auto_save` names it and as the page shows it.
 const AUTO_SAVES: [(&str, &str); 3] = [
@@ -240,14 +247,6 @@ fn pointed_words(plan: &Plan) -> String {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Section {
-    Appearance,
-    Editor,
-    Integrations,
-    Keyboard,
-}
-
 /// Anything on the page that takes a click.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Control {
@@ -346,14 +345,8 @@ pub struct Values<'a> {
     /// name, in the order they were added: the Default agent row offers each after the
     /// built-ins.
     pub custom_agents: &'a [&'a str],
-}
-
-/// How code is laid out and coloured, each a switch in Appearance.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct EditorView {
-    pub bracket_pairs: bool,
-    pub word_wrap: bool,
-    pub sticky_scroll: bool,
+    /// The control whose picker is open over the page, lit as a dropdown is while it's open.
+    pub picking: Option<Control>,
 }
 
 /// The view's switches on Appearance, between the minimap's and notifications'.
@@ -578,61 +571,29 @@ fn section_name(section: Section) -> &'static str {
     SECTIONS.iter().find(|s| s.1 == section).map_or("", |s| s.0)
 }
 
-/// What was found on this machine. Looking touches the disk, so it happens on opening and
-/// after a change rather than every frame.
-#[derive(Default)]
-pub struct Found {
-    pub claude: bool,
-    pub claude_installed: bool,
-    pub codex: bool,
-    pub codex_installed: bool,
-    pub gemini: bool,
-    pub gemini_installed: bool,
-    pub kiro: bool,
-    pub kiro_installed: bool,
-    pub opencode: bool,
-    pub copilot: bool,
-    pub cursor: bool,
-    /// Whether terminal-browser is on the path.
-    pub browser: bool,
-    /// Whether Ghostty keeps Cmd+D, when this is Ghostty.
-    pub ghostty_keeps_cmd_d: Option<bool>,
-    /// For each of `SERVERS`, whether it's installed.
-    pub servers: Vec<bool>,
-    /// For each of `SERVERS`, what installing it does on this machine.
-    pub plans: Vec<Plan>,
+/// The button a missing server has, and its width: Install, or Copy Command where Install
+/// could only fail. One that nothing here installs and no command helps has none.
+pub(crate) fn server_control(found: &Found, index: usize) -> Option<(Control, u16)> {
+    if found.servers.get(index).copied().unwrap_or(false) {
+        return None;
+    }
+    Some(match found.plan(index) {
+        Some(Plan::Needs { copy: Some(_), .. }) => (Control::CopyServer(index), COPY_WIDTH),
+        Some(Plan::Needs { copy: None, .. }) => return None,
+        _ => (Control::InstallServer(index), INSTALL_WIDTH),
+    })
 }
 
-impl Found {
-    /// What installing a server does on this machine.
-    pub fn plan(&self, index: usize) -> Option<&Plan> {
-        self.plans.get(index)
-    }
-
-    /// The button a missing server has, and its width: Install, or Copy Command where Install
-    /// could only fail. One that nothing here installs and no command helps has none.
-    fn server_control(&self, index: usize) -> Option<(Control, u16)> {
-        if self.servers.get(index).copied().unwrap_or(false) {
-            return None;
-        }
-        Some(match self.plan(index) {
-            Some(Plan::Needs { copy: Some(_), .. }) => (Control::CopyServer(index), COPY_WIDTH),
-            Some(Plan::Needs { copy: None, .. }) => return None,
-            _ => (Control::InstallServer(index), INSTALL_WIDTH),
-        })
-    }
-
-    /// The columns the list keeps at its rows' right for what a press does, the same on every
-    /// row: as wide as the widest button any row has, so every row's tag ends at one edge. Each
-    /// tag ended at its own button, 85 px further right on an Install row than on a Copy
-    /// Command row, a zig-zag down the list (the release review of 0.12.0, 42-settings-needs).
-    fn action_column(&self) -> u16 {
-        (0..SERVERS.len())
-            .filter_map(|index| self.server_control(index))
-            .map(|(_, wide)| wide)
-            .max()
-            .unwrap_or(INSTALL_WIDTH)
-    }
+/// The columns the list keeps at its rows' right for what a press does, the same on every
+/// row: as wide as the widest button any row has, so every row's tag ends at one edge. Each
+/// tag ended at its own button, 85 px further right on an Install row than on a Copy
+/// Command row, a zig-zag down the list (the release review of 0.12.0, 42-settings-needs).
+pub(crate) fn action_column(found: &Found) -> u16 {
+    (0..SERVERS.len())
+        .filter_map(|index| server_control(found, index))
+        .map(|(_, wide)| wide)
+        .max()
+        .unwrap_or(INSTALL_WIDTH)
 }
 
 /// One row of the Your agents card on Integrations.
@@ -687,6 +648,8 @@ pub struct SettingsPage {
     pub scope: Option<Scope>,
     /// The control the keyboard is on, as an index into `controls`.
     pub focus: Option<usize>,
+    /// The control whose picker was opened last, which `Values::picking` names while it's open.
+    pub picking: Option<Control>,
     pub found: Found,
     /// What the last action did.
     pub note: String,
@@ -712,6 +675,9 @@ pub struct SettingsPage {
     pub keys_top: usize,
     /// A command whose new keys are being pressed, and those pressed so far.
     pub recording: Option<(usize, Option<String>)>,
+    /// Counts the times the app opened the page at a place, so a state window goes there
+    /// (1.37).
+    pub opened: u64,
 }
 
 /// The part of Settings' filter that shows: where its words are painted, the cell they start
@@ -739,6 +705,7 @@ impl SettingsPage {
             section: Section::Appearance,
             scope: None,
             focus: None,
+            picking: None,
             found,
             note: String::new(),
             top: 0,
@@ -754,6 +721,7 @@ impl SettingsPage {
             found_top: 0,
             keys_top: 0,
             recording: None,
+            opened: 0,
         }
     }
 
@@ -1539,7 +1507,7 @@ impl SettingsPage {
         };
         blocks.push(agent(
             "Codex",
-            ("Codex not found", "npm install -g @openai/codex"),
+            ("Codex not found", CODEX_INSTALL),
             found.codex,
             found.codex_installed,
             Control::Codex,
@@ -1547,7 +1515,7 @@ impl SettingsPage {
         ));
         blocks.push(agent(
             "Gemini CLI",
-            ("Gemini CLI not found", "npm install -g @google/gemini-cli"),
+            ("Gemini CLI not found", GEMINI_INSTALL),
             found.gemini,
             found.gemini_installed,
             Control::Gemini,
@@ -1855,7 +1823,7 @@ impl SettingsPage {
                     spots.push((cursor, Control::CursorBlink));
                 }
                 for (row, index) in self.server_rows(page).into_iter().enumerate() {
-                    if let Some((control, width)) = self.found.server_control(index) {
+                    if let Some((control, width)) = server_control(&self.found, index) {
                         let x = page.right().saturating_sub(width);
                         let y = page.y + self.servers_row() + row as u16;
                         spots.push((Rect::new(x, y, width, 1), control));
@@ -1943,7 +1911,7 @@ impl SettingsPage {
                 Row::Layout(i) => self.layout_spots(page, Some(y), i, spots),
                 Row::Switch(control) => spots.push((Rect::new(page.x, y, page.w, 2), control)),
                 Row::Server(index) => {
-                    if let Some((control, width)) = self.found.server_control(index) {
+                    if let Some((control, width)) = server_control(&self.found, index) {
                         let x = page.right().saturating_sub(width);
                         spots.push((Rect::new(x, y, width, 1), control));
                     }
@@ -2160,7 +2128,7 @@ impl SettingsPage {
         if self.filtering() {
             let state = (&spots[..], values, hover, measure);
             self.draw_found(grid, page, state, theme);
-            self.draw_focus(grid, &spots, theme);
+            self.draw_focus(grid, &spots, values, theme);
             return;
         }
         self.draw_thumb(grid, area, theme);
@@ -2365,13 +2333,21 @@ impl SettingsPage {
                 self.draw_keyboard(grid, page, state, theme);
             }
         }
-        self.draw_focus(grid, &spots, theme);
+        self.draw_focus(grid, &spots, values, theme);
     }
 
-    /// The ring round the control the keyboard is on.
-    fn draw_focus(&self, grid: &mut Grid, spots: &[(Rect, Control)], theme: &Theme) {
+    /// The ring round the control the keyboard is on, but for one whose picker is open, which
+    /// is lit itself (`draw_font_setting`).
+    fn draw_focus(
+        &self,
+        grid: &mut Grid,
+        spots: &[(Rect, Control)],
+        values: &Values,
+        theme: &Theme,
+    ) {
         // A row taking new keys has its own outline: a second ring would only blur it.
         let ringed = self.focus.and_then(|f| spots.get(f));
+        let ringed = ringed.filter(|(_, c)| values.picking.as_ref() != Some(c));
         let ringed = ringed.filter(|(rect, _)| self.recording.is_none() && rect.h > 0);
         if let Some((rect, _)) = ringed {
             let ring = Bounds::inset(*rect, -0.15, -0.1);
@@ -3295,10 +3271,10 @@ impl SettingsPage {
         };
         grid.label(page.x, y, server.languages[0], theme.text, page.x + detail);
         let found = self.found.servers.get(index).copied().unwrap_or(false);
-        let control = self.found.server_control(index);
+        let control = server_control(&self.found, index);
         // Every row's tag ends at one edge, a column before the list's column for what a
         // press does (`action_column`).
-        let end = page.right().saturating_sub(self.found.action_column() + 1);
+        let end = page.right().saturating_sub(action_column(&self.found) + 1);
         // The program always, and what installing it does here in a slot of its own before
         // the button: at rest a word or two, the tool or where it's from or what it needs;
         // pointed at, the whole of it, in the same quiet colour, and what it needs still in
@@ -3812,7 +3788,17 @@ fn draw_font_setting(
     );
     if field.w > 2 {
         let word = crate::measures::elide(&label, f32::from(field.w - 2), measure);
+        let from = grid.paint.len();
         draw_button(grid, field, &word, false, (hover, measure), theme);
+        // While its picker is open the button has the line its field has, as a dropdown
+        // shows it's open, and says where the picker came from (ui-expert, 0.39).
+        if values.picking.as_ref() == Some(control) {
+            for paint in grid.paint.iter_mut().skip(from) {
+                if let cellix_render::Paint::Panel { border, .. } = paint {
+                    *border = Some(theme.focus);
+                }
+            }
+        }
     }
 }
 
@@ -4452,6 +4438,7 @@ mod tests {
             notify: false,
             default_agent: "auto",
             custom_agents: &[],
+            picking: None,
         }
     }
 
@@ -4741,6 +4728,7 @@ mod tests {
             notify: false,
             default_agent: "auto",
             custom_agents: &[],
+            picking: None,
         };
         let mut grid = Grid::new(AREA.w, AREA.h, theme.text);
         settings.draw(&mut grid, AREA, &values, (None, &measure), &theme);

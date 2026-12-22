@@ -883,10 +883,11 @@ fn axe_report(m: &Value) -> String {
     let mut out = vec![format!("axe {version}: {} violations", violations.len())];
     for v in violations {
         out.push(format!(
-            "{}  {}  {} elements  {}",
+            "{}  {}  {} element{}  {}",
             v["impact"].as_str().unwrap_or("minor"),
             v["id"].as_str().unwrap_or(""),
             v["total"],
+            if v["total"] == 1 { "" } else { "s" },
             v["help"].as_str().unwrap_or("")
         ));
         for n in v["nodes"].as_array().into_iter().flatten() {

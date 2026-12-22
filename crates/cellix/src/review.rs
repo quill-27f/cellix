@@ -16,7 +16,8 @@ use cellix_review::{
 pub use cellix_components::review::DISCARD_WORK;
 use cellix_components::review::*;
 pub use cellix_components::review::{
-    BranchFiles, BranchWork, Discarded, Fixed, Hit, MIN_SIDE_BY_SIDE, Suggested, View,
+    BranchFiles, BranchWork, Discarded, Fixed, Hit, HunkButton, HunkSeen, MIN_SIDE_BY_SIDE,
+    Suggested, View,
 };
 
 use crate::theme::{KindColours, Theme};

@@ -558,6 +558,29 @@ mod tests {
         }
     }
 
+    /// The recipe agents are given names only commands this CLI has.
+    #[test]
+    fn the_page_check_recipe_names_only_commands_the_cli_has() {
+        for phrase in [
+            "sweep URL --out DIR",
+            "--sizes",
+            "--schemes",
+            "audit failures",
+            "audit layout",
+            "audit axe",
+            "capture full PATH",
+            "capture element SELECTOR PATH",
+            "--interactive",
+            "form-input REF TEXT",
+        ] {
+            assert!(HELP.contains(phrase), "the help lacks {phrase}");
+            assert!(
+                cellix::plugin::BROWSER_SKILL.contains(phrase),
+                "the recipe lacks {phrase}"
+            );
+        }
+    }
+
     #[test]
     fn audit_commands_become_the_wire_verbs() {
         for (word, audit) in [

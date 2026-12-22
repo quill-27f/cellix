@@ -183,6 +183,24 @@ pub struct View {
     /// The workspace's question as this window last drew it, which its keys and presses
     /// answer against (`App::confirm_seen`).
     pub(super) dialog_drawn: std::cell::RefCell<Option<super::DialogDrawn>>,
+    /// The To-dos list's rows as this window showed them, each with since when its row has
+    /// shown its to-do: a press acts only on the to-do the row showed, and one that removes,
+    /// ticks or gives it only once the row has shown it `DIALOG_ARM` (`App::click_todos`).
+    pub(super) todo_rows:
+        std::cell::RefCell<crate::rows_shown::RowsShown<crate::todos::Shown, crate::todos::Button>>,
+    /// Its draws, by number, and which it has shown: what a press reads a row by
+    /// (`crate::rows_shown`).
+    pub(crate) draws: std::cell::RefCell<crate::rows_shown::Draws>,
+    /// The hunks Review's rows showed it, each with its buttons, and since when.
+    pub(super) hunk_rows: std::cell::RefCell<
+        crate::rows_shown::RowsShown<crate::review::HunkSeen, crate::review::HunkButton>,
+    >,
+    /// Desktop's page's rows as this window showed them: what a press on one acts on.
+    pub(crate) page_rows: std::cell::RefCell<crate::rows_shown::RowsShown<crate::above::Line>>,
+    /// The consent card, and ACP agents' cards, as this window showed them: which question
+    /// each asked, which their buttons answer, or nothing.
+    pub(super) consent_shown: std::cell::RefCell<super::team::CardShown>,
+    pub(super) ask_shown: std::cell::RefCell<super::team::CardShown<crate::acp::Answer>>,
     /// Its keys may answer the workspace's question: false for a window from before 1.27,
     /// which acknowledges frames as it takes them (`Caps::acks_shown`), so its buttons do.
     pub(crate) keys_answer_dialogs: bool,
@@ -353,6 +371,12 @@ impl View {
             status_browser: std::cell::Cell::new(None),
             status_zoom: std::cell::Cell::new(None),
             dialog_drawn: std::cell::RefCell::new(None),
+            todo_rows: std::cell::RefCell::default(),
+            draws: std::cell::RefCell::default(),
+            hunk_rows: std::cell::RefCell::default(),
+            page_rows: std::cell::RefCell::default(),
+            consent_shown: std::cell::RefCell::default(),
+            ask_shown: std::cell::RefCell::default(),
             keys_answer_dialogs: true,
             stamps_input: false,
             seen: None,
@@ -648,10 +672,20 @@ impl App {
             }
             let (width, height) = app.view.size;
             *grid = Grid::new(width, height, app.background());
+            // A draw that isn't `App::draw` is numbered as it is, so the rows it draws are
+            // shown when its own frame is (`crate::rows_shown`; claude-desk's catch).
+            let begin = |app: &App| {
+                let now = app.clock.now();
+                app.view.draws.borrow_mut().begin(app.shown_on_ack, now);
+            };
             if app.view.page.is_some() && app.nothing_over() {
+                begin(app);
                 app.draw_foot(grid);
-                app.draw_desktop_page(Some(grid));
+                let laid = app.draw_desktop_page(Some(grid));
+                let draws = app.view.draws.borrow();
+                app.view.page_rows.borrow_mut().drew(&draws, laid.lines());
             } else if app.view.above.get().is_some() {
+                begin(app);
                 app.draw_foot(grid);
             } else {
                 app.draw(grid);
@@ -936,7 +970,8 @@ impl App {
         let inbox = (self.inbox.items.iter())
             .map(|item| cellix_wire::InboxItem {
                 kind: kind_to_wire(item.kind),
-                key: item.key.clone(),
+                // With the request it stands for, which an Answer must send back (0.39.2).
+                key: self.listed_key(&item.key),
                 title: item.title.clone(),
                 detail: item.detail.clone(),
                 ago_ms: ago(item.since),
@@ -1058,7 +1093,7 @@ fn listed_from_wire(item: &cellix_wire::InboxItem) -> Option<Listed> {
         root: PathBuf::from(&item.folder),
         place: item.place.clone(),
         here: item.here,
-        answerable: item.answerable,
+        answerable: item.answerable && crate::above::LISTS_ANSWER,
         item: crate::inbox::Waiting {
             kind,
             key: item.key.clone(),

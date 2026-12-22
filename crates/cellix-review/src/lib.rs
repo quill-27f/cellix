@@ -20,6 +20,7 @@ pub use diff::{
     FileDiff, Hunk, LineChange, LineUndo, Row, RowKind, Side, diff_stat, file_diff, hunk_patch,
     line_changes, rank_changes, reject_hunk, reject_line,
 };
+pub use git::end_helpers;
 #[cfg(unix)]
 pub use git::registered_checkouts;
 pub use git::{
@@ -32,7 +33,10 @@ pub use history::{
     Turn, TurnUndone, changed_between, changed_since, checkpoint, numstat_between, restore,
     text_at, turns, undo_turn,
 };
-pub use log::{Commit, GraphRow, age, commit_files, commit_sides, file_history, graph, log};
+pub use log::{
+    Commit, GraphRow, age, commit_files, commit_sides, file_history, file_history_within, graph,
+    log,
+};
 pub use stash::{
     Keep, Stash, any_stashed, apply_stash, drop_stash, pop_stash, stash, stash_files, stash_sides,
     stashes,

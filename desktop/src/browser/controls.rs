@@ -637,7 +637,7 @@ impl Browser {
         if tool(1., "Forward", Glyph::Forward, state.forward, false) {
             web.act("forward", "");
         }
-        if state.busy || self.requested.is_some() {
+        if shows_stop(state, self.requested.is_some()) {
             if tool(2., "Stop loading", Glyph::Cancel, true, false) {
                 self.interrupt("The person stopped loading");
                 self.requested = None;
@@ -646,7 +646,7 @@ impl Browser {
                 }
                 web.act("stop", "");
             }
-        } else if tool(2., "Reload", Glyph::Reload, true, false) {
+        } else if tool(2., "Reload", Glyph::Reload, !web_busy(self), false) {
             if loaded && !self.failed {
                 web.act(
                     if ui.input(|i| i.modifiers.shift) {
@@ -721,12 +721,9 @@ impl Browser {
                 );
             } else {
                 self.address_field(ui, field, was_editing, state);
-                if state.busy && state.progress > 0. {
-                    ui.painter().hline(
-                        field.left()..=field.left() + field.width() * state.progress.min(1.),
-                        field.bottom(),
-                        Stroke::new(1.7, accent(ui)),
-                    );
+                if let Some((from, to)) = loading_line(field, state) {
+                    ui.painter()
+                        .hline(from..=to, field.bottom(), Stroke::new(1.7, accent(ui)));
                 }
             }
         }
@@ -958,6 +955,87 @@ fn web_busy(browser: &Browser) -> bool {
     browser.url.is_empty() || browser.url == "about:blank"
 }
 
+/// Whether the toolbar offers Stop where it offers Reload: a page is loading, or one has been
+/// asked for. A new tab that was asked for nothing is idle, however long an agent's action must
+/// wait before it takes the tab's blank page for its own (`State::first`).
+fn shows_stop(state: &State, requested: bool) -> bool {
+    state.busy || requested
+}
+
+/// The corner radius of the address field, in points.
+const FIELD_RADIUS: f32 = 14.;
+
+/// Where the loading line runs along the address field's foot, from and to, in points: inside
+/// the field's straight part, between where its round ends begin, so it never sticks out past a
+/// corner. Nothing while nothing is loading, or before there's any progress.
+fn loading_line(field: Rect, state: &State) -> Option<(f32, f32)> {
+    if !state.busy || state.progress <= 0. {
+        return None;
+    }
+    let (left, right) = (field.left() + FIELD_RADIUS, field.right() - FIELD_RADIUS);
+    (right > left).then(|| (left, left + (right - left) * state.progress.min(1.)))
+}
+
+#[cfg(test)]
+pub(crate) mod loading_tests {
+    use super::*;
+
+    /// What the page reports for a tab that was asked for nothing: the guard against taking its
+    /// blank page for an answer is up, and nothing is loading. It showed Stop and a line across
+    /// the whole address, and repainted every 50 ms, for as long as the tab stood empty.
+    fn empty_tab() -> State {
+        serde_json::from_str(r#"{"busy":false,"first":true,"progress":1.0,"url":""}"#).unwrap()
+    }
+
+    /// Run by its name from `crate::tests`, as this module is built only on macOS.
+    pub(crate) fn check_idle_tab() {
+        let state = empty_tab();
+        assert!(!shows_stop(&state, false), "Reload, not Stop");
+        assert!(loading_line(Rect::from_min_size(Pos2::ZERO, vec2(300., 32.)), &state).is_none());
+        assert!(
+            state.waiting(),
+            "an agent never takes the blank page for its answer"
+        );
+        // Something asked for is loading, whatever the page says yet.
+        assert!(shows_stop(&state, true));
+    }
+
+    /// Run by its name from `crate::tests`, as this module is built only on macOS.
+    pub(crate) fn check_loading_line() {
+        let state: State = serde_json::from_str(r#"{"busy":true,"progress":0.5}"#).unwrap();
+        assert!(shows_stop(&state, false));
+        let field = Rect::from_min_size(pos2(100., 10.), vec2(300., 32.));
+        let (from, to) = loading_line(field, &state).unwrap();
+        assert_eq!(
+            from,
+            100. + FIELD_RADIUS,
+            "it starts where the round end ends"
+        );
+        assert!(
+            to > from && to < field.right() - FIELD_RADIUS,
+            "half way along: {to}"
+        );
+        for done in [0.99_f32, 1.0, 1.5] {
+            let state = State {
+                busy: true,
+                progress: done,
+                ..State::default()
+            };
+            let (_, to) = loading_line(field, &state).unwrap();
+            assert!(
+                to <= field.right() - FIELD_RADIUS,
+                "{done}: {to} runs past the straight part"
+            );
+        }
+        let none = State {
+            busy: true,
+            progress: 0.,
+            ..State::default()
+        };
+        assert!(loading_line(field, &none).is_none(), "no progress, no line");
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn check_stop() {
     use cellix_wire::browser::{Action, Task, Verb};
@@ -1110,12 +1188,12 @@ pub(crate) fn check_extensions() {
 }
 
 #[cfg(test)]
-mod emulation_tests {
+pub(crate) mod emulation_tests {
     use super::*;
     use egui::{Context, Event, Modifiers, PointerButton, RawInput, Shape};
 
-    #[test]
-    fn an_emulated_tab_says_so_and_clear_is_one_press() {
+    /// Run by its name from `crate::tests`, as this module is built only on macOS.
+    pub(crate) fn check_emulated_tab() {
         let ctx = Context::default();
         crate::style::install(&ctx);
         let bar = Rect::from_min_size(Pos2::ZERO, vec2(420., 28.));
@@ -1170,8 +1248,8 @@ mod emulation_tests {
         assert_eq!(b.note, "Cleared; the agent's action was stopped");
     }
 
-    #[test]
-    fn a_strip_that_is_clearing_says_so_and_offers_nothing_to_press() {
+    /// Run by its name from `crate::tests`, as this module is built only on macOS.
+    pub(crate) fn check_clearing_strip() {
         let ctx = Context::default();
         crate::style::install(&ctx);
         let bar = Rect::from_min_size(Pos2::ZERO, vec2(420., 28.));

@@ -94,8 +94,13 @@ case $task in
     python3 -IB harness/live/test_scene_home.py || exit $?
     python3 -IB harness/live/test_perf_dump.py || exit $?
     python3 -IB harness/test_githooks.py || exit $?
+    # CI proves features by the commands verify does (0.39.0's CI didn't, and failed).
+    python3 -IB harness/test_ci_parity.py || exit $?
+    python3 -I harness/ci_parity.py || exit $?
     python3 -IB harness/test_guard_reap.py || exit $?
     python3 -IB harness/test_guard_queue.py || exit $?
+    python3 -IB harness/test_guard_sccache.py || exit $?
+    python3 -IB harness/test_nextest_run.py || exit $?
     bash harness/linux/test-check.sh || exit $?
     bash harness/linux/test-prune.sh || exit $?
     guard lint sh -c 'cargo fmt --all --check &&
@@ -107,12 +112,37 @@ case $task in
       "--manifest-path harness/air/Cargo.toml --target-dir target/air"; do
       start=$SECONDS
       # Not quoted: each part is several arguments. The glob is cargo's, so none here.
-      set -f
-      guard check cargo test $part
-      code=$?
-      set +f
-      echo "$((SECONDS - start)) s  cargo test $part" >> "$timings"
-      [ "$code" = 0 ] || { echo "check failed in: cargo test $part"; cat "$timings"; exit "$code"; }
+      # Each test in a process of its own, by cargo-nextest, when it's installed (to-do #140);
+      # the runner prints libtest's `test X ... ok` beside nextest's lines, so verify's proof
+      # reads the same. Doc tests stay with cargo test, which nextest doesn't run.
+      runner="cargo test"
+      case "$part" in
+        *--doc*) ;;
+        *) if [ "${CELLIX_NEXTEST:-on}" != off ] && command -v cargo-nextest > /dev/null 2>&1; then
+             runner="python3 -I harness/nextest-run.py"
+           elif [ ! -e "$cache/nextest-said" ]; then
+             : > "$cache/nextest-said"
+             echo "check: cargo-nextest isn't installed (brew install cargo-nextest); the tests run with cargo test" >&2
+           fi ;;
+      esac
+      # CELLIX_SHARDS=N runs a part's tests in N guarded jobs, each a hash share of them
+      # (nextest's --partition): a share too slow for the guard's limit is smaller, and the
+      # proof reads the log of all. A test in no share would be missing from it, and a share
+      # is one nextest run, so none is in two.
+      shards=1
+      [ "$runner" = "cargo test" ] || shards=${CELLIX_SHARDS:-1}
+      i=1
+      while [ "$i" -le "$shards" ]; do
+        share=
+        [ "$shards" = 1 ] || share="--partition hash:$i/$shards"
+        set -f
+        guard check $runner $part $share
+        code=$?
+        set +f
+        echo "$((SECONDS - start)) s  $runner $part $share" >> "$timings"
+        [ "$code" = 0 ] || { echo "check failed in: $runner $part $share"; cat "$timings"; exit "$code"; }
+        i=$((i + 1))
+      done
     done
     echo "check's tests, by part:"
     sed 's/^/  /' "$timings" ;;
@@ -126,9 +156,8 @@ case $task in
     # target/debug/cellix, which has to be the version Desktop is: built here first.
     own_cache
     guard build cargo build -q -p cellix || exit $?
-    guard desktop sh -c 'cargo fmt --manifest-path desktop/Cargo.toml --all --check &&
-      cargo clippy --manifest-path desktop/Cargo.toml --locked --all-targets --features cli-smoke -- -D warnings &&
-      cargo test --manifest-path desktop/Cargo.toml --locked --features cli-smoke' ;;
+    # The same script CI's desktop job runs (harness/ci_parity.py).
+    guard desktop bash harness/desktop-test.sh ;;
   desktop-live)
     # Real servers and shells, so slower than desktop's tests and run when asked.
     own_cache
@@ -236,7 +265,7 @@ case $task in
     if [ "$#" = 0 ] && [ "$(uname -s)" = Darwin ]; then scenes="$scenes browser browser-light browser-error browser-options browser-extensions browser-extensions-light browser-extensions-review browser-extensions-review-light browser-find-light browser-emulating browser-emulating-light browser-approval browser-approval-light browser-project-approval browser-project-approval-light browser-remote browser-remote-light saving-browser unsaved-browser-light offline-browser browser-inspect browser-network browser-elements"; fi
     status=0
     for scene in $scenes; do
-      rm -f "$out/desktop-$scene.png"
+      rm -f "$out/desktop-$scene.png" "$out/desktop-$scene.scale"
       # Compass reads and updates the user's tracking file as soon as its page opens.
       capture=EFRAME_SCREENSHOT_TO
       case "$scene" in browser|browser-*|bar-hover-*|tree-header-hover-*|offer-hover-*) capture=CELLIX_SCENE_CAPTURE ;; esac

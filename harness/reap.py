@@ -184,9 +184,9 @@ class Snapshot(NamedTuple):
 
 class Partial(NamedTuple):
     """What a look read of a process before a read of it failed: its first read, its program,
-    and its folder where that was read."""
+    and its folder where that was read. Its program is None where only its folder was."""
     proc: Proc
-    exe: str
+    exe: object  # str, or None where it wasn't read
     cwd: object  # str, or None where it wasn't read
 
 
@@ -214,9 +214,16 @@ def snapshot(system, me, since):
             argv = system.argv(pid) if cwd is not None else None
         except Unsure as e:
             unsure[pid] = str(e)
+            if exe is None:
+                # Its program unread, its folder may still say it's elsewhere: another run's,
+                # whose program was removed as it ran (claude-harness' verify of 129f0c39).
+                try:
+                    cwd = system.cwd(pid)
+                except Unsure:
+                    pass
             continue
         finally:
-            if exe is not None:
+            if exe is not None or cwd is not None:
                 programs[pid] = Partial(proc, exe, cwd)
         if argv is not None:
             details[pid] = Details(exe, cwd, argv)
@@ -348,9 +355,12 @@ def judge(snap, job, known=frozenset()):
         # Its program read, not one built here, and nothing tying it to the job: another
         # agent's process caught starting or ending, as anyone's of this user is now and then,
         # which failed a job that passed. One tied to the job may have been caught as it
-        # became one built here, so it's still looked at (claude-review of fb7c9285, 2).
+        # became one built here, so it's still looked at (claude-review of fb7c9285, 2). Its
+        # program unread and its folder elsewhere, with nothing tying it to the job, it would
+        # be no more than unowned read whole, which fails nothing (claude-harness' verify of
+        # 129f0c39: another run's broker, its program removed as it ran).
         partial = snap.programs.get(pid)
-        if partial is not None and not job.built_here(partial.exe) \
+        if partial is not None and (partial.exe is None or not job.built_here(partial.exe)) \
                 and not tied(partial, proven, group, job):
             continue
         unsure.setdefault(pid, f"it couldn't be read: {why}")

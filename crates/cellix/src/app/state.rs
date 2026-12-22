@@ -37,7 +37,30 @@ impl App {
                 .unwrap_or_default(),
             branch: self.branch.clone(),
             programs: self.state_programs(),
+            // The view's, which Desktop's keyboard replaces (`use_keyboard`), in an order that
+            // encodes the same each time.
+            keybindings: (self.settings.keybindings.iter())
+                .map(|(name, keys)| (name.clone(), keys.clone()))
+                .collect(),
+            problems: self.problem_counts(),
         }
+    }
+
+    /// The workspace's problems as the status bar counts them: the errors, and the rest.
+    fn problem_counts(&self) -> (u32, u32) {
+        let found = self.all_problems();
+        let all = found.values().map(Vec::len).sum::<usize>();
+        let errors = (found.values().flatten())
+            .filter(|item| item.severity == 1)
+            .count();
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        (count(errors), count(all - errors))
+    }
+
+    /// Takes what a language server found in `path`, as its report does, for tests.
+    #[cfg(test)]
+    pub(crate) fn put_diagnostics(&mut self, path: PathBuf, items: Vec<Diagnostic>) {
+        self.lsp_event(LspEvent::Diagnostics(path, items));
     }
 
     /// The side pane's programs in its order, with what their tabs are drawn from (1.30).

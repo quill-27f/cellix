@@ -105,6 +105,8 @@ EXPECT = {
     "108-state-suggest": "word",
     "108-state-suggest-light": "word",
     "108-frame-suggest": "word",
+    "108-terminal-state-settings": "Changes apply",
+    "108-terminal-state-settings-light": "Changes apply",
     "108-state-replace": " of ",
     "108-state-replace-light": " of ",
     "108-frame-replace": " of ",
@@ -165,6 +167,7 @@ EXPECT = {
     "141-notifications-hover": "NEEDS YOU",
     "142-notifications-filter": "NEEDS YOU",
     "143-workspaces": "Every folder Cellix keeps",
+    "143-workspaces-light": "Every folder Cellix keeps",
     "144-workspaces-narrow": "New Workspace",
     "15-settings-appearance": "Changes apply",
     "150-task-page": "test run",
@@ -1043,7 +1046,7 @@ def workspaces(scratch):
              "146-bell-needs-you-light", "105-new-workspace-hover", "106-folder-finder", "107-folder-path",
              "107-folder-create", "107-folder-create-light", "107-folder-cant",
              "101-workspace-hover", "140-notifications", "141-notifications-hover",
-             "142-notifications-filter", "143-workspaces", "144-workspaces-narrow",
+             "142-notifications-filter", "143-workspaces", "143-workspaces-light", "144-workspaces-narrow",
              "147-settings-foot-workspaces", "147-settings-foot-two-rows",
              "102-stopped-card", "103-running-here", "104-logout-card"]
     # Notes had a terminal when the machine went down.
@@ -1115,6 +1118,7 @@ def workspaces(scratch):
     # open, the one that stopped with the machine, and a new one's card.
     every = [*told, ["click", *FOOT("⊞", 0)], ["until", "Every folder"], ["wait", 0.8]]
     shoot("143-workspaces", every, CODE_FILE, size="150x44", **space)
+    shoot("143-workspaces-light", every, CODE_FILE, size="150x44", background="eff1f5", **space)
     # Narrow, two cards to a row.
     shoot("144-workspaces-narrow", [*told, *command("Show Workspaces"), ["until", "New Workspace"],
                                     ["wait", 0.8]], CODE_FILE, size="100x40", **space)
@@ -3156,6 +3160,7 @@ def compass_scenes(scratch):
     the foot, and in a narrow window; a project's map with a mark in detail, its decisions,
     and its plan then and now; and the bar's item in a narrow window. The home's tracking is taken out again after, so no other scene has the item."""
     names = ["200-compass-side-untracked", "201-compass-side-tracked", "202-compass-all",
+             "202-compass-all-light", "202-compass-notifications-light", "206-compass-bar-narrow-lit",
              "202-compass-notifications",
              "203-compass-map", "261-compass-page-sidebar-hidden", "262-compass-page-narrow",
              "340-compass-state-all", "340-compass-state-all-light", "341-compass-state-map",
@@ -3198,6 +3203,11 @@ def compass_scenes(scratch):
     shoot("202-compass-all", [["until", " need"], ["wait", 1.0], ["click", *FOOT("◈", 0)],
                               ["until", "WHERE EACH ONE IS"], ["wait", 0.6]],
           cwd=atlas, size="150x44", expect="WHERE EACH ONE IS")
+    # Lit, the item's chip stands off the light bar too (the ui-expert's review of 340).
+    compass_home(tracked)
+    shoot("202-compass-all-light", [["until", " need"], ["wait", 1.0], ["click", *FOOT("◈", 0)],
+                                    ["until", "WHERE EACH ONE IS"], ["wait", 0.6]],
+          cwd=atlas, size="150x44", background="eff1f5", expect="WHERE EACH ONE IS")
     # What Compass has for you is in Notifications with what the agents ask, from the bell,
     # under each project's name; the pointer on one says what a press does, and it has no ×.
     compass_home(tracked)
@@ -3205,6 +3215,10 @@ def compass_scenes(scratch):
                                         ["until", "NEEDS YOU"], ["wait", 0.6],
                                         ["move", *ON("noted, for your yes")], ["wait", 0.4]],
           cwd=atlas, size="150x44", expect="Open in Compass")
+    compass_home(tracked)
+    shoot("202-compass-notifications-light", [["until", " need"], ["wait", 1.0], ["click", *FOOT("◬", 0)],
+                                              ["until", "NEEDS YOU"], ["wait", 0.6]],
+          cwd=atlas, size="150x44", background="eff1f5", expect="NEEDS YOU")
     compass_home(tracked)
     shoot("215-compass-all-narrow", [["until", "◈"], ["wait", 1.0], ["click", *FOOT("◈", 0)],
                                      ["until", "WHERE EACH ONE IS"], ["wait", 0.6]],
@@ -3249,6 +3263,11 @@ def compass_scenes(scratch):
     compass_home(tracked)
     shoot("206-compass-bar-narrow", [["until", "◈"], ["wait", 1.0]], cwd=atlas,
           size="72x30", expect="◈")
+    # Lit while All projects shows, as its mark and count.
+    compass_home(tracked)
+    shoot("206-compass-bar-narrow-lit", [["until", "◈"], ["wait", 1.0], ["click", *FOOT("◈", 0)],
+                                         ["until", "All projects"], ["wait", 0.6]],
+          cwd=atlas, size="72x30", expect="All projects")
     # The research project's view, from its row under This project: the table, the
     # manuscript and the figure, drawn as a picture, in a tall window; a running row's
     # detail; scrolled to the figure in a shorter one; and narrow.
@@ -4340,7 +4359,7 @@ with scene_home.tour_root(binary) as made:
     shoot("12-search-switches", [["click", *SEARCH], ["keys", "item"], ["keys", "\x1bw"], ["wait", 0.6]], CODE_FILE)
     shoot("13-review", [["keys", "\u0007"], ["wait", 1.2]], CODE_FILE)
     AGENTS_ICON = ON("AI", 0) if CELLS else ON("◎", 0)
-    QUIT = FOOT("Quit")
+    QUIT = FOOT("Quit", 3)
     strip = FOOT("◬", 0) if CELLS else ON("◍", 0)
     shoot("13-strip-hover", [["wait", 0.8], ["move", *strip], ["wait", 0.4]], CODE_FILE)
     shoot("13-agents-click", [["wait", 1.5], ["click", *AGENTS_ICON], ["wait", 1.5]], CODE_FILE)
@@ -4463,7 +4482,11 @@ with scene_home.tour_root(binary) as made:
         shoot("font-picker", [*settings, ["click", ["JetBrainsMono"]]], CODE_FILE,
               size="165x53", expect="JetBrainsMono Nerd Font")
         shoot("font-points-light", [*settings, ["click", ["14 pt"]]], CODE_FILE,
-              size="165x53", background="eff1f5", expect="18 pt")
+              size="165x53", background="eff1f5", expect="17 pt")
+        # Where its list wouldn't fit under Font size, it stands above, its last row on the
+        # row above the control.
+        shoot("font-points-narrow", [*settings, ["click", ["14 pt"]]], CODE_FILE,
+              size="100x36", expect="17 pt")
         os.makedirs(f"{ROOT}/.cellix", exist_ok=True)
         with open(f"{ROOT}/.cellix/settings.json", "w") as f:
             json.dump({"font_family": "Missing Mono", "font_size": 18}, f)
@@ -5536,6 +5559,14 @@ with scene_home.tour_root(binary) as made:
             shoot(name, suggest, CODE_FILE, env={**in_shell(cache), "CELLIX_STATE": "on"}, **light)
     with tempfile.TemporaryDirectory(prefix="cx") as cache:
         shoot("108-frame-suggest", suggest, CODE_FILE, env=in_shell(cache))
+    # Settings in a window on the state route (1.37): the page the server sent, where the
+    # files stand and alone on its tab row, at 15-settings-appearance's size to set beside it.
+    for name, light in (("108-terminal-state-settings", {}),
+                        ("108-terminal-state-settings-light", {"background": "eff1f5"})):
+        with tempfile.TemporaryDirectory(prefix="cx") as cache:
+            shoot(name, [["until", "bounded queue"], *command("Open Settings"),
+                         ["until", "Changes apply"], ["wait", 0.5]],
+                  CODE_FILE, env={**in_shell(cache), "CELLIX_STATE": "on"}, **light)
     # Find's Replace (1.39): Ctrl+R opens the bar with its replace row, the words found and
     # what they become typed into it, on the state route as on frames.
     replace = [["until", "VecDeque"], ["wait", 0.3], ["keys", CTRL("r")], ["wait", 0.4],
@@ -5728,6 +5759,13 @@ with scene_home.tour_root(binary) as made:
     seed_todos()
     shoot("161-todos-drawer", [*LIST_AGENTS, *command("Show To-dos"), ["wait", 0.5]], CODE_FILE,
           size="100x30", cellix=True)
+    # The person's Desktop beside a browser (0.39.2): about 70 columns, so docked, a terminal
+    # under the file and To-dos over it as a drawer. The panels' icons lead the pane's header
+    # and the line under its tabs runs its whole width.
+    seed_todos()
+    shoot("161-todos-drawer-docked", [*command("New Terminal"), ["wait", 1.5], *command("Show To-dos"),
+                                      ["until", "Swap the two lists"], ["wait", 0.5]],
+          CODE_FILE, size="70x44", cellix=True)
     shoot("162-todos-empty", [*command("Show To-dos")], CODE_FILE)
     # Give on the row under the pointer, and its menu: the open tabs, a new agent of each kind,
     # and with a harness its lead and roles (to-do #58).

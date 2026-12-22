@@ -90,8 +90,20 @@ const ADD: &str = "+ Add a To-do";
 enum Line {
     Section(&'static str, usize),
     Item(ItemRow),
-    Active { at: usize },
-    Fold { count: usize, open: bool },
+    Active {
+        at: usize,
+    },
+    Fold {
+        count: usize,
+        open: bool,
+    },
+    /// The finished sub-tasks of an open parent, folded under a chip after its open ones,
+    /// one level in: the parent's place in the items, how many, and whether they show.
+    ChildFold {
+        parent: usize,
+        count: usize,
+        open: bool,
+    },
     Add,
 }
 
@@ -123,6 +135,10 @@ pub enum Hit {
         at: usize,
     },
     Fold,
+    /// The chip of an open parent's finished sub-tasks, by the parent's place.
+    ChildFold {
+        at: usize,
+    },
     Clear,
     Add,
 }
@@ -158,6 +174,118 @@ struct ItemRow {
     give: bool,
 }
 
+/// What a row of the list showed, as far as a press on it depends on it: a to-do's row, or
+/// the fold of the done ones.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RowSeen {
+    Todo(TodoSeen),
+    /// The done to-dos the fold stood for, which its Clear done takes and no others.
+    Fold(Vec<String>),
+    /// The chip of an open parent's finished sub-tasks, by the parent's id.
+    ChildFold(String),
+}
+
+/// What a to-do's row said that a press on it acts by. Its active words and its children's
+/// progress change all the time as an agent works, and aren't here: a press isn't refused
+/// for them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TodoSeen {
+    pub id: String,
+    pub title: String,
+    pub state: State,
+    pub owner: String,
+    /// What its Give said, where it had one.
+    pub give: Option<String>,
+}
+
+/// A row's buttons as drawn, each with the columns it takes, from and to.
+pub type Buttons = Vec<(Button, u16, u16)>;
+
+/// A row as drawn: its place, what it shows and its buttons.
+pub type RowDrawn = (u16, RowSeen, Buttons);
+
+/// A place on a row a press acts on, as the window keeps what it drew (`crate::rows_shown`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Button {
+    Children,
+    Give,
+    GiveMenu,
+    Box,
+    Remove,
+    AddChild,
+    Words,
+    Clear,
+    ChildFold,
+}
+
+impl Button {
+    /// The button a press found, where it's one on a row.
+    pub fn of(hit: Hit) -> Option<Button> {
+        Some(match hit {
+            Hit::Children { .. } => Button::Children,
+            Hit::Give { .. } => Button::Give,
+            Hit::GiveMenu { .. } => Button::GiveMenu,
+            Hit::Box { .. } => Button::Box,
+            Hit::Remove { .. } => Button::Remove,
+            Hit::AddChild { .. } => Button::AddChild,
+            Hit::Words { .. } => Button::Words,
+            Hit::Clear => Button::Clear,
+            Hit::ChildFold { .. } => Button::ChildFold,
+            Hit::Fold | Hit::Add => return None,
+        })
+    }
+}
+
+/// A row's `RowSeen` as the window keeps it (`crate::rows_shown`): one row is the same as
+/// another while it's for the same to-do, or both are the fold, so the time a row has stood
+/// starts again only when another to-do moves onto it, not when an agent edits the one there.
+/// What a press compares is `RowSeen::holds`, on the `RowSeen` inside.
+#[derive(Clone, Debug)]
+pub struct Shown(pub RowSeen);
+
+impl PartialEq for Shown {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (RowSeen::ChildFold(a), RowSeen::ChildFold(b)) => a == b,
+            (RowSeen::ChildFold(_), _) | (_, RowSeen::ChildFold(_)) => false,
+            (a, b) => a.id() == b.id(),
+        }
+    }
+}
+
+impl RowSeen {
+    /// The to-do the row was for: none for the fold.
+    pub fn id(&self) -> Option<&str> {
+        match self {
+            RowSeen::Todo(todo) => Some(&todo.id),
+            RowSeen::Fold(_) | RowSeen::ChildFold(_) => None,
+        }
+    }
+
+    /// Whether `hit`, made on a row that showed `self`, still acts on what was seen with the
+    /// row showing `now`: the same to-do by id and title for its ×, its words, its fold and
+    /// its +; its state too for its box; and its owner and what Give says for Give.
+    pub fn holds(&self, now: &RowSeen, hit: Hit) -> bool {
+        let (RowSeen::Todo(was), RowSeen::Todo(is)) = (self, now) else {
+            return match (self, now) {
+                // The fold's Clear done takes the done to-dos it stood for, whatever came since.
+                (RowSeen::Fold(_), RowSeen::Fold(_)) => true,
+                // A parent's fold opens the one it was drawn for.
+                (RowSeen::ChildFold(was), RowSeen::ChildFold(is)) => was == is,
+                _ => false,
+            };
+        };
+        let same = was.id == is.id && was.title == is.title;
+        match hit {
+            Hit::Box { .. } => same && was.state == is.state,
+            Hit::Give { .. } | Hit::GiveMenu { .. } => {
+                same && was.state == is.state && was.owner == is.owner && was.give == is.give
+            }
+            _ => same,
+        }
+    }
+}
+
 /// What Give says on the row under the pointer, and the mark of who it gives to: set by the
 /// app, which knows the agents.
 #[derive(Clone, Debug, PartialEq)]
@@ -173,6 +301,9 @@ pub struct View {
     pub items: Vec<Item>,
     /// Whether done items show under the fold.
     pub done_open: bool,
+    /// The open parents whose finished sub-tasks show under their own fold, by the parent's
+    /// id: kept as `done_open` is, for as long as Cellix runs.
+    pub children_done_open: HashSet<String>,
     /// The first line drawn, for scrolling a list that does not fit.
     pub top: usize,
     /// The children of a parent folded away, by the parent's id.
@@ -218,6 +349,146 @@ impl View {
         if !self.folded.remove(parent) {
             self.folded.insert(parent.to_string());
         }
+    }
+
+    /// What each row of the list in `area` shows, by its row on the screen: a to-do's row
+    /// what a press on it depends on, the fold the done to-dos it stands for. The app keeps
+    /// what it drew, so a press acts only on what the person saw (`App::click_todos`).
+    pub fn rows_seen(&self, area: Rect) -> Vec<(u16, RowSeen)> {
+        if self.counts().is_none() {
+            return Vec::new();
+        }
+        let lines = self.lines();
+        let shown = store::effective_states(&self.items);
+        let visible = area.h.saturating_sub(1) as usize;
+        let top = self.top.min(lines.len().saturating_sub(1));
+        let rows = lines.iter().skip(top).take(visible).enumerate();
+        rows.filter_map(|(row, line)| {
+            let seen = match line {
+                Line::Item(ItemRow { at, give, .. }) => self.todo_seen(*at, *give, &shown)?,
+                // Its active form is the to-do's own line.
+                Line::Active { at } => self.todo_seen(*at, false, &shown)?,
+                Line::Fold { .. } => RowSeen::Fold(self.done_ids(&shown)),
+                Line::ChildFold { parent, .. } => {
+                    RowSeen::ChildFold(self.items.get(*parent)?.id.clone())
+                }
+                _ => return None,
+            };
+            Some((area.y + 1 + row as u16, seen))
+        })
+        .collect()
+    }
+
+    /// Each row as drawn with the pointer at `hover`: what it shows, and its buttons where
+    /// they're drawn, in the order a press finds them (`hit`), each with the columns it takes.
+    /// The ×, the + and Give are drawn only on the row under the pointer, so only there are
+    /// they listed: a press on one that wasn't in the frame shown takes nothing.
+    pub fn rows_drawn(
+        &self,
+        area: Rect,
+        hover: Option<(u16, u16)>,
+        measure: &dyn Measure,
+    ) -> Vec<RowDrawn> {
+        if self.counts().is_none() {
+            return Vec::new();
+        }
+        let lines = self.lines();
+        let top = self.top.min(lines.len().saturating_sub(1));
+        let seen = self.rows_seen(area);
+        let line_at = |y: u16| lines.get(top + usize::from(y - area.y - 1));
+        seen.into_iter()
+            .map(|(y, row)| {
+                let buttons = match line_at(y) {
+                    Some(Line::Item(item)) => self.item_buttons(area, y, item, hover, measure),
+                    Some(Line::ChildFold { count, open, .. }) => {
+                        let fold = (*count, *open, true);
+                        let (from, to) = self.chip_span(area, measure, fold);
+                        vec![(Button::ChildFold, from, to)]
+                    }
+                    Some(Line::Fold { count, open }) => {
+                        let parts = self.fold_parts(area, measure, (*count, *open, false));
+                        let clear = parts.clear.map(|(cell, left, _)| {
+                            let from = if measure.in_cells() {
+                                cell
+                            } else {
+                                left.ceil() as u16
+                            };
+                            (Button::Clear, from, area.right())
+                        });
+                        clear.into_iter().collect()
+                    }
+                    _ => Vec::new(),
+                };
+                (y, row, buttons)
+            })
+            .collect()
+    }
+
+    /// A to-do's row's buttons, as `rows_drawn` lists them.
+    fn item_buttons(
+        &self,
+        area: Rect,
+        y: u16,
+        item: &ItemRow,
+        hover: Option<(u16, u16)>,
+        measure: &dyn Measure,
+    ) -> Buttons {
+        // As `draw_item` finds it: the pointer on the row, or on its active form under it.
+        let place = Rect::new(area.x, y, area.w, 1 + u16::from(item.active));
+        let hovered = hover.is_some_and(|(x, hy)| place.contains(x, hy));
+        let mut buttons = Vec::new();
+        if let Some(progress) = item.progress {
+            let at = fold_mark(area, measure, progress).0;
+            buttons.push((Button::Children, at, at + 1));
+        }
+        if hovered && let Some((main, arrow)) = self.give_rects(area, y, item, measure) {
+            buttons.push((Button::Give, main.x, main.right()));
+            buttons.push((Button::GiveMenu, arrow.x, arrow.right()));
+        }
+        let (_, mark_cell) = mark_left(area, item.depth);
+        buttons.push((Button::Box, mark_cell, mark_cell + 1));
+        let right = area.right().saturating_sub(RIGHT);
+        if hovered {
+            buttons.push((Button::Remove, right.saturating_sub(1), area.right()));
+            let add = if measure.in_cells() {
+                right.saturating_sub(OWNER)
+            } else {
+                right.saturating_sub(2)
+            };
+            if item.depth == 0 {
+                buttons.push((Button::AddChild, add, add + 1));
+            }
+        }
+        let (_, words_cell) = words_left(item.depth);
+        let words = words_right(area, measure, item.progress);
+        buttons.push((Button::Words, area.x + words_cell, words));
+        buttons
+    }
+
+    /// What the row at `y` of `area` shows now.
+    pub fn row_seen(&self, area: Rect, y: u16) -> Option<RowSeen> {
+        self.rows_seen(area)
+            .into_iter()
+            .find_map(|(at, seen)| (at == y).then_some(seen))
+    }
+
+    fn todo_seen(&self, at: usize, give: bool, shown: &[State]) -> Option<RowSeen> {
+        let item = self.items.get(at)?;
+        Some(RowSeen::Todo(TodoSeen {
+            id: item.id.clone(),
+            title: item.text.clone(),
+            state: *shown.get(at)?,
+            owner: item.owner.clone(),
+            give: self.give.as_ref().filter(|_| give).map(|g| g.label.clone()),
+        }))
+    }
+
+    /// The finished top-level to-dos, which Clear done takes.
+    fn done_ids(&self, shown: &[State]) -> Vec<String> {
+        let done = self.items.iter().zip(shown);
+        done.filter(|(item, state)| item.parent.is_none() && **state == State::Done)
+            .map(|(item, _)| item.id.clone())
+            .collect()
     }
 
     /// The box, the words, the remove mark, the fold, Clear done or the add control at
@@ -277,14 +548,18 @@ impl View {
                 let words = words_right(area, measure, item.progress);
                 (x >= area.x + words_cell && x < words).then_some(Hit::Words { at: item.at })
             }
+            Line::ChildFold {
+                parent,
+                count,
+                open,
+            } => {
+                let (from, to) = self.chip_span(area, measure, (*count, *open, true));
+                (x >= from && x < to).then_some(Hit::ChildFold { at: *parent })
+            }
             Line::Fold { count, open } => {
-                let parts = self.fold_parts(area, measure, (*count, *open));
-                let chip_left = if measure.in_cells() {
-                    f32::from(area.x + parts.cell)
-                } else {
-                    area.x as f32 + parts.left
-                };
-                if x as f32 >= chip_left && (x as f32) < chip_left + parts.wide {
+                let parts = self.fold_parts(area, measure, (*count, *open, false));
+                let (from, to) = self.chip_span(area, measure, (*count, *open, false));
+                if x >= from && x < to {
                     return Some(Hit::Fold);
                 }
                 parts.clear.and_then(|(cell, left, _)| {
@@ -509,9 +784,32 @@ impl View {
         if folded {
             return;
         }
-        for (index, &child) in children.iter().enumerate() {
-            let last = index + 1 == children.len();
-            self.item_lines(lines, child, depth + 1, last, (kids, shown));
+        // Under a parent still open, its finished sub-tasks fold under a chip after the open
+        // ones, as finished to-dos do under the list's own: what's left is what shows.
+        let finished = |child: &usize| self.items[*child].state == State::Done;
+        let done = children.iter().filter(|c| finished(c)).count();
+        if shown[at] == State::Done || done == 0 {
+            for (index, &child) in children.iter().enumerate() {
+                let last = index + 1 == children.len();
+                self.item_lines(lines, child, depth + 1, last, (kids, shown));
+            }
+            return;
+        }
+        for &child in children.iter().filter(|c| !finished(c)) {
+            self.item_lines(lines, child, depth + 1, false, (kids, shown));
+        }
+        let open = self.children_done_open.contains(&item.id);
+        lines.push(Line::ChildFold {
+            parent: at,
+            count: done,
+            open,
+        });
+        if open {
+            let finished: Vec<usize> = children.iter().copied().filter(finished).collect();
+            for (index, &child) in finished.iter().enumerate() {
+                let last = index + 1 == finished.len();
+                self.item_lines(lines, child, depth + 1, last, (kids, shown));
+            }
         }
     }
 
@@ -569,7 +867,16 @@ impl View {
                     self.draw_active(grid, area, y, *at, (theme, measure));
                 }
                 Line::Fold { count, open } => {
-                    self.draw_fold(grid, area, y, (*count, *open), hover, (theme, measure));
+                    let fold = (*count, *open, false);
+                    self.draw_fold(grid, area, y, fold, hover, (theme, measure));
+                }
+                Line::ChildFold { count, open, .. } => {
+                    // On its parent's line, the last of it while what it holds is folded, and
+                    // across to the chip, where a sub-task's goes to its box.
+                    let fold = (*count, *open, true);
+                    let chip_x = area.x as f32 + self.fold_parts(area, measure, fold).left;
+                    draw_elbow(grid, area, y, (chip_x, !*open), (theme, measure));
+                    self.draw_fold(grid, area, y, fold, hover, (theme, measure));
                 }
                 Line::Add => self.draw_add(grid, area, y, hover, (theme, measure)),
             }
@@ -1022,11 +1329,27 @@ impl View {
 
     /// The fold's parts: its words, and where its chip and Clear done stand. "done" goes
     /// before Clear does when the row is too narrow for both, since the count is the point.
+    /// The columns a fold's chip takes, as a press finds them.
+    fn chip_span(
+        &self,
+        area: Rect,
+        measure: &dyn Measure,
+        fold: (usize, bool, bool),
+    ) -> (u16, u16) {
+        let parts = self.fold_parts(area, measure, fold);
+        let left = if measure.in_cells() {
+            f32::from(area.x + parts.cell)
+        } else {
+            area.x as f32 + parts.left
+        };
+        (left.ceil() as u16, (left + parts.wide).ceil() as u16)
+    }
+
     fn fold_parts(
         &self,
         area: Rect,
         measure: &dyn Measure,
-        (count, open): (usize, bool),
+        (count, open, child): (usize, bool, bool),
     ) -> FoldParts {
         let verb = if open { "Hide" } else { "Show" };
         let full = format!("{verb} {count} done");
@@ -1040,7 +1363,10 @@ impl View {
         let right = area.w.saturating_sub(RIGHT);
         // Clear keeps its cells, and one column's air, from the chip's room.
         let clear_cells = clear_label.chars().count() as u16;
-        let clear_room = if open { clear_cells + 1 } else { 0 };
+        // A parent's fold has no Clear done: a finished sub-task under an open parent stays.
+        let clear_room = if open && !child { clear_cells + 1 } else { 0 };
+        // A parent's stands one level in, with its sub-tasks' words.
+        let (words_left, words_cell) = words_left(u8::from(child));
         let font = cellix_render::Font {
             size: crate::measures::BUTTON_TEXT,
             ..cellix_render::Font::default()
@@ -1048,11 +1374,11 @@ impl View {
         let chip_fits = |label: &str| {
             let room = right.saturating_sub(clear_room);
             if measure.in_cells() {
-                WORDS_CELL + label.chars().count() as u16 + 3 <= room
+                words_cell + label.chars().count() as u16 + 3 <= room
             } else {
                 let wide =
                     FOLD_ROOM + measure.width(label, font) + FOLD_GAP + FOLD_MARK + FOLD_ROOM;
-                WORDS_LEFT + wide <= f32::from(room)
+                words_left + wide <= f32::from(room)
             }
         };
         let label = if chip_fits(&full) {
@@ -1064,7 +1390,7 @@ impl View {
             // Clear is left to the tip, if the row is ever this narrow.
             full
         };
-        let clear = open.then_some(()).filter(|_| chip_fits(&label));
+        let clear = (open && !child).then_some(()).filter(|_| chip_fits(&label));
         let cells = format!(" {label} {chevron}");
         let words = measure.width(&label, font);
         let wide = if measure.in_cells() {
@@ -1091,8 +1417,8 @@ impl View {
         FoldParts {
             label,
             cells,
-            left: WORDS_LEFT,
-            cell: WORDS_CELL,
+            left: words_left,
+            cell: words_cell,
             wide,
             words,
             clear,
@@ -1106,11 +1432,11 @@ impl View {
         grid: &mut Grid,
         area: Rect,
         y: u16,
-        (count, open): (usize, bool),
+        (count, open, child): (usize, bool, bool),
         hover: Option<(u16, u16)>,
         (theme, measure): (&Theme, &dyn Measure),
     ) {
-        let parts = self.fold_parts(area, measure, (count, open));
+        let parts = self.fold_parts(area, measure, (count, open, child));
         let left = area.x as f32 + parts.left;
         let left_cell = area.x + parts.cell;
         let over_chip = hover.is_some_and(|(hx, hy)| {

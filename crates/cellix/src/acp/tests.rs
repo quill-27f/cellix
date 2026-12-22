@@ -141,7 +141,7 @@ fn a_permission_waits_for_the_person_and_their_answer_picks_its_option() {
     assert_eq!(session.status(), Status::NeedsYou);
     let ask = session.ask.clone().unwrap();
     assert_eq!(ask.title, "Edit lib.rs");
-    assert!(ask.offers_always());
+    assert!(ask.offers(Answer::AlwaysAllow));
     assert!(
         session.tool("t9").is_some(),
         "the call it's about shows too"
@@ -152,6 +152,43 @@ fn a_permission_waits_for_the_person_and_their_answer_picks_its_option() {
         json!({"jsonrpc": "2.0", "id": "p1", "result": {"outcome": {"outcome": "selected", "optionId": "no"}}})
     );
     assert_eq!(session.status(), Status::Running);
+}
+
+/// An answer picks exactly the option it names, or none: an agent offering only to allow for
+/// good isn't allowed for good by Allow, nor refused for good by Deny, and the ask still waits
+/// for an answer it offers. Each ask Cellix takes is numbered afresh, even where the agent's
+/// own id repeats (claude-5 and codex-106, for 0.39.2).
+#[test]
+fn an_answer_picks_exactly_its_option_and_each_ask_is_numbered_afresh() {
+    let mut session = ready();
+    session.send("Edit it");
+    let ask = |session: &mut Session, id: &str| {
+        session.outbox.clear();
+        session.receive(
+            json!({"jsonrpc": "2.0", "id": id, "method": "session/request_permission",
+            "params": {"sessionId": "sess-1",
+                "toolCall": {"toolCallId": "t9", "title": "Edit lib.rs", "kind": "edit"},
+                "options": [
+                    {"optionId": "always", "name": "Always", "kind": "allow_always"},
+                    {"optionId": "never", "name": "Never", "kind": "reject_always"}]}}),
+        );
+        session.ask.clone().unwrap()
+    };
+    let first = ask(&mut session, "p1");
+    assert!(!first.offers(Answer::Allow) && !first.offers(Answer::Deny));
+    assert!(first.offers(Answer::AlwaysAllow) && first.offers(Answer::AlwaysDeny));
+    assert!(!session.answer(Answer::Allow), "Allow doesn't mean always");
+    assert!(!session.answer(Answer::Deny), "nor Deny never again");
+    assert!(session.outbox.is_empty(), "nothing sent");
+    assert_eq!(session.status(), Status::NeedsYou, "it still asks");
+    assert!(session.answer(Answer::AlwaysDeny));
+    assert_eq!(
+        session.outbox.pop().unwrap(),
+        json!({"jsonrpc": "2.0", "id": "p1", "result": {"outcome": {"outcome": "selected", "optionId": "never"}}})
+    );
+    // The agent asks again under the same id of its own: another ask, numbered afresh.
+    let again = ask(&mut session, "p1");
+    assert_ne!(again.request(), first.request());
 }
 
 #[test]

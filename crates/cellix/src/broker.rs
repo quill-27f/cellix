@@ -147,7 +147,6 @@ enum Asked {
 
 #[cfg(unix)]
 mod desk {
-    use std::collections::HashMap;
     use std::path::PathBuf;
     use std::sync::mpsc::{Receiver, RecvTimeoutError};
     use std::time::{Duration, Instant};
@@ -177,7 +176,8 @@ mod desk {
         theme: Theme,
         looked: Option<Instant>,
         /// The cards waiting on the person, by key, as the windows were told of them.
-        cards: HashMap<String, Note>,
+        /// In the queue's order: a window that comes is told them in it (0.39.2).
+        cards: Vec<(String, Note)>,
     }
 
     impl Desk {
@@ -191,7 +191,7 @@ mod desk {
                 native_handoff: Default::default(),
                 theme: Theme::default(),
                 looked: None,
-                cards: HashMap::new(),
+                cards: Vec::new(),
             }
         }
 
@@ -262,9 +262,10 @@ mod desk {
                     }
                 }
                 Heard::Word(Word::Consent { key, choice }) => {
-                    // Only the card in front is answered: it's the one the windows show.
-                    if self.team.front_card().as_deref() == Some(key.as_str()) {
-                        self.team.consent_answered(&mut self.sessions, &choice);
+                    // Only the card in front is answered, by its own key: it's the one the
+                    // windows show, and an answer to another card asked for the same name, or
+                    // a late one, answers nothing.
+                    if self.team.answer_card(&mut self.sessions, &key, &choice) {
                         self.effects();
                     }
                 }
@@ -278,7 +279,7 @@ mod desk {
                         }
                     } else {
                         // A window that just came hears what still asks the person.
-                        for note in self.cards.values() {
+                        for (_, note) in &self.cards {
                             self.windows.tell_all(note);
                         }
                     }
@@ -390,10 +391,13 @@ mod desk {
                                 start: serde_json::to_value(&start).unwrap_or_default(),
                             };
                             self.windows.tell_all(&note);
-                            self.cards.insert(key, note);
+                            match self.cards.iter_mut().find(|(k, _)| *k == key) {
+                                Some(card) => card.1 = note,
+                                None => self.cards.push((key, note)),
+                            }
                         }
                         Effect::Answered(key) => {
-                            self.cards.remove(&key);
+                            self.cards.retain(|(k, _)| *k != key);
                             self.windows.tell_all(&Note::Unasked { key });
                         }
                         Effect::KeepAlways => self.windows.tell_all(&Note::Always { on: true }),

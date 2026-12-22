@@ -2,6 +2,90 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.39.2] - 2026-12-22
+
+Before you update:
+- **Known limitation: read a request before you press.** When a hidden Desktop window or workspace comes to the front with a request on it, its buttons work at once, so read before you press. A button still answers only the request it shows, with the button you see. Planned for 0.40.
+- **Known limitation: a long command is shown cut.** A card asking whether an agent may start a long command shows it cut with "…", keeping its start and its end, and a command of several lines shows its first with how many more it has. Allow still works on it. A later version shows the whole command.
+
+### Changed
+- **Notifications opens a request; it no longer answers it.** In the terminal's Notifications and on Desktop's Notifications page, a row that asks something now has **Go to Tab** instead of **Allow** and **Deny**. It opens the request's own card, which answers it, and says so if the request has gone. A window of 0.39.0 can't answer from its list either: the workspace refuses. Why: a list can't yet show which request you saw, so a row that changed under the pointer just before a press could approve another agent's request. Answering from the list returns in 0.40, once Cellix can prove which request the row showed and that it stood long enough to be read.
+
+### Fixed
+- **Two agents asking to start the same name each get their own card.** Allow on one never starts the other, nor a later request under that name. The question's number comes from the workspace's server. A Cellix of before 0.39.2 still running a folder can't tell two such cards apart: its card says so and answers nothing until it's restarted.
+- **A card answers only the question it showed.** The card asking whether an agent may start another, and an ACP agent's permission card, take no press when another question came in its place since the window last showed it, and a press takes the button the window showed where you pressed, even if the window was resized since. After a resize, or once a menu or Notifications that stood over a card has gone, the card waits until it shows again. A press on a question that has just appeared waits 300 ms, as dialogs do. Allow on a card that wasn't all in view, cut short by the window's edge or partly under another card, does nothing and says to make the window larger or answer what covers it; Deny works wherever it shows whole. Words a card cuts short are marked with "…" in every terminal, with or without pictures, and a press grants nothing if the card's words didn't show as it laid them out. A tab or other control character in a command shows as a mark (⇥, ␛), and a card too narrow to show 24 columns of its title asks you to make the window larger before Allow works.
+- **Go to Tab on a request waiting behind another says so.** It opens the request in front and says which one comes first, rather than showing another's card without a word. Every window shows waiting requests in the order they were asked, and a card stays up until the workspace has taken your answer.
+- **Allow never means "always".** An ACP agent that offers only to allow, or deny, for good gets a button saying **Always Allow** or **Always Deny**, and plain Allow and Deny are shown only when the agent offers them. Each ask is numbered by Cellix, so an agent reusing a request number, or starting again in the same tab, can't have an old answer taken for the new one.
+- **A press on a Notifications row or a workspace card acts on what you saw, or on nothing.** A row or card that moved or changed under the pointer just before the press is left alone, and the status bar says so. Dismiss and a card's Stop wait 300 ms after another row comes under them.
+- **An agent's write no longer erases your saved change.** When an agent that writes files through Cellix (an ACP agent) had read a file and the file changed before it wrote, as when you saved it while its Allow card waited, its write replaced your change. The write is now refused and the agent is told to read the file again. Agents in a terminal tab write files themselves and aren't covered.
+- **Review and To-dos act on the row you saw.** Keep and Discard in Review, and every press in To-dos, act on the change or the to-do the window showed where you pressed. If the list has just moved under the pointer, the press does nothing. **Clear done** takes only the finished to-dos you have seen.
+- **An open to-do's finished sub-tasks fold away** under **Show 1 done**, so what's left is what you see.
+- **Closing a remote document takes its comments out of the Comments tab**, and says how many unsent ones it keeps.
+- **Desktop's browser:** you can click and type in the Extensions panel's link box, an empty tab no longer looks as if it's loading, and the loading line stays inside the address box.
+- **Closing a workspace in Desktop lets its Cellix end.** One still writing to its window as it closed could stay running.
+- **A narrow window with a list open over the file** shows the pane's icons at its left again, draws the whole line under its tabs, and its hide button hides the list, not the pane under it.
+
+## [0.39.1] - 2026-12-22
+
+### Fixed
+- **Cellix Desktop opens again on a Mac.** 0.39.0's Desktop crashed each time it was opened, before its window showed: on its first launch it asks the Mac's WebKit for browser profiles older versions kept for SSH machines, to remove them, and it asked before WebKit had started. The terminal Cellix wasn't affected. If you use Desktop 0.39.0, update with `brew upgrade --cask cellix-desktop`, or download Desktop from the release page.
+
+## [0.39.0] - 2026-12-22
+
+Before you update:
+- **Chromium needs a fresh sign-in.** Desktop's browser is now Chromium. Sign-ins from the old WebKit browser stay there; sign in once in the new one.
+- **Remote browser profiles are removed from this Mac.** An SSH workspace's browser data, snapshots and downloads live on that machine.
+- **Extensions are off in remote workspaces.** Chromium has no way to run them there without keeping their data on this Mac; the Extensions button says so. They work in local workspaces.
+- **The state route is opt-in.** Cellix 0.39 draws as 0.38 does. `CELLIX_STATE=on` tries the new route, where a window draws from the workspace's data; it is planned to become the default in 0.40.
+- **Known limitations: Cellix can still end what you left running in some cases (to-do #137, planned for 0.40).** Cellix no longer ends what an earlier Cellix left running except when you close its tab. These cases, already there in 0.38.3, remain: Stop can end a session whose notes it can't read; Move can misjudge a dropped connection; and a lost agent connection can end its helpers.
+- **Known limitations of device emulation on the terminal browser (#117).** Colour scheme and other media settings hold only inside one action, because Electron drops them after each DevTools session; the tab's marker says "dark in actions". Background tabs aren't supported there, so a sweep across sizes opens a visible tab.
+- **A known cost: more image data per edit.** On a terminal that shows pictures, typing and selecting send about 60% more image data per edit than 0.38.3, because the new default code font (JetBrainsMono Nerd Font, 14 pt) has taller rows. Scrolling and everything else measured the same.
+- **Dialogs that would lose work wait 300 ms.** After one appears, its button is dimmed; press again once it lights. Esc and Cancel act at once. An older Cellix window answers these dialogs only by their buttons and Esc. Known limitation (to-do #138): a few timing cases aren't covered yet, such as a hidden terminal and a click in the same moment as a resize.
+- **Known problem: a late key on a very busy machine.** In our tests under heavy load, a key pressed right after changing the font or interface size, or while the palette was open, was sometimes answered late or not at all. Press it again if that happens. We are still looking for the cause.
+
+### Added
+- **Ports.** A Ports tab lists the ports an SSH workspace forwards to this Mac, with **Open** and **Stop** on each. Open is dimmed, with its reason ("nothing listens on 8080 yet"), until something listens on the port, and a number is never cut short, however narrow the pane. Stop frees the port for reuse.
+- **Open files on your computer from a workspace on another machine.** Right-click a file or folder in the Explorer for **Reveal in Finder**, **Open with Default App**, **Open in Browser** and **Download…**: Cellix copies it down, with a progress banner and **Cancel**, and opens or shows it here (a copy over 2 GiB says so and stops). A copy that opens is read-only and says it is a copy, so edits to it aren't mistaken for edits on the server; on a Mac it carries the "downloaded from the internet" mark, and scripts, installers and link files (`.webloc`, `.fileloc`, `.command` and the like) are shown rather than run. A folder comes with its shape; links, sockets and names this computer can't keep are left out, with how many.
+- **Drop files onto a remote workspace to upload them.** Files from this computer go up one at a time to the folder the Explorer is on, with progress and **Cancel**, up to 512 MiB each. They never replace a file, nothing shows under the real name until the upload is whole, and a folder reached through a link is refused.
+- **Every notification says what it wants.** A pill names it: amber **APPROVE** (leave to run something, or a plan), amber **ANSWER** (a question), red **FAILED**, green **DONE**, in Notifications, Desktop's inbox and each agent's tab. Everything that needs you is amber now, and red means a failure only.
+- **Every agent's helpers are listed and open.** A helper has its row from the moment it starts, a press opens it, and its permission question can be answered in place, in Desktop's Agents layout too.
+- **Restart a workspace server yourself.** `cellix server ls` lists the servers on the machine (folder, version, windows, agents, memory, uptime); `cellix server restart [FOLDER | --all]` and `cellix server stop` steps one down, keeping its sessions and unsaved edits, and starts the installed Cellix; **Server: Restart Workspace Server** in the palette does it for the window's folder. One that has hung is ended only when you confirm (or pass `--force`), and the windows follow the new server.
+- **Chromium in Desktop's browser (macOS).** A full Chromium in each tab, with Chrome extensions (from the Chrome Web Store or unpacked) in local workspaces. Agents use it as before with your approval and now also emulate a device and capture the full page or one element; you see the agent's cursor and can interrupt its input at once; a development site you approve is remembered for that project and machine. Desktop must be the signed package to show pages.
+- **Ctrl+click and Cmd+click in Desktop's shell panel** open the file a path names (at `path:line`) or the page an address names, and the pointer shows the hand wherever Cellix asks for it.
+- **Notifications reach the window you were last in,** and the inbox is shared by every window.
+- **Settings are grouped by who owns them** (this window, this workspace, this machine), each client chooses its own code font, and shortcuts stay with the client.
+- `cellix todo show N [--json]` prints a to-do whole: state, owner, priority, sub-tasks and description.
+- A terminal says "Starting the workspace server…" instead of a blank screen while a server starts, and waits up to a minute for one that is slow, as on a busy machine or after an update.
+- A workspace server ends by itself when its folder is deleted or moved.
+- `cellix agent` and the hooks work from a linked git worktree.
+- **Windows see each other (#108).** A quiet note in the status bar says when the workspace is open in other windows ("Also open in Desktop on studio"), so an edit arriving from another window isn't a surprise; where there is less room it shortens a phrase at a time rather than being cut mid-word.
+- **Restart Workspace Server in Desktop (#116).** It is on a workspace row's menu and in Connection details; it runs the restart over the machine's own connection, local or SSH, and the window rejoins the new server. A server that doesn't answer is ended only after you confirm, in a dialog that says its unsaved edits will be lost; a restart that fails gives the reason and the exact command, with **Copy Command**.
+- **Ctrl+1 to Ctrl+8 show the first eight tabs, Ctrl+9 the last (#139).** In the side pane when it has the focus, else in the file's tabs; where a terminal reports Ctrl+digits (kitty's keyboard protocol), and in Desktop. Terminals that send Ctrl+3 and Ctrl+4 as Escape and split keep doing so.
+- **Clicks after a resize land where you pressed.** Over a slow SSH link or a busy machine, a terminal's late answer about its cell size is now used, not dropped for a guess, so a click lands on the line you pressed.
+- **Agents can emulate a device in the browser (#117).** Viewport, colour scheme, phone and touch; they can capture a page and sweep it across sizes. A marker on the tab shows it, with Clear to undo. Emulation of size, touch, pixel ratio, CPU and network holds between actions.
+- **Desktop offers its own Cellix to an older server (#109).** When a workspace's server is an older Cellix than Desktop's own, its bar offers Desktop's Cellix; one press restarts the server into it, keeping your sessions, and an older Cellix window reconnecting no longer brings the old server back.
+
+### Changed
+- Needs-you signs are amber everywhere (the bell, filters, chips, workspace tiles, tab dots), and Compass's failures use the failure red.
+- A terminal's Find draws its match clear of the Find bar, zoomed or in a short terminal too.
+- Reading a to-do with `cellix todo describe N` no longer clears its description; `describe N ""` does.
+- The terminal's keys typed just after resizing a window on a Mac are read at once, not at the next key.
+- **What changed is blue.** Modified files and changes read in a blue (a deepened VS Code blue in light, a lighter one in dark) apart from the amber of what needs you, in the Explorer, Changes, the worktree count and the gutter; it reads at 4.5 to 1 on a picked row in both themes. What used the modified colour for a warning keeps the yellow.
+
+### Fixed
+- A file sent to Cellix with kitty's file transfer arrives whole on a busy machine. A packet whose first byte was read on its own was taken as keys, and the transfer was refused ("sent 8322 of 12418 bytes").
+- A workspace server that stops ends the git it was running to read a file's history, and a Cellix whose terminal hangs up ends its own; on a slow machine one could run on for half a minute. A file's history now gives up after 20 seconds.
+- Restarting a workspace server on a very busy machine no longer leaves the window on the old server: the restart waits for the new one to be ready.
+- The status bar's items at the right end line up with its words, 40 px apart, each lit chip the same height; a stopped server's bar keeps no room for what it doesn't show.
+- Settings' font pickers open from the control that opens them.
+- A close of a file in one window no longer takes a split with it in another window, and Don't Save in a Quit question throws away only the edits it asked about.
+- A stopped forward leaves the list once SSH has cancelled it, and gives its port back; about 15 open-and-stop cycles no longer made the next fail.
+- Desktop follows a workspace server that restarts, instead of saying the session ended, and offers **Start again** in the same SSH folder when the original server has stopped.
+- An SSH workspace keeps its identity and retries an interrupted stream after an outage.
+- A shell nobody used is ended by itself only once its folder is gone and it shows no sign of work; any other is left running, listed by `cellix server ls` under the folder that went and ended by `cellix server stop FOLDER`.
+- A hung server is found from its socket and replaced only once confirmed, and only a Cellix process of yours is ever signalled.
+- Test servers that outlived their tests and left the machine slow are ended.
+
 ## [0.38.3] - 2026-12-16
 
 ### Fixed

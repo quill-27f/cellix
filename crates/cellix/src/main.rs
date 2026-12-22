@@ -1963,7 +1963,11 @@ fn main() -> ExitCode {
         }
     }
     let attaching = options.runtime.is_some();
-    match cellix::run(options) {
+    let ran = cellix::run(options);
+    // The gits it read with end with it: each runs in a group of its own, which a terminal's
+    // hang-up never reaches (the Compass test's second tab, 0.39).
+    cellix_review::end_helpers();
+    match ran {
         Err(e) if embedded => {
             // A fresh launch never asked for a particular runtime. Failure to
             // open its terminal or contact its server says nothing about whether

@@ -9,6 +9,14 @@ use super::*;
 use crate::give::{GiveTo, Giving};
 use cellix_review::todos as store;
 
+/// One row of the ▾'s menu: who, their mark, whether their tab is free, and the giving.
+pub(super) struct GiverRow {
+    label: String,
+    icon: (Icon, Rgb),
+    note: Option<&'static str>,
+    to: GiveTo,
+}
+
 /// What a split button's words say and give to with one press.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct GiveDefault {
@@ -105,74 +113,118 @@ impl App {
         changed
     }
 
-    /// The ▾'s menu: each agent's open tab, with whether it's free; a new one of each agent
-    /// installed; and, with a harness approved, its lead, which picks the role, and each role
-    /// of its own with whether its tab is free.
-    pub(super) fn give_items(&self, giving: &Giving) -> Vec<MenuItem> {
+    /// Who the ▾'s menu offers, in headed groups: each agent's open tab, with whether it's
+    /// free; a new one of each agent installed; and, with a harness approved, its lead, which
+    /// picks the role, and each role of its own with whether its tab is free. The menu here and
+    /// a state window's (`state_givers`) are both made from it.
+    pub(super) fn givers(&self) -> Vec<(&'static str, Vec<GiverRow>)> {
         let theme = &self.view.theme;
-        let mut items = Vec::new();
-        let tabs: Vec<usize> = (0..self.dock.sessions.len())
+        let mut groups = Vec::new();
+        let tabs: Vec<GiverRow> = (0..self.dock.sessions.len())
             .filter(|i| {
                 let s = &self.dock.sessions[*i];
                 s.agent() && !s.exited && !s.browser
             })
+            .map(|index| {
+                let session = &self.dock.sessions[index];
+                let icon = session.icon();
+                GiverRow {
+                    label: self.dock.session_label(index),
+                    icon: (icon, crate::dock::icon_colour(icon, theme)),
+                    note: Some(super::setup_ui::tab_word(session)),
+                    to: GiveTo::Tab(session.serial()),
+                }
+            })
             .collect();
         if !tabs.is_empty() {
-            items.push(MenuItem::heading("Open tabs"));
-        }
-        for index in tabs {
-            let session = &self.dock.sessions[index];
-            let icon = session.icon();
-            let colour = crate::dock::icon_colour(icon, theme);
-            let to = GiveTo::Tab(session.serial());
-            items.push(
-                MenuItem::new(
-                    self.dock.session_label(index),
-                    MenuAction::Give(giving.clone(), to),
-                )
-                .icon(icon, colour)
-                .note(super::setup_ui::tab_word(session)),
-            );
+            groups.push(("Open tabs", tabs));
         }
         // Agents only: a terminal takes no to-do.
-        let installed: Vec<&crate::agents::Offered> = (self.agents.installed_agents().iter())
+        let installed: Vec<GiverRow> = (self.agents.installed_agents().iter())
             .filter(|o| o.program != crate::agents::SHELL.1 && o.name != crate::agents::SHELL.0)
+            .map(|offered| GiverRow {
+                label: offered.name.clone(),
+                icon: crate::agents::mark(crate::agents::like_of(offered), theme),
+                note: None,
+                to: GiveTo::New(offered.program.clone()),
+            })
             .collect();
         if !installed.is_empty() {
-            items.push(MenuItem::heading("New"));
-        }
-        for offered in installed.iter().copied() {
-            let (icon, colour) = crate::agents::mark(crate::agents::like_of(offered), theme);
-            let to = GiveTo::New(offered.program.clone());
-            items.push(
-                MenuItem::new(offered.name.clone(), MenuAction::Give(giving.clone(), to))
-                    .icon(icon, colour),
-            );
+            groups.push(("New", installed));
         }
         #[cfg(unix)]
         if let Some(roles) = self.harness_roles() {
-            items.push(MenuItem::heading("Harness"));
-            items.push(
-                MenuItem::new("The lead", MenuAction::Give(giving.clone(), GiveTo::Lead))
-                    .icon(Icon::Harness, theme.text.fg)
-                    .note("picks the role"),
-            );
+            let mut rows = vec![GiverRow {
+                label: "The lead".into(),
+                icon: (Icon::Harness, theme.text.fg),
+                note: Some("picks the role"),
+                to: GiveTo::Lead,
+            }];
             for (stem, name, program) in roles {
                 let word = self.role_tab(&stem, false).map_or("not open", |i| {
                     super::setup_ui::tab_word(&self.dock.sessions[i])
                 });
-                let (icon, colour) = crate::agents::mark(program, theme);
-                items.push(
-                    MenuItem::new(name, MenuAction::Give(giving.clone(), GiveTo::Role(stem)))
-                        .icon(icon, colour)
-                        .note(word),
-                );
+                rows.push(GiverRow {
+                    label: name,
+                    icon: crate::agents::mark(program, theme),
+                    note: Some(word),
+                    to: GiveTo::Role(stem),
+                });
+            }
+            groups.push(("Harness", rows));
+        }
+        groups
+    }
+
+    /// The ▾'s menu, of `givers`; with no one to give to, the way to set an agent up.
+    pub(super) fn give_items(&self, giving: &Giving) -> Vec<MenuItem> {
+        let mut items = Vec::new();
+        for (heading, rows) in self.givers() {
+            items.push(MenuItem::heading(heading));
+            for row in rows {
+                let mut item = MenuItem::new(row.label, MenuAction::Give(giving.clone(), row.to))
+                    .icon(row.icon.0, row.icon.1);
+                if let Some(note) = row.note {
+                    item = item.note(note);
+                }
+                items.push(item);
             }
         }
         if items.is_empty() {
             items.push(MenuItem::new("Set Up an Agent…", MenuAction::SetUpAgents));
         }
         items
+    }
+
+    /// Who a state window's Compass offers Give to (1.40): the one press of its words, and its
+    /// ▾'s menu, as this window's own.
+    pub(crate) fn state_givers(&self) -> cellix_wire::compass::Givers {
+        let wire = |to: GiveTo| match to {
+            GiveTo::Tab(serial) => cellix_wire::compass::GiveTo::Tab(serial),
+            GiveTo::New(program) => cellix_wire::compass::GiveTo::New(program),
+            GiveTo::Lead => cellix_wire::compass::GiveTo::Lead,
+            GiveTo::Role(stem) => cellix_wire::compass::GiveTo::Role(stem),
+        };
+        let default = self.give_default().map(|d| cellix_wire::compass::Giver {
+            label: d.label,
+            icon: d.icon.map(|(icon, _)| icon),
+            note: None,
+            to: wire(d.to),
+        });
+        let groups = (self.givers().into_iter())
+            .map(|(heading, rows)| {
+                let rows = (rows.into_iter())
+                    .map(|row| cellix_wire::compass::Giver {
+                        label: row.label,
+                        icon: Some(row.icon.0),
+                        note: row.note.map(str::to_string),
+                        to: wire(row.to),
+                    })
+                    .collect();
+                (heading.to_string(), rows)
+            })
+            .collect();
+        cellix_wire::compass::Givers { default, groups }
     }
 
     /// The approved harness's roles that take work in sessions of their own, by their file's
@@ -224,7 +276,7 @@ impl App {
 
     /// What Give came to, where it was pressed: under To assign on Manage harness, else on
     /// the status bar.
-    fn say_given(&mut self, said: String, problem: bool) {
+    pub(super) fn say_given(&mut self, said: String, problem: bool) {
         let quiet = self.nothing_over();
         match &mut self.setup_page {
             Some(page) if page.manage.is_some() && quiet => {
@@ -236,7 +288,11 @@ impl App {
 
     /// The giving, without the saying: a to-do from a recommendation first where that's what's
     /// given, then to an agent's tab, a new agent, or the harness.
-    fn give_now(&mut self, giving: Giving, to: GiveTo) -> Result<Option<String>, String> {
+    pub(super) fn give_now(
+        &mut self,
+        giving: Giving,
+        to: GiveTo,
+    ) -> Result<Option<String>, String> {
         let id = match giving {
             Giving::Todo(id) => id,
             Giving::Brief(project, rec) => match self.brief_todo(&project, &rec)? {

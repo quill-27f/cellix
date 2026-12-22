@@ -286,6 +286,73 @@ fn font_picker_opens_on_the_current_choice() {
     }
 }
 
+/// Settings' font pickers drop from the control that opened them, as VS Code's Settings'
+/// dropdowns do: at its right edge, the field on the row under it, or, where the list
+/// wouldn't fit under it, the list's last row on the row above it. They stood at the window's
+/// top, over the page's own search, so the two read as two fields, ~600 px from Font family
+/// (ui-expert, 0.39). In the shorter window Font size stands low, and its list goes above.
+/// Each lists 8 rows at most, is as wide as its words need, not the palette's 64 columns, and
+/// its control's button has the field's line while it's open, and only then.
+#[test]
+fn settings_font_pickers_drop_from_their_control() {
+    use super::Overlay;
+    // Its button, on its row and in its place, with the line the picker's field has.
+    let ringed = |app: &App, at: Rect| {
+        let focus = app.view.theme.focus;
+        let unit = cellix_render::UNIT;
+        screen(app).paint.iter().any(|paint| {
+            matches!(paint, cellix_render::Paint::Panel { bounds, border: Some(b), .. }
+                if *b == focus
+                    && bounds.y >= i32::from(at.y) * unit
+                    && bounds.y < i32::from(at.bottom()) * unit
+                    && bounds.x >= i32::from(at.x) * unit
+                    && bounds.x + bounds.w <= i32::from(at.right() + 1) * unit)
+        })
+    };
+    for (rows, control, hint, above) in [
+        (48, Control::FontFamily, "Choose a monospace font", false),
+        (48, Control::FontSize, "Font size in points", false),
+        (34, Control::FontSize, "Font size in points", true),
+    ] {
+        let (dir, _) = project();
+        let mut app = App::new(dir.path().to_path_buf(), (120, rows));
+        app.set_measure(std::rc::Rc::new(cellix_render::FontMeasure::new(17, 36)));
+        app.run(Command::OpenSettings);
+        let at = place(&app, control.clone());
+        assert!(!ringed(&app, at), "no ring before");
+        click(&mut app, at);
+        let Overlay::Palette(palette) = &app.view.overlay else {
+            panic!("{control:?} opens its picker");
+        };
+        let shown = palette.shown(app.palette_screen());
+        let row = screen(&app).row_text(shown.y);
+        assert!(row.contains(hint), "its field first: {row:?}");
+        assert_eq!(shown.right(), at.right(), "at {control:?}'s right edge");
+        let under = shown.y == at.bottom();
+        let over = shown.bottom() == at.y;
+        assert!(
+            under || over,
+            "{control:?} at {at:?}, its picker at {shown:?}"
+        );
+        assert_eq!(
+            over, above,
+            "{control:?} at {at:?} in {rows} rows: {shown:?}"
+        );
+        assert!(shown.bottom() <= app.sheet_area().bottom(), "{shown:?}");
+        assert!(
+            shown.h <= 8 + 2,
+            "8 rows at most under its field: {shown:?}"
+        );
+        if control == Control::FontSize {
+            let need = (hint.len() as u16 + 6).max(at.w);
+            assert_eq!(shown.w, need, "as wide as its hint needs");
+        }
+        assert!(ringed(&app, at), "{control:?} lit while its picker is open");
+        app.handle(Event::Key(KeyEvent::plain(cellix_input::Key::Esc)));
+        assert!(!ringed(&app, at), "and not once it's closed");
+    }
+}
+
 #[test]
 fn appearance_explains_the_fonts_on_cells_and_the_pixel_fallback() {
     let (dir, mut app) = project();

@@ -1252,10 +1252,12 @@ fn test_home(command: &mut CommandBuilder, dir: &Path) {
 /// Cellix takes none in the first 300 ms its buttons stand (`DIALOG_ARM`).
 const READ: Duration = Duration::from_millis(400);
 
-/// The binary waits 300 ms before an answer that loses work: n at once, the moment Save
-/// changes? shows, dims Don't Save and leaves the question up; n after the wait closes the
-/// tab without saving. The unit tests run at no wait unless they ask for it, so this is the
-/// binary's own (claude-2's rule for Codex's recheck of ad643bff).
+/// The binary waits 300 ms before an answer that loses work: an n sent with the Ctrl+W that
+/// asks Save changes?, so before the question can have stood 300 ms however late this test
+/// sees it, leaves the question up and the file as it was; n after the wait closes the tab
+/// without saving. The unit tests run at no wait unless they ask for it, so this is the
+/// binary's own (claude-2's rule for Codex's recheck of ad643bff). An n sent once the test
+/// saw the question came 300 ms late on a loaded machine, and rightly answered.
 #[test]
 #[cfg(unix)]
 fn an_answer_that_loses_work_waits_300_ms_in_the_binary() {
@@ -1264,39 +1266,19 @@ fn an_answer_that_loses_work_waits_300_ms_in_the_binary() {
     screen.wait_for("hello from a file");
     screen.send(b"x");
     screen.wait_for("xhello from a file");
-    let colour = |screen: &Screen| {
-        let (column, row) = cell_of(screen, "Don't Save")?;
-        let parser = screen.parser.lock().unwrap();
-        parser
-            .screen()
-            .cell(row - 1, column - 1 + 3)
-            .map(|c| c.fgcolor())
-    };
-    screen.send(b"\x17"); // Ctrl+W
+    let file = || std::fs::read_to_string(dir.path().join("hello.txt")).unwrap();
+    screen.send(b"\x17n"); // Ctrl+W, and n in the same write
     screen.wait_for("Don't Save");
-    let before = colour(&screen);
-    screen.send(b"n");
-    let deadline = Instant::now() + Duration::from_millis(280);
-    let mut dimmed = false;
-    while Instant::now() < deadline {
-        if colour(&screen).is_some_and(|c| Some(c) != before) {
-            dimmed = true;
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(dimmed, "Don't Save never dimmed:\n{}", screen.contents());
+    std::thread::sleep(READ);
     assert!(
         screen.contents().contains("Don't Save"),
-        "n at once answered"
+        "n at once answered:\n{}",
+        screen.contents()
     );
-    std::thread::sleep(READ);
+    assert_eq!(file(), "hello from a file\n");
     screen.send(b"n");
     screen.wait_gone("Don't Save");
-    assert_eq!(
-        std::fs::read_to_string(dir.path().join("hello.txt")).unwrap(),
-        "hello from a file\n"
-    );
+    assert_eq!(file(), "hello from a file\n");
     screen.send(b"\x11");
     screen.wait_exit();
 }
@@ -4293,6 +4275,8 @@ fn pty_agents_start_and_message_each_other_through_the_socket() {
         screen.wait_for("An agent wants to start fake-agent");
         // Allow is the last of the card's buttons, after Always Allow Here.
         screen.wait_for("Always Allow Here");
+        // A card takes no press in its first 300 ms (0.39.2).
+        std::thread::sleep(READ);
         let contents = screen.contents();
         let row = contents
             .lines()
@@ -4501,6 +4485,8 @@ fn agents_keep_talking_after_the_cellix_hangs_up() {
     let started = std::thread::scope(|scope| {
         let starting = scope.spawn(|| agent(&["run", "--name", "lead", lead_path.as_str()]));
         screen.wait_for("Always Allow Here");
+        // A card takes no press in its first 300 ms (0.39.2).
+        std::thread::sleep(READ);
         let contents = screen.contents();
         let row = contents
             .lines()
@@ -4633,6 +4619,8 @@ fn pty_an_agent_that_puts_its_name_aside_starts_one_of_the_persons() {
     let started = std::thread::scope(|scope| {
         let starting = scope.spawn(|| agent(&["run", "--name", "lead", starter.as_str()]));
         screen.wait_for("Always Allow Here");
+        // A card takes no press in its first 300 ms (0.39.2).
+        std::thread::sleep(READ);
         let contents = screen.contents();
         let row = contents
             .lines()
@@ -10935,6 +10923,8 @@ fn pty_an_acp_agent_is_started_asked_and_allowed_in_its_tab() {
     screen.wait_for("Enter to send");
     screen.send(b"please edit the notes\r");
     screen.wait_for("wants to edit notes.txt");
+    // A card takes no press in its first 300 ms (0.39.2).
+    std::thread::sleep(READ);
     let contents = screen.contents();
     let (row, line) = contents
         .lines()
@@ -12370,4 +12360,79 @@ fn setup_and_manage_start_one_project_lead_through_a_slow_sign_in() {
         screen.close();
         screen.wait_exit();
     }
+}
+
+/// A Cellix hung up on leaves none of its gits running. Each git it reads with runs in a
+/// group of its own, which a terminal's hang-up never reaches: Desktop's second tab, disconnected,
+/// left its `git rev-parse` running past `Served`'s 30 s, and the test failed about half the time
+/// under load (claude-2, a 0.39 release blocker). With no server, so every git is its own.
+#[cfg(unix)]
+#[test]
+fn a_cellix_hung_up_on_leaves_none_of_its_gits_running() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    fs::write(root.join("a.txt"), "a\n").unwrap();
+    let fake = tempfile::tempdir().unwrap();
+    let file = fake.path().join("pids");
+    // A git that hangs where the tab's did, saying its pid; any other is the real one.
+    let git = fake.path().join("git");
+    fs::write(
+        &git,
+        format!(
+            "#!/bin/sh\ncase \"$*\" in\n*'rev-parse --verify -q HEAD'*) echo $$ >> '{}'; exec sleep 60 ;;\nesac\nexec /usr/bin/git \"$@\"\n",
+            file.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+    let pids = || -> Vec<i32> {
+        (fs::read_to_string(&file).unwrap_or_default().lines())
+            .filter_map(|line| line.trim().parse().ok())
+            .collect()
+    };
+    // SAFETY: signal 0 only asks whether the process is there.
+    let alive = |pid: i32| unsafe { libc::kill(pid, 0) == 0 };
+    /// Ends what the stand-in left, the test failing or not.
+    struct Strays(PathBuf);
+    impl Drop for Strays {
+        fn drop(&mut self) {
+            for pid in (fs::read_to_string(&self.0).unwrap_or_default().lines())
+                .filter_map(|line| line.trim().parse::<i32>().ok())
+            {
+                // SAFETY: only the stand-in's own sleeps, by the pids they wrote.
+                unsafe { libc::kill(pid, libc::SIGKILL) };
+            }
+        }
+    }
+    let _strays = Strays(file.clone());
+    let mut path = vec![fake.path().to_path_buf()];
+    path.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    let path = std::env::join_paths(path).unwrap();
+    let env = [
+        ("PATH", Path::new(&path)),
+        ("CELLIX_NO_BROKER", Path::new("1")),
+    ];
+    let mut screen = Screen::start_with(&root, &[], &env);
+    let deadline = Instant::now() + WAIT;
+    while pids().is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "no git asked: {}",
+            screen.story()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    screen.close();
+    screen.wait_end();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while pids().into_iter().any(alive) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let left: Vec<i32> = pids().into_iter().filter(|&pid| alive(pid)).collect();
+    assert!(left.is_empty(), "its gits run on after it: {left:?}");
 }
