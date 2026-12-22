@@ -2113,11 +2113,29 @@ fn a_refused_approval_is_told_from_none_on_the_page_and_in_give() {
     let mut app = App::new(root.clone(), (150, 60));
     app.run(Command::SetupProjectHarness);
     let text = words(&app);
+    // The fact, then why and the way on, which names no command and no button's words (the
+    // ui-expert's review of #163's pictures); its tag says so too, not that nothing was
+    // approved.
+    // Read without the marks the screen's text has at a row's edge (private-use glyphs), so
+    // a sentence that wraps reads whole wherever it breaks.
+    let plain: String = text
+        .chars()
+        .filter(|c| !matches!(u32::from(*c), 0xE000..=0xF8FF | 0xF0000..=0x10FFFF))
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     assert!(
-        text.contains("This workspace's approval can't be used: the folder's disk ID changed"),
-        "{text}"
+        plain.contains(
+            "The approval for invoice-import can't be used. The folder's disk ID changed since \
+             it was approved, which a Mac restart can do, so Cellix can't tell it's the same \
+             folder. Set it aside at the foot, then approve the harness again."
+        ),
+        "{plain}"
     );
-    assert!(text.contains("cellix harness set-aside"), "{text}");
+    assert!(!text.contains("cellix harness set-aside"), "{text}");
+    assert!(text.contains("Approval can't be used"), "{text}");
+    assert!(!text.contains("Draft saved, not approved"), "{text}");
     key(&mut app, Key::Esc);
 
     // Give: the harness is offered, and choosing it says why it can't take the work.
@@ -2135,6 +2153,174 @@ fn a_refused_approval_is_told_from_none_on_the_page_and_in_give() {
     assert!(
         said.starts_with("Not given to the harness: this workspace's approval can't be used: the folder's disk ID changed"),
         "{said}"
+    );
+    crate::harness_revisions::as_before_a_restart();
+}
+
+/// A recorded approval that can't be matched to its folder is set aside from the Review with
+/// one press, in Approve's place, which asks in the foot first: Enter there cancels, as its
+/// Cancel has the keyboard, and no letter arms it. Set aside, the record is kept with the
+/// others removed, and the harness is approved again (#163).
+#[test]
+fn a_refused_approval_is_set_aside_with_one_press_and_approved_again() {
+    let _home = Home::new();
+    let (_dir, root) = project();
+    let proposal = harness::preview(
+        "Check the calibration",
+        &["engineering"],
+        &["A passing check"],
+        Some("claude"),
+    )
+    .unwrap();
+    harness::save(&root, &proposal).unwrap();
+    let history = crate::harness_revisions::History::read(&root).unwrap();
+    crate::harness_setup::activate(&root, &history, proposal).unwrap();
+    crate::harness_revisions::as_after_a_restart(&root);
+    let words = |app: &App| {
+        screen(app)
+            .text()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let mut app = App::new(root.clone(), (150, 60));
+    app.run(Command::SetupProjectHarness);
+    let text = words(&app);
+    assert!(text.contains("[Set aside old approval]"), "{text}");
+    assert!(!text.contains("[Approve]"), "{text}");
+    let asked = "Set aside the old approval for invoice-import?";
+    // No letter arms it.
+    typed(&mut app, "sS");
+    assert!(!words(&app).contains(asked));
+    // It has the keyboard, as the only way on; Enter there only asks, and Enter at the
+    // question cancels, its Cancel having the keyboard.
+    assert_eq!(app.setup_page.as_ref().unwrap().focus, Some(Hit::SetAside));
+    key(&mut app, Key::Enter);
+    let text = words(&app);
+    assert!(text.contains(asked), "{text}");
+    assert!(
+        text.contains(
+            "The old record is kept with removed harnesses, and nothing in it is trusted. Any \
+             agent it gave work to must have stopped. Then approve the harness again."
+        ),
+        "{text}"
+    );
+    key(&mut app, Key::Enter);
+    assert!(!words(&app).contains(asked));
+    assert!(
+        crate::harness_revisions::refusal(&root).is_some(),
+        "cancelled: still there"
+    );
+    // Confirmed: set aside, and approved again.
+    press(&mut app, "[Set aside old approval]");
+    press(&mut app, "[Set aside]");
+    let text = words(&app);
+    assert!(
+        text.contains(
+            "The old approval is set aside, kept with removed harnesses. Approve the harness again."
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("can't be used"), "{text}");
+    assert!(crate::harness_revisions::refusal(&root).is_none());
+    press(&mut app, "[Approve]");
+    let text = words(&app);
+    assert!(text.contains("Approved."), "{text}");
+    let history = crate::harness_revisions::History::read(&root).unwrap();
+    assert_eq!(history.revisions.len(), 1);
+    crate::harness_revisions::as_before_a_restart();
+}
+
+/// A workspace whose recorded approval is one from before #163, read as after a restart: the
+/// Review opened on it, with Set aside old approval in Approve's place.
+fn refused_review() -> (Home, TempDir, PathBuf, App) {
+    let home = Home::new();
+    let (dir, root) = project();
+    let proposal = harness::preview(
+        "Check the calibration",
+        &["engineering"],
+        &["A passing check"],
+        Some("claude"),
+    )
+    .unwrap();
+    harness::save(&root, &proposal).unwrap();
+    let history = crate::harness_revisions::History::read(&root).unwrap();
+    crate::harness_setup::activate(&root, &history, proposal).unwrap();
+    crate::harness_revisions::as_after_a_restart(&root);
+    let mut app = App::new(root.clone(), (150, 60));
+    app.run(Command::SetupProjectHarness);
+    (home, dir, root, app)
+}
+
+/// A double click on Set aside old approval asks with its first click, and its second, which
+/// lands on Set aside, doesn't set the approval aside: it's said, and the question stays for
+/// a press of its own (claude-review's review of the press).
+#[test]
+fn a_double_click_never_sets_an_approval_aside() {
+    let (_home, _dir, root, mut app) = refused_review();
+    let grid = screen(&app);
+    let (start, y) = place(&grid, "[Set aside old approval]");
+    // Its right end, where the question's Set aside stands once it's asked.
+    let x = start + "[Set aside old approval]".chars().count() as u16 - 3;
+    click(&mut app, (x, y));
+    let grid = screen(&app);
+    let (confirm, row) = place(&grid, "[Set aside]");
+    assert_eq!(row, y, "{}", grid.text());
+    assert!((confirm..confirm + 11).contains(&x), "{}", grid.text());
+    click(&mut app, (x, y));
+    assert!(
+        crate::harness_revisions::refusal(&root).is_some(),
+        "set aside by a double click"
+    );
+    let text = screen(&app)
+        .text()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(text.contains("it takes a press of its own"), "{text}");
+    assert!(
+        text.contains("Set aside the old approval for invoice-import?"),
+        "{text}"
+    );
+    // A press of its own, later, does.
+    app.view.last_click = None;
+    click(&mut app, (x, y));
+    assert!(crate::harness_revisions::refusal(&root).is_none());
+    crate::harness_revisions::as_before_a_restart();
+}
+
+/// Set aside, pressed before the question has stood there `DIALOG_ARM`, isn't taken, as other
+/// answers that lose something aren't; pressed after, it is.
+#[test]
+fn set_aside_waits_until_its_question_has_stood() {
+    let (_home, _dir, root, mut app) = refused_review();
+    app.arm_dialogs();
+    let clock = app.stop_clock();
+    press(&mut app, "[Set aside old approval]");
+    app.view.last_click = None;
+    press(&mut app, "[Set aside]");
+    assert!(
+        crate::harness_revisions::refusal(&root).is_some(),
+        "set aside too soon"
+    );
+    clock.advance(crate::app::DIALOG_ARM);
+    app.view.last_click = None;
+    press(&mut app, "[Set aside]");
+    assert!(crate::harness_revisions::refusal(&root).is_none());
+    crate::harness_revisions::as_before_a_restart();
+}
+
+/// Enter in the box for why, which answers Manage's questions, never sets an approval aside,
+/// wherever the keyboard was left.
+#[test]
+fn enter_in_the_box_for_why_never_sets_an_approval_aside() {
+    let (_home, _dir, root, mut app) = refused_review();
+    press(&mut app, "[Set aside old approval]");
+    app.setup_page.as_mut().unwrap().focus = Some(Hit::Field(crate::setup_page::Field::Reason));
+    key(&mut app, Key::Enter);
+    assert!(
+        crate::harness_revisions::refusal(&root).is_some(),
+        "set aside by Enter in the box"
     );
     crate::harness_revisions::as_before_a_restart();
 }

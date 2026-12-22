@@ -55,6 +55,13 @@ impl App {
         #[cfg(unix)]
         {
             page.refused = crate::harness_revisions::refusal(&root);
+            page.set_aside = page.refused.is_some()
+                && matches!(crate::harness_revisions::unmatched(&root), Ok(Some(_)));
+            // The only way on has the keyboard: Enter there only asks, and the question's
+            // Cancel has it then.
+            if page.set_aside && page.step == Step::Review {
+                page.focus = Some(SetupHit::SetAside);
+            }
         }
         // The first screen opens on the way recommended, ringed, so Enter takes it.
         if page.step == Step::Choose {
@@ -131,12 +138,57 @@ impl App {
         }
     }
 
+    /// Sets aside the recorded approval that can't be matched to its folder, as
+    /// `cellix harness set-aside` does, through the one function both use; then the Review
+    /// approves again. A refusal, as while a worker may still run, is said, and the question
+    /// stays.
+    fn confirm_set_aside(&mut self) {
+        let now = self.clock.now();
+        let arm = self.dialog_arm;
+        let Some(page) = &mut self.setup_page else {
+            return;
+        };
+        // A press too soon after the question, or the second click of a double click whose
+        // first asked it, is taken for one meant for the button that was there.
+        let stood = page
+            .asked_at
+            .is_some_and(|at| now.saturating_duration_since(at) >= arm);
+        if page.clicks > 1 || !stood {
+            page.note = Some((
+                "Not set aside: it takes a press of its own once it's asked. Press Set aside again.".into(),
+                true,
+            ));
+            return;
+        }
+        #[cfg(unix)]
+        let done = crate::harness_revisions::set_aside(&page.root).map_err(|e| e.to_string());
+        #[cfg(not(unix))]
+        let done: Result<std::path::PathBuf, String> = Err("Approval records need Unix".into());
+        match done {
+            Ok(_) => {
+                page.ask = None;
+                page.refused = None;
+                page.set_aside = false;
+                page.focus = Some(SetupHit::Approve);
+                page.note = Some((
+                    "The old approval is set aside, kept with removed harnesses. Approve the harness again.".into(),
+                    false,
+                ));
+            }
+            Err(why) => page.note = Some((format!("Not set aside: {why}."), true)),
+        }
+    }
+
     /// Makes the change the foot asked about, with the reason typed, and reads the harness
     /// again; a refusal is said, and the question stays to try again or cancel.
     fn confirm_manage(&mut self) {
         let Some(page) = &mut self.setup_page else {
             return;
         };
+        if page.ask == Some(Ask::SetAside) {
+            self.confirm_set_aside();
+            return;
+        }
         let (Some(ask), Some(manage)) = (page.ask.clone(), page.manage.clone()) else {
             return;
         };
@@ -1075,10 +1127,15 @@ impl App {
                     }
                     return true;
                 }
+                let clicks = self.count_click(mouse.x, mouse.y);
                 if let Some(page) = &mut self.setup_page {
                     page.focus = None;
+                    page.clicks = clicks;
                 }
                 self.use_setup_hit(hit);
+                if let Some(page) = &mut self.setup_page {
+                    page.clicks = 1;
+                }
             }
             MouseKind::ScrollUp | MouseKind::ScrollDown => {
                 let delta = if mouse.kind == MouseKind::ScrollUp {
@@ -1268,7 +1325,9 @@ impl App {
                 }
             }
             (Field::Objective, _) => self.use_setup_hit(SetupHit::Next),
-            (Field::Reason, _) => self.confirm_manage(),
+            // Its box answers Manage's questions; setting an approval aside takes its button.
+            (Field::Reason, _) if page.ask != Some(Ask::SetAside) => self.confirm_manage(),
+            (Field::Reason, _) => {}
             (Field::Criterion, step) => {
                 let typed = page
                     .criterion
@@ -1310,6 +1369,7 @@ impl App {
 
     /// What a press on the page does.
     fn use_setup_hit(&mut self, hit: SetupHit) {
+        let now = self.clock.now();
         let Some(page) = &mut self.setup_page else {
             return;
         };
@@ -1496,6 +1556,14 @@ impl App {
             }
             SetupHit::StartOver => self.ask_manage(Ask::StartOver),
             SetupHit::RemoveHarness => self.ask_manage(Ask::Remove),
+            // Asked in the foot, its Cancel with the keyboard: a press confirms, and no
+            // letter does (#163).
+            SetupHit::SetAside => {
+                page.ask = Some(Ask::SetAside);
+                page.asked_at = Some(now);
+                page.note = None;
+                page.focus = Some(SetupHit::CancelAsk);
+            }
             SetupHit::CancelAsk => {
                 page.ask = None;
                 page.start_after_move = false;

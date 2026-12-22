@@ -300,7 +300,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 645 if CELLS else 661
+SCENES_IN_ALL = 650 if CELLS else 666
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -3154,6 +3154,91 @@ exit 1
               expect="A guess: most recent commits")
 
 
+REFUSED_APPROVAL_SCENES = ["350-harness-approval-refused", "351-harness-approval-refused-72",
+                           "352-harness-set-aside-ask", "353-harness-set-aside-ask-72",
+                           "354-harness-set-aside-done"]
+
+
+def refused_approval_scenes(scratch, binary):
+    """The Review of a workspace whose approval can't be used (#163): why, under the page's
+    heading, and Set aside old approval in Approve's place; its question in the foot, wide
+    and at 72 columns; and the page once it's set aside, with Approve back. The record is
+    approved as the CLI approves, then its folder's entry is changed, as a folder replaced
+    since gives: a restart's own refusal, the disk identity, needs a record from 0.39 and a
+    device the folder no longer has, which no scene can make. The two say why in words of the
+    same length, in the same place."""
+    only = os.environ.get("TOUR_ONLY")
+    if only and not set(only.split(",")) & set(REFUSED_APPROVAL_SCENES):
+        return
+    import pty
+    import threading
+    root = os.path.join(scratch, "ledger")
+    os.makedirs(os.path.join(root, ".cellix"))
+    env = {**os.environ, "HOME": HOME}
+    cli = [os.path.abspath(binary), "harness"]
+    with open(os.path.join(root, ".cellix", "harness.json"), "wb") as proposal:
+        subprocess.run([*cli, "preview", "--objective", "Reconcile the ledger each night",
+                        "--criterion", "Every entry matches its invoice."],
+                       cwd=root, env=env, stdout=proposal, check=True)
+    # Approve asks on the terminal: answered there, as the person types it.
+    master, slave = pty.openpty()
+    said = bytearray()
+
+    def drain():
+        try:
+            while chunk := os.read(master, 8192):
+                said.extend(chunk)
+        except OSError:
+            pass  # The terminal's other end closed.
+
+    reader = threading.Thread(target=drain, daemon=True)
+    reader.start()
+    try:
+        os.write(master, b"approve\n")
+        approved = subprocess.run([*cli, "approve"], cwd=root, env=env, stdin=slave,
+                                  stderr=slave, stdout=subprocess.DEVNULL, timeout=15)
+    finally:
+        os.close(slave)
+        reader.join()
+        os.close(master)
+    if approved.returncode:
+        raise RuntimeError(said.decode(errors="replace"))
+    records = os.path.join(HOME, ".config", "cellix", "harness-revisions")
+    changed = 0
+    for name in os.listdir(records):
+        path = os.path.join(records, name)
+        if not name.endswith(".json"):
+            continue
+        with open(path) as f:
+            record = json.load(f)
+        if os.path.realpath(record.get("workspace", {}).get("path", "")) != os.path.realpath(root):
+            continue
+        for lasting in record.get("folders", {}).values():
+            lasting["birth"] = [1, 0]
+            changed += 1
+        with open(path, "w") as f:
+            json.dump(record, f)
+    if not changed:
+        raise RuntimeError(f"no folder entry for {root} in {records}")
+    review = [*command("Harness: Set up project"), ["until", "can't be used"],
+              ["until", "Set aside old approval"]]
+    for scene, size in [("350-harness-approval-refused", "150x44"),
+                        ("351-harness-approval-refused-72", "72x44")]:
+        shoot(scene, review, cwd=root, size=size, cellix=True, expect="Set aside old approval")
+    # Its question, which no letter answers and whose Set aside waits for a press of its own.
+    # The button is the last place that says it: the refusal above names it too.
+    ask = [*review, ["click", *FOOT("Set aside old approval")], ["until", "Set aside the old approval for"],
+           ["wait", 0.5]]
+    for scene, size in [("352-harness-set-aside-ask", "150x44"),
+                        ("353-harness-set-aside-ask-72", "72x44")]:
+        shoot(scene, ask, cwd=root, size=size, cellix=True, expect="Set aside the old approval for")
+    # Set aside, the last place that says it: the refusal and the question say it above.
+    # Last of the scenes, as it sets the record aside.
+    shoot("354-harness-set-aside-done",
+          [*ask, ["click", *FOOT("Set aside")], ["until", "The old approval is set aside"]],
+          cwd=root, size="150x44", cellix=True, expect="The old approval is set aside")
+
+
 def compass_scenes(scratch):
     """Compass: the sidebar's view of a workspace not tracked and of one that is, with an
     agent's note to answer; All projects in the layer above the workspaces, from the bar at
@@ -5890,6 +5975,7 @@ with scene_home.tour_root(binary) as made:
     shoot("230-project-harness-setup", [*command("Harness: Set up project"), ["until", question]],
           CODE_FILE, cwd=ROOT, size="150x44", expect=question)
     setup_scenes(scratch, binary)
+    refused_approval_scenes(scratch, binary)
     science_scene = "256-harness-science-strategy"
     if not os.environ.get("TOUR_ONLY") or science_scene in os.environ["TOUR_ONLY"].split(","):
         research = os.path.join(scratch, "baseline-study")

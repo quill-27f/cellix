@@ -6561,7 +6561,7 @@ restart has no entry, and only the device differs, it can't be told to be this f
 it's refused with that said, and `cellix harness set-aside`, the person's own word at a
 terminal as approval is, keeps it in `removed/` under a name no other kept record has,
 trusting nothing in it, refusing while a program of a binding may still run, so the
-harness is approved again. It says what doesn't match before it asks. A native session's
+harness is approved again. It says what doesn't match before it asks. The Review offers the same as one press where Approve would be, asked in the foot with its Cancel focused and armed by no letter, taken only from a single click or a key once the question has stood `DIALOG_ARM`, through the same function. A native session's
 program has ended only where its process is gone or another started in its place; a read
 that fails otherwise counts as running, and the boot time, which the clock moves, is no
 rule for it. An external one can't be seen, so only a binding that last changed before the

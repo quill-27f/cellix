@@ -16988,5 +16988,33 @@
     "title": "The harness page and Give tell an approval that can't be used from none, and say why (#163)",
     "test": "a_refused_approval_is_told_from_none_on_the_page_and_in_give",
     "passes": true
+  },
+  {
+    "id": "harness-set-aside-one-press",
+    "milestone": 22,
+    "title": "A refused approval is set aside from the Review with one press, then approved again (#163)",
+    "test": "a_refused_approval_is_set_aside_with_one_press_and_approved_again",
+    "passes": true
+  },
+  {
+    "id": "harness-set-aside-no-double-click",
+    "milestone": 22,
+    "title": "A double click never sets an approval aside: the second click lands where the question's Set aside appears (#163)",
+    "test": "a_double_click_never_sets_an_approval_aside",
+    "passes": true
+  },
+  {
+    "id": "harness-set-aside-armed",
+    "milestone": 22,
+    "title": "Set aside waits until its question has stood 300 ms, as other answers that lose something do (#163)",
+    "test": "set_aside_waits_until_its_question_has_stood",
+    "passes": true
+  },
+  {
+    "id": "harness-set-aside-not-by-reason-box",
+    "milestone": 22,
+    "title": "Enter in the box for why never sets an approval aside (#163)",
+    "test": "enter_in_the_box_for_why_never_sets_an_approval_aside",
+    "passes": true
   }
 ]
