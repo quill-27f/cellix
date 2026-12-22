@@ -59,6 +59,11 @@ pub fn append_comments(document: &str, comments: &[Comment]) -> String {
     out
 }
 
+// Every test build stands in a home of its own (#166).
+#[cfg(test)]
+#[path = "../../test_env.rs"]
+mod test_env;
+
 #[cfg(test)]
 mod tests {
     use super::*;

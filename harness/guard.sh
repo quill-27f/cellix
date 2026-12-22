@@ -67,6 +67,48 @@ done
 # CI runners are disposable and the probes below are macOS only.
 if [ -n "${CI:-}" ] || [ "$(uname)" != Darwin ]; then exec "$@"; fi
 
+# A job that runs tests, a test binary or an example never has the person's own home, cache,
+# data or config folder (#166). Run outside harness/x, with only TMPDIR set, a PTY test reopened
+# the person's recent folders, started debug brokers for them and took their routes, and wrote
+# their ide.json, state.json, recent.json and slow-frames.log; a lib test rewrote the Claude
+# Code plugin their Claude Code loads, and `harness/x snapshot`'s example added its workspace to
+# their recent folders. Every test build stands in a home of its own before its main
+# (crates/test_env.rs); this covers what starts without one, as an example or a doctest. A
+# cache a job already has under /tmp, as harness/x gives one, is kept; Cargo's and rustup's
+# homes, and Git's identity, stay the person's.
+runs_tests() {
+  case " $* " in *" test "*|*" nextest "*|*" --example "*|*" --examples "*) return 0 ;; esac
+  # A test binary or example named anywhere in the command, as `sh -c` runs one.
+  for word in "$@"; do
+    case $word in *target/*/deps/*|*target/*/examples/*) return 0 ;; esac
+  done
+  return 1
+}
+under_tmp() { case $1 in /tmp/*|/private/tmp/*) return 0 ;; *) return 1 ;; esac; }
+stand_in=""
+stand_in_home() {
+  if ! under_tmp "${XDG_CACHE_HOME:-}"; then
+    stand_in=$(mktemp -d /tmp/cxg.XXXXXX) || { echo "guard: no cache of the job's own" >&2; exit 2; }
+    export XDG_CACHE_HOME=$stand_in CELLIX_GUARD_OWN=$stand_in
+  fi
+  export TMPDIR=$XDG_CACHE_HOME
+  if ! under_tmp "${HOME:-}"; then
+    real=${HOME:-}
+    [ -n "${CARGO_HOME:-}" ] || [ ! -d "$real/.cargo" ] || export CARGO_HOME=$real/.cargo
+    [ -n "${RUSTUP_HOME:-}" ] || [ ! -d "$real/.rustup" ] || export RUSTUP_HOME=$real/.rustup
+    [ -n "${GIT_CONFIG_GLOBAL:-}" ] || [ ! -f "$real/.gitconfig" ] || export GIT_CONFIG_GLOBAL=$real/.gitconfig
+    export HOME=$XDG_CACHE_HOME/home
+  fi
+  export XDG_DATA_HOME=$HOME/.local/share XDG_CONFIG_HOME=$HOME/.config XDG_STATE_HOME=$HOME/.local/state
+  mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_STATE_HOME" || exit 2
+  # What would reach the person's own running Cellix, agent or Claude Code.
+  unset CELLIX_AGENT CELLIX_NAME CELLIX_HELD CELLIX_DESKTOP_PIXELS TERMINAL_BROWSER_TERMINAL_SOCKET \
+    CLAUDE_CONFIG_DIR CODEX_HOME
+}
+if runs_tests "$@"; then stand_in_home; fi
+# A stand-in the guard made goes once the job has ended and what it left has been looked for.
+trap '[ -z "$stand_in" ] || rm -rf "$stand_in"' EXIT
+
 # Lives in the common git dir so every worktree shares one lock.
 state=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/cellix-guard
 mkdir -p "$state" || { echo "guard: cannot create $state" >&2; exit 2; }
@@ -170,7 +212,7 @@ if :; then
   publish() { TZ=UTC LC_ALL=C ps -o lstart= -p $$ > "$queue/.new-$$" && mv -f "$queue/.new-$$" "$ticket"; }
   publish
 fi
-trap 'rm -f ${ticket:+"$ticket"}' EXIT
+trap 'rm -f ${ticket:+"$ticket"}; [ -z "$stand_in" ] || rm -rf "$stand_in"' EXIT
 # Prints the live tickets, oldest first, and drops those whose guard has gone.
 tickets() {
   for t in "$queue"/*; do
@@ -382,13 +424,23 @@ snapshot() {
 # be another's, until KILL; what the job started apart from its group, in a session of its own,
 # isn't stopped, and is said once the job has ended. Never `kill 0` or an empty number: that
 # would signal the guard's own process group, including whatever launched it.
+# With `now`, KILL alone: a job over memory isn't given time to grow further. Otherwise TERM
+# first, and a few seconds for the job to end what it started, as a harness's cleanup does
+# (#166: perf.py, stopped for its timeout, left a server and its hosts running for days).
 stop_tree() {
   [ -n "${child:-}" ] && [ "$child" -gt 1 ] && [ "$child" != $$ ] || return
   # The group still there, just before: while any of it runs its number is the job's, though
   # its leader may have ended since the job was last looked at (claude-review of fb7c9285, 1).
   kill -0 -- "-$child" 2>/dev/null || return
-  kill -TERM -- "-$child" 2>/dev/null
-  sleep 2
+  if [ "${1:-}" != now ]; then
+    kill -TERM -- "-$child" 2>/dev/null
+    waited=0
+    # The leader waits out TERM for KILL (`hold_group`), so the group's own end isn't awaited:
+    # its other members are.
+    while [ "$waited" -lt 10 ] && [ -n "$(pgrep -g "$child" | grep -vx "$child")" ]; do
+      sleep 0.5; waited=$((waited + 1))
+    done
+  fi
   kill -KILL -- "-$child" 2>/dev/null
 }
 
@@ -535,7 +587,7 @@ job=$1
 top=$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)
 acquire || { echo "guard: another guarded job held the lock for ${wait_s}s" >&2; exit 75; }
 gpu_lock=""
-trap 'rm -rf "$lock" ${gpu_lock:+"$gpu_lock"} ${ticket:+"$ticket"} ${relay_dir:+"$relay_dir"}' EXIT
+trap 'rm -rf "$lock" ${gpu_lock:+"$gpu_lock"} ${ticket:+"$ticket"} ${relay_dir:+"$relay_dir"} ${stand_in:+"$stand_in"}' EXIT
 # One job with windows at a time, whatever the slots. Both would take focus.
 if [ "$gpu" = 1 ]; then
   until mkdir "$state/gpu.lock" 2>/dev/null; do
@@ -707,7 +759,7 @@ while kill -0 "$child" 2>/dev/null; do
     echo "guard: stopping job: $killed" >&2
     # Read while their parents still tie them to the job: the stop ends those.
     away=$(apart "$child")
-    stop_tree
+    case $killed in timeout*) stop_tree ;; *) stop_tree now ;; esac
     wait "$child" 2>/dev/null
     relayed
     job_end=$(python3 -I -c 'import time; print(time.time())')

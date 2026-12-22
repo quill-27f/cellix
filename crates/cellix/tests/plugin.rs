@@ -189,3 +189,8 @@ fn the_opencode_plugin_hands_its_events_to_cellix() {
     assert_eq!(ran["tool_response"]["output"], "test result: ok");
     assert_eq!(ran["tool_response"]["exit_code"], 0);
 }
+
+// Every test build stands in a home of its own (#166).
+#[cfg(test)]
+#[path = "../../test_env.rs"]
+mod test_env;

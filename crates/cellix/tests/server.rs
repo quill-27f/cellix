@@ -2583,3 +2583,8 @@ done"#;
     client.wait_heard(|m| matches!(m, ServerMsg::Bye { .. }));
     assert_eq!(client.detach(), 0);
 }
+
+// Every test build stands in a home of its own (#166).
+#[cfg(test)]
+#[path = "../../test_env.rs"]
+mod test_env;

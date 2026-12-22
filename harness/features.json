@@ -16953,5 +16953,12 @@
     "title": "A command with a tab inside shows it as a mark and its card takes Allow (0.39.2)",
     "test": "a_command_with_a_tab_inside_shows_it_and_takes_allow",
     "passes": true
+  },
+  {
+    "id": "test-builds-stand-in-a-home",
+    "milestone": 17,
+    "title": "Every test build stands in a home, cache and data folder of its own, so no test reaches the person's own Cellix or plugins (#166)",
+    "test": "every_test_build_stands_in_a_home_of_its_own",
+    "passes": true
   }
 ]

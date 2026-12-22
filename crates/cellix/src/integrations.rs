@@ -112,6 +112,8 @@ pub(crate) fn edit_settings<T>(
     path: &Path,
     edit: impl FnOnce(&mut Map<String, Value>) -> io::Result<T>,
 ) -> io::Result<T> {
+    // Claude Code's, Codex's or Gemini's own settings.
+    crate::kept_apart_in_tests(path);
     with_settings_lock(path, || {
         let mut settings = read_settings(path)?;
         let kept = edit(&mut settings)?;

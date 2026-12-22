@@ -283,3 +283,8 @@ mod tests { fn draw_test() { std::fs::read("c"); } }
     assert!(!found[0].2.contains("fs::") && !found[0].2.contains("Command::new"));
     assert!(found[1].2.contains("std::fs"));
 }
+
+// Every test build stands in a home of its own (#166).
+#[cfg(test)]
+#[path = "../../test_env.rs"]
+mod test_env;

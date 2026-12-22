@@ -504,3 +504,8 @@ pub enum Direction {
     /// To a character on the line: forward or back, and stopping just before it.
     FindChar(char, bool, bool),
 }
+
+// Every test build stands in a home of its own (#166).
+#[cfg(test)]
+#[path = "../../test_env.rs"]
+mod test_env;

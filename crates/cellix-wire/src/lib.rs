@@ -306,3 +306,8 @@ pub trait Conn<Out, In> {
 pub type ServerConn = Box<dyn Conn<ServerMsg, ClientMsg>>;
 /// A client's end of its connection to the server.
 pub type ClientConn = Box<dyn Conn<ClientMsg, ServerMsg>>;
+
+// Every test build stands in a home of its own (#166).
+#[cfg(test)]
+#[path = "../../test_env.rs"]
+mod test_env;

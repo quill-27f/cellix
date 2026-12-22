@@ -745,3 +745,8 @@ fn a_new_control_does_not_hide_the_known_one_beside_it() {
     let received: Frame = rmp_serde::from_slice(&bytes).unwrap();
     assert_eq!(received.regions.as_deref(), Some(&grid.regions()[..1]));
 }
+
+// Every test build stands in a home of its own (#166).
+#[cfg(test)]
+#[path = "../../test_env.rs"]
+mod test_env;

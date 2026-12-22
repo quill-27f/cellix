@@ -12436,3 +12436,8 @@ fn a_cellix_hung_up_on_leaves_none_of_its_gits_running() {
     let left: Vec<i32> = pids().into_iter().filter(|&pid| alive(pid)).collect();
     assert!(left.is_empty(), "its gits run on after it: {left:?}");
 }
+
+// Every test build stands in a home of its own (#166).
+#[cfg(test)]
+#[path = "../../test_env.rs"]
+mod test_env;

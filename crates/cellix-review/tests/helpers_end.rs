@@ -106,3 +106,8 @@ fn a_git_never_outlives_what_asked_for_it() {
     assert!(cellix_review::file_history(root.path(), Path::new("a.txt"), 10).is_empty());
     assert_eq!(pids(&file).len(), 2, "a git started after the end");
 }
+
+// Every test build stands in a home of its own (#166).
+#[cfg(test)]
+#[path = "../../test_env.rs"]
+mod test_env;

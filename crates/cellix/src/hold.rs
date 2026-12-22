@@ -406,10 +406,13 @@ pub fn booted_at() -> Option<std::time::SystemTime> {
 pub fn sessions_base() -> PathBuf {
     let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
     let cache = var("XDG_CACHE_HOME").or_else(|| var("HOME").map(|home| home.join(".cache")));
-    cache
+    let base = cache
         .unwrap_or_else(std::env::temp_dir)
         .join("cellix")
-        .join("sessions")
+        .join("sessions");
+    // Where recent.json, ide.json, state.json and every host's socket are kept.
+    crate::kept_apart_in_tests(&base);
+    base
 }
 
 /// Where a project's sessions are kept.

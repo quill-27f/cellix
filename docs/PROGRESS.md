@@ -7293,3 +7293,28 @@ Next: the client's own side (its stop gives up on a terminal nobody reads, keepi
 - int-040's batch 12 and main at d3d14c94. By hand: app.rs, server.rs, harness/x, the ledger entry by entry; Review's presses and buttons-drawn moved beside its drawing in cellix-components (claude-surfaces), and so did To-dos' row presses and folded sub-tasks (claude-panels).
 - Eight Desktop features of 0.40 had no `"where": "desktop"`; the label check added in 0.39.2 found them.
 - Known: 0.39.2's to-do tests can't pass on the state route, since a state window doesn't draw the To-dos list yet (#134), as batch 12's own can't.
+
+## 2026-12-22 · Tests can't reach the person's own Cellix: every test build stands in a home of its own (#166)
+
+Why: test runs outside harness/x reached the person's real Cellix twice in a day. With only TMPDIR set, a PTY test reopening recent folders started debug brokers for their real projects, took the routes, and overwrote ide.json, state.json, recent.json and slow-frames.log. A lib test starting a Claude-like agent rewrote ~/.local/share/cellix/claude-code, which their Claude Code loads (claude-browser's test binary, 10:46, HOME the person's; the launch writes the plugin where Claude Code's settings don't load it already). `harness/x snapshot` ran with the real cache and home. A rule didn't hold, so this makes it impossible.
+
+Done:
+- `crates/test_env.rs`, included in every test binary: each crate's lib, the cellix binary, every integration test file, Desktop's lib and main (vendored cellix-crossterm aside). Run by the loader before `main`, it gives the whole process a home, cache (also TMPDIR), data, config and state folder under /tmp, so whatever a test starts, by any path, inherits them. Cargo's and rustup's homes and Git's identity stay the person's. CELLIX_AGENT, CELLIX_NAME, CELLIX_HELD, CELLIX_DESKTOP_PIXELS, TERMINAL_BROWSER_TERMINAL_SOCKET, CLAUDE_CONFIG_DIR and CODEX_HOME are taken away. A run's own cache under /tmp, as harness/x gives, is kept; a folder it made itself goes as it exits.
+- `every_test_build_stands_in_a_home_of_its_own` fails on a test binary that leaves the file out; `this_test_build_stands_in_a_home_of_its_own` runs in each.
+- Fail loudly, as claude-5 asked rather than skip the install under test: `kept_apart_in_tests` panics in a test build that would keep anything outside /tmp at the sessions folder (recent.json, ide.json, state.json, sockets), the plugin writes, Claude Code's (or Codex's, Gemini's) settings and Cellix's own settings home. The system's per-user temporary folder doesn't count: the person's Cellix keeps agents' sockets there.
+- The guard gives a job that runs tests, a test binary or an example (named anywhere in its command, as `sh -c` runs one) the same stand-in, which covers doctests and examples; a job over memory now gets KILL at once, and one stopped for its time TERM and up to 5 s for what it started to end.
+- `harness/live/leftovers.py`: a TERM runs a script's cleanup (perf.py's stopped run had skipped its `finally`, leaving a server and five hosts for days), and the tour ends the hosts of every cache it gave a scene once that cache has gone, and of all at its end (the layout and Find scenes' own TemporaryDirectory caches left twenty hosts). Hosts are ended by both /tmp and /private/tmp paths.
+- `harness/x snapshot` runs in its own cache. AGENTS.md says it.
+- The unreachable host (socket folder gone) is #132's: its description has the case and the two options.
+
+Red first:
+- Rust, one build with the constructor emptied, the check a no-op and mux.rs's include taken out: the four new tests failed, each on its own line; green after.
+- The guard's new tests on int-040's guard.sh: five failed (no stand-in for `cargo test`, test binaries and examples, no kept run cache, TERM with 2 s, TERM before KILL over memory); the sixth, a job running no tests keeps its environment, passes on both. The first green found a real gap, a test binary named inside `sh -c`, now covered. The whole reap suite passes, 56 tests.
+- leftovers with its two parts made no-ops: the given-cache and TERM tests failed; green after.
+- Green: the cellix lib, 2150 tests, ran in the stand-in home with one failure, which wasn't a leak: `a_headless_server_saves_edits_and_says_goodbye_on_sigterm` runs its own binary again with a home it chose, and the constructor stood in another over it. A test binary started by a test (the marker already set) now keeps what that test gave it; that test and the four new ones pass, and cellix-agent's 97 and cellix-review's 144 lib tests too.
+
+On int-040 3e35c09b: batch 12's two new test binaries, cellix-review's `helpers_end` and Desktop's `launch`, stand in it too; both pass there, and so do `every_test_build_stands_in_a_home_of_its_own` and Desktop's recovery tests (#186).
+
+Unverified: the integration tests (pty, cli, hold, server, mcp and the rest) and Desktop's in the stand-in home, Linux CI's `.init_array`, and a real tour scene's hosts ending; these come with the verify after batch 12, then `TOUR_ONLY=245-layout-drop,108-terminal-find-first`.
+
+Next: that verify; then #137's merge; then the server-restart pty test (#R in RESUME).

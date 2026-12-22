@@ -723,6 +723,124 @@ class Reap(unittest.TestCase):
             before.kill()
             before.wait()
 
+    def told(self, argv, env, timeout=150):
+        with tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as err:
+            ran = subprocess.run([GUARD, *argv], cwd=self.repo, stdout=out, stderr=err,
+                                 env=env, timeout=timeout)
+            out.seek(0)
+            err.seek(0)
+            return subprocess.CompletedProcess(ran.args, ran.returncode, out.read(), err.read())
+
+    def a_persons_home(self):
+        """A stand-in for the person's own home: outside /tmp, as theirs is, never theirs."""
+        home = tempfile.mkdtemp(prefix="person", dir=os.path.realpath(tempfile.gettempdir()))
+        self.addCleanup(shutil.rmtree, home, True)
+        self.assertFalse(home.startswith(("/tmp/", "/private/tmp/")), home)
+        os.makedirs(os.path.join(home, ".cargo"))
+        os.makedirs(os.path.join(home, ".rustup"))
+        with open(os.path.join(home, ".gitconfig"), "w") as f:
+            f.write("[user]\n\tname = Person\n")
+        env = self.env()
+        for name in ("XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME",
+                     "CARGO_HOME", "RUSTUP_HOME", "GIT_CONFIG_GLOBAL"):
+            env.pop(name, None)
+        env.update(HOME=home, TMPDIR=os.path.realpath(tempfile.gettempdir()),
+                   CELLIX_AGENT="lead", CLAUDE_CONFIG_DIR=os.path.join(home, ".claude"))
+        return home, env
+
+    SAID = ("HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_CONFIG_HOME XDG_STATE_HOME TMPDIR "
+            "CARGO_HOME RUSTUP_HOME GIT_CONFIG_GLOBAL CELLIX_GUARD_OWN CELLIX_AGENT "
+            "CLAUDE_CONFIG_DIR").split()
+
+    def environment_of(self, home, env, *argv):
+        said = os.path.join(self.repo, "said")
+        script = "for n in " + " ".join(self.SAID) + "; do eval \"echo $n=\\${$n:-}\"; done > " + said
+        ran = self.told(["--label", "hometest", "--", "sh", "-c", script, *argv], env)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        with open(said) as f:
+            return dict(line.rstrip("\n").split("=", 1) for line in f)
+
+    def test_a_test_job_never_has_the_persons_home_cache_or_data(self):
+        # #166: run outside harness/x, tests reached the person's own Cellix and rewrote the
+        # plugin their Claude Code loads. A job that runs tests gets folders of its own.
+        home, env = self.a_persons_home()
+        got = self.environment_of(home, env, "cargo", "test")
+        cache = got["XDG_CACHE_HOME"]
+        self.assertTrue(cache.startswith("/tmp/cxg."), got)
+        self.assertEqual(got["TMPDIR"], cache)
+        self.assertEqual(got["CELLIX_GUARD_OWN"], cache)
+        self.assertEqual(got["HOME"], f"{cache}/home")
+        self.assertEqual(got["XDG_DATA_HOME"], f"{cache}/home/.local/share")
+        self.assertEqual(got["XDG_CONFIG_HOME"], f"{cache}/home/.config")
+        self.assertEqual(got["XDG_STATE_HOME"], f"{cache}/home/.local/state")
+        # Cargo, rustup and Git's identity stay the person's.
+        self.assertEqual(got["CARGO_HOME"], f"{home}/.cargo")
+        self.assertEqual(got["RUSTUP_HOME"], f"{home}/.rustup")
+        self.assertEqual(got["GIT_CONFIG_GLOBAL"], f"{home}/.gitconfig")
+        # What reaches their running Cellix or Claude Code is gone.
+        self.assertEqual(got["CELLIX_AGENT"], "")
+        self.assertEqual(got["CLAUDE_CONFIG_DIR"], "")
+        self.assertFalse(os.path.exists(cache), "the job's stand-in outlived it")
+
+    def test_a_test_binary_or_example_is_a_test_job_too(self):
+        home, env = self.a_persons_home()
+        for argv in (["target/debug/deps/cellix-0123", "--exact"],
+                     ["target/debug/examples/snapshot"],
+                     ["cargo", "run", "--example", "snapshot"]):
+            got = self.environment_of(home, env, *argv)
+            self.assertTrue(got["HOME"].startswith("/tmp/cxg."), (argv, got))
+
+    def test_a_runs_own_cache_under_tmp_is_kept(self):
+        home, env = self.a_persons_home()
+        cache = tempfile.mkdtemp(prefix="cxc.", dir="/tmp")
+        self.addCleanup(shutil.rmtree, cache, True)
+        env.update(XDG_CACHE_HOME=cache, CELLIX_GUARD_OWN=cache)
+        got = self.environment_of(home, env, "cargo", "test")
+        self.assertEqual(got["XDG_CACHE_HOME"], cache)
+        self.assertEqual(got["TMPDIR"], cache)
+        self.assertEqual(got["HOME"], f"{cache}/home")
+        self.assertTrue(os.path.isdir(cache), "a run's own cache is the run's to remove")
+
+    def test_a_job_that_runs_no_tests_keeps_its_environment(self):
+        home, env = self.a_persons_home()
+        got = self.environment_of(home, env, "cargo", "build")
+        self.assertEqual(got["HOME"], home)
+        self.assertEqual(got["CELLIX_AGENT"], "lead")
+
+    def stoppable(self, seconds):
+        """A job that writes `termed`, `seconds` after a TERM, and allocates as it waits."""
+        termed = os.path.join(self.repo, "termed")
+        script = ("import signal, sys, time\n"
+                  "def term(*_):\n"
+                  f"    time.sleep({seconds})\n"
+                  f"    open({termed!r}, 'w').write('cleaned up')\n"
+                  "    sys.exit(1)\n"
+                  "signal.signal(signal.SIGTERM, term)\n"
+                  "held = []\n"
+                  "while True:\n"
+                  "    if len(held) < int(sys.argv[1]):\n"
+                  "        page = bytearray(8 << 20)\n"
+                  "        page[::4096] = b'x' * len(range(0, len(page), 4096))\n"
+                  "        held.append(page)\n"
+                  "    time.sleep(0.1)\n")
+        return termed, ["python3", "-I", "-c", script]
+
+    def test_a_job_stopped_for_its_time_has_a_few_seconds_to_clean_up(self):
+        # perf.py, stopped for its timeout, left a server and its hosts running for days: two
+        # seconds weren't enough for its cleanup to end them (#166).
+        termed, job = self.stoppable(3)
+        ran = self.told(["--timeout", "3", "--label", "reaptest", "--", *job, "0"], self.env())
+        self.assertEqual(ran.returncode, 124, ran.stderr)
+        self.assertTrue(os.path.exists(termed), "the job wasn't given time to clean up")
+
+    def test_a_job_over_memory_is_killed_at_once(self):
+        # Time to clean up is time to grow further: over its budget, a job gets KILL alone.
+        termed, job = self.stoppable(0)
+        ran = self.told(["--mem-mb", "200", "--label", "reaptest", "--", *job, "40"], self.env())
+        self.assertEqual(ran.returncode, 137, ran.stderr)
+        self.assertIn("over memory budget", ran.stderr)
+        self.assertFalse(os.path.exists(termed), "a job over memory was sent TERM first")
+
 
 ME = 501
 TOP = "/w"

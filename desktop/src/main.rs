@@ -1340,3 +1340,8 @@ mod tests;
 mod design127;
 #[cfg(all(feature = "visual", unix))]
 mod visual;
+
+// Every test build stands in a home of its own (#166).
+#[cfg(test)]
+#[path = "../../crates/test_env.rs"]
+mod test_env;

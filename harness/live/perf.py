@@ -36,6 +36,7 @@ from pathlib import Path
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)  # -I leaves the script's own folder out
 import perf_dump
+import leftovers
 PRODUCER = os.path.join(HERE, "perf_producer.py")
 COLS, ROWS, CW, CH = 170, 46, 17, 36
 SECONDS = float(os.environ.get("PERF_SECONDS", "10"))
@@ -679,7 +680,7 @@ def run_case(binary, case, scratch):
             pass
         term.stop()
         # Sessions outlive Cellix: their hosts go, and the writers with them.
-        subprocess.run(["pkill", "-9", "-f", cache])
+        leftovers.end_hosts(cache)
         subprocess.run(["pkill", "-9", "-f", gate])
         shutil.rmtree(cache, ignore_errors=True)
 
@@ -702,6 +703,8 @@ def evidence_failures(found, expect_trace):
 
 
 def main():
+    # Stopped by the guard for its time, the run still ends its server and hosts (#166).
+    leftovers.stop_on_term()
     candidate = os.path.abspath(sys.argv[1])
     baseline = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2] else None
     variants = {"candidate": candidate, **({"baseline": baseline} if baseline else {})}

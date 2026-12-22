@@ -33,6 +33,14 @@ Another guarded job's programs are listed as that job's, with no command. The gu
 one: fix the test where it leaks, then run that command yourself. Treat
 137 as a bug to find. Do not raise budgets to get past it.
 
+**Tests never reach the person's own Cellix.** Every test binary includes `crates/test_env.rs`,
+which gives its whole process a home, cache, data and config folder of its own under /tmp before
+`main`, so whatever a test starts inherits them; `every_test_build_stands_in_a_home_of_its_own`
+fails on one that leaves it out, and a test build that would write a plugin, settings or the
+sessions folder outside /tmp fails loudly. The guard does the same for a job that runs tests,
+a test binary or an example. A harness script ends the hosts of every cache it gives a scene
+(`harness/live/leftovers.py`), on a TERM too.
+
 **Nothing GPU runs by default.** Cellix has no GPU code. Windows opened for real-terminal
 checks, as in `harness/visual.sh` and `harness/live/scroll.sh`, go through
 `harness/guard.sh --gpu`. They take focus, so anything the user types lands in them.

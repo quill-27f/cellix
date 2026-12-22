@@ -3511,3 +3511,8 @@ fn a_hook_notes_the_persons_answer_and_links_the_work_after_it() {
     );
     assert!(none.contains("No decision"), "{none}");
 }
+
+// Every test build stands in a home of its own (#166).
+#[cfg(test)]
+#[path = "../../test_env.rs"]
+mod test_env;

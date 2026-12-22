@@ -92,6 +92,7 @@ case $task in
     python3 -IB harness/test_gpu.py || exit $?
     python3 -IB harness/test_cef.py || exit $?
     python3 -IB harness/live/test_scene_home.py || exit $?
+    python3 -IB harness/live/test_leftovers.py || exit $?
     python3 -IB harness/live/test_perf_dump.py || exit $?
     python3 -IB harness/test_githooks.py || exit $?
     # CI proves features by the commands verify does (0.39.0's CI didn't, and failed).
@@ -178,7 +179,8 @@ case $task in
   run)
     guard build cargo build -p cellix || exit $?
     exec target/debug/cellix "$@" ;;
-  snapshot) guard snapshot cargo run -q -p cellix --example snapshot -- "$@" ;;
+  # Its workspace goes into the cache's recent folders: never the person's (#166).
+  snapshot) own_cache; guard snapshot cargo run -q -p cellix --example snapshot -- "$@" ;;
   tour)
     out=${1:-target/tour}
     guard build cargo build -q -p cellix --bin cellix --example console || exit 1

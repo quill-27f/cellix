@@ -670,3 +670,8 @@ fn a_file_copied_on_the_terminals_machine_is_fetched_and_pasted_in_kitty() {
     assert!(path.ends_with("/.cellix/pasted/"), "{text}");
     assert!(Path::new(&format!("{path}my-shot.png")).is_file(), "{text}");
 }
+
+// Every test build stands in a home of its own (#166).
+#[cfg(test)]
+#[path = "../../test_env.rs"]
+mod test_env;

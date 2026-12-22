@@ -853,3 +853,8 @@ fn a_machine_label_is_one_short_line_never_a_path() {
         assert_eq!(machine_label(bad), None, "{bad:?}");
     }
 }
+
+// Every test build stands in a home of its own (#166).
+#[cfg(test)]
+#[path = "../../test_env.rs"]
+mod test_env;

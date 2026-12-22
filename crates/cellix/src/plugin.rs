@@ -174,6 +174,8 @@ fn for_platform<'a>(name: &str, text: &'a str, windows: bool) -> std::borrow::Co
 }
 
 fn write_files_for(folder: &Path, files: &[(&str, &str)], windows: bool) -> io::Result<()> {
+    // The plugin the person's Claude Code, Codex or Gemini loads.
+    crate::kept_apart_in_tests(folder);
     for (name, text) in files {
         let path = folder.join(name);
         if let Some(parent) = path.parent() {
@@ -256,6 +258,26 @@ pub fn install() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A plugin a test build writes outside a temporary folder fails the test, rather than
+    /// rewriting the one the person's Claude Code loads (#166: a lib test starting a Claude-like
+    /// agent did, as the launch writes it where Claude Code's settings don't load it already).
+    #[test]
+    #[should_panic(expected = "outside a temporary folder")]
+    fn a_test_build_writes_no_plugin_outside_a_temporary_folder() {
+        let theirs = Path::new("/Users/person/.local/share/cellix/claude-code");
+        let _ = write_to(theirs);
+    }
+
+    /// And where a test leaves the environment alone, the plugin goes under its stand-in home.
+    #[test]
+    fn a_test_builds_plugin_goes_under_its_stand_in_home() {
+        let folder = folder(|name| std::env::var(name).ok()).unwrap();
+        let home = std::env::var_os("CELLIX_TEST_HOME")
+            .map(PathBuf::from)
+            .unwrap();
+        assert!(folder.starts_with(&home), "{}", folder.display());
+    }
 
     #[test]
     fn an_older_cellix_leaves_a_newer_plugin_alone() {

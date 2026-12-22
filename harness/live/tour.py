@@ -27,6 +27,12 @@ binary, out = sys.argv[1], os.path.abspath(sys.argv[2])
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
 import scene_home
+import leftovers
+
+# Every cache a scene had, so its hosts are ended once it has gone, and as the tour ends, by a
+# stop for its time too (#166: scenes given a folder of their own left their hosts for days).
+CACHES = leftovers.Caches()
+leftovers.stop_on_term()
 
 os.makedirs(out, exist_ok=True)
 CTRL = lambda c: chr(ord(c) - 96)
@@ -830,6 +836,9 @@ def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None
     if own_cache:
         extra = {**extra, "XDG_CACHE_HOME": own_cache}
     extra = {"TMPDIR": extra["XDG_CACHE_HOME"], **extra}
+    # What the scenes before left in a cache that has gone since, as a `with` block's has.
+    CACHES.end_gone()
+    CACHES.track(extra["XDG_CACHE_HOME"])
     ours = os.path.realpath(cwd or ROOT) == os.path.realpath(ROOT) and not cellix
     said = tempfile.NamedTemporaryFile(suffix=".txt", delete=False)
     said.close()
@@ -920,10 +929,11 @@ def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None
         if own_cache:
             # A retake starts afresh too: kept in the cache, what the first try left (a tab,
             # the folder's consent to agents starting agents) changed what the second showed.
-            subprocess.run(["pkill", "-9", "-f", own_cache])
+            leftovers.end_hosts(own_cache)
             shutil.rmtree(own_cache, ignore_errors=True)
             previous = own_cache
             own_cache = tempfile.mkdtemp(prefix="cx")
+            CACHES.track(own_cache)
             if env.get("TMPDIR") == previous:
                 env["TMPDIR"] = own_cache
             env["XDG_CACHE_HOME"] = own_cache
@@ -932,7 +942,7 @@ def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None
         if os.path.exists(left):
             os.unlink(left)
     if own_cache:
-        subprocess.run(["pkill", "-9", "-f", own_cache])
+        leftovers.end_hosts(own_cache)
         shutil.rmtree(own_cache, ignore_errors=True)
     if setup:
         return

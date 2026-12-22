@@ -2074,3 +2074,8 @@ fn a_shutdown_from_before_1_29_never_asks_to_end_what_cant_move() {
         ServerBefore::Unknown
     );
 }
+
+// Every test build stands in a home of its own (#166).
+#[cfg(test)]
+#[path = "../../test_env.rs"]
+mod test_env;
