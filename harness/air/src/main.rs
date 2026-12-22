@@ -5,14 +5,16 @@
 //! Each picture is a scene, named by its file. Beside a tour scene stand its screen's text
 //! (`<scene>.txt`) and its geometry (`<scene>.geom`), so a finding is named by the words it's
 //! on: "'Search settings' 4 px below a line". A picture without them (Desktop's scenes) names
-//! a finding by where it is, in 32 px squares.
+//! a finding by where it is, in 32 px squares. Theirs have `<scene>.scale` beside them, the
+//! scale they were drawn at: one that isn't 2x is refused, as the rule is measured in a 2x
+//! picture's pixels.
 //!
 //! The baseline holds what was found before, by scene, with its air: a finding that is in it
 //! with as much air or less passes, so the check can stand before every old fault is fixed and
 //! still fail on a new one or on one that got worse. `--accept` writes what was found in these
 //! scenes as their baseline. `--marked DIR` writes each scene with findings, marked in red.
 
-use cellix_air::{AIR, Finding, marked, measure, read_png, write_png};
+use cellix_air::{AIR, Finding, marked, measure, read_png, scale_of, write_png};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -183,6 +185,30 @@ fn main() -> ExitCode {
     let files = pictures(&inputs);
     if files.is_empty() {
         eprintln!("air: no pictures given");
+        return ExitCode::from(2);
+    }
+    // Measured in a 2x picture's pixels, one drawn at another scale has findings that aren't
+    // there: scenes taken on a locked Mac came out at 1x and gave 43. Refused before anything
+    // is measured or accepted.
+    let refused: Vec<String> = (files.iter())
+        .filter_map(|file| {
+            let scale = scale_of(file).filter(|&scale| scale != 2.0)?;
+            Some(format!(
+                "air: {}: drawn at {scale}x, but the air rule is measured in 2x pictures. Take it \
+                 again on a 2x (Retina) screen, unlocked: a locked Mac draws its scenes at 1x.",
+                file.display()
+            ))
+        })
+        .collect();
+    if !refused.is_empty() {
+        for said in &refused {
+            eprintln!("{said}");
+        }
+        eprintln!(
+            "air: nothing measured: {} of {} pictures aren't 2x",
+            refused.len(),
+            files.len()
+        );
         return ExitCode::from(2);
     }
     let mut baseline: Map<String, Value> = baseline_path

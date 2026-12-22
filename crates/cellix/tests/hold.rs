@@ -2109,6 +2109,11 @@ fn nothing_goes_through_a_link_anywhere_below_the_cache() {
         let dir = tempfile::tempdir().unwrap();
         let cache = dir.path().join("cache");
         std::fs::create_dir(&cache).unwrap();
+        // Its output goes to a file, not the runner's, where it lands among other tests' lines
+        // and hides their results from verify's count; a file, not a pipe, so nothing it started
+        // that keeps it can hold the test up.
+        let said = dir.path().join("child.log");
+        let log = std::fs::File::create(&said).unwrap();
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -2117,11 +2122,14 @@ fn nothing_goes_through_a_link_anywhere_below_the_cache() {
             ])
             .env(CHILD, &cache)
             .env("XDG_CACHE_HOME", &cache)
+            .stdout(log.try_clone().unwrap())
+            .stderr(log)
             .status()
             .unwrap();
         assert!(
             status.success(),
-            "a look went through a link below the cache"
+            "a look went through a link below the cache: {}",
+            std::fs::read_to_string(&said).unwrap_or_default()
         );
         return;
     };

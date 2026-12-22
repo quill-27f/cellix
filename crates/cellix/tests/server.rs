@@ -1421,6 +1421,19 @@ fn server_restart_replaces_a_server_that_doesnt_say_its_process() {
 /// starting its own again and again as a window reconnecting does, finds it taken.
 #[test]
 fn server_restart_start_takes_the_folder_before_an_older_window_starts_its_own() {
+    takes_the_folder_before_an_older_window(None);
+}
+
+/// The same with a new server slower to start than the 5 s the restart once gave it, as a
+/// debug one beside other work is: the old one was asked to go before it was in line, an
+/// older window's server took the folder, and the restart said it was done (#109, verify57).
+/// The old one is asked only once the new one is in line, and the restart says it's waiting.
+#[test]
+fn server_restart_start_waits_for_a_new_server_slow_to_start_and_says_so() {
+    takes_the_folder_before_an_older_window(Some("7000"));
+}
+
+fn takes_the_folder_before_an_older_window(delay: Option<&str>) {
     use std::os::unix::net::UnixStream;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -1471,10 +1484,15 @@ fn server_restart_start_takes_the_folder_before_an_older_window_starts_its_own()
             started
         })
     };
-    let restarted = server(
-        &place,
-        &["restart", "--start", &folder.display().to_string()],
-    );
+    let mut restart = place.cellix();
+    restart
+        .args(["server", "restart", "--start"])
+        .arg(&folder)
+        .stdin(Stdio::null());
+    if let Some(ms) = delay {
+        restart.env("CELLIX_SERVE_DELAY_FOR_TEST", ms);
+    }
+    let restarted = restart.output().unwrap();
     assert!(restarted.status.success(), "{restarted:?}");
     client.wait_heard(|m| {
         matches!(
@@ -1493,6 +1511,12 @@ fn server_restart_start_takes_the_folder_before_an_older_window_starts_its_own()
     done.store(true, Ordering::SeqCst);
     let left = racer.join().unwrap();
     assert_eq!(now, env!("CARGO_PKG_VERSION"), "{restarted:?}");
+    let said = String::from_utf8_lossy(&restarted.stderr);
+    assert_eq!(
+        said.contains(WAITING),
+        delay.is_some(),
+        "said it's waiting only for a slow start: {said:?}"
+    );
     assert_eq!(again.detach(), 0);
     // With no window left, the server ends, and the older window's tries with it.
     wait_until("the server outlived its last window", || {
@@ -1501,6 +1525,99 @@ fn server_restart_start_takes_the_folder_before_an_older_window_starts_its_own()
     for mut child in left {
         assert_eq!(wait_exit(&mut child), 0);
     }
+}
+
+/// What `cellix server restart --start` says while it waits for the new server.
+const WAITING: &str = "cellix server: waiting for the new server for ";
+
+/// The server's identity for its lifetime, as its welcome to `client` says it.
+fn runtime(client: &mut Client) -> String {
+    match client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_))) {
+        ServerMsg::Welcome(welcome) => welcome.runtime,
+        _ => unreachable!(),
+    }
+}
+
+/// A new server that ends as it starts never takes the folder: the old one isn't asked to go,
+/// its window stays on it, and the restart fails, saying why. The old one was asked to go all
+/// the same, and the folder was left to whichever window reconnected first (#109 review).
+#[test]
+fn a_restart_whose_new_server_ends_as_it_starts_leaves_the_old_one_and_says_why() {
+    let place = Place::new();
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    let first = runtime(&mut client);
+    let restarted = place
+        .cellix()
+        .args(["server", "restart", "--start"])
+        .arg(&folder)
+        .env("CELLIX_SERVE_FAIL_FOR_TEST", "1")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&restarted.stderr);
+    assert_eq!(restarted.status.code(), Some(1), "{restarted:?}");
+    assert!(
+        said.trim_end().ends_with(&format!(
+            "cellix server: the server for {} was left running: the new one, started to take \
+             its place, ended as it started",
+            folder.display()
+        )),
+        "{said:?}"
+    );
+    // The old one still serves the folder, with its window on it.
+    let mut again = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    assert_eq!(runtime(&mut again), first);
+    assert!(!place.socket().with_extension("after").exists());
+    assert_eq!(again.detach(), 0);
+    assert_eq!(client.detach(), 0);
+}
+
+/// One that isn't in line for the folder within 30 s doesn't take it later either: it's
+/// ended, the old one isn't asked to go, and the restart fails, saying why, as it said it was
+/// waiting (#109 review).
+#[test]
+fn a_restart_whose_new_server_never_gets_in_line_ends_it_and_says_why() {
+    let place = Place::new();
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    let first = runtime(&mut client);
+    let began = Instant::now();
+    let restarted = place
+        .cellix()
+        .args(["server", "restart", "--start"])
+        .arg(&folder)
+        .env("CELLIX_SERVE_DELAY_FOR_TEST", "45000")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&restarted.stderr);
+    assert_eq!(restarted.status.code(), Some(1), "{restarted:?}");
+    assert!(began.elapsed() >= Duration::from_secs(30), "{said:?}");
+    assert!(said.contains(WAITING), "{said:?}");
+    assert!(
+        said.trim_end().ends_with(&format!(
+            "cellix server: the server for {} was left running: the new one, started to take \
+             its place, wasn't ready within 30 s",
+            folder.display()
+        )),
+        "{said:?}"
+    );
+    let mut again = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    assert_eq!(runtime(&mut again), first);
+    assert_eq!(again.detach(), 0);
+    // What it started is ended, not left to take the folder once it's ready.
+    let after = format!("serve --after {}", folder.display());
+    wait_until("the new server was left running", || {
+        let listed = Command::new("ps")
+            .args(["-A", "-o", "command="])
+            .output()
+            .unwrap();
+        !String::from_utf8_lossy(&listed.stdout)
+            .lines()
+            .any(|line| line.trim_end().ends_with(&after))
+    });
+    assert_eq!(client.detach(), 0);
 }
 
 /// A server `cellix server restart --start` left in line for the folder, as it is while the

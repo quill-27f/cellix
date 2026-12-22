@@ -2,9 +2,9 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
-## [0.39.0] - Unreleased
+## [0.39.0] - 2026-12-22
 
-Release notes the person must know first:
+Before you update:
 - **Chromium needs a fresh sign-in.** Desktop's browser is now Chromium. Sign-ins from the old WebKit browser stay there; sign in once in the new one.
 - **Remote browser profiles are removed from this Mac.** An SSH workspace's browser data, snapshots and downloads live on that machine.
 - **Extensions are off in remote workspaces.** Chromium has no way to run them there without keeping their data on this Mac; the Extensions button says so. They work in local workspaces.
@@ -13,6 +13,7 @@ Release notes the person must know first:
 - **Known limitations of device emulation on the terminal browser (#117).** Colour scheme and other media settings hold only inside one action, because Electron drops them after each DevTools session; the tab's marker says "dark in actions". Background tabs aren't supported there, so a sweep across sizes opens a visible tab.
 - **A known cost: more image data per edit.** On a terminal that shows pictures, typing and selecting send about 60% more image data per edit than 0.38.3, because the new default code font (JetBrainsMono Nerd Font, 14 pt) has taller rows. Scrolling and everything else measured the same.
 - **Dialogs that would lose work wait 300 ms.** After one appears, its button is dimmed; press again once it lights. Esc and Cancel act at once. An older Cellix window answers these dialogs only by their buttons and Esc. Known limitation (to-do #138): a few timing cases aren't covered yet, such as a hidden terminal and a click in the same moment as a resize.
+- **Known problem: a late key on a very busy machine.** In our tests under heavy load, a key pressed right after changing the font or interface size, or while the palette was open, was sometimes answered late or not at all. Press it again if that happens. We are still looking for the cause.
 
 ### Added
 - **Ports.** A Ports tab lists the ports an SSH workspace forwards to this Mac, with **Open** and **Stop** on each. Open is dimmed, with its reason ("nothing listens on 8080 yet"), until something listens on the port, and a number is never cut short, however narrow the pane. Stop frees the port for reuse.
@@ -44,6 +45,11 @@ Release notes the person must know first:
 - **What changed is blue.** Modified files and changes read in a blue (a deepened VS Code blue in light, a lighter one in dark) apart from the amber of what needs you, in the Explorer, Changes, the worktree count and the gutter; it reads at 4.5 to 1 on a picked row in both themes. What used the modified colour for a warning keeps the yellow.
 
 ### Fixed
+- A file sent to Cellix with kitty's file transfer arrives whole on a busy machine. A packet whose first byte was read on its own was taken as keys, and the transfer was refused ("sent 8322 of 12418 bytes").
+- A workspace server that stops ends the git it was running to read a file's history, and a Cellix whose terminal hangs up ends its own; on a slow machine one could run on for half a minute. A file's history now gives up after 20 seconds.
+- Restarting a workspace server on a very busy machine no longer leaves the window on the old server: the restart waits for the new one to be ready.
+- The status bar's items at the right end line up with its words, 40 px apart, each lit chip the same height; a stopped server's bar keeps no room for what it doesn't show.
+- Settings' font pickers open from the control that opens them.
 - A close of a file in one window no longer takes a split with it in another window, and Don't Save in a Quit question throws away only the edits it asked about.
 - A stopped forward leaves the list once SSH has cancelled it, and gives its port back; about 15 open-and-stop cycles no longer made the next fail.
 - Desktop follows a workspace server that restarts, instead of saying the session ended, and offers **Start again** in the same SSH folder when the original server has stopped.

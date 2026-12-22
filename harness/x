@@ -208,7 +208,7 @@ case $task in
     if [ "$#" = 0 ] && [ "$(uname -s)" = Darwin ]; then scenes="$scenes browser browser-light browser-error browser-options browser-extensions browser-extensions-light browser-extensions-review browser-extensions-review-light browser-find-light browser-emulating browser-emulating-light browser-approval browser-approval-light browser-project-approval browser-project-approval-light browser-remote browser-remote-light saving-browser unsaved-browser-light offline-browser browser-inspect browser-network browser-elements"; fi
     status=0
     for scene in $scenes; do
-      rm -f "$out/desktop-$scene.png"
+      rm -f "$out/desktop-$scene.png" "$out/desktop-$scene.scale"
       # Compass reads and updates the user's tracking file as soon as its page opens.
       capture=EFRAME_SCREENSHOT_TO
       case "$scene" in browser|browser-*|bar-hover-*|tree-header-hover-*|offer-hover-*) capture=CELLIX_SCENE_CAPTURE ;; esac

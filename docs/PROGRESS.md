@@ -6201,3 +6201,135 @@ Done:
 - The first verify caught `pty_font_interface_size_and_zoom_resize_running_shell_and_agent_tabs`: on a change of the interface's size the shell was told 40x32 and then 40x33. `status_full_room` had counted the items by their placed cells, which move with the measure and a fraction's rounding, so whether the window's bar shares the status bar's row flipped for a frame. It counts them by their cell-tier widths again, which don't move.
 - Not fixed here: over a server (the tour's route) the window has only the items' cells, so the machine's name still ends on a cell, 41 to 47 px before the first item; in a window with its workspace here it ends exactly a gap before (`the_machines_name_ends_one_gap_before_the_bars_items`). claude-2 put the exact end over a server in 0.40, at wire 1.40 (`StatusItems` words_end, gated by hello).
 - Unverified: 1x screens get the same pixels as 2x ones, as every measure here does.
+## 2026-12-21 · The guard's memory test reads a size it's given, not the machine's paging (claude-harness)
+
+- `test_memory_held_apart_from_the_group_counts_and_is_listed_after_the_stop` failed in claude-surfaces' verify: its setsid child really held 400 MB, but with swap 9.9 of 10 GB used it read as 10 MB resident, so the 200 MB budget was never passed and the job ended with 0. Now `harness/guard-fakes/rss/ps`, first on that test's `PATH`, says the process whose command ends with the test's mark is resident at 400 MB, in the job's tree and on its own; the child holds nothing and the test runs in 3 s, not 30.
+- Shown both ways: the old test fails (0, not 137) with the stand-in saying its child is 10 MB; the new one fails the same way with the stand-in made the real `ps`, and passes with it.
+- Open question, not changed: the guard counts `rss`, what's resident. On macOS a process's compressed or swapped-out pages aren't in it, so a job's real footprint (`phys_footprint`, as Activity Monitor's Memory column) can be far over its budget while the guard reads it under. Whether the budget should count that is a question for the budget rule, which stays as it is.
+
+## 2026-12-21 · The air check refuses a picture that isn't 2x (claude-harness)
+
+- The air rule is measured in a 2x picture's pixels. Scenes taken on a locked Mac came out at 1x (claude-life's quit and restart scenes, 1024×640 for 2048×1280) and gave 43 findings that weren't there. A PNG here carries no density, and Desktop's scene windows differ in size, so the picture alone can't say its scale.
+- Desktop's scenes (`--features visual`) now write `<picture>.scale` beside `EFRAME_SCREENSHOT_TO` or `CELLIX_SCENE_CAPTURE`, the screen's `native_pixels_per_point`, as it changes; `harness/x scenes` removes it with the old picture. `cellix-air` reads it and refuses every picture whose scale isn't 2, naming each with what to do ("take it again on a 2x (Retina) screen, unlocked"), exit 2, before anything is measured or a baseline written. A picture with nothing beside it, as the tour's, is measured as before.
+- Test, red first (the 1x picture was measured): `air_refuses_a_picture_drawn_at_1x_and_says_why` (a hairline with a word 3 px under it: refused at 1x, with and without `--accept`, no baseline written; measured with one finding at 2x and with no `.scale`).
+- Unverified: Desktop writing the scale is checked by taking one scene by hand, not by a test.
+
+## 2026-12-21 · The Linux check's trim works with busybox's fstrim (claude-harness)
+
+- Since OrbStack restarted, the fstrim in its machine's init namespace is busybox's: `fstrim -av` printed its usage (no -a) and the check said "trim failed (exit 1)", leaving the Mac's disk image unshrunk after a prune. The check passed either way.
+- Busybox's takes one mount point, but `/` there is an overlay that refuses the trim ("ioctl failed: Not a tty"). The machine's disk is one btrfs filesystem (`/dev/vdb1`), mounted at `/var/lib/docker` among others, and a trim of any mount trims it whole: `fstrim -v /var/lib/docker` trimmed 925 GB by hand tonight. `check.sh` tries `-av` first and falls back to that.
+- Test, red first (the old script never tried the fallback): `harness/linux/test-check.sh` runs the check against a fake `docker` answering `-av` with busybox's usage, and wants both tries, the trimmed line in `prune.log` and no "trim failed"; the util-linux case tries once.
+
+## 2026-12-21 · The reaper passes over a stranger whose program can't be read (claude-harness)
+
+- Verify of the merge of int-039 129f0c39 failed in `test_one_the_job_started_apart_in_its_own_folder_is_the_jobs`: "left 2 program(s)" for 1. The second was another run's `cellix workspace-broker`, started during the test's job in that run's own folder (`/tmp/cx…/work`), its program removed as it ran, so `proc_pidpath` said ENOENT while it went on running. A process whose program couldn't be read was said as maybe the job's, however little tied it to the job.
+- Now, where the program can't be read, its folder is still read. With its folder elsewhere, not in the job's group, and not under anything proven the job's, it's passed over: read whole, it would be no more than unowned, which fails nothing. One in the run's own folder or the job's group, or whose folder can't be read either, is still unsure.
+- Test, red first: `test_one_whose_program_cant_be_read_in_a_folder_elsewhere_isnt_the_jobs` (Report, a process table whose program reads fail: elsewhere and untied is passed over; in the own folder, or in the job's group, still unsure).
+## 2026-12-21 · The image preview's test reads the preview, not the folder's name (0.39)
+
+- `the_preview_is_called_preview_and_says_image_for_an_image` failed a verify of claude-dstate's: the Explorer showed its tempdir as `.TMPDFDELK`, and the test asserted the screen held no "PDF". int-039 already took the folder's name out of the screen's text, but the Explorer shows it in capitals, so `.tmpDFdelk` stayed in as `.TMPDFDELK`.
+- The test now reads the preview's own area. Its folder is named `.tmpDF…`, so every run has a name that shows "PDF" (red with the earlier check; green three runs in a row). Its sibling, which looks for "PDF   Page 1 of 2", needs nothing.
+## 2026-12-21 · A test run in a child of its own keeps the child's output from the runner's (0.39 release fix, claude-surfaces)
+
+- A verify failed "did not pass: remote_downloads_stay_in_downloads_and_never_overwrite_an_existing_file", though that test passed. `a_headless_server_saves_edits_and_says_goodbye_on_sigterm` runs itself again in a child with `--exact`, and the child wrote to the runner's own stdout. Its "running 1 test … 2129 filtered out" landed between the other test's "test … … " and its "ok", so verify's `^test X \.\.\. ok$` didn't find the result.
+- Four tests run their binary again this way: the headless one, `nothing_goes_through_a_link_anywhere_below_the_cache` (tests/hold.rs), Desktop's `finder_lists_agents_and_attaches_to_a_terminal_agent_after_hangup`, and cellix-agent's `a_loopback_note_whose_process_ended_is_removed`, whose stderr alone was left open. The first three now send the child's stdout and stderr to a file in the test's own temp folder, which their failure message prints. It's a file, not a pipe, so a program the child started that keeps it can't hold the test up. The fourth sends both to null.
+- Red first, by hand, as the interleave itself depends on timing: run alone with its output piped, the headless test's runner printed "running 1 test" twice, its own and the child's; after the fix, once. The hold test likewise. `compass.rs` and `app.rs`'s reruns already took their child's output.
+- Unverified: whether another child, not a test binary, writes to the runner's stdout. claude-harness has been asked whether verify's check should stand up to a split line.
+## 2026-12-21 · A server's git helpers never outlive it (claude-desk, 0.39 release fix)
+
+claude-harness' verify of 11c failed `current_cli_paints_file_contents_through_the_terminal_widget`
+in Desktop: `Served`'s drop found `git -C <tmp> log --follow --name-only ... -- sample.txt`
+still running 30 s after its server said it had stopped, under load 6 with swap near full. The
+Timeline reads a file's history on a thread of its own, and nothing ended its git. Now each git
+`cellix-review` runs is in a process group of its own and registered while it runs; a file's
+history has 20 s (`HISTORY_MOST`), past which its group is ended and the file shows none; and
+`end_helpers`, which `cellix serve` calls as soon as its server has stopped, ends every group
+still running and starts no git after. Red first with a stand-in git that sleeps:
+`a_git_never_outlives_what_asked_for_it` (the read waited 30 s). Not covered: Windows, whose
+children aren't in a group to end (paused); git run once for a person's action (commit, push,
+stash, conflicts), which isn't through this helper; and a Cellix running without a server,
+which doesn't end its gits as it quits.
+
+## 2026-12-22 · A Cellix's own gits end with it (claude-desk, 0.39 release fix, with 31b416e3)
+
+Desktop's `global_compass_reads_the_machine_tracking_file_and_escape_restores_the_editor` failed
+about half the time under load, on 0.39's base and on 31b416e3 alike: after its second tab's
+`disconnect()`, `Served` found `git -C …/second rev-parse --verify -q HEAD` still running 30 s
+on. That git was the tab's own Cellix's: the attach client builds an `App` and reads with
+`cellix-review`'s gits, as a Cellix in a terminal does. Desktop hangs up with a SIGHUP to the
+client's pid alone (portable-pty's kill), so its gits were never told; and since 31b416e3 put
+each git in a group of its own, a terminal closing doesn't reach them either. Now `main` calls
+`end_helpers` once `cellix::run` returns, and the hang-up watch calls it before it exits.
+Red on 31b416e3 with a stand-in git that hangs where the tab's did:
+`a_cellix_hung_up_on_leaves_none_of_its_gits_running` (one still ran after the Cellix ended).
+This closes the last gap the entry above left. Not covered: a git in uninterruptible wait, as
+one paging under full swap is, ends only when it wakes, SIGKILL or not; Windows (paused).
+## 2026-12-21 · A launch whose outcome is unknown holds under load (0.39 release fixes 2)
+
+- `app::a_job_whose_host_launch_has_an_unknown_outcome_isnt_started_again` failed claude-2's int-040 batch 12 verify at a load of about 15. Its stand-in host's perl didn't take its lock within the test's 3 s `host_wait`, so the job was taken as never started and was started here. Production waits `START_MOST`, 60 s, so only the test's margin was short.
+- The test now waits 20 s. The stand-in is slowed by 4 s before it takes its lock, as any host is under load, and holds the lock for 30 s, past the wait, so it has launched and never answers until the wait ends. The test then waits up to 60 s for the stand-in to end, so nothing is left running.
+- Red first: with the 4 s delay and the old 3 s wait, `started` was `Ok(())`, as on the busy machine. The test now takes about 34 s.
+
+## 2026-12-22 · 0.39 release fixes: the review's banner, pills and Ports line (claude-ports)
+
+- The ui-expert's four findings on the 0.39 pictures: (a) the asking banner's first cell showed as a 19 by 8 px notch of the wash above the band; its row's top strip is now painted the pane's ground from the first cell on. (b) A notification's pill keeps one width, and its shape and verb stand in the middle of it (13/14 px of air on APPROVE, 26/28 on FAILED, 31/32 on DONE; they were 15 and 40, 15 and 50). (c) The quiet line under a port nothing listens on starts under the address, placed by the measured width of the arrow and its spaces (four cells in stood 27 px past it). (d) The activity bar's tips touching the Explorer heading's branch mark: not changed for 0.39, claude-2's call; it goes with floating layers in #157.
+- Each had its test red first: `the_reason_under_a_port_starts_where_its_address_does` (new, in the ledger), and the pill, banner and Ports checks added to their existing tests. Tour scenes retaken: m1-agent-tab*, 140/141/142 notifications, 202 compass notifications, 175 ports; ui-expert read them (a, b fixed; c found not fixed at first, with cells' four columns, then fixed and read again). Air baseline: m1-agent-tab-asking's 7 px ascender air accepted, as on int-040, and the cell tab's mark glyph renamed.
+- Unverified: the narrow and light variants of the notification scenes were not separate scenes; ANSWER's pill (202) was measured once in each theme.
+
+## 2026-12-22 · The 300 ms PTY test sends its n with the Ctrl+W (0.39 release fix, claude-surfaces)
+
+- `an_answer_that_loses_work_waits_300_ms_in_the_binary` (0163907a) failed in claude-2's Linux check under load: "Don't Save never dimmed", and the screen showed the welcome page. The test waited to see Save changes? and then sent n. Under load it saw the question late, after it had stood 300 ms, so the n rightly answered. A test can't time from when the binary drew the question.
+- Ctrl+W and n now go in one write, so the n arrives before the question can have stood 300 ms, whenever the test sees it. 400 ms later the question is still up and the file unchanged; the next n closes the tab without saving. The dimming isn't checked any more: it lasts only those 300 ms, and a late look can miss it.
+- Red first, by hand: a 350 ms sleep after the test sees the question, standing for a late look, failed the old test as in the Linux check ("Don't Save never dimmed"); the new one passes with the same sleep. The sleep isn't kept.
+
+## 2026-12-21 · The bar's items end where its words do (0.39 release fix, claude-gate)
+
+- The ui-expert's review of 0.39 (int-039 93ba4d4c): the power mark ended 42 to 43 px from the pane's right edge where the left group starts 19 px in and words at the bar's end end 19 px in (02-code, 13-settings-hover, m1-agent-tabs, 175-ports-wide; over two rows, power at 2815 under dev-box at 2839), and in 321-server-stopped the machine's name ended 341 px from the edge, where the hidden items had been.
+- The power mark was centred in its four-column cell, as it has been since Quit moved to the foot. Where there are pixels `end_items` now ends its ink a column in, where the bar's words end, and everything before it is placed from there as before; `draw_quit` draws it at its placed middle. A press finds Quit by its chip's cells there (`App::on_quit`), as the other items, since its cell's first columns are now the line and the gap. On the cell tier nothing moved.
+- A server's workspace with a notice up (stopped, restarting, a version to restart for) draws "Server stopped" in place of its bar, so its items (`Space::status_tail`, bell, Workspaces, Compass, and the full room) are None there.
+- Tests, red first: `the_bars_marks_stand_in_the_middle_of_their_chips_on_a_tall_row` wants the power mark's ink at the column the words end at and its chip in the window (it ended 89 units short); `the_window_reads_the_servers_status_items_and_sends_one_close_for_its_tile` wants no items from a stopped server. Changed with the rule: the two Settings tests wanted Settings' cells to end `QUIT_LEAD` before Quit's cell, and now want a free column before where a press finds Quit; tests that pointed at `quit.x + 1` point at its cell's last column, inside the chip on both tiers, and so does the tour's `QUIT`.
+- The ui-expert's review of the 23 scenes this reaches (02-code, 13-settings-hover and -narrow, 13-quit-hover, 13-quit-beside-pane, m1-agent-tabs and -light, -narrow, 175-ports-wide and -light, 24-light-page, 22-narrow, 143, 145 and 146 with their light ones, 147-settings-foot-two-rows and -workspaces, 206-compass-bar-narrow and -lit, 321-server-stopped): the power mark's ink ends 18 px inside the pane's border in every one, 2 px past words at the bar's end (20 px in), above or below it in the two-row ones, which reads as one edge; 321's name ends at the edge; the items 39 to 42 px apart; 13-quit-hover's chip in the window with even air.
+- It found the machine's name 30 to 33 px from the first item, where the rule is 40: over a server (the tour's route) the window has only the cell the item starts in, and the name ended a column before it, which by chance had been 41 to 47 px before this moved the items. It now ends the chip's air into that cell less the one gap, so at least 40 px and less than a column more (`over_a_server_the_machines_name_keeps_a_gap_from_the_bars_items`, red at 1.5 columns where a gap is 2.5); the exact end is 1.40's words_end.
+- Air: 13-settings-hover's code line re-keyed (the same place and 2 px, its words cut a letter shorter). Not accepted: the m1-agent-tabs scenes' "Codex is asking for your answer below" 2 px under the pane's tab row, which this doesn't touch; that run's stand-in was asking as the picture was taken, and the baseline has no m1 entry.
+- Not done, from the review: the workspaces' chips on the left are 41 px tall where the right end's lit chips are 44 (0.39 made the right end's one height); Settings' sliders stand 2 px right of their chip's middle.
+
+## 2026-12-22 · Settings' font pickers drop from their control (0.39 release fix, claude-panels)
+
+- ui-expert's 0.39 review: the code-font picker opened at Settings' top-left, ~600 px from the Font family control that opens it, touching the Appearance highlight, with the page's search to its right so it read as two inputs. Font size's did the same.
+- Both now drop from their control, as VS Code's Settings dropdowns do (`Palette::drop_from`, `App::drop_from_control`). The picker is right-aligned to the control. Its field is on the row under the control, or, where the list wouldn't fit under it, its last row is on the row above. It is as wide as its longest row's words, its hint or its control need, at most the palette's 64 columns. It lists 8 rows at most (`DROPPED_ROWS`). While it's open the control's button has the field's accent line (`Values::picking`). Placed above, its shadow is a shorter bare panel's, so it ends at the picker's foot rather than falling on the control (`raised_over`). Every other palette stands where it did: `Palette::area` takes its screen's top, which is 0 for them.
+- Test: `settings_font_pickers_drop_from_their_control` opens each picker under its control in 48 rows and Font size's above it in 34. It wants the field's row, the shared right edge, under or above as room allows, 8 rows at most, Font size as wide as its hint needs, and the button lit while open and not after Esc. Red first on the old placement: the right edge stood at 92 where the control's is 118. The lit button's assertion was red without `picking` too.
+- Tour: font-picker, font-points-light and a new font-points-narrow (100x36, the list above Font size). font-points-light and -narrow wait for "17 pt" now, the last of the 8 rows. ui-expert reviewed twice. From the first review: the shadow on the control above it, 836 px of width, an unlit control and 12 rows reaching the theme cards, all fixed. The second review found the fixes hold and the change ready. Air: nothing new; 3 baseline findings of the old placement are gone.
+- Left, low, from the second review: in the narrow scene the picker's left edge cuts the selected Airy and 100% chips under it, page content an overlay covers; the list's scrollbar stands inside the rows' area and the padding is uneven, as in every palette; the field's top and bottom lines are on half pixels, softer than the control's.
+- Also here: claude-harness' 5b085763 cherry-picked as its own commit, since `test_memory_held_apart_from_the_group_counts_and_is_listed_after_the_stop` fails every verify while swap is full.
+- Unverified: the cell tier, where Settings shows no font controls.
+## 2026-12-22 · The serve tests' endpoint hears an asker that already left (claude-harness)
+
+- `a_step_down_asks_only_the_process_meant` failed in verify twice (claude-harness-prune, verify54 and verify59) with "Invalid argument" at the endpoint's `set_read_timeout`, then `Disconnected`. A step-down not meant for the process closes at once. macOS refuses SO_RCVTIMEO with EINVAL on an accepted Unix socket whose peer has already closed (reproduced in Python), so the test's endpoint thread panicked before it read.
+- The endpoint and the trickle test set the timeout through `quiet_after_300_ms`, which accepts EINVAL alone: a read then returns what the peer sent, then its end, and needs no timeout. The product code doesn't set a read timeout on an accepted socket.
+- Test, red first (EINVAL, then `Disconnected`): `an_endpoint_hears_an_asker_that_already_left`. An asker connects, writes nothing or "hello", and closes, 50 times each. The endpoint must say what it heard within 5 s.
+- Not done, noted for claude-2: the connecting side hits the same EINVAL (reproduced: answer read, peer closed, then SO_RCVTIMEO refused). `greet`'s `reader.set_read_timeout(None)?` after reading the answer would turn an answer followed by a close into "Invalid argument". The server keeps a refused greeting open for `REFUSED_TIME` (2 s), so it needs a 2 s stall between the read and that call.
+## 2026-12-22 · `restart --start` asks the old server to go only once the new one is in line (#109, claude-harness)
+
+- `an_older_server_back_after_the_offers_restart_is_said_not_offered_again` failed in verify57 at load 14 to 20: the view stayed on 0.38.3. `launch_after` waited at most 5 s (`START_TIME`) for the server it started to be in line. A debug server under load took longer, so the old one was asked to step down first, a reconnecting window started its own server for the folder, and the restart's server waited out `AFTER` behind it. On a slow machine a real restart can do the same: the folder goes to whichever window reconnects first.
+- `launch_after` now waits until the server is in line, up to `IN_LINE_MOST` (30 s), and calls back after 3 s: the CLI says "waiting for the new server for <folder> to be ready, before the old one goes". If the new server ends first, or isn't in line by then, it is ended (`apart::Started::end`: SIGTERM, or the launchd job unloaded). The old server isn't asked to go, and the restart fails with `the server for <folder> was left running: the new one, started to take its place, ended as it started` (or `wasn't ready within 30 s`). Desktop's failure banner shows that with the command, as for any failed restart. A hung server's restart (`end_hung`) waits the same way, but still ends the hung server, as before.
+- Tests, red first, in `crates/cellix/tests/server.rs`:
+  - `server_restart_start_waits_for_a_new_server_slow_to_start_and_says_so`: the older-window race with the new server 7 s slow.
+  - `a_restart_whose_new_server_ends_as_it_starts_leaves_the_old_one_and_says_why`.
+  - `a_restart_whose_new_server_never_gets_in_line_ends_it_and_says_why`: 45 s slow, so it runs about 30 s.
+  - The old server is checked to still serve the folder by its runtime.
+- Unverified: the launchd way of ending a new server that isn't in line (the tests start servers in sessions of their own); Desktop's restart tests weren't changed, and the in-line wait now covers their slow case.
+## 2026-12-22 · A server that answers and closes at once is heard for its answer (claude-harness)
+
+- Found while fixing the serve tests' step-down flake: macOS refuses SO_RCVTIMEO, with EINVAL, on a Unix socket whose peer has closed, on the connecting side too (reproduced in Python). `greet` took the read timeout away with `?` once the answer was read, so a server that answered and closed at once, as one refusing a client may, failed the greeting with "Invalid argument" and lost its answer. The server keeps a refused greeting open for `REFUSED_TIME` (2 s), so in use it took a 2 s stall between the read and that call.
+- The timeout is now taken away without failing: the answer is what was asked for, and later reads end at the close.
+- Test, red first ("the answer was lost: Invalid argument", on the first of 20 rounds): `a_greeting_answered_then_closed_at_once_is_the_answer`. The serve tests' endpoint writes a Refused and closes at once, while the asker is still waking from its read.
+
+## 2026-12-22 · Cellix 0.39.0 (claude-2)
+
+- Version 0.39.0, from int-039: batches 10-11c (dialog safety, #117 emulation, noend, #139 Ctrl+digits, ports, #116 restart, #109 Desktop's Cellix offered to an older server, the guard's Linux prune) and three release-fix batches: the kitty transfer split, the bar's items, the release notes; the guard's follow-ups, the preview and rerun-output test fixes, a stopping server ending its gits; and the tour review's fixes (bar right end, banner notch, centred pills, Ports reason, font pickers), a hung-up Cellix ending its gits, restart waiting for its new server, and the 300 ms, host-launch and step-down tests made to hold under load.
+- The whole tour ran on 93ba4d4c: one stale anchor (34-hover-header, fixed), ui-expert's review sent ten items, the five visible ones fixed here and five filed for 0.40 (#154-#159). Air's 138 findings that are document content or relabelled baselines were accepted.
+- Checked: the final Mac verify. Its first run failed one Desktop test, the_local_client_runs_with_the_login_shells_path: its stand-in was named `claude`, and a Claude Code update that morning had put a real one in ~/.local/bin, which the inherited PATH puts first. The stand-in now has a name no machine has; the product is unchanged. Its second run failed threads_outlive_the_session, which made its sample twice and compared their seconds across a tick; it now makes one. Its third run failed pty_font_interface_size_and_zoom_resize_running_shell_and_agent_tabs once ("never showed 'Font size'", after 20 s): see the next point.
+- Known and not explained: on a busy machine a key, or the first screen after a size change, sometimes came very late or not at all in that test. Found so far (claude-surfaces): the window reads no keys while it redraws everything after a size change, 1.2 s in a debug build; that alone doesn't account for 20 s. Three more failures in six repeats ran against a real cache of 9,000 session folders, so they are weaker evidence. The test is unchanged, and the person chose to release with this named; the search goes on.
+- The Linux check isn't green: 3153 of 3155 workspace tests passed, with 139 of 139 and 228 of 228 in its other two parts. The two failures were timeouts (compass_plan_refreshes_when_a_saved_harness_appears_or_changes, setup_and_manage_start_one_project_lead_through_a_slow_sign_in), and every slowed binary gained about 60 s, so the virtual machine's stalls are suspected, not proven (#164). Released at the person's word.
+- Not run: a second full tour after the release fixes, the hand checks (`harness/x hand`), and the performance comparison on the final tree. Unverified: Windows (paused).
+- Next: 0.40 (int-040): #107, #137, #140, the state route's parity gaps (#134, #153) and its default.

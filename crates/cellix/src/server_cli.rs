@@ -429,7 +429,7 @@ fn end_hung(
     };
     if start {
         // Not started, the windows start one as they reconnect, as without `--start`.
-        let _ = crate::server::launch_after(folder);
+        let _ = crate::server::launch_after(folder, || said_waiting(folder));
     }
     let answers = || cellix_agent::route::running_runtime_within(folder, PROBE).is_some();
     // Its ending was confirmed, with what can't move: asked once more to step down, it's
@@ -544,6 +544,16 @@ fn asked_about(
     ))
 }
 
+/// Says the restart waits for the new server to be in line for `folder`, before the old one
+/// is asked to go.
+#[cfg(unix)]
+fn said_waiting(folder: &Path) {
+    eprintln!(
+        "cellix server: waiting for the new server for {} to be ready, before the old one goes",
+        folder.display()
+    );
+}
+
 /// The server that took the folder after process `before`, once it answers: what `--start`
 /// started, or a window's, should one have come first. None if none answers in a few seconds.
 #[cfg(unix)]
@@ -630,7 +640,19 @@ fn restart(
         // go: an older window that starts its own Cellix's as it reconnects finds it taken.
         // Should the old one stay, as one running what can't move does until that's
         // confirmed, it waits on, for a restart confirmed then, and ends after `AFTER`.
-        let started = start && crate::server::launch_after(folder).is_ok();
+        // One that never gets in line leaves the old one where it is, and says why: asked
+        // to go all the same, it left the folder to whichever window reconnected first.
+        if start && let Err(e) = crate::server::launch_after(folder, || said_waiting(folder)) {
+            return Err((
+                code::FAILED,
+                format!(
+                    "the server for {} was left running: the new one, started to take its \
+                     place, {e}",
+                    folder.display()
+                ),
+            ));
+        }
+        let started = start;
         // Asked only of the process found listening, on the connection that asks. One that
         // runs what can't move stays and says what: that's put to the person, and the server
         // asked again, ending them, only once they agree (restart review, 3).

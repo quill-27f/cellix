@@ -149,15 +149,26 @@ mod tests {
         if std::env::var_os(CHILD).is_none() {
             let home = tempfile::tempdir().unwrap();
             let test = std::thread::current();
+            // Its output goes to a file, not the runner's, where it lands among other tests' lines
+            // and hides their results from verify's count; a file, not a pipe, so nothing it started
+            // that keeps it can hold the test up.
+            let said = home.path().join("child.log");
+            let log = std::fs::File::create(&said).unwrap();
             let status = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", test.name().unwrap()])
                 .env(CHILD, "1")
                 .env("HOME", home.path())
                 .env("XDG_CONFIG_HOME", home.path().join(".config"))
                 .env("XDG_CACHE_HOME", home.path().join(".cache"))
+                .stdout(log.try_clone().unwrap())
+                .stderr(log)
                 .status()
                 .unwrap();
-            assert!(status.success());
+            assert!(
+                status.success(),
+                "{}",
+                std::fs::read_to_string(&said).unwrap_or_default()
+            );
             assert!(
                 home.path().join("saved").is_file(),
                 "the child ran the test"

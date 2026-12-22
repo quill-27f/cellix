@@ -438,6 +438,8 @@ pub(crate) struct WantPill {
     /// Columns it takes, the title starting a column after.
     pub(crate) cells: u16,
     wide: f32,
+    /// How wide this want's own verb is, where the pill is painted.
+    verb_width: f32,
     in_cells: bool,
 }
 
@@ -454,6 +456,7 @@ pub(crate) fn want_pill(
             x,
             cells: most + 2,
             wide: f32::from(most + 2),
+            verb_width: 0.0,
             in_cells: true,
         };
     }
@@ -467,6 +470,7 @@ pub(crate) fn want_pill(
         x,
         cells: wide.ceil() as u16,
         wide,
+        verb_width: measure.width(want.verb(), font(PILL_WORDS, false)),
         in_cells: false,
     }
 }
@@ -499,7 +503,14 @@ impl WantPill {
         // The shape as the tabs and Desktop draw it, a disc with its mark cut out, about the
         // verb's height (the ui-expert's review: an outline the capitals' size read apart).
         let side = 0.72;
-        let middle = left + PILL_AIR + PILL_SHAPE / 2.0;
+        // The shape and the verb stand in the middle of the pill, which is as wide as the
+        // longest verb needs: as much air before the shape as after this verb, not all the
+        // spare room on the right (the ui-expert's review of 0.39: FAILED 15 and 40 px, DONE
+        // 15 and 50).
+        let gap = (PILL_SHAPE - side) / 2.0 + PILL_GAP;
+        let own = self.verb_width.max(0.0);
+        let start = left + (self.wide - (side + gap + own)) / 2.0;
+        let middle = start + side / 2.0;
         grid.paint.push(cellix_render::Paint::Icon {
             bounds: Bounds::cells(
                 middle - side,
@@ -510,7 +521,7 @@ impl WantPill {
             icon: self.want.mark_icon(),
             color: ink,
         });
-        let words = left + PILL_AIR + PILL_SHAPE + PILL_GAP;
+        let words = start + side + gap;
         // Its cells keep the row's own ground: in the pill's colour, they painted a square
         // block over the round pill (the ui-expert's review of #127).
         let style = Style {

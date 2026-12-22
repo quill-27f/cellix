@@ -1942,7 +1942,10 @@ pub(crate) fn draw_quit(
 ) -> Bounds {
     let bar = theme.status;
     let (left, top) = (f32::from(cell.x), f32::from(cell.y));
-    let middle = left + f32::from(cell.w) / 2.0;
+    // Where the bar's items are placed by pixels, in the middle of its chip.
+    let middle = placed.map_or(left + f32::from(cell.w) / 2.0, |((start, end), _)| {
+        (start + end) / 2.0
+    });
     let (from, to) = status_end::item_chip(measure);
     let icon = status_icon(measure);
     // The bell's chip, round it, as Settings' is: the mark's square and `STATUS_PAD` either
@@ -6245,6 +6248,22 @@ impl App {
             return None;
         }
         quit_cell(self.view.size)
+    }
+
+    /// Whether a place is on the button that quits: its chip's cells where the bar's items
+    /// are placed by pixels, as the others' are, else its cell. The mark stands at the bar's
+    /// end, past its cell, which a press found before it (the ui-expert's review of 0.39).
+    pub(crate) fn on_quit(&self, x: u16, y: u16) -> bool {
+        let Some(cell) = self.quit_button() else {
+            return false;
+        };
+        match self.end_items().and_then(|e| e.quit) {
+            Some(chip) => {
+                let (at, end) = status_end::cells_of(chip);
+                y == cell.y && x >= at && x < end.min(self.view.size.0)
+            }
+            None => cell.contains(x, y),
+        }
     }
 
     /// The pane's tab row: after the frame's column between the sheets, and after the
@@ -17582,6 +17601,19 @@ impl App {
             let air = self.program_inset();
             let band = Bounds::cells(left, f32::from(screen.y) + air, right - left, 1.0 - air);
             grid.panel(band, 0, Some(ground), None);
+            // The cells of the row are the wash's colour to the row's top, where the band
+            // starts under the line: that strip is the pane's ground, or its first cell, which
+            // the program's own inset doesn't reach beside a sheet, stood as a 19 by 8 px notch
+            // of the wash (the ui-expert's review of 0.39, m1-agent-tab-asking).
+            if air > 0.0 {
+                let strip = Bounds::cells(
+                    f32::from(from),
+                    f32::from(screen.y),
+                    right - f32::from(from),
+                    air,
+                );
+                grid.exact_fill(strip, theme.sidebar.bg);
+            }
         }
         let x = screen.x + 1;
         let mark = (f32::from(x), x);
@@ -22297,7 +22329,7 @@ impl App {
             if mouse.kind == MouseKind::Left && on_zoom {
                 self.show_zoom_menu();
             }
-            let on_quit = self.quit_button().is_some_and(|cell| cell.contains(x, y));
+            let on_quit = self.on_quit(x, y);
             if mouse.kind == MouseKind::Left && on_quit {
                 self.run(Command::Quit);
             }
@@ -22972,6 +23004,12 @@ impl App {
     /// its edges would stand on a sheet's line (`measures::clear_of_lines`). Go to Symbol's
     /// left line was on the file's sheet's.
     fn palette_screen(&self) -> Rect {
+        // One that drops from the control that opened it stands there.
+        if let Overlay::Palette(palette) = &self.view.overlay
+            && let Some(at) = palette.at
+        {
+            return at;
+        }
         let screen = Rect::new(0, 0, self.view.size.0, self.view.size.1);
         let area = Palette::area(screen);
         let edges = (f32::from(area.x), f32::from(area.right()));
@@ -23955,6 +23993,22 @@ impl App {
             .map_or_else(|e| format!("Couldn't save: {e}"), |()| String::new())
     }
 
+    /// Drops a picker a Settings control opens from that control, as VS Code's Settings'
+    /// dropdowns are, rather than at the window's top, where it stood over the page's own
+    /// search and far from what opened it (ui-expert, 0.39).
+    fn drop_from_control(&mut self, picker: &mut Palette, control: &Control) {
+        let area = self.sheet_area();
+        let Some(page) = self.settings_page.as_mut() else {
+            return;
+        };
+        let controls = page.controls(area);
+        if let Some((at, _)) = controls.iter().find(|(_, c)| c == control) {
+            picker.drop_from(*at, area.bottom());
+            // Lit while its picker is open, as a dropdown is, which says where it came from.
+            page.picking = Some(control.clone());
+        }
+    }
+
     fn use_control(&mut self, control: Control) {
         let mut note = String::new();
         let var = |name: &str| std::env::var(name).ok();
@@ -24015,6 +24069,7 @@ impl App {
                     .unwrap_or_default();
                 let items = families.iter().cloned().map(Item::FontFamily).collect();
                 let mut picker = Palette::asking(items, "Choose a monospace font");
+                self.drop_from_control(&mut picker, &Control::FontFamily);
                 picker.move_by(picked as isize);
                 self.view.overlay = Overlay::Palette(picker);
             }
@@ -24023,6 +24078,7 @@ impl App {
                     .map(|pt| Item::FontSize(format!("{pt} pt"), pt))
                     .collect();
                 let mut picker = Palette::asking(items, "Font size in points");
+                self.drop_from_control(&mut picker, &Control::FontSize);
                 picker.move_by((self.settings.code_font().points - 10) as isize);
                 self.view.overlay = Overlay::Palette(picker);
             }
@@ -25532,6 +25588,10 @@ impl App {
                         self.settings.ask_agent.as_deref(),
                     )),
                 custom_agents: &custom_names,
+                picking: match &self.view.overlay {
+                    Overlay::Palette(palette) if palette.at.is_some() => page.picking.clone(),
+                    _ => None,
+                },
             };
             let area = self.sheet_area();
             page.draw(
@@ -25871,7 +25931,7 @@ impl App {
                 (name.as_str(), *left, top)
             }),
             // On the row over the bar, since there's none under it.
-            Overlay::None if self.quit_button().is_some_and(|cell| cell.contains(x, y)) => Some((
+            Overlay::None if self.on_quit(x, y) => Some((
                 QUIT_TIP,
                 self.view.size.0 as f32 - wide(QUIT_TIP) - 0.5,
                 f32::from(y) - TOOLTIP_HEIGHT,
@@ -30312,7 +30372,7 @@ impl App {
             item(grid, first, chip, "Settings");
         }
         if let Some(cell) = quit {
-            let hovered = self.view.hover.is_some_and(|h| cell.contains(h.0, h.1));
+            let hovered = self.view.hover.is_some_and(|h| self.on_quit(h.0, h.1));
             let start = grid.painted_so_far();
             let placed = (self.end_items()).and_then(|e| e.quit.zip(e.line));
             let chip = draw_quit(
@@ -30842,7 +30902,7 @@ impl App {
                     .status_browser
                     .get()
                     .is_some_and(|(at, end)| x >= at && x < end)
-                || self.quit_button().is_some_and(|cell| cell.contains(x, y)));
+                || self.on_quit(x, y));
         let dock = self.dock_area().filter(|a| a.contains(x, y));
         let dock_title = dock.is_some_and(|a| y == a.y);
         let in_rail = self.activity_area().contains(x, y);
@@ -48675,7 +48735,8 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
 
     #[test]
     fn the_preview_is_called_preview_and_says_image_for_an_image() {
-        let dir = tempfile::tempdir().unwrap();
+        // A folder whose name the Explorer shows as ".TMPDF…", every run, not one in many.
+        let dir = tempfile::Builder::new().prefix(".tmpDF").tempdir().unwrap();
         fs::write(dir.path().join("broken.png"), b"not a picture").unwrap();
         let mut app = App::new(dir.path().to_path_buf(), (150, 44));
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
@@ -48695,14 +48756,17 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert!(!tab.iter().any(|t| t.contains("PDF")), "{tab:?}");
         assert!(screen(&app).text().contains("Reading the image…"));
         preview_read(&mut app);
-        // Its folder's name, which the Explorer shows, is random, and can hold "PDF".
-        let folder = dir
-            .path()
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
-        let text = screen(&app).text().replace(&folder, "");
+        // The preview's own words: the Explorer shows its folder's random name, in capitals,
+        // which can hold "PDF" (".tmpDFdelk" shows as ".TMPDFDELK"), so not the whole screen.
+        let grid = screen(&app);
+        let text: String = (area.y..area.bottom())
+            .map(|y| {
+                let row: String = (area.x..area.right())
+                    .map(|x| grid.cell(x, y).symbol.as_str())
+                    .collect();
+                row + "\n"
+            })
+            .collect();
         assert!(text.contains("This image can't be shown."), "{text}");
         assert!(!text.contains("PDF"), "{text}");
         // The Preview tab is as wide as what it paints, as the others are: its lead, its mark
@@ -49515,7 +49579,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let row = i32::from(y) * cellix_render::UNIT;
         let (bell, _) = app.status_bell().unwrap();
         let quit = app.quit_button().unwrap();
-        for (x, bell_wanted) in [(bell + 1, true), (quit.x + 1, false)] {
+        for (x, bell_wanted) in [(bell + 1, true), (quit.x + 3, false)] {
             app.handle(mouse(MouseKind::Move, x, y));
             let grid = screen(&app);
             let chip = grid
@@ -49551,6 +49615,19 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             assert!(level.abs() <= 1, "{mark:?} in {chip:?}");
             assert!(across.abs() <= 1, "{mark:?} in {chip:?}");
             assert!((mark.h - units(0.70)).abs() <= 1, "{mark:?}");
+            if !bell_wanted {
+                // The last ink ends where the bar's words do at its end, a column in: the
+                // power mark's stood 42 px in where words stood 19 (the ui-expert's review of
+                // 0.39). Its chip's air stays in the window.
+                let ink = mark.x + mark.w / 2 + mark.h - units(status_end::ICON_BEARING);
+                let edge = (i32::from(app.size().0) - 1) * cellix_render::UNIT;
+                assert!(
+                    (ink - edge).abs() <= 1,
+                    "{mark:?} ends at {ink}, not {edge}"
+                );
+                let window = i32::from(app.size().0) * cellix_render::UNIT;
+                assert!(chip.x + chip.w <= window, "{chip:?}");
+            }
         }
     }
 
@@ -49794,7 +49871,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let (_dir, mut app) = project();
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 37)));
         let quit = app.quit_button().expect("the button at the foot");
-        app.handle(mouse(MouseKind::Move, quit.x + 1, quit.y));
+        app.handle(mouse(MouseKind::Move, quit.x + 3, quit.y));
         let grid = screen(&app);
         let shadowed = |p: &Paint| matches!(p, Paint::Panel { shadow: true, .. });
         assert!(
@@ -49831,7 +49908,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let tall = cellix_render::FontMeasure::new(17, 50).with_type_row(36);
         app.set_measure(Rc::new(tall));
         let quit = app.quit_button().expect("the button at the foot");
-        app.handle(mouse(MouseKind::Move, quit.x + 1, quit.y));
+        app.handle(mouse(MouseKind::Move, quit.x + 3, quit.y));
         let (raised, height) = top(&app);
         // Where it's drawn in a row of 50 px, exactly where it's placed (`Grid::exact_popup`):
         // from its top, with the rest of the row under it.
@@ -57204,7 +57281,7 @@ while True:
         let (_dir, mut app) = project();
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 37)));
         let quit = app.quit_button().expect("the button at the foot");
-        app.handle(mouse(MouseKind::Move, quit.x + 1, quit.y));
+        app.handle(mouse(MouseKind::Move, quit.x + 3, quit.y));
         let tips: Vec<_> = screen(&app)
             .paint
             .iter()
@@ -58405,15 +58482,18 @@ fn a_job_whose_host_launch_has_an_unknown_outcome_isnt_started_again() {
     // A host that's launched, counts itself, takes its name's lock and says there that it may
     // have started the program, as a real one does before it does, and never answers. One
     // that never takes its lock in time is known to have run nothing, and its job is started
-    // here (noend 259c30a9 review, 2): the wait is long enough for this one to, under load.
+    // here (noend 259c30a9 review, 2). This one is slow to, as any is under load: the wait
+    // is long enough that it can't miss it, and it holds its lock past the wait, so to the
+    // end of it, it has launched and never answered. With a wait of 3 s, a host that took
+    // 4 s had its job started here, as a busy machine showed.
     let host = dir.path().join("host");
     let done = dir.path().join("done");
     std::fs::write(
         &host,
         format!(
-            "#!/bin/sh\necho launched >> '{}'\nperl -e 'use Fcntl qw(:flock); \
+            "#!/bin/sh\necho launched >> '{}'\nsleep 4\nperl -e 'use Fcntl qw(:flock); \
              open(my $f, \">>\", $ARGV[0]) or exit 1; flock($f, LOCK_EX | LOCK_NB) or exit 1; \
-             syswrite($f, \"launched\\n\"); sleep 5' \"${{2%.sock}}.lock\"\ntouch '{}'\n",
+             syswrite($f, \"launched\\n\"); sleep 30' \"${{2%.sock}}.lock\"\ntouch '{}'\n",
             dir.path().join("launches").display(),
             done.display()
         ),
@@ -58422,7 +58502,7 @@ fn a_job_whose_host_launch_has_an_unknown_outcome_isnt_started_again() {
     std::fs::set_permissions(&host, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut app = App::new(root.clone(), (100, 30));
     app.host_program = Some(host);
-    app.host_wait = std::time::Duration::from_secs(3);
+    app.host_wait = std::time::Duration::from_secs(20);
     let ran = dir.path().join("ran");
     let argv = vec![
         "sh".to_string(),
@@ -58450,7 +58530,7 @@ fn a_job_whose_host_launch_has_an_unknown_outcome_isnt_started_again() {
     );
     assert!(!ran.exists(), "the job was started again without its host");
     // The stand-in host ends by itself: nothing is left running.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while !done.exists() && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }

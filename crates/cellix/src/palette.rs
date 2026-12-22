@@ -13,6 +13,9 @@ const WIDTH: u16 = 64;
 /// Text in the search field, as a percentage of the interface font.
 const INTERFACE_SIZE_PERCENT: u8 = 100;
 const ROWS: u16 = 12;
+/// The most rows a picker dropped from a control lists, so it stays near what opened it and
+/// covers less of the page, above it as under it (ui-expert, 0.39).
+const DROPPED_ROWS: u16 = 8;
 /// Space from the panel's edge to the icon and the text of the list, which line up: two
 /// columns, as text stands inside whatever holds it.
 const TEXT_INSET: f32 = 2.0;
@@ -333,6 +336,13 @@ pub struct Palette {
     direct: Option<(usize, bool)>,
     /// Whether that item is all there is to list, as a line of the file in view is.
     alone: bool,
+    /// The screen it stands on in place of the window's, when it drops from the control that
+    /// opened it (`Palette::drop_from`), as Settings' font pickers do.
+    pub at: Option<Rect>,
+    /// Whether it stands above that control, where its list wouldn't fit under it.
+    above: bool,
+    /// The most rows of the list it shows: `ROWS`, or `DROPPED_ROWS` dropped from a control.
+    most: u16,
 }
 
 /// What Quick Open is asked for when what's typed is more than letters to match: a path
@@ -685,6 +695,9 @@ impl Palette {
             place: None,
             direct: None,
             alone: false,
+            at: None,
+            above: false,
+            most: ROWS,
         };
         palette.filter();
         palette
@@ -1073,7 +1086,7 @@ impl Palette {
         if let Some(picked) = picked {
             self.selected = self.matches.iter().position(|&i| i == picked).unwrap_or(0);
         }
-        let last = self.matches.len().saturating_sub(ROWS as usize) as isize;
+        let last = self.matches.len().saturating_sub(self.most as usize) as isize;
         self.top = (self.selected as isize - stood).clamp(0, last.max(0)) as usize;
     }
 
@@ -1269,20 +1282,20 @@ impl Palette {
     /// Moves the pick a screen of the list up or down, less a row, so the last one seen is
     /// the first.
     pub fn page(&mut self, down: bool) {
-        let rows = ROWS as isize - 1;
+        let rows = self.most as isize - 1;
         self.move_by(if down { rows } else { -rows });
     }
 
     /// Scrolls the list by notches of the wheel. The pick stays on its row, in view or not.
     pub fn wheel(&mut self, notches: isize) {
-        let last = self.matches.len().saturating_sub(ROWS as usize) as isize;
+        let last = self.matches.len().saturating_sub(self.most as usize) as isize;
         self.top = (self.top as isize + notches * NOTCH).clamp(0, last) as usize;
     }
 
     /// Scrolls the list so the picked row is in it, with the rule or the name over it when
     /// it's the first of its group.
     fn show_picked(&mut self) {
-        let rows = ROWS as usize;
+        let rows = self.most as usize;
         if self.selected < self.top {
             self.top = self.selected;
         } else if self.selected >= self.top + rows {
@@ -1306,17 +1319,49 @@ impl Palette {
         let width = WIDTH.min(screen.w);
         Rect::new(
             screen.x + (screen.w - width) / 2,
-            // Below the breadcrumbs, so its edge doesn't run through them.
-            3,
+            // Below the breadcrumbs, so its edge doesn't run through them, or where its
+            // screen starts lower down (`Palette::under`).
+            screen.y.max(3),
             width,
             ROWS + HEADER_ROWS,
         )
     }
 
+    /// Stands it dropped from `control`, as a dropdown does rather than as the window's
+    /// palette: at the control's right edge, as wide as the control, its widest row or its
+    /// hint need, `DROPPED_ROWS` at most, its field on the row under the control, or its last
+    /// row on the one above where the list wouldn't fit under it by `bottom`. With room on
+    /// neither side, it stands where it has the most. Before the pick is moved, which keeps
+    /// it among the rows shown.
+    pub fn drop_from(&mut self, control: Rect, bottom: u16) {
+        self.most = DROPPED_ROWS;
+        let chars = |text: &str| text.chars().count() as u16;
+        let widest = self.items.iter().map(|item| chars(item.label())).max();
+        // Two columns either side of a row's words, and three of the field's to its hint.
+        let width = (widest.unwrap_or(0) + 4)
+            .max(chars(self.hint) + 6)
+            .max(control.w)
+            .min(WIDTH)
+            .min(control.right());
+        let tall = self.rows() + HEADER_ROWS;
+        let below = control.bottom();
+        let (y, above) = if below + tall <= bottom {
+            (below, false)
+        } else if control.y >= tall + 3 {
+            (control.y - tall, true)
+        } else if bottom.saturating_sub(below) >= control.y.saturating_sub(3) {
+            (bottom.saturating_sub(tall).max(3), false)
+        } else {
+            (3, true)
+        };
+        self.above = above;
+        self.at = Some(Rect::new(control.right() - width, y, width, tall));
+    }
+
     /// How many rows of the list are drawn: at least one, which says so when there's
     /// nothing to list, so the field never moves as the list empties and fills.
     fn rows(&self) -> u16 {
-        self.matches.len().clamp(1, ROWS as usize) as u16
+        self.matches.len().clamp(1, self.most as usize) as u16
     }
 
     /// What it covers now, with the rows it has.
@@ -1338,7 +1383,7 @@ impl Palette {
             .matches
             .len()
             .saturating_sub(self.top)
-            .min(ROWS as usize);
+            .min(self.most as usize);
         (row >= 0.0 && (row as usize) < shown).then(|| self.top + row as usize)
     }
 
@@ -1372,6 +1417,8 @@ impl Palette {
             // The folder picker can float over several different surfaces.
             // Let the rounded panel supply its own background at the corners.
             grid.over_background(|grid| raised(grid, area, theme));
+        } else if self.above && fine {
+            raised_over(grid, area, theme);
         } else {
             raised(grid, area, theme);
         }
@@ -1397,7 +1444,7 @@ impl Palette {
             grid.label_at(inset, area.x + 2, y, self.nothing(), quiet, end, 100);
         }
         let rows = self.matches.iter().enumerate();
-        for (row, index) in rows.skip(self.top).take(ROWS as usize) {
+        for (row, index) in rows.skip(self.top).take(self.most as usize) {
             let y = area.y + HEADER_ROWS + (row - self.top) as u16;
             let lit = (row == self.selected, pointed == Some(row));
             let first = grid.painted_so_far();
@@ -1439,7 +1486,7 @@ impl Palette {
     /// the picked row's band and the panel's edge: as much of the list's height as the rows
     /// in view are of all the rows, and as far down it as they are.
     fn draw_thumb(&self, grid: &mut Grid, area: Rect, theme: &Theme) {
-        let (all, shown) = (self.matches.len() as f32, f32::from(ROWS));
+        let (all, shown) = (self.matches.len() as f32, f32::from(self.most));
         if all <= shown {
             return;
         }
@@ -2369,6 +2416,49 @@ pub fn raised(grid: &mut Grid, area: Rect, theme: &Theme) {
     grid.fill(area, base);
     let bounds = Bounds::inset(area, 0.0, -PANEL_PADDING);
     grid.popup(bounds, 28, theme.popup, theme.popup_border);
+}
+
+/// `raised`, standing on the row above what opened it: its shadow falls to the sides and
+/// ends at its own foot, as a shadow under it would fall on what opened it. The shadow is a
+/// bare panel's, as much shorter as a shadow falls (`raster`'s 0.35 of a row), under one
+/// that casts none.
+fn raised_over(grid: &mut Grid, area: Rect, theme: &Theme) {
+    let base = Style {
+        fg: theme.text.fg,
+        bg: theme.popup,
+        ..theme.bar
+    };
+    grid.fill(area, base);
+    let bounds = Bounds::inset(area, 0.0, -PANEL_PADDING);
+    let short = Bounds {
+        h: bounds.h - cellix_render::UNIT * 35 / 100,
+        ..bounds
+    };
+    grid.paint.push(cellix_render::Paint::Panel {
+        bounds: short,
+        radius: 28,
+        fill: None,
+        border: None,
+        shadow: true,
+        dashed: false,
+        inset: false,
+    });
+    grid.paint.push(cellix_render::Paint::Panel {
+        bounds,
+        radius: 28,
+        fill: Some(theme.popup),
+        border: Some(theme.popup_border),
+        shadow: false,
+        dashed: false,
+        inset: false,
+    });
+    let card = grid.paint.len() - 2;
+    grid.tag_since(
+        card,
+        cellix_render::RegionKind::Card,
+        bounds,
+        cellix_render::region::key(bounds),
+    );
 }
 
 /// How far a bar that holds a text box reaches past its rows, in rows: a tenth, which

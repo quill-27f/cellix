@@ -11613,6 +11613,13 @@
     "passes": true
   },
   {
+    "id": "air-refuses-pictures-not-2x",
+    "milestone": 15,
+    "title": "Desktop's scenes say the scale of the screen they're drawn on beside each picture, and the air check refuses one that isn't 2x, saying why and how to take it again, before it measures or accepts anything",
+    "test": "air_refuses_a_picture_drawn_at_1x_and_says_why",
+    "passes": true
+  },
+  {
     "id": "review-list-order-and-air",
     "milestone": 15,
     "title": "Review's file list follows Source Control's order with one agent or none, and keeps a row of air under its header line",
@@ -15608,6 +15615,34 @@
     "milestone": 17,
     "title": "A server older than 1.28 is sent no numbered tab key",
     "test": "a_numbered_tabs_key_is_sent_only_to_a_server_that_reads_it",
+    "passes": true
+  },
+  {
+    "id": "server-ends-its-git-helpers",
+    "milestone": 17,
+    "title": "A git Cellix reads with never outlives what asked: a file's history past its time is ended with what it started, and a server ends every git it started as it stops, and starts no more",
+    "test": "a_git_never_outlives_what_asked_for_it",
+    "passes": true
+  },
+  {
+    "id": "cellix-ends-its-git-helpers",
+    "milestone": 17,
+    "title": "A Cellix ends the gits it read with as it quits or is hung up on, as Desktop's tab is when it disconnects, so none runs on after it",
+    "test": "a_cellix_hung_up_on_leaves_none_of_its_gits_running",
+    "passes": true
+  },
+  {
+    "id": "ports-reason-under-address",
+    "milestone": 17,
+    "title": "The quiet reason under a port starts where its address does",
+    "test": "the_reason_under_a_port_starts_where_its_address_does",
+    "passes": true
+  },
+  {
+    "id": "settings-font-pickers-drop-from-their-control",
+    "milestone": 17,
+    "title": "Settings' Font family and Font size pickers drop from the control that opened them, at its right edge, above it where the list wouldn't fit under it",
+    "test": "settings_font_pickers_drop_from_their_control",
     "passes": true
   }
 ]

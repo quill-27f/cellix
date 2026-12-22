@@ -1572,7 +1572,11 @@ and one where there are pixels, where a hairline is a stroke: two lanes there pu
 three columns in, not five, and the space the graph takes from a narrow sidebar's words is
 what the user asked about on 27 November 2026. A commit opens to its files under it; a file
 opens the diff view against the commit's first parent. The open file's commits are the
-Explorer's Timeline.
+Explorer's Timeline. Every git Cellix reads with runs in a process group of its own, and a
+file's history is given 20 s: past that it's ended, with what it started, and the file shows
+none. A server ends every git it started as it stops, and starts no more, so none outlives it
+(a slow `git log --follow` ran on 30 s after one said it had stopped). A Cellix in a terminal, or
+Desktop's, ends its own as it quits or is hung up on, since a hang-up never reaches their groups.
 
 The branches and tags at a commit stand before its message as chips, as VS Code's graph has
 them: each name in its commit's lane colour on a wash of it, in a chip's words and at a
@@ -1832,7 +1836,9 @@ by an active scroll stay protected.
 A missing choice stays in the preference file. Settings names the bundled face
 in use until the choice is available. Font family lists installed monospaced
 faces. Interface words keep Inter. Choosing another point size also scales
-interface words and controls to keep the same proportions.
+interface words and controls to keep the same proportions. Font family's and Font size's
+pickers drop from their control, as VS Code's Settings dropdowns do: at its right
+edge, under it, or above it where the list wouldn't fit under it.
 
 Desktop imports local appearance preferences once, before reconnecting to
 workspaces. After that the gear owns the theme, code family, points, interface
@@ -4441,15 +4447,18 @@ workspace, with the bar at the foot still under it (approved in Claude Design, b
   item of the tab in front puts it away. That item stands lit on `Theme::status_lit`: the tint,
   deepened toward the accent to 1.35 to 1 on the bar (`STATUS_LIT`), since the light theme's
   tint was 1.14, no more than the hover's. Where there are pixels, the bar's items at its
-  right end are placed from the power mark leftward (`App::end_items`): Settings, the bell,
+  right end are placed from the power mark leftward (`App::end_items`), whose ink ends where the
+  bar's words end at its end, a column in, as the first item's starts a column in at its left
+  (in the middle of its cell it ended 42 px in, the ui-expert's review of 0.39): Settings, the bell,
   Compass's item and the Workspaces button, each chip fitted to its ink with 8 px either side
   (`LINE_AIR`) and all one height, the height Compass's count needs for the tail of "you"
   (`item_chip`), and one gap between each one's ink and the next's, `STATUS_ITEM_GAP`, 40 px;
   the line before the power mark stands that gap from the ink either side, and the words
   before the items (the machine's name, or the file's details) end that gap before the first.
   By their cells they stood 38 to 58 px apart, with chips of 39 and 42 px and 8 to 14 px of
-  air. A press finds each by the cells its chip covers. On the cell tier they keep their
-  cells. The button counts in the room the status bar keeps
+  air. A press finds each by the cells its chip covers, the power mark's too (`App::on_quit`).
+  While a server's workspace says it stopped, or anything else in place of its bar, its items
+  aren't drawn and take no room. On the cell tier they keep their cells. The button counts in the room the status bar keeps
   where it shares the workspaces' row (`status_full_room`), as Compass's item does. A press on
   anything else at the foot puts the layer away first, since what it does is in a workspace; so
   does any command's key but the layer's own, which then runs. The palette has View: Show
@@ -7070,7 +7079,10 @@ workspace follows the new server, which is Desktop's own, there's nothing more t
 works for any old server, since Desktop paints the grid it receives and needs nothing from it.
 The press's restart runs `cellix server restart --start`, which starts Desktop's server for the
 folder before it asks the old one to step down. That server waits on the folder's broker lock
-and takes it as soon as the old one lets go. An older Cellix's window reconnecting only tries the
+and takes it as soon as the old one lets go. The old one is asked only once that server is in line for the
+folder. The restart waits up to 30 s for that, and says after 3 s that it's waiting. A new server
+that ends first, or isn't in line by then, is ended. The old one is left running, and the
+restart fails with the reason, which Desktop's failure banner shows with the command to run. An older Cellix's window reconnecting only tries the
 lock, so it finds it taken and joins Desktop's server. Without `--start`, with nothing kept running,
 the first window to reconnect chose the version. If an older server still comes back after the
 offer's restart, the bar says "An older Cellix window started <version> again" in the offer's

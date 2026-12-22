@@ -10,20 +10,120 @@ pub struct Change {
     pub status: char,
 }
 
+/// Each git `git` started that still runs, by its process group, which is its own: what a
+/// server ends as it stops. Desktop's `Served` test found a `git log --follow` from a file's
+/// timeline running 30 s after its server said it had stopped (claude-2, 0.39).
+static RUNNING: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+/// Set once the helpers were ended: the process is going, and starts no more.
+static ENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn running() -> std::sync::MutexGuard<'static, Vec<u32>> {
+    RUNNING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Ends every git this process started that still runs, with whatever each started in turn,
+/// and starts none after: for a server as it stops, which nothing it ran may outlive. What
+/// waited on one gets nothing, as from a git that failed. Windows isn't covered yet: its
+/// children aren't in a group to end.
+pub fn end_helpers() {
+    ENDED.store(true, std::sync::atomic::Ordering::SeqCst);
+    for group in running().drain(..) {
+        end_group(group);
+    }
+}
+
+fn end_group(group: u32) {
+    #[cfg(unix)]
+    if let Ok(group) = i32::try_from(group) {
+        // SAFETY: killpg only sends a signal, to a group this process made and hasn't reaped.
+        unsafe {
+            libc::killpg(group, libc::SIGKILL);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = group;
+}
+
 pub(crate) fn git(root: &Path, args: &[&str]) -> Option<String> {
-    let output = Command::new("git")
+    git_within(root, args, None)
+}
+
+/// `git`, ended with what it started after `most`, if given, as from a git that failed.
+pub(crate) fn git_within(
+    root: &Path,
+    args: &[&str],
+    most: Option<std::time::Duration>,
+) -> Option<String> {
+    use std::io::Read;
+    if ENDED.load(std::sync::atomic::Ordering::SeqCst) {
+        return None;
+    }
+    let mut command = Command::new("git");
+    command
         .arg("-C")
         .arg(root)
         .args(args)
         // This runs all the time, beside whatever else is using the repository. Left to
         // itself, `git status` takes the index lock, and a commit at that moment is refused.
         .env("GIT_OPTIONAL_LOCKS", "0")
-        .output()
-        .ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    // Its own group, so ending it ends what it started too.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = {
+        // Registered as it starts, so one started as the helpers end is ended with them.
+        let mut running = running();
+        if ENDED.load(std::sync::atomic::Ordering::SeqCst) {
+            return None;
+        }
+        let child = command.spawn().ok()?;
+        running.push(child.id());
+        child
+    };
+    let group = child.id();
+    let stdout = child.stdout.take();
+    let read = move || {
+        let mut out = Vec::new();
+        if let Some(mut stdout) = stdout {
+            let _ = stdout.read_to_end(&mut out);
+        }
+        out
+    };
+    let (out, status) = match most {
+        None => {
+            let out = read();
+            (Some(out), child.wait().ok())
+        }
+        Some(most) => {
+            let reading = std::thread::spawn(read);
+            let deadline = std::time::Instant::now() + most;
+            let status = loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => break Some(status),
+                    Ok(None) if std::time::Instant::now() < deadline => {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    _ => {
+                        // Too long: it and what it started end, unread.
+                        end_group(group);
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break None;
+                    }
+                }
+            };
+            (reading.join().ok(), status)
+        }
+    };
+    running().retain(|running| *running != group);
+    let out = out?;
+    status
+        .filter(std::process::ExitStatus::success)
+        .map(|_| String::from_utf8_lossy(&out).into_owned())
 }
 
 /// Paths relative to `root`. Empty outside a repository.

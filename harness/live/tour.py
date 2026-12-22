@@ -4320,7 +4320,7 @@ with scene_home.tour_root(binary) as made:
     shoot("12-search-switches", [["click", *SEARCH], ["keys", "item"], ["keys", "\x1bw"], ["wait", 0.6]], CODE_FILE)
     shoot("13-review", [["keys", "\u0007"], ["wait", 1.2]], CODE_FILE)
     AGENTS_ICON = ON("AI", 0) if CELLS else ON("◎", 0)
-    QUIT = FOOT("Quit")
+    QUIT = FOOT("Quit", 3)
     strip = FOOT("◬", 0) if CELLS else ON("◍", 0)
     shoot("13-strip-hover", [["wait", 0.8], ["move", *strip], ["wait", 0.4]], CODE_FILE)
     shoot("13-agents-click", [["wait", 1.5], ["click", *AGENTS_ICON], ["wait", 1.5]], CODE_FILE)
@@ -4443,7 +4443,11 @@ with scene_home.tour_root(binary) as made:
         shoot("font-picker", [*settings, ["click", ["JetBrainsMono"]]], CODE_FILE,
               size="165x53", expect="JetBrainsMono Nerd Font")
         shoot("font-points-light", [*settings, ["click", ["14 pt"]]], CODE_FILE,
-              size="165x53", background="eff1f5", expect="18 pt")
+              size="165x53", background="eff1f5", expect="17 pt")
+        # Where its list wouldn't fit under Font size, it stands above, its last row on the
+        # row above the control.
+        shoot("font-points-narrow", [*settings, ["click", ["14 pt"]]], CODE_FILE,
+              size="100x36", expect="17 pt")
         os.makedirs(f"{ROOT}/.cellix", exist_ok=True)
         with open(f"{ROOT}/.cellix/settings.json", "w") as f:
             json.dump({"font_family": "Missing Mono", "font_size": 18}, f)
@@ -4638,7 +4642,7 @@ with scene_home.tour_root(binary) as made:
     # The branch beside the folder's name, in the row under the views.
     # Once git has answered (its dots in the tree), so the chip isn't pictured half loaded;
     # and a moment under the pointer, as a person's hover has.
-    shoot("34-hover-header", [["until", "•"], ["move", *ON("QUEUE main", 7)], ["wait", 0.6]],
+    shoot("34-hover-header", [["until", "•"], ["move", *ON("⎇ main", 2)], ["wait", 0.6]],
           CODE_FILE)
     shoot("35-hover-review", [["keys", "\u0007"], ["until", "Discard"], ["wait", 0.6],
                               ["move", *ON("docs/PLAN.md")], ["wait", 0.4]], CODE_FILE)

@@ -184,7 +184,7 @@
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "13-settings-hover": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "13-source-control": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
@@ -3475,7 +3475,7 @@
     "'⬡ og tags ● ×' above a line": 4
   },
   "cells-m1-agent-tabs-cells": {
-    "'⬡ og tags ● ×' above a line": 5
+    "'⬡ og tags ◉ ×' above a line": 5
   },
   "cells-m1-agent-tabs-light": {
     "'⬡ og tags ● ×' above a line": 4
@@ -3942,6 +3942,9 @@
   },
   "m1-agent-names-tip": {
     "'Claude Code (stand-in)' left of a line": 4
+  },
+  "m1-agent-tab-asking": {
+    "'◉ Claude Code is asking to run cargo publish' below a line": 7
   },
   "m1-agent-tab-rename-caret": {
     "'pricing page' above a line": 5

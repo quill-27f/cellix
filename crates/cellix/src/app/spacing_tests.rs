@@ -1442,7 +1442,7 @@ fn a_tip_at_the_windows_side_keeps_clear_of_the_sheets_line() {
             app.run(Command::ListAgents);
         }
         let quit = app.quit_button().expect("Quit");
-        app.handle(mouse(MouseKind::Move, quit.x, quit.y));
+        app.handle(mouse(MouseKind::Move, quit.x + 3, quit.y));
         let grid = screen(&app);
         let tip = tip_pixels(&grid);
         let line = f32::from(app.size().0) * CELL - measures::line_pixels(&*app.view.measure);

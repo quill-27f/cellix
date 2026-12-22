@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Instant;
 
+use crate::measures::{LINE_AIR, STATUS_ITEM_GAP};
 use cellix_input::{Command, Event, Key, KeyEvent, MouseEvent, MouseKind};
 use cellix_render::{Bounds, Font, Grid, Icon, Measure, Rect, Rgb, Style};
 
@@ -1097,7 +1098,20 @@ impl Workspaces {
         // The bar's one gap before its items, where they're placed by pixels.
         let end = match (self.space().status_words_end(), self.space().status_tail()) {
             (Some(words), Some(_)) if self.one_bar() => words,
-            (_, Some(tail)) if self.one_bar() => f32::from(tail) - 1.0,
+            // Over a server, which says only the cell the first item starts in: its ink is at
+            // least the chip's air into it, so the name ends at least the one gap before that.
+            // At a column before the cell it stood 30 to 33 px from the item (the ui-expert's
+            // review of 0.39); its exact end comes with 1.40's words_end.
+            (_, Some(tail)) if self.one_bar() => {
+                let measure = self.measure();
+                match (
+                    crate::measures::columns(LINE_AIR, measure.as_ref()),
+                    crate::measures::columns(STATUS_ITEM_GAP, measure.as_ref()),
+                ) {
+                    (Some(air), Some(gap)) => f32::from(tail) + air - gap,
+                    _ => f32::from(tail) - 1.0,
+                }
+            }
             _ => edge,
         };
         let x = end - self.text_width(&self.machine);
@@ -4741,6 +4755,69 @@ mod tests {
         let grid = screen(&spaces);
         assert_eq!((grid.width(), grid.height()), (44, 20));
         assert!(grid.row_text(19).contains("api-server"), "{}", grid.text());
+    }
+
+    /// Over a server the window has only the cell the bar's first item starts in, and its
+    /// ink is at least the chip's air into it: the machine's name ends at least the bar's one
+    /// gap before it, and less than a column more. At a column before the cell it stood 30 to
+    /// 33 px from the item (the ui-expert's review of 0.39); its exact end comes with 1.40.
+    #[test]
+    fn over_a_server_the_machines_name_keeps_a_gap_from_the_bars_items() {
+        use std::cell::RefCell;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap().join("api-server");
+        fs::create_dir(&root).unwrap();
+        let held: Starter = Box::new(move |root, size| {
+            let app = App::new(root, size);
+            let core = Rc::new(RefCell::new(crate::server::Core::new(app, None)));
+            let display = cellix_wire::Display {
+                cols: size.0,
+                rows: size.1,
+                ..cellix_wire::Display::default()
+            };
+            let remote = crate::client::Remote::in_process(core, &display)
+                .expect("the server in this process takes its window");
+            Workspace {
+                space: Space::Remote(Box::new(remote)),
+                server: None,
+            }
+        });
+        let mut spaces = Workspaces::new((160, 44), "dev-box".to_string(), held);
+        spaces.open(root);
+        let measure: Rc<dyn Measure> =
+            Rc::new(cellix_render::FontMeasure::new(16, 50).with_type_row(36));
+        spaces.resize_display(
+            measure.clone(),
+            cellix_wire::Display {
+                cols: 160,
+                rows: 44,
+                ..cellix_wire::Display::default()
+            },
+        );
+        let mut tail = None;
+        for _ in 0..200 {
+            spaces.poll();
+            let mut grid = Grid::new(160, 44, spaces.space().background());
+            spaces.draw(&mut grid);
+            spaces.presented();
+            tail = spaces.space().status_tail();
+            if tail.is_some() && spaces.one_bar() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let tail = f32::from(tail.expect("the server's items"));
+        assert!(spaces.one_bar(), "the name in the bar's row");
+        let x = spaces.machine_x().expect("room for the name");
+        let ends = x + spaces.text_width("dev-box");
+        let air = crate::measures::columns(crate::measures::LINE_AIR, measure.as_ref()).unwrap();
+        let gap =
+            crate::measures::columns(crate::measures::STATUS_ITEM_GAP, measure.as_ref()).unwrap();
+        let apart = tail + air - ends;
+        assert!(
+            apart >= gap - 0.01 && apart < gap + 1.0,
+            "the name ends {apart} columns before the first ink can start; a gap is {gap}"
+        );
     }
 
     /// What a layer covers isn't on the screen, so a frame taken in under it isn't
