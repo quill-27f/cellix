@@ -16981,5 +16981,12 @@
     "title": "One rule tells a folder from another for every record that names one by device and inode (#163, for #107)",
     "test": "one_rule_serves_every_record_that_names_a_folder",
     "passes": true
+  },
+  {
+    "id": "harness-refused-approval-told",
+    "milestone": 22,
+    "title": "The harness page and Give tell an approval that can't be used from none, and say why (#163)",
+    "test": "a_refused_approval_is_told_from_none_on_the_page_and_in_give",
+    "passes": true
   }
 ]

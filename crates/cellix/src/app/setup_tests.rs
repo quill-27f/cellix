@@ -2075,3 +2075,66 @@ fn manage_keeps_the_pending_start_and_offers_the_matching_recovery_action() {
         }
     }
 }
+
+/// A recorded approval that can't be used, as one from before a restart that changed its
+/// folder's disk number, says so on the setup page with the way out, where a harness never
+/// approved says nothing of the kind; and Give still offers the harness, saying why it can't
+/// take the work rather than leaving it off the menu (#163).
+#[test]
+fn a_refused_approval_is_told_from_none_on_the_page_and_in_give() {
+    let _home = Home::new();
+    let (_dir, root) = project();
+    let proposal = harness::preview(
+        "Check the calibration",
+        &["engineering"],
+        &["A passing check"],
+        Some("claude"),
+    )
+    .unwrap();
+    harness::save(&root, &proposal).unwrap();
+    let words = |app: &App| {
+        screen(app)
+            .text()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    // Never approved: a draft, nothing refused.
+    let mut app = App::new(root.clone(), (150, 60));
+    app.run(Command::SetupProjectHarness);
+    let text = words(&app);
+    assert!(text.contains("Draft saved, not approved"), "{text}");
+    assert!(!text.contains("can't be used"), "{text}");
+    key(&mut app, Key::Esc);
+
+    let history = crate::harness_revisions::History::read(&root).unwrap();
+    crate::harness_setup::activate(&root, &history, proposal).unwrap();
+    crate::harness_revisions::as_after_a_restart(&root);
+    let mut app = App::new(root.clone(), (150, 60));
+    app.run(Command::SetupProjectHarness);
+    let text = words(&app);
+    assert!(
+        text.contains("This workspace's approval can't be used: the folder's disk ID changed"),
+        "{text}"
+    );
+    assert!(text.contains("cellix harness set-aside"), "{text}");
+    key(&mut app, Key::Esc);
+
+    // Give: the harness is offered, and choosing it says why it can't take the work.
+    let task =
+        cellix_review::todos::add(&root, "Calibrate the scale", "you", "you", None, "").unwrap();
+    let giving = crate::give::Giving::Todo(task);
+    let labels: Vec<String> = app
+        .give_items(&giving)
+        .iter()
+        .map(|item| item.label.to_string())
+        .collect();
+    assert!(labels.iter().any(|l| l == "The lead"), "{labels:?}");
+    app.give(giving, crate::give::GiveTo::Lead);
+    let said = app.message.borrow().clone();
+    assert!(
+        said.starts_with("Not given to the harness: this workspace's approval can't be used: the folder's disk ID changed"),
+        "{said}"
+    );
+    crate::harness_revisions::as_before_a_restart();
+}

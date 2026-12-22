@@ -604,6 +604,34 @@ fn keep_aside_at(path: &Path, reason: &str, record: &History, at: u64) -> io::Re
     Ok(kept)
 }
 
+/// Makes the workspace's record one from before #163, read as after a restart gave its folder's
+/// volume another device number, in this thread: refused, as such a record is.
+#[cfg(test)]
+pub(crate) fn as_after_a_restart(root: &Path) {
+    let path = record_file(&Workspace::open(root).unwrap(), false).unwrap();
+    let mut record: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    record.as_object_mut().unwrap().remove("folders");
+    record["schema_version"] = 13.into();
+    fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+    folders::tests::restart(7);
+}
+
+#[cfg(test)]
+pub(crate) fn as_before_a_restart() {
+    folders::tests::no_restart();
+}
+
+/// Why the workspace's approval record, where it has one, can't be used: so a surface tells a
+/// refused approval from one never made, which reads as no record at all (#163). None where
+/// there is none, or it reads.
+pub fn refusal(root: &Path) -> Option<String> {
+    let why = History::read(root).err()?.to_string();
+    Some(match why.strip_prefix("approval record: ") {
+        Some(rest) => rest.to_string(),
+        None => why,
+    })
+}
+
 /// Why the workspace's approval record can't be matched to its folder, in the words its
 /// refusal has, or None where it matches. Set-aside asks only after this, and checks again.
 pub fn unmatched(root: &Path) -> io::Result<Option<String>> {

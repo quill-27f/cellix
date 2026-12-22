@@ -52,6 +52,10 @@ impl App {
             }
         };
         page.scanner = self.harness_scanner();
+        #[cfg(unix)]
+        {
+            page.refused = crate::harness_revisions::refusal(&root);
+        }
         // The first screen opens on the way recommended, ringed, so Enter takes it.
         if page.step == Step::Choose {
             page.focus = Some(if page.scanner.is_some() {

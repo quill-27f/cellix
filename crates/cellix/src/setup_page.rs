@@ -440,6 +440,9 @@ pub struct Page {
     pub top: u16,
     /// What the last thing done came to, and whether it's a problem.
     pub note: Option<(String, bool)>,
+    /// Why the workspace's recorded approval can't be used, where it can't: shown above the
+    /// note while the page is open, so a refused approval isn't taken for none (#163).
+    pub refused: Option<String>,
     /// The Harness Architect's session while it reads, by its serial.
     pub scanning: Option<u64>,
     /// The agent a scan starts: None where neither Claude Code nor Codex is installed.
@@ -507,6 +510,7 @@ impl Page {
             focus: (!adopt).then_some(Hit::Field(Field::Objective)),
             top: 0,
             note: None,
+            refused: None,
             scanning: None,
             scanner: None,
             seen,
@@ -1943,15 +1947,24 @@ fn questions_head(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
 /// What the last thing done came to, under what it's about: a problem in the error's colour.
 /// The rows it took.
 fn note(pen: &mut Pen, page: &Page, (x, r): (u16, u16), right: u16) -> u16 {
+    let mut rows = 0;
+    // A recorded approval that can't be used, above what was last done (#163).
+    if let Some(why) = &page.refused {
+        let said = format!("This workspace's approval can't be used: {why}.");
+        rows += pen.para((x, r), &said, (pen.theme.error, NOTE), right);
+    }
     let Some((note, problem)) = &page.note else {
-        return 0;
+        return rows;
     };
+    if rows > 0 {
+        rows += 1;
+    }
     let fg = if *problem {
         pen.theme.error
     } else {
         pen.theme.git_added
     };
-    pen.para((x, r), note, (fg, NOTE), right)
+    rows + pen.para((x, r + rows), note, (fg, NOTE), right)
 }
 
 /// A question in bold, with quiet words at its right end.
