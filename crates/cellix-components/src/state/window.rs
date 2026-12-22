@@ -22,6 +22,7 @@ mod settings;
 mod side;
 mod suggesting;
 mod tree;
+mod typing;
 
 use std::collections::HashMap;
 
@@ -1403,8 +1404,8 @@ impl Window {
         }
         match key {
             Key::Char(c) => self.type_text(replica, &c.to_string()),
-            Key::Enter => self.type_text(replica, "\n"),
-            Key::Tab => self.type_text(replica, "    "),
+            Key::Enter => self.newline(replica),
+            Key::Tab => self.type_text(replica, typing::INDENT),
             Key::Backspace => self.delete(replica, false),
             Key::Delete => self.delete(replica, true),
             Key::Left | Key::Right | Key::Up | Key::Down | Key::Home | Key::End => {
@@ -1640,6 +1641,20 @@ impl Window {
         replica: &Replica,
         make: impl FnOnce(&Doc, u64, u64) -> Option<(u64, u64, String)>,
     ) -> Vec<Out> {
+        self.edit_placing(replica, |doc, from, to| {
+            make(doc, from, to).map(|(at, end, insert)| {
+                let caret = insert.len();
+                (at, end, insert, caret)
+            })
+        })
+    }
+
+    /// As `edit`, with the caret put `caret` bytes into what was put in rather than after it.
+    fn edit_placing(
+        &mut self,
+        replica: &Replica,
+        make: impl FnOnce(&Doc, u64, u64) -> Option<(u64, u64, String, usize)>,
+    ) -> Vec<Out> {
         let Some(id) = self.active() else {
             return Vec::new();
         };
@@ -1653,7 +1668,7 @@ impl Window {
             self.blocked = true;
             return Vec::new();
         };
-        let Some((at, end, insert)) = make(&doc, from, to) else {
+        let Some((at, end, insert, caret)) = make(&doc, from, to) else {
             return Vec::new();
         };
         let revision = replica.doc(id).map_or(0, |d| d.head.revision);
@@ -1665,9 +1680,9 @@ impl Window {
             remove: end - at,
             insert: insert.clone(),
         });
-        // The caret goes after what was put in.
+        // The caret goes where the edit puts it, after what was put in unless it says.
         if let Some(shown) = self.shown(replica, id)
-            && let Some(caret) = shown.position_of(at + insert.len() as u64)
+            && let Some(caret) = shown.position_of(at + caret as u64)
         {
             self.panes[self.focus].after_edit(caret);
         }

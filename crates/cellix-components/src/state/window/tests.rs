@@ -4130,3 +4130,27 @@ fn a_double_press_selects_the_word_and_a_third_the_line() {
     f.key(Key::Char('c'), true);
     assert_eq!(f.copied.last().map(String::as_str), Some("third"));
 }
+
+/// Enter keeps the line's indent, as a frame's editor's does; after an opening bracket it adds
+/// a level, and between a pair it puts the closing one on a line of its own with the caret in
+/// the line between (#134).
+#[test]
+fn enter_keeps_the_indent_and_opens_a_block_between_brackets() {
+    let mut f = fixture("    alpha\nfn a() {}\n");
+    f.key(Key::End, false);
+    f.key(Key::Enter, false);
+    f.key(Key::Char('b'), false);
+    assert_eq!(f.shown(1), "    b");
+    assert_eq!(edits(&f)[0], (A, 9, 0, "\n    ".to_string()));
+
+    let (x, y) = (0..f.grid.height())
+        .find_map(|y| f.row(y).find("{}").map(|x| (x as u16, y)))
+        .expect("the braces drawn");
+    f.press(x + 1, y);
+    f.key(Key::Enter, false);
+    f.key(Key::Char('x'), false);
+    assert_eq!(
+        (f.shown(2), f.shown(3), f.shown(4)),
+        ("fn a() {".to_string(), "    x".to_string(), "}".to_string())
+    );
+}

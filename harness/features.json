@@ -16337,5 +16337,12 @@
     "title": "In a state window a second press on a word selects it and a third its line with its end, as on frames; a fourth is a press again, and a press on another row counts afresh (#134)",
     "test": "a_double_press_selects_the_word_and_a_third_the_line",
     "passes": true
+  },
+  {
+    "id": "state-enter-keeps-indent",
+    "milestone": 17,
+    "title": "In a state window Enter keeps the line's indent, adds a level after an opening bracket and puts a closing one on its own line, as on frames (#134)",
+    "test": "enter_keeps_the_indent_and_opens_a_block_between_brackets",
+    "passes": true
   }
 ]

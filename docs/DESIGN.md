@@ -6071,6 +6071,11 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   end, as the frame route's editor does (`App::count_click`); a fourth is a press again, and
   Shift keeps extending. A word is `cellix_core::is_word`'s, the rule the editor uses. Where
   the line isn't held yet, the press only places the caret.
+- **Enter keeps the indent.** Enter in a pane puts in the line's indent after the line end,
+  a level more (Tab's four spaces) after an opening bracket, and between a pair the closing
+  one on a line of its own with the caret in the line between, as the frame route's
+  `Editor::newline` does. The edit is one `Action::Edit`, shown at once like any typing; only
+  where the caret goes differs. The window doesn't read `.editorconfig`: the level is Tab's.
 - **Opening what a program's output names (1.33).** A Ctrl or Cmd press on the side pane's
   program opens what its output names there, as a Ctrl+press does on frames, even in a
   program that takes the mouse. The window reads the words (`ProgramPart::named_at`) with

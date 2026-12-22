@@ -6801,3 +6801,10 @@ Done:
 - A #134 gap from claude-gate's list (`a_double_click_selects_the_word_and_a_third_the_line`): a state window placed the caret on every press. Now a second press within 400 ms on the same row selects the word, a third the line with its end, a fourth is a press again, as `App::count_click` does on frames. The word is `cellix_core::is_word`'s, now public so both routes share it. New `window/clicks.rs`; pane.rs is untouched (it selects through `Pane::place`).
 - Test `a_double_press_selects_the_word_and_a_third_the_line` (ledger `state-double-press-word-line`), red before. No tour: the selection is drawn as before.
 - #153's foot waits for claude-gate's bar-end fix in int-040, then I move the bar's items into cellix-components.
+
+## 2026-12-22 · Enter keeps the indent in a state window (claude-state)
+
+- A #134 gap from claude-gate's list (`newline_keeps_indent`, `enter_inside_braces_opens_a_block`): Enter in a state window put in a bare line end. Now it keeps the line's indent, adds a level after an opening bracket, and between a pair puts the closing one on its own line with the caret between, as `Editor::newline` does. New `window/typing.rs`; `Window::edit_placing` lets an edit put the caret inside what it put in.
+- Test `enter_keeps_the_indent_and_opens_a_block_between_brackets` (ledger `state-enter-keeps-indent`), red before. No tour: nothing is drawn differently.
+- Unverified: the level is Tab's four spaces; a file whose `.editorconfig` says tabs still gets spaces in a state window, as Tab already did.
+- Next: closing brackets and quotes as they're typed, and Backspace taking an empty pair.
