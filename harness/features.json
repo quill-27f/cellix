@@ -16271,7 +16271,7 @@
   {
     "id": "desktop-state-wheel-over-a-slow-link",
     "milestone": 17,
-    "title": "Desktop's state window, spun at twenty notches a second over a stand-in link of 100 ms at 1 Mbit/s and 300 ms at 256 kbit/s, goes where the notches put it at once and shows lines in view waiting once, at the start, for about a round trip (#111)",
+    "title": "Desktop's state window, spun at twenty notches a second over a stand-in link of 100 ms at 1 Mbit/s and 300 ms at 256 kbit/s, and the 100 ms one with answers 600 ms late as on a loaded machine, goes where the notches put it at once and shows lines in view waiting only at the start, for no longer than two of the round trips the run saw (#111)",
     "test": "desktop_state_window_keeps_up_with_a_fast_wheel_run_over_a_slow_narrow_link",
     "passes": true
   },

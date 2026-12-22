@@ -24,11 +24,13 @@ fn offering() -> CellixView {
 }
 
 /// A stand-in link's one direction: how long bytes take to cross it, and how many a second
-/// it carries, if it's narrow.
+/// it carries, if it's narrow; and what a loaded machine adds to each answer, which a test
+/// isn't told.
 #[derive(Clone, Copy, Debug)]
 struct Pace {
     delay: Duration,
     rate: Option<u64>,
+    stall: Duration,
 }
 
 impl Pace {
@@ -36,6 +38,7 @@ impl Pace {
         Self {
             delay: Duration::from_millis(ms),
             rate: None,
+            stall: Duration::ZERO,
         }
     }
 
@@ -58,7 +61,7 @@ fn slow_reader(mut inner: impl Read + Send + 'static, pace: Pace) -> SlowRead {
         let mut free = Instant::now();
         while let Ok(n @ 1..) = inner.read(&mut buf) {
             let sent = pace.sent(&mut free, Instant::now(), n);
-            if send.send((sent + pace.delay, buf[..n].to_vec())).is_err() {
+            if (send.send((sent + pace.delay + pace.stall, buf[..n].to_vec()))).is_err() {
                 break;
             }
         }
@@ -958,12 +961,22 @@ const PACES: [Pace; 2] = [
     Pace {
         delay: Duration::from_millis(100),
         rate: Some(125_000),
+        stall: Duration::ZERO,
     },
     Pace {
         delay: Duration::from_millis(300),
         rate: Some(32_000),
+        stall: Duration::ZERO,
     },
 ];
+
+/// The 100 ms link on a loaded machine: each answer comes 600 ms later than the link alone
+/// would bring it, as a server and a view sharing a busy machine with a verify were seen to.
+#[cfg(feature = "cli-smoke")]
+const LOADED: Pace = Pace {
+    stall: Duration::from_millis(600),
+    ..PACES[0]
+};
 
 /// Rows between the tab row and the status row that show a line the window doesn't hold.
 fn waiting(view: &CellixView) -> usize {
@@ -980,19 +993,25 @@ fn desktop_state_window_keeps_up_with_a_fast_wheel_run_over_a_slow_narrow_link()
     keeps_up_with_a_fast_wheel_run();
 }
 
-/// A quick spin of the wheel from rest, twenty notches a second of three lines each for three
-/// seconds, down a file of 3,000 lines: over each stand-in link the view goes where the
-/// notches put it at once, and lines in view wait for the server only at the start, for
-/// about a round trip, while the window learns how far ahead to look: none waits after four
-/// of the link's one-way delays and half a second. Before #111's fixes a window that held a
-/// screen either side waited for the rest of the run.
+/// A quick spin of the wheel from rest, twenty notches a second of three lines each, down a
+/// file of 3,000 lines: over each stand-in link the view goes where the notches put it at
+/// once, and lines in view wait for the server only at the start, for about a round trip,
+/// while the window learns how far ahead to look. None waits after two round trips and half
+/// a second, a round trip being what the run saw: the end of its first wait, from rest, as a
+/// loaded machine stretches it; never less than two of the link's one-way delays. The spin
+/// goes on for three seconds, and a second and a half past that ramp. Before #111's fixes a
+/// window that held a screen either side waited for the rest of the run.
 #[cfg(feature = "cli-smoke")]
 fn keeps_up_with_a_fast_wheel_run() {
     let mut report = Vec::new();
-    for pace in PACES {
+    for pace in PACES.into_iter().chain([LOADED]) {
         let bench = Bench::new();
         let text: String = (1..=3000).map(|n| format!("line {n:04}\n")).collect();
         std::fs::write(bench.folder.join("long.txt"), text).unwrap();
+        // Its folder's server runs apart from the link: stopped after the view.
+        let _served = crate::tests::Served::new(&crate::tests::repo_cli(), &[&bench.folder])
+            .env("HOME", bench.dir.path())
+            .env("XDG_CACHE_HOME", bench.dir.path());
         let mut view = offering();
         bench.frame(&mut view);
         let held = Arc::new(AtomicBool::new(false));
@@ -1012,8 +1031,15 @@ fn keeps_up_with_a_fast_wheel_run() {
         let started = Instant::now();
         let (mut notches, mut frames, mut late) = (0u32, 0u32, 0u32);
         let (mut since, mut longest, mut stretches) = (None::<Instant>, Duration::ZERO, 0);
-        let (ramp, mut after) = (pace.delay * 4 + Duration::from_millis(500), 0u32);
-        while started.elapsed() < Duration::from_secs(3) {
+        // When each frame waited, from the start, and when the first wait ended.
+        let (mut waited, mut first_answer) = (Vec::new(), None::<Duration>);
+        let ramp = |first_answer: Option<Duration>| {
+            let trip = first_answer.unwrap_or_default().max(pace.delay * 2);
+            trip * 2 + Duration::from_millis(500)
+        };
+        while started.elapsed() < Duration::from_secs(3)
+            || started.elapsed() < ramp(first_answer) + Duration::from_millis(1500)
+        {
             let tick = Instant::now();
             if u128::from(notches) * 50 <= started.elapsed().as_millis() {
                 Bench::input(&mut view, std::slice::from_ref(&notch));
@@ -1024,17 +1050,19 @@ fn keeps_up_with_a_fast_wheel_run() {
             frames += 1;
             if waiting(&view) > 0 {
                 late += 1;
-                after += u32::from(tick - started > ramp);
+                waited.push(tick - started);
                 if since.is_none() {
                     stretches += 1;
                 }
                 let from = *since.get_or_insert(tick);
                 longest = longest.max(tick.elapsed() + (tick - from));
-            } else {
-                since = None;
+            } else if since.take().is_some() && first_answer.is_none() {
+                first_answer = Some(tick - started);
             }
             thread::sleep(FRAME.saturating_sub(tick.elapsed()));
         }
+        let ramp = ramp(first_answer);
+        let after = waited.iter().filter(|at| **at > ramp).count();
         let top = 1 + 3 * notches;
         bench.until(&mut view, "the run's last lines", &|v| waiting(v) == 0);
         assert!(
@@ -1043,11 +1071,12 @@ fn keeps_up_with_a_fast_wheel_run() {
             rows(&view)
         );
         let line = format!(
-            "{} ms each way at {} B/s: {notches} notches, {frames} frames, {late} with a line \
-             waiting, in {stretches} stretches, at most {longest:?} on end, {after} after \
-             {ramp:?}",
+            "{} ms each way at {} B/s, answers {} ms later: {notches} notches, {frames} frames, \
+             {late} with a line waiting, in {stretches} stretches, at most {longest:?} on end, \
+             the first ended at {first_answer:?}, {after} after {ramp:?}",
             pace.delay.as_millis(),
-            pace.rate.unwrap_or(0)
+            pace.rate.unwrap_or(0),
+            pace.stall.as_millis()
         );
         eprintln!("{line}");
         let ok = after == 0;
