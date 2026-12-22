@@ -6201,3 +6201,9 @@ Done:
 - The first verify caught `pty_font_interface_size_and_zoom_resize_running_shell_and_agent_tabs`: on a change of the interface's size the shell was told 40x32 and then 40x33. `status_full_room` had counted the items by their placed cells, which move with the measure and a fraction's rounding, so whether the window's bar shares the status bar's row flipped for a frame. It counts them by their cell-tier widths again, which don't move.
 - Not fixed here: over a server (the tour's route) the window has only the items' cells, so the machine's name still ends on a cell, 41 to 47 px before the first item; in a window with its workspace here it ends exactly a gap before (`the_machines_name_ends_one_gap_before_the_bars_items`). claude-2 put the exact end over a server in 0.40, at wire 1.40 (`StatusItems` words_end, gated by hello).
 - Unverified: 1x screens get the same pixels as 2x ones, as every measure here does.
+
+## 2026-12-22 · The 300 ms PTY test sends its n with the Ctrl+W (0.39 release fix, claude-surfaces)
+
+- `an_answer_that_loses_work_waits_300_ms_in_the_binary` (0163907a) failed in claude-2's Linux check under load: "Don't Save never dimmed", and the screen showed the welcome page. The test waited to see Save changes? and then sent n. Under load it saw the question late, after it had stood 300 ms, so the n rightly answered. A test can't time from when the binary drew the question.
+- Ctrl+W and n now go in one write, so the n arrives before the question can have stood 300 ms, whenever the test sees it. 400 ms later the question is still up and the file unchanged; the next n closes the tab without saving. The dimming isn't checked any more: it lasts only those 300 ms, and a late look can miss it.
+- Red first, by hand: a 350 ms sleep after the test sees the question, standing for a late look, failed the old test as in the Linux check ("Don't Save never dimmed"); the new one passes with the same sleep. The sleep isn't kept.

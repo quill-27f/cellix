@@ -1252,10 +1252,12 @@ fn test_home(command: &mut CommandBuilder, dir: &Path) {
 /// Cellix takes none in the first 300 ms its buttons stand (`DIALOG_ARM`).
 const READ: Duration = Duration::from_millis(400);
 
-/// The binary waits 300 ms before an answer that loses work: n at once, the moment Save
-/// changes? shows, dims Don't Save and leaves the question up; n after the wait closes the
-/// tab without saving. The unit tests run at no wait unless they ask for it, so this is the
-/// binary's own (claude-2's rule for Codex's recheck of ad643bff).
+/// The binary waits 300 ms before an answer that loses work: an n sent with the Ctrl+W that
+/// asks Save changes?, so before the question can have stood 300 ms however late this test
+/// sees it, leaves the question up and the file as it was; n after the wait closes the tab
+/// without saving. The unit tests run at no wait unless they ask for it, so this is the
+/// binary's own (claude-2's rule for Codex's recheck of ad643bff). An n sent once the test
+/// saw the question came 300 ms late on a loaded machine, and rightly answered.
 #[test]
 #[cfg(unix)]
 fn an_answer_that_loses_work_waits_300_ms_in_the_binary() {
@@ -1264,39 +1266,19 @@ fn an_answer_that_loses_work_waits_300_ms_in_the_binary() {
     screen.wait_for("hello from a file");
     screen.send(b"x");
     screen.wait_for("xhello from a file");
-    let colour = |screen: &Screen| {
-        let (column, row) = cell_of(screen, "Don't Save")?;
-        let parser = screen.parser.lock().unwrap();
-        parser
-            .screen()
-            .cell(row - 1, column - 1 + 3)
-            .map(|c| c.fgcolor())
-    };
-    screen.send(b"\x17"); // Ctrl+W
+    let file = || std::fs::read_to_string(dir.path().join("hello.txt")).unwrap();
+    screen.send(b"\x17n"); // Ctrl+W, and n in the same write
     screen.wait_for("Don't Save");
-    let before = colour(&screen);
-    screen.send(b"n");
-    let deadline = Instant::now() + Duration::from_millis(280);
-    let mut dimmed = false;
-    while Instant::now() < deadline {
-        if colour(&screen).is_some_and(|c| Some(c) != before) {
-            dimmed = true;
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(dimmed, "Don't Save never dimmed:\n{}", screen.contents());
+    std::thread::sleep(READ);
     assert!(
         screen.contents().contains("Don't Save"),
-        "n at once answered"
+        "n at once answered:\n{}",
+        screen.contents()
     );
-    std::thread::sleep(READ);
+    assert_eq!(file(), "hello from a file\n");
     screen.send(b"n");
     screen.wait_gone("Don't Save");
-    assert_eq!(
-        std::fs::read_to_string(dir.path().join("hello.txt")).unwrap(),
-        "hello from a file\n"
-    );
+    assert_eq!(file(), "hello from a file\n");
     screen.send(b"\x11");
     screen.wait_exit();
 }
