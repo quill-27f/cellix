@@ -936,6 +936,73 @@ fn ctrl_and_shift_choose_rows_in_the_tree_without_opening() {
     assert_eq!(chosen(&f), ["a.txt"]);
 }
 
+/// A row chosen in the tree is let go once its folder's listing no longer has it, so a file
+/// made again under its name isn't chosen; one under a closed folder is kept, as the window
+/// can't see it, until that folder itself goes.
+#[test]
+fn a_deleted_row_leaves_the_tree_s_selection() {
+    use cellix_wire::state::TREE;
+    let mut f = with_tree();
+    let ctrl = |f: &mut Fixture, y: u16| {
+        f.input(Input::Mouse {
+            kind: MouseKind::Left,
+            steps: 1,
+            x: 4.5,
+            y: f32::from(y) + 0.5,
+            mods: Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        });
+    };
+    let root = |b: bool| {
+        let mut rows = vec![entry("src", true, SRC), entry("a.txt", false, 0)];
+        if b {
+            rows.push(entry("b.txt", false, 0));
+        }
+        rows
+    };
+    // src opened, and let go with Ctrl; then src/main.rs and b.txt chosen with it.
+    f.press(4, 1);
+    f.batch(
+        0,
+        vec![folder(SRC, "src", vec![entry("main.rs", false, 0)])],
+    );
+    ctrl(&mut f, 1);
+    assert!(f.window.tree.selection().is_empty());
+    ctrl(&mut f, 2);
+    ctrl(&mut f, 4);
+    assert_eq!(f.window.tree.selection(), ["src/main.rs", "b.txt"]);
+
+    // b.txt deleted: it leaves the selection, and isn't chosen when made again.
+    f.batch(0, vec![folder(TREE, "", root(false))]);
+    assert_eq!(f.window.tree.selection(), ["src/main.rs"]);
+    assert_eq!(f.window.tree.focus.as_deref(), Some("src/main.rs"));
+    f.batch(0, vec![folder(TREE, "", root(true))]);
+    assert_eq!(f.window.tree.selection(), ["src/main.rs"]);
+    assert!(!f.window.tree.is_chosen("b.txt"));
+
+    // src's main.rs deleted while src is open: it goes too.
+    f.batch(0, vec![folder(SRC, "src", vec![entry("lib.rs", false, 0)])]);
+    assert!(
+        f.window.tree.selection().is_empty(),
+        "{:?}",
+        f.window.tree.selection()
+    );
+
+    // A row under a closed folder is kept: the window has no listing of it.
+    f.press(4, 1);
+    assert!(f.row(2).contains("a.txt"), "src closed: {}", f.row(2));
+    f.window.tree.chosen = vec!["src/lib.rs".into(), "a.txt".into()];
+    f.window.tree.focus = Some("src/lib.rs".into());
+    f.batch(0, vec![folder(TREE, "", root(true))]);
+    assert_eq!(f.window.tree.selection(), ["src/lib.rs", "a.txt"]);
+    // Until src itself is gone.
+    f.batch(0, vec![folder(TREE, "", vec![entry("a.txt", false, 0)])]);
+    assert_eq!(f.window.tree.selection(), ["a.txt"]);
+    assert_eq!(f.window.tree.focus.as_deref(), Some("a.txt"));
+}
+
 /// The workspace's question over the window takes its keys and presses: a letter no answer
 /// starts with edits nothing, a press beside the dialog does nothing, Right and Enter answer
 /// with the second button and Esc with Cancel, each naming the question it answers.

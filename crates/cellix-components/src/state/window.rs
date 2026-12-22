@@ -610,6 +610,7 @@ impl Window {
         self.lay_out();
         let mut out = Vec::new();
         if self.layout().tree.is_some() {
+            self.tree.forget_gone(replica);
             let folders = self.tree.watch(replica);
             out.extend(folders.into_iter().map(|w| Out::Send(ClientMsg::Watch(w))));
         }

@@ -120,6 +120,36 @@ impl Tree {
         out
     }
 
+    /// Lets go of the rows chosen, in focus or anchoring a Shift range whose folder's listing
+    /// no longer has them, so a file deleted and made again under its name isn't chosen still.
+    /// A row under a folder closed, or not listed yet, is kept: the window can't see it.
+    pub fn forget_gone(&mut self, replica: &Replica) {
+        let items = self.items(replica);
+        let gone = |path: &str| -> bool {
+            if items.iter().any(|i| i.path == path) {
+                return false;
+            }
+            // The nearest folder above it that is a row, or the workspace's own, says.
+            let mut at = path;
+            loop {
+                let Some((parent, _)) = at.rsplit_once('/') else {
+                    return replica.folder(TREE).is_some();
+                };
+                if let Some(item) = items.iter().find(|i| i.path == parent) {
+                    return item.open && replica.folder(item.id).is_some();
+                }
+                at = parent;
+            }
+        };
+        self.chosen.retain(|p| !gone(p));
+        if self.focus.as_deref().is_some_and(gone) {
+            self.focus = self.chosen.last().cloned();
+        }
+        if self.anchor.as_deref().is_some_and(gone) {
+            self.anchor = None;
+        }
+    }
+
     /// Rows `area` shows under its header.
     fn rows(area: Rect) -> usize {
         usize::from(area.h.saturating_sub(HEADER_ROWS))
