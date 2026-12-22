@@ -688,6 +688,15 @@ mod tests {
         drop(listener);
     }
 
+    /// Reads on `stream` end once it has been quiet for 300 ms. macOS refuses the timeout, with
+    /// EINVAL, on a socket whose peer has already closed: then a read returns what it sent and
+    /// then its end, with no timeout needed.
+    fn quiet_after_300_ms(stream: &std::os::unix::net::UnixStream) {
+        if let Err(e) = stream.set_read_timeout(Some(Duration::from_millis(300))) {
+            assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput, "{e}");
+        }
+    }
+
     /// A server that answers what's asked of it as a test says, recording what it was sent.
     fn endpoint(
         then: impl FnOnce(&mut std::os::unix::net::UnixStream) + Send + 'static,
@@ -706,9 +715,7 @@ mod tests {
                 return;
             };
             // What came before it answered: the view's greeting, the hello and the request.
-            stream
-                .set_read_timeout(Some(Duration::from_millis(300)))
-                .unwrap();
+            quiet_after_300_ms(&stream);
             // All of it, until the line falls quiet: answering and closing after the first
             // part would fail the rest of the asking's writes, not its read.
             let mut got = Vec::new();
@@ -731,6 +738,27 @@ mod tests {
             }
         });
         (dir, path, heard)
+    }
+
+    /// An asker gone before the endpoint reads is heard for what it sent, nothing or more, and
+    /// doesn't end the endpoint: macOS refuses a read's timeout, with EINVAL, on a socket whose
+    /// peer has closed, as a step-down not meant for this process does at once, and
+    /// `a_step_down_asks_only_the_process_meant` failed in a verify when it closed first.
+    #[test]
+    fn an_endpoint_hears_an_asker_that_already_left() {
+        use std::io::Write;
+        for said in [&b""[..], b"hello"] {
+            for _ in 0..50 {
+                let (_dir, path, heard) = endpoint(|_| {});
+                let mut asker = std::os::unix::net::UnixStream::connect(&path).unwrap();
+                asker.write_all(said).unwrap();
+                drop(asker);
+                assert_eq!(
+                    heard.recv_timeout(Duration::from_secs(5)),
+                    Ok(said.to_vec())
+                );
+            }
+        }
     }
 
     /// Asked of the process meant only: a socket bound again by another since gets nothing, not
@@ -798,9 +826,7 @@ mod tests {
                 let Ok((mut stream, _)) = listener.accept() else {
                     return;
                 };
-                stream
-                    .set_read_timeout(Some(Duration::from_millis(300)))
-                    .unwrap();
+                quiet_after_300_ms(&stream);
                 let mut chunk = [0u8; 4096];
                 while let Ok(1..) = stream.read(&mut chunk) {}
                 for byte in bytes.iter().cycle() {
