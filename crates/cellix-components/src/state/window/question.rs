@@ -76,6 +76,8 @@ fn shown<'a>(
     Dialog {
         title: &question.title,
         lines,
+        // The question names no origin the window could set apart (#162).
+        origin: 0,
         buttons,
         selected,
         under: 0,

@@ -16967,5 +16967,12 @@
     "title": "Every chip in the window's foot is one height where a row has room: the workspaces' tiles and New Workspace as tall as the status bar's items at its right end, 44 px on Desktop's rows (0.40, #159)",
     "test": "every_chip_in_the_foot_is_one_height",
     "passes": true
+  },
+  {
+    "id": "site-question-origin-apart-rows-close",
+    "milestone": 17,
+    "title": "A site's question sets its origin apart, in the words' colour with a row of space under it, and its two rows of buttons stand half a row apart where a row has room (0.40, #162)",
+    "test": "a_sites_question_sets_its_origin_apart_and_keeps_its_button_rows_close",
+    "passes": true
   }
 ]

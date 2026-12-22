@@ -10448,12 +10448,13 @@ impl App {
     /// buttons as `buttons`.
     fn confirm_dialog<'a>(
         confirm: &'a Confirm,
-        lines: &'a [String],
+        (lines, origin): (&'a [String], usize),
         buttons: &'a [dialog::Button<'a>],
     ) -> dialog::Dialog<'a> {
         dialog::Dialog {
             title: &confirm.title,
             lines,
+            origin,
             buttons,
             selected: confirm.selected,
             under: Self::project_choice_row(confirm),
@@ -10467,6 +10468,14 @@ impl App {
 
     /// The dialog's detail in the lines it takes in the dialog's width, a row each.
     fn confirm_lines(&self, confirm: &Confirm, width: u16) -> Vec<String> {
+        self.confirm_text(confirm, width).0
+    }
+
+    /// The dialog's lines, and how many of the first name the origin that asks, drawn in the
+    /// words' colour with an empty row under them: a site's question's, and no other's
+    /// (#162). Its origin had the grey of what it asks and nothing under it, so it read as
+    /// the question's first words.
+    fn confirm_text(&self, confirm: &Confirm, width: u16) -> (Vec<String>, usize) {
         let room = f32::from(width.saturating_sub(4));
         #[cfg(unix)]
         if matches!(
@@ -10479,24 +10488,35 @@ impl App {
         {
             // The final labels of a long host matter. Keep the entire
             // origin on its own lines even when it has no word breaks.
+            // A full line breaks before its last "." or ":", so no line ends in a hyphen
+            // that reads as a word broken to wrap: a host's own "orchard-example" read as
+            // "orchard-" and "example" (#162's review).
+            let wide = |line: &str| {
+                line.len() > room as usize || self.view.measure.width(line, Font::default()) > room
+            };
             let mut lines = Vec::new();
             let mut line = String::new();
             for c in origin.chars() {
-                let next = format!("{line}{c}");
-                if !line.is_empty()
-                    && (next.len() > room as usize
-                        || self.view.measure.width(&next, Font::default()) > room)
-                {
-                    lines.push(std::mem::take(&mut line));
+                if !line.is_empty() && wide(&format!("{line}{c}")) {
+                    let rest = match line.rfind(['.', ':']).filter(|at| *at > 0) {
+                        Some(at) => line.split_off(at),
+                        None => String::new(),
+                    };
+                    lines.push(std::mem::replace(&mut line, rest));
+                    if !line.is_empty() && wide(&format!("{line}{c}")) {
+                        lines.push(std::mem::take(&mut line));
+                    }
                 }
                 line.push(c);
             }
             lines.push(line);
+            let origin = lines.len();
+            lines.push(String::new());
             lines.extend(self.wrap(detail, room));
-            return self.older_window_lines(lines, room);
+            return (self.older_window_lines(lines, room), origin);
         }
         let lines = dialog::lines(&*self.view.measure, &confirm.detail, width);
-        self.older_window_lines(lines, room)
+        (self.older_window_lines(lines, room), 0)
     }
 
     /// `lines`, and after them, for a window whose keys don't answer, what to use instead.
@@ -10641,9 +10661,9 @@ impl App {
             theme: &self.view.theme,
             measure: self.view.measure.as_ref(),
         };
-        let lines = self.confirm_lines(confirm, CONFIRM_WIDTH.min(self.view.size.0));
+        let (lines, origin) = self.confirm_text(confirm, CONFIRM_WIDTH.min(self.view.size.0));
         let buttons = Self::confirm_answers(confirm);
-        let mut shown = Self::confirm_dialog(confirm, &lines, &buttons);
+        let mut shown = Self::confirm_dialog(confirm, (&lines, origin), &buttons);
         let placed = dialog::buttons(&*self.view.measure, self.screen(), &shown);
         let indexes: Vec<usize> = placed.iter().map(|(i, ..)| *i).collect();
         let pick = dialog::picked(&indexes, &shown);
@@ -23047,12 +23067,17 @@ impl App {
             .confirm_seen(&confirm)
             .map_or(Vec::new(), |(placed, _)| placed);
         let width = |cells: &String| cells.chars().count() as u16;
-        // Where it's painted, raised in its row.
-        let (_, raise) = measures::dialog_lifts(measures::DialogLast::Words, &*self.view.measure);
+        // Where it's painted, raised in its row as its row of buttons is.
+        let (lines, origin) = self.confirm_text(&confirm, CONFIRM_WIDTH.min(self.view.size.0));
+        let answers = Self::confirm_answers(&confirm);
+        let shown = Self::confirm_dialog(&confirm, (&lines, origin), &answers);
+        let measure = &*self.view.measure;
         let (x, fine) = mouse.at();
-        let at = (x, fine + raise);
         let on = (spots.iter())
-            .find(|(_, c, x, y)| on_large_button((*x, *y), width(c), at))
+            .find(|(_, c, bx, by)| {
+                let raise = dialog::button_raise(measure, self.screen(), &shown, *by);
+                on_large_button((*bx, *by), width(c), (x, fine + raise))
+            })
             .map(|(i, ..)| *i)
             .filter(|_| self.may_answer_here())
             .filter(|i| self.armed_for(&confirm, *i));
@@ -35095,6 +35120,212 @@ mod tests {
                 assert!(decided.try_recv().is_err(), "{mods:?}+a granted access");
             }
             key(&mut app, Key::Esc);
+        }
+    }
+
+    /// A site's question (#162): the origin that asks is in the words' colour, not the grey of
+    /// what it asks, with a row of space under it; where a row has room its two rows of
+    /// buttons stand half a row apart, not a whole one, and the pointer finds a button of the
+    /// second row where it's drawn. A state window's question names no origin and no second
+    /// row, so this is the frame route's.
+    #[cfg(unix)]
+    #[test]
+    fn a_sites_question_sets_its_origin_apart_and_keeps_its_button_rows_close() {
+        use browser_actions::terminal::Decision;
+        use cellix_render::units;
+        let (_dir, mut app) = project();
+        let rows = cellix_render::FontMeasure::new(17, 50).with_type_row(36);
+        app.set_measure(Rc::new(rows));
+        app.put_question(Confirm {
+            title: "Allow browser access?".into(),
+            detail: "http://localhost:3000\nThe agent wants to press a button here.".into(),
+            buttons: vec![
+                ("Allow once", Choice::Browser(Decision::Once)),
+                ("Don’t allow", Choice::Browser(Decision::Deny)),
+                ("Allow for this project", Choice::Browser(Decision::Project)),
+                ("Always allow", Choice::Browser(Decision::Always)),
+            ],
+            selected: 1,
+        });
+        let text_at = |grid: &Grid, words: &str| {
+            grid.paint
+                .iter()
+                .find_map(|p| match p {
+                    Paint::Text { text, y, color, .. } if text.contains(words) => {
+                        Some((*y, *color))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{words:?} isn't drawn"))
+        };
+        let grid = screen(&app);
+        let theme = app.view.theme;
+        let (origin, origin_color) = text_at(&grid, "localhost:3000");
+        let (asks, asks_color) = text_at(&grid, "wants to press");
+        assert_eq!(
+            origin_color, theme.text.fg,
+            "the origin in the words' colour"
+        );
+        assert_eq!(
+            asks_color, theme.popup_dim,
+            "what it asks in the dialog's grey"
+        );
+        assert_eq!(asks - origin, units(2.0), "a row of space under the origin");
+        let (first, _) = text_at(&grid, "Allow once");
+        let (second, _) = text_at(&grid, "Always allow");
+        assert!(
+            (second - first - units(1.5)).abs() <= 1,
+            "half a row between the rows of buttons: {} rows apart",
+            f64::from(second - first) / f64::from(units(1.0))
+        );
+        // Its frame keeps the air a question with one row of buttons has, over its title and
+        // under its last buttons: what the rows gave up isn't spent on the frame.
+        let frame = |grid: &Grid| {
+            grid.paint
+                .iter()
+                .find_map(|p| match p {
+                    Paint::Panel {
+                        bounds,
+                        fill: Some(fill),
+                        shadow: true,
+                        ..
+                    } if *fill == theme.popup => Some((bounds.y, bounds.y + bounds.h)),
+                    _ => None,
+                })
+                .expect("the dialog's frame")
+        };
+        let (top, bottom) = frame(&grid);
+        let (title, _) = text_at(&grid, "Allow browser access?");
+        let (_dir_one, mut one) = project();
+        one.set_measure(Rc::new(
+            cellix_render::FontMeasure::new(17, 50).with_type_row(36),
+        ));
+        one.put_question(Confirm {
+            title: "Allow browser access?".into(),
+            detail: "http://localhost:3000\nThe agent wants to press a button here.".into(),
+            buttons: vec![
+                ("Allow once", Choice::Browser(Decision::Once)),
+                ("Don’t allow", Choice::Browser(Decision::Deny)),
+            ],
+            selected: 1,
+        });
+        let single = screen(&one);
+        let (one_top, one_bottom) = frame(&single);
+        let (one_title, _) = text_at(&single, "Allow browser access?");
+        let (one_row, _) = text_at(&single, "Allow once");
+        assert_eq!(title - top, one_title - one_top, "the air over the title");
+        assert_eq!(
+            bottom - second,
+            one_bottom - one_row,
+            "the air under the last buttons"
+        );
+        assert!(
+            first - asks > second - first,
+            "the words further from the buttons than the rows are from each other"
+        );
+        // The pointer on the second row's button where it's drawn finds it: its fill is the
+        // hovered one.
+        let always = grid
+            .paint
+            .iter()
+            .find_map(|p| match p {
+                Paint::Text { text, x, y, .. } if text == "Always allow" => Some((*x, *y)),
+                _ => None,
+            })
+            .unwrap();
+        // In the middle of the row its words are drawn on.
+        let (x, y) = (
+            always.0 as f32 / units(1.0) as f32 + 1.0,
+            always.1 as f32 / units(1.0) as f32 + 0.5,
+        );
+        app.handle(Event::Mouse(MouseEvent {
+            kind: MouseKind::Move,
+            x: x as u16,
+            y: y as u16,
+            fine_x: x,
+            fine_y: y,
+            mods: Mods::default(),
+        }));
+        let grid = screen(&app);
+        let hovered = theme.quiet_button(theme.quiet_button(theme.popup));
+        let middle = always.1 + units(0.5);
+        let filled = grid.paint.iter().any(|p| {
+            matches!(p, Paint::Panel { bounds, fill: Some(fill), .. }
+                if *fill == hovered && bounds.y <= middle && middle < bounds.y + bounds.h)
+        });
+        assert!(
+            filled,
+            "the second row's button, pointed at where it's drawn"
+        );
+    }
+
+    /// A long host in a narrow pane is shown whole: a person deciding on Allow reads every
+    /// label of the origin that asks, on lines of its own in the words' colour, inside the
+    /// window, with the buttons still under it (#162).
+    #[cfg(unix)]
+    #[test]
+    fn a_long_host_in_a_narrow_pane_is_shown_whole() {
+        use browser_actions::terminal::Decision;
+        use cellix_render::units;
+        let host =
+            "https://preview-4821.feature-branch.staging.orchard-example.internal.example:8443";
+        let (_dir, mut app) = project();
+        app.set_measure(Rc::new(
+            cellix_render::FontMeasure::new(17, 50).with_type_row(36),
+        ));
+        app.handle(Event::Resize(40, 20));
+        app.put_question(Confirm {
+            title: "Allow browser access?".into(),
+            detail: format!("{host}\nThe agent wants to press a button here."),
+            buttons: vec![
+                ("Allow once", Choice::Browser(Decision::Once)),
+                ("Don’t allow", Choice::Browser(Decision::Deny)),
+                ("Allow for this project", Choice::Browser(Decision::Project)),
+                ("Always allow", Choice::Browser(Decision::Always)),
+            ],
+            selected: 1,
+        });
+        let grid = screen(&app);
+        let theme = app.view.theme;
+        let bottom = units(20.0);
+        let origin: String = grid
+            .paint
+            .iter()
+            .filter_map(|p| match p {
+                Paint::Text { text, y, color, .. }
+                    if *color == theme.text.fg && *y >= 0 && *y < bottom =>
+                {
+                    Some(text.as_str())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .concat();
+        assert!(
+            origin.contains(host),
+            "the whole host, in the words' colour and inside the window: {origin:?}\n{}",
+            grid.text()
+        );
+        // Each line after the first starts at a label's "." or ":", so none ends in the
+        // hyphen of the host's own "orchard-example".
+        let lines: Vec<&str> = (grid.paint.iter())
+            .filter_map(|p| match p {
+                Paint::Text { text, color, .. } if *color == theme.text.fg => Some(text.as_str()),
+                _ => None,
+            })
+            .filter(|text| !text.is_empty() && host.contains(*text))
+            .collect();
+        assert!(lines.len() > 1, "the host wraps: {lines:?}");
+        assert_eq!(lines.concat(), host, "{lines:?}");
+        for line in &lines[1..] {
+            assert!(line.starts_with(['.', ':']), "{line:?} in {lines:?}");
+        }
+        for button in ["Allow once", "Always allow"] {
+            let drawn = grid.paint.iter().any(|p| {
+                matches!(p, Paint::Text { text, y, .. }
+                    if text == button && *y >= 0 && *y < bottom)
+            });
+            assert!(drawn, "{button:?} inside the window:\n{}", grid.text());
         }
     }
 
