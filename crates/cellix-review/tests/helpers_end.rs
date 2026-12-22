@@ -43,11 +43,15 @@ fn a_git_never_outlives_what_asked_for_it() {
     // and sleeps in a child, as git's own helpers would run, so its group must go too.
     std::fs::write(
         &git,
-        "#!/bin/sh\necho $$ >> \"$CELLIX_TEST_GIT_PIDS\"\nsleep 30\n",
+        "#!/bin/sh\n[ \"$1\" = first ] && exit\necho $$ >> \"$CELLIX_TEST_GIT_PIDS\"\nsleep 30\n",
     )
     .unwrap();
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Run once before it's timed: macOS looks a new program over at its first start, which took
+    // longer than the second the read below has, and the stand-in never said its pid.
+    let first = std::process::Command::new(&git).arg("first").status();
+    assert!(first.unwrap().success());
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut paths = vec![fake.path().to_path_buf()];
     paths.extend(std::env::split_paths(&path));

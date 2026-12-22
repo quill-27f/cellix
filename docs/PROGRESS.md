@@ -6495,3 +6495,15 @@ Next: the client's own side (its stop gives up on a terminal nobody reads, keepi
 - For the next release: run `harness/x linux-check` before the push. It has the run without the server, which the Mac's verify doesn't.
 - Known: in the run without the server, two PTY tests left a session host with a stand-in agent for some seconds after they passed; both had ended when looked at.
 - Unverified: CI's Mac jobs, which got no runner on this commit or the one before.
+
+## 2026-12-22 · CI's second run on 0.39.2: labels, and a cache for Desktop's tests (claude-1)
+
+- On 8a5531f6 the fixes above held: Linux's and Windows' Desktop jobs passed, and so did every test of the Linux check. Three jobs still failed, none for a fault in Cellix.
+- 33 features whose tests are Desktop's had no `"where": "desktop"`, so the Linux check looked for them in its own log. Verify reads both logs as one and can't tell. They're labelled, and `every_feature_test_is_built_on_linux_and_macos` now fails on a label that names the wrong tree (red first, with those tests). The labels showed three more tests built only on macOS; they're wrappers now.
+- `a_test_workspace_keeps_a_cache_of_its_own_and_its_host_ends_with_the_test` failed on GitHub's Mac: a Desktop test has a folder of its own only where XDG_CACHE_HOME and TMPDIR are one, which harness/x sees to and GitHub didn't. `harness/desktop-test.sh` makes one where it isn't given (red first, with GitHub's settings).
+- `test_a_memory_stop_says_what_runs_apart_from_the_group_and_how_to_end_it` failed in the verify of this: the 400 MB it really held read as less than its 200 MB budget with swap nearly full. It takes its size from `guard-fakes/rss` now, as its sibling has since 2026-12-21.
+- The TeX job stalled downloading its packages and ran out of its ten minutes; it passed on the commit before.
+- CI's `macos` job, which has had no runner on the last three commits, was rehearsed here: the same command with an empty home and nothing set. Nine tests failed, and would there. Eight in `tests/server.rs` keep session hosts' sockets under the temporary folder, whose path is too long for one on a Mac; their cache is in the short folder now. `a_port_a_real_program_listens_on_is_found` looked for "python" where a framework's calls itself "Python".
+- Rehearsed again with a temporary folder exactly as long as GitHub's (49 characters), four more tests in `hold.rs` and `pty.rs` found it too long for a socket. That job now makes a short folder and sets XDG_CACHE_HOME and TMPDIR to it, as harness/x does.
+- `a_git_never_outlives_what_asked_for_it` failed in another verify: its new stand-in git hadn't written its pid within the read's second, as macOS looks a new program over at its first start. It's run once before the timed read; the second is unchanged.
+- Unverified: that job on GitHub itself.

@@ -51,6 +51,12 @@ impl Place {
         }
     }
 
+    /// The cache, which holds the session hosts' sockets: in the short folder, as a Mac's own
+    /// temporary folder is too long for one, and no host started on GitHub's.
+    fn cache(&self) -> PathBuf {
+        self.tmp.join("cache")
+    }
+
     fn cellix(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_cellix"));
         command
@@ -58,7 +64,7 @@ impl Place {
             .env("HOME", &self.home)
             .env("TMPDIR", &self.tmp)
             .env("XDG_CONFIG_HOME", self.home.join(".config"))
-            .env("XDG_CACHE_HOME", self.home.join(".cache"))
+            .env("XDG_CACHE_HOME", self.cache())
             .env("XDG_DATA_HOME", self.home.join(".local/share"))
             .env("SHELL", "/bin/sh")
             // Never launchd's: a test's server is its own session's.
@@ -89,7 +95,7 @@ impl Place {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut hasher = DefaultHasher::new();
         self.root.hash(&mut hasher);
-        (self.home.join(".cache/cellix/sessions"))
+        (self.cache().join("cellix/sessions"))
             .join(format!("{:016x}", hasher.finish()))
             .join("state.json")
     }
@@ -1133,7 +1139,7 @@ fn a_gone_folder_ends_nothing_and_its_server_stays_while_it_holds_sessions() {
     let _ = client.detach();
     let moved = place.root.with_file_name("moved");
     std::fs::rename(&place.root, &moved).unwrap();
-    let log: Vec<_> = std::fs::read_dir(place.home.join(".cache/cellix/sessions"))
+    let log: Vec<_> = std::fs::read_dir(place.cache().join("cellix/sessions"))
         .unwrap()
         .flatten()
         .map(|folder| folder.path().join("server.log"))

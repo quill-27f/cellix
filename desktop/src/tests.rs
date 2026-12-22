@@ -3228,6 +3228,27 @@ fn an_emulated_tab_says_so_and_clear_is_one_press() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "the browser pane belongs to macOS")]
+fn a_loading_page_shows_stop_and_a_line_inside_the_fields_straight_part() {
+    #[cfg(target_os = "macos")]
+    crate::browser::controls::loading_tests::check_loading_line();
+}
+
+#[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "the browser pane belongs to macOS")]
+fn a_strip_that_is_clearing_says_so_and_offers_nothing_to_press() {
+    #[cfg(target_os = "macos")]
+    crate::browser::controls::emulation_tests::check_clearing_strip();
+}
+
+#[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "the browser pane belongs to macOS")]
+fn a_tab_that_was_asked_for_nothing_is_idle_but_an_action_still_waits_for_it() {
+    #[cfg(target_os = "macos")]
+    crate::browser::controls::loading_tests::check_idle_tab();
+}
+
+#[test]
 #[cfg_attr(
     not(target_os = "macos"),
     ignore = "the embedded Chromium view belongs to macOS"

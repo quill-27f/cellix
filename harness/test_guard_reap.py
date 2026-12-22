@@ -615,12 +615,17 @@ class Reap(unittest.TestCase):
         # that process (claude-review's guard recheck, N2; claude-2).
         apart = ("python3 -I -c 'import os, sys; os.setsid(); "
                  "os.execv(sys.argv[1], sys.argv[1:])'")
-        big = "python3 -I -c 'import time; b = b\"x\" * (400 << 20); time.sleep(60)'"
-        job = f"{apart} {self.program} 300 & echo $! >> {self.pids}; sleep 1; {big}"
+        # `ps` says it's resident at 400 MB, as in the test above: a real 400 MB, with swap
+        # nearly full, wasn't, and the job ran its minute out (0.39.2's verify).
+        mark = f"held-in-group-{os.getpid()}"
+        env = {**self.env(), "CELLIX_FAKE_RSS_MARK": mark, "CELLIX_FAKE_RSS_KB": str(400 << 10)}
+        env["PATH"] = f"{RSS}:{env['PATH']}"
+        big = f"python3 -I -c 'import time; time.sleep(60)' {mark}"
+        job = f"{apart} {self.program} 300 & echo $! >> {self.pids}; sleep 1; {big}; exit 0"
         with tempfile.TemporaryFile("w+") as err:
             ran = subprocess.run([GUARD, "--mem-mb", "200", "--label", "reaptest", "--",
                                   "sh", "-c", job], cwd=self.repo, stdout=subprocess.DEVNULL,
-                                 stderr=err, env=self.env(), timeout=150)
+                                 stderr=err, env=env, timeout=150)
             err.seek(0)
             said = err.read()
         [pid] = self.started()

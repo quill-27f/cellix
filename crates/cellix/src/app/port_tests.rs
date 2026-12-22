@@ -279,5 +279,6 @@ fn a_port_a_real_program_listens_on_is_found() {
         std::thread::sleep(Duration::from_millis(100));
     }
     let text = screen(&app).text();
-    assert!(text.contains("python"), "{text}");
+    // "Python" where it's a framework's, as Homebrew's and GitHub's Macs' are.
+    assert!(text.to_lowercase().contains("python"), "{text}");
 }

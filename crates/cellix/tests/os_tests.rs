@@ -657,6 +657,18 @@ mod tests {
         desktop.len()
     );
     missing.extend(left_out(&desktop, &desktops));
+    // Each feature's `where` names the tree its test is in: CI looks for it in that job's log.
+    let has = |tests: &[Found], name: &String| tests.iter().any(|t| t.name == *name);
+    let mut astray: Vec<&String> = (wanted.iter())
+        .filter(|t| !has(&tests, t) && has(&desktop, t))
+        .chain((desktops.iter()).filter(|t| !has(&desktop, t) && has(&tests, t)))
+        .collect();
+    astray.sort();
+    assert!(
+        astray.is_empty(),
+        "harness/features.json: a test in desktop/ needs \"where\": \"desktop\", and no other \
+         has it: {astray:?}"
+    );
     let report: Vec<String> = missing
         .iter()
         .map(|(name, os, defs)| {

@@ -14066,28 +14066,32 @@
     "milestone": 17,
     "title": "Desktop's Restart Workspace Server runs the restart on the workspace's machine, and the workspace follows the new server",
     "test": "desktops_restart_replaces_a_workspaces_server_and_it_follows",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "desktop-restart-over-ssh",
     "milestone": 17,
     "title": "Over SSH, Desktop restarts a workspace's server over its own connection there, and the workspace follows the new server",
     "test": "over_ssh_desktops_restart_replaces_a_workspaces_server_and_it_follows",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "desktop-restart-asks-for-hung",
     "milestone": 17,
     "title": "Desktop asks before ending a workspace server that doesn't answer, saying what is lost, then joins the new server",
     "test": "desktop_asks_before_ending_a_server_that_doesnt_answer",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "desktop-restart-says-next-step",
     "milestone": 17,
     "title": "A restart Desktop couldn't do says why on the workspace's banner, with the command that does it on that machine",
     "test": "a_restart_that_fails_says_why_and_the_command_that_does_it",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "gone-folder-keeps-working-agents",
@@ -14150,35 +14154,40 @@
     "milestone": 17,
     "title": "Desktop asks about a server that doesn't answer by the identity its machine's Cellix gave it, and offers no end where none was given; only digits and dashes go on to the machine's shell",
     "test": "a_hung_server_is_asked_about_by_the_identity_its_machine_gave",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "desktop-hung-questions-queue",
     "milestone": 17,
     "title": "Desktop's questions about servers that don't answer wait in turn, each with its own controls: an answer reaches only its own, and an end goes to the server it named with --force --expect",
     "test": "hung_questions_wait_in_turn_and_each_end_names_its_server",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "desktop-follows-only-forced-end",
     "milestone": 17,
     "title": "Desktop follows a restart only where its server was really ended by force",
     "test": "only_a_real_forced_end_is_followed",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "desktop-follow-tied-to-runtime",
     "milestone": 17,
     "title": "A forced end's follow acts only on the runtime that was ended, and is retired once the workspace is on another",
     "test": "a_follow_acts_only_on_the_runtime_that_was_ended",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "desktop-restart-plain-command",
     "milestone": 17,
     "title": "A restart Desktop couldn't do gives the plain, asking restart command for the workspace's machine, never the forced one, and names the machine as Desktop does",
     "test": "a_failed_restart_names_the_command_that_does_it_there",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "ended-host-goes-when-unreachable",
@@ -15040,7 +15049,8 @@
     "milestone": 17,
     "title": "Desktop acknowledges a frame once it has painted it where the view is on the screen; a view behind or minimised acknowledges as frames come, so it's current the moment it's shown",
     "test": "a_view_acknowledges_a_frame_once_painted_and_one_behind_as_it_comes",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "frame-dialog-layout-numbers-unique",
@@ -15096,7 +15106,8 @@
     "milestone": 17,
     "title": "Desktop's input of an update goes before the acknowledgement of the frame painted in it, and a view back from behind drops that update's input",
     "test": "the_input_of_an_update_goes_before_its_frames_acknowledgement",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "ports-list",
@@ -15229,7 +15240,8 @@
     "milestone": 17,
     "title": "A late reply to a cancelled upload is nothing to the next one",
     "test": "a_late_reply_to_a_cancelled_upload_is_ignored",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "download-folder-skips-unoffered",
@@ -15243,14 +15255,16 @@
     "milestone": 17,
     "title": "A copy opened on this computer is read-only and carries the Mac's quarantine mark; a download is writable; links and installers aren't opened for the person",
     "test": "a_copy_is_read_only_and_marked_but_a_download_is_writable",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "copy-over-limit-stops",
     "milestone": 17,
     "title": "A copy over the limit stops, says the limit and leaves nothing",
     "test": "a_copy_over_the_limit_stops_and_says_so",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "upload-waits-in-its-own-folder",
@@ -15271,42 +15285,48 @@
     "milestone": 17,
     "title": "A late Written for a cancelled upload leaves the next upload's banner alone",
     "test": "a_late_written_for_a_cancelled_upload_leaves_the_next_ones_banner_alone",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "copy-cancel-through-the-view",
     "milestone": 17,
     "title": "Cancel on a copy to this computer stops it, removes what came and says so; Reveal says it is showing a copy, not that it opened one",
     "test": "cancelling_a_copy_to_this_computer_removes_it_and_says_so",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "desktop-offers-its-cellix-on-an-old-bar",
     "milestone": 17,
     "title": "An older server's bar offers Desktop's own Cellix, on what the bar left blank; a press restarts the workspace's server through Restart Workspace Server and the offer is gone",
     "test": "an_older_servers_bar_offers_desktops_cellix_and_a_press_restarts_into_it",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "desktop-offers-its-cellix-over-ssh",
     "milestone": 17,
     "title": "Over SSH, an older server's bar offers the Cellix Desktop installs on the machine, naming the machine, and a press restarts the server there",
     "test": "over_ssh_an_older_servers_bar_offers_desktops_cellix_and_a_press_restarts_into_it",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "offer-stands-by-the-painted-items",
     "milestone": 17,
     "title": "The offer stands just left of the bar's items as they're painted, not the cells their letters would take",
     "test": "the_offer_stands_by_the_items_as_painted_not_their_cells",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "offer-only-on-blank",
     "milestone": 17,
     "title": "The offer stands only on what the bar left blank, shortens to the version, and isn't drawn where the bar offers a restart itself",
     "test": "the_offer_stands_only_on_what_the_bar_left_blank",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "restart-start-takes-the-folder-first",
@@ -15327,28 +15347,32 @@
     "milestone": 17,
     "title": "Once the offer's restart is done, an older server back is said to be an older window's, in the offer's place, with nothing to press",
     "test": "an_older_server_back_after_the_offers_restart_is_said_not_offered_again",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "offer-waits-while-restarting-or-stale",
     "milestone": 17,
     "title": "The offer isn't drawn while the workspace's server restarts or while the link to it is stale",
     "test": "the_offer_waits_while_the_server_restarts_and_while_the_link_is_stale",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "offer-only-to-servers-that-step-down",
     "milestone": 17,
     "title": "A server that says it's older than 0.38.0, when servers began stepping down, isn't offered a restart",
     "test": "a_server_from_before_servers_stepped_down_isnt_offered_a_restart",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "offer-note-has-nothing-to-press",
     "milestone": 17,
     "title": "The note in the offer's place has no Restart Server and no region to press, and shortens where the bar is narrow",
     "test": "a_note_in_the_offers_place_has_nothing_to_press",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "ports-empty-state-hierarchy",
@@ -15369,7 +15393,8 @@
     "milestone": 17,
     "title": "Desktop's needs-you cards have an amber border and dot, and their buttons are pills",
     "test": "a_needs_you_card_is_amber_and_its_buttons_are_pills",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "dialog-arm-300ms",
@@ -15411,7 +15436,8 @@
     "milestone": 17,
     "title": "Desktop times a dialog from the paint that shows it, and again after it was behind, not from the frame taken in",
     "test": "a_dialog_stands_seen_only_from_the_paint_that_shows_it",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "dialog-seen-resize-read",
@@ -15425,7 +15451,8 @@
     "milestone": 17,
     "title": "A Desktop view back from behind keeps the input of that update for the editor, and drops it only where a dialog is up",
     "test": "the_input_of_an_update_goes_before_its_frames_acknowledgement",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "forward-retired-port-rebind",
@@ -15518,7 +15545,8 @@
     "milestone": 17,
     "title": "A strip that is clearing says so and offers nothing to press",
     "test": "a_strip_that_is_clearing_says_so_and_offers_nothing_to_press",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "browser-sweep-second-ctrl-c",
@@ -15553,7 +15581,8 @@
     "milestone": 17,
     "title": "A notice's buttons are the Ports pill's height on the very first frame",
     "test": "a_notices_buttons_are_the_pill_height_on_the_first_frame",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "tabs-ctrl-digit-keymap",
@@ -15609,7 +15638,8 @@
     "milestone": 17,
     "title": "Desktop sends Control and a digit as the numbered tab's key, Command and a digit not",
     "test": "control_and_a_digit_is_a_numbered_tab_and_command_and_a_digit_is_not",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "tabs-ctrl-digit-wire-1-28",
@@ -15735,21 +15765,24 @@
     "milestone": 17,
     "title": "A new tab that was asked for nothing shows Reload, no loading line and no steady repaint; an agent's action still waits for its blank page",
     "test": "a_tab_that_was_asked_for_nothing_is_idle_but_an_action_still_waits_for_it",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "desktop-browser-loading-line-inside-the-field",
     "milestone": 17,
     "title": "The browser's loading line runs inside the address field's straight part, never past its corners",
     "test": "a_loading_page_shows_stop_and_a_line_inside_the_fields_straight_part",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "desktop-extension-link-box-takes-the-keys",
     "milestone": 17,
     "title": "The extensions panel's link box can be clicked into, typed and pasted in, and gives the keys back; one rule holds the keys for any text box in the browser pane",
     "test": "the_extension_link_box_takes_a_press_typing_and_a_paste_and_gives_the_keys_back",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "docked-pane-icons-under-a-drawer",

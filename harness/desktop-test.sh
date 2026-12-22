@@ -8,6 +8,14 @@
 # build it first (`cargo build -p cellix --bin cellix`).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# A cache of the run's own, as harness/x gives it: a test keeps its sessions in a folder of its
+# own only where the two are one. GitHub's Linux sets neither, its Mac sets TMPDIR alone, and a
+# test that asks for its folder failed there (0.39.2). Under /tmp, as a socket's path is short.
+if [[ -z ${XDG_CACHE_HOME:-} || $XDG_CACHE_HOME != "${TMPDIR:-}" ]]; then
+    own=$(mktemp -d /tmp/cxc.XXXXXX)
+    trap 'rm -rf "$own"' EXIT
+    export XDG_CACHE_HOME=$own TMPDIR=$own CELLIX_GUARD_OWN=$own
+fi
 cargo fmt --manifest-path desktop/Cargo.toml --all --check
 cargo clippy --manifest-path desktop/Cargo.toml --locked --all-targets --features cli-smoke -- -D warnings
 cargo test --manifest-path desktop/Cargo.toml --locked --features cli-smoke

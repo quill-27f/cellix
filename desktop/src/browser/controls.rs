@@ -977,7 +977,7 @@ fn loading_line(field: Rect, state: &State) -> Option<(f32, f32)> {
 }
 
 #[cfg(test)]
-mod loading_tests {
+pub(crate) mod loading_tests {
     use super::*;
 
     /// What the page reports for a tab that was asked for nothing: the guard against taking its
@@ -987,8 +987,8 @@ mod loading_tests {
         serde_json::from_str(r#"{"busy":false,"first":true,"progress":1.0,"url":""}"#).unwrap()
     }
 
-    #[test]
-    fn a_tab_that_was_asked_for_nothing_is_idle_but_an_action_still_waits_for_it() {
+    /// Run by its name from `crate::tests`, as this module is built only on macOS.
+    pub(crate) fn check_idle_tab() {
         let state = empty_tab();
         assert!(!shows_stop(&state, false), "Reload, not Stop");
         assert!(loading_line(Rect::from_min_size(Pos2::ZERO, vec2(300., 32.)), &state).is_none());
@@ -1000,8 +1000,8 @@ mod loading_tests {
         assert!(shows_stop(&state, true));
     }
 
-    #[test]
-    fn a_loading_page_shows_stop_and_a_line_inside_the_fields_straight_part() {
+    /// Run by its name from `crate::tests`, as this module is built only on macOS.
+    pub(crate) fn check_loading_line() {
         let state: State = serde_json::from_str(r#"{"busy":true,"progress":0.5}"#).unwrap();
         assert!(shows_stop(&state, false));
         let field = Rect::from_min_size(pos2(100., 10.), vec2(300., 32.));
@@ -1248,8 +1248,8 @@ pub(crate) mod emulation_tests {
         assert_eq!(b.note, "Cleared; the agent's action was stopped");
     }
 
-    #[test]
-    fn a_strip_that_is_clearing_says_so_and_offers_nothing_to_press() {
+    /// Run by its name from `crate::tests`, as this module is built only on macOS.
+    pub(crate) fn check_clearing_strip() {
         let ctx = Context::default();
         crate::style::install(&ctx);
         let bar = Rect::from_min_size(Pos2::ZERO, vec2(420., 28.));

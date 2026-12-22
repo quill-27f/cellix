@@ -112,7 +112,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace
+      # In a short folder of the run's own, as harness/x gives it: a socket's path has to fit in
+      # about a hundred bytes, which the runner's own temporary folder leaves no room for.
+      - name: Tests, with a cache and temporary folder as harness/x gives them
+        run: |
+          own=$(mktemp -d /tmp/cxc.XXXXXX)
+          XDG_CACHE_HOME=$own TMPDIR=$own CELLIX_GUARD_OWN=$own cargo test --workspace
 
   # The full Windows CLI suite has been paused since 2026-11-09. Desktop tests
   # above run on Windows. The release job also builds and starts the Windows CLI.
