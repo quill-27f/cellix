@@ -124,6 +124,8 @@ pub(super) struct Link {
     pub settings: SettingsLink,
     /// Its client reads its view's key bindings in the shell (1.38).
     pub bindings: bool,
+    /// Its client reads the workspace's problems in the shell (1.42).
+    pub problems: bool,
     /// Its client reads which document and lines a refusal is about (1.30).
     pub refusals_named: bool,
     /// Its client reads the colours of code (1.31).
@@ -390,6 +392,7 @@ impl Link {
             compass: CompassLink::default(),
             settings: SettingsLink::default(),
             bindings: false,
+            problems: false,
             refusals_named: false,
             colours: false,
             opens_from: false,
@@ -455,6 +458,9 @@ impl Link {
         }
         if !self.bindings {
             shell.keybindings.clear();
+        }
+        if !self.problems {
+            shell.problems = (0, 0);
         }
         shell
     }

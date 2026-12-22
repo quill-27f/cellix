@@ -35,6 +35,8 @@ pub const COMPASS: ObjectId = 3;
 pub const SETTINGS: ObjectId = 4;
 /// The first minor whose shell carries the view's key bindings.
 pub const BINDINGS_MINOR: u16 = 38;
+/// The first minor whose shell counts the workspace's problems.
+pub const PROBLEMS_MINOR: u16 = 42;
 
 /// The server's choice of the state route, after Welcome. Binds what follows to its runtime
 /// and view; a new epoch means everything held before is gone.
@@ -56,6 +58,10 @@ fn is_zero(n: &u64) -> bool {
 
 fn is_zero16(n: &u16) -> bool {
     *n == 0
+}
+
+fn no_problems(problems: &(u32, u32)) -> bool {
+    *problems == (0, 0)
 }
 
 fn is_false(b: &bool) -> bool {
@@ -220,6 +226,10 @@ pub struct Shell {
     /// (1.38). The window reads its keys through them as the frame App does.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub keybindings: std::collections::BTreeMap<String, Vec<String>>,
+    /// The problems the language servers and tasks found in the workspace, as the frame
+    /// route's status bar counts them: the errors, and the rest (1.42).
+    #[serde(default, skip_serializing_if = "no_problems")]
+    pub problems: (u32, u32),
 }
 
 /// One name in a folder of the tree (1.16).

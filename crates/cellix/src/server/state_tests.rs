@@ -1210,3 +1210,39 @@ fn a_file_the_client_opens_by_name_comes_to_the_front_at_its_line() {
     settle(&mut core, &mut [&mut client, &mut old]);
     assert_eq!(old.label_of_active().as_deref(), Some("a.txt"));
 }
+
+/// What the language servers found reaches a state window's shell as the frame route's status
+/// bar counts it, the errors and the rest, and goes when they take it back (1.42, #153). A
+/// window from before 1.42 is sent no count.
+#[test]
+fn a_state_windows_shell_counts_the_workspaces_problems() {
+    use cellix_lang::lsp::Diagnostic;
+    let (_dir, mut core) = two_files();
+    let mut client = StateClient::attach(&mut core, (100, 30));
+    let minor = cellix_wire::state::PROBLEMS_MINOR - 1;
+    let mut old = StateClient::attach_at(&mut core, (100, 30), minor);
+    settle_until(&mut core, &mut [&mut client, &mut old], |c| {
+        c.iter().all(|c| c.state.replica.started())
+    });
+    let problem = |line, severity| Diagnostic {
+        line,
+        column: 0,
+        message: format!("problem {line}"),
+        severity,
+    };
+    let root = core.app().workspace.root().to_path_buf();
+    let found = vec![problem(0, 1), problem(1, 2), problem(2, 3)];
+    core.app_mut()
+        .put_diagnostics(root.join("notes.txt"), found);
+    core.app_mut()
+        .put_diagnostics(root.join("other.txt"), vec![problem(0, 1)]);
+    settle_until(&mut core, &mut [&mut client, &mut old], |c| {
+        c[0].state.replica.shell.problems == (2, 2)
+    });
+    assert_eq!(old.state.replica.shell.problems, (0, 0));
+    core.app_mut()
+        .put_diagnostics(root.join("notes.txt"), Vec::new());
+    settle_until(&mut core, &mut [&mut client, &mut old], |c| {
+        c[0].state.replica.shell.problems == (1, 0)
+    });
+}

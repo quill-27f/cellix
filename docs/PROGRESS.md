@@ -6788,3 +6788,10 @@ Done:
 - The bar at the foot takes the pointer's moves over its tiles, New Workspace and Resume and passes nothing on, and the terminal set OSC 22 from the workspace in front, which still said what it was over before: the text bar, coming off a file. `Workspaces::pointer` now says a hand over what a press there acts on, the arrow between, and the workspace's own off the bar; terminal.rs sets the shape from it. It's the bar's, so frames and state windows alike. Desktop has no such bar.
 - Test: `the_pointer_is_a_hand_over_the_bars_tiles` (ledger `bar-tiles-pointer-hand`), red with the bar passing the workspace's shape through ("text" over a tile). No tour scene: a pointer's shape isn't in a picture.
 - claude-gate reviews (their eb60ae14 placed the bar's right-end items; this doesn't move anything). Next: #153, a state window's foot.
+
+## 2026-12-22 · A state window's shell counts the problems (claude-state, wire 1.42)
+
+- The first part of #153. A state window's foot has to say what the frame route's says, and its problem count was the one thing not on the wire. `Shell::problems` (1.42, claude-2's minor) carries the errors and the rest, counted from `all_problems` as the frame route's status bar counts them; a window before 1.42 is sent none. The bell and Quit need no wire: every client gets the `Summary`, whose inbox and `quit` say what the frame route's bell and Quit go by, and `RequestQuit` is any client's.
+- Test `a_state_windows_shell_counts_the_workspaces_problems` (ledger `state-shell-problems`), red with the count stubbed at none. Golden bytes `wire-1.42.bin`, with a shell that carries a count; a 1.13 window still reads past it.
+- MINOR is 42 here ahead of 1.40 (claude-gate) and 1.41 (claude-surfaces): the merge takes the highest and reblesses.
+- Next: the foot itself (branch, problems, bell, Settings, Quit), placed as claude-gate's eb60ae14 places the frame route's items, once batch 12 brings it.

@@ -249,6 +249,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_bindings())
         .chain(golden_compass_open())
         .chain(golden_replace())
+        .chain(golden_problems())
     {
         match msg {
             Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
@@ -495,6 +496,7 @@ fn golden_tree() -> Vec<Either> {
                     branch: Some("main".into()),
                     programs: Vec::new(),
                     keybindings: Default::default(),
+                    problems: (0, 0),
                 }),
                 Change::Folder(Folder {
                     id: TREE,
@@ -1268,6 +1270,22 @@ fn golden_bindings() -> Vec<Either> {
     }))]
 }
 
+/// The workspace's problems in the shell (1.42): its errors, and the rest.
+fn golden_problems() -> Vec<Either> {
+    use cellix_wire::state::{Change, Delta, Shell};
+    vec![Either::Server(ServerMsg::Delta(Delta {
+        epoch: 9,
+        base: 18,
+        seq: 19,
+        through: 8,
+        changes: vec![Change::Shell(Shell {
+            revision: 7,
+            problems: (2, 5),
+            ..Shell::default()
+        })],
+    }))]
+}
+
 /// Settings in a state window (1.37): the page the server sends, whole as it changed, a
 /// press on it that changes a setting, another with a word, its close, and that it went.
 fn golden_settings() -> Vec<Either> {
@@ -1389,6 +1407,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_bindings())
         .chain(golden_compass_open())
         .chain(golden_replace())
+        .chain(golden_problems())
         .chain(restart_refused())
     {
         match msg {
@@ -1688,8 +1707,8 @@ struct OldShell {
     active: Option<u64>,
 }
 
-/// 1.16's facts on a tab and the shell, 1.30's programs and 1.38's key bindings are fields a
-/// 1.13 window passes over, and a 1.13 server's shell reads on 1.30 with them at their defaults: neither side
+/// 1.16's facts on a tab and the shell, 1.30's programs, 1.38's key bindings and 1.42's
+/// problems are fields a 1.13 window passes over, and a 1.13 server's shell reads on 1.30 with them at their defaults: neither side
 /// needs the other's version to read the shell.
 #[test]
 fn a_shell_reads_across_1_13_and_1_16_both_ways() {
@@ -1728,6 +1747,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
             vec!["Ctrl+Shift+8".to_string()],
         )]
         .into(),
+        problems: (2, 5),
     };
     let old: OldShell = rmp_serde::from_slice(&rmp_serde::to_vec_named(&new).unwrap()).unwrap();
     assert_eq!(
@@ -1756,6 +1776,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
             branch: None,
             programs: Vec::new(),
             keybindings: Default::default(),
+            problems: (0, 0),
             ..new
         }
     );

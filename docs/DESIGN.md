@@ -5858,6 +5858,12 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   palette, Find, Complete, Save, Close, Copy, a numbered tab) or runs as the palette runs it
   (`run_command`, the palette's own list); a command it doesn't list leaves the key as it was.
   The palette shows the person's keys beside their commands.
+- The workspace's problems reach a state window in its shell (1.42, #153): `Shell::problems`,
+  the errors and the rest, counted from `all_problems` as the frame route's status bar counts
+  them, so its foot can say what the frame route's says. The bell and Quit need nothing more on
+  the wire: every client is sent the `Summary`, whose inbox gives the bell its count and colour
+  (`inbox::count`, `bell_colour`) and whose `quit` says where a quit asked with
+  `WireCommand::RequestQuit` has got to, as on frames.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as

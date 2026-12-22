@@ -49,8 +49,8 @@ pub use summary::{
 pub const MAJOR: u16 = 1;
 /// The protocol's minor version: an addition bumps it. 1.34 is claude-desk's #107, and 1.37 and
 /// 1.38 claude-panels' (Settings and key bindings in a state window), taken apart from this
-/// line of work.
-pub const MINOR: u16 = 39;
+/// line of work; 1.42 the problems' count in a state window's shell (#153).
+pub const MINOR: u16 = 42;
 /// The first minor whose Desktop answers the page audits (failures, layout, axe).
 pub const AUDITS_SINCE: u16 = 36;
 /// The first minor whose window reports its forwards and can be told to stop one (Ports).

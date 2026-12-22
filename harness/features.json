@@ -16323,5 +16323,12 @@
     "title": "A notice's buttons are the Ports pill's height on the very first frame",
     "test": "a_notices_buttons_are_the_pill_height_on_the_first_frame",
     "passes": true
+  },
+  {
+    "id": "state-shell-problems",
+    "milestone": 17,
+    "title": "A state window's shell counts the workspace's problems, the errors and the rest, as the frame route's status bar does, and the count goes when the language server takes them back; a window before 1.42 is sent none (#153)",
+    "test": "a_state_windows_shell_counts_the_workspaces_problems",
+    "passes": true
   }
 ]
