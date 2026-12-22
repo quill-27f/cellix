@@ -433,10 +433,11 @@ impl App {
     }
     pub(super) fn session_menu(&mut self, i: usize, x: u16, y: u16) {
         let g = self.dock.splits.group(&self.dock.sessions[i]);
+        let tab = SessionOf(self.dock.sessions[i].local_id);
         let mut items = vec![
-            MenuItem::new("Open Transcript", MenuAction::Transcript(i))
+            MenuItem::new("Open Transcript", MenuAction::Transcript(tab))
                 .when(self.agent_word(i).is_some()),
-            MenuItem::new("Rename…", MenuAction::RenameSession(i)),
+            MenuItem::new("Rename…", MenuAction::RenameSession(tab)),
         ];
         // An agent on another machine keeps its transcript there: nothing here to open.
         if self.away_at(i).is_some() {
@@ -446,7 +447,7 @@ impl App {
             items.push(
                 MenuItem::new(
                     drop_label(Some(right)),
-                    MenuAction::PlaceSession(i, g, Some(right)),
+                    MenuAction::PlaceSession(tab, g, Some(right)),
                 )
                 .when(self.dock.splits.cuts.len() < 3),
             );
@@ -459,7 +460,7 @@ impl App {
                     .map(|n| {
                         MenuItem::new(
                             format!("Split {}", n + 1),
-                            MenuAction::PlaceSession(i, n, None),
+                            MenuAction::PlaceSession(tab, n, None),
                         )
                     })
                     .collect(),
@@ -476,7 +477,7 @@ impl App {
             items.push(first.after_rule());
             items.extend(machine);
         }
-        let close = MenuItem::new("Close Tab", MenuAction::CloseSession(i));
+        let close = MenuItem::new("Close Tab", MenuAction::CloseSession(tab));
         items.push(if grouped { close.after_rule() } else { close });
         self.show_menu((x, y + 2), items);
     }

@@ -5933,6 +5933,16 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   against the lists its page last drew (`SettingsPage::paint_rows`). Shortcuts name a command
   of the fixed list, which never moves. A layout's Delete, which can't be undone, asks first,
   naming it, and the answer deletes it by its name (`Choice::DeleteLayout`).
+- What stays open after a press, a menu, a question or a prompt, names what it was opened on by
+  what it is, never by its place in a list that can change meanwhile (frame route, #134): a
+  file's tab by its editor (`menu::TabOf`), a side pane's tab by its session's number
+  (`menu::SessionOf`), a reply by its place, author, time and words (`threads::ReplyOf`),
+  Remove Agent's answer and Rename Layout's new name by the name asked about. Once that's gone
+  it does nothing and says so ("That tab was closed meanwhile, so nothing was done."). A
+  spelling or language-server fix carries the document's revision it was offered at, as its
+  places are that revision's: an edit since, an agent's reloaded, does nothing ("The file
+  changed since the menu opened, so nothing was done. Open the menu again."). A reply being
+  edited that went meanwhile isn't saved, and its words stay in the box.
 - A state window's shortcuts are its view's key bindings (1.38). The server sends them in the
   shell (`Shell::keybindings`, ordered so they encode the same each time): the view's
   `settings.keybindings`, which Desktop's keyboard replaces (`WireCommand::Keyboard`, as on

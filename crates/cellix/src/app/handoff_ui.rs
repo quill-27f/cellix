@@ -245,11 +245,12 @@ impl App {
         let Some(session) = self.dock.sessions.get(index) else {
             return Vec::new();
         };
+        let tab = SessionOf(session.local_id);
         if let Some(away) = self.away_at(index) {
             let review = format!("Review Changes from {}", away.machine);
             return vec![
-                MenuItem::new(review, MenuAction::ReviewAway(index)).when(!session.exited),
-                MenuItem::new("Move to This Machine", MenuAction::MoveHere(index))
+                MenuItem::new(review, MenuAction::ReviewAway(tab)).when(!session.exited),
+                MenuItem::new("Move to This Machine", MenuAction::MoveHere(tab))
                     .when(!session.exited),
             ];
         }
@@ -259,7 +260,7 @@ impl App {
         if !movable {
             return Vec::new();
         }
-        let machines = self.machine_items(|machine| MenuAction::MoveTo(index, machine));
+        let machines = self.machine_items(|machine| MenuAction::MoveTo(tab, machine));
         // Only an agent whose conversation is known can take it along.
         let known = self.agent_word(index).is_some();
         vec![MenuItem::submenu("Move to Machine", machines).when(known)]

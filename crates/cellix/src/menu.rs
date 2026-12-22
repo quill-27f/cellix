@@ -29,10 +29,11 @@ pub enum Action {
     /// One of a comment card's buttons, from its "⋯" where it has no room on the card: Edit
     /// and Delete, and on a short card what doesn't fit its row.
     Card(crate::threads::Hit),
-    /// A reply's: its comment, and its place among the replies.
-    EditReply(u32, usize),
-    DeleteReply(u32, usize),
-    /// One of the language server's fixes, by its place in the list it sent.
+    /// A reply's: its comment, and the reply the menu was opened on.
+    EditReply(u32, crate::threads::ReplyOf),
+    DeleteReply(u32, crate::threads::ReplyOf),
+    /// One of the language server's fixes, by its place in the list it sent: done only while
+    /// the file it was asked about is as it was then.
     ServerFix(usize),
     NewFile(PathBuf),
     NewFolder(PathBuf),
@@ -67,8 +68,8 @@ pub enum Action {
     ShowComment(u32),
     /// Puts words on the clipboard, as every copy goes, and says what they were.
     CopyWords(String, &'static str),
-    CloseTab(usize),
-    CloseOtherTabs(usize),
+    CloseTab(TabOf),
+    CloseOtherTabs(TabOf),
     CloseAllTabs,
     Tool(Tool),
     Table(TableEdit),
@@ -89,8 +90,16 @@ pub enum Action {
     Diagram(usize),
     /// Adds a drawing to a paper from a template.
     PaperDiagram(usize),
-    /// Puts a suggested word in place of a range of the document.
-    Fix(usize, usize, String),
+    /// Puts a suggested word in place of a range of a document, as the document was when the
+    /// menu opened: its editor and revision, so an edit since does nothing rather than land
+    /// the word somewhere else.
+    Fix {
+        editor: u64,
+        revision: u64,
+        start: usize,
+        end: usize,
+        text: String,
+    },
     /// Stops counting a word as wrong.
     Learn(String),
     /// Undoes one line of a change in Review.
@@ -116,13 +125,13 @@ pub enum Action {
     Give(crate::give::Giving, crate::give::GiveTo),
     /// Says who answers for the to-do in the dialog under the menu: you, or an agent's tab.
     TodoOwner(String),
-    /// Opens the transcript of the agent in a tab of the side pane, by its place there.
-    Transcript(usize),
+    /// Opens the transcript of the agent in a tab of the side pane.
+    Transcript(SessionOf),
     /// Closes a tab of the side pane.
-    CloseSession(usize),
+    CloseSession(SessionOf),
     /// Asks for a name for a tab of the side pane.
-    RenameSession(usize),
-    PlaceSession(usize, usize, Option<bool>),
+    RenameSession(SessionOf),
+    PlaceSession(SessionOf, usize, Option<bool>),
     /// Brings a tab of the side pane to the front, from the list of every tab.
     PaneTab(crate::dock::PaneTab),
     /// Lists what can be started in the side pane, as its + does.
@@ -165,12 +174,27 @@ pub enum Action {
     /// Approves the waiting plan to be carried out on this machine of the person's, by name.
     RunOn(String),
     /// Moves the agent in a tab of the side pane to another machine, with its conversation.
-    MoveTo(usize, String),
+    MoveTo(SessionOf, String),
     /// Brings the agent a tab shows from another machine to this one, with its conversation.
-    MoveHere(usize),
+    MoveHere(SessionOf),
     /// Reads what the agent a tab shows from another machine has changed there.
-    ReviewAway(usize),
+    ReviewAway(SessionOf),
 }
+
+/// A tab of the editor by what it holds, not its place: another window's close moves the
+/// tabs after it while a tab's menu is open here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabOf {
+    /// The Task page's tab, which follows the files'.
+    Task,
+    /// A file's, by its editor's identity (`Editor::object`).
+    Editor(u64),
+}
+
+/// A tab of the side pane by its session's own number (`Session::local_id`), not its place:
+/// a tab before it that ends or is closed elsewhere moves it while a menu or prompt is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SessionOf(pub usize);
 
 impl Choice for Action {
     fn submenu() -> Self {

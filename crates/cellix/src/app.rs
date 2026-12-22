@@ -61,7 +61,9 @@ use crate::inbox::{Inbox, Kind as Waits, Listed, Target as WaitTarget, Waiting};
 use crate::install::{Machine, Plan};
 use crate::kernel::{self, Event as KernelEvent, Kernel};
 use crate::measures::{self, BUTTON_GAP};
-use crate::menu::{Action as MenuAction, Item as MenuItem, Menu, Outcome as MenuOutcome};
+use crate::menu::{
+    Action as MenuAction, Item as MenuItem, Menu, Outcome as MenuOutcome, SessionOf, TabOf,
+};
 use crate::neovim::{self, Neovim};
 use crate::outline::Outline;
 use crate::palette::{
@@ -605,10 +607,15 @@ const PAN_START: f32 = 0.75;
 /// How long the hint on moving a wide page stays, unless a pan sends it away first.
 const PAN_HINT: std::time::Duration = std::time::Duration::from_secs(5);
 const PAN_HINT_TEXT: &str = "Drag to move around · Shift+scroll goes sideways";
+/// What a menu, question or prompt says when what it was opened on went meanwhile (#134).
+const TAB_GONE: &str = "That tab was closed meanwhile, so nothing was done.";
+const REPLY_GONE: &str = "That reply was deleted or changed meanwhile, so nothing was done.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum PromptAction {
-    RenameLayout(usize),
+    /// A saved layout, by the name it had when Rename was pressed: one deleted elsewhere
+    /// while the new name is typed moves nothing onto it (#134).
+    RenameLayout(String),
     SaveLayout(bool, bool),
     NewFile(PathBuf),
     NewFolder(PathBuf),
@@ -619,8 +626,8 @@ enum PromptAction {
     GoToLine,
     SendBackPlan,
     RenameTask,
-    /// Names a tab of the side pane, by its place there.
-    RenameSession(usize),
+    /// A tab of the side pane, by its session's number.
+    RenameSession(SessionOf),
     /// Turn down a hunk in Review, with the reason going to the agent: the hunk as the person
     /// saw it when they pressed, which the answer acts on only if it's still there unchanged.
     RejectHunk(HunkSeen),
@@ -874,13 +881,14 @@ enum Choice {
     DeleteComment(u32),
     /// Post All Drafts, the person having said Post.
     PostAll,
-    /// Take a runner out of the `agents` setting, the person having said Remove.
-    RemoveAgent(usize),
+    /// Take a runner out of the `agents` setting, the person having said Remove: by its name,
+    /// so one removed elsewhere while the question stood moves nothing onto it (#134).
+    RemoveAgent(String),
     /// Delete the saved layout of that name, the person having said Delete: by its name, so
     /// one deleted or added elsewhere while the question stood moves nothing onto it (#134).
     DeleteLayout(String),
-    /// Removes a reply: its comment, and its place among the replies.
-    DeleteReply(u32, usize),
+    /// Removes a reply: its comment, and the reply Delete was pressed on.
+    DeleteReply(u32, crate::threads::ReplyOf),
     /// Write the review over the file there.
     SaveReview(PathBuf),
     Git(GitChoice),
@@ -2306,6 +2314,12 @@ pub struct App {
     review_line: Option<(String, usize, String, bool)>,
     /// The fixes the language server last offered, for the menu that shows them.
     code_actions: Vec<cellix_lang::lsp::Fix>,
+    /// The editor and revision the last fixes were asked for at, and those of the fixes the
+    /// menu shows: their lines and columns are that revision's.
+    code_actions_asked: Option<(u64, u64)>,
+    code_actions_on: Option<(u64, u64)>,
+    /// The reply whose words are being changed, as it was when Edit was pressed.
+    editing_reply: Option<crate::threads::ReplyOf>,
     /// Code's symbols from its language server, for the Outline and Go to Symbol, and the file
     /// and revision last asked about, so it's asked once a change.
     symbols: HashMap<PathBuf, Vec<Symbol>>,
@@ -2496,6 +2510,9 @@ impl App {
             forward: Vec::new(),
             review_line: None,
             code_actions: Vec::new(),
+            code_actions_asked: None,
+            code_actions_on: None,
+            editing_reply: None,
             symbols: HashMap::new(),
             symbols_asked: None,
             symbol_origin: None,
@@ -2937,6 +2954,19 @@ impl App {
             }
         }
         recent
+    }
+
+    /// The place of the editor `object` while its text is still at `revision`, the one a menu
+    /// was opened on; otherwise none, and the status says nothing was done.
+    fn unchanged_since_menu(&mut self, object: u64, revision: u64) -> Option<usize> {
+        let index = (self.editors.iter())
+            .position(|e| e.object == object && e.buffer.revision() == revision);
+        if index.is_none() {
+            self.say(
+                "The file changed since the menu opened, so nothing was done. Open the menu again.",
+            );
+        }
+        index
     }
 
     fn editor_mut(&mut self) -> Option<&mut Editor> {
@@ -5258,6 +5288,10 @@ impl App {
                     .map(|(n, (title, _))| MenuItem::new(title.clone(), MenuAction::ServerFix(n)))
                     .collect();
                 self.code_actions = found;
+                // Fixes that come with no ask of this window's are of the file as it is.
+                let now =
+                    (self.editors.get(self.active())).map(|e| (e.object, e.buffer.revision()));
+                self.code_actions_on = self.code_actions_asked.take().or(now);
                 self.show_menu(at, items);
                 // Asked for from the keyboard, so Enter takes the first, as in VS Code.
                 if let Overlay::Menu(menu) = &mut self.view.overlay {
@@ -5492,6 +5526,10 @@ impl App {
         let Some((language, path, line, column)) = self.lsp_target() else {
             return;
         };
+        if matches!(command, Command::QuickFix) {
+            let editor = self.editors.get(self.active());
+            self.code_actions_asked = editor.map(|e| (e.object, e.buffer.revision()));
+        }
         let Some(client) = self.servers.get_mut(language) else {
             self.say(format!("No language server for {language}"));
             return;
@@ -7797,7 +7835,26 @@ impl App {
         true
     }
 
-    fn finish_draft(&mut self, draft: Draft) {
+    fn finish_draft(&mut self, mut draft: Draft) {
+        // A reply being changed is saved where it is now: one before it may have gone.
+        if let (Some(id), true, Some(_)) = (draft.thread, draft.editing, draft.reply) {
+            let editing = self.editing_reply.take();
+            let thread = self.threads.iter().find(|t| t.id == id);
+            let now = editing
+                .as_ref()
+                .and_then(|reply| reply.find(&thread?.replies));
+            if editing.is_some() && now.is_none() {
+                // Its words stay in the box, to copy or let go with Esc.
+                self.editing_reply = editing;
+                self.dock.draft = Some(draft);
+                self.say(
+                    "That reply was deleted or changed elsewhere while you edited it, so it \
+                     wasn't saved. Your words are still here.",
+                );
+                return;
+            }
+            draft.reply = now.or(draft.reply);
+        }
         // Changed words are the one thing a Send loses, so it can be undone.
         match draft.thread {
             Some(id) if draft.editing => {
@@ -10243,25 +10300,23 @@ impl App {
             Choice::SaveReview(path) => self.write_review(&path),
             Choice::DeleteRole(path) => self.delete_role(&path),
             Choice::EndReview(slug) => self.end_review(&slug),
-            Choice::DeleteReply(id, n) => self.undoable("Reply deleted", &[id], |app| {
-                if let Some(thread) = app.threads.iter_mut().find(|t| t.id == id)
-                    && n < thread.replies.len()
-                {
-                    thread.replies.remove(n);
-                    // An agent was told of the replies before this many: one fewer of those
-                    // now, so what it already had isn't handed over again, and what it hadn't
-                    // still is.
-                    if let Some(told) = thread.told.filter(|told| n < *told) {
-                        thread.told = Some(told - 1);
-                    }
-                    app.forget_reply_checks(id);
-                    app.save_threads();
+            Choice::DeleteReply(id, reply) => {
+                let thread = self.threads.iter().find(|t| t.id == id);
+                match thread.and_then(|t| reply.find(&t.replies)) {
+                    Some(n) => self.delete_reply(id, n),
+                    None => self.say(REPLY_GONE),
                 }
-            }),
+            }
             Choice::PostAll => self.start_bulk(checks::BulkJob::Post),
             Choice::DeleteLayout(name) => self.delete_layout_named(&name),
-            Choice::RemoveAgent(index) => {
-                if index < self.settings.agents.len() {
+            Choice::RemoveAgent(name) => {
+                let index = self.settings.agents.iter().position(|a| a.name == name);
+                if index.is_none() {
+                    self.say(format!(
+                        "{name} was removed meanwhile, so nothing was done."
+                    ));
+                }
+                if let Some(index) = index {
                     let removed = self.settings.agents.remove(index);
                     self.settings
                         .disabled_agents
@@ -12270,16 +12325,23 @@ impl App {
                 self.rename_task(name);
                 Ok(())
             }
-            PromptAction::RenameLayout(i) => {
-                self.rename_layout(*i, name);
+            PromptAction::RenameLayout(old) => {
+                let i = self.layout_names().iter().position(|n| n == old);
+                match i {
+                    Some(i) => self.rename_layout(i, name),
+                    None => self.say(format!(
+                        "The layout {old} was deleted or renamed meanwhile, so nothing was done."
+                    )),
+                }
                 return;
             }
             PromptAction::SaveLayout(start, default) => {
                 self.save_layout(name, *start, *default);
                 return;
             }
-            PromptAction::RenameSession(index) => {
-                if let Some(session) = self.dock.sessions.get_mut(*index) {
+            PromptAction::RenameSession(tab) => {
+                let index = self.session_now(*tab);
+                if let Some(session) = index.and_then(|i| self.dock.sessions.get_mut(i)) {
                     // Nothing typed gives it back the name its program gives it.
                     let name = name.trim();
                     session.renamed = (!name.is_empty()).then(|| name.to_string());
@@ -18399,18 +18461,48 @@ impl App {
     /// Edit and Delete for a reply, from the "⋯" that stands for them where they don't fit
     /// beside who wrote it: only Delete for an agent's.
     fn show_reply_menu(&mut self, id: u32, n: usize, at: (u16, u16)) {
-        let own = self
-            .threads
-            .iter()
-            .find(|t| t.id == id)
-            .and_then(|t| t.replies.get(n))
-            .is_some_and(|r| r.author == YOU);
+        let thread = self.threads.iter().find(|t| t.id == id);
+        let Some(reply) = thread.and_then(|t| crate::threads::ReplyOf::of(&t.replies, n)) else {
+            return;
+        };
         let mut items = Vec::new();
-        if own {
-            items.push(MenuItem::new("Edit", MenuAction::EditReply(id, n)));
+        if reply.author == YOU {
+            items.push(MenuItem::new(
+                "Edit",
+                MenuAction::EditReply(id, reply.clone()),
+            ));
         }
-        items.push(MenuItem::new("Delete", MenuAction::DeleteReply(id, n)));
+        items.push(MenuItem::new("Delete", MenuAction::DeleteReply(id, reply)));
         self.show_menu(at, items);
+    }
+
+    /// Where a reply a menu was opened on is now; none once it went or its words changed,
+    /// which the status says.
+    fn reply_now(&mut self, id: u32, reply: &crate::threads::ReplyOf) -> Option<usize> {
+        let thread = self.threads.iter().find(|t| t.id == id);
+        let n = thread.and_then(|t| reply.find(&t.replies));
+        if n.is_none() {
+            self.say(REPLY_GONE);
+        }
+        n
+    }
+
+    /// Takes reply `n` off comment `id`, as one step Undo brings back.
+    fn delete_reply(&mut self, id: u32, n: usize) {
+        self.undoable("Reply deleted", &[id], |app| {
+            if let Some(thread) = app.threads.iter_mut().find(|t| t.id == id)
+                && n < thread.replies.len()
+            {
+                thread.replies.remove(n);
+                // An agent was told of the replies before this many: one fewer of those now,
+                // so what it already had isn't handed over again, and what it hadn't still is.
+                if let Some(told) = thread.told.filter(|told| n < *told) {
+                    thread.told = Some(told - 1);
+                }
+                app.forget_reply_checks(id);
+                app.save_threads();
+            }
+        });
     }
 
     /// The order comments are listed in as the settings have it now: another Cellix on the
@@ -19442,6 +19534,13 @@ impl App {
                 else {
                     return;
                 };
+                let editing = crate::threads::ReplyOf {
+                    n,
+                    at: reply.at,
+                    author: reply.author.clone(),
+                    text: reply.text.clone(),
+                };
+                self.editing_reply = Some(editing);
                 self.dock.draft = Some(Draft {
                     basis: None,
                     copy: (0, 0),
@@ -19468,6 +19567,12 @@ impl App {
                 else {
                     return;
                 };
+                let of = crate::threads::ReplyOf {
+                    n,
+                    at: reply.at,
+                    author: reply.author.clone(),
+                    text: reply.text.clone(),
+                };
                 let detail = if reply.author == YOU {
                     "It's removed from the comment. This can't be undone.".to_string()
                 } else {
@@ -19480,7 +19585,7 @@ impl App {
                     title: "Delete this reply?".to_string(),
                     detail,
                     buttons: vec![
-                        ("Delete", Choice::DeleteReply(id, n)),
+                        ("Delete", Choice::DeleteReply(id, of)),
                         ("Cancel", Choice::Cancel),
                     ],
                     selected: 1,
@@ -20203,11 +20308,21 @@ impl App {
     }
 
     /// Asks for a name for a tab of the side pane, starting from the one it has.
+    /// Where a tab of the side pane a menu or prompt was opened on is now; none once it closed,
+    /// which the status says.
+    fn session_now(&mut self, tab: SessionOf) -> Option<usize> {
+        let index = (self.dock.sessions.iter()).position(|s| s.local_id == tab.0);
+        if index.is_none() {
+            self.say(TAB_GONE);
+        }
+        index
+    }
+
     fn rename_session(&mut self, index: usize) {
         let Some(session) = self.dock.sessions.get(index) else {
             return;
         };
-        let action = PromptAction::RenameSession(index);
+        let action = PromptAction::RenameSession(SessionOf(session.local_id));
         self.view.overlay = Overlay::Prompt(Prompt::new("Rename tab", session.label(), action));
     }
 
@@ -23303,7 +23418,7 @@ impl App {
         let (x, y) = (left, y + 1);
         if self.task_tab() == Some(index) {
             let items = vec![
-                MenuItem::new("Close", MenuAction::CloseTab(index)),
+                MenuItem::new("Close", MenuAction::CloseTab(TabOf::Task)),
                 MenuItem::new("Close All", MenuAction::CloseAllTabs),
                 MenuItem::new("Rename Task…", MenuAction::Task(TaskAct::Rename))
                     .after_rule()
@@ -23318,9 +23433,10 @@ impl App {
             let fallback = PathBuf::new();
             action(path.clone().unwrap_or(fallback))
         };
+        let tab = TabOf::Editor(self.editors[index].object);
         let mut items = vec![
-            MenuItem::new("Close", MenuAction::CloseTab(index)),
-            MenuItem::new("Close Others", MenuAction::CloseOtherTabs(index)).when(others),
+            MenuItem::new("Close", MenuAction::CloseTab(tab)),
+            MenuItem::new("Close Others", MenuAction::CloseOtherTabs(tab)).when(others),
             MenuItem::new("Close All", MenuAction::CloseAllTabs),
             MenuItem::new("Copy Path", on_file(MenuAction::CopyPath))
                 .after_rule()
@@ -23387,7 +23503,13 @@ impl App {
                     } else {
                         fix.as_str()
                     };
-                    let action = MenuAction::Fix(issue.start, issue.end, fix.clone());
+                    let action = MenuAction::Fix {
+                        editor: editor.object,
+                        revision: editor.buffer.revision(),
+                        start: issue.start,
+                        end: issue.end,
+                        text: fix.clone(),
+                    };
                     items.push(MenuItem::new(shown.to_string(), action));
                 }
                 if issue.spelling {
@@ -23659,6 +23781,18 @@ impl App {
     }
 
     /// Closes every tab but `keep`, leaving any with unsaved edits open.
+    /// Where a tab a menu was opened on is now; none once it was closed, which the status says.
+    fn tab_now(&mut self, tab: TabOf) -> Option<usize> {
+        let index = match tab {
+            TabOf::Task => self.task_tab(),
+            TabOf::Editor(object) => self.editors.iter().position(|e| e.object == object),
+        };
+        if index.is_none() {
+            self.say(TAB_GONE);
+        }
+        index
+    }
+
     fn close_tabs_except(&mut self, keep: Option<usize>) {
         let path = keep.and_then(|i| {
             self.editors
@@ -23753,15 +23887,26 @@ impl App {
                 }
             }
             MenuAction::Tool(tool) => self.use_tool(tool, self.main_area().x),
-            MenuAction::Fix(start, end, text) => {
-                if let Some(editor) = self.editor_mut() {
-                    editor.apply_fix(start, end, &text);
+            MenuAction::Fix {
+                editor,
+                revision,
+                start,
+                end,
+                text,
+            } => {
+                if let Some(index) = self.unchanged_since_menu(editor, revision) {
+                    self.editors[index].apply_fix(start, end, &text);
                 }
             }
             MenuAction::ServerFix(index) => {
                 let Some((title, files)) = self.code_actions.get(index).cloned() else {
                     return;
                 };
+                if let Some((editor, revision)) = self.code_actions_on
+                    && self.unchanged_since_menu(editor, revision).is_none()
+                {
+                    return;
+                }
                 for (path, edits) in files {
                     if let Err(e) = self.apply_edits(&path, edits) {
                         self.say(format!("Could not apply it in {}: {e}", path.display()));
@@ -23847,9 +23992,21 @@ impl App {
             MenuAction::DeleteRole(path) => self.ask_delete_role(path),
             MenuAction::ReviewWith(program) => self.review_with(&program),
             MenuAction::RunOn(machine) => self.run_plan_on(&machine),
-            MenuAction::MoveTo(index, machine) => self.move_to_machine(index, &machine),
-            MenuAction::MoveHere(index) => self.move_here(index),
-            MenuAction::ReviewAway(index) => self.review_away(index),
+            MenuAction::MoveTo(tab, machine) => {
+                if let Some(index) = self.session_now(tab) {
+                    self.move_to_machine(index, &machine);
+                }
+            }
+            MenuAction::MoveHere(tab) => {
+                if let Some(index) = self.session_now(tab) {
+                    self.move_here(index);
+                }
+            }
+            MenuAction::ReviewAway(tab) => {
+                if let Some(index) = self.session_now(tab) {
+                    self.review_away(index);
+                }
+            }
             MenuAction::SetUpAgents => {
                 if self.settings_page.is_none() {
                     self.run_here(Command::OpenSettings);
@@ -23956,15 +24113,23 @@ impl App {
                 self.peek = None;
                 self.open_file_at(&path, line);
             }
-            MenuAction::CloseTab(index) => {
-                self.show_tab(index);
-                self.run_here(Command::CloseTab);
+            MenuAction::CloseTab(tab) => {
+                if let Some(index) = self.tab_now(tab) {
+                    self.show_tab(index);
+                    self.run_here(Command::CloseTab);
+                }
             }
-            MenuAction::CloseOtherTabs(index) => {
-                self.close_task_page();
-                self.close_tabs_except(Some(index));
+            MenuAction::CloseOtherTabs(tab) => {
+                if let Some(index) = self.tab_now(tab) {
+                    self.close_task_page();
+                    self.close_tabs_except(Some(index));
+                }
             }
-            MenuAction::Transcript(index) => self.open_transcript(Some(index)),
+            MenuAction::Transcript(tab) => {
+                if let Some(index) = self.session_now(tab) {
+                    self.open_transcript(Some(index));
+                }
+            }
             MenuAction::SortComments(sort) => {
                 self.comment_sort = sort;
                 // For every Cellix on the machine: the user's file, not the workspace's.
@@ -23977,11 +24142,31 @@ impl App {
                 }
             }
             MenuAction::Card(hit) => self.thread_hit(hit),
-            MenuAction::EditReply(id, n) => self.thread_hit(ThreadHit::EditReply(id, n)),
-            MenuAction::DeleteReply(id, n) => self.thread_hit(ThreadHit::DeleteReply(id, n)),
-            MenuAction::CloseSession(index) => self.close_session_tab(index),
-            MenuAction::PlaceSession(i, g, side) => self.place_session(i, g, side),
-            MenuAction::RenameSession(index) => self.rename_session(index),
+            MenuAction::EditReply(id, reply) => {
+                if let Some(n) = self.reply_now(id, &reply) {
+                    self.thread_hit(ThreadHit::EditReply(id, n));
+                }
+            }
+            MenuAction::DeleteReply(id, reply) => {
+                if let Some(n) = self.reply_now(id, &reply) {
+                    self.thread_hit(ThreadHit::DeleteReply(id, n));
+                }
+            }
+            MenuAction::CloseSession(tab) => {
+                if let Some(index) = self.session_now(tab) {
+                    self.close_session_tab(index);
+                }
+            }
+            MenuAction::PlaceSession(tab, g, side) => {
+                if let Some(index) = self.session_now(tab) {
+                    self.place_session(index, g, side);
+                }
+            }
+            MenuAction::RenameSession(tab) => {
+                if let Some(index) = self.session_now(tab) {
+                    self.rename_session(index);
+                }
+            }
             MenuAction::CloseAllTabs => {
                 self.close_task_page();
                 self.close_tabs_except(None);
@@ -24256,7 +24441,11 @@ impl App {
             Control::LayoutDefault(i) => self.manage_layout(i, false),
             // It can't be undone: asked first, naming it.
             Control::LayoutDelete(i) => self.ask_delete_layout(i),
-            Control::LayoutRename(i) => self.ask("Rename layout", PromptAction::RenameLayout(i)),
+            Control::LayoutRename(i) => {
+                if let Some(old) = self.layout_names().get(i).cloned() {
+                    self.ask("Rename layout", PromptAction::RenameLayout(old));
+                }
+            }
             Control::SidePane(side) => {
                 self.settings.side_pane = Some(side.to_string());
                 // The pane has other columns now, and a program in it another width.
@@ -31619,7 +31808,7 @@ impl App {
                       keeps its tab."
                 .to_string(),
             buttons: vec![
-                ("Remove", Choice::RemoveAgent(index)),
+                ("Remove", Choice::RemoveAgent(agent.name.clone())),
                 ("Cancel", Choice::Cancel),
             ],
             selected: 1,
@@ -35154,7 +35343,7 @@ mod tests {
             ("Post", Choice::PostAll),
             ("Stop and Quit", Choice::Stop),
             ("Undo", Choice::UndoTurnOnly("turn".into(), None)),
-            ("Remove", Choice::RemoveAgent(0)),
+            ("Remove", Choice::RemoveAgent("Alpha".into())),
             ("Remove", Choice::Worktree(WorktreeChoice::Remove(path()))),
             ("Delete", Choice::Delete(vec![path()])),
             ("Discard", Choice::DiscardFile(path(), false)),
@@ -36757,6 +36946,42 @@ chmod +x terminal-browser"#,
             ),
             "{text}"
         );
+    }
+
+    /// Remove asks first, naming the agent, and its answer removed by place: another window
+    /// removing the one before it meanwhile moved the rest up, and the one after it went. It
+    /// removes the agent it named (#134, the medium list's last).
+    #[test]
+    fn remove_agent_removes_the_agent_it_asked_about() {
+        let dir = tempfile::tempdir().unwrap();
+        // Tall enough that Your agents is in view.
+        let mut app = App::new(dir.path().into(), (170, 120));
+        let agent = |name: &str| crate::settings::CustomAgent {
+            name: name.into(),
+            command: format!("run-{name}"),
+            like: "claude".into(),
+        };
+        app.settings.agents = vec![agent("Alpha"), agent("Beta"), agent("Gamma")];
+        app.refresh_agents();
+        app.run(Command::OpenSettings);
+        app.settings_page.as_mut().unwrap().section = crate::settings_page::Section::Integrations;
+        screen(&app);
+        let beta = settings_spot(&app, Control::RemoveAgent(1)).expect("Beta's Remove");
+        click(&mut app, beta.x + 1, beta.y);
+        let text = screen(&app).text();
+        assert!(text.contains("Remove Beta?"), "{text}");
+        // Another window removes Alpha while the question is up.
+        app.settings.agents.remove(0);
+        app.refresh_agents();
+        let (x, y) = find(&screen(&app), "[Remove]");
+        click(&mut app, x + 1, y);
+        let names: Vec<&str> = app
+            .settings
+            .agents
+            .iter()
+            .map(|a| a.name.as_str())
+            .collect();
+        assert_eq!(names, ["Gamma"], "Gamma went for Beta");
     }
 
     /// Install acts on the server painted as missing: another window installing it since left
@@ -38572,6 +38797,36 @@ chmod +x terminal-browser"#,
             !text.contains("One"),
             "the page shows the layouts as they are: {text}"
         );
+    }
+
+    /// Rename asks for the new name with the layout's place: another window deleting the one
+    /// before it while the name was typed moved it up, and the rename went to the one after
+    /// it or to none. It renames the layout it was asked for (#134, the medium list's last).
+    #[test]
+    fn a_layouts_rename_names_the_layout_it_asked_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = App::new(dir.path().into(), (190, 55));
+        a.run(Command::Layout(1));
+        a.save_layout("One", false, false);
+        a.save_layout("Two", false, false);
+        let mut b = App::new(dir.path().into(), (190, 55));
+        b.run(Command::ManageLayouts);
+        screen(&b);
+        let two = settings_spot(&b, Control::LayoutRename(4)).unwrap();
+        click(&mut b, two.x + 1, two.y);
+        // Another window deletes One while Two's new name is typed here.
+        a.run(Command::ManageLayouts);
+        screen(&a);
+        let one = settings_spot(&a, Control::LayoutDelete(3)).unwrap();
+        click(&mut a, one.x + 1, one.y);
+        let (x, y) = find(&screen(&a), "[Delete]");
+        click(&mut a, x + 1, y);
+        typed(&mut b, "Pair");
+        key(&mut b, Key::Enter);
+        let saved = |app: &App| -> Vec<String> {
+            app.library().saved.into_iter().map(|l| l.name).collect()
+        };
+        assert_eq!(saved(&b), ["Pair"]);
     }
 
     #[cfg(unix)]
@@ -45320,6 +45575,34 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert_eq!(
             app.active_text().unwrap(),
             "This sentence has a misspelled word in it.\n"
+        );
+    }
+
+    #[test]
+    fn a_spelling_fix_does_nothing_once_the_file_changed_under_its_menu() {
+        let (_dir, mut app) = checked_page("This sentence has a mispelled word in it.\n");
+        let grid = screen(&app);
+        let (x, y) = find(&grid, "mispelled");
+        app.handle(mouse(MouseKind::Right, x + 1, y));
+        let menu = screen(&app);
+        let (mx, my) = find(&menu, "misspelled");
+        // An agent's edit lands while the menu is open: the word has moved.
+        let path = app.editors[0].buffer.path().unwrap().to_path_buf();
+        let moved = "First. This sentence has a mispelled word in it.\n";
+        fs::write(&path, moved).unwrap();
+        app.editors[0].reload().unwrap();
+        app.handle(mouse(MouseKind::Left, mx + 1, my));
+        assert_eq!(
+            app.active_text().unwrap(),
+            moved,
+            "nothing was put in place"
+        );
+        assert!(
+            screen(&app)
+                .text()
+                .contains("The file changed since the menu opened, so nothing was done."),
+            "{}",
+            screen(&app).text()
         );
     }
 
@@ -55622,6 +55905,40 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert_eq!(app.active_text().unwrap(), "fn main() {} // fixed\n");
     }
 
+    #[test]
+    fn a_quick_fix_does_nothing_once_the_file_changed_since_it_was_asked_for() {
+        let (dir, mut app) = project();
+        let path = dir.path().join("beta.rs");
+        app.open(&path).unwrap();
+        let path = app.editors[app.active()]
+            .buffer
+            .path()
+            .unwrap()
+            .to_path_buf();
+        let edit = TextEdit {
+            start: (0, 12),
+            end: (0, 12),
+            text: " // fixed".into(),
+        };
+        app.lsp_event(LspEvent::Actions(vec![(
+            "Mark it fixed".into(),
+            vec![(path.clone(), vec![edit])],
+        )]));
+        // An agent's edit lands while the fixes are shown: their lines and columns are old.
+        fs::write(&path, "// moved\nfn main() {}\n").unwrap();
+        let active = app.active();
+        app.editors[active].reload().unwrap();
+        key(&mut app, Key::Enter);
+        assert_eq!(app.active_text().unwrap(), "// moved\nfn main() {}\n");
+        assert!(
+            screen(&app)
+                .text()
+                .contains("The file changed since the menu opened, so nothing was done."),
+            "{}",
+            screen(&app).text()
+        );
+    }
+
     fn symbol(name: &str, kind: u64, depth: usize, line: usize) -> Symbol {
         Symbol {
             name: name.to_string(),
@@ -57815,6 +58132,38 @@ while True:
         app.handle(mouse(MouseKind::Left, x2 + 1, y2));
         assert_eq!(app.editors.len(), 1);
         assert!(app.editors[0].title().contains("alpha"), "{x}");
+    }
+
+    #[test]
+    fn a_tabs_menu_closes_the_tab_it_was_opened_on_after_another_closes() {
+        let (dir, mut app) = project();
+        fs::write(dir.path().join("gamma.txt"), "gamma\n").unwrap();
+        for name in ["alpha.txt", "beta.rs", "gamma.txt"] {
+            app.open(&dir.path().join(name)).unwrap();
+        }
+        let titles = |app: &App| app.editors.iter().map(|e| e.title()).collect::<Vec<_>>();
+        // Another window closes alpha while beta's menu is open here: beta's place moves.
+        let alpha = |app: &App| (app.editors[0].object, app.editors[0].buffer.revision());
+        let beta = app.visible_tabs()[1].1;
+        app.handle(mouse(MouseKind::Right, beta + 2, 0));
+        let (id, revision) = alpha(&app);
+        app.state_discard(id, revision).unwrap();
+        let (x, y) = find(&screen(&app), "Close");
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        let left = titles(&app);
+        assert!(left.len() == 1 && left[0].contains("gamma"), "{left:?}");
+
+        app.open(&dir.path().join("alpha.txt")).unwrap();
+        app.open(&dir.path().join("beta.rs")).unwrap();
+        // gamma, alpha, beta: Close Others on alpha, then gamma closes from elsewhere.
+        let alpha_tab = app.visible_tabs()[1].1;
+        app.handle(mouse(MouseKind::Right, alpha_tab + 2, 0));
+        let (id, revision) = (app.editors[0].object, app.editors[0].buffer.revision());
+        app.state_discard(id, revision).unwrap();
+        let (x, y) = find(&screen(&app), "Close Others");
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        let left = titles(&app);
+        assert!(left.len() == 1 && left[0].contains("alpha"), "{left:?}");
     }
 
     #[test]

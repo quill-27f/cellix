@@ -17030,5 +17030,54 @@
     "title": "A saved layout's Delete asks first, naming it, and deletes it by name; Cancel keeps it (#134)",
     "test": "layout_settings_rename_delete_and_start_new_workspaces",
     "passes": true
+  },
+  {
+    "id": "fix-acts-on-the-file-as-offered",
+    "milestone": 17,
+    "title": "A spelling fix from a word's menu does nothing once the file changed since the menu opened, and says so (#134)",
+    "test": "a_spelling_fix_does_nothing_once_the_file_changed_under_its_menu",
+    "passes": true
+  },
+  {
+    "id": "quick-fix-acts-on-the-file-as-asked",
+    "milestone": 17,
+    "title": "A language server's fix does nothing once the file changed since the fixes were asked for, and says so (#134)",
+    "test": "a_quick_fix_does_nothing_once_the_file_changed_since_it_was_asked_for",
+    "passes": true
+  },
+  {
+    "id": "tab-menu-keeps-its-tab",
+    "milestone": 17,
+    "title": "A file tab's Close and Close Others act on the tab the menu was opened on after another window closed one before it (#134)",
+    "test": "a_tabs_menu_closes_the_tab_it_was_opened_on_after_another_closes",
+    "passes": true
+  },
+  {
+    "id": "pane-tab-menu-keeps-its-tab",
+    "milestone": 17,
+    "title": "A side pane tab's menu and its Rename act on the tab they were opened on after a tab before it closed (#134)",
+    "test": "a_tabs_menu_and_its_rename_keep_to_their_tab_when_one_before_it_closes",
+    "passes": true
+  },
+  {
+    "id": "reply-edit-delete-keep-their-reply",
+    "milestone": 17,
+    "title": "A reply's Delete question and its Edit save act on that reply after one before it went (#134)",
+    "test": "a_replys_delete_and_edit_keep_to_their_reply_when_one_before_it_goes",
+    "passes": true
+  },
+  {
+    "id": "remove-agent-by-name",
+    "milestone": 17,
+    "title": "Remove on one of your agents removes the agent its question named, after another was removed meanwhile (#134)",
+    "test": "remove_agent_removes_the_agent_it_asked_about",
+    "passes": true
+  },
+  {
+    "id": "layout-rename-by-name",
+    "milestone": 17,
+    "title": "A saved layout's Rename names the layout it asked for, after another window deleted one before it (#134)",
+    "test": "a_layouts_rename_names_the_layout_it_asked_for",
+    "passes": true
   }
 ]
