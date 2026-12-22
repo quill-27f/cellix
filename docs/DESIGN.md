@@ -1575,7 +1575,8 @@ opens the diff view against the commit's first parent. The open file's commits a
 Explorer's Timeline. Every git Cellix reads with runs in a process group of its own, and a
 file's history is given 20 s: past that it's ended, with what it started, and the file shows
 none. A server ends every git it started as it stops, and starts no more, so none outlives it
-(a slow `git log --follow` ran on 30 s after one said it had stopped).
+(a slow `git log --follow` ran on 30 s after one said it had stopped). A Cellix in a terminal, or
+Desktop's, ends its own as it quits or is hung up on, since a hang-up never reaches their groups.
 
 The branches and tags at a commit stand before its message as chips, as VS Code's graph has
 them: each name in its commit's lane colour on a wash of it, in a chip's words and at a

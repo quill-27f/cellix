@@ -6188,3 +6188,18 @@ still running and starts no git after. Red first with a stand-in git that sleeps
 children aren't in a group to end (paused); git run once for a person's action (commit, push,
 stash, conflicts), which isn't through this helper; and a Cellix running without a server,
 which doesn't end its gits as it quits.
+
+## 2026-12-22 · A Cellix's own gits end with it (claude-desk, 0.39 release fix, with 31b416e3)
+
+Desktop's `global_compass_reads_the_machine_tracking_file_and_escape_restores_the_editor` failed
+about half the time under load, on 0.39's base and on 31b416e3 alike: after its second tab's
+`disconnect()`, `Served` found `git -C …/second rev-parse --verify -q HEAD` still running 30 s
+on. That git was the tab's own Cellix's: the attach client builds an `App` and reads with
+`cellix-review`'s gits, as a Cellix in a terminal does. Desktop hangs up with a SIGHUP to the
+client's pid alone (portable-pty's kill), so its gits were never told; and since 31b416e3 put
+each git in a group of its own, a terminal closing doesn't reach them either. Now `main` calls
+`end_helpers` once `cellix::run` returns, and the hang-up watch calls it before it exits.
+Red on 31b416e3 with a stand-in git that hangs where the tab's did:
+`a_cellix_hung_up_on_leaves_none_of_its_gits_running` (one still ran after the Cellix ended).
+This closes the last gap the entry above left. Not covered: a git in uninterruptible wait, as
+one paging under full swap is, ends only when it wakes, SIGKILL or not; Windows (paused).

@@ -12371,3 +12371,78 @@ fn setup_and_manage_start_one_project_lead_through_a_slow_sign_in() {
         screen.wait_exit();
     }
 }
+
+/// A Cellix hung up on leaves none of its gits running. Each git it reads with runs in a
+/// group of its own, which a terminal's hang-up never reaches: Desktop's second tab, disconnected,
+/// left its `git rev-parse` running past `Served`'s 30 s, and the test failed about half the time
+/// under load (claude-2, a 0.39 release blocker). With no server, so every git is its own.
+#[cfg(unix)]
+#[test]
+fn a_cellix_hung_up_on_leaves_none_of_its_gits_running() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    fs::write(root.join("a.txt"), "a\n").unwrap();
+    let fake = tempfile::tempdir().unwrap();
+    let file = fake.path().join("pids");
+    // A git that hangs where the tab's did, saying its pid; any other is the real one.
+    let git = fake.path().join("git");
+    fs::write(
+        &git,
+        format!(
+            "#!/bin/sh\ncase \"$*\" in\n*'rev-parse --verify -q HEAD'*) echo $$ >> '{}'; exec sleep 60 ;;\nesac\nexec /usr/bin/git \"$@\"\n",
+            file.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+    let pids = || -> Vec<i32> {
+        (fs::read_to_string(&file).unwrap_or_default().lines())
+            .filter_map(|line| line.trim().parse().ok())
+            .collect()
+    };
+    // SAFETY: signal 0 only asks whether the process is there.
+    let alive = |pid: i32| unsafe { libc::kill(pid, 0) == 0 };
+    /// Ends what the stand-in left, the test failing or not.
+    struct Strays(PathBuf);
+    impl Drop for Strays {
+        fn drop(&mut self) {
+            for pid in (fs::read_to_string(&self.0).unwrap_or_default().lines())
+                .filter_map(|line| line.trim().parse::<i32>().ok())
+            {
+                // SAFETY: only the stand-in's own sleeps, by the pids they wrote.
+                unsafe { libc::kill(pid, libc::SIGKILL) };
+            }
+        }
+    }
+    let _strays = Strays(file.clone());
+    let mut path = vec![fake.path().to_path_buf()];
+    path.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    let path = std::env::join_paths(path).unwrap();
+    let env = [
+        ("PATH", Path::new(&path)),
+        ("CELLIX_NO_BROKER", Path::new("1")),
+    ];
+    let mut screen = Screen::start_with(&root, &[], &env);
+    let deadline = Instant::now() + WAIT;
+    while pids().is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "no git asked: {}",
+            screen.story()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    screen.close();
+    screen.wait_end();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while pids().into_iter().any(alive) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let left: Vec<i32> = pids().into_iter().filter(|&pid| alive(pid)).collect();
+    assert!(left.is_empty(), "its gits run on after it: {left:?}");
+}

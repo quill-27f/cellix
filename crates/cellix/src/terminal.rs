@@ -171,6 +171,8 @@ fn catch_stops(left: Left) {
                 socket.remove();
             }
         }
+        // And the gits it read with, which no hang-up reaches.
+        cellix_review::end_helpers();
         std::process::exit(0);
     });
 }

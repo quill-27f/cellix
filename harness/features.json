@@ -15602,5 +15602,12 @@
     "title": "A git Cellix reads with never outlives what asked: a file's history past its time is ended with what it started, and a server ends every git it started as it stops, and starts no more",
     "test": "a_git_never_outlives_what_asked_for_it",
     "passes": true
+  },
+  {
+    "id": "cellix-ends-its-git-helpers",
+    "milestone": 17,
+    "title": "A Cellix ends the gits it read with as it quits or is hung up on, as Desktop's tab is when it disconnects, so none runs on after it",
+    "test": "a_cellix_hung_up_on_leaves_none_of_its_gits_running",
+    "passes": true
   }
 ]
