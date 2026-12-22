@@ -549,6 +549,15 @@ pub fn remove_worktree(root: &Path, path: &Path, force: bool) -> Result<(), Stri
     run_git(root, &args, &[])
 }
 
+/// What's staged, by git's name for the tree its index would commit: the same name while
+/// nothing staged changes, so what Review showed can be told from what's staged now. None
+/// where git can't say, as with conflicts not yet resolved.
+pub fn staged_tree(root: &Path) -> Option<String> {
+    git(root, &["write-tree"])
+        .map(|out| out.trim().to_string())
+        .filter(|tree| !tree.is_empty())
+}
+
 /// How many files are staged.
 pub fn staged_count(root: &Path) -> usize {
     git(root, &["diff", "--cached", "--name-only"]).map_or(0, |o| o.lines().count())

@@ -615,7 +615,8 @@ enum PromptAction {
     Rename(PathBuf),
     Comment(String, usize),
     RenameSymbol,
-    Commit,
+    /// Commit, with what was staged as Review showed it (#193).
+    Commit(Option<String>),
     GoToLine,
     SendBackPlan,
     RenameTask,
@@ -1486,6 +1487,16 @@ pub(crate) const DIALOG_ARM: std::time::Duration = std::time::Duration::from_mil
 /// is done, and the list drawn again is the fresh one.
 const HUNK_CHANGED: &str =
     "That change moved or changed before your press: nothing done, look again";
+
+/// What Commit says when what's staged isn't what Review showed when it was pressed: nothing
+/// is asked, and Review is read again (#193).
+const STAGED_CHANGED: &str =
+    "What's staged changed since Review showed it: nothing committed, look again, then Commit";
+
+/// What it says when that happened while the message was typed: the message is kept for the
+/// next Commit (#193).
+const STAGED_CHANGED_KEPT: &str = "What's staged changed since Review showed it: nothing \
+     committed, look again, then Commit; your message is kept";
 
 /// What it says when a different hunk came under it less than `DIALOG_ARM` ago.
 const HUNK_JUST_MOVED: &str =
@@ -12279,10 +12290,18 @@ impl App {
                 }
                 Ok(())
             }
-            PromptAction::Commit => {
+            PromptAction::Commit(seen) => {
                 if let (Some(review), false) = (&mut self.review, name.is_empty()) {
-                    let result = review.commit(name);
-                    self.say(result.unwrap_or_else(|e| e));
+                    // Again right before git commits: an agent may have staged something
+                    // else while the message was typed.
+                    if review.staged_moved(seen.as_deref()) {
+                        review.commit_draft = Some(name.to_string());
+                        review.refresh();
+                        self.say(STAGED_CHANGED_KEPT);
+                    } else {
+                        let result = review.commit(name);
+                        self.say(result.unwrap_or_else(|e| e));
+                    }
                 }
                 Ok(())
             }
@@ -12914,7 +12933,7 @@ impl App {
             Command::DiscardAgentWork => self.ask_discard_branch_work(),
             Command::UndoTurn => self.prompt_undo_turn(),
             Command::ShowAgentTask => self.show_task_page(),
-            Command::Commit => self.ask("Commit message", PromptAction::Commit),
+            Command::Commit => self.ask_commit(false),
             Command::ReviewRemoteDoc => self.ask_remote_link(),
             Command::OpenInBrowser => self.open_in_browser(),
             Command::OpenClaude => self.open_agent("claude"),
@@ -18088,6 +18107,34 @@ impl App {
         self.view.overlay = Overlay::Prompt(Prompt::new(label, String::new(), action));
     }
 
+    /// Asks for a commit message, to commit what Review showed as staged and nothing else
+    /// (#193): what Commit's button was drawn with, `pressed` on it. From the palette, with
+    /// no button drawn, it's what's staged now. Where that has changed since it was shown,
+    /// nothing is asked and Review is read again. A message kept from a refused commit is
+    /// typed in already.
+    fn ask_commit(&mut self, pressed: bool) {
+        let Some(review) = &mut self.review else {
+            return;
+        };
+        let drawn = review.staged_drawn();
+        let seen = match drawn {
+            Some(tree) => Some(tree),
+            None if !pressed => cellix_review::staged_tree(&review.root),
+            None => None,
+        };
+        if review.staged_moved(seen.as_deref()) {
+            review.refresh();
+            self.say(STAGED_CHANGED);
+            return;
+        }
+        let draft = review.commit_draft.take().unwrap_or_default();
+        self.view.overlay = Overlay::Prompt(Prompt::new(
+            "Commit message",
+            draft,
+            PromptAction::Commit(seen),
+        ));
+    }
+
     fn save_dirty(&mut self, only_active: bool) -> io::Result<()> {
         let active = self.active();
         for (i, editor) in self.editors.iter_mut().enumerate() {
@@ -21401,7 +21448,7 @@ impl App {
 
             Some(Hit::Evidence(index)) => self.open_evidence(index),
             Some(Hit::Base(base)) => review.set_base(base),
-            Some(Hit::Commit) => self.ask("Commit message", PromptAction::Commit),
+            Some(Hit::Commit) => self.ask_commit(true),
             Some(Hit::Test(index)) => self.show_test_output(index),
             Some(Hit::Reject(_)) => {
                 if let Some(seen) = pressed {
@@ -34273,6 +34320,74 @@ mod tests {
         enter(&mut app);
         assert!(screen(&app).text().contains("Committed"));
         assert!(cellix_review::changed_files(dir.path()).is_empty());
+    }
+
+    /// How many commits the project's branch has.
+    fn commits(dir: &Path) -> String {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["rev-list", "--count", "HEAD"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    /// Review with alpha.txt staged and beta.rs changed too, Commit showing one staged.
+    fn one_staged_beside_another() -> (TempDir, App) {
+        let (dir, mut app) = reviewed();
+        fs::write(dir.path().join("beta.rs"), "fn main() { changed() }\n").unwrap();
+        git(dir.path(), &["add", "alpha.txt"]);
+        app.run(Command::OpenDiff);
+        settle_disk(&mut app);
+        assert!(screen(&app).text().contains("[Commit · 1 staged]"));
+        (dir, app)
+    }
+
+    /// An agent stages beta.rs in alpha.txt's place: the count Review shows is the same.
+    fn swap_what_is_staged(dir: &Path) {
+        git(dir, &["reset", "-q", "--", "alpha.txt"]);
+        git(dir, &["add", "beta.rs"]);
+    }
+
+    /// Commit takes what Review showed as staged, or nothing: what an agent stages while the
+    /// message is typed, the count left alike, isn't committed unseen. The message is kept
+    /// for the next Commit, once Review shows what's staged now (#193).
+    #[test]
+    fn commit_takes_what_review_showed_staged_or_nothing() {
+        let (dir, mut app) = one_staged_beside_another();
+        let (x, y) = find(&screen(&app), "[Commit · 1 staged]");
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        typed(&mut app, "Change the second line");
+        swap_what_is_staged(dir.path());
+        enter(&mut app);
+        assert_eq!(commits(dir.path()), "1", "nothing is committed");
+        settle_disk(&mut app);
+        let text = screen(&app).text();
+        assert!(text.contains("changed since Review showed it"), "{text}");
+        let (x, y) = find(&screen(&app), "[Commit · 1 staged]");
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        let text = screen(&app).text();
+        assert!(
+            text.contains("Change the second line"),
+            "the message is kept: {text}"
+        );
+        enter(&mut app);
+        assert_eq!(commits(dir.path()), "2", "what's shown now is committed");
+    }
+
+    /// What's staged changing between Review's drawing and the press on Commit: nothing is
+    /// asked, and Review says why (#193).
+    #[test]
+    fn commit_asks_nothing_when_what_is_staged_changed_since_it_was_shown() {
+        let (dir, mut app) = one_staged_beside_another();
+        let (x, y) = find(&screen(&app), "[Commit · 1 staged]");
+        swap_what_is_staged(dir.path());
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        let text = screen(&app).text();
+        assert!(!text.contains("Commit message"), "{text}");
+        assert!(text.contains("changed since Review showed it"), "{text}");
+        assert_eq!(commits(dir.path()), "1");
     }
 
     /// The review page's accent line under the tab in front stops after its title and its

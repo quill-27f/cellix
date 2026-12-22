@@ -328,6 +328,12 @@ pub struct View<K> {
     /// it can be accepted or rejected: the tree has moved on since.
     pub until: Option<String>,
     pub staged: usize,
+    /// What's staged, by the tree git's index would commit, read with `staged`: what Commit
+    /// takes, which an agent can change without changing the count.
+    pub staged_tree: Option<String>,
+    /// What was staged when Commit was last drawn: what a press on it commits, or nothing
+    /// (#193). None where Commit wasn't drawn.
+    staged_drawn: RefCell<Option<String>>,
     /// Test commands agents have run, newest last.
     pub tests: Vec<TestRun>,
     /// Set when this shows a change an agent is proposing, rather than the working tree.
@@ -432,6 +438,8 @@ impl<K> View<K> {
             base: None,
             until: None,
             staged: 0,
+            staged_tree: None,
+            staged_drawn: RefCell::new(None),
             tests: Vec::new(),
             proposal: None,
             stats: HashMap::new(),
@@ -481,6 +489,11 @@ impl<K: Copy> View<K> {
     /// The hunks the last draw put on rows, each with the buttons it drew there.
     pub fn hunks_drawn(&self) -> Vec<HunkRow> {
         self.hunks_drawn.borrow().clone()
+    }
+
+    /// What was staged when Commit was last drawn, or None where it wasn't drawn.
+    pub fn staged_drawn(&self) -> Option<String> {
+        self.staged_drawn.borrow().clone()
     }
 
     /// Where a hunk is, counting lines from one, and its first line: what was added, or what
@@ -2071,6 +2084,9 @@ impl<K: Copy> View<K> {
                     let wide = cells.chars().count() as u16;
                     let spot = Rect::new(x, y, wide, 1);
                     let pointed = self.hover.get().is_some_and(|h| spot.contains(h.0, h.1));
+                    if is_commit {
+                        self.staged_drawn.replace(self.staged_tree.clone());
+                    }
                     let (fill, fg) = if is_commit {
                         (theme.button, theme.button_text)
                     } else {
@@ -2175,6 +2191,7 @@ impl<K: Copy> View<K> {
         self.hover.set(hover);
         // Only the cards draw hunks a press takes: none where they aren't drawn.
         self.hunks_drawn.borrow_mut().clear();
+        self.staged_drawn.replace(None);
         grid.fill(area, theme.sidebar);
         let (list, body) = self.layout(area);
         if let Some(list) = list {

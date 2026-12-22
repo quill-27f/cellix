@@ -7293,3 +7293,10 @@ Next: the client's own side (its stop gives up on a terminal nobody reads, keepi
 - int-040's batch 12 and main at d3d14c94. By hand: app.rs, server.rs, harness/x, the ledger entry by entry; Review's presses and buttons-drawn moved beside its drawing in cellix-components (claude-surfaces), and so did To-dos' row presses and folded sub-tasks (claude-panels).
 - Eight Desktop features of 0.40 had no `"where": "desktop"`; the label check added in 0.39.2 found them.
 - Known: 0.39.2's to-do tests can't pass on the state route, since a state window doesn't draw the To-dos list yet (#134), as batch 12's own can't.
+
+## 2026-12-22 · Review's Commit commits what it showed as staged, or nothing (#193)
+
+- Commit in Review committed whatever the index held when git ran, so an agent that staged something else while the message was typed had it committed under the person's message, unseen. Now what's staged is read as git's tree id (`staged_tree`, `git write-tree`) with each read of Review, and Commit's button is drawn with it. The press checks it against the index now; on a difference nothing is asked, Review is read again and says why. The answer checks it again right before git commits; on a difference nothing is committed, Review is read again, and the typed message is kept for the next Commit. From the palette, with no button drawn, it's what's staged at the press.
+- Tests, red on int-040 first: `commit_takes_what_review_showed_staged_or_nothing` (ledger `commit-takes-what-review-showed`: the staged file swapped for another with the count alike, while typing; red committed the other file) and `commit_asks_nothing_when_what_is_staged_changed_since_it_was_shown` (`commit-asks-nothing-once-staged-changed`; red opened the prompt).
+- Unverified: the state route, where Review isn't drawn yet (#134 carries the tree id in its Commit). Source Control's own Commit has the same gap and is left as it was: it commits what's staged at the press, or stages what it listed.
+- Next: #194, Discard and Remove Worktree name what would go for good.

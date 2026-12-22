@@ -9,7 +9,8 @@ use cellix_render::Rgb;
 use cellix_review::tasks::Waiting;
 use cellix_review::{
     Change, FileDiff, Turn, changed_between, changed_files, changed_since, commit, head_text,
-    hunk_patch, numstat, numstat_between, rank_changes, stage_patch, staged_count, text_at, turns,
+    hunk_patch, numstat, numstat_between, rank_changes, stage_patch, staged_count, staged_tree,
+    text_at, turns,
 };
 
 #[cfg(test)]
@@ -32,6 +33,9 @@ pub struct Review {
     registry: Rc<Registry>,
     /// A read of git on its way, so a click never waits for it.
     reading: Option<Receiver<Reading>>,
+    /// A commit message typed and not committed, as what was staged changed meanwhile: the
+    /// next Commit starts with it (#193).
+    pub commit_draft: Option<String>,
 }
 
 impl std::ops::Deref for Review {
@@ -69,6 +73,7 @@ struct Reading {
     changes: Vec<Change>,
     stats: HashMap<PathBuf, (usize, usize)>,
     staged: usize,
+    staged_tree: Option<String>,
     /// The file that was selected, with its two sides.
     file: Option<(PathBuf, String, String)>,
     waiting: Vec<Waiting>,
@@ -99,6 +104,7 @@ impl Reading {
             _ => numstat(root, commit.as_deref()),
         };
         let staged = staged_count(root);
+        let staged_tree = staged_tree(root);
         let events = cellix_review::tasks::load(root);
         let head = cellix_review::tasks::head_time(root);
         let waiting = cellix_review::tasks::waiting(root, &events, head);
@@ -157,6 +163,7 @@ impl Reading {
             changes,
             stats,
             staged,
+            staged_tree,
             file,
             waiting,
             authors,
@@ -220,6 +227,7 @@ impl Review {
             registry,
             reading: None,
             wanted: None,
+            commit_draft: None,
         };
         review.refresh();
         review
@@ -270,6 +278,7 @@ impl Review {
             registry,
             reading: None,
             wanted: None,
+            commit_draft: None,
         };
         review.reload_proposal();
         review.proposal = Some(vec![false; review.diff.hunks.len()]);
@@ -359,6 +368,7 @@ impl Review {
         self.changes = reading.changes;
         self.stats = reading.stats;
         self.staged = reading.staged;
+        self.staged_tree = reading.staged_tree;
         self.waiting = reading.waiting;
         self.authors = reading.authors;
         self.evidence = reading.evidence;
@@ -479,7 +489,14 @@ impl Review {
         let patch = hunk_patch(&path, &self.old, &self.new, hunk);
         stage_patch(&self.root, &path, &patch)?;
         self.staged = staged_count(&self.root);
+        self.staged_tree = staged_tree(&self.root);
         Ok(())
+    }
+
+    /// Whether what's staged isn't what `seen` says it was, or can't be told: then a commit
+    /// would take something the person wasn't shown (#193).
+    pub fn staged_moved(&self, seen: Option<&str>) -> bool {
+        seen.is_none() || staged_tree(&self.root).as_deref() != seen
     }
 
     pub fn commit(&mut self, message: &str) -> Result<String, String> {

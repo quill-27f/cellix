@@ -16953,5 +16953,19 @@
     "title": "A command with a tab inside shows it as a mark and its card takes Allow (0.39.2)",
     "test": "a_command_with_a_tab_inside_shows_it_and_takes_allow",
     "passes": true
+  },
+  {
+    "id": "commit-takes-what-review-showed",
+    "milestone": 17,
+    "title": "Commit in Review commits what it showed as staged, or nothing and keeps the message (0.40, #193)",
+    "test": "commit_takes_what_review_showed_staged_or_nothing",
+    "passes": true
+  },
+  {
+    "id": "commit-asks-nothing-once-staged-changed",
+    "milestone": 17,
+    "title": "Commit asks nothing when what's staged changed since Review showed it (0.40, #193)",
+    "test": "commit_asks_nothing_when_what_is_staged_changed_since_it_was_shown",
+    "passes": true
   }
 ]
