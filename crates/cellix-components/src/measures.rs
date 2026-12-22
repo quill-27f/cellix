@@ -23,6 +23,12 @@ pub const DIALOG_GAP: f32 = 24.0;
 /// ui-expert's review of the bar). Each item's chip keeps `LINE_AIR` round its ink, so chips
 /// stand this less twice that apart.
 pub const STATUS_ITEM_GAP: f32 = 40.0;
+/// Where a chip in the window's foot stands in its row, as fractions of it, on a row with
+/// room: the status bar's items at either end and the workspaces' tiles and New Workspace,
+/// one height. Compass's item needs this much so the tail of "you" clears its foot; the
+/// workspaces' tiles were 41 px tall at a quarter of a row's air against the right end's 44
+/// (claude-gate's ui-expert, #159).
+pub const FOOT_CHIP: (f32, f32) = (0.09, 0.91);
 
 /// One anatomy for every tab, a file's and the side pane's, in cells of 17 px, measured to
 /// the ink (0.11.0's final review, P12): from its edge to its mark's box, 15 px, so the mark's
@@ -482,8 +488,8 @@ pub fn clip_middle_as(text: &str, room: f32, font: Font, measure: &dyn Measure) 
 /// The chip behind anything in the status bar that's under the pointer, from and to as
 /// fractions of its row. The branch, the count of problems, the bell and the button that
 /// quits all have this one. On a row with room it's the height of a workspace's chip beside
-/// it, in the row's middle.
-const STATUS_CHIP: (f32, f32) = (0.12, 0.88);
+/// it, in the row's middle: `FOOT_CHIP`, one height across the foot (#159).
+const STATUS_CHIP: (f32, f32) = FOOT_CHIP;
 /// On the terminal's own line it's 8 px under the edge above, so it doesn't sit against the
 /// editor, and 5 px over the bar's foot, where there's no edge.
 const BELL_CHIP: (f32, f32) = (0.23, 0.86);

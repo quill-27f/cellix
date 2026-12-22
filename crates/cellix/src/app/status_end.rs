@@ -16,9 +16,8 @@ pub(super) const ICON_BEARING: f32 = 0.09;
 /// the 2.25 px the tests' font leaves at 16 px a column and the under 1 px the tour's leaves
 /// at 19.
 pub(super) const WORDS_END_BEARING: f32 = 0.07;
-/// Where the item chips stand in their row, as fractions of it, on a row with room: the
-/// height Compass's needs so the tail of "you" clears its foot.
-const ITEM_CHIP: (f32, f32) = (0.09, 0.91);
+/// Where the item chips stand in their row, as fractions of it, on a row with room.
+const ITEM_CHIP: (f32, f32) = crate::measures::FOOT_CHIP;
 
 /// The items' chips, each as (from, to) in columns, the line before the power mark, and
 /// where the words before them end.

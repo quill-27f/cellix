@@ -16960,5 +16960,12 @@
     "title": "A stand-in program a test writes or copies and then runs is never \"Text file busy\" on Linux: no handle to it is ever open for writing in the test process (0.40, #160)",
     "test": "a_program_written_here_starts_while_other_threads_start_theirs",
     "passes": true
+  },
+  {
+    "id": "foot-chips-one-height",
+    "milestone": 17,
+    "title": "Every chip in the window's foot is one height where a row has room: the workspaces' tiles and New Workspace as tall as the status bar's items at its right end, 44 px on Desktop's rows (0.40, #159)",
+    "test": "every_chip_in_the_foot_is_one_height",
+    "passes": true
   }
 ]

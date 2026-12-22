@@ -34,8 +34,9 @@ const MARK: f32 = 1.0;
 /// How far before the mark's room a spinner or dot starts, in cells: it's wider than the
 /// room, and stands centred on it.
 const MARK_LEAD: f32 = 0.15;
-/// How far a chip stands in from the top and bottom of its row: three quarters of a row
-/// tall. At two thirds, the tails of words of 12 pt stood on its lower edge.
+/// How far a chip stands in from the top and bottom of its row where the row has no room to
+/// spare: three quarters of a row tall. At two thirds, the tails of words of 12 pt stood on
+/// its lower edge. On a row with room it's the foot's one chip height (`FOOT_CHIP`).
 const CHIP_INSET: f32 = 0.12;
 /// How far the bar's chips and words are raised in their row on the pixel tiers, so 8 px of
 /// air are left under them at the window's edge, and none crosses into the row above, whose
@@ -1588,9 +1589,9 @@ impl Workspaces {
             let hovered = self.hovered(span);
             let chip = Bounds::cells(
                 span.start,
-                f32::from(y) + CHIP_INSET,
+                f32::from(y) + self.chip_inset(),
                 span.end - span.start,
-                1.0 - 2.0 * CHIP_INSET,
+                1.0 - 2.0 * self.chip_inset(),
             );
             // The workspace in front is in the accent, with everything on it in the colour
             // that reads there. Without pictures there's no chip, and its name is brighter.
@@ -1719,9 +1720,9 @@ impl Workspaces {
                 + self.room(PAD);
             let chip = Bounds::cells(
                 start,
-                f32::from(y) + CHIP_INSET,
+                f32::from(y) + self.chip_inset(),
                 width,
-                1.0 - 2.0 * CHIP_INSET,
+                1.0 - 2.0 * self.chip_inset(),
             );
             let on_it = self.hover.is_some_and(|(x, hy)| {
                 self.on_bar(hy) && f32::from(x) + 0.5 >= start && f32::from(x) + 0.5 < start + width
@@ -1761,6 +1762,16 @@ impl Workspaces {
         }
     }
 
+    /// How far the bar's chips stand in from the top and bottom of their row: on a row with
+    /// room, as far as the status bar's items do (#159).
+    fn chip_inset(&self) -> f32 {
+        if crate::measures::roomy(&*self.measure()) {
+            crate::measures::FOOT_CHIP.0
+        } else {
+            CHIP_INSET
+        }
+    }
+
     /// The button that opens another folder as a workspace: labelled, so it says what it
     /// does, with a tip above it on hover.
     fn draw_new_button(&self, grid: &mut Grid, y: u16, base: Style) {
@@ -1772,9 +1783,9 @@ impl Workspaces {
         });
         let chip = Bounds::cells(
             start,
-            f32::from(y) + CHIP_INSET,
+            f32::from(y) + self.chip_inset(),
             end - start,
-            1.0 - 2.0 * CHIP_INSET,
+            1.0 - 2.0 * self.chip_inset(),
         );
         // A quiet button, with a hover that shows: it took a picked row's wash, and a menu's
         // hover under the pointer, which on the frame were 1.07 to 1 apart.
@@ -3441,7 +3452,11 @@ mod tests {
             (chip.expect("a chip"), word.expect("the branch"))
         };
         let (chip, word) = places(&spaces);
-        assert_eq!(chip, units(CHIP_INSET) - units(PAIR.1), "the chips, higher");
+        assert_eq!(
+            chip,
+            units(spaces.chip_inset()) - units(PAIR.1),
+            "the chips, higher"
+        );
         assert_eq!(word, units(PAIR.0), "the status bar's words, lower");
         // The tip over the button, on the status bar's row: at its top, and kept to it.
         let (start, _) = spaces.new_button();
@@ -3472,7 +3487,10 @@ mod tests {
         );
         assert!(!grid.paint_on_row(29).any(shadowed), "nor on the bar's");
         // The tip isn't moved with the pair: the chips under it are where they were.
-        assert_eq!(places(&spaces).0, units(CHIP_INSET) - units(PAIR.1));
+        assert_eq!(
+            places(&spaces).0,
+            units(spaces.chip_inset()) - units(PAIR.1)
+        );
         // Sharing the status bar's row there's one row and nothing to pair.
         spaces.handle(Event::Resize(140, 30));
         assert!(spaces.one_bar());
@@ -3486,7 +3504,74 @@ mod tests {
             } if *fill == accent && near(bounds.y, bar) => Some(bounds.y - bar),
             _ => None,
         });
-        assert_eq!(chip, Some(units(CHIP_INSET)));
+        assert_eq!(chip, Some(units(spaces.chip_inset())));
+    }
+
+    /// Every chip in the window's foot is one height where a row has room: the workspaces'
+    /// tiles, as the status bar's items at its right end are, here the bell's under the
+    /// pointer, on Desktop's rows, in a foot of two rows and of one (#159). The tiles stood
+    /// 41 px tall beside the right end's 44.
+    #[test]
+    fn every_chip_in_the_foot_is_one_height() {
+        use cellix_render::{FontMeasure, Paint, UNIT};
+        let (_dir, first, second) = projects();
+        let mut spaces = spaces();
+        spaces.open(first);
+        spaces.open(second);
+        spaces.app_mut().set_branch("main");
+        let desktop: Rc<dyn Measure> = Rc::new(FontMeasure::new(17, 54).with_type_row(36));
+        for workspace in &mut spaces.list {
+            workspace.space.set_measure(desktop.clone());
+        }
+        for (wide, one_bar) in [(90, false), (170, true)] {
+            spaces.handle(Event::Resize(wide, 30));
+            spaces.handle(Event::Tick);
+            assert_eq!(spaces.one_bar(), one_bar, "{wide} columns");
+            let status = if one_bar { 29 } else { 28 };
+            let (from, to) = (spaces.app_mut().end_items())
+                .and_then(|end| end.bell)
+                .expect("the bell");
+            let middle = (from + to) / 2.0;
+            spaces.handle(Event::Mouse(MouseEvent {
+                kind: MouseKind::Move,
+                x: middle as u16,
+                y: status,
+                fine_x: middle,
+                fine_y: f32::from(status) + 0.5,
+                mods: Mods::default(),
+            }));
+            let grid = screen(&spaces);
+            let accent = spaces.theme().accent;
+            let on_row = |y: i32, row: u16| (y - i32::from(row) * UNIT).abs() < UNIT / 2;
+            let tile = grid.paint.iter().find_map(|p| match p {
+                Paint::Panel {
+                    bounds,
+                    fill: Some(fill),
+                    ..
+                } if *fill == accent && on_row(bounds.y, 29) => Some(bounds.h),
+                _ => None,
+            });
+            let x = (middle * UNIT as f32) as i32;
+            let bell = grid.paint.iter().find_map(|p| match p {
+                Paint::Panel {
+                    bounds,
+                    fill: Some(fill),
+                    ..
+                } if *fill != accent
+                    && on_row(bounds.y, status)
+                    && bounds.x <= x
+                    && x < bounds.x + bounds.w =>
+                {
+                    Some(bounds.h)
+                }
+                _ => None,
+            });
+            let (tile, bell) = (tile.expect("a tile"), bell.expect("the bell's chip"));
+            assert_eq!(
+                tile, bell,
+                "{wide} columns: the tile and the bell's chip, in units"
+            );
+        }
     }
 
     /// New Workspace is a quiet button, as every action that isn't the main one is, and a step
@@ -3977,7 +4062,8 @@ mod tests {
         let tall = Rc::new(FontMeasure::new(17, 50).with_type_row(36));
         spaces.app_mut().set_measure(tall);
         let (chip, mark, word) = places(&spaces);
-        assert_eq!((chip, word), (units(CHIP_INSET), 0));
+        // On a row with room the chips are the status bar's items' height (#159).
+        assert_eq!((chip, word), (units(crate::measures::FOOT_CHIP.0), 0));
         assert!(mark >= 0, "{mark}");
         // On the terminal's own line the bar is raised, its words a little more. The
         // branch's mark, a whole row tall, goes no further than the bar: further, a sliver of
