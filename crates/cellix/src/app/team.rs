@@ -82,9 +82,17 @@ impl App {
 
     /// The person's answer to the card in front: to the folder's broker, where it asked.
     pub(super) fn answer_consent(&mut self, choice: &str) {
+        // A broker of before 0.39.2 answers the first card for the name, which may not be this
+        // one: nothing is guessed (0.39.2).
+        if self.team.remote && self.team.asking.front().is_some_and(|p| p.card == 0) {
+            self.say(OLD_BROKER);
+            return;
+        }
         if self.team.remote {
-            if let Some(key) = self.team.take_card(&mut self.dock.sessions) {
-                self.inbox.drop_key(&key);
+            // The card stays until the broker says it took the answer (`Note::Unasked`): one
+            // it refused, as already answered elsewhere, takes no card away that it still asks
+            // (codex-106's recheck of 0.39.2).
+            if let Some(key) = self.team.front_card() {
                 self.tell_broker(cellix_agent::route::Word::Consent {
                     key,
                     choice: choice.to_string(),
@@ -137,13 +145,14 @@ impl App {
                 };
                 self.inbox.note(Waiting {
                     kind: Waits::Permission,
-                    key,
+                    key: key.clone(),
                     title,
                     detail,
                     since: Instant::now(),
                     target: WaitTarget::Session(session),
                 });
-                self.team.show_card(&mut self.dock.sessions, start, caller);
+                self.team
+                    .show_card(&mut self.dock.sessions, &key, start, caller);
             }
             Note::Unasked { key } => {
                 self.inbox.drop_key(&key);
@@ -469,24 +478,41 @@ impl App {
             fallback,
             base,
         );
-        let title = format!("{} wants to start {}", start.by, start.what());
-        grid.label(area.x + 4, area.y + 1, &title, strong, right);
+        let bold = Font {
+            bold: true,
+            ..Font::default()
+        };
+        // Cut, where it must be, with "…" on cells and pixels alike (`card_title`).
+        let asked = format!("{} wants to start {}", start.by, start.what());
+        let measure = &*self.view.measure;
+        let title = card_title(&asked, right.saturating_sub(area.x + 4), measure, bold);
+        let mut cell = grid.label(area.x + 4, area.y + 1, &title.line, strong, right);
+        let mut x = f32::from(area.x + 4) + measure.width(&title.line, bold);
+        // The count of its further lines, quietly: apart from the words it asks, so a command
+        // whose own words end the same way doesn't read as counted.
+        let line_end = cell;
+        if !title.mark.is_empty() {
+            cell = grid.label_at(x, cell, area.y + 1, &title.mark, dim, right, 100);
+            x += measure.width(&title.mark, Font::default());
+        }
         // Which agent asked, by its tab's name, quietly after the sentence, where there's room
-        // for some of it: cut short at a letter with "…", never mid-letter.
+        // for some of it: cut short at a letter with "…", never mid-letter, on either tier.
         if start.tab.is_some() {
-            let bold = Font {
-                bold: true,
-                ..Font::default()
-            };
-            let x = f32::from(area.x + 4) + self.view.measure.width(&title, bold);
-            let cell = area.x + 4 + title.chars().count() as u16;
-            let width = |words: &str| self.view.measure.width(words, Font::default());
+            let room = (f32::from(right) - x).min(f32::from(right.saturating_sub(cell)));
+            let width =
+                |words: &str| (measure.width(words, Font::default())).max(grid_cells(words));
             let which = start.which();
-            let tail = crate::agent_task::fit(&which, f32::from(right) - x, width);
+            let tail = crate::agent_task::fit(&which, room, width);
             if tail.chars().count() > " · …".chars().count() + 2 {
                 grid.label_at(x, cell, area.y + 1, &tail, dim, right, 100);
             }
         }
+        // Whether all it asks stands in the grid, whole or marked where it's cut, read back
+        // from its cells once all of its row is drawn: a card that doesn't grants nothing
+        // (claude-1's rule for 0.39.2).
+        let mut words_whole = title.whole
+            && stands_in(grid, (area.x + 4, area.y + 1), &title.line)
+            && stands_in(grid, (line_end, area.y + 1), &title.mark);
         // The agent's mark stands taller than the title's capitals: down 4 px, so the mark is
         // as far under the card's top as the buttons are over its foot. It stood 20 px under it.
         let down = measures::rows(4.0, &*self.view.measure).unwrap_or(0.0);
@@ -504,9 +530,23 @@ impl App {
                 let bounds =
                     Bounds::cells(f32::from(area.x) + 2.3, f32::from(y) + 0.12, 0.14, 0.76);
                 grid.panel(bounds, 0, Some(theme.accent), None);
-                grid.label(area.x + 4, y, line, base, right);
+                let line = card_words(
+                    line,
+                    right.saturating_sub(area.x + 4),
+                    measure,
+                    Font::default(),
+                );
+                grid.label(area.x + 4, y, &line, base, right);
+                words_whole &= stands_in(grid, (area.x + 4, y), &line);
             } else {
-                grid.label(area.x + 2, y, line, dim, right);
+                let line = card_words(
+                    line,
+                    right.saturating_sub(area.x + 2),
+                    measure,
+                    Font::default(),
+                );
+                grid.label(area.x + 2, y, &line, dim, right);
+                words_whole &= stands_in(grid, (area.x + 2, y), &line);
             }
         }
         grid.lift_since(words, self.card_lift(last, lead));
@@ -541,6 +581,25 @@ impl App {
             grid.large_button(*x, y, cells, label, fill, style);
         }
         grid.nudge_since(buttons, nudge);
+        // Which question it asks, and its buttons as drawn: a press answers that question
+        // with the button the window showed, or nothing (0.39.2).
+        if let Some(card) = self.front_card_number() {
+            let shown = (self.consent_buttons(area).into_iter().enumerate())
+                .map(|(i, (cells, x))| (i, x, cells))
+                .collect();
+            let draws = self.view.draws.borrow();
+            (self.view.consent_shown.borrow_mut()).drew(
+                &draws,
+                grid,
+                (area, &card, words_whole),
+                (y, nudge, shown),
+            );
+        }
+    }
+
+    /// The consent card's number in front, as the card shows it.
+    fn front_card_number(&self) -> Option<String> {
+        self.team.asking.front().map(|p| p.card.to_string())
     }
 
     /// A press on the consent card. Returns whether the card took it.
@@ -558,18 +617,380 @@ impl App {
         // Where they're painted, right of their cells (`card_button_nudge`).
         let nudge = self.card_button_nudge();
         let (fine_x, fine_y) = mouse.at();
-        let hit = self
-            .consent_buttons(area)
-            .into_iter()
-            .position(|(cells, x)| {
-                let width = cells.chars().count() as u16;
-                on_large_button((x, y), width, (fine_x - nudge, fine_y))
-            });
-        if let Some(index) = hit {
-            self.answer_consent(CONSENT_BUTTONS[index]);
+        // Whether a button stands there now: only to say why nothing was done.
+        let on_one = self.consent_buttons(area).into_iter().any(|(cells, x)| {
+            let width = cells.chars().count() as u16;
+            on_large_button((x, y), width, (fine_x - nudge, fine_y))
+        });
+        // The button the window showed under the pointer, on the card it showed, or nothing:
+        // one that came to the front just before takes no answer meant for another, nor one
+        // before it can have been read, and a resize moves no press onto another button
+        // (codex-106's recheck of 0.39.2).
+        let now = self.front_card_number().unwrap_or_default();
+        let look = (self.clock.now(), self.dialog_arm);
+        // Allow and Always Allow Here grant: only on a card shown whole (claude-1's rule).
+        let grants = |index: usize| CONSENT_BUTTONS[index] != "Deny";
+        let pressed = self.view.consent_shown.borrow_mut().pressed(
+            &self.view.draws.borrow(),
+            (mouse.y, (fine_x, fine_y)),
+            &now,
+            look,
+            grants,
+        );
+        match pressed {
+            CardPress::Act(index) => self.answer_consent(CONSENT_BUTTONS[index]),
+            CardPress::Changed(shown) if shown || on_one => self.say(CARD_CHANGED),
+            CardPress::JustMoved => self.say(CARD_JUST_CAME),
+            CardPress::Hidden => self.say(CARD_HIDDEN),
+            CardPress::Changed(_) | CardPress::Missed => {}
         }
         true
     }
+}
+
+/// What the person is told when they answer a card a broker of before 0.39.2 asked.
+pub(super) const OLD_BROKER: &str = "Nothing was done: an older Cellix runs this folder and can't tell this question from another for the same name. Restart it to answer";
+
+/// What the person is told when a card's button is pressed on another question than the one
+/// the window showed.
+pub(super) const CARD_CHANGED: &str =
+    "Nothing was done: the question changed just before the press";
+
+/// What the person is told when a card's button is pressed on a question that came up too
+/// lately to have been read.
+pub(crate) const CARD_JUST_CAME: &str =
+    "Nothing was done: that question just came up. Press again once you've read it";
+
+/// What the person is told when they press a button that grants something on a card the
+/// window didn't show whole: cut short at its edge, or under something else.
+pub(crate) const CARD_HIDDEN: &str = "Nothing was done: this question wasn't all in view. Make the window larger, or answer what covers it, then press again";
+
+/// A card that asks the person something, as their window showed it: each line it took,
+/// which question it asked, whether the whole card stood on the frame, and its buttons as
+/// drawn. A press answers that question with the button the window showed under the
+/// pointer, or nothing: never one worked out from the layout since. One that grants anything
+/// acts only where the whole card stood on the frame, in the grid, uncovered and its buttons
+/// whole; Deny where its own label stood whole (claude-1's rule for 0.39.2).
+#[derive(Debug)]
+pub(super) struct CardShown<B = usize> {
+    rows: crate::rows_shown::RowsShown<CardSeen<B>>,
+    /// The draw going on, by its number, and the cards it has drawn so far: several may be
+    /// drawn in one.
+    drawing: (u64, Vec<CardDrawn<B>>),
+}
+
+/// A card as one draw showed it, on each of its lines.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct CardSeen<B> {
+    what: String,
+    /// The whole card stood on the frame: all it asks read back from its cells, whole or
+    /// marked where cut, every cell of it in the grid, nothing over it, and every button inside
+    /// it. Words the card itself cuts short with "…", as a long command's,
+    /// are as it always shows them.
+    whole: bool,
+    /// Its buttons' row, how far right of their cells they were painted, and each button as
+    /// (which, column, width, whether its own cells stood whole on the frame).
+    buttons: ButtonsSeen<B>,
+}
+
+/// A card's buttons' row, how far right of their cells they were painted, and each button as
+/// (which, column, width, whether its own cells stood whole on the frame).
+type ButtonsSeen<B> = (u16, f32, Vec<(B, u16, u16, bool)>);
+
+/// A card as drawn, before the draw is done: what was over it is known only then.
+#[derive(Debug)]
+struct CardDrawn<B> {
+    area: Rect,
+    what: String,
+    /// Its buttons' row, how far right of their cells they were painted, and each button as
+    /// (which, column, width).
+    buttons: (u16, f32, Vec<(B, u16, u16)>),
+    /// All it asks stood in the grid as it drew it, whole or marked where cut.
+    words_whole: bool,
+    /// Its cells as it drew them, row by row; None for one off the grid.
+    cells: Vec<Option<cellix_render::Cell>>,
+}
+
+impl<B> Default for CardShown<B> {
+    fn default() -> Self {
+        Self {
+            rows: crate::rows_shown::RowsShown::default(),
+            drawing: (0, Vec::new()),
+        }
+    }
+}
+
+/// How a press on a card goes.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum CardPress<B> {
+    /// The window showed this question, and this button under the pointer, long enough.
+    Act(B),
+    /// It showed another question there, or none: whether it showed a button under the
+    /// pointer.
+    Changed(bool),
+    /// It showed this question and a button there, too briefly to have been read.
+    JustMoved,
+    /// It showed this question, and no button under the pointer.
+    Missed,
+    /// It showed this button, but not all of what it answers: cut short by the window's edge,
+    /// or under something else.
+    Hidden,
+}
+
+impl<B: Copy + PartialEq> CardShown<B> {
+    /// The draw going on shows the card at `area`, asking `what`, drawn in `grid` already,
+    /// with `buttons` along its row `y`, painted `nudge` right of their cells, each as (which,
+    /// column, its cells).
+    pub(super) fn drew(
+        &mut self,
+        draws: &crate::rows_shown::Draws,
+        grid: &Grid,
+        (area, what, words_whole): (Rect, &str, bool),
+        (y, nudge, buttons): (u16, f32, Vec<(B, u16, String)>),
+    ) {
+        let number = draws.number();
+        if self.drawing.0 != number {
+            self.drawing = (number, Vec::new());
+        }
+        let (width, height) = (grid.width(), grid.height());
+        let mut cells = Vec::new();
+        for row in area.y..area.bottom() {
+            for column in area.x..area.right() {
+                let on = column < width && row < height;
+                cells.push(on.then(|| grid.cell(column, row).clone()));
+            }
+        }
+        let buttons = (buttons.into_iter())
+            .map(|(b, x, label)| (b, x, label.chars().count() as u16))
+            .collect();
+        self.drawing.1.push(CardDrawn {
+            area,
+            what: what.to_string(),
+            buttons: (y, nudge, buttons),
+            words_whole,
+            cells,
+        });
+        // Recorded once the draw is done (`check`), when what was drawn over it is known: a
+        // record of it now, not yet whole, would start its time again in a window that shows
+        // each draw as it's made.
+    }
+
+    /// The draw going on is done, as `grid` shows it: each card it drew stands whole where
+    /// nothing drew over it since, and each button where its own cells do.
+    pub(super) fn check(&mut self, draws: &crate::rows_shown::Draws, grid: &Grid) {
+        if self.drawing.0 == draws.number() {
+            self.record(draws, grid);
+        }
+    }
+
+    fn record(&mut self, draws: &crate::rows_shown::Draws, grid: &Grid) {
+        let mut lines = Vec::new();
+        for card in &self.drawing.1 {
+            let area = card.area;
+            let at = |column: u16, row: u16| {
+                let index =
+                    usize::from(row - area.y) * usize::from(area.w) + usize::from(column - area.x);
+                card.cells.get(index).cloned().flatten()
+            };
+            // Whether the cell at (column, row) of the card stands as it was drawn.
+            let stands = |column: u16, row: u16| {
+                let inside = column >= area.x
+                    && column < area.right()
+                    && row >= area.y
+                    && row < area.bottom();
+                inside
+                    .then(|| at(column, row))
+                    .flatten()
+                    .is_some_and(|drawn| {
+                        column < grid.width()
+                            && row < grid.height()
+                            && *grid.cell(column, row) == drawn
+                    })
+            };
+            let (y, nudge, drawn) = &card.buttons;
+            let buttons: Vec<(B, u16, u16, bool)> = (drawn.iter())
+                .map(|(b, x, w)| {
+                    let whole = (*x..x + w).all(|column| stands(column, *y));
+                    (*b, *x, *w, whole && *w > 0)
+                })
+                .collect();
+            let every_cell = (area.y..area.bottom())
+                .all(|row| (area.x..area.right()).all(|column| stands(column, row)));
+            let whole = card.words_whole
+                && every_cell
+                && !buttons.is_empty()
+                && buttons.iter().all(|(_, _, _, whole)| *whole);
+            let seen = CardSeen {
+                what: card.what.clone(),
+                whole,
+                buttons: (*y, *nudge, buttons),
+            };
+            let rows = area.bottom().min(grid.height());
+            for row in area.y..rows {
+                lines.push((row, seen.clone()));
+            }
+        }
+        self.rows.drew(draws, lines);
+    }
+
+    /// Forgets what the window was shown: drawn at another size, it stands elsewhere now, so
+    /// a press waits for a frame shown at the new one.
+    pub(super) fn forget(&mut self) {
+        *self = Self::default();
+    }
+
+    /// How a press on row `y`, at `fine` on the window, on a card asking `asks` now goes, by
+    /// the frame the window showed: the button it had there, hit where it was painted, on
+    /// that question, for `arm` by `now`. A button that `grants` acts only where the whole
+    /// card stood on that frame, and any only where its own cells stood whole.
+    pub(super) fn pressed(
+        &mut self,
+        draws: &crate::rows_shown::Draws,
+        (y, fine): (u16, (f32, f32)),
+        asks: &str,
+        (now, arm): (Instant, std::time::Duration),
+        grants: impl Fn(B) -> bool,
+    ) -> CardPress<B> {
+        let Some((seen, since)) = self.rows.at(draws, y) else {
+            return CardPress::Changed(false);
+        };
+        let (row, nudge, buttons) = &seen.buttons;
+        let hit = (buttons.iter())
+            .find(|(_, x, w, _)| on_large_button((*x, *row), *w, (fine.0 - *nudge, fine.1)));
+        if seen.what != asks {
+            return CardPress::Changed(hit.is_some());
+        }
+        let Some((button, _, _, whole)) = hit else {
+            return CardPress::Missed;
+        };
+        if !whole || grants(*button) && !seen.whole {
+            return CardPress::Hidden;
+        }
+        if crate::rows_shown::stood(since, now, arm) {
+            CardPress::Act(*button)
+        } else {
+            CardPress::JustMoved
+        }
+    }
+}
+
+/// How many cells `text` takes in the grid, as `Grid::put_str` lays it: grapheme by grapheme,
+/// so words the grid shapes otherwise than their letters count, as Arabic's لا, are counted
+/// as it draws them.
+pub(super) fn grid_cells(text: &str) -> f32 {
+    use unicode_segmentation::UnicodeSegmentation;
+    use unicode_width::UnicodeWidthStr;
+    text.graphemes(true)
+        .map(UnicodeWidthStr::width)
+        .sum::<usize>() as f32
+}
+
+/// What a card asks, as the grid can show it: a tab as "⇥", and every other control character
+/// by its picture ("␛" for escape), as the grid draws them, so the card lays out, paints and
+/// reads back the same words; a tab the grid drew as a space refused every approval (claude-1
+/// and codex-106, for 0.39.2).
+pub(super) fn card_visible(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '\t' => '⇥',
+            '\0'..='\u{1f}' => char::from_u32(0x2400 + c as u32).unwrap_or('\u{fffd}'),
+            '\u{7f}' => '\u{2421}',
+            c if c.is_control() => '\u{fffd}',
+            c => c,
+        })
+        .collect()
+}
+
+/// `text` as a card shows it in `room` cells from where it starts, on cells and on pixels
+/// alike: made visible (`card_visible`), whole where it fits both, else cut in the middle with
+/// "…", so its start and its end (a command's last flag, a path's file) both show and no cut
+/// goes unmarked (claude-1 and codex-106, for 0.39.2).
+pub(super) fn card_words(text: &str, room: u16, measure: &dyn Measure, font: Font) -> String {
+    let text = card_visible(text);
+    let width = |words: &str| measure.width(words, font).max(grid_cells(words));
+    let room = f32::from(room);
+    if width(&text) <= room {
+        return text;
+    }
+    let letters: Vec<char> = text.chars().collect();
+    let mut keep = (letters.len().saturating_sub(1)).min(room.ceil() as usize);
+    while keep > 0 {
+        let head: String = letters[..keep.div_ceil(2)].iter().collect();
+        let tail: String = letters[letters.len() - keep / 2..].iter().collect();
+        let line = format!("{}…{}", head.trim_end(), tail.trim_start());
+        if width(&line) <= room {
+            return line;
+        }
+        keep -= 1;
+    }
+    if width("…") <= room {
+        "…".to_string()
+    } else {
+        String::new()
+    }
+}
+
+/// The fewest cells a card's title may have and the card still grant: in fewer, too little of
+/// what it asks shows to be read, and the card says to make the window larger (claude-1's floor
+/// for 0.39.2).
+pub(super) const TITLE_FLOOR: u16 = 24;
+
+/// A card's title as it shows it: its first line, and the count of the lines past it, drawn
+/// quietly after it, apart from the words it asks.
+pub(super) struct CardTitle {
+    pub(super) line: String,
+    /// " … 2 more lines", or nothing for a title of one line.
+    pub(super) mark: String,
+    /// All of it shows, its first line whole or marked where cut and every further line
+    /// counted, in at least `TITLE_FLOOR` cells: a card whose title isn't grants nothing.
+    pub(super) whole: bool,
+}
+
+/// A card's title as it shows it in `room` cells: its first line, cut as `card_words` cuts,
+/// and the lines past it counted ("… 2 more lines"), laid out first so the count is never
+/// cut, so a command of several lines never reads as its first. Whether all of it shows is
+/// said, never guessed from the words: a command's own "+2" counts nothing.
+pub(super) fn card_title(title: &str, room: u16, measure: &dyn Measure, font: Font) -> CardTitle {
+    let mut lines = title.lines();
+    let first = lines.next().unwrap_or("");
+    let more = lines.count();
+    let floor = room >= TITLE_FLOOR;
+    if more == 0 {
+        let line = card_words(first, room, measure, font);
+        return CardTitle {
+            line,
+            mark: String::new(),
+            whole: floor,
+        };
+    }
+    let mark = format!(" … {more} more line{}", if more == 1 { "" } else { "s" });
+    let marked = measure.width(&mark, font).max(grid_cells(&mark)).ceil() as u16;
+    if floor && room >= marked + 4 {
+        return CardTitle {
+            line: card_words(first, room - marked, measure, font),
+            mark,
+            whole: true,
+        };
+    }
+    CardTitle {
+        line: card_words(first, room, measure, font),
+        mark: String::new(),
+        whole: false,
+    }
+}
+
+/// Whether row `y` of `grid` shows `line` whole from column `x`: what a card drew there, read
+/// back from its cells. Where it doesn't, the card wasn't shown whole (claude-1's rule for
+/// 0.39.2).
+pub(super) fn stands_in(grid: &Grid, (x, y): (u16, u16), line: &str) -> bool {
+    if y >= grid.height() {
+        return false;
+    }
+    let mut shown = String::new();
+    for column in x..grid.width() {
+        shown.push_str(&grid.cell(column, y).symbol);
+    }
+    shown.starts_with(line.trim_end())
 }
 
 /// `text` cut with an ellipsis to fit `room` cells, its closing quote kept.
@@ -787,7 +1208,11 @@ mod tests {
         assert_eq!(grid.cell(x, y).style.fg, app.view.theme.text.fg);
         let (x, y) = find(&grid, "· Review the queue");
         assert_eq!(grid.cell(x + 2, y).style.fg, app.view.theme.popup_dim);
-        let asked = app.inbox.items.iter().find(|w| w.key == "start:reviewer");
+        let asked = app
+            .inbox
+            .items
+            .iter()
+            .find(|w| w.key.starts_with("start:reviewer#"));
         let asked = asked.expect("it waits in the inbox");
         assert_eq!(asked.title, "Claude Code wants to start Codex");
         assert!(
@@ -843,11 +1268,13 @@ mod tests {
         }
         assert!(app.member_index("reviewer").is_none());
         // It waits with the rest of what waits for the person, to reach them from anywhere.
-        assert!(app.inbox.has("start:reviewer"));
+        let card =
+            |app: &App| (app.inbox.items.iter()).any(|w| w.key.starts_with("start:reviewer#"));
+        assert!(card(&app));
         let at = find(&screen(&app), "[Allow]");
         click(&mut app, at);
         assert!(!screen(&app).text().contains("wants to start"));
-        assert!(!app.inbox.has("start:reviewer"));
+        assert!(!card(&app));
 
         // It starts in a tab of its own without taking the keyboard, and its task waits for
         // it to say it's ready.
@@ -1365,7 +1792,7 @@ mod tests {
             app.poll();
         }
         assert!(screen(&app).text().contains("wants to start"));
-        let waits = (app.inbox.items.iter()).find(|w| w.key == "start:codex-rev");
+        let waits = (app.inbox.items.iter()).find(|w| w.key.starts_with("start:codex-rev#"));
         assert!(waits.is_some_and(|w| w.kind.needs_you()), "{waits:?}");
         assert_eq!(app.tile_state(), TileState::NeedsYou);
         assert!(app.member_index("codex-rev").is_none(), "nothing started");
@@ -1388,7 +1815,12 @@ mod tests {
             "claude-1",
             "The person allowed starting Codex as codex-rev",
         );
-        assert!(!app.inbox.items.iter().any(|w| w.key == "start:codex-rev"));
+        assert!(
+            !app.inbox
+                .items
+                .iter()
+                .any(|w| w.key.starts_with("start:codex-rev#"))
+        );
         // Said no to late, the lead hears that too.
         let other = call(&mut app, &lead, run(dir.path(), "codex-two", "codex", None));
         for waiting in app.team.asking.iter_mut() {
@@ -1406,12 +1838,13 @@ mod tests {
         assert_ne!(app.tile_state(), TileState::NeedsYou);
     }
 
-    /// Cellix's own question, whether an agent may start another, is answered from its row in
-    /// Notifications as from its card: the row is the card in front's, and Deny there says no
-    /// to it (to-do 63). An agent's own question has no such row: it goes to its tab.
+    /// Cellix's own question, whether an agent may start another, isn't answered from its row
+    /// in Notifications in 0.39.2 (`above::LISTS_ANSWER`): the row opens the card, which
+    /// answers it, and once it has gone, the row's Open says so. Its key names the card,
+    /// numbered where it was queued (to-do 63, claude-5 for 0.39.2).
     #[test]
     #[cfg(unix)]
-    fn the_card_in_front_is_answered_from_notifications() {
+    fn the_card_in_front_is_opened_from_notifications_not_answered() {
         let (dir, mut app, fake) = project();
         let lead = lead(&mut app, &fake);
         says(&mut app, "claude-1", AgentState::Working, "Working");
@@ -1423,19 +1856,762 @@ mod tests {
         unanswered(&mut app, &asked, Duration::from_millis(100));
         app.poll();
         let listed = app.inbox_listed();
-        let row = (listed.iter()).find(|r| r.item.key == "start:codex-rev");
-        assert!(row.is_some_and(|r| r.answerable), "{listed:?}");
-        // A key that isn't the card in front answers nothing.
-        app.answer_from_list("start:someone-else", true);
+        let row = (listed.iter()).find(|r| r.item.key.starts_with("start:codex-rev#"));
+        let row = row.unwrap_or_else(|| panic!("{listed:?}")).clone();
+        assert!(!row.answerable, "no list answers");
+        // An Answer naming it, as a window of before would send, answers nothing.
+        app.answer_from_list(&row.item.key, true);
+        unanswered(&mut app, &asked, Duration::from_millis(50));
         assert_eq!(app.team.asking.len(), 1, "still asked");
-        app.answer_from_list("start:codex-rev", false);
+        assert!(app.member_index("codex-rev").is_none(), "nothing started");
+        // Its Open lands on the card, which answers.
+        app.attend(&row.item.key);
+        let deny = find(&screen(&app), "[Deny]");
+        click(&mut app, deny);
         let heard = answered(&mut app, &asked);
         assert_eq!(heard.code, code::DENIED, "{heard:?}");
         assert!(app.team.asking.is_empty(), "the card went");
         app.poll();
-        assert!(!app.inbox.has("start:codex-rev"));
-        assert_eq!(app.needing_you(), 0);
-        assert!(app.member_index("codex-rev").is_none(), "nothing started");
+        assert!(!app.inbox.items.iter().any(|w| w.key.starts_with("start:")));
+        // Opened once it has gone, the row says so.
+        app.attend(&row.item.key);
+        assert_eq!(app.message.borrow().as_str(), crate::inbox::GONE);
+    }
+
+    /// Two agents ask to start the same name through the folder's broker. Each request is a
+    /// card of its own, under a key the broker's queue numbered, in the broker and in the
+    /// window it asks through; the window's answer carries that key back, and the broker takes
+    /// it only for the card it has in front. An answer for the second never answers the first,
+    /// and one for a card already answered never answers the next under the name (codex-106's
+    /// review of 0.39.2, 1).
+    #[test]
+    #[cfg(unix)]
+    fn two_callers_asking_for_one_name_each_get_their_own_card_and_answer() {
+        let (dir, mut broker, fake) = project();
+        let lead = lead(&mut broker, &fake);
+        says(&mut broker, "claude-1", AgentState::Working, "Working");
+        let first = call(
+            &mut broker,
+            &lead,
+            run(dir.path(), "codex-rev", "codex", Some("A")),
+        );
+        let other = Caller {
+            name: None,
+            held: None,
+            agent: true,
+        };
+        let second = call(
+            &mut broker,
+            &other,
+            run(dir.path(), "codex-rev", "codex", Some("B")),
+        );
+        unanswered(&mut broker, &first, Duration::from_millis(100));
+        unanswered(&mut broker, &second, Duration::from_millis(10));
+        // The notes the broker tells its windows, one a card.
+        let notes: Vec<cellix_agent::route::Note> = (broker.team.asking.iter())
+            .map(|p| {
+                let Step::Consent(start) = &p.step else {
+                    panic!("a card");
+                };
+                cellix_agent::route::Note::Consent {
+                    key: p.card_key().unwrap(),
+                    title: format!("wants to start {}", start.name),
+                    detail: String::new(),
+                    session: "claude-1".into(),
+                    caller: p.caller.clone(),
+                    start: serde_json::to_value(start).unwrap(),
+                }
+            })
+            .collect();
+        assert_eq!(notes.len(), 2, "a card each");
+        let keys: Vec<String> = (broker.team.asking.iter())
+            .filter_map(crate::team_core::Pending::card_key)
+            .collect();
+        assert_ne!(keys[0], keys[1], "under keys of their own");
+        // A window attached to the broker shows both, the first in front, as the broker has.
+        let window_dir = tempfile::tempdir().unwrap();
+        let mut window = App::new(window_dir.path().to_path_buf(), (100, 30));
+        window.team.remote = true;
+        for note in notes {
+            window.broker_note(note);
+        }
+        assert_eq!(window.team.asking.len(), 2, "a card each in the window too");
+        assert_eq!(window.team.front_card(), broker.team.front_card());
+        // An answer for the second, while the first is in front, answers nothing.
+        let sessions = &mut broker.dock.sessions;
+        assert!(!broker.team.answer_card(sessions, &keys[1], "Allow"));
+        broker.team_effects();
+        unanswered(&mut broker, &first, Duration::from_millis(50));
+        assert!(
+            broker.member_index("codex-rev").is_none(),
+            "nothing started"
+        );
+        // The window's answer to its card in front reaches that one.
+        let key = window.team.take_card(&mut window.dock.sessions).unwrap();
+        assert_eq!(key, keys[0]);
+        assert!(
+            broker
+                .team
+                .answer_card(&mut broker.dock.sessions, &key, "Deny")
+        );
+        broker.team_effects();
+        assert_eq!(answered(&mut broker, &first).code, code::DENIED);
+        // Sent again late, it answers nothing: the second is in front now.
+        assert!(
+            !broker
+                .team
+                .answer_card(&mut broker.dock.sessions, &key, "Allow")
+        );
+        assert_eq!(broker.team.front_card().as_deref(), Some(keys[1].as_str()));
+        unanswered(&mut broker, &second, Duration::from_millis(50));
+    }
+
+    /// The consent card's buttons answer the card the window showed, or nothing: a card that
+    /// came to the front after that frame, as the one shown was answered elsewhere, takes no
+    /// press meant for it; drawn, it takes none in its first `DIALOG_ARM` (claude-5, for
+    /// 0.39.2).
+    #[test]
+    #[cfg(unix)]
+    fn the_consent_card_answers_only_the_question_it_showed() {
+        let (dir, mut app, fake) = project();
+        let clock = app.stop_clock();
+        app.arm_dialogs();
+        let lead = lead(&mut app, &fake);
+        says(&mut app, "claude-1", AgentState::Working, "Working");
+        let rev = call(&mut app, &lead, run(dir.path(), "codex-rev", "codex", None));
+        let two = call(&mut app, &lead, run(dir.path(), "codex-two", "codex", None));
+        unanswered(&mut app, &rev, Duration::from_millis(100));
+        let deny = find(&screen(&app), "[Deny]");
+        clock.advance(crate::app::DIALOG_ARM);
+        // Answered on its card in another window: the next card comes to the front.
+        app.answer_consent("Deny");
+        assert_eq!(answered(&mut app, &rev).code, code::DENIED);
+        let front = app.team.front_card().unwrap_or_default();
+        assert!(front.starts_with("start:codex-two#"), "{front}");
+        click(&mut app, deny);
+        unanswered(&mut app, &two, Duration::from_millis(50));
+        assert_eq!(app.message.borrow().as_str(), CARD_CHANGED);
+        // Drawn, 100 ms on: not yet.
+        assert_eq!(find(&screen(&app), "[Deny]"), deny);
+        clock.advance(Duration::from_millis(100));
+        click(&mut app, deny);
+        unanswered(&mut app, &two, Duration::from_millis(50));
+        assert_eq!(app.message.borrow().as_str(), CARD_JUST_CAME);
+        // Once it has stood there, its own Deny answers it.
+        clock.advance(crate::app::DIALOG_ARM);
+        screen(&app);
+        click(&mut app, deny);
+        assert_eq!(answered(&mut app, &two).code, code::DENIED);
+        assert!(app.team.asking.is_empty());
+    }
+
+    /// The button a grid shows under column `x` of row `y`, of the card's three.
+    fn button_at(grid: &Grid, (x, y): (u16, u16)) -> Option<&'static str> {
+        let row = grid.row_text(y);
+        ["[Always Allow Here]", "[Allow]", "[Deny]"]
+            .into_iter()
+            .find(|label| {
+                row.find(label).is_some_and(|at| {
+                    let from = row[..at].chars().count() as u16;
+                    (from..from + label.chars().count() as u16).contains(&x)
+                })
+            })
+    }
+
+    /// A card asking for codex-rev, drawn as a server's window draws (shown once acknowledged),
+    /// shown and stood: the app, the call, the shown grid, and where its Deny is.
+    fn card_shown(
+        clock_arm: bool,
+    ) -> (
+        tempfile::TempDir,
+        App,
+        crate::clock::Clock,
+        Receiver<String>,
+        (u16, u16),
+    ) {
+        let (dir, mut app, fake) = project();
+        let clock = app.stop_clock();
+        if clock_arm {
+            app.arm_dialogs();
+        }
+        let lead = lead(&mut app, &fake);
+        says(&mut app, "claude-1", AgentState::Working, "Working");
+        let rev = call(&mut app, &lead, run(dir.path(), "codex-rev", "codex", None));
+        unanswered(&mut app, &rev, Duration::from_millis(100));
+        app.shown_on_ack = true;
+        let shown = screen(&app);
+        let number = app.draw_number();
+        app.draw_made(number, true);
+        app.draw_shown(app.views.current, number);
+        let deny = find(&shown, "[Deny]");
+        clock.advance(crate::app::DIALOG_ARM);
+        (dir, app, clock, rev, deny)
+    }
+
+    /// A width at which the card's layout puts another button where Deny was: drawn there,
+    /// its frame not yet shown.
+    fn another_button_under(app: &mut App, deny: (u16, u16), resize: bool) -> &'static str {
+        let h = app.size().1;
+        for w in (100..app.size().0).rev() {
+            if resize {
+                app.handle(Event::Resize(w, h));
+            } else {
+                app.view.size = (w, h);
+            }
+            let grid = screen(app);
+            if let Some(other) = button_at(&grid, (deny.0 + 1, deny.1)).filter(|b| *b != "[Deny]") {
+                return other;
+            }
+        }
+        panic!("no width puts another button where Deny was");
+    }
+
+    /// codex-106's case for 0.39.2: the card shown and stood, then laid out at another width
+    /// before a frame of that is shown (a server's window resized, its new frame not yet
+    /// acknowledged). A press where the window showed Deny is Deny, though the new layout has
+    /// Always Allow Here or Allow there: a card's button is the one the shown frame had under
+    /// the pointer, never one worked out from the layout since (claude-5, a).
+    #[test]
+    #[cfg(unix)]
+    fn the_consent_card_takes_the_button_the_shown_frame_had_under_the_pointer() {
+        let (_dir, mut app, _clock, rev, deny) = card_shown(true);
+        let other = another_button_under(&mut app, deny, false);
+        click(&mut app, deny);
+        let heard = answered(&mut app, &rev);
+        assert_eq!(heard.code, code::DENIED, "{other} took it: {heard:?}");
+        assert!(!app.team.always, "{other} took it");
+        assert!(app.member_index("codex-rev").is_none(), "{other} took it");
+    }
+
+    /// What the window draws now, shown as a server's window shows it once it acknowledges it.
+    fn shown_now(app: &mut App) -> Grid {
+        let grid = screen(app);
+        let number = app.draw_number();
+        app.draw_made(number, true);
+        app.draw_shown(app.views.current, number);
+        grid
+    }
+
+    /// A press in the middle of cell `(x, y)`.
+    fn press_cell(app: &mut App, (x, y): (u16, u16)) {
+        for kind in [MouseKind::Left, MouseKind::Up] {
+            app.handle(Event::Mouse(MouseEvent {
+                kind,
+                x,
+                y,
+                fine_x: f32::from(x) + 0.5,
+                fine_y: f32::from(y) + 0.5,
+                mods: Mods::default(),
+            }));
+        }
+    }
+
+    /// Presses every cell of the card that `grid` shows, but a whole Deny's: the first answer
+    /// one of them took, and where, if one did.
+    fn press_all_but_deny(app: &mut App, grid: &Grid, said: &Receiver<String>) -> Option<String> {
+        let area = app.consent_area()?;
+        for y in area.y..area.bottom().min(grid.height()) {
+            for x in area.x..area.right().min(grid.width()) {
+                if button_at(grid, (x, y)) == Some("[Deny]") {
+                    continue;
+                }
+                press_cell(app, (x, y));
+                app.poll();
+                if let Ok(line) = said.try_recv() {
+                    return Some(format!("({x}, {y}) took {line}"));
+                }
+                if !app.asking_consent() || app.team.always {
+                    return Some(format!("({x}, {y}) answered the card"));
+                }
+            }
+        }
+        None
+    }
+
+    /// A card cut short at the window's side grants nothing: a press on what shows of Always
+    /// Allow Here, or anywhere on the card but a whole Deny, answers nothing and says how to
+    /// see the card (codex-106's 19 columns, claude-1's rule for 0.39.2).
+    #[test]
+    #[cfg(unix)]
+    fn a_card_cut_short_at_its_side_grants_nothing_and_says_how_to_see_it() {
+        let (_dir, mut app, clock, rev, _) = card_shown(true);
+        let h = app.size().1;
+        app.handle(Event::Resize(19, h));
+        let grid = shown_now(&mut app);
+        clock.advance(crate::app::DIALOG_ARM);
+        let text = grid.text();
+        assert!(
+            text.contains("[Always") && !text.contains("[Always Allow Here]"),
+            "Always Allow Here isn't cut short:\n{text}"
+        );
+        let always = find(&grid, "[Always");
+        press_cell(&mut app, (always.0 + 1, always.1));
+        unanswered(&mut app, &rev, Duration::from_millis(50));
+        assert_eq!(app.message.borrow().as_str(), CARD_HIDDEN);
+        let took = press_all_but_deny(&mut app, &grid, &rev);
+        assert!(took.is_none(), "{took:?}\n{text}");
+        assert!(!app.team.always);
+    }
+
+    /// A window too short for the whole card draws what fits of it, and grants nothing from
+    /// it at any height: drawing it read a row past the grid's end (codex-106's recheck of
+    /// 0.39.2).
+    #[test]
+    #[cfg(unix)]
+    fn a_card_cut_short_by_the_windows_foot_draws_and_grants_nothing() {
+        let (_dir, mut app, clock, rev, _) = card_shown(true);
+        let (w, tall) = app.size();
+        let mut cut = 0;
+        for h in (2..tall).rev() {
+            app.handle(Event::Resize(w, h));
+            let grid = shown_now(&mut app);
+            clock.advance(crate::app::DIALOG_ARM);
+            let area = app.consent_area().expect("the card");
+            if area.bottom() <= h {
+                continue;
+            }
+            cut += 1;
+            let took = press_all_but_deny(&mut app, &grid, &rev);
+            assert!(took.is_none(), "{h} rows: {took:?}\n{}", grid.text());
+        }
+        assert!(cut > 3, "no height cut the card short");
+        for w in (20..240).rev().step_by(7) {
+            app.handle(Event::Resize(w, 12));
+            shown_now(&mut app);
+        }
+        unanswered(&mut app, &rev, Duration::from_millis(50));
+        assert!(!app.team.always);
+    }
+
+    /// A window told of a card asking to start `program`, `wide` columns wide, drawn with
+    /// `measure` (`None` for cells): the title as its cells show it, and as it's painted.
+    fn consent_title_shown(
+        program: &[&str],
+        wide: u16,
+        measure: Option<std::rc::Rc<dyn Measure>>,
+    ) -> (String, String, String) {
+        consent_title_with_tab(program, None, wide, measure)
+    }
+
+    /// The same, asked from a tab named `tab`, whose name the title's row shows after it.
+    fn consent_title_with_tab(
+        program: &[&str],
+        tab: Option<&str>,
+        wide: u16,
+        measure: Option<std::rc::Rc<dyn Measure>>,
+    ) -> (String, String, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dir.path().to_path_buf(), (wide, 30));
+        if let Some(measure) = measure {
+            app.set_measure(measure);
+        }
+        app.team.remote = true;
+        let start = Start {
+            name: "helper".into(),
+            kind: "command".into(),
+            program: program.iter().map(|w| w.to_string()).collect(),
+            folder: dir.path().to_path_buf(),
+            task: None,
+            task_arg: false,
+            parent: None,
+            outlive: false,
+            by: "Claude Code".into(),
+            tab: tab.map(str::to_string),
+            place: None,
+            env: Vec::new(),
+        };
+        let whole = format!("Claude Code wants to start {}", start.what());
+        app.broker_note(cellix_agent::route::Note::Consent {
+            key: "start:helper#1".into(),
+            title: "wants to start helper".into(),
+            detail: String::new(),
+            session: "claude-1".into(),
+            caller: None,
+            start: serde_json::to_value(&start).unwrap(),
+        });
+        let grid = screen(&app);
+        let area = app.consent_area().expect("the card");
+        let row: Vec<char> = grid.row_text(area.y + 1).chars().collect();
+        let from = usize::from(area.x + 4).min(row.len());
+        let to = usize::from(area.right()).min(row.len());
+        let cells: String = row[from..to].iter().collect();
+        let cells = cells.trim_end().to_string();
+        // The title as painted: the same words as its cells, or the longest painted text its
+        // cells start with (its first line, where the count is painted on its own), or what
+        // was painted in their place, to show where they differ.
+        let texts: Vec<&String> = (grid.paint.iter())
+            .filter_map(|paint| match paint {
+                cellix_render::Paint::Text { text, .. } if text.starts_with('C') => Some(text),
+                _ => None,
+            })
+            .collect();
+        let painted = (texts.iter().find(|text| ***text == cells))
+            .or_else(|| {
+                (texts.iter().filter(|text| cells.starts_with(text.as_str())))
+                    .max_by_key(|text| text.len())
+            })
+            .or(texts.first())
+            .map_or_else(String::new, |text| text.to_string());
+        (whole, cells, painted)
+    }
+
+    /// Cells, and a font measured as a picture-drawing terminal draws.
+    fn both_tiers() -> [Option<std::rc::Rc<dyn Measure>>; 2] {
+        [
+            None,
+            Some(std::rc::Rc::new(cellix_render::FontMeasure::new(17, 36))),
+        ]
+    }
+
+    /// A long command's card shows it cut with "…" at every width, on cells and pixels alike,
+    /// never a bare part of it that reads as the whole command: its own cut counts as shown, so
+    /// Allow still works on it (claude-1 and codex-106, for 0.39.2).
+    #[test]
+    fn a_long_commands_title_is_marked_where_it_is_cut_on_cells_and_pixels() {
+        let program = [
+            "sh",
+            "-c",
+            "echo helper-ready; while read -r line; do echo answered-$line; done",
+            "--keep",
+        ];
+        for measure in both_tiers() {
+            let mut cut = 0;
+            for w in (12..140).rev().step_by(3) {
+                let (whole, cells, painted) = consent_title_shown(&program, w, measure.clone());
+                assert_eq!(
+                    cells, painted,
+                    "{w} columns: the tiers show the title alike"
+                );
+                if cells != whole {
+                    cut += 1;
+                    assert!(
+                        cells.contains('…'),
+                        "{w} columns: {cells:?} is cut with no \"…\""
+                    );
+                }
+            }
+            assert!(cut > 0, "the command was never cut");
+        }
+    }
+
+    /// Two commands that differ only past the cut both show the mark, and their ends, where
+    /// they differ; a command that just fits shows none, and one letter more shows it (claude-1,
+    /// for 0.39.2).
+    #[test]
+    fn commands_that_differ_past_the_cut_show_the_mark_and_their_ends() {
+        let long = "echo one two three four five six seven eight nine ten; sleep 1";
+        for measure in both_tiers() {
+            let (_, read, painted_read) =
+                consent_title_shown(&["sh", "-c", long, "--mode=read"], 70, measure.clone());
+            let (_, write, painted_write) =
+                consent_title_shown(&["sh", "-c", long, "--mode=write"], 70, measure.clone());
+            for (cells, painted) in [(&read, &painted_read), (&write, &painted_write)] {
+                assert!(cells.contains('…'), "{cells:?}");
+                assert_eq!(cells, painted);
+            }
+            assert!(read.ends_with("--mode=read"), "{read:?}");
+            assert!(write.ends_with("--mode=write"), "{write:?}");
+            // The longest command that fits whole, and one letter more.
+            let fits = (1..80)
+                .map(|n| "x".repeat(n))
+                .take_while(|word| {
+                    let (whole, cells, _) = consent_title_shown(&[word], 70, measure.clone());
+                    cells == whole
+                })
+                .last()
+                .expect("a short command fits");
+            let (whole, cells, painted) = consent_title_shown(&[&fits], 70, measure.clone());
+            assert_eq!(cells, whole);
+            assert_eq!(painted, whole);
+            let more = format!("{fits}x");
+            let (_, cells, painted) = consent_title_shown(&[&more], 70, measure.clone());
+            assert!(
+                cells.contains('…') && painted.contains('…'),
+                "{cells:?} {painted:?}"
+            );
+        }
+    }
+
+    /// Words the grid shapes into more cells than their letters count, as Arabic's لا, keep
+    /// their last letter beside the asking tab's name: the card is laid out in the grid's own
+    /// cells (codex-106, for 0.39.2).
+    #[test]
+    fn a_title_keeps_its_last_letter_as_the_grid_lays_it() {
+        for measure in both_tiers() {
+            let (_, cells, _) =
+                consent_title_with_tab(&["echo", "لاX"], Some("helper"), 120, measure);
+            assert!(cells.contains("لاX"), "{cells:?}");
+            assert!(cells.contains("helper"), "{cells:?}");
+        }
+    }
+
+    /// A card reads back what it drew before a press on it grants: words the grid laid out
+    /// otherwise than the card meant, or cut with no mark, count as not shown whole (claude-1's
+    /// rule for 0.39.2). Here they read back as meant, beside the asking tab's name, so Allow
+    /// acts.
+    #[test]
+    fn a_card_whose_words_read_back_whole_takes_allow() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dir.path().to_path_buf(), (120, 30));
+        let clock = app.stop_clock();
+        app.arm_dialogs();
+        app.team.remote = true;
+        let start = Start {
+            name: "helper".into(),
+            kind: "command".into(),
+            program: vec!["echo".into(), "لاX".into()],
+            folder: dir.path().to_path_buf(),
+            task: None,
+            task_arg: false,
+            parent: None,
+            outlive: false,
+            by: "Claude Code".into(),
+            tab: Some("helper".into()),
+            place: None,
+            env: Vec::new(),
+        };
+        app.broker_note(cellix_agent::route::Note::Consent {
+            key: "start:helper#1".into(),
+            title: "wants to start helper".into(),
+            detail: String::new(),
+            session: "claude-1".into(),
+            caller: None,
+            start: serde_json::to_value(&start).unwrap(),
+        });
+        app.shown_on_ack = true;
+        let grid = shown_now(&mut app);
+        clock.advance(crate::app::DIALOG_ARM);
+        let allow = find(&grid, "[Allow]");
+        press_cell(&mut app, (allow.0 + 2, allow.1));
+        let said = app.message.borrow().clone();
+        assert!(
+            !said.starts_with("Nothing was done"),
+            "{said}\n{}",
+            grid.text()
+        );
+    }
+
+    /// A title in under 24 cells is never counted as shown whole, and words of the command's
+    /// own that read like a count never stand in for one: codex-106's "x +2" (claude-1's floor
+    /// for 0.39.2).
+    #[test]
+    fn a_title_too_narrow_or_counting_in_its_own_words_is_not_counted() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::new(dir.path().to_path_buf(), (80, 24));
+        let measure = &*app.view.measure;
+        let title = "Bot wants to: x +2\nsecond\nthird";
+        for room in 1..TITLE_FLOOR {
+            let shown = card_title(title, room, measure, Font::default());
+            assert!(
+                !shown.whole,
+                "{room} cells: {:?}{:?}",
+                shown.line, shown.mark
+            );
+        }
+        for room in TITLE_FLOOR..80 {
+            let shown = card_title(title, room, measure, Font::default());
+            assert!(shown.whole, "{room} cells");
+            assert_eq!(shown.mark, " … 2 more lines");
+        }
+        // One line whose own words end like a count: counted as one line, its words its own.
+        let own = "Bot wants to: echo … 2 more lines";
+        let shown = card_title(own, 60, measure, Font::default());
+        assert!(shown.whole && shown.mark.is_empty(), "{:?}", shown.mark);
+    }
+
+    /// A command with a tab inside shows it as "⇥", and its card takes Allow at full width:
+    /// no honest approval is refused for a character the grid draws otherwise (codex-106 and
+    /// claude-1, for 0.39.2).
+    #[test]
+    fn a_command_with_a_tab_inside_shows_it_and_takes_allow() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dir.path().to_path_buf(), (120, 30));
+        let clock = app.stop_clock();
+        app.arm_dialogs();
+        app.team.remote = true;
+        let start = Start {
+            name: "helper".into(),
+            kind: "command".into(),
+            program: vec!["sh".into(), "-c".into(), "echo\tok".into()],
+            folder: dir.path().to_path_buf(),
+            task: None,
+            task_arg: false,
+            parent: None,
+            outlive: false,
+            by: "Claude Code".into(),
+            tab: None,
+            place: None,
+            env: Vec::new(),
+        };
+        app.broker_note(cellix_agent::route::Note::Consent {
+            key: "start:helper#1".into(),
+            title: "wants to start helper".into(),
+            detail: String::new(),
+            session: "claude-1".into(),
+            caller: None,
+            start: serde_json::to_value(&start).unwrap(),
+        });
+        app.shown_on_ack = true;
+        let grid = shown_now(&mut app);
+        clock.advance(crate::app::DIALOG_ARM);
+        assert!(grid.text().contains("echo⇥ok"), "{}", grid.text());
+        let allow = find(&grid, "[Allow]");
+        press_cell(&mut app, (allow.0 + 2, allow.1));
+        let said = app.message.borrow().clone();
+        assert!(
+            !said.starts_with("Nothing was done"),
+            "{said}\n{}",
+            grid.text()
+        );
+    }
+
+    /// The count of a title's hidden lines is never cut: shortened to "+2" where its words
+    /// don't fit, and the first line gets what's left (codex-106, for 0.39.2).
+    #[test]
+    fn a_titles_hidden_line_count_is_never_cut() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::new(dir.path().to_path_buf(), (80, 24));
+        let title = "Fake ACP wants to run sh -c 'a long first line of the command'\nsecond\nthird";
+        for room in TITLE_FLOOR..80 {
+            let shown = card_title(title, room, &*app.view.measure, Font::default());
+            assert!(shown.whole, "{room} cells");
+            assert_eq!(
+                shown.mark, " … 2 more lines",
+                "{room} cells: {:?}",
+                shown.line
+            );
+        }
+    }
+
+    /// A command of several lines shows its first, and says how many more it hides, on cells
+    /// and pixels alike (claude-1, for 0.39.2).
+    #[test]
+    fn a_command_of_several_lines_says_how_many_more_it_has() {
+        for measure in both_tiers() {
+            let (_, cells, painted) = consent_title_shown(
+                &["sh", "-c", "echo ready\nread line\necho $line"],
+                120,
+                measure,
+            );
+            assert!(cells.contains("echo ready"), "{cells:?}");
+            assert!(cells.contains("… 2 more lines"), "{cells:?}");
+            assert!(!cells.contains("read line"), "{cells:?}");
+            // The count is painted on its own, quietly, after the line.
+            assert_eq!(cells, format!("{painted} … 2 more lines"));
+        }
+    }
+
+    /// A resize drops what the window was shown: until a frame at the new size is shown, a
+    /// press on the card answers nothing, and once it is, the card stands its time again
+    /// before one does (claude-5, b).
+    #[test]
+    #[cfg(unix)]
+    fn after_a_resize_the_consent_card_waits_for_a_frame_shown_at_the_new_size() {
+        let (_dir, mut app, clock, rev, deny) = card_shown(true);
+        another_button_under(&mut app, deny, true);
+        click(&mut app, deny);
+        unanswered(&mut app, &rev, Duration::from_millis(50));
+        assert!(!app.team.always);
+        assert_eq!(app.message.borrow().as_str(), CARD_CHANGED);
+        // Shown at the new size: its own Deny, once it has stood there.
+        let grid = screen(&app);
+        let number = app.draw_number();
+        app.draw_made(number, true);
+        app.draw_shown(app.views.current, number);
+        let deny = find(&grid, "[Deny]");
+        click(&mut app, deny);
+        unanswered(&mut app, &rev, Duration::from_millis(50));
+        assert_eq!(app.message.borrow().as_str(), CARD_JUST_CAME);
+        clock.advance(crate::app::DIALOG_ARM);
+        click(&mut app, deny);
+        assert_eq!(answered(&mut app, &rev).code, code::DENIED);
+    }
+
+    /// A window attached to a broker: cards it's told of stand in the queue's order, whatever
+    /// order they're told in, as a window that comes is told them again; and its answer leaves
+    /// its card up until the broker says it took it, so a refused answer never takes a card
+    /// away that the broker still asks (codex-106's recheck of 0.39.2; claude-5, c).
+    #[test]
+    #[cfg(unix)]
+    fn a_window_keeps_the_queues_order_and_its_card_until_the_broker_takes_the_answer() {
+        let (dir, mut broker, fake) = project();
+        let lead = lead(&mut broker, &fake);
+        says(&mut broker, "claude-1", AgentState::Working, "Working");
+        let _first = call(
+            &mut broker,
+            &lead,
+            run(dir.path(), "codex-rev", "codex", Some("A")),
+        );
+        let _second = call(
+            &mut broker,
+            &lead,
+            run(dir.path(), "codex-two", "codex", Some("B")),
+        );
+        unanswered(&mut broker, &_first, Duration::from_millis(100));
+        let notes: Vec<cellix_agent::route::Note> = (broker.team.asking.iter())
+            .map(|p| {
+                let Step::Consent(start) = &p.step else {
+                    panic!("a card");
+                };
+                cellix_agent::route::Note::Consent {
+                    key: p.card_key().unwrap(),
+                    title: format!("wants to start {}", start.name),
+                    detail: String::new(),
+                    session: "claude-1".into(),
+                    caller: p.caller.clone(),
+                    start: serde_json::to_value(start).unwrap(),
+                }
+            })
+            .collect();
+        let front = broker.team.front_card();
+        let window_dir = tempfile::tempdir().unwrap();
+        let mut window = App::new(window_dir.path().to_path_buf(), (100, 30));
+        window.team.remote = true;
+        // Told the second first, as a map hands them out.
+        for note in notes.into_iter().rev() {
+            window.broker_note(note);
+        }
+        assert_eq!(window.team.front_card(), front, "the queue's front first");
+        // Its answer leaves the card up until the broker takes it.
+        window.answer_consent("Deny");
+        assert_eq!(window.team.front_card(), front, "still asked");
+        let key = front.clone().unwrap();
+        assert!(window.inbox.has(&key), "still listed");
+        window.broker_note(cellix_agent::route::Note::Unasked { key: key.clone() });
+        assert_ne!(window.team.front_card(), front, "gone once taken");
+        assert!(!window.inbox.has(&key));
+    }
+
+    /// Go to Tab on a request queued behind another doesn't land on the other's card without a
+    /// word: it says another comes first, and which (claude-5, d).
+    #[test]
+    #[cfg(unix)]
+    fn go_to_tab_on_a_queued_card_says_another_comes_first() {
+        let (dir, mut app, fake) = project();
+        let lead = lead(&mut app, &fake);
+        says(&mut app, "claude-1", AgentState::Working, "Working");
+        let first = call(&mut app, &lead, run(dir.path(), "codex-rev", "codex", None));
+        let _second = call(&mut app, &lead, run(dir.path(), "codex-two", "codex", None));
+        unanswered(&mut app, &first, Duration::from_millis(100));
+        app.poll();
+        let listed = app.inbox_listed();
+        let row = |name: &str| {
+            let prefix = format!("start:{name}#");
+            let row = listed.iter().find(|r| r.item.key.starts_with(&prefix));
+            row.unwrap_or_else(|| panic!("{listed:?}")).item.key.clone()
+        };
+        app.attend(&row("codex-two"));
+        let said = app.message.borrow().clone();
+        assert!(said.starts_with("Another question comes first"), "{said:?}");
+        assert!(said.contains("codex-rev"), "{said:?}");
+        // The one in front opens with no such word.
+        app.message.borrow_mut().clear();
+        app.attend(&row("codex-rev"));
+        assert!(
+            !app.message.borrow().starts_with("Another"),
+            "{:?}",
+            app.message.borrow()
+        );
     }
 
     /// With the side pane filling the window, the card asking whether an agent may start

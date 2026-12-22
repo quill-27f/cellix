@@ -2,6 +2,29 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.39.2] - 2026-12-22
+
+Before you update:
+- **Known limitation: read a request before you press.** When a hidden Desktop window or workspace comes to the front with a request on it, its buttons work at once, so read before you press. A button still answers only the request it shows, with the button you see. Planned for 0.40.
+- **Known limitation: a long command is shown cut.** A card asking whether an agent may start a long command shows it cut with "…", keeping its start and its end, and a command of several lines shows its first with how many more it has. Allow still works on it. A later version shows the whole command.
+
+### Changed
+- **Notifications opens a request; it no longer answers it.** In the terminal's Notifications and on Desktop's Notifications page, a row that asks something now has **Go to Tab** instead of **Allow** and **Deny**. It opens the request's own card, which answers it, and says so if the request has gone. A window of 0.39.0 can't answer from its list either: the workspace refuses. Why: a list can't yet show which request you saw, so a row that changed under the pointer just before a press could approve another agent's request. Answering from the list returns in 0.40, once Cellix can prove which request the row showed and that it stood long enough to be read.
+
+### Fixed
+- **Two agents asking to start the same name each get their own card.** Allow on one never starts the other, nor a later request under that name. The question's number comes from the workspace's server. A Cellix of before 0.39.2 still running a folder can't tell two such cards apart: its card says so and answers nothing until it's restarted.
+- **A card answers only the question it showed.** The card asking whether an agent may start another, and an ACP agent's permission card, take no press when another question came in its place since the window last showed it, and a press takes the button the window showed where you pressed, even if the window was resized since. After a resize, or once a menu or Notifications that stood over a card has gone, the card waits until it shows again. A press on a question that has just appeared waits 300 ms, as dialogs do. Allow on a card that wasn't all in view, cut short by the window's edge or partly under another card, does nothing and says to make the window larger or answer what covers it; Deny works wherever it shows whole. Words a card cuts short are marked with "…" in every terminal, with or without pictures, and a press grants nothing if the card's words didn't show as it laid them out. A tab or other control character in a command shows as a mark (⇥, ␛), and a card too narrow to show 24 columns of its title asks you to make the window larger before Allow works.
+- **Go to Tab on a request waiting behind another says so.** It opens the request in front and says which one comes first, rather than showing another's card without a word. Every window shows waiting requests in the order they were asked, and a card stays up until the workspace has taken your answer.
+- **Allow never means "always".** An ACP agent that offers only to allow, or deny, for good gets a button saying **Always Allow** or **Always Deny**, and plain Allow and Deny are shown only when the agent offers them. Each ask is numbered by Cellix, so an agent reusing a request number, or starting again in the same tab, can't have an old answer taken for the new one.
+- **A press on a Notifications row or a workspace card acts on what you saw, or on nothing.** A row or card that moved or changed under the pointer just before the press is left alone, and the status bar says so. Dismiss and a card's Stop wait 300 ms after another row comes under them.
+- **An agent's write no longer erases your saved change.** When an agent that writes files through Cellix (an ACP agent) had read a file and the file changed before it wrote, as when you saved it while its Allow card waited, its write replaced your change. The write is now refused and the agent is told to read the file again. Agents in a terminal tab write files themselves and aren't covered.
+- **Review and To-dos act on the row you saw.** Keep and Discard in Review, and every press in To-dos, act on the change or the to-do the window showed where you pressed. If the list has just moved under the pointer, the press does nothing. **Clear done** takes only the finished to-dos you have seen.
+- **An open to-do's finished sub-tasks fold away** under **Show 1 done**, so what's left is what you see.
+- **Closing a remote document takes its comments out of the Comments tab**, and says how many unsent ones it keeps.
+- **Desktop's browser:** you can click and type in the Extensions panel's link box, an empty tab no longer looks as if it's loading, and the loading line stays inside the address box.
+- **Closing a workspace in Desktop lets its Cellix end.** One still writing to its window as it closed could stay running.
+- **A narrow window with a list open over the file** shows the pane's icons at its left again, draws the whole line under its tabs, and its hide button hides the list, not the pane under it.
+
 ## [0.39.1] - 2026-12-22
 
 ### Fixed

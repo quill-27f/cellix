@@ -85,6 +85,9 @@ case $task in
     python3 -IB harness/test_cef.py || exit $?
     python3 -IB harness/live/test_scene_home.py || exit $?
     python3 -IB harness/test_githooks.py || exit $?
+    # CI proves features by the commands verify does (0.39.0's CI didn't, and failed).
+    python3 -IB harness/test_ci_parity.py || exit $?
+    python3 -I harness/ci_parity.py || exit $?
     python3 -IB harness/test_guard_reap.py || exit $?
     python3 -IB harness/test_guard_queue.py || exit $?
     bash harness/linux/test-check.sh || exit $?
@@ -114,9 +117,8 @@ case $task in
     # target/debug/cellix, which has to be the version Desktop is: built here first.
     own_cache
     guard build cargo build -q -p cellix || exit $?
-    guard desktop sh -c 'cargo fmt --manifest-path desktop/Cargo.toml --all --check &&
-      cargo clippy --manifest-path desktop/Cargo.toml --locked --all-targets --features cli-smoke -- -D warnings &&
-      cargo test --manifest-path desktop/Cargo.toml --locked --features cli-smoke' ;;
+    # The same script CI's desktop job runs (harness/ci_parity.py).
+    guard desktop bash harness/desktop-test.sh ;;
   build) guard build cargo build --workspace "$@" ;;
   run)
     guard build cargo build -p cellix || exit $?

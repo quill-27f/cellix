@@ -247,8 +247,10 @@ like. It's offered in the + menu and the Agents tab with the others.
 
 Its tab is a conversation Cellix draws rather than a terminal: type in the box at the foot and
 press Enter to send (Shift+Enter for a new line). Its reply streams in, with each tool call it
-makes, ✓ when done, and its plan. When it asks to edit a file or run a command, a card asks you:
-Deny, Always Allow or Allow, which Notifications offers too. Esc or Stop stops a turn; a message
+makes, ✓ when done, and its plan. When it asks to edit a file or run a command, a card asks you,
+with a button for each answer the agent offers: Deny, Always Allow and Allow, or Always Deny where
+it offers only that. Allow never means always. Its row in Notifications opens this card; it
+doesn't answer it (0.39.2, until 0.40). Esc or Stop stops a turn; a message
 sent meanwhile waits for it. The files it reads and writes go through Cellix, so it sees what you
 haven't saved, its edits show in the open file, and Review lists each turn's changes under its
 name. If it ends, the tab says why, with Start Again. It stops when Cellix does and can't be
@@ -917,8 +919,11 @@ helper that asked goes on, whatever its other helpers finish meanwhile; a plan t
 of the status bar opens **Notifications** above your workspaces, with every workspace's: what
 needs you first, then finished turns and failed runs, each under its workspace, with chips to show only one kind
 or one workspace's, and **Clear finished**. A press on one goes to its workspace and opens it: an
-agent's question brings forward the very tab that asked (**Go to Tab**), and an agent's ask to start
-another, which Cellix itself asks, has **Allow** and **Deny** on its row. What Compass has for you
+agent's question brings forward the very tab that asked (**Go to Tab**), and so does an agent's ask
+to start another, which Cellix itself asks: its card there has **Allow** and **Deny**. In 0.39.2 no
+row in Notifications answers a request itself; that comes back in 0.40, once Cellix can prove which
+request the row showed. A row or card that changed under the pointer just before a press is left
+alone, and the status bar says so. What Compass has for you
 in a tracked project, an open decision or a note to confirm, is listed there too, under the
 project's name, and **Open in Compass** opens its page; it goes once you answer it there. What
 needs you is counted once: the bell and the Notifications tab say all of it, the bar's "An agent

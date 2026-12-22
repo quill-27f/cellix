@@ -33,6 +33,7 @@ struct State {
     back: bool,
     forward: bool,
     busy: bool,
+    first: bool,
     progress: f32,
     secure: bool,
     shortcut: String,
@@ -56,6 +57,71 @@ struct State {
     diagnostics: String,
     preview: bool,
 }
+impl State {
+    /// Whether an agent's action must wait: a page is loading, or this is still the blank page a
+    /// new tab opens on, which the action never takes for the page it asked for. The person's
+    /// toolbar shows only `busy`: a tab that was asked for nothing is not loading.
+    fn waiting(&self) -> bool {
+        self.busy || self.first
+    }
+}
+
+/// Whether a text box inside `pane` has the keyboard.
+fn holds_keys(ctx: &egui::Context, pane: Rect) -> bool {
+    ctx.text_edit_focused()
+        && ctx
+            .memory(|m| m.focused())
+            .and_then(|id| ctx.read_response(id))
+            .is_some_and(|r| pane.intersects(r.rect))
+}
+
+/// What the browser pane does about the keyboard, decided in one place for every text box it
+/// draws, so none can forget to say it holds the keys (#extension link box, 0.39.2).
+#[derive(Default)]
+pub(crate) struct PaneKeys {
+    /// The tab a text box in the pane had the keys in, while one does.
+    held: Option<usize>,
+}
+
+/// What a frame's look at the keyboard asks of the pane.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Keys {
+    /// Nothing: the keys are the page's or the workspace's.
+    Leave,
+    /// A text box in the pane holds them. `unfocus` is set the frame it first does, when
+    /// Chromium must let go of them; a page being typed in is never unfocused otherwise.
+    Hold { unfocus: bool },
+}
+
+impl PaneKeys {
+    /// Looked at once a frame, after the pane is drawn: `open` is whether the pane still is,
+    /// `tab` the tab in front. A box that had the keys when the pane closes or its tab changes
+    /// gives them back, so a stale focus can't hold them from the workspace.
+    pub(crate) fn frame(
+        &mut self,
+        ctx: &egui::Context,
+        pane: Rect,
+        open: bool,
+        tab: usize,
+    ) -> Keys {
+        if self.held.is_some_and(|held| !open || held != tab) {
+            ctx.memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
+            });
+            self.held = None;
+        }
+        if !open || !holds_keys(ctx, pane) {
+            self.held = None;
+            return Keys::Leave;
+        }
+        let unfocus = self.held.is_none();
+        self.held = Some(tab);
+        Keys::Hold { unfocus }
+    }
+}
+
 #[derive(Deserialize)]
 struct Element {
     label: String,
@@ -99,6 +165,7 @@ fn address(text: &str) -> Option<String> {
 
 #[derive(Default)]
 pub struct Browser {
+    keys: PaneKeys,
     pending: Option<drive::Pending>,
     answers: Vec<WireCommand>,
     page: Page,
@@ -402,6 +469,25 @@ impl Browser {
     /// Reserve the pane before the grid requests its columns. Return just
     /// the width used, leaving the rest to the ordinary workspace.
     pub fn show(&mut self, parent: &mut Ui, area: Rect, out: &mut Vec<WireCommand>) -> f32 {
+        let width = self.show_pane(parent, area, out);
+        // One rule for every text box this pane draws, so none can forget to say it holds the
+        // keys: the extensions panel's link box did, and the workspace took them back each frame,
+        // so it could be neither clicked into nor typed in. Chromium lets go of them the frame a
+        // box takes them, as it does for the address and find boxes.
+        let open = self.open && width > 0.;
+        match self.keys.frame(parent.ctx(), area, open, self.index) {
+            Keys::Hold { unfocus } => {
+                self.editing = true;
+                if unfocus && let Some(web) = &self.web {
+                    web.act("unfocus", "");
+                }
+            }
+            Keys::Leave => {}
+        }
+        width
+    }
+
+    fn show_pane(&mut self, parent: &mut Ui, area: Rect, out: &mut Vec<WireCommand>) -> f32 {
         if !self.open || !area.is_positive() {
             return 0.;
         }

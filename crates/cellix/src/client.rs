@@ -105,7 +105,6 @@ impl Space {
         }
     }
 
-    #[cfg(test)]
     pub fn as_local(&self) -> Option<&App> {
         match self {
             Self::Local(app) => Some(app),
@@ -312,6 +311,14 @@ impl Space {
     }
 
     /// What waits in this workspace.
+    /// `key` of one of `inbox_items` as its row carries it: a remote's already does.
+    pub fn listed_key(&self, key: &str) -> String {
+        match self {
+            Self::Local(app) => app.listed_key(key),
+            Self::Remote(_) => key.to_string(),
+        }
+    }
+
     pub fn inbox_items(&self) -> &[Waiting] {
         match self {
             Self::Local(app) => &app.inbox.items,
@@ -340,7 +347,7 @@ impl Space {
 
     pub fn dismiss(&mut self, key: &str) {
         match self {
-            Self::Local(app) => app.inbox.dismiss(key),
+            Self::Local(app) => app.dismiss_listed(key),
             Self::Remote(remote) => {
                 remote.inbox.retain(|item| item.key != key);
                 remote.command(WireCommand::Dismiss(key.to_string()));
@@ -2249,8 +2256,9 @@ impl Remote {
         self.inbox = (summary.inbox.iter())
             .filter_map(|item| waiting_in(item, now))
             .collect();
+        // An older server may still offer to answer from its list: not here, in 0.39.2.
         self.answerable = (summary.inbox.iter())
-            .filter(|item| item.answerable)
+            .filter(|item| item.answerable && crate::above::LISTS_ANSWER)
             .map(|item| item.key.clone())
             .collect();
         // The server can also receive Quit through a command inside its own palette.

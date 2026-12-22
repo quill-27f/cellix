@@ -4275,6 +4275,8 @@ fn pty_agents_start_and_message_each_other_through_the_socket() {
         screen.wait_for("An agent wants to start fake-agent");
         // Allow is the last of the card's buttons, after Always Allow Here.
         screen.wait_for("Always Allow Here");
+        // A card takes no press in its first 300 ms (0.39.2).
+        std::thread::sleep(READ);
         let contents = screen.contents();
         let row = contents
             .lines()
@@ -4483,6 +4485,8 @@ fn agents_keep_talking_after_the_cellix_hangs_up() {
     let started = std::thread::scope(|scope| {
         let starting = scope.spawn(|| agent(&["run", "--name", "lead", lead_path.as_str()]));
         screen.wait_for("Always Allow Here");
+        // A card takes no press in its first 300 ms (0.39.2).
+        std::thread::sleep(READ);
         let contents = screen.contents();
         let row = contents
             .lines()
@@ -4615,6 +4619,8 @@ fn pty_an_agent_that_puts_its_name_aside_starts_one_of_the_persons() {
     let started = std::thread::scope(|scope| {
         let starting = scope.spawn(|| agent(&["run", "--name", "lead", starter.as_str()]));
         screen.wait_for("Always Allow Here");
+        // A card takes no press in its first 300 ms (0.39.2).
+        std::thread::sleep(READ);
         let contents = screen.contents();
         let row = contents
             .lines()
@@ -10917,6 +10923,8 @@ fn pty_an_acp_agent_is_started_asked_and_allowed_in_its_tab() {
     screen.wait_for("Enter to send");
     screen.send(b"please edit the notes\r");
     screen.wait_for("wants to edit notes.txt");
+    // A card takes no press in its first 300 ms (0.39.2).
+    std::thread::sleep(READ);
     let contents = screen.contents();
     let (row, line) = contents
         .lines()

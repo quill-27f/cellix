@@ -3392,8 +3392,10 @@ hasn't begun or was left when the turn ended, and the attention colour's dot on 
 card asks about. A permission is a card over the status line, as the consent card is: "Codex wants
 to edit README.md" (the tool call's title, its first letter made small where it starts with a
 word; "wants to: `cargo test`" where it doesn't), a word on what it means, and Deny, Always Allow
-(where the agent offers it) and Allow, Allow filled; its row in Notifications has Allow and Deny
-too. Sign-in is the same card with the agent's ways as its buttons. The status line under it starts
+(where the agent offers it) and Allow, Allow filled, each shown only where the agent offers
+exactly that option, and Always Deny in Deny's place where it offers only a permanent no: Allow
+never stands in for always (0.39.2). Its row in Notifications opens the tab, as an agent's own
+question's does, and doesn't answer it (`above::LISTS_ANSWER`, until 0.40). Sign-in is the same card with the agent's ways as its buttons. The status line under it starts
 in the marks' column whatever its state, says what's going on in the words' colour and the keys for
 it quietly, in parts that fit: "Working · 1 message waits · <1m · Esc to stop" with a quiet Stop,
 "Enter to send · Shift+Enter for a new line" when ready, "Ended" with Start Again filled, the one way
@@ -3548,8 +3550,12 @@ a parent's children go the same way under it, and `cellix todo list` lists them 
 
 One level of sub-tasks: a parent's state is its children's — done when all are, in progress when
 any is, to do when none is — and its own state is ignored while it has children. A press on its
-box groups them; a done child under an unfinished parent stays visible. Done top-level groups
-fold under "Show N done", and Clear done takes only those.
+box groups them. Done top-level groups fold under "Show N done", and Clear done takes only
+those. Under an unfinished parent its open children show, and its finished ones fold under a
+chip of their own after them, one level in, closed at first and kept open or closed as the
+list's is while Cellix runs; the parent keeps its count, the chip has no Clear done, and
+`cellix todo list` still lists every child (0.39.2: a long-running parent's ticks hid what was
+left).
 
 The view: what is under way first, then what is to do, and done folded away. A mark is one 16 px
 column where there are pictures and the glyphs ☐ / ◐ / ☑ on cells; the marks start on the
@@ -4487,8 +4493,16 @@ workspace, with the bar at the foot still under it (approved in Claude Design, b
   Tab, Open Plan, Show Session, Open Thread, See Failures) and an × to let it go. An agent's own
   question is answered in its own dialog, so its row goes to the very tab that asked, found by the
   session its news came from (two Claude Code tabs went to the first of that name); Cellix's own
-  question, one agent's leave to start another, has Allow, the accent, and Deny on its row
-  instead, which answer the card in front as its buttons do (to-do 63). An ask let go with its ×
+  question, one agent's leave to start another, goes to its card the same way. In 0.39.2 no row
+  answers a request (`above::LISTS_ANSWER`): a list can't yet prove on the wire which request the
+  person saw, so a row that changed just before a press could approve another, and the server
+  refuses an Answer from any list, an older window's too. Answering from the lists comes back in
+  0.40 with the request's id, the frame shown and the time it stood, negotiated both ways. A press
+  on a row or a card goes by the frame the window showed (`crate::rows_shown`): the line under the
+  pointer must show the same row now, else nothing happens and the status bar says so, and Dismiss
+  and Stop wait `DIALOG_ARM` after another row came under them. A consent card's key carries the
+  number its queue gave it (`start:name#N`), which the window's answer carries back and the broker
+  compares with the card in front (to-do 63; 0.39.2). An ask let go with its ×
   stays out until that ask is over. A press on
   the row or its action puts the layer away and opens the thing in its workspace, as the inbox
   row did. Empty, it says what would come there, with Notification Settings and Start an Agent.

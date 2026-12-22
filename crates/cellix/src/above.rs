@@ -392,8 +392,9 @@ pub enum Hit {
     Back,
     /// A card's main button, or the card: open the workspace, or resume it.
     Open(usize),
-    /// A card's other button: stop an open workspace, or let go of one that isn't open.
-    Stop(usize),
+    /// A card's other button: stop an open workspace, or let go of one that isn't open. It
+    /// names the card it was drawn on, which it acts on only while that's unchanged.
+    Stop(CardRow),
     New,
     /// What a press on All projects lands on.
     Compass(compass_view::Hit),
@@ -402,13 +403,169 @@ pub enum Hit {
     Chooser,
     Place(Option<PathBuf>),
     ClearFinished,
-    /// A notification, by its place in `Shown::rows`: go there and open it.
-    Attend(usize),
+    /// A notification, by the row it was drawn on: go there and open it.
+    Attend(Row),
     /// Allow (true) or Deny on Cellix's own question, answered on its row.
-    Answer(usize, bool),
-    Dismiss(usize),
+    Answer(Row, bool),
+    Dismiss(Row),
     Settings,
     StartAgent,
+}
+
+impl Hit {
+    /// Whether it's on one of the rows the layer lists: a notification or a card.
+    pub fn on_row(&self) -> bool {
+        matches!(
+            self,
+            Hit::Open(_) | Hit::Stop(_) | Hit::Attend(_) | Hit::Answer(..) | Hit::Dismiss(_)
+        )
+    }
+
+    /// Whether it approves, removes or stops something: it takes a press only on a row that
+    /// has stood `DIALOG_ARM`.
+    pub fn armed(&self) -> bool {
+        matches!(self, Hit::Stop(_) | Hit::Answer(..) | Hit::Dismiss(_))
+    }
+}
+
+/// A notification as a press on it names it: by its workspace and key, and by what it said
+/// when it was drawn. A press acts on it only while it's there and says the same; a row added
+/// or gone just before never takes a press meant for another (claude-5, for 0.39.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub root: PathBuf,
+    pub key: String,
+    pub seen: u64,
+}
+
+impl Row {
+    pub fn of(row: &Listed) -> Row {
+        let item = &row.item;
+        let seen = said_hash(&[
+            &row.root.to_string_lossy(),
+            &item.key,
+            &format!("{:?}", item.kind),
+            &item.title,
+            &item.detail,
+            if row.answerable { "answerable" } else { "" },
+        ]);
+        Row {
+            root: row.root.clone(),
+            key: item.key.clone(),
+            seen,
+        }
+    }
+
+    /// The row in `rows` this names, as it is now: None if it's gone or says something else.
+    pub fn in_list<'a>(&self, rows: &'a [Listed]) -> Option<&'a Listed> {
+        (rows.iter()).find(|row| row.root == self.root && Row::of(row) == *self)
+    }
+}
+
+/// A workspace's card as its Stop names it: by its folder, and by what Stop would do there
+/// and who it would stop, as drawn. What an agent is doing changes as it works, so it isn't
+/// part of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CardRow {
+    pub root: PathBuf,
+    pub seen: u64,
+}
+
+impl CardRow {
+    pub fn of(card: &Card) -> CardRow {
+        let mut said: Vec<String> = vec![
+            card.root.to_string_lossy().into_owned(),
+            format!("{} {}", card.index.is_some(), card.resume),
+        ];
+        said.extend(card.agents.iter().map(|agent| agent.name.clone()));
+        let said: Vec<&str> = said.iter().map(String::as_str).collect();
+        CardRow {
+            root: card.root.clone(),
+            seen: said_hash(&said),
+        }
+    }
+
+    /// The card in `cards` this names, as it is now: None if it's gone or changed.
+    pub fn in_cards<'a>(&self, cards: &'a [Card]) -> Option<&'a Card> {
+        (cards.iter()).find(|card| card.root == self.root && CardRow::of(card) == *self)
+    }
+}
+
+/// A hash of what a row says, the same in every process.
+fn said_hash(parts: &[&str]) -> u64 {
+    (parts.iter()).fold(0xcbf29ce484222325_u64, |hash, part| {
+        (part.bytes().chain([0xff])).fold(hash, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+        })
+    })
+}
+
+/// Whether Notifications' rows answer what they list, with Allow and Deny. Not in 0.39.2: a
+/// list can't yet prove on the wire which request the person saw, so its rows open the
+/// request's own card instead, in the terminal and on Desktop's page alike, and the server
+/// refuses an Answer from any list, an older window's too. Answering from the lists comes back
+/// in 0.40, with the request's id, proof of the frame shown and the time it stood (claude-5,
+/// with the person's yes).
+pub const LISTS_ANSWER: bool = false;
+
+/// What the person is told when a press names a row that's gone or changed.
+pub const CHANGED: &str = "Nothing was done: that row changed just before the press";
+
+/// What the person is told when a press lands on a row that came under it too lately to have
+/// been read.
+pub const JUST_MOVED: &str =
+    "Nothing was done: that row just moved there. Press again once you've read it";
+
+/// A row of the layer, as what keeps which row stood where names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Named {
+    Note(Row),
+    Card(CardRow),
+}
+
+/// What one line of the screen shows of the layer's rows: each row on it by where it starts
+/// and how wide it is, which row, and which of its lines. Cards stand side by side.
+pub type Line = Vec<(u16, u16, Named, u16)>;
+
+/// How a press on the layer's rows goes, against what the window showed (`rows_shown`).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Pressed {
+    /// Not on a row, or on the row the person saw, unchanged, standing long enough.
+    Act,
+    /// On a row that isn't what the window showed there: say `CHANGED`.
+    Changed,
+    /// On the row the window showed, come there too lately: say `JUST_MOVED`.
+    JustMoved,
+}
+
+/// Whether a press at `(x, y)` may act: `fresh` is the layer laid out now, `shown` what the
+/// window showed of it, and `armed` whether what the press would do approves, removes, stops
+/// or starts something, which waits until the row has stood `arm`.
+pub fn pressed(
+    fresh: &Laid,
+    shown: Option<(&Line, std::time::Instant)>,
+    (x, y): (u16, u16),
+    (now, arm, armed): (std::time::Instant, std::time::Duration, bool),
+) -> Pressed {
+    let on = |line: &Line| {
+        (line.iter())
+            .find(|(at, wide, ..)| x >= *at && x < at + wide)
+            .cloned()
+    };
+    let now_there = fresh.lines().into_iter().find(|(at, _)| *at == y);
+    let now_there = now_there.and_then(|(_, line)| on(&line));
+    let was = shown.and_then(|(line, since)| Some((on(line)?, since)));
+    match (now_there, was) {
+        (None, None) => Pressed::Act,
+        (Some(now_there), Some((was, since))) if now_there == was => {
+            if armed && !crate::rows_shown::stood(since, now, arm) {
+                Pressed::JustMoved
+            } else {
+                Pressed::Act
+            }
+        }
+        _ => Pressed::Changed,
+    }
 }
 
 /// The ink a tab is laid out with: it draws where it has a grid, and notes where its controls
@@ -424,6 +581,9 @@ struct Ink<'g> {
     area: Rect,
     top: u16,
     spots: Vec<(Rect, Hit)>,
+    /// Each line a row shows on: its y, where the row starts and its width, which row, and
+    /// which of its lines.
+    marks: Vec<(u16, u16, u16, Named, u16)>,
 }
 
 /// The size of a pill's verb, of the words'.
@@ -582,6 +742,15 @@ impl Ink<'_> {
         let on = self.hover.is_some_and(|(hx, hy)| rect.contains(hx, hy));
         self.spots.push((rect, hit));
         on
+    }
+
+    /// Notes the lines a row takes on screen, and which row it is.
+    fn mark(&mut self, (x, r): (u16, u16), (w, rows): (u16, u16), named: &Named) {
+        for line in 0..rows {
+            if let Some(y) = self.y(r + line) {
+                self.marks.push((y, x, w, named.clone(), line));
+            }
+        }
     }
 
     /// The rows `from` to `to` of a tab on screen, in fractions, cut to what shows.
@@ -793,7 +962,7 @@ pub fn draw(
     area: Rect,
     (layer, shown): (&Layer, &Shown),
     (theme, measure): (&Theme, &dyn Measure),
-) -> (Vec<(Rect, Hit)>, u16) {
+) -> Laid {
     let mut grid = grid;
     let sheet = sheet(area);
     if let Some(grid) = grid.as_deref_mut() {
@@ -812,6 +981,7 @@ pub fn draw(
         area: row,
         top: 0,
         spots: Vec::new(),
+        marks: Vec::new(),
     };
     tab_row(&mut ink, layer, shown);
     spots.append(&mut ink.spots);
@@ -839,6 +1009,7 @@ pub fn draw(
         area: body,
         top: layer.top(),
         spots: Vec::new(),
+        marks: Vec::new(),
     };
     let rows = match layer.tab {
         Tab::Workspaces => workspaces(&mut ink, (x, right), shown.cards),
@@ -871,6 +1042,7 @@ pub fn draw(
         }
     };
     spots.append(&mut ink.spots);
+    let marks = std::mem::take(&mut ink.marks);
     if let Some(grid) = grid
         && !measure.in_cells()
     {
@@ -882,7 +1054,32 @@ pub fn draw(
         );
         crate::app::sheet_edge(grid, bounds, theme.activity.bg, theme.border);
     }
-    (spots, rows)
+    Laid { spots, rows, marks }
+}
+
+/// The layer laid out: where its controls are, how many rows the tab in front has, and where
+/// each row stands and what it shows, for what keeps which row stood where.
+#[derive(Default)]
+pub struct Laid {
+    pub spots: Vec<(Rect, Hit)>,
+    pub rows: u16,
+    marks: Vec<(u16, u16, u16, Named, u16)>,
+}
+
+impl Laid {
+    /// What each line of the screen shows of the rows, top down, for `RowsShown::drew`.
+    pub fn lines(&self) -> Vec<(u16, Line)> {
+        let mut lines: Vec<(u16, Line)> = Vec::new();
+        for (y, x, w, named, line) in &self.marks {
+            let entry = (*x, *w, named.clone(), *line);
+            match lines.iter_mut().find(|(at, _)| at == y) {
+                Some((_, on)) => on.push(entry),
+                None => lines.push((*y, vec![entry])),
+            }
+        }
+        lines.sort_by_key(|(y, _)| *y);
+        lines
+    }
 }
 
 /// What a tab says after its name: how many workspaces, what needs the person, or what waits;
@@ -1237,6 +1434,7 @@ fn draw_card(ink: &mut Ink, (left, r, w, h): (u16, u16, u16, u16), card: &Card, 
     let theme = ink.theme;
     let right = left + w;
     let on = ink.spot((left, r), (w, h), Hit::Open(index));
+    ink.mark((left, r), (w, h), &Named::Card(CardRow::of(card)));
     let fill = card_ground(theme);
     let line = if card.here {
         mix(theme.text.bg, theme.accent, 0.55)
@@ -1348,7 +1546,7 @@ fn draw_card(ink: &mut Ink, (left, r, w, h): (u16, u16, u16, u16), card: &Card, 
         main_at.saturating_sub(1),
     );
     ink.button((main_at, foot), main, true, Hit::Open(index));
-    ink.button((other_at, foot), other, false, Hit::Stop(index));
+    ink.button((other_at, foot), other, false, Hit::Stop(CardRow::of(card)));
     ink.ground = saved;
 }
 
@@ -1516,8 +1714,8 @@ fn notifications(ink: &mut Ink, (x, right): (u16, u16), layer: &Layer, shown: &S
                 ink.chip((end + 0.8, r), "you are here", theme.accent, false);
             }
             r += 1;
-            for (index, row) in group {
-                notification(ink, (x, r, right), (*index, *row), shown.now);
+            for (_, row) in group {
+                notification(ink, (x, r, right), row, shown.now);
                 r += 2;
             }
             r += 1;
@@ -1595,17 +1793,14 @@ fn filter_chip(
 
 /// One notification: its mark, what happened and where, how long ago; under the pointer, the
 /// button that says what a press does, and an × to let it go.
-fn notification(
-    ink: &mut Ink,
-    (x, r, right): (u16, u16, u16),
-    (index, row): (usize, &Listed),
-    now: Instant,
-) {
+fn notification(ink: &mut Ink, (x, r, right): (u16, u16, u16), row: &Listed, now: Instant) {
     use cellix_render::{RegionKind, region};
     let start = ink.grid.as_deref().map_or(0, Grid::painted_so_far);
     let theme = ink.theme;
     let item = &row.item;
-    let on = ink.spot((x, r), (right - x, 2), Hit::Attend(index));
+    let named = Row::of(row);
+    let on = ink.spot((x, r), (right - x, 2), Hit::Attend(named.clone()));
+    ink.mark((x, r), (right - x, 2), &Named::Note(named.clone()));
     if on && let Some((from, to)) = ink.rows(f32::from(r) - 0.12, f32::from(r) + 1.92) {
         let bounds = Bounds::cells(
             f32::from(x) - 1.0,
@@ -1634,7 +1829,7 @@ fn notification(
         // button's end is where the × would end.
         let lasting = item.kind == Kind::Compass;
         let close = right.saturating_sub(2);
-        let on_close = !lasting && ink.spot((close, r), (3, 1), Hit::Dismiss(index));
+        let on_close = !lasting && ink.spot((close, r), (3, 1), Hit::Dismiss(named.clone()));
         if !lasting
             && let Some(y) = ink.y(r)
             && let Some(grid) = ink.grid.as_deref_mut()
@@ -1655,17 +1850,22 @@ fn notification(
         if row.answerable {
             let deny = ink.button_width("Deny");
             let deny_at = close.saturating_sub(deny + 1);
-            ink.button((deny_at, r), "Deny", false, Hit::Answer(index, false));
+            ink.button(
+                (deny_at, r),
+                "Deny",
+                false,
+                Hit::Answer(named.clone(), false),
+            );
             let allow = ink.button_width("Allow");
             let at = deny_at.saturating_sub(allow + 1);
-            ink.button((at, r), "Allow", true, Hit::Answer(index, true));
+            ink.button((at, r), "Allow", true, Hit::Answer(named.clone(), true));
             at.saturating_sub(1)
         } else {
             let action = item.kind.action();
             let wide = ink.button_width(action);
             let end = if lasting { right + 1 } else { close };
             let at = end.saturating_sub(wide + 1);
-            ink.button((at, r), action, false, Hit::Attend(index));
+            ink.button((at, r), action, false, Hit::Attend(named.clone()));
             at.saturating_sub(1)
         }
     } else {
@@ -1712,7 +1912,7 @@ fn notification(
             start,
             RegionKind::ListRow,
             bounds,
-            region::key(("inbox", index, &item.title)),
+            region::key(("inbox", &item.key, &item.title)),
             if on { region::HOVER } else { 0 },
             Some(&item.title),
         );

@@ -69,7 +69,7 @@ use crate::palette::{
 use crate::panels::{MathPanel, SYMBOLS, TablePicker};
 use crate::pdfview::{Hit as PdfHit, PICK_RING, PdfView};
 use crate::rendered::{self, Dialect, Target};
-use crate::review::{Hit, Review};
+use crate::review::{Hit, HunkButton, HunkSeen, Review};
 use crate::search::{self, Field, Search};
 use crate::settings::{SERVERS, Settings, default_server};
 use crate::settings_page::{Control, Found, SettingsPage, Values};
@@ -110,6 +110,8 @@ mod state;
 pub(crate) mod state_surfaces;
 mod status_end;
 mod team;
+#[cfg(test)]
+pub(crate) use team::CARD_JUST_CAME;
 mod todos_form;
 pub mod view;
 mod vscode_ui;
@@ -700,8 +702,9 @@ enum PromptAction {
     RenameTask,
     /// Names a tab of the side pane, by its place there.
     RenameSession(usize),
-    /// Turn down a hunk in Review, with the reason going to the agent.
-    RejectHunk(usize),
+    /// Turn down a hunk in Review, with the reason going to the agent: the hunk as the person
+    /// saw it when they pressed, which the answer acts on only if it's still there unchanged.
+    RejectHunk(HunkSeen),
     /// Turn down the change Claude Code proposed, with the reason going to it.
     RejectProposal,
     NewBranch,
@@ -1390,6 +1393,30 @@ impl Choice {
     }
 }
 
+impl App {
+    /// Forgets what this window was shown of its cards and its page's rows: drawn at another
+    /// size, what it showed stands elsewhere, so a press waits for a frame shown at the new one
+    /// (codex-106's recheck of 0.39.2).
+    pub(crate) fn forget_shown_rows(&mut self) {
+        self.view.consent_shown.get_mut().forget();
+        self.view.ask_shown.get_mut().forget();
+        *self.view.page_rows.get_mut() = crate::rows_shown::RowsShown::default();
+    }
+
+    /// A draw of this window with none of it in sight, as under the layer over the
+    /// workspaces: what it showed is gone, and stands its time again once it shows.
+    pub(crate) fn draw_hidden(&self) {
+        let now = self.clock.now();
+        self.view.draws.borrow_mut().begin(self.shown_on_ack, now);
+    }
+
+    /// The time on this app's clock, and how long a row must stand before a press on it that
+    /// approves, removes or stops something takes: for the layer over the workspaces.
+    pub(crate) fn press_clock(&self) -> (std::time::Instant, std::time::Duration) {
+        (self.clock.now(), self.dialog_arm)
+    }
+}
+
 #[cfg(test)]
 impl App {
     /// Draws this window and has it show what it drew, as its client would by acknowledging
@@ -1402,6 +1429,11 @@ impl App {
             self.dialog_shown(view, number);
         }
         self.dialog_stood();
+    }
+
+    /// What the status bar says now.
+    pub(crate) fn message_for_test(&self) -> String {
+        self.message.borrow().clone()
     }
 
     /// Stops this app's clock where the wall's is now, for a test to move on (`Clock::advance`).
@@ -1519,6 +1551,15 @@ impl DialogDrawn {
 /// ad643bff, 1, 2, 4 and 6). Escape and Cancel answer at once. Browsers wait the same way
 /// before an install or a download is allowed.
 pub(crate) const DIALOG_ARM: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// What a hunk's button says when the hunk it showed isn't there as shown any more: nothing
+/// is done, and the list drawn again is the fresh one.
+const HUNK_CHANGED: &str =
+    "That change moved or changed before your press: nothing done, look again";
+
+/// What it says when a different hunk came under it less than `DIALOG_ARM` ago.
+const HUNK_JUST_MOVED: &str =
+    "That change just moved there: nothing done, press again once you've read it";
 
 /// A dialog's buttons shown, as (index, cells, x, y), with the one picked.
 type DialogLayout = (Vec<(usize, String, u16, u16)>, Option<usize>);
@@ -4165,6 +4206,22 @@ impl App {
             ) => at,
             _ => return,
         };
+        // Opened on the to-do the row showed, or none: a menu is no button the row draws, so
+        // it asks only that the row shows the same to-do.
+        let words = crate::todos::Hit::Words { at };
+        let now = self.todos.row_seen(area, y);
+        let shown = self.todo_row_shown(y);
+        if !shown
+            .zip(now)
+            .is_some_and(|(seen, now)| seen.holds(&now, words))
+        {
+            self.todos.reload(self.workspace.root());
+            self.say(
+                "The to-dos changed as you pressed, so nothing was done. Press the one you mean \
+                 in the list as it is now.",
+            );
+            return;
+        }
         let Some(item) = self.todos.items.get(at) else {
             return;
         };
@@ -4191,10 +4248,103 @@ impl App {
         self.show_menu((x, y + 1), items);
     }
 
+    /// Notes what the To-dos list's rows show in this draw, and the buttons drawn on them,
+    /// which the window shows now or when its client says it has (`crate::rows_shown`).
+    fn note_todo_rows(&self, area: Rect) {
+        let measure = self.view.measure.clone();
+        let rows = self
+            .todos
+            .rows_drawn(area, self.view.hover, measure.as_ref());
+        let rows = rows
+            .into_iter()
+            .map(|(y, seen, buttons)| (y, crate::todos::Shown(seen), buttons))
+            .collect();
+        let draws = self.view.draws.borrow();
+        self.view.todo_rows.borrow_mut().drew_with(&draws, rows);
+    }
+
+    /// What the row at `y` showed on the window, if a press made at `x` as `hit` still acts
+    /// on it: the button it found was in the frame shown there (the ×, + and Give are drawn
+    /// only under the pointer), the row shows the same to-do, as far as `hit` depends on it,
+    /// and for a press that ticks, removes or gives it, has shown that to-do `DIALOG_ARM`. An
+    /// agent adds and removes to-dos while the person looks, and a row added or removed
+    /// above moves the others: by the row's place alone, a press meant for one acted on its
+    /// neighbour. Otherwise nothing is done, the person is told, and the list as it stands is
+    /// drawn.
+    fn todo_press_holds(
+        &mut self,
+        area: Rect,
+        (x, y): (u16, u16),
+        hit: crate::todos::Hit,
+    ) -> Option<crate::todos::RowSeen> {
+        use crate::todos::{Button, Hit};
+        let now = self.todos.row_seen(area, y);
+        let shown = {
+            let draws = self.view.draws.borrow();
+            let mut rows = self.view.todo_rows.borrow_mut();
+            let row = rows.at(&draws, y).is_some();
+            // A button other than the one found now was there, as the row's words were where
+            // Give stands under the pointer: the one pressed wasn't showing.
+            let pressed = rows.pressed(&draws, x, y);
+            let pressed = pressed.filter(|(_, button, _)| Some(*button) == Button::of(hit));
+            (row, pressed.map(|(seen, _, since)| (seen.0.clone(), since)))
+        };
+        match (now, shown) {
+            (Some(now), (_, Some((seen, since)))) if seen.holds(&now, hit) => {
+                let acts = matches!(hit, Hit::Box { .. } | Hit::Remove { .. } | Hit::Give { .. });
+                let stood = crate::rows_shown::stood(since, self.clock.now(), self.dialog_arm);
+                if acts && !stood {
+                    self.say(
+                        "That row has just changed, so nothing was done. Press again if it's \
+                         the to-do you mean.",
+                    );
+                    return None;
+                }
+                Some(seen)
+            }
+            // The row was there and the same, but not that button: it comes under the pointer.
+            (Some(_), (true, None)) => {
+                self.say("That button wasn't showing yet, so nothing was done. Press it again.");
+                None
+            }
+            _ => {
+                self.todos.reload(self.workspace.root());
+                self.say(
+                    "The to-dos changed as you pressed, so nothing was done. Press the one you \
+                     mean in the list as it is now.",
+                );
+                None
+            }
+        }
+    }
+
+    /// What row `y` of the To-dos list showed on the window: for the menu a right click
+    /// opens, which needs no button of its own.
+    fn todo_row_shown(&self, y: u16) -> Option<crate::todos::RowSeen> {
+        let draws = self.view.draws.borrow();
+        let mut rows = self.view.todo_rows.borrow_mut();
+        rows.at(&draws, y).map(|(shown, _)| shown.0.clone())
+    }
+
+    /// Clears the done to-dos `ids`, those the fold stood for as drawn, and none finished
+    /// since, which the person hasn't seen go under it.
+    fn clear_seen_done(&mut self, ids: &[String]) -> std::io::Result<()> {
+        use cellix_review::todos as store;
+        let root = self.workspace.root().to_path_buf();
+        for id in ids {
+            if self.todos.items.iter().any(|item| item.id == *id) {
+                store::remove(&root, id)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Takes a press in the To-dos view: a box ticks or unticks what it marks, the words open
     /// the to-do's dialog, its × removes it, the fold opens or closes the done items, Clear
-    /// done empties them, and the add control opens the dialog for a new one.
+    /// done empties them, and the add control opens the dialog for a new one. A press on a
+    /// to-do's row acts only on the to-do the row was drawn with (`todo_press_holds`).
     fn click_todos(&mut self, x: u16, y: u16) {
+        use crate::todos::Hit;
         use cellix_review::todos::{self as store, State};
         let Some(area) = self.sidebar_area() else {
             return;
@@ -4205,6 +4355,15 @@ impl App {
         // itself was the box's before it came here.
         let Some(hit) = hit else {
             return;
+        };
+        // A press on a row's button, or Clear done, acts on what the frame shown had there.
+        let seen = if matches!(hit, Hit::Fold | Hit::Add) {
+            None
+        } else {
+            let Some(seen) = self.todo_press_holds(area, (x, y), hit) else {
+                return;
+            };
+            Some(seen)
         };
         let root = self.workspace.root().to_path_buf();
         match hit {
@@ -4277,8 +4436,23 @@ impl App {
                 self.todos.done_open = !self.todos.done_open;
                 return;
             }
+            crate::todos::Hit::ChildFold { at } => {
+                // Opened or closed for the parent the chip was drawn under.
+                let Some(item) = self.todos.items.get(at) else {
+                    return;
+                };
+                let id = item.id.clone();
+                if !self.todos.children_done_open.remove(&id) {
+                    self.todos.children_done_open.insert(id);
+                }
+                return;
+            }
             crate::todos::Hit::Clear => {
-                if let Err(e) = store::clear_done(&root) {
+                let ids = match seen {
+                    Some(crate::todos::RowSeen::Fold(ids)) => ids,
+                    _ => Vec::new(),
+                };
+                if let Err(e) = self.clear_seen_done(&ids) {
                     self.say(format!("Could not clear the done to-dos: {e}"));
                     return;
                 }
@@ -6286,11 +6460,12 @@ impl App {
     }
 
     fn action_at(&self, x: u16, y: u16) -> Option<Command> {
-        if self.show_pane().is_some_and(|cell| cell.contains(x, y)) {
+        let shown = |cell: &Rect| cell.contains(x, y) && !self.under_drawer(*cell);
+        if self.show_pane().is_some_and(|cell| shown(&cell)) {
             return Some(Command::TogglePanel);
         }
         let actions = self.pane_actions();
-        let found = actions.into_iter().find(|(cell, ..)| cell.contains(x, y));
+        let found = actions.into_iter().find(|(cell, ..)| shown(cell));
         found.map(|(_, _, command, _)| command)
     }
 
@@ -6345,12 +6520,30 @@ impl App {
     }
 
     fn draw_pane_actions(&self, grid: &mut Grid) {
+        self.draw_actions(grid, false);
+    }
+
+    /// Whether a drawer open over the file covers `cell`: an icon there is neither drawn nor
+    /// pressed. At 70 columns the pane's toggle stood on the drawer's own hide button, unseen,
+    /// and took its press, so the agent's pane went instead of the drawer (0.39.2).
+    fn under_drawer(&self, cell: Rect) -> bool {
+        self.in_drawer()
+            && self.sidebar_frame().is_some_and(|frame| {
+                cell.x < frame.right()
+                    && frame.x < cell.right()
+                    && cell.y < frame.bottom()
+                    && frame.y < cell.bottom()
+            })
+    }
+
+    /// The icons, or with `drawer_open` those the drawer over the file leaves in view.
+    fn draw_actions(&self, grid: &mut Grid, drawer_open: bool) {
         let ground = self.action_ground(grid);
         let theme = &self.view.theme;
         // The button that shows a hidden pane stands just where the one that hides it does,
         // half a column left of its cell's middle, with that button's chip: the window with
         // its side in outline, or its foot when the pane stands under the file.
-        if let Some(cell) = self.show_pane() {
+        if let Some(cell) = (self.show_pane()).filter(|c| !drawer_open || !self.under_drawer(*c)) {
             let hovered = self.view.hover.is_some_and(|h| cell.contains(h.0, h.1));
             grid.fill(cell, ground);
             if hovered {
@@ -6379,10 +6572,13 @@ impl App {
             let mark = Rect::new(cell.x, cell.y, 2, 1);
             toolbar::draw_icon(grid, (icon, ACTION_ICON), mark, color, ground);
         }
-        let actions = self.pane_actions();
+        let mut actions = self.pane_actions();
         // Words for every action or letters for every one, by the strip's spans.
         let words = (actions.iter().map(|a| a.0.w))
             .eq(cellix_components::console::ACTION_SPANS.iter().copied());
+        if drawer_open {
+            actions.retain(|(cell, ..)| !self.under_drawer(*cell));
+        }
         for (cell, icon, command, _) in actions {
             let hovered = self.view.hover.is_some_and(|h| cell.contains(h.0, h.1));
             let on = self.action_on(command);
@@ -6688,6 +6884,7 @@ impl App {
                 // What was drawn at the old size no longer stands where keys and presses
                 // would find it: they wait for the dialog drawn at this one.
                 self.forget_dialog_layouts();
+                self.forget_shown_rows();
                 self.dock.docked = self.docked();
                 self.agents.docked = self.docked();
             }
@@ -10535,6 +10732,25 @@ impl App {
         }
     }
 
+    /// The number of this window's last draw.
+    pub(crate) fn draw_number(&mut self) -> u64 {
+        self.view.draws.borrow().number()
+    }
+
+    /// Draw `number` of this window made a frame, or none since nothing visible changed.
+    pub(crate) fn draw_made(&mut self, number: u64, frame: bool) {
+        self.view.draws.borrow_mut().made(number, frame);
+    }
+
+    /// Window `view` shows draw `number`, its client having acknowledged the frame made from
+    /// it: a press on its rows goes by what that draw drew (`crate::rows_shown`).
+    pub(crate) fn draw_shown(&mut self, view: view::ViewId, number: u64) {
+        self.with_view(view, |app| {
+            let now = app.clock.now();
+            app.view.draws.borrow_mut().shown(number, now);
+        });
+    }
+
     /// `view`'s window has acknowledged a frame with the dialog layout numbered `number`:
     /// that's the one it shows, and keys and presses answer against it.
     pub(crate) fn dialog_shown(&mut self, view: view::ViewId, number: u64) {
@@ -11069,6 +11285,7 @@ impl App {
                     let comments = self.comments.lock().map(|c| c.clone()).unwrap_or_default();
                     review.suggested.replace(self.suggestions());
                     review.draw(grid, stretch(self.main_area()), None, theme, &comments);
+                    self.note_hunks_drawn(review);
                 }
             }
             Looked::Task => {
@@ -12403,10 +12620,14 @@ impl App {
                 }
                 Ok(())
             }
-            PromptAction::RejectHunk(hunk) => {
-                let hunk = *hunk;
-                let note = self.note_rejection(hunk, name);
-                self.reject(hunk, note);
+            PromptAction::RejectHunk(seen) => {
+                match self.review.as_ref().and_then(|r| r.hunk_now(seen)) {
+                    Some(hunk) => {
+                        let note = self.note_rejection(hunk, name);
+                        self.reject(hunk, note);
+                    }
+                    None => self.say(HUNK_CHANGED),
+                }
                 Ok(())
             }
             PromptAction::RejectProposal => {
@@ -17269,6 +17490,13 @@ impl App {
         }
         let panel = self.dock_panel().unwrap_or(screen);
         self.draw_pane_view(grid, (area, screen, panel));
+        // A program's first row is painted the pane's ground from the line down, under what
+        // it drew (`inset_program`), which took the line with it: beside the file
+        // `draw_sheets` draws it again, and under the file this does, or a column of it was
+        // all that showed (0.39.2).
+        if self.dock_under() && !self.view.measure.in_cells() {
+            grid.hairline(self.pane_rule(area), theme.border);
+        }
     }
 
     /// The file and the side pane as sheets on the frame. The pane's first column, which
@@ -19137,7 +19365,12 @@ impl App {
             .and_then(|e| e.buffer.path())
             .map(|p| self.relative(p));
         // Output has no file, so a comment on it shows whatever file is in view.
-        let here = |t: &&Thread| on_output(t) || file.as_ref().is_none_or(|f| *f == t.file);
+        let here = |t: &&Thread| {
+            on_output(t)
+                || file
+                    .as_ref()
+                    .map_or(!self.review_closed(t), |f| *f == t.file)
+        };
         let resolved = self
             .threads
             .iter()
@@ -19185,10 +19418,60 @@ impl App {
         let mut threads: Vec<&Thread> = self
             .threads
             .iter()
-            .filter(|t| !t.resolved && (on_output(t) || file.as_ref().is_none_or(|f| *f == t.file)))
+            .filter(|t| {
+                !t.resolved
+                    && (on_output(t)
+                        || file
+                            .as_ref()
+                            .map_or(!self.review_closed(t), |f| *f == t.file))
+            })
             .collect();
         threads.sort_by_key(|t| t.line);
         threads
+    }
+
+    /// Closing a remote doc's tab hides its comments, so where it had drafts that aren't posted
+    /// the status line says they're kept, and how to send them (the person's report for 0.39.2).
+    fn say_unsent_kept(&mut self, closed: Option<&Path>) {
+        let Some(path) = closed else {
+            return;
+        };
+        let file = self.relative(path);
+        if crate::remote::slug_of(&file).is_none() {
+            return;
+        }
+        let unsent: usize = self
+            .threads
+            .iter()
+            .filter(|t| t.file == file)
+            .map(|t| {
+                usize::from(t.unposted())
+                    + t.replies
+                        .iter()
+                        .filter(|r| r.remote.as_ref().is_some_and(|r| r.unposted()))
+                        .count()
+            })
+            .sum();
+        match unsent {
+            0 => {}
+            1 => self.say("1 unsent comment kept: open the review again to send it"),
+            n => self.say(format!(
+                "{n} unsent comments kept: open the review again to send them"
+            )),
+        }
+    }
+
+    /// Whether `thread` is a comment on a remote doc whose review is closed: with no file in
+    /// view the Comments tab lists every file's comments, but a remote doc's go with its tab
+    /// (the person's report for 0.39.2). They are kept, not ended: reopening the doc shows
+    /// them again, and End Review is what takes them away.
+    fn review_closed(&self, thread: &Thread) -> bool {
+        crate::remote::slug_of(&thread.file).is_some()
+            && !self
+                .editors
+                .iter()
+                .filter_map(|e| e.buffer.path())
+                .any(|p| self.relative(p) == thread.file)
     }
 
     fn thread_hit(&mut self, hit: ThreadHit) {
@@ -20801,6 +21084,43 @@ impl App {
             .filter(|_| self.dock.showing(Front::Session))
     }
 
+    /// The request that waits under inbox `key` now, where one does: the ACP ask's own id. A
+    /// consent card's key carries its number itself (`team_core::card_key`).
+    fn request_under(&self, key: &str) -> Option<String> {
+        let index = self.acp_asking(key)?;
+        let tab = self.dock.sessions[index].acp.as_ref()?;
+        tab.acp.session.ask.as_ref().map(crate::acp::Ask::request)
+    }
+
+    /// `key` as a row carries it, to windows and back: with the request it stands for, where
+    /// it stands for one, so a press sent back for one request never answers the next come
+    /// under the same key (0.39.2).
+    pub fn listed_key(&self, key: &str) -> String {
+        match self.request_under(key) {
+            Some(request) => format!("{key}{}{request}", crate::inbox::REQUEST),
+            None => key.to_string(),
+        }
+    }
+
+    /// The inbox key a row carried back, while it still names what waits there: with the
+    /// request it named, if that's the one under it now (true), or a key alone (false). None
+    /// when the request it named has gone.
+    pub(crate) fn taken_key<'a>(&self, listed: &'a str) -> Option<(&'a str, bool)> {
+        match crate::inbox::split_request(listed) {
+            (key, None) => Some((key, false)),
+            (key, Some(request)) => {
+                (self.request_under(key).as_deref() == Some(request)).then_some((key, true))
+            }
+        }
+    }
+
+    /// Lets go of what waits under the key a row carried back, if it's still what's there.
+    pub fn dismiss_listed(&mut self, listed: &str) {
+        if let Some((key, _)) = self.taken_key(listed) {
+            self.inbox.dismiss(key);
+        }
+    }
+
     /// The inbox's rows, newest first: every workspace's when they're shared, else this one's,
     /// with what Compass has for the person in every tracked project (`Compass::listed`).
     pub fn inbox_listed(&self) -> Vec<Listed> {
@@ -20818,7 +21138,10 @@ impl App {
                 place: place.clone(),
                 here: true,
                 answerable: self.answerable(&item.key),
-                item: item.clone(),
+                item: crate::inbox::Waiting {
+                    key: self.listed_key(&item.key),
+                    ..item.clone()
+                },
             })
             .collect();
         rows.extend(self.compass.listed(&root));
@@ -20827,13 +21150,29 @@ impl App {
 
     /// Whether what waits under `key` is the card in front, Cellix's own question of whether
     /// an agent may start another, which Allow and Deny on its row in Notifications answer.
+    /// Takes a key as a row carries it too. Never, while lists don't answer
+    /// (`above::LISTS_ANSWER`).
     pub fn answerable(&self, key: &str) -> bool {
+        if !crate::above::LISTS_ANSWER {
+            return false;
+        }
+        let Some((key, _)) = self.taken_key(key) else {
+            return false;
+        };
         self.team.front_card().as_deref() == Some(key) || self.acp_asking(key).is_some()
     }
 
     /// Answers the card in front from its row in Notifications, as its own buttons do: only
-    /// when it's still the one under `key`.
-    pub fn answer_from_list(&mut self, key: &str, allow: bool) {
+    /// when it's still the request the row carried, `listed` naming it as `listed_key` did. A
+    /// key without its request, or with one that has gone, answers nothing (0.39.2).
+    pub fn answer_from_list(&mut self, listed: &str, allow: bool) {
+        // No list answers in 0.39.2, whatever window asks (`above::LISTS_ANSWER`).
+        if !crate::above::LISTS_ANSWER {
+            return;
+        }
+        let Some((key, true)) = self.taken_key(listed) else {
+            return;
+        };
         // An ACP agent's permission, answered as its card's Allow and Deny answer it.
         if let Some(index) = self.acp_asking(key) {
             let answer = if allow {
@@ -20851,10 +21190,29 @@ impl App {
 
     /// Opens what waits under `key`: the agent's session, the plan, the comment, the tests.
     /// What only wanted to be seen leaves the inbox as it's opened.
-    pub fn attend(&mut self, key: &str) {
-        let Some(item) = self.inbox.items.iter().find(|w| w.key == key).cloned() else {
+    /// Takes a key as a row carries it too, and does nothing when its request has gone.
+    pub fn attend(&mut self, listed: &str) {
+        let item = (self.taken_key(listed))
+            .and_then(|(key, _)| self.inbox.items.iter().find(|w| w.key == key).cloned());
+        let Some(item) = item else {
+            self.say(crate::inbox::GONE);
             return;
         };
+        // A question queued behind another shows only once that one is answered: Go to Tab
+        // brings up the one in front, and says so, never another's card without a word
+        // (codex-106's recheck of 0.39.2).
+        if item.key.starts_with("start:")
+            && self.team.front_card().as_deref() != Some(item.key.as_str())
+            && let Some(crate::team_core::Step::Consent(front)) =
+                self.team.asking.front().map(|p| &p.step)
+        {
+            self.say(format!(
+                "Another question comes first: {} wants to start {} as {}. This one shows once that's answered",
+                front.by,
+                front.what(),
+                front.name
+            ));
+        }
         match &item.target {
             WaitTarget::Session(agent) => {
                 let live = |s: &Session| s.agent() && !s.exited;
@@ -20919,7 +21277,7 @@ impl App {
             WaitTarget::Compass => {}
         }
         if matches!(item.kind, Waits::Finished | Waits::Reply) {
-            self.inbox.drop_key(key);
+            self.inbox.drop_key(&item.key);
         }
     }
 
@@ -21264,6 +21622,15 @@ impl App {
         ));
     }
 
+    /// Notes the hunks Review drew in this draw, for a press to go by once they're shown.
+    fn note_hunks_drawn(&self, review: &Review) {
+        let draws = self.view.draws.borrow();
+        self.view
+            .hunk_rows
+            .borrow_mut()
+            .drew_with(&draws, review.hunks_drawn());
+    }
+
     fn click_review(&mut self, x: u16, y: u16) {
         let clicks = self.count_click(x, y);
         let area = self.main_area();
@@ -21273,7 +21640,45 @@ impl App {
         };
         review.suggested.replace(suggested);
         let comments = self.comments.lock().map(|c| c.clone()).unwrap_or_default();
-        match review.hit(area, x, y, &comments) {
+        let mut hit = review.hit(area, x, y, &comments);
+        // A hunk's button acts as the window showed it: the button that was under the press,
+        // on the hunk that row showed, not what the list has there now, once it has stood long
+        // enough to be read. Where the window showed no button, as on Staged, nothing.
+        let mut pressed = None;
+        let (button, row_shown) = {
+            let draws = self.view.draws.borrow();
+            let mut rows = self.view.hunk_rows.borrow_mut();
+            let button = (rows.pressed(&draws, x, y))
+                .map(|(seen, button, since)| (seen.clone(), button, since));
+            (button, rows.at(&draws, y).is_some())
+        };
+        if button.is_some() || matches!(hit, Some(Hit::Accept(_) | Hit::Reject(_))) {
+            let why = match &button {
+                None if row_shown => return,
+                None => Some(HUNK_CHANGED),
+                Some((seen, button, since)) => match review.hunk_now(seen) {
+                    None => Some(HUNK_CHANGED),
+                    Some(_)
+                        if !crate::rows_shown::stood(*since, self.clock.now(), self.dialog_arm) =>
+                    {
+                        Some(HUNK_JUST_MOVED)
+                    }
+                    Some(now) => {
+                        hit = Some(match button {
+                            HunkButton::Take => Hit::Accept(now),
+                            HunkButton::Drop => Hit::Reject(now),
+                        });
+                        pressed = Some(seen.clone());
+                        None
+                    }
+                },
+            };
+            if let Some(why) = why {
+                self.say(why);
+                return;
+            }
+        }
+        match hit {
             Some(Hit::ReviewWith(at)) => self.show_review_with_menu((at, true)),
             Some(Hit::KeepSuggestion(id)) => self.keep_suggestion(id),
             Some(Hit::DismissSuggestion(id)) => self.dismiss_suggestion(id),
@@ -21309,7 +21714,11 @@ impl App {
             Some(Hit::Base(base)) => review.set_base(base),
             Some(Hit::Commit) => self.ask("Commit message", PromptAction::Commit),
             Some(Hit::Test(index)) => self.show_test_output(index),
-            Some(Hit::Reject(hunk)) => self.ask(DISCARD_ASK, PromptAction::RejectHunk(hunk)),
+            Some(Hit::Reject(_)) => {
+                if let Some(seen) = pressed {
+                    self.ask(DISCARD_ASK, PromptAction::RejectHunk(seen));
+                }
+            }
             Some(Hit::PreviousFile) => review.step_file(-1),
             Some(Hit::NextFile) => review.step_file(1),
             Some(Hit::Close) => self.review = None,
@@ -22046,6 +22455,7 @@ impl App {
             return;
         }
         let closed = self.editors.remove(index);
+        self.say_unsent_kept(closed.buffer.path());
         // Closing an unanswered plan hands the question back to the agent's own dialog.
         if let Some(plan) = &self.plan
             && closed.buffer.path() == Some(plan.path.as_path())
@@ -25398,7 +25808,19 @@ impl App {
     }
 
     pub fn draw(&self, grid: &mut Grid) {
+        // This draw's number, for the rows it draws: shown now in a window this process
+        // draws, and once its frame is acknowledged in a server's.
+        self.view
+            .draws
+            .borrow_mut()
+            .begin(self.shown_on_ack, self.clock.now());
         grid.with_cells(self.view.measure.in_cells(), |grid| self.draw_all(grid));
+        // A card something drew over in this draw is hidden in it (`team::CardShown::check`).
+        {
+            let draws = self.view.draws.borrow();
+            self.view.consent_shown.borrow_mut().check(&draws, grid);
+            self.view.ask_shown.borrow_mut().check(&draws, grid);
+        }
         self.finish_caret(grid);
     }
 
@@ -25498,6 +25920,7 @@ impl App {
                     let measure = self.view.measure.clone();
                     self.todos
                         .draw(grid, area, self.view.hover, (theme, measure.as_ref()));
+                    self.note_todo_rows(area);
                 }
                 SidebarView::Source => {
                     let branch = self.branch.as_deref();
@@ -25626,6 +26049,7 @@ impl App {
             // on the frame, so the sheet's own edge is what's between them.
             review.suggested.replace(self.suggestions());
             review.draw(grid, area, self.view.hover, theme, &comments);
+            self.note_hunks_drawn(review);
             self.draw_sheet_edges(grid);
             self.draw_status(grid);
             self.draw_pane_actions(grid);
@@ -25646,6 +26070,10 @@ impl App {
             // file it covers.
             self.draw_sheet_edges(grid);
             self.draw_status(grid);
+            // The icons the drawer leaves in view: docked, the panels' lead the pane's header,
+            // which kept their room, and left out, the tab stood 17 columns in after nothing
+            // (0.39.2, the person's Desktop beside a browser).
+            self.draw_actions(grid, true);
             self.draw_overlay(grid);
             return;
         }
@@ -34259,6 +34687,174 @@ mod tests {
         let (x, y) = find(&screen(&app), "[Keep]");
         app.handle(mouse(MouseKind::Left, x + 1, y));
         assert!(app.message.borrow().contains("staged"));
+    }
+
+    /// A project whose list.txt has two changes of one shape, far enough apart to be two
+    /// hunks, open in Review: the first hunk's card stands where the second's would, were the
+    /// first gone.
+    fn two_hunks() -> (TempDir, App, String) {
+        let (dir, _) = project();
+        let lines = |changed: &[usize]| -> String {
+            (1..=30)
+                .map(|n| {
+                    if changed.contains(&n) {
+                        format!("CHANGED {n}\n")
+                    } else {
+                        format!("line {n}\n")
+                    }
+                })
+                .collect()
+        };
+        fs::write(dir.path().join("list.txt"), lines(&[])).unwrap();
+        git(dir.path(), &["init", "-q"]);
+        git(dir.path(), &["config", "user.email", "t@example.com"]);
+        git(dir.path(), &["config", "user.name", "Tester"]);
+        git(dir.path(), &["add", "."]);
+        git(dir.path(), &["commit", "-q", "-m", "base"]);
+        fs::write(dir.path().join("list.txt"), lines(&[5, 20])).unwrap();
+        let mut app = App::new(dir.path().to_path_buf(), (120, 40));
+        settle_disk(&mut app);
+        app.run(Command::OpenDiff);
+        let text = screen(&app).text();
+        assert!(
+            text.contains("CHANGED 5") && text.contains("CHANGED 20"),
+            "{text}"
+        );
+        // What an agent leaves once it has put the first change back.
+        (dir, app, lines(&[20]))
+    }
+
+    /// A hunk's Keep and Discard act on the hunk the person saw on that row: when the list
+    /// changed between the frame they saw and their press, so that another hunk stands there
+    /// now, nothing happens and they're told; and the reason Discard asks for discards the
+    /// hunk it was asked about, or none (claude-state's finding for 0.39.2).
+    #[test]
+    fn a_hunk_s_button_acts_on_the_hunk_the_person_saw_or_on_none() {
+        for button in ["[Keep]", "[Discard]"] {
+            let (dir, mut app, second_only) = two_hunks();
+            let (x, y) = find(&screen(&app), button);
+            // The agent puts the first change back: the second hunk's card comes up to the
+            // row the person is about to press, before the window shows it.
+            fs::write(dir.path().join("list.txt"), &second_only).unwrap();
+            app.review.as_mut().unwrap().refresh();
+            app.handle(mouse(MouseKind::Left, x + 1, y));
+            assert!(
+                app.message.borrow().contains("nothing done"),
+                "{button}: {}",
+                app.message.borrow()
+            );
+            let staged = cellix_review::index_text(dir.path(), Path::new("list.txt"));
+            assert!(
+                !staged.contains("CHANGED"),
+                "{button} staged another hunk: {staged}"
+            );
+            let text = screen(&app).text();
+            assert!(!text.contains("Why discard it?"), "{button} asked: {text}");
+            assert_eq!(
+                fs::read_to_string(dir.path().join("list.txt")).unwrap(),
+                second_only
+            );
+            assert!(text.contains("CHANGED 20"), "the fresh list: {text}");
+        }
+        // Asked why, the person is typing the reason when the list changes under the question.
+        let (dir, mut app, second_only) = two_hunks();
+        let (x, y) = find(&screen(&app), "[Discard]");
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        assert!(screen(&app).text().contains("Why discard it?"));
+        typed(&mut app, "not ");
+        fs::write(dir.path().join("list.txt"), &second_only).unwrap();
+        app.review.as_mut().unwrap().refresh();
+        typed(&mut app, "needed");
+        enter(&mut app);
+        assert_eq!(
+            fs::read_to_string(dir.path().join("list.txt")).unwrap(),
+            second_only,
+            "the second change was discarded for the first's reason"
+        );
+        assert!(
+            app.message.borrow().contains("nothing done"),
+            "{}",
+            app.message.borrow()
+        );
+        assert!(
+            app.comments.lock().unwrap().is_empty(),
+            "no note for the agent"
+        );
+    }
+
+    /// A press goes by the buttons the window showed, not by where they'd be: a staged hunk's
+    /// header says Staged where its buttons stood, and a press on those words, or on the
+    /// row's plain text, does nothing (codex-106's review of 0.39.2, 5).
+    #[test]
+    fn a_press_where_no_button_was_shown_does_nothing() {
+        let (dir, mut app, _) = two_hunks();
+        let grid = screen(&app);
+        let (keep, y) = find(&grid, "[Keep]");
+        let (discard, _) = find(&grid, "[Discard]");
+        app.handle(mouse(MouseKind::Left, keep + 1, y));
+        assert!(
+            app.message.borrow().contains("staged"),
+            "{}",
+            app.message.borrow()
+        );
+        let text = screen(&app).row_text(y);
+        assert!(
+            text.contains("Staged") && !text.contains("[Discard]"),
+            "{text}"
+        );
+        for x in [discard + 1, keep + 1] {
+            app.handle(mouse(MouseKind::Left, x, y));
+            let text = screen(&app).text();
+            assert!(
+                !text.contains("Why discard it?"),
+                "a press on Staged asked: {text}"
+            );
+        }
+        assert!(
+            fs::read_to_string(dir.path().join("list.txt"))
+                .unwrap()
+                .contains("CHANGED 5"),
+            "the staged hunk is still in the file"
+        );
+    }
+
+    /// A hunk's Keep doesn't take a press until a different hunk that moved under it has stood
+    /// there `DIALOG_ARM`: 100 ms after it came, nothing is done; once it has stood, it keeps
+    /// the hunk the person now sees.
+    #[test]
+    fn a_hunk_s_button_waits_until_a_hunk_that_moved_under_it_has_stood() {
+        let (dir, mut app, second_only) = two_hunks();
+        app.arm_dialogs();
+        let clock = app.stop_clock();
+        screen(&app);
+        clock.advance(DIALOG_ARM);
+        let (x, y) = find(&screen(&app), "[Keep]");
+        fs::write(dir.path().join("list.txt"), &second_only).unwrap();
+        app.review.as_mut().unwrap().refresh();
+        // The window shows the second hunk on that row, and the press comes 100 ms later.
+        assert_eq!(
+            find(&screen(&app), "[Keep]").1,
+            y,
+            "the second card came up"
+        );
+        clock.advance(std::time::Duration::from_millis(100));
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        assert!(
+            app.message.borrow().contains("just moved"),
+            "{}",
+            app.message.borrow()
+        );
+        let staged = || cellix_review::index_text(dir.path(), Path::new("list.txt"));
+        assert!(!staged().contains("CHANGED"), "{}", staged());
+        clock.advance(DIALOG_ARM);
+        screen(&app);
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        assert!(
+            app.message.borrow().contains("staged"),
+            "{}",
+            app.message.borrow()
+        );
+        assert!(staged().contains("CHANGED 20"), "{}", staged());
     }
 
     #[test]
@@ -49468,6 +50064,99 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         app.handle(mouse(MouseKind::Up, x, y));
     }
 
+    /// A notification for Desktop's Notifications page, `seconds` old.
+    fn noted(app: &mut App, key: &str, title: &str, seconds: u64) {
+        app.inbox.note(crate::inbox::Waiting {
+            kind: crate::inbox::Kind::Finished,
+            key: key.to_string(),
+            title: title.to_string(),
+            detail: "Stand-in".to_string(),
+            since: std::time::Instant::now() - std::time::Duration::from_secs(seconds),
+            target: crate::inbox::Target::Session("Stand-in".to_string()),
+        });
+    }
+
+    /// Desktop's page as the server draws it for a window.
+    fn page_screen(app: &mut App) -> Grid {
+        let mut grid = Grid::new(1, 1, app.background());
+        app.draw_view(app.sizing_view(), &mut grid);
+        grid
+    }
+
+    /// Desktop's Notifications with `title` under the pointer, drawn: where its × is.
+    fn pointed_close(app: &mut App, title: &str) -> (u16, u16) {
+        let y = (0..app.size().1)
+            .find(|y| page_screen(app).row_text(*y).contains(title))
+            .unwrap_or_else(|| panic!("{title} not listed:\n{}", page_screen(app).text()));
+        app.handle(mouse(MouseKind::Move, 20, y));
+        let row = page_screen(app).row_text(y);
+        let at = row.rfind('×').unwrap_or_else(|| panic!("no × on {row:?}"));
+        (row[..at].chars().count() as u16, y)
+    }
+
+    fn keys(app: &App) -> Vec<String> {
+        app.inbox.items.iter().map(|w| w.key.clone()).collect()
+    }
+
+    /// A press on Desktop's Notifications acts on the row the person saw, or on nothing: a
+    /// notification that came after the frame they saw, pushing that row down, never takes the
+    /// press meant for it, and they're told (claude-5, for 0.39.2).
+    #[test]
+    fn a_notification_press_acts_on_the_row_that_was_drawn_or_on_none() {
+        let (_dir, mut app) = project();
+        app.use_desktop("dark".into());
+        noted(&mut app, "first", "First finished", 60);
+        app.desktop_page(crate::above::Tab::Notifications);
+        let (x, y) = pointed_close(&mut app, "First finished");
+        // A newer one comes before the press, and isn't drawn.
+        noted(&mut app, "second", "Second finished", 0);
+        click(&mut app, x, y);
+        assert_eq!(keys(&app), ["first", "second"], "nothing went");
+        assert_eq!(app.message.borrow().as_str(), crate::above::CHANGED);
+        // Drawn again, the press goes to the row shown.
+        page_screen(&mut app);
+        click(&mut app, x, y);
+        assert_eq!(keys(&app), ["first"]);
+    }
+
+    /// A button that removes, under a row that came there 100 ms before the press, doesn't
+    /// take it: a person needs time to see the change. Once the row has stood there
+    /// `DIALOG_ARM`, a press takes it (claude-5, for 0.39.2).
+    #[test]
+    fn a_notification_that_moved_under_the_pointer_takes_no_press_at_once() {
+        let (_dir, mut app) = project();
+        app.use_desktop("dark".into());
+        let clock = app.stop_clock();
+        app.arm_dialogs();
+        noted(&mut app, "first", "First finished", 60);
+        app.desktop_page(crate::above::Tab::Notifications);
+        let (x, y) = pointed_close(&mut app, "First finished");
+        clock.advance(DIALOG_ARM);
+        noted(&mut app, "second", "Second finished", 0);
+        // Drawn: the second is under the pointer now.
+        assert!(
+            page_screen(&mut app)
+                .row_text(y)
+                .contains("Second finished")
+        );
+        clock.advance(std::time::Duration::from_millis(100));
+        click(&mut app, x, y);
+        assert_eq!(
+            keys(&app).len(),
+            2,
+            "nothing went 100 ms after the row came"
+        );
+        assert_eq!(app.message.borrow().as_str(), crate::above::JUST_MOVED);
+        clock.advance(DIALOG_ARM);
+        page_screen(&mut app);
+        click(&mut app, x, y);
+        assert_eq!(
+            keys(&app),
+            ["first"],
+            "once it has stood there, the row shown goes"
+        );
+    }
+
     #[test]
     fn a_selected_icon_has_air_inside_its_highlight() {
         let (dir, _) = project();
@@ -52924,6 +53613,160 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         // Docked, the panels' icons are what the header starts with.
         let first = app.pane_actions().into_iter().find(|a| a.0.y == pane.y);
         assert_eq!(first.unwrap().0.x, app.main_area().x);
+    }
+
+    /// The person's Desktop beside a browser: about 70 columns, To-dos open over the file as
+    /// a drawer and an agent under it. Docked, the panels' icons lead the pane's header, and
+    /// with the drawer open they were left out while their room was kept, so the agent's tab
+    /// stood 17 columns in after nothing (0.39.2).
+    #[test]
+    fn under_a_drawer_the_docked_panes_icons_still_lead_its_header() {
+        let (_dir, mut app) = project();
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 37)));
+        app.handle(Event::Resize(70, 44));
+        app.run(Command::ListAgents);
+        app.run(Command::ShowTodos);
+        let _ = screen(&app);
+        assert!(
+            app.docked() && app.dock_under() && app.in_drawer(),
+            "the arrangement"
+        );
+        let pane = app.dock_area().unwrap();
+        let header: Vec<_> = (app.pane_actions().into_iter())
+            .filter(|(cell, ..)| cell.y == pane.y)
+            .collect();
+        assert!(
+            !header.is_empty(),
+            "docked, the icons lead the pane's header"
+        );
+        let grid = screen(&app);
+        for (cell, icon, _, name) in header {
+            let left = Bounds::cells(f32::from(cell.x), 0.0, 0.0, 0.0).x;
+            let right = Bounds::cells(f32::from(cell.right()), 0.0, 0.0, 0.0).x;
+            let top = Bounds::cells(0.0, f32::from(cell.y), 0.0, 0.0).y;
+            let drawn = grid.paint.iter().any(|paint| {
+                matches!(paint, Paint::Icon { bounds, icon: drawn, .. }
+                    if *drawn == icon && bounds.x >= left && bounds.x < right
+                        && bounds.y >= top && bounds.y < top + Bounds::cells(0.0, 1.0, 0.0, 0.0).y)
+            });
+            assert!(drawn, "{name}'s icon isn't drawn in its room at {cell:?}");
+        }
+    }
+
+    /// Under that drawer a press on the pane's icons is theirs, not the drawer's or the tab's,
+    /// and the drawer's own hide button is its own: at 70 columns the pane's toggle, unseen
+    /// under the drawer, stood on it and took its press, so the agent's pane went (0.39.2).
+    #[test]
+    fn under_a_drawer_a_press_takes_what_shows_where_it_lands() {
+        let (_dir, mut app) = project();
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 37)));
+        app.handle(Event::Resize(70, 44));
+        app.run(Command::ListAgents);
+        app.run(Command::ShowTodos);
+        let _ = screen(&app);
+        assert!(app.docked() && app.in_drawer(), "the arrangement");
+        let pane = app.dock_area().unwrap();
+        let (comments, ..) = (app.pane_actions().into_iter())
+            .find(|(cell, _, command, _)| cell.y == pane.y && *command == Command::ShowComments)
+            .expect("Comments leads the pane's header");
+        app.handle(mouse(MouseKind::Left, comments.x + 1, comments.y));
+        let _ = screen(&app);
+        assert!(app.dock.showing(Front::Comments), "the icon took it");
+
+        // The drawer's hide button, where the views' row ends, the drawer open again if the
+        // icon's view put it away.
+        if !app.in_drawer() {
+            app.run(Command::ShowTodos);
+        }
+        let _ = screen(&app);
+        assert!(app.in_drawer());
+        let hide = app.sidebar_hide().expect("the drawer's hide button");
+        assert_eq!(
+            app.action_at(hide.x + 1, hide.y),
+            None,
+            "nothing unseen stands on it"
+        );
+        app.handle(mouse(MouseKind::Left, hide.x + 1, hide.y));
+        let _ = screen(&app);
+        assert!(!app.in_drawer(), "the drawer went");
+        assert!(app.dock.open, "and the pane stayed");
+    }
+
+    /// At 80 columns and over Cellix isn't docked: the icons stand at the top right, and with
+    /// a drawer open over the file those beside it show and take their presses as without it.
+    #[test]
+    fn at_80_columns_a_drawer_leaves_the_icons_beside_it_as_they_were() {
+        let (_dir, mut app) = project();
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 37)));
+        app.handle(Event::Resize(80, 44));
+        app.run(Command::ListAgents);
+        let _ = screen(&app);
+        let before = app.pane_actions();
+        assert!(!before.is_empty(), "the icons at the top right");
+        app.run(Command::ShowTodos);
+        let grid = screen(&app);
+        assert!(!app.docked(), "80 columns isn't docked");
+        assert_eq!(app.pane_actions(), before, "the icons keep their places");
+        for (cell, icon, command, name) in before {
+            if app.under_drawer(cell) {
+                assert_eq!(
+                    app.action_at(cell.x + 1, cell.y),
+                    None,
+                    "{name} under the drawer"
+                );
+                continue;
+            }
+            assert_eq!(app.action_at(cell.x + 1, cell.y), Some(command), "{name}");
+            let left = Bounds::cells(f32::from(cell.x), 0.0, 0.0, 0.0).x;
+            let right = Bounds::cells(f32::from(cell.right()), 0.0, 0.0, 0.0).x;
+            let drawn = grid.paint.iter().any(|paint| {
+                matches!(paint, Paint::Icon { bounds, icon: drawn, .. }
+                    if *drawn == icon && bounds.x >= left && bounds.x < right)
+            });
+            assert!(drawn, "{name} shows beside the drawer");
+        }
+    }
+
+    /// A program's first row is painted the pane's ground from the line under the tabs down,
+    /// under what it drew. Beside the file the line is drawn again after it; under the file it
+    /// wasn't, and a column of it at the pane's left was all that showed (0.39.2).
+    #[test]
+    fn under_the_file_the_line_under_the_panes_tabs_stays_over_its_program() {
+        let (_dir, mut app) = project();
+        // Rows with air over their words, as Desktop's have, where a program's first row gives
+        // some of its top.
+        let rows = cellix_render::FontMeasure::new(17, 50).with_type_row(36);
+        app.set_measure(Rc::new(rows));
+        app.handle(Event::Resize(70, 44));
+        app.run(Command::ToggleTerminal);
+        let _ = screen(&app);
+        assert!(
+            app.dock_under() && app.dock.session().is_some(),
+            "a program under the file"
+        );
+        assert!(app.program_inset() > 0.0, "a row with room to give");
+        let pane = app.dock_area().unwrap();
+        let rule = app.pane_rule(pane);
+        let grid = screen(&app);
+        let last = (grid.paint.iter())
+            .rposition(|p| matches!(p, Paint::Hairline { bounds, .. } if *bounds == rule))
+            .expect("the line under the pane's tabs is drawn");
+        // Its middle, where neither sheet edge nor the tab in front stands.
+        let (x, y) = (rule.x + rule.w / 2, rule.y);
+        let covered = grid.paint[last + 1..].iter().find(|p| {
+            let bounds = match p {
+                Paint::Panel {
+                    bounds,
+                    fill: Some(_),
+                    ..
+                }
+                | Paint::Wash { bounds, .. }
+                | Paint::Image { bounds, .. } => bounds,
+                _ => return false,
+            };
+            bounds.x <= x && x < bounds.x + bounds.w && bounds.y <= y && y < bounds.y + bounds.h
+        });
+        assert!(covered.is_none(), "painted over the line: {covered:?}");
     }
 
     #[test]

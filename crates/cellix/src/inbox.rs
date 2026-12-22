@@ -306,6 +306,20 @@ pub fn count(rows: &[Listed]) -> usize {
     if needing > 0 { needing } else { rows.len() }
 }
 
+/// What the person is told when what a row opens has gone: answered, or no longer asked.
+pub const GONE: &str = "That has gone: answered or no longer asked";
+
+/// Between a row's key and the request it stands for, in the key a row carries (0.39.2).
+pub const REQUEST: char = '\u{1f}';
+
+/// A key as a row carried it back: the inbox's own key, and the request it named, if any.
+pub fn split_request(listed: &str) -> (&str, Option<&str>) {
+    match listed.split_once(REQUEST) {
+        Some((key, request)) => (key, Some(request)),
+        None => (listed, None),
+    }
+}
+
 /// Newest first.
 pub fn sorted(mut rows: Vec<Listed>) -> Vec<Listed> {
     rows.sort_by_key(|row| std::cmp::Reverse(row.item.since));

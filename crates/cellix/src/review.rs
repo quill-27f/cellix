@@ -122,6 +122,30 @@ pub enum Hit {
     Discard,
 }
 
+/// A hunk as the person saw it: its file, its place in both versions (old start and length, new
+/// start and length), the lines it takes out and puts in, and whether it's a proposed edit's.
+/// A press or an answer acts on the hunk that still matches it, unchanged, or on none: a list
+/// that changed under the pointer doesn't hand the press to another (0.39.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HunkSeen {
+    path: PathBuf,
+    proposal: bool,
+    place: (usize, usize, usize, usize),
+    out: String,
+    put: String,
+}
+
+/// A hunk's two buttons: the one that takes it (Keep, Accept) and the one that drops it
+/// (Discard, Reject).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HunkButton {
+    Take,
+    Drop,
+}
+
+/// A hunk's header as drawn: its row, the hunk, and the buttons drawn on it with their columns.
+pub type HunkRow = (u16, HunkSeen, Vec<(HunkButton, u16, u16)>);
+
 /// An agent's work in a worktree of its own, as Review reads it from the project: its record,
 /// what its branch is read against, and the files it changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -272,6 +296,9 @@ pub struct Review {
     close_at: Cell<u16>,
     /// Columns the title row leaves free at its end, for what stands there.
     pub title_room: Cell<u16>,
+    /// The hunks the last draw put on rows with their buttons, by row: what a press on one
+    /// goes by once the window shows it (`crate::rows_shown`).
+    hunks_drawn: std::cell::RefCell<Vec<HunkRow>>,
     /// The list's width: the sidebar's, so every sidebar is the same.
     pub list_width: Cell<u16>,
     /// What agents have suggested, set before it's drawn or pressed.
@@ -551,6 +578,7 @@ impl Review {
             hover: Cell::new(None),
             beside_panel: false,
             title_room: Cell::new(0),
+            hunks_drawn: Default::default(),
             measure: None,
             close_at: Cell::new(u16::MAX),
             list_width: Cell::new(LIST_WIDTH),
@@ -625,6 +653,7 @@ impl Review {
             tokens: (Vec::new(), Vec::new()),
             beside_panel: false,
             title_room: Cell::new(0),
+            hunks_drawn: Default::default(),
             measure: None,
             close_at: Cell::new(u16::MAX),
             list_width: Cell::new(LIST_WIDTH),
@@ -920,6 +949,32 @@ impl Review {
 
     pub fn absolute_path(&self) -> Option<PathBuf> {
         Some(self.root.join(self.current_path()?))
+    }
+
+    /// Hunk `hunk` of the file shown as the person sees it: what a press on its buttons, and
+    /// an answer to what they ask, act on.
+    pub fn hunk_seen(&self, hunk: usize) -> Option<HunkSeen> {
+        let h = self.diff.hunks.get(hunk)?;
+        let lines = |text: &str, start: usize, len: usize| -> String {
+            text.split_inclusive('\n').skip(start).take(len).collect()
+        };
+        Some(HunkSeen {
+            path: self.current_path()?.to_path_buf(),
+            proposal: self.is_proposal(),
+            place: (h.old_start, h.old_len, h.new_start, h.new_len),
+            out: lines(&self.old, h.old_start, h.old_len),
+            put: lines(&self.new, h.new_start, h.new_len),
+        })
+    }
+
+    /// The hunk shown now that is still the one seen, unchanged: its number, or none.
+    pub fn hunk_now(&self, seen: &HunkSeen) -> Option<usize> {
+        (0..self.diff.hunks.len()).find(|&hunk| self.hunk_seen(hunk).as_ref() == Some(seen))
+    }
+
+    /// The hunks the last draw put on rows, each with the buttons it drew there.
+    pub fn hunks_drawn(&self) -> Vec<HunkRow> {
+        self.hunks_drawn.borrow().clone()
     }
 
     /// Stages one hunk in git.
@@ -1759,7 +1814,7 @@ impl Review {
         (y, first): (u16, bool),
         hunk: usize,
         theme: &Theme,
-    ) {
+    ) -> Vec<(HunkButton, u16, u16)> {
         grid.fill(Rect::new(card.x, y, card.w, 1), theme.text);
         if !first {
             // The card's top edge, in the gap above, so the header sits in air.
@@ -1772,13 +1827,22 @@ impl Review {
             grid.panel(edge, CARD_RADIUS, Some(theme.text.bg), None);
         }
         let from = grid.painted_so_far();
-        self.draw_header_parts(grid, card, y, hunk, theme);
+        let buttons = self.draw_header_parts(grid, card, y, hunk, theme);
         if !first {
             grid.lift_since(from, HEADER_LIFT);
         }
+        buttons
     }
 
-    fn draw_header_parts(&self, grid: &mut Grid, card: Rect, y: u16, hunk: usize, theme: &Theme) {
+    /// Draws a hunk's header and gives the buttons it drew, each with its columns.
+    fn draw_header_parts(
+        &self,
+        grid: &mut Grid,
+        card: Rect,
+        y: u16,
+        hunk: usize,
+        theme: &Theme,
+    ) -> Vec<(HunkButton, u16, u16)> {
         let dim = Style {
             fg: theme.status.fg,
             ..theme.text
@@ -1793,7 +1857,7 @@ impl Review {
         );
         // A fixed change, or a past turn's, is only to read.
         if self.fixed.is_some() || self.until.is_some() {
-            return;
+            return Vec::new();
         }
         if self.is_accepted(hunk) {
             let done = Style {
@@ -1802,7 +1866,7 @@ impl Review {
             };
             let word = if self.is_proposal() { "Kept" } else { "Staged" };
             grid.label_right(card.right().saturating_sub(2), y, word, done, 90);
-            return;
+            return Vec::new();
         }
         // Keep is what a hunk is there for: the primary, filled with the accent.
         let (take, drop) = self.hunk_words();
@@ -1831,6 +1895,12 @@ impl Review {
         grid.button(accept, y, &self.cells_of(take), take, accept_fill, primary);
         grid.button(reject, y, &self.cells_of(drop), drop, reject_fill, quiet);
         grid.beside_words(from);
+        // Where `hit_cards` finds them.
+        let width = |label: &str| self.cells_of(label).chars().count() as u16;
+        vec![
+            (HunkButton::Take, accept, accept + width(take)),
+            (HunkButton::Drop, reject, reject + width(drop)),
+        ]
     }
 
     /// The row over the cards once a hunk is discarded: a card of its own saying which, in
@@ -2025,6 +2095,7 @@ impl Review {
 
     fn draw_cards(&self, grid: &mut Grid, body: Rect, theme: &Theme, comments: &[Comment]) {
         let rows = self.stacked(comments);
+        let mut hunks = Vec::new();
         let top = body.y + 1;
         let ground = theme.sidebar.bg;
         for (index, entry) in rows.iter().enumerate().skip(self.top) {
@@ -2053,7 +2124,10 @@ impl Review {
                     continue;
                 }
                 Stacked::Header(hunk) => {
-                    self.draw_hunk_header(grid, body, (y, y == top), *hunk, theme)
+                    let buttons = self.draw_hunk_header(grid, body, (y, y == top), *hunk, theme);
+                    if let Some(seen) = self.hunk_seen(*hunk) {
+                        hunks.push((y, seen, buttons));
+                    }
                 }
                 Stacked::Note(text) => self.draw_note(grid, body, y, text, theme),
                 Stacked::Discarded => self.draw_discarded(grid, body, (y, y == top), theme),
@@ -2104,6 +2178,7 @@ impl Review {
                 }
             }
         }
+        self.hunks_drawn.replace(hunks);
     }
 
     /// The changed line at a place in the diff, as what undoing it takes, with its line number.
@@ -2534,6 +2609,8 @@ impl Review {
         comments: &[Comment],
     ) {
         self.hover.set(hover);
+        // Only the cards draw hunks a press takes: none where they aren't drawn.
+        self.hunks_drawn.borrow_mut().clear();
         grid.fill(area, theme.sidebar);
         let (list, body) = self.layout(area);
         if let Some(list) = list {

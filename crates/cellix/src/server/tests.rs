@@ -1416,11 +1416,42 @@ fn a_named_file_carries_its_line() {
     assert_eq!(super::named_file(root, "odd:7"), (root.join("odd:7"), None));
 }
 
-fn file_window(core: &mut Core, minor: u16) -> ClientConn {
+/// Steps the core once a frame is due, as a slow machine's steps come: each may send the
+/// window a frame built on the last one it was sent.
+fn step_late(core: &mut Core) {
+    std::thread::sleep(FRAME_GAP);
+    core.step(Instant::now());
+}
+
+/// A Desktop window that holds every frame it's sent for its whole life, as the real one does:
+/// the server builds each frame on the last one it sent, so a window that dropped one, or
+/// started again from nothing, couldn't apply the next (0.39.0's Linux run).
+struct FileWindow {
+    conn: ClientConn,
+    held: Held,
+}
+
+impl FileWindow {
+    /// Takes what came, frames applied and acknowledged, and gives the files answers in it.
+    fn files(&mut self) -> Vec<cellix_wire::files::Reply> {
+        self.held.said.clear();
+        self.held.take(&mut self.conn, true);
+        self.held
+            .said
+            .drain(..)
+            .filter_map(|m| match m {
+                ServerMsg::Files(reply) => Some(reply),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+fn file_window(core: &mut Core, minor: u16) -> FileWindow {
     file_window_on(core, minor, cellix_wire::Link::Remote)
 }
 
-fn file_window_on(core: &mut Core, minor: u16, link: cellix_wire::Link) -> ClientConn {
+fn file_window_on(core: &mut Core, minor: u16, link: cellix_wire::Link) -> FileWindow {
     let (server, mut client) = Pipe::pair();
     let ClientMsg::Hello(mut greeting) = hello(cellix_wire::MAJOR, None, (120, 32)) else {
         unreachable!()
@@ -1430,27 +1461,23 @@ fn file_window_on(core: &mut Core, minor: u16, link: cellix_wire::Link) -> Clien
     greeting.display.link = link;
     client.send(&ClientMsg::Hello(greeting)).unwrap();
     core.connect(server).unwrap();
-    core.step(Instant::now());
-    Held::default().take(&mut client, true);
-    client
+    step_late(core);
+    let mut window = FileWindow {
+        conn: client,
+        held: Held::default(),
+    };
+    window.files();
+    window
 }
 
 fn exchange(
     core: &mut Core,
-    client: &mut ClientConn,
+    window: &mut FileWindow,
     request: cellix_wire::files::Request,
 ) -> Option<cellix_wire::files::Reply> {
-    client.send(&ClientMsg::Files(request)).unwrap();
-    core.step(Instant::now());
-    let mut reply = None;
-    while let Some(msg) = client.try_recv() {
-        // Only the files answer matters here; frames are not applied, so no
-        // mirror has to follow the base across calls.
-        if let ServerMsg::Files(r) = msg {
-            reply = Some(r);
-        }
-    }
-    reply
+    window.conn.send(&ClientMsg::Files(request)).unwrap();
+    step_late(core);
+    window.files().pop()
 }
 
 #[test]
@@ -1556,20 +1583,19 @@ fn a_file_is_offered_to_the_window_and_read_a_chunk_at_a_time() {
     let notes = dunce::canonicalize(notes).unwrap();
     std::fs::create_dir(dir.path().join("folder")).unwrap();
     std::fs::write(dir.path().join("folder/a.txt"), "aa").unwrap();
-    let offer = |core: &mut Core, client: &mut ClientConn, path: std::path::PathBuf| {
+    let offer = |core: &mut Core, window: &mut FileWindow, path: std::path::PathBuf| {
         let view = core.clients[0].view;
         core.app.with_view(view, |app| {
             app.view.file_offer = Some((Open::Download, path))
         });
-        core.step(Instant::now());
-        let mut held = Held::default();
-        held.take(client, true);
-        held.said.into_iter().find_map(|m| match m {
-            ServerMsg::Files(reply) => Some(reply),
-            _ => None,
-        })
+        step_late(core);
+        window.files().into_iter().next()
     };
     let mut client = file_window(&mut core, 24);
+    // The screen changes after the window's first frame, as when a slow machine's file tree or
+    // git status lands late: the next frame is built on the first.
+    let view = core.clients[0].view;
+    core.app.with_view(view, |app| app.open(&notes).unwrap());
     let Some(Reply::Offer { id, action, name }) = offer(&mut core, &mut client, notes.clone())
     else {
         panic!("no offer")
@@ -1630,27 +1656,24 @@ fn a_file_is_offered_to_the_window_and_read_a_chunk_at_a_time() {
     let mut local = file_window_on(&mut core2, 24, cellix_wire::Link::Local);
     let path = dunce::canonicalize(dir2.path()).unwrap().join("notes.txt");
     let view = core2.clients[0].view;
+    core2.app.with_view(view, |app| app.open(&path).unwrap());
     core2.app.with_view(view, |app| {
         app.view.file_offer = Some((Open::Reveal, path.clone()))
     });
-    core2.step(Instant::now());
-    let mut held = Held::default();
-    held.take(&mut local, true);
-    assert!(held.said.iter().any(|m| matches!(m,
-        ServerMsg::Files(Reply::Open { action: Open::Reveal, target })
-            if *target == path.display().to_string())));
+    step_late(&mut core2);
+    assert!(local.files().iter().any(|r| matches!(r,
+        Reply::Open { action: Open::Reveal, target } if *target == path.display().to_string())));
     // Before 1.24: nothing.
     let (dir3, mut core3) = self::core();
     let mut old = file_window(&mut core3, 13);
-    let view = core3.clients[0].view;
     let path = dunce::canonicalize(dir3.path()).unwrap().join("notes.txt");
+    let view = core3.clients[0].view;
+    core3.app.with_view(view, |app| app.open(&path).unwrap());
     core3.app.with_view(view, |app| {
         app.view.file_offer = Some((Open::Download, path))
     });
-    core3.step(Instant::now());
-    let mut held = Held::default();
-    held.take(&mut old, true);
-    assert!(!held.said.iter().any(|m| matches!(m, ServerMsg::Files(_))));
+    step_late(&mut core3);
+    assert!(old.files().is_empty());
 }
 
 /// An agent's question is its own kind from wire 1.21 (#127); a client before that is sent it
@@ -2453,4 +2476,61 @@ fn a_connection_that_comes_as_its_server_ends_is_let_go_and_fails_nothing() {
         taken.is_ok(),
         "a connection to a server that had ended failed it: {taken:?}"
     );
+}
+
+/// No list answers in 0.39.2 (`above::LISTS_ANSWER`): the summary offers no Answer on any row,
+/// and an Answer from a window, an older one's with the key its summary gave or a bare key,
+/// answers nothing (claude-5, with the person's yes).
+#[test]
+#[cfg(unix)]
+fn the_server_refuses_an_answer_from_any_list() {
+    let (dir, mut core) = core();
+    let notes = || std::fs::read_to_string(dir.path().join("notes.txt")).unwrap();
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_acp.py");
+    core.app_mut()
+        .start_acp("Fake ACP", &format!("python3 -I {fake}"));
+    let index = core.app_mut().tabs_for_test() - 1;
+    let mut client = attach(&mut core, (80, 24));
+    let mut held = Held::default();
+    let step = |core: &mut Core, held: &mut Held, client: &mut ClientConn| {
+        core.step(Instant::now());
+        held.take(client, true);
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut prompted = false;
+    while !core.app_mut().acp_ask_for_test(index).1 {
+        assert!(Instant::now() < deadline, "the ask never came");
+        if !prompted {
+            prompted = core
+                .app_mut()
+                .acp_prompt_for_test(index, "please edit the notes");
+        }
+        step(&mut core, &mut held, &mut client);
+    }
+    for _ in 0..5 {
+        step(&mut core, &mut held, &mut client);
+    }
+    let item = (held.said.iter().rev())
+        .find_map(|m| match m {
+            ServerMsg::Summary(s) => s.inbox.iter().find(|i| i.key.starts_with("ask:")).cloned(),
+            _ => None,
+        })
+        .expect("a summary with the ask");
+    assert!(!item.answerable, "no Answer offered");
+    let (key, _) = core.app_mut().acp_ask_for_test(index);
+    for sent in [item.key.clone(), key] {
+        for allow in [true, false] {
+            let answer = WireCommand::Answer {
+                key: sent.clone(),
+                allow,
+            };
+            client.send(&ClientMsg::Command(answer)).unwrap();
+        }
+    }
+    for _ in 0..10 {
+        step(&mut core, &mut held, &mut client);
+    }
+    assert!(core.app_mut().acp_ask_for_test(index).1, "still asks");
+    assert_eq!(notes(), "one\n", "nothing answered");
 }

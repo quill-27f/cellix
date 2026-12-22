@@ -1134,6 +1134,44 @@ fn over_ssh_the_pane_sends_a_picture_a_row_and_only_what_changed() {
     );
 }
 
+/// The sidebar folds an open parent's finished sub-tasks away; `cellix todo list` still lists
+/// every one, as a reader of the whole list wants.
+#[test]
+fn todo_list_keeps_an_open_parents_finished_sub_tasks() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q"]);
+    let done = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .args(args)
+            .current_dir(root)
+            .env_remove("CELLIX_AGENT")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_string()
+    };
+    let parent = done(&["todo", "add", "Ship", "the", "release"]);
+    let finished = done(&["todo", "add", "Tag", "the", "build", "--parent", &parent]);
+    done(&[
+        "todo", "add", "Sign", "the", "binaries", "--parent", &parent,
+    ]);
+    done(&["todo", "set", &finished, "done"]);
+    let listed = done(&["todo", "list"]);
+    for words in [
+        "Ship the release",
+        "Tag the build",
+        "Sign the binaries",
+        "1/2",
+    ] {
+        assert!(listed.contains(words), "{words:?}:\n{listed}");
+    }
+}
+
 /// The to-dos an agent keeps with `cellix todo` are the workspace's, kept with no Cellix
 /// running: added, nested, moved, renamed and removed, and read back as words or JSON.
 #[test]

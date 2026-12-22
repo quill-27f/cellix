@@ -25,25 +25,25 @@ pkg-url = "{ repo }/releases/download/v{ version }/cellix-{ target }.zip"
 pkg-fmt = "zip"
 
 [dependencies]
-cellix-components = { path = "../cellix-components", version = "0.39.1" }
+cellix-components = { path = "../cellix-components", version = "0.39.2" }
 png = "0.18.1"
-cellix-agent = { path = "../cellix-agent", version = "0.39.1" }
-cellix-core = { path = "../cellix-core", version = "0.39.1" }
-cellix-doc = { path = "../cellix-doc", version = "0.39.1" }
+cellix-agent = { path = "../cellix-agent", version = "0.39.2" }
+cellix-core = { path = "../cellix-core", version = "0.39.2" }
+cellix-doc = { path = "../cellix-doc", version = "0.39.2" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "tiff"] }
-cellix-input = { path = "../cellix-input", version = "0.39.1" }
-cellix-lang = { path = "../cellix-lang", version = "0.39.1" }
-cellix-render = { path = "../cellix-render", version = "0.39.1" }
-cellix-review = { path = "../cellix-review", version = "0.39.1" }
-cellix-term = { path = "../cellix-term", version = "0.39.1" }
-cellix-wire = { path = "../cellix-wire", version = "0.39.1" }
+cellix-input = { path = "../cellix-input", version = "0.39.2" }
+cellix-lang = { path = "../cellix-lang", version = "0.39.2" }
+cellix-render = { path = "../cellix-render", version = "0.39.2" }
+cellix-review = { path = "../cellix-review", version = "0.39.2" }
+cellix-term = { path = "../cellix-term", version = "0.39.2" }
+cellix-wire = { path = "../cellix-wire", version = "0.39.2" }
 base64 = "0.22"
 url = "2"
 dunce = "1"
 emojis = "0.9"
 flate2 = "1"
 # crossterm 0.29.0 with a fix to its macOS input source, until upstream has it (DESIGN.md).
-crossterm = { package = "cellix-crossterm", path = "../cellix-crossterm", version = "0.39.1" }
+crossterm = { package = "cellix-crossterm", path = "../cellix-crossterm", version = "0.39.2" }
 unicode-segmentation = "1"
 unicode-width = "0.2"
 serde = { version = "1.0.229", features = ["derive"] }
@@ -66,7 +66,7 @@ signal-hook-registry = "1.4"
 # gives once the terminal's buffer is full: a pasted picture comes as thousands of keys, and
 # the read stalled after 4 KB. /dev/tty with poll() reads on while anything is waiting.
 [target.'cfg(target_os = "linux")'.dependencies]
-crossterm = { package = "cellix-crossterm", path = "../cellix-crossterm", version = "0.39.1", features = ["use-dev-tty"] }
+crossterm = { package = "cellix-crossterm", path = "../cellix-crossterm", version = "0.39.2", features = ["use-dev-tty"] }
 
 # A closing console's handler, so Cellix finishes as it does on Quit.
 [target.'cfg(windows)'.dependencies]

@@ -5652,6 +5652,13 @@ with scene_home.tour_root(binary) as made:
     seed_todos()
     shoot("161-todos-drawer", [*LIST_AGENTS, *command("Show To-dos"), ["wait", 0.5]], CODE_FILE,
           size="100x30", cellix=True)
+    # The person's Desktop beside a browser (0.39.2): about 70 columns, so docked, a terminal
+    # under the file and To-dos over it as a drawer. The panels' icons lead the pane's header
+    # and the line under its tabs runs its whole width.
+    seed_todos()
+    shoot("161-todos-drawer-docked", [*command("New Terminal"), ["wait", 1.5], *command("Show To-dos"),
+                                      ["until", "Swap the two lists"], ["wait", 0.5]],
+          CODE_FILE, size="70x44", cellix=True)
     shoot("162-todos-empty", [*command("Show To-dos")], CODE_FILE)
     # Give on the row under the pointer, and its menu: the open tabs, a new agent of each kind,
     # and with a harness its lead and roles (to-do #58).

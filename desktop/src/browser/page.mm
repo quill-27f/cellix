@@ -1357,7 +1357,10 @@ extern "C" char *cellix_page_read(Tab *p) {
       @"icon" : p->icon ?: NSNull.null,
       @"back" : @(p->back),
       @"forward" : @(p->forward),
-      @"busy" : @(p->loading || p->pending || p->saving || p->next || p->firstDocument),
+      @"busy" : @(p->loading || p->pending || p->saving || p->next),
+      // Not the page that was asked for yet: the blank page a new tab opens on. An agent
+      // never takes it for the page it asked for, but it is not loading anything.
+      @"first" : @(p->firstDocument),
       @"picking" : @(p->picking),
       @"error" : p->failure ?: @"",
       @"element" : p->element ?: @"",

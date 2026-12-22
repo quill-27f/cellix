@@ -547,6 +547,7 @@ while IFS= read -r line; do echo "answered-$$-$line"; done"#,
         .unwrap();
     // A non-interactive CLI asks before starting an agent. Give permission for this run.
     client.wait_for("[Allow]");
+    std::thread::sleep(READ);
     let (x, y) = client
         .text()
         .lines()
@@ -882,6 +883,7 @@ fn start_program(client: &mut Client, place: &Place, name: &str, script: &str) -
         .spawn()
         .unwrap();
     client.wait_for("[Allow]");
+    std::thread::sleep(READ);
     let (x, y) = client
         .text()
         .lines()
@@ -2423,4 +2425,149 @@ fn a_restart_never_ends_what_cant_move_unasked() {
     let stopped = server(&place, &["stop", "--yes", "--", &folder]);
     assert!(stopped.status.success(), "{stopped:?}");
     wait_until("the stop left the new server running", || !alive(new));
+}
+
+/// How long a test reads a card before it presses one of its buttons, as a person does: a
+/// card takes no press in the first 300 ms it stands (`DIALOG_ARM`, 0.39.2).
+const READ: Duration = Duration::from_millis(400);
+
+/// Presses the button the screen shows as `[label]`, in the middle of its first letter.
+fn press_button(client: &mut Client, label: &str) {
+    let button = format!("[{label}]");
+    let (x, y) = client
+        .text()
+        .lines()
+        .enumerate()
+        .find_map(|(y, row)| {
+            let (before, _) = row.split_once(button.as_str())?;
+            Some((before.chars().count() as f32 + 1.5, y as f32 + 0.5))
+        })
+        .unwrap_or_else(|| panic!("no {button}:\n{}", client.text()));
+    for kind in [cellix_wire::MouseKind::Left, cellix_wire::MouseKind::Up] {
+        client.send(&ClientMsg::Input(Input::Mouse {
+            steps: 1,
+            kind,
+            x,
+            y,
+            mods: Mods::default(),
+        }));
+    }
+}
+
+/// Two agents of the folder's team ask its broker, a real `cellix serve`, to start the same
+/// name, each its own program, each from its own session as an agent does. Each is a card of
+/// its own, numbered where the broker queued it, and the card's key crosses from the broker to
+/// the window and comes back with the person's answer: Deny on the card in front refuses that
+/// caller alone; the second's card then comes to the front, and Allow there starts the second
+/// and only the second, with its own task. Neither is answered from a list, even by its key.
+/// Under a name alone, the second card was lost behind the first, and an answer could reach the
+/// wrong caller (codex-106's review of 0.39.2, 1; claude-5).
+#[test]
+#[cfg(unix)]
+fn two_callers_for_one_name_through_the_broker_each_get_their_own_answer() {
+    use std::os::unix::fs::PermissionsExt;
+    let place = Place::new();
+    for who in ["alpha", "beta"] {
+        let path = place.root.join(who);
+        let script = format!(
+            "#!/bin/sh\necho \"{who}-ready $*\"\nwhile IFS= read -r line; do echo \"{who}-got $line\"; done\n"
+        );
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    client.wait_for("notes.txt");
+    // The two agents that ask, each allowed to start as the person would. Told `ask WHO`, one
+    // runs `cellix agent run` from its own session, as an agent does, and writes what it heard
+    // beside the program.
+    let asker = r#"echo "helper-ready-$$"
+while IFS= read -r line; do
+  case "$line" in
+    ask\ *) who=${line#ask }; cellix agent run --name helper --task "task-$who" "$PWD/$who" > "$PWD/$who.out" 2>&1; echo "exit $?" >> "$PWD/$who.out" ;;
+  esac
+done"#;
+    start_program(&mut client, &place, "one", asker);
+    start_program(&mut client, &place, "two", asker);
+    let ask = |by: &str, who: &str| {
+        let line = format!("ask {who}");
+        let sent = (place.cellix())
+            .args(["agent", "send", by, &line])
+            .output()
+            .unwrap();
+        assert!(sent.status.success(), "{sent:?}");
+    };
+    let heard = |who: &str| {
+        let out = place.root.join(format!("{who}.out"));
+        std::fs::read_to_string(out).unwrap_or_default()
+    };
+    ask("one", "alpha");
+    client.wait_for("wants to start alpha");
+    ask("two", "beta");
+    // Both are asked: a row each, under keys of their own, and neither offers an answer.
+    let queued = |m: &ServerMsg| match m {
+        ServerMsg::Summary(s) => {
+            (s.inbox.iter())
+                .filter(|i| i.key.starts_with("start:helper#"))
+                .count()
+                == 2
+        }
+        _ => false,
+    };
+    let ServerMsg::Summary(summary) = client.wait_heard(queued) else {
+        unreachable!()
+    };
+    let keys: Vec<String> = (summary.inbox.iter())
+        .filter(|i| i.key.starts_with("start:helper#"))
+        .map(|i| i.key.clone())
+        .collect();
+    assert_ne!(keys[0], keys[1], "a key each");
+    assert!(summary.inbox.iter().all(|i| !i.answerable), "{summary:?}");
+    // An Answer from a list, as an older window would send, answers neither.
+    for key in &keys {
+        let answer = WireCommand::Answer {
+            key: key.clone(),
+            allow: true,
+        };
+        client.send(&ClientMsg::Command(answer));
+    }
+    let read = || {
+        let out = (place.cellix())
+            .args(["agent", "read", "helper"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr)
+    };
+    // The first's card is still in front, and nothing has started.
+    std::thread::sleep(READ);
+    client.wait_for("wants to start alpha");
+    assert!(
+        !read().contains("-ready"),
+        "started from a list: {}",
+        read()
+    );
+    // Deny on it refuses the first caller alone.
+    press_button(&mut client, "Deny");
+    wait_until("the first never heard", || heard("alpha").contains("exit "));
+    assert!(!heard("alpha").contains("exit 0"), "{}", heard("alpha"));
+    // The second's card comes to the front, its own: Allow there starts the second.
+    client.wait_for("wants to start beta");
+    std::thread::sleep(READ);
+    // What the window shows is still the second's.
+    client.wait_for("wants to start beta");
+    press_button(&mut client, "Allow");
+    wait_until("the second never heard", || heard("beta").contains("exit "));
+    assert!(heard("beta").contains("exit 0"), "{}", heard("beta"));
+    wait_until("the second never started", || read().contains("beta-"));
+    wait_until("the second never had its task", || {
+        read().contains("task-beta")
+    });
+    let said = read();
+    assert!(!said.contains("alpha"), "the first started: {said}");
+    client.wait_gone("wants to start");
+    client.send(&ClientMsg::Shutdown {
+        keep_sessions: false,
+        end_unheld: false,
+    });
+    client.wait_heard(|m| matches!(m, ServerMsg::Bye { .. }));
+    assert_eq!(client.detach(), 0);
 }

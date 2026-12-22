@@ -29,6 +29,7 @@ const WHEEL_ROWS: usize = 3;
 pub(super) const ALLOW: &str = "Allow";
 pub(super) const DENY: &str = "Deny";
 pub(super) const ALWAYS_ALLOW: &str = "Always Allow";
+pub(super) const ALWAYS_DENY: &str = "Always Deny";
 pub(super) const STOP: &str = "Stop";
 pub(super) const START_AGAIN: &str = "Start Again";
 /// The hint in the box while nothing is written.
@@ -220,27 +221,45 @@ impl App {
                 line,
                 limit,
             } => {
+                // The file is read once, before the agent is given anything: what it's given
+                // where the file isn't open, and what Cellix keeps of the disk either way, so a
+                // save after this is one it hasn't seen, and its write is refused.
+                let disk = std::fs::read(&path);
                 let open = self
                     .editors
                     .iter()
                     .find(|e| e.buffer.path().is_some_and(|p| same_file(p, &path)))
                     .map(|e| e.buffer.text());
-                let text = match open {
-                    Some(text) => Ok(text),
-                    None => std::fs::read_to_string(&path)
+                let text = match (open, &disk) {
+                    (Some(text), _) => Ok(text),
+                    (None, Ok(bytes)) => std::str::from_utf8(bytes)
+                        .map(str::to_owned)
                         .map_err(|e| format!("{} couldn't be read: {e}", path.display())),
+                    (None, Err(e)) => Err(format!("{} couldn't be read: {e}", path.display())),
                 };
+                #[cfg(test)]
+                after_read();
+                if text.is_ok() {
+                    let bytes = disk.as_deref().ok().map(acp::Bytes::of);
+                    self.acp_saw(index, &path, bytes);
+                }
                 let read = text.map(
                     |text| serde_json::json!({"content": crate::acp::lines_of(&text, line, limit)}),
                 );
                 (id, read)
             }
             Want::Write { id, path, content } => {
-                let root = self.workspace.root();
                 let entry = self.dock.sessions[index]
                     .acp
                     .as_ref()
                     .map_or(0, |t| t.acp.session.entries.len());
+                if let Some(why) = self.acp_changed_since(index, &path) {
+                    if let Some(tab) = self.dock.sessions[index].acp.as_mut() {
+                        tab.acp.session.reply(id, Err(why));
+                    }
+                    return;
+                }
+                let root = self.workspace.root();
                 let edit = acp::edit::Edit::prepare(root, &path, &content, entry);
                 let written = path
                     .parent()
@@ -248,6 +267,8 @@ impl App {
                     .and_then(|()| std::fs::write(&path, &content));
                 let written = match written {
                     Ok(()) => {
+                        // As it landed: written byte for byte, no line endings changed.
+                        self.acp_saw(index, &path, Some(acp::Bytes::of(content.as_bytes())));
                         if let (Some(edit), Some(tab)) =
                             (edit, self.dock.sessions[index].acp.as_mut())
                         {
@@ -267,6 +288,29 @@ impl App {
         if let Some(tab) = self.dock.sessions[index].acp.as_mut() {
             tab.acp.session.reply(reply.0, reply.1);
         }
+    }
+
+    /// Keeps `path` as the agent in tab `index` now knows it on disk.
+    fn acp_saw(&mut self, index: usize, path: &Path, bytes: Option<acp::Bytes>) {
+        if let Some(tab) = self.dock.sessions[index].acp.as_mut() {
+            tab.on_disk.retain(|(p, _)| !same_file(p, path));
+            tab.on_disk.push((path.to_path_buf(), bytes));
+        }
+    }
+
+    /// Why the agent in tab `index` mayn't write `path`: it changed on disk since the agent
+    /// read it, and the write would erase that. A file it never read is written as before.
+    fn acp_changed_since(&self, index: usize, path: &Path) -> Option<String> {
+        let tab = self.dock.sessions[index].acp.as_ref()?;
+        let (_, known) = tab.on_disk.iter().find(|(p, _)| same_file(p, path))?;
+        if std::fs::read(path).ok().as_deref().map(acp::Bytes::of) == *known {
+            return None;
+        }
+        let name = path.strip_prefix(self.workspace.root()).unwrap_or(path);
+        Some(format!(
+            "{} changed on disk since you read it: read it again first",
+            name.display()
+        ))
     }
 
     /// Notes in the task log that the agent in tab `index` changed `path`, as a hook notes an
@@ -314,6 +358,34 @@ impl App {
             tab.acp.flush();
         }
         self.acp_tell(index);
+    }
+
+    /// Sends `text` to the ACP agent in tab `index` as the person's prompt, for tests that
+    /// drive several such tabs.
+    #[cfg(test)]
+    pub(crate) fn acp_prompt_for_test(&mut self, index: usize, text: &str) -> bool {
+        let Some(tab) = self.dock.sessions[index].acp.as_mut() else {
+            return false;
+        };
+        let sent = tab.acp.session.send(text);
+        tab.acp.flush();
+        sent
+    }
+
+    /// The key its ask waits under in Notifications, of the ACP agent in tab `index`, and
+    /// whether it asks now.
+    #[cfg(test)]
+    pub(crate) fn acp_ask_for_test(&self, index: usize) -> (String, bool) {
+        let session = &self.dock.sessions[index];
+        let key = format!("ask:{}", session_id(session));
+        let asks = self.acp_asking(&key) == Some(index);
+        (key, asks)
+    }
+
+    /// How many ACP agents' tabs there are, the last one's index after it.
+    #[cfg(test)]
+    pub(crate) fn tabs_for_test(&self) -> usize {
+        self.dock.sessions.len()
     }
 
     /// The tab whose ask is under `key` in Notifications, while it still asks.
@@ -401,15 +473,23 @@ impl App {
         Some(words.len() as u16 + 4 + self.card_gap())
     }
 
-    /// The card's buttons' labels: Deny, Always Allow where the agent offers it, and Allow;
-    /// or the agent's ways to sign in, at most three.
+    /// The card's buttons' labels, each for exactly what the agent offers: Deny, or Always
+    /// Deny where it offers only that; Always Allow; and Allow. Or the agent's ways to sign in,
+    /// at most three.
     fn acp_card_labels(tab: &acp::Tab) -> Vec<String> {
         if let Some(ask) = &tab.acp.session.ask {
-            let mut labels = vec![DENY.to_string()];
-            if ask.offers_always() {
+            let mut labels = Vec::new();
+            if ask.offers(Answer::Deny) {
+                labels.push(DENY.to_string());
+            } else if ask.offers(Answer::AlwaysDeny) {
+                labels.push(ALWAYS_DENY.to_string());
+            }
+            if ask.offers(Answer::AlwaysAllow) {
                 labels.push(ALWAYS_ALLOW.to_string());
             }
-            labels.push(ALLOW.to_string());
+            if ask.offers(Answer::Allow) {
+                labels.push(ALLOW.to_string());
+            }
             return labels;
         }
         if let Phase::SignIn(ways) = &tab.acp.session.phase {
@@ -591,7 +671,26 @@ impl App {
         let first = grid.painted_so_far();
         self.draw_acp_talk(grid, places.talk, tab);
         if let Some(card) = places.card {
-            self.draw_acp_card(grid, card, tab);
+            let words_whole = self.draw_acp_card(grid, card, tab);
+            // Which request it asks, for its buttons to answer that one or none (0.39.2).
+            if let Some(ask) = &tab.acp.session.ask {
+                let what = format!("{}\u{1f}{}", session_id(session), ask.request());
+                let labels = Self::acp_card_labels(tab);
+                let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+                let shown = (self.card_buttons_right(card, &refs).into_iter())
+                    .zip(&labels)
+                    .map(|((cells, x), label)| (answer_of(label), x, cells))
+                    .collect();
+                let y = card.bottom().saturating_sub(2);
+                let nudge = self.card_button_nudge();
+                let draws = self.view.draws.borrow();
+                (self.view.ask_shown.borrow_mut()).drew(
+                    &draws,
+                    grid,
+                    (card, &what, words_whole),
+                    (y, nudge, shown),
+                );
+            }
         }
         self.draw_acp_status(grid, screen, places.status, tab);
         if let Some(y) = places.context {
@@ -995,9 +1094,11 @@ impl App {
 
     /// The card asking the person: what the agent wants, a word on what it means, and the
     /// buttons, as the consent card stands.
-    fn draw_acp_card(&self, grid: &mut Grid, area: Rect, tab: &acp::Tab) {
-        let Some((title, words)) = self.acp_card_words(tab, area.w) else {
-            return;
+    /// Draws the card asking the person, and says whether all it asks stood in the grid,
+    /// whole or marked where it's cut, read back from its cells (claude-1's rule for 0.39.2).
+    fn draw_acp_card(&self, grid: &mut Grid, area: Rect, tab: &acp::Tab) -> bool {
+        let Some((asked, words)) = self.acp_card_words(tab, area.w) else {
+            return false;
         };
         let theme = &self.view.theme;
         let lead = self.card_lead(area);
@@ -1015,9 +1116,27 @@ impl App {
             ..base
         };
         let right = area.right().saturating_sub(2);
-        grid.label(area.x + 2, area.y + 1, &title, strong, right);
+        // Cut, where they must be, with "…" on cells and pixels alike (0.39.2).
+        let (room, measure) = (right.saturating_sub(area.x + 2), &*self.view.measure);
+        let bold = Font {
+            bold: true,
+            ..Font::default()
+        };
+        let title = super::team::card_title(&asked, room, measure, bold);
+        let line_end = grid.label(area.x + 2, area.y + 1, &title.line, strong, right);
+        // The count of its further lines, quietly, apart from the words it asks.
+        if !title.mark.is_empty() {
+            let x = f32::from(area.x + 2) + measure.width(&title.line, bold);
+            grid.label_at(x, line_end, area.y + 1, &title.mark, dim, right, 100);
+        }
+        let mut words_whole = title.whole
+            && super::team::stands_in(grid, (area.x + 2, area.y + 1), &title.line)
+            && super::team::stands_in(grid, (line_end, area.y + 1), &title.mark);
         for (i, line) in words.iter().enumerate() {
-            grid.label(area.x + 2, area.y + 2 + i as u16, line, dim, right);
+            let line = super::team::card_words(line, room, measure, Font::default());
+            let y = area.y + 2 + i as u16;
+            grid.label(area.x + 2, y, &line, dim, right);
+            words_whole &= super::team::stands_in(grid, (area.x + 2, y), &line);
         }
         grid.lift_since(from, self.card_lift(last, lead));
         let labels = Self::acp_card_labels(tab);
@@ -1026,6 +1145,7 @@ impl App {
         let y = area.bottom().saturating_sub(2);
         let filled = Some(labels.len().saturating_sub(1));
         self.draw_card_buttons(grid, (y, 0.0), &placed, (&labels, filled));
+        words_whole
     }
 
     fn review_acp_edit(&mut self, index: usize, edit: usize, keep: bool) {
@@ -1196,16 +1316,41 @@ impl App {
                     let width = cells.chars().count() as u16;
                     on_large_button((x, y), width, (fine_x - nudge, fine_y))
                 });
+            // The button the window showed under the pointer, on the request it showed, or
+            // nothing: never one worked out from the layout since (codex-106's recheck of
+            // 0.39.2).
+            if let Some(ask) = &tab.acp.session.ask
+                && card.contains(mouse.x, mouse.y)
+            {
+                let asks = format!(
+                    "{}\u{1f}{}",
+                    session_id(&self.dock.sessions[index]),
+                    ask.request()
+                );
+                let look = (self.clock.now(), self.dialog_arm);
+                // Allow and Always Allow grant: only on a card shown whole (claude-1's rule).
+                let grants = |answer| matches!(answer, Answer::Allow | Answer::AlwaysAllow);
+                let pressed = self.view.ask_shown.borrow_mut().pressed(
+                    &self.view.draws.borrow(),
+                    (mouse.y, (fine_x, fine_y)),
+                    &asks,
+                    look,
+                    grants,
+                );
+                use super::team::CardPress;
+                match pressed {
+                    CardPress::Act(answer) => self.answer_acp(index, answer),
+                    CardPress::Changed(shown) if shown || hit.is_some() => {
+                        self.say(super::team::CARD_CHANGED);
+                    }
+                    CardPress::JustMoved => self.say(super::team::CARD_JUST_CAME),
+                    CardPress::Hidden => self.say(super::team::CARD_HIDDEN),
+                    CardPress::Changed(_) | CardPress::Missed => {}
+                }
+                return true;
+            }
             if let Some(hit) = hit {
-                let label = labels[hit].clone();
-                if tab.acp.session.ask.is_some() {
-                    let answer = match label.as_str() {
-                        ALLOW => Answer::Allow,
-                        ALWAYS_ALLOW => Answer::AlwaysAllow,
-                        _ => Answer::Deny,
-                    };
-                    self.answer_acp(index, answer);
-                } else if let Phase::SignIn(ways) = &tab.acp.session.phase {
+                if let Phase::SignIn(ways) = &tab.acp.session.phase {
                     let way = ways.get(hit).map(|w| w.id.clone());
                     if let (Some(way), Some(tab)) = (way, self.dock.sessions[index].acp.as_mut()) {
                         tab.acp.session.sign_in(&way);
@@ -1281,6 +1426,21 @@ impl App {
             }
         }
         true
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What a test does the moment after an agent's read has been taken from the file or its
+    /// buffer, before anything else: a save there is one the agent never saw.
+    pub(super) static AFTER_READ: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        std::cell::RefCell::new(None);
+}
+
+#[cfg(test)]
+fn after_read() {
+    if let Some(then) = AFTER_READ.with(|hook| hook.borrow_mut().take()) {
+        then();
     }
 }
 
@@ -1395,5 +1555,15 @@ fn wants_to(name: &str, title: &str) -> String {
             format!("{name} wants to {}{rest}", first.to_lowercase())
         }
         _ => format!("{name} wants to: {title}"),
+    }
+}
+
+/// The answer a card's button gives, by its label.
+fn answer_of(label: &str) -> Answer {
+    match label {
+        ALLOW => Answer::Allow,
+        ALWAYS_ALLOW => Answer::AlwaysAllow,
+        ALWAYS_DENY => Answer::AlwaysDeny,
+        _ => Answer::Deny,
     }
 }

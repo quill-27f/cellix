@@ -71,6 +71,7 @@ mod rendered;
 mod review;
 mod roles;
 mod rows;
+pub(crate) mod rows_shown;
 mod search;
 pub mod server;
 pub mod server_cli;

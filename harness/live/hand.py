@@ -19,6 +19,10 @@ lands in them, so this runs only when asked (`harness/x hand`), through the guar
                           and Cmd+click open the file it names, a right press gives the menu; in
                           Desktop's shell panel Cmd+click opens a path:line at its line
 
+    desktop-extension-link  the browser's Extensions panel beside a workspace: a click in "Paste an
+                          extension link", typing, Cmd+V and Enter land in the box, and after
+                          Escape a typed letter reaches the workspace's file (0.39.2)
+
 Every check runs on a throwaway project, home, cache and TMPDIR under /tmp, so nothing of the
 person's (their Cellix settings, their Desktop's workspaces, their sockets) is read or changed.
 Each writes pictures and a line of what it saw to the out folder, and `report.txt` there has
@@ -33,7 +37,7 @@ import json, os, random, shutil, signal, socket, subprocess, sys, tempfile, time
 here = os.path.dirname(os.path.abspath(__file__))
 GHOSTTY = "/Applications/Ghostty.app"
 CHECKS = ["ghostty-force-quit", "ghostty-quit", "browser-socket", "desktop-keep-running", "desktop-drag",
-          "desktop-pointer"]
+          "desktop-pointer", "desktop-extension-link"]
 
 
 def usage():
@@ -580,6 +584,73 @@ def desktop_pointer():
         s.close()
 
 
+def desktop_extension_link():
+    need_hands()
+    if not capture:
+        raise NotRun("needs Screen Recording for the terminal this runs in, to read Cellix's words")
+    s = Scratch("desktop-extension-link")
+    bundled = cellix if os.path.isfile(desktop_app) else f"{desktop_app}/Contents/MacOS/cellix"
+    try:
+        desktop_config(s, ["Link check"])
+        pid = s.desktop()
+        drive("window", pid)
+
+        def word(text):
+            for said in drive("read", pid).splitlines():
+                box, words = said.split("|", 1)
+                if text in words:
+                    x, y, w, h = map(float, box.split())
+                    return (x + w * (words.index(text) + len(text) / 2) / len(words), y + h / 2)
+            return None
+
+        row = wait("the workspace's row", lambda: word("Link check"), 40, 0.5)
+        drive("front", pid)
+        drive("click", *row)
+        s.window_up(binary=bundled)
+        wait("hello.txt in the explorer", lambda: word("hello.txt"), 30, 0.5)
+        drive("click", *word("hello.txt"))
+        wait("the file's words in the editor", lambda: word("hello from project"), 20, 0.5)
+        # The browser beside the workspace, and its Extensions panel (a real Chromium view).
+        drive("key", pid, "cmd+shift+b")
+        time.sleep(1.5)
+        drive("press", pid, "Extensions")
+        box = wait("the panel's link box", lambda: word("Paste an extension link"), 20, 0.5)
+        s.shot(pid, "panel")
+        drive("click", *box)
+        time.sleep(0.4)
+        link = "https://chromewebstore.google.com/detail/x/abcdefghijklmnopabcdefghijklmnop"
+        drive("type", pid, link[:40])
+        try:
+            wait("the typed words in the box", lambda: word("chromewebstore"), 8, 0.5)
+        except Failure:
+            s.shot(pid, "typed-nothing")
+            raise Failure("clicked the link box and typed, and nothing showed in it")
+        subprocess.run(["pbcopy"], input=link[40:], text=True, env={"PATH": "/usr/bin"})
+        drive("key", pid, "cmd+v")
+        time.sleep(0.5)
+        drive("key", pid, "return")
+        time.sleep(1.0)
+        s.shot(pid, "reviewed")
+        # Done gives the keys back: Escape closes the panel; a letter must then reach the
+        # workspace's file, not the box or Chromium.
+        drive("key", pid, "escape")
+        time.sleep(0.8)
+        drive("click", *word("hello from project"))
+        time.sleep(0.3)
+        drive("type", pid, "Qz")
+        try:
+            wait("the letters in the workspace's file", lambda: word("Qz"), 8, 0.5)
+        except Failure:
+            s.shot(pid, "letters-lost")
+            raise Failure("after Escape a typed letter did not reach the workspace's file")
+        s.shot(pid, "after")
+        ask_quit(pid, "Stop and Quit")
+        drive("press", pid, "Stop and Quit")
+        return "the link box took a click, typing, a paste and Enter; after Escape a letter reached the file"
+    finally:
+        s.close()
+
+
 RUN = {
     "ghostty-force-quit": lambda: ghostty_quit(True),
     "ghostty-quit": lambda: ghostty_quit(False),
@@ -587,6 +658,7 @@ RUN = {
     "desktop-keep-running": desktop_keep_running,
     "desktop-drag": desktop_drag,
     "desktop-pointer": desktop_pointer,
+    "desktop-extension-link": desktop_extension_link,
 }
 
 lines = []

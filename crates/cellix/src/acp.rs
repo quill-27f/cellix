@@ -162,13 +162,17 @@ pub enum Answer {
     Allow,
     AlwaysAllow,
     Deny,
+    AlwaysDeny,
 }
 
 /// A permission the agent is waiting on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ask {
-    /// The request's id, to answer it by.
+    /// The request's id, to answer it by: the agent's, used only for its reply.
     id: Value,
+    /// Cellix's own id for this ask, fresh each time one is installed: an agent's ids may
+    /// repeat, and a new process in the same tab starts its own again (0.39.2).
+    occurrence: u64,
     /// What it wants to do, as the tool call's title.
     pub title: String,
     /// The tool call's kind, as `Tool::kind`.
@@ -181,26 +185,29 @@ pub struct Ask {
 }
 
 impl Ask {
-    /// Whether the agent offers to be allowed for good.
-    pub fn offers_always(&self) -> bool {
-        self.options
-            .iter()
-            .any(|(_, _, kind)| kind == "allow_always")
+    /// Which ask this is, as Cellix numbered it when it came, for what a press on it names.
+    pub fn request(&self) -> String {
+        self.occurrence.to_string()
     }
 
-    /// The option an answer picks: the kind it means, else the nearest the agent offers.
+    /// Whether the agent offers what `answer` means.
+    pub fn offers(&self, answer: Answer) -> bool {
+        self.option_for(answer).is_some()
+    }
+
+    /// The option an answer picks: exactly the kind it means, or none. Allow never stands in
+    /// for always, nor Deny for never again: a card offers only what the agent does, each
+    /// under its own name (claude-5, for 0.39.2).
     fn option_for(&self, answer: Answer) -> Option<&str> {
-        let wanted: &[&str] = match answer {
-            Answer::Allow => &["allow_once", "allow_always"],
-            Answer::AlwaysAllow => &["allow_always", "allow_once"],
-            Answer::Deny => &["reject_once", "reject_always"],
+        let wanted = match answer {
+            Answer::Allow => "allow_once",
+            Answer::AlwaysAllow => "allow_always",
+            Answer::Deny => "reject_once",
+            Answer::AlwaysDeny => "reject_always",
         };
-        wanted.iter().find_map(|want| {
-            self.options
-                .iter()
-                .find(|(_, _, kind)| kind == want)
-                .map(|(id, _, _)| id.as_str())
-        })
+        (self.options.iter())
+            .find(|(_, _, kind)| kind == wanted)
+            .map(|(id, _, _)| id.as_str())
     }
 }
 
@@ -383,12 +390,13 @@ impl Session {
 
     /// Answers the permission waiting.
     pub fn answer(&mut self, answer: Answer) -> bool {
-        let Some(ask) = self.ask.take() else {
+        // An answer the agent doesn't offer answers nothing: the ask still waits.
+        let Some(option) = (self.ask.as_ref()).and_then(|ask| ask.option_for(answer)) else {
             return false;
         };
-        let outcome = match ask.option_for(answer) {
-            Some(option) => json!({"outcome": "selected", "optionId": option}),
-            None => json!({"outcome": "cancelled"}),
+        let outcome = json!({"outcome": "selected", "optionId": option});
+        let Some(ask) = self.ask.take() else {
+            return false;
         };
         self.respond(ask.id, json!({"outcome": outcome}));
         true
@@ -649,8 +657,10 @@ impl Session {
                 }
                 self.news.push(News::Asking(title.clone()));
                 let tool = call_id.map(str::to_string);
+                static ASKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
                 self.ask = Some(Ask {
                     id,
+                    occurrence: ASKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
                     title,
                     kind,
                     tool,
@@ -1462,6 +1472,26 @@ impl Acp {
     }
 }
 
+/// A file's bytes as a length and a hash, std's, as a buffer keeps its file: enough to tell
+/// whether the file is still those bytes, without a copy of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Bytes {
+    len: usize,
+    hash: u64,
+}
+
+impl Bytes {
+    pub(crate) fn of(bytes: &[u8]) -> Self {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        bytes.hash(&mut hasher);
+        Self {
+            len: bytes.len(),
+            hash: hasher.finish(),
+        }
+    }
+}
+
 /// An ACP agent's tab in the side pane: the agent, what the person is writing to it, and how
 /// far the conversation is scrolled. Messages typed in, or sent by Cellix or another agent,
 /// while a turn is under way wait and go, in order, as it ends.
@@ -1472,6 +1502,10 @@ pub struct Tab {
     pub(crate) context: Vec<PathBuf>,
     /// Changes actually written by Cellix, shared between clients.
     pub(crate) edits: Vec<edit::Edit>,
+    /// Each file as it was on disk when the agent last read or wrote it through Cellix, by its
+    /// length and hash (none: not there): a write is taken only over that, so it never erases
+    /// a change the agent didn't read, as the person's own save while its card waited (#138).
+    pub(crate) on_disk: Vec<(PathBuf, Option<Bytes>)>,
     /// Rows the conversation is scrolled back from its end: 0 follows what comes.
     pub back: usize,
     /// Messages waiting for the turn under way to end.
@@ -1491,6 +1525,7 @@ impl Tab {
             input: crate::field::TextBox::new(""),
             context: Vec::new(),
             edits: Vec::new(),
+            on_disk: Vec::new(),
             back: 0,
             queued: Vec::new(),
             asked: None,

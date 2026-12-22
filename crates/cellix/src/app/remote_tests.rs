@@ -769,6 +769,80 @@ fn replies_post_one_by_one_and_end_review_takes_the_doc_away() {
     assert_eq!(runs(dir.path()), 2);
 }
 
+/// Closing a remote doc's tab closes its review: the comments of the doc leave the Comments
+/// tab with it, and the count follows (the person's report for 0.39.2). Nothing is lost: they
+/// are still kept, and reopening the doc shows them again.
+#[test]
+fn closing_a_remote_docs_tab_takes_its_comments_out_of_the_comments_tab() {
+    let (dir, mut app) = project();
+    stand_in(dir.path());
+    read_doc(dir.path(), &mut app);
+    // An unsent draft of the reviewer's beside Priya's comment.
+    comment(&mut app, "Each partition is drained", "Needs a source.");
+    // The pane opens on the Comments tab beside a doc under review.
+    assert!(app.dock.showing(crate::dock::Front::Comments));
+    let text = screen(&app).text();
+    assert!(
+        text.contains("Priya") && text.contains("Needs a source."),
+        "{text}"
+    );
+    assert_eq!(app.dock.comment_count.get(), 2);
+    app.run(Command::CloseTab);
+    let text = screen(&app).text();
+    // Out of sight, so the status line says the draft is kept and how to send it.
+    assert!(
+        text.contains("1 unsent comment kept: open the review again to send it"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("Where does 3x come from?") && !text.contains("Needs a source."),
+        "the comments stay after their tab is closed:\n{text}"
+    );
+    assert_eq!(app.dock.comment_count.get(), 0, "the count follows");
+    // Kept, not ended, sent or resolved: the draft is still a draft, nothing was posted.
+    let file = remote::doc_file(&remote::slug(LINK));
+    assert_eq!(app.threads.iter().filter(|t| t.file == file).count(), 2);
+    assert_eq!(ours_state(&app, "Needs a source."), Some(Sent::Draft));
+    assert!(app.threads.iter().all(|t| !t.resolved));
+    assert_eq!(runs(dir.path()), 1, "closing posts nothing");
+    // A second window with the doc still open keeps them where it has them.
+    let mut other = App::new(dir.path().to_path_buf(), (210, 46));
+    other.open_remote(&remote::slug(LINK));
+    assert!(screen(&other).text().contains("Where does 3x come from?"));
+    assert_eq!(other.dock.comment_count.get(), 2);
+    // Reopening shows them again.
+    app.open_remote(&remote::slug(LINK));
+    let text = screen(&app).text();
+    assert!(
+        text.contains("Where does 3x come from?") && text.contains("Needs a source."),
+        "{text}"
+    );
+    assert_eq!(app.dock.comment_count.get(), 2);
+}
+
+/// Closing a remote doc says how many unsent comments it keeps, a reply's draft counted, and
+/// nothing where there are none: they are out of sight once its tab is closed.
+#[test]
+fn closing_a_remote_doc_says_how_many_unsent_comments_it_keeps() {
+    let (dir, mut app) = project();
+    stand_in(dir.path());
+    read_doc(dir.path(), &mut app);
+    app.run(Command::CloseTab);
+    let text = screen(&app).text();
+    assert!(!text.contains("unsent"), "no drafts, nothing said: {text}");
+    app.open_remote(&remote::slug(LINK));
+    press_beside(&mut app, "Where does 3x come from?", "Ask Agent", "Reply");
+    typed(&mut app, "A reply to send.");
+    key(&mut app, Key::Enter);
+    comment(&mut app, "Each partition is drained", "Needs a source.");
+    app.run(Command::CloseTab);
+    let text = screen(&app).text();
+    assert!(
+        text.contains("2 unsent comments kept: open the review again to send them"),
+        "{text}"
+    );
+}
+
 /// As the board has them: someone's name on a remote card stands bold in the words' colour,
 /// theirs and their reply's, while the reviewer's "You" doesn't; the menu that picks the MCP
 /// server has a row lit for Enter, the one in use or the first; and Post to Doc and Copy carry
