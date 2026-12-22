@@ -581,9 +581,10 @@ pub struct Applied {
     pub opened: Option<(ObjectId, Option<u32>)>,
     /// Documents whose Find matches came (1.33).
     pub searched: Vec<ObjectId>,
-    /// Words that complete the one before a document's caret, best first, and how many
-    /// characters before it a picked one replaces, as the server said last (1.33).
-    pub suggested: Option<(ObjectId, Vec<Suggestion>, u32)>,
+    /// Words that complete the one before a document's caret, best first, how many
+    /// characters before it a picked one replaces, as the server said last (1.33), and
+    /// whether a language server may still add some (1.39).
+    pub suggested: Option<(ObjectId, Vec<Suggestion>, u32, bool)>,
     /// The batch's splices in order, for the window's own unconfirmed edits to follow.
     pub splices: Vec<Splice>,
 }
@@ -1091,8 +1092,13 @@ impl Replica {
                 }
                 Change::Copy { id, text } => applied.copies.push((id, text)),
                 Change::Opened { id, line } => applied.opened = Some((id, line)),
-                Change::Suggestions { id, typed, items } => {
-                    applied.suggested = Some((id, items, typed));
+                Change::Suggestions {
+                    id,
+                    typed,
+                    items,
+                    more,
+                } => {
+                    applied.suggested = Some((id, items, typed, more));
                 }
                 Change::Matches {
                     id,

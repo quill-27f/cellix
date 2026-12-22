@@ -6684,6 +6684,13 @@ Done:
 - Desktop's `bare_prompt_starts_the_workspace_on_the_console_without_a_legacy_launch` left the workspace server its button starts running past the test (guard.log on 12-17, 12-20 and here, where it failed this verify with exit 70): it now stops it through its own host as it ends (`StopWhatRuns`), as the pointer tests do.
 - Unverified: Desktop's own `desktop_rasterizes_code_with_its_own_font` on the state route (claude-dstate's), which this should satisfy; a keymap other than the simple one (vim, Neovim) on the state route, where the window still edits as the simple keymap does; key hints elsewhere in a state window, which show defaults.
 
+## 2026-12-21 · Compass opens a project's file in a state window (wire 1.38, claude-gate)
+
+- A press on a project's file in a state window's Compass page (a paper's section at its line, a run's file or figure, a configured architecture's source) was "isn't in this window yet". It's `Press::Open { root, file, line, evidence }` now (1.38, `compass::OPEN_SINCE`, claude-2's number: 1.34 to 1.37 are others'). The server opens it as its own window's Compass does and answers that window alone with `Change::Opened`, so the file comes to the front at its line where the page stood (the page closes, sending `ShowCompass(false)`).
+- Refused, with a test for each: a root that isn't a tracked project's; `../secret.md`, `docs/../../secret.md`, `/etc/hosts`; a link inside the project that leads out, plain and as evidence; and a window before 1.38 that sends it anyway. The check is `brief::inside`, which `evidence_file` now uses too: plain names only, then the canonical path must be under the canonical root.
+- Tests: `a_projects_file_pressed_in_compass_is_opened_by_the_server` (the window, at 1.33 and 1.38), `compass_opens_a_tracked_projects_file_for_a_state_window_and_nothing_outside_it` (the real server); the components press test now uses Manage harness for "not here". `wire-1.38.bin` blessed; 1.33 and 1.35 replayed.
+- Merged int-040 6376d0b7 (batch 9) first, a fast-forward.
+- Not here yet: Give's menu, then research figures (pictures by path), next.
 ## 2026-12-21 · The language server's words in a state window's suggestions (claude-state)
 
 - A state window's list had the words of open files, keywords and keys, but not the language server's, which a frame's list ranks in when it answers.
@@ -6702,6 +6709,21 @@ Done:
   - `replace_in_a_state_window_replaces_on_the_server_one_match_or_all` (server, through the codec, with another client's edit before the match; ledger `state-server-replace`): red with the server's arm off.
   - `a_state_windows_replace_puts_groups_in_refuses_a_moved_match_and_marks_tracked_changes` (the app; ledger `state-app-replace`).
 - Tour: 108-state-replace and -light, and 108-frame-replace to compare. Air: the same findings as the Find scenes already accepted (code in the match marks, code under the bar's edge).
+
+## 2026-12-21 · A state window keeps asking while a language server may answer (wire 1.39, claude-state)
+
+- Closes the limit left by 579abe2c: a window stopped asking as a word grew once an answer had none (`dry`), so a word only the language server knew, typed on faster than it answered, never came on the state route. A frame window has no such gap, and claude-2 asked for it in 0.40.
+- `Change::Suggestions` gains `more` (1.39, with Replace: one minor, `wire-1.39.bin` blessed again, red first): the server sets it on the answer it sends at once while it has asked the language server. The window stops asking only on none with no more to come, and a list asked for with Complete before a word stays open, empty, for the language server. When the language server answers with nothing for a list that had none, the server sends none with no more, so the window stops asking as before. `Applied.suggested` carries it (`replica.rs`, the Suggestions arm only; claude-dstate told first).
+- The server now asks the language server as the frame route does: with Complete, or once a word is long enough for a list. It asked at every letter before.
+- Tests: `a_language_server_still_to_answer_keeps_the_window_asking` (the window; ledger `state-window-suggest-more`), red with the flag ignored; `a_word_only_the_language_server_knows_comes_though_typed_on_before_it_answers` (server, a stand-in language server that answers after 0.5 s; ledger `state-server-suggest-more`), red with the flag never sent.
+- A language server that never answers keeps a window asking at each letter, as a frame window asks it at each letter.
+
+## 2026-12-21 · A state window's scrollbar takes a press and a drag (claude-state)
+
+- A state window drew its panes' scrollbars but a press on one placed the caret on the line beside it. Now a press on the track brings the line that row stands for to the middle of the pane, and a drag from it follows the pointer until the button comes up, as the frame route's editor does (`Editor::scroll_to_row`); the caret stays. The pointer is the arrow over it. `window/scrollbar.rs`, and `Pane::track` (claude-dstate's pane.rs, with their yes).
+- A jump only moves the view: the window asks for the lines there as it does for the wheel's, and claude-dstate's pacing (#111) reads a jump past all asked as fresh.
+- Tests: `a_press_and_drag_on_the_scrollbar_scroll_through_the_file` (the window; ledger `state-window-scrollbar-press`) and `a_press_on_a_state_windows_scrollbar_brings_that_part_of_the_file` (server, a 3000-line file; ledger `state-server-scrollbar-press`), both red with the press's arm off.
+- No tour scene: nothing drawn changed, and a tour step names a place by its words, which a scrollbar has none of.
 ## 2026-12-19 · A restart never ends what can't move unasked (Codex's restart review, 3)
 
 - `cellix server restart` keeping sessions ended an ACP agent's conversation and any program in a terminal no host holds, with no word: both run in the server itself. Now the server stays and answers `Staying{ending}` (wire 1.29, after #139's 1.28 in batch 11b; golden file added) naming them in the person's words; the CLI asks on a terminal or exits 6 with `{"ending":[…]}`, and `--anyway` (`Shutdown.end_unheld`) restarts, ending them. Desktop asks "Restart {name}'s server?" ("Claude Code’s conversation and the shell in Terminal 2 can’t move to the new server, so restarting ends them. Everything else moves.") with Restart Anyway in red and Cancel the default, Return answering Cancel; ui-expert reviewed it. A browser isn't named: it has nothing worth keeping.

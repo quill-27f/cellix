@@ -3547,6 +3547,7 @@ fn typing_a_word_asks_the_server_what_completes_it_and_tab_puts_the_picked_one_i
             id: A,
             typed: 3,
             items,
+            more: false,
         });
         f.batch(through, changes);
     };
@@ -3661,6 +3662,135 @@ fn typing_a_word_asks_the_server_what_completes_it_and_tab_puts_the_picked_one_i
     assert_eq!(asks(&f).len(), asked_before + 1);
 }
 
+/// The scrollbar, pressed and dragged as the frame route's: a press on its column brings the
+/// place of the file it stands for to the middle of the pane, a drag follows the pointer up
+/// and down it, and the caret stays where it was. Over it the pointer is the arrow.
+#[test]
+fn a_press_and_drag_on_the_scrollbar_scroll_through_the_file() {
+    use cellix_wire::Pointer;
+    let text: String = (0..300).map(|n| format!("line {n}\n")).collect();
+    let mut f = fixture(&text);
+    let out = f.window.resize(&mut f.replica, (80, 12));
+    f.take(out);
+    let focus = f.window.focus;
+    let area = f.window.panes[focus].area();
+    let x = area.right() - 1;
+    let mouse = |f: &mut Fixture, kind: MouseKind, x: u16, y: u16| {
+        f.input(Input::Mouse {
+            kind,
+            steps: 1,
+            x: f32::from(x) + 0.5,
+            y: f32::from(y) + 0.5,
+            mods: Mods::default(),
+        });
+    };
+    let top = |f: &Fixture| f.window.panes[focus].view().top;
+    let (lines, rows) = (301, u32::from(area.h));
+    // Where a press on row `y` of the track puts the view's top, as the frame route's.
+    let expected = |y: u16| {
+        let line = u32::from(y - area.y) * lines / rows;
+        line.saturating_sub(rows / 2).min(lines - rows)
+    };
+    let caret = f.window.panes[focus].view().caret;
+
+    mouse(&mut f, MouseKind::Left, x, area.y + area.h / 2);
+    assert_eq!(top(&f), expected(area.y + area.h / 2));
+    assert!(top(&f) > 100, "about the middle of the file: {}", top(&f));
+    // Its first row is that line's, though its text isn't here yet.
+    let number = (top(&f) + 1).to_string();
+    let row = f.row(area.y);
+    assert!(row.trim_start().starts_with(&number), "{row}");
+    // A drag follows the pointer down the track, and up to its top.
+    mouse(&mut f, MouseKind::Drag, x, area.bottom() - 1);
+    assert_eq!(top(&f), expected(area.bottom() - 1));
+    mouse(&mut f, MouseKind::Drag, x, area.y);
+    assert_eq!(top(&f), 0);
+    mouse(&mut f, MouseKind::Up, x, area.y);
+    assert_eq!(f.window.panes[focus].view().caret, caret, "the caret stays");
+    assert_eq!(f.window.panes[focus].selection(), None);
+
+    // Once let go, a drag is the text's again.
+    mouse(&mut f, MouseKind::Drag, x, area.bottom() - 1);
+    assert_eq!(top(&f), 0);
+
+    // The arrow over it, the text bar over the code.
+    mouse(&mut f, MouseKind::Move, x, area.y + 2);
+    assert_eq!(f.window.pointer(&f.replica), Pointer::Default);
+    mouse(&mut f, MouseKind::Move, area.x + 8, area.y + 2);
+    assert_eq!(f.window.pointer(&f.replica), Pointer::Text);
+}
+
+/// While a language server may still answer (1.39), an answer with no words neither stops the
+/// window asking as the word grows nor closes a list asked for before a word: the language
+/// server may know words no file here has. Once one comes with no more to come, it does.
+#[test]
+fn a_language_server_still_to_answer_keeps_the_window_asking() {
+    let mut f = fixture("let counter = 1;\nc");
+    let out = f.window.resize(&mut f.replica, (80, 12));
+    f.take(out);
+    f.replica.minor = 39;
+    let asks = |f: &Fixture| {
+        (f.acts().into_iter())
+            .filter(|act| matches!(act.action, Action::Suggest { .. }))
+            .count()
+    };
+    let last = |f: &Fixture| f.acts().last().unwrap().serial;
+    // The server's answer, after the splices of the edits it took before the ask.
+    let mut confirmed = 0;
+    let mut answer = |f: &mut Fixture, typed: u32, more: bool| {
+        let through = f.acts().last().unwrap().serial;
+        let taken: Vec<(u64, u64, u64, String)> = (f.acts().into_iter())
+            .filter(|act| act.serial > confirmed && act.serial <= through)
+            .filter_map(|act| match &act.action {
+                Action::Edit { at, remove, insert } => {
+                    Some((act.serial, *at, *remove, insert.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        confirmed = confirmed.max(through);
+        let mut changes: Vec<Change> = (taken.into_iter())
+            .map(|(serial, at, remove, insert)| f.splice(at, remove, &insert, serial))
+            .collect();
+        changes.push(Change::Suggestions {
+            id: A,
+            typed,
+            items: Vec::new(),
+            more,
+        });
+        f.batch(through, changes);
+    };
+    f.key(Key::Down, false);
+    f.key(Key::End, false);
+
+    // None yet, with more to come: the next letter asks again.
+    f.key(Key::Char('q'), false);
+    assert_eq!(asks(&f), 1);
+    answer(&mut f, 2, true);
+    f.key(Key::Char('z'), false);
+    assert_eq!(asks(&f), 2, "a language server may still know it");
+    // None, and no more to come: typing on doesn't ask.
+    answer(&mut f, 3, false);
+    f.key(Key::Char('z'), false);
+    assert_eq!(asks(&f), 2);
+
+    // Asked for with Ctrl+Space before a word, none yet keeps the list waiting; none and no
+    // more closes it.
+    f.key(Key::Home, false);
+    f.key(Key::Char(' '), true);
+    assert_eq!(asks(&f), 3);
+    let asked = last(&f);
+    answer(&mut f, 0, true);
+    assert!(
+        f.window.suggesting.is_some(),
+        "waits for the language server"
+    );
+    assert!(f.window.suggest_area().is_none(), "nothing to show yet");
+    assert_eq!(last(&f), asked);
+    answer(&mut f, 0, false);
+    assert!(f.window.suggesting.is_none());
+}
+
 /// A measure with pictures whose rows are Cellix's own, taller than the terminal's line.
 struct Airy;
 
@@ -3756,6 +3886,108 @@ fn the_views_bindings_are_the_windows_keys() {
         "{shown}"
     );
     assert!(!shown.contains("Ctrl+Z"), "{shown}");
+}
+
+/// Compass's Open (1.38): a press on a project's file in its page, here a section of the
+/// paper, asks the server to open it from that project's folder at the section's line, and
+/// the page makes way for the file, which comes to the front as the server says (as 1.33's
+/// `Opened`). A server before 1.38 can't, and the window says so, leaving the page up.
+#[test]
+fn a_projects_file_pressed_in_compass_is_opened_by_the_server() {
+    use cellix_wire::WireCommand;
+    use cellix_wire::compass::{Kind, Press, Research, Section};
+    use cellix_wire::state::COMPASS;
+
+    let mut f = fixture("alpha\nbeta\n");
+    let out = f.window.resize(&mut f.replica, (120, 70));
+    f.take(out);
+    let (mut shown, root) = crate::compass::tests::shown();
+    shown.projects[0].kind = Kind::Research;
+    shown.projects[0].research = Some(Research {
+        paper: Some("paper/main.md".into()),
+        manuscript: vec![Section {
+            title: "Method".into(),
+            file: "paper/main.md".into(),
+            line: 12,
+            words: 300,
+            todo: false,
+            empty: false,
+            out_of_date: false,
+        }],
+        ..Research::default()
+    });
+    f.batch(0, vec![Change::Compass(Box::new(shown))]);
+    let foot = 69;
+    let open_page = |f: &mut Fixture| {
+        let button = at_words(f, foot, "Compass").expect("the button");
+        f.press(button, foot);
+        let y = (2..foot)
+            .find(|y| f.row(*y).trim_start().starts_with("sync"))
+            .unwrap_or_else(|| panic!("a row for sync: {}", f.grid.text()));
+        let x = at_words(f, y, "sync").unwrap();
+        f.press(x + 1, y);
+        // The paper is in the Research view.
+        let tabs = (2..foot)
+            .find(|y| f.row(*y).contains("Brief") && f.row(*y).contains("Research"))
+            .unwrap_or_else(|| panic!("the views: {}", f.grid.text()));
+        let x = at_words(f, tabs, "Research").unwrap();
+        f.press(x + 1, tabs);
+        (2..foot)
+            .find(|y| f.row(*y).contains("› Method"))
+            .unwrap_or_else(|| panic!("the paper's section: {}", f.grid.text()))
+    };
+    let opens = |f: &Fixture| -> Vec<Press> {
+        (f.acts().into_iter())
+            .filter(|a| a.target == COMPASS)
+            .filter_map(|a| match &a.action {
+                Action::Compass(press @ Press::Open { .. }) => Some(press.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // Before 1.38 it says it can't, and the page stays.
+    f.replica.minor = 33;
+    let y = open_page(&mut f);
+    let x = at_words(&f, y, "Method").unwrap();
+    f.press(x, y);
+    assert!(opens(&f).is_empty());
+    assert!(
+        f.grid
+            .text()
+            .contains("isn't in this window with this server yet"),
+        "{}",
+        f.grid.text()
+    );
+    assert!(f.row(0).contains("Compass: sync"), "{:?}", f.row(0));
+    f.key(Key::Esc, false);
+
+    f.sent.clear();
+    f.replica.minor = cellix_wire::compass::OPEN_SINCE;
+    let y = open_page(&mut f);
+    let x = at_words(&f, y, "Method").unwrap();
+    f.press(x, y);
+    assert_eq!(
+        opens(&f),
+        [Press::Open {
+            root,
+            file: "paper/main.md".into(),
+            line: Some(12),
+            evidence: false,
+        }]
+    );
+    assert_eq!(
+        commands(&f),
+        [
+            WireCommand::ShowCompass(true),
+            WireCommand::ShowCompass(false)
+        ]
+    );
+    assert!(
+        f.row(0).contains("a.txt"),
+        "the file's tabs: {:?}",
+        f.row(0)
+    );
 }
 
 /// A secondary press on a web address in a program's output opens the frame route's menu under

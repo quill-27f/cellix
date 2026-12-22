@@ -624,6 +624,7 @@ impl Core {
             new.searches = hello.minor >= state::SEARCH_MINOR;
             new.suggests = hello.minor >= state::SUGGEST_MINOR;
             new.bindings = hello.minor >= cellix_wire::state::BINDINGS_MINOR;
+            new.compass_opens = hello.minor >= state::COMPASS_OPEN_MINOR;
             new.replaces = hello.minor >= state::REPLACE_MINOR;
             new.programs = state_program::ProgramLink::new(
                 hello.minor >= state::PROGRAM_MINOR,

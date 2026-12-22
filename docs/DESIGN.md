@@ -5650,6 +5650,16 @@ that changed since does nothing. The window's selection, what's expanded and Sho
 the window. Ask Compass carries its question. Give's menu of agents and Discuss, which open
 surfaces of their own, aren't sent yet.
 
+From 1.38 (`compass::OPEN_SINCE`) a press on a project's file in its page, a paper's section,
+a run's file or figure, or a configured architecture's source, is `Press::Open`: the project's
+root, the file, its line, and whether the file is a Brief's evidence link (which may end in
+`:line`). The server opens it in the workspace as its own window's Compass does, and tells that
+window alone which document with `Change::Opened`, as 1.33's `OpenFrom`, so it comes to the
+front at its line where the page stood. It refuses a root that isn't a tracked project's, and a
+file that isn't inside the project's folder: a path that isn't plain names (`..`, a root of its
+own) or that a link leads out of, checked on the canonical path (`brief::inside`). A window
+under a 1.33 to 1.37 server says it can't, and leaves the page up.
+
 ## Crates (proposed)
 
 | Crate | Role |
@@ -6032,9 +6042,14 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   shape (`state::Client::pointer`), as a frame window's server sends `ServerMsg::Pointer`,
   by the frame route's rules (`App::pointer`): a bar over the editor's text and a program's,
   a hand over the tab rows and the tree, the two-way arrow on the side pane's line and while
-  it's dragged, and the arrow elsewhere and under a question or the palette. Clients read it
-  after each input: the terminal client sets it by OSC 22 as it does a frame's, and Desktop
-  sets its cursor.
+  it's dragged, and the arrow over a scrollbar, elsewhere and under a question or the
+  palette. Clients read it after each input: the terminal client sets it by OSC 22 as it does
+  a frame's, and Desktop sets its cursor.
+- **The scrollbar.** A press on a pane's scrollbar column brings the line that row of the
+  track stands for to the middle of the pane, as far as the file goes, and the drag that
+  follows is the scrollbar's until the button comes up, as the frame route's editor scrolls
+  (`Editor::scroll_to_row`); the caret stays. It moves the view only: the lines there are
+  asked for as the wheel's are, a jump past all asked asking a screen either side.
 - **Opening what a program's output names (1.33).** A Ctrl or Cmd press on the side pane's
   program opens what its output names there, as a Ctrl+press does on frames, even in a
   program that takes the mouse. The window reads the words (`ProgramPart::named_at`) with
@@ -6107,9 +6122,13 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   view's list. The server's own words go at once; when the language server answers the
   window's last ask, while the document is as it was asked, the list is sent again with its
   words ranked in, as a frame's grows when its language server answers. An answer that comes
-  after the document moved on is dropped: the window's next ask is answered instead. So a word
-  only the language server knows, typed on past an empty list faster than it answers, comes
-  with Complete. No wire change: a window takes a later `Suggestions` for the ask it made.
+  after the document moved on is dropped: the window's next ask is answered instead. The
+  language server is asked as the frame route asks it: with Complete, or once a word is long
+  enough for a list. A window takes a later `Suggestions` for the ask it made. From 1.39 the
+  first says `more` while the language server hasn't answered, and a window stops asking as a
+  word grows only on none with no more to come, so a word only the language server knows,
+  typed on faster than it answers, still comes, as on frames; where the language server then
+  has nothing either, the server says so, none and no more, and the window stops asking.
 - **A link's menu in a program's output.** A plain secondary press on what a program's output
   names opens the frame route's link menu under the pointer: Open Link and Copy Link on a web
   address, Open File and Copy Path on a word that looks like a file. The menu is the frame
