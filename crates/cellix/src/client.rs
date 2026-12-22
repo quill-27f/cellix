@@ -543,7 +543,7 @@ impl Space {
     pub fn status_tail(&self) -> Option<u16> {
         match self {
             Self::Local(app) => app.status_tail(),
-            Self::Remote(remote) => remote.facts.status_items.tail,
+            Self::Remote(remote) => remote.status_items().and_then(|items| items.tail),
         }
     }
 
@@ -560,28 +560,28 @@ impl Space {
     pub fn status_full_room(&self) -> u16 {
         match self {
             Self::Local(app) => app.status_full_room(),
-            Self::Remote(remote) => remote.facts.status_items.full,
+            Self::Remote(remote) => remote.status_items().map_or(0, |items| items.full),
         }
     }
 
     pub fn status_bell(&self) -> Option<(u16, u16)> {
         match self {
             Self::Local(app) => app.status_bell(),
-            Self::Remote(remote) => remote.facts.status_items.bell,
+            Self::Remote(remote) => remote.status_items().and_then(|items| items.bell),
         }
     }
 
     pub fn status_workspaces(&self) -> Option<(u16, u16)> {
         match self {
             Self::Local(app) => app.status_workspaces(),
-            Self::Remote(remote) => remote.facts.status_items.workspaces,
+            Self::Remote(remote) => remote.status_items().and_then(|items| items.workspaces),
         }
     }
 
     pub fn status_compass(&self) -> Option<(u16, u16)> {
         match self {
             Self::Local(app) => app.status_compass(),
-            Self::Remote(remote) => remote.facts.status_items.compass,
+            Self::Remote(remote) => remote.status_items().and_then(|items| items.compass),
         }
     }
 
@@ -1718,6 +1718,12 @@ impl Remote {
             );
             self.draw_notice(grid, notice);
         }
+    }
+
+    /// The bar's items the server drew, while they're drawn: a notice says what it says in
+    /// their place, so they take no room (321-server-stopped).
+    fn status_items(&self) -> Option<&wire::StatusItems> {
+        self.notice.is_none().then_some(&self.facts.status_items)
     }
 
     fn draw_frame(&self, grid: &mut Grid) {
@@ -3763,6 +3769,26 @@ mod tests {
         assert_eq!(space.status_bell(), Some((10, 12)));
         assert_eq!(space.status_tail(), Some(26));
         assert!(space.transfer_waiting());
+        // Stopped, the bar says so in place of its items, which take no room: the machine's
+        // name stood 341 px from the edge where they had been (321-server-stopped).
+        if let Space::Remote(remote) = &mut space {
+            remote.notice = Some(Notice::Stopped("It stopped again".to_string()));
+        }
+        assert_eq!(
+            (
+                space.status_workspaces(),
+                space.status_bell(),
+                space.status_tail()
+            ),
+            (None, None, None)
+        );
+        assert_eq!(
+            (space.status_compass(), space.status_full_room()),
+            (None, 0)
+        );
+        if let Space::Remote(remote) = &mut space {
+            remote.notice = None;
+        }
         space.run(Command::OpenSettings);
         space.set_closing_workspace(true);
         space.run(Command::Quit);

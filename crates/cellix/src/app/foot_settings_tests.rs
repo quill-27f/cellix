@@ -10,7 +10,7 @@ use cellix_input::{Command, Event, Key, KeyEvent, Mods, MouseEvent, MouseKind};
 use cellix_render::{Grid, Icon, Paint};
 use tempfile::TempDir;
 
-use super::{App, QUIT_LEAD, SETTINGS_MARK, SETTINGS_TIP};
+use super::{App, SETTINGS_MARK, SETTINGS_TIP};
 
 fn project(size: (u16, u16)) -> (TempDir, App) {
     let dir = tempfile::tempdir().unwrap();
@@ -89,9 +89,14 @@ fn settings_stand_on_the_foot_between_the_bell_and_quit() {
     // measured in the_bar_items_lit_chip_shows_and_fits_what_it_holds): after the bell's
     // cells, and before the line and the power mark's.
     assert!(bell_end <= at, "after the bell: {bell_end} {at}");
+    // A press finds the button that quits by its chip, where the mark stands at the bar's
+    // end; its cell started a column after Settings' before the mark moved there.
+    let quit_at = (0..app.size().0)
+        .find(|x| app.on_quit(*x, quit.y))
+        .expect("a press finds it");
     assert!(
-        end + 1 < quit.x,
-        "before the line and the power mark: {end} {quit:?}"
+        end + 1 < quit_at,
+        "before the line and the power mark: {end} {quit_at}"
     );
     let grid = screen(&app);
     let drawn = sliders(&grid);
@@ -210,7 +215,13 @@ fn settings_stay_on_the_foot_of_a_narrow_window() {
         let foot = app.size().1 - 1;
         let (at, end) = app.status_settings().expect("on the foot");
         let quit = app.quit_button().expect("Quit");
-        assert_eq!(end + QUIT_LEAD, quit.x, "at {width}");
+        // Placed by pixels, from the power mark at the bar's end: a column free between
+        // Settings' cells and where a press finds Quit, so one meant for one can't land on
+        // the other.
+        let quit_at = (0..width)
+            .find(|x| app.on_quit(*x, quit.y))
+            .expect("a press finds Quit");
+        assert!(end < quit_at, "at {width}: {end} {quit_at}");
         let (bell, _) = app.status_bell().expect("the bell");
         assert!(bell < at, "the bell before them at {width}");
         let drawn = sliders(&screen(&app));

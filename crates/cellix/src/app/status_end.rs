@@ -112,8 +112,11 @@ impl App {
         let icon_chip = 2.0 * (half + air);
         let mut end = EndItems::default();
         let mut right = f32::from(self.status_last());
-        if let Some(cell) = self.quit_button() {
-            let middle = f32::from(cell.x) + f32::from(cell.w) / 2.0;
+        if self.quit_button().is_some() {
+            // The last ink ends where the bar's words do at its end, a column in: in the
+            // middle of its cell the power mark ended 42 px in, where words end 19 (the
+            // ui-expert's review of 0.39). Its cell, which a press finds, is as it was.
+            let middle = f32::from(self.view.size.0) - 1.0 - half;
             end.quit = Some((middle - half - air, middle + half + air));
             // The line is drawn from its place rightward, as thick as the rasterizer makes a
             // hairline (a 24th of the type's row, in whole pixels): it stood 38 px from the

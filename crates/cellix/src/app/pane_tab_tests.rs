@@ -1914,7 +1914,7 @@ fn a_tips_words_keep_eight_pixels_over_and_under_them() {
         );
     };
     let quit = app.quit_button().expect("Quit");
-    mouse(&mut app, MouseKind::Move, quit.x, quit.y);
+    mouse(&mut app, MouseKind::Move, quit.x + 3, quit.y);
     check(&app, "Quit");
     app.open_agent(crate::agents::SHELL.1);
     // Brackets, ascenders and tails: the font's whole height of ink.

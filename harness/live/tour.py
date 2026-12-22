@@ -4320,7 +4320,7 @@ with scene_home.tour_root(binary) as made:
     shoot("12-search-switches", [["click", *SEARCH], ["keys", "item"], ["keys", "\x1bw"], ["wait", 0.6]], CODE_FILE)
     shoot("13-review", [["keys", "\u0007"], ["wait", 1.2]], CODE_FILE)
     AGENTS_ICON = ON("AI", 0) if CELLS else ON("◎", 0)
-    QUIT = FOOT("Quit")
+    QUIT = FOOT("Quit", 3)
     strip = FOOT("◬", 0) if CELLS else ON("◍", 0)
     shoot("13-strip-hover", [["wait", 0.8], ["move", *strip], ["wait", 0.4]], CODE_FILE)
     shoot("13-agents-click", [["wait", 1.5], ["click", *AGENTS_ICON], ["wait", 1.5]], CODE_FILE)

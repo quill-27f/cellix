@@ -1942,7 +1942,10 @@ pub(crate) fn draw_quit(
 ) -> Bounds {
     let bar = theme.status;
     let (left, top) = (f32::from(cell.x), f32::from(cell.y));
-    let middle = left + f32::from(cell.w) / 2.0;
+    // Where the bar's items are placed by pixels, in the middle of its chip.
+    let middle = placed.map_or(left + f32::from(cell.w) / 2.0, |((start, end), _)| {
+        (start + end) / 2.0
+    });
     let (from, to) = status_end::item_chip(measure);
     let icon = status_icon(measure);
     // The bell's chip, round it, as Settings' is: the mark's square and `STATUS_PAD` either
@@ -6245,6 +6248,22 @@ impl App {
             return None;
         }
         quit_cell(self.view.size)
+    }
+
+    /// Whether a place is on the button that quits: its chip's cells where the bar's items
+    /// are placed by pixels, as the others' are, else its cell. The mark stands at the bar's
+    /// end, past its cell, which a press found before it (the ui-expert's review of 0.39).
+    pub(crate) fn on_quit(&self, x: u16, y: u16) -> bool {
+        let Some(cell) = self.quit_button() else {
+            return false;
+        };
+        match self.end_items().and_then(|e| e.quit) {
+            Some(chip) => {
+                let (at, end) = status_end::cells_of(chip);
+                y == cell.y && x >= at && x < end.min(self.view.size.0)
+            }
+            None => cell.contains(x, y),
+        }
     }
 
     /// The pane's tab row: after the frame's column between the sheets, and after the
@@ -22297,7 +22316,7 @@ impl App {
             if mouse.kind == MouseKind::Left && on_zoom {
                 self.show_zoom_menu();
             }
-            let on_quit = self.quit_button().is_some_and(|cell| cell.contains(x, y));
+            let on_quit = self.on_quit(x, y);
             if mouse.kind == MouseKind::Left && on_quit {
                 self.run(Command::Quit);
             }
@@ -25871,7 +25890,7 @@ impl App {
                 (name.as_str(), *left, top)
             }),
             // On the row over the bar, since there's none under it.
-            Overlay::None if self.quit_button().is_some_and(|cell| cell.contains(x, y)) => Some((
+            Overlay::None if self.on_quit(x, y) => Some((
                 QUIT_TIP,
                 self.view.size.0 as f32 - wide(QUIT_TIP) - 0.5,
                 f32::from(y) - TOOLTIP_HEIGHT,
@@ -30312,7 +30331,7 @@ impl App {
             item(grid, first, chip, "Settings");
         }
         if let Some(cell) = quit {
-            let hovered = self.view.hover.is_some_and(|h| cell.contains(h.0, h.1));
+            let hovered = self.view.hover.is_some_and(|h| self.on_quit(h.0, h.1));
             let start = grid.painted_so_far();
             let placed = (self.end_items()).and_then(|e| e.quit.zip(e.line));
             let chip = draw_quit(
@@ -30842,7 +30861,7 @@ impl App {
                     .status_browser
                     .get()
                     .is_some_and(|(at, end)| x >= at && x < end)
-                || self.quit_button().is_some_and(|cell| cell.contains(x, y)));
+                || self.on_quit(x, y));
         let dock = self.dock_area().filter(|a| a.contains(x, y));
         let dock_title = dock.is_some_and(|a| y == a.y);
         let in_rail = self.activity_area().contains(x, y);
@@ -49515,7 +49534,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let row = i32::from(y) * cellix_render::UNIT;
         let (bell, _) = app.status_bell().unwrap();
         let quit = app.quit_button().unwrap();
-        for (x, bell_wanted) in [(bell + 1, true), (quit.x + 1, false)] {
+        for (x, bell_wanted) in [(bell + 1, true), (quit.x + 3, false)] {
             app.handle(mouse(MouseKind::Move, x, y));
             let grid = screen(&app);
             let chip = grid
@@ -49551,6 +49570,19 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             assert!(level.abs() <= 1, "{mark:?} in {chip:?}");
             assert!(across.abs() <= 1, "{mark:?} in {chip:?}");
             assert!((mark.h - units(0.70)).abs() <= 1, "{mark:?}");
+            if !bell_wanted {
+                // The last ink ends where the bar's words do at its end, a column in: the
+                // power mark's stood 42 px in where words stood 19 (the ui-expert's review of
+                // 0.39). Its chip's air stays in the window.
+                let ink = mark.x + mark.w / 2 + mark.h - units(status_end::ICON_BEARING);
+                let edge = (i32::from(app.size().0) - 1) * cellix_render::UNIT;
+                assert!(
+                    (ink - edge).abs() <= 1,
+                    "{mark:?} ends at {ink}, not {edge}"
+                );
+                let window = i32::from(app.size().0) * cellix_render::UNIT;
+                assert!(chip.x + chip.w <= window, "{chip:?}");
+            }
         }
     }
 
@@ -49794,7 +49826,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let (_dir, mut app) = project();
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 37)));
         let quit = app.quit_button().expect("the button at the foot");
-        app.handle(mouse(MouseKind::Move, quit.x + 1, quit.y));
+        app.handle(mouse(MouseKind::Move, quit.x + 3, quit.y));
         let grid = screen(&app);
         let shadowed = |p: &Paint| matches!(p, Paint::Panel { shadow: true, .. });
         assert!(
@@ -49831,7 +49863,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let tall = cellix_render::FontMeasure::new(17, 50).with_type_row(36);
         app.set_measure(Rc::new(tall));
         let quit = app.quit_button().expect("the button at the foot");
-        app.handle(mouse(MouseKind::Move, quit.x + 1, quit.y));
+        app.handle(mouse(MouseKind::Move, quit.x + 3, quit.y));
         let (raised, height) = top(&app);
         // Where it's drawn in a row of 50 px, exactly where it's placed (`Grid::exact_popup`):
         // from its top, with the rest of the row under it.
@@ -57204,7 +57236,7 @@ while True:
         let (_dir, mut app) = project();
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 37)));
         let quit = app.quit_button().expect("the button at the foot");
-        app.handle(mouse(MouseKind::Move, quit.x + 1, quit.y));
+        app.handle(mouse(MouseKind::Move, quit.x + 3, quit.y));
         let tips: Vec<_> = screen(&app)
             .paint
             .iter()
