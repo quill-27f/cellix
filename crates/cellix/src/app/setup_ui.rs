@@ -1414,8 +1414,8 @@ impl App {
             SetupHit::TeamAgent(stem, agent) => self.pick_team_agent(stem, agent),
             SetupHit::OpenTeam => self.open_team(),
             SetupHit::LeadHelp(help) => match help {
-                setup::LeadHelp::Terminal => self.run(Command::NewTerminal),
-                setup::LeadHelp::Settings => self.run(Command::OpenSettings),
+                setup::LeadHelp::Terminal => self.run_here(Command::NewTerminal),
+                setup::LeadHelp::Settings => self.run_here(Command::OpenSettings),
                 setup::LeadHelp::Agents => {
                     self.dock.open = true;
                     self.refresh_agents();

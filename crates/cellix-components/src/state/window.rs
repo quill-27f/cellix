@@ -1478,6 +1478,59 @@ impl Window {
         })
     }
 
+    /// Does `command` as this window does it: as its key where it has one (Enter for a new
+    /// line, End for the line's end), and otherwise as a key bound to it or the palette would.
+    /// None where the window has no way to: the App suite's state route runs a test's
+    /// `app.run` here, so a command the window lacks fails as the gap it is (#134).
+    pub fn command(
+        &mut self,
+        replica: &mut Replica,
+        command: cellix_input::Command,
+        measure: &dyn Measure,
+    ) -> Option<Vec<Out>> {
+        use cellix_input::{Command, Direction};
+        let key = match command {
+            Command::Newline => Some((Key::Enter, false)),
+            Command::DeleteBackward => Some((Key::Backspace, false)),
+            Command::DeleteForward => Some((Key::Delete, false)),
+            Command::Indent => Some((Key::Tab, false)),
+            Command::Move(direction, extend) => match direction {
+                Direction::Left => Some((Key::Left, extend)),
+                Direction::Right => Some((Key::Right, extend)),
+                Direction::Up => Some((Key::Up, extend)),
+                Direction::Down => Some((Key::Down, extend)),
+                Direction::LineStart => Some((Key::Home, extend)),
+                Direction::LineEnd => Some((Key::End, extend)),
+                // Its page keys scroll and select nothing, so a selecting one is a gap.
+                Direction::PageUp if !extend => Some((Key::PageUp, false)),
+                Direction::PageDown if !extend => Some((Key::PageDown, false)),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some((key, shift)) = key {
+            let mods = Mods {
+                shift,
+                ..Mods::default()
+            };
+            let input = Input::Key {
+                key,
+                mods,
+                repeat: false,
+            };
+            return Some(self.input(replica, &input, measure));
+        }
+        self.key_command(replica, command)
+    }
+
+    /// The text selected in the pane with the keys, where the window holds all of it.
+    pub fn selected_text(&self, replica: &Replica) -> Option<String> {
+        let id = self.active()?;
+        let doc = self.shown(replica, id)?;
+        let (from, to) = self.panes[self.focus].selection()?;
+        Self::text_of(&doc, from, to)
+    }
+
     fn total(&self, replica: &Replica, pane: usize) -> u32 {
         (self.panes[pane].doc)
             .and_then(|id| replica.doc(id))

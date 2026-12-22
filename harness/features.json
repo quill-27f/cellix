@@ -16960,5 +16960,26 @@
     "title": "In a state window a typed bracket or quote is closed, wraps a selection, steps over a closing one already there, and Backspace takes an empty pair, as on frames (#134)",
     "test": "brackets_and_quotes_close_wrap_and_step_over_as_typed",
     "passes": true
+  },
+  {
+    "id": "state-harness-keeps-rows-under-the-app",
+    "milestone": 17,
+    "title": "On the App suite's state route the window draws into the App's rows of a taller grid and leaves the rest, as the workspaces draw their bar under the App (#134)",
+    "test": "an_app_on_the_state_route_draws_only_its_own_rows_of_a_taller_grid",
+    "passes": true
+  },
+  {
+    "id": "state-harness-runs-through-the-window",
+    "milestone": 17,
+    "title": "On the App suite's state route a test's app.run is done by the window as a person's command is, failing where the window can't; the test reads the window's selection and copies (#134)",
+    "test": "an_app_tests_command_takes_the_windows_own_path_on_the_state_route",
+    "passes": true
+  },
+  {
+    "id": "state-harness-attaches-current",
+    "milestone": 17,
+    "title": "The App suite's state route attaches its window as one of this version, with every minor's surfaces, through the same Link::for_minor the server uses at a client's hello (#134)",
+    "test": "the_app_suites_state_route_attaches_as_a_window_of_this_version",
+    "passes": true
   }
 ]

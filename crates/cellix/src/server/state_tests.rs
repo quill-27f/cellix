@@ -1261,3 +1261,102 @@ fn a_state_windows_shell_counts_the_workspaces_problems() {
         c[0].state.replica.shell.problems == (1, 0)
     });
 }
+
+/// An App on the state route draws the window into its own rows of a taller grid and leaves
+/// the rest, as the workspaces' grid is with their bar under the App: it replaced the whole
+/// grid with the window's, and 12 workspaces tests read the bar's row past its end (#134).
+#[test]
+fn an_app_on_the_state_route_draws_only_its_own_rows_of_a_taller_grid() {
+    let (dir, _core) = core_with(&[("notes.txt", "hello\n")]);
+    let mut app = App::new(dunce::canonicalize(dir.path()).unwrap(), (60, 10));
+    app.route.set(true);
+    app.open(&dir.path().join("notes.txt")).unwrap();
+    let mut grid = Grid::new(60, 11, app.background());
+    grid.put_str(0, 10, "the bar's row", app.background(), 60);
+    app.draw(&mut grid);
+    assert_eq!((grid.width(), grid.height()), (60, 11), "the caller's grid");
+    assert!(
+        grid.row_text(10).contains("the bar's row"),
+        "{}",
+        grid.text()
+    );
+    assert!(
+        grid.text().contains("notes.txt"),
+        "the window's: {}",
+        grid.text()
+    );
+}
+
+/// An App on the state route with `text` in `name` open, drawn once.
+fn routed(name: &str, text: &str) -> (tempfile::TempDir, App, Grid) {
+    let (dir, _core) = core_with(&[(name, text)]);
+    let mut app = App::new(dunce::canonicalize(dir.path()).unwrap(), (60, 10));
+    app.route.set(true);
+    app.open(&dir.path().join(name)).unwrap();
+    let mut grid = Grid::new(60, 10, app.background());
+    app.draw(&mut grid);
+    (dir, app, grid)
+}
+
+/// On the state route a test's `app.run` goes the way a person's command does in a state
+/// window, through the window's own (End for the line's end, Shift for a selection), and what
+/// the test reads of the selection is the window's: the window kept its own caret, so a
+/// letter typed after `app.run(Command::Move(..))` went where the window's had been (#134).
+#[test]
+fn an_app_tests_command_takes_the_windows_own_path_on_the_state_route() {
+    let (_dir, mut app, mut grid) = routed("code.rs", "word\nnext\n");
+    app.run(Command::Move(cellix_input::Direction::Down, false));
+    app.run(Command::Move(cellix_input::Direction::LineEnd, false));
+    let key = |c| Event::Key(cellix_input::KeyEvent::plain(cellix_input::Key::Char(c)));
+    app.handle(key('!'));
+    app.draw(&mut grid);
+    assert_eq!(app.active_text().unwrap(), "word\nnext!\n");
+    app.run(Command::Move(cellix_input::Direction::LineStart, true));
+    assert_eq!(
+        app.selected_text().as_deref(),
+        Some("next!"),
+        "the window's"
+    );
+    // What the window copies is where a test reads a copy.
+    app.run(Command::Copy);
+    assert_eq!(app.view.outgoing_clipboard.as_deref(), Some("next!"));
+}
+
+/// A command a state window has no way to run fails the test that runs it on the state route,
+/// as the gap it is, rather than being done by the App behind the window (#134).
+#[test]
+#[should_panic(expected = "a state window has no way to run")]
+fn a_command_a_state_window_lacks_fails_an_app_test_on_the_state_route() {
+    let (_dir, mut app, _grid) = routed("code.rs", "word\n");
+    app.run(Command::Move(cellix_input::Direction::WordRight, true));
+}
+
+/// The App suite's state route attaches its window as a window of this version attaches, with
+/// every minor's surfaces: it attached as the oldest, so the server refused Find, suggestions,
+/// replacing and the rest as "Not something this server does" (#134).
+#[test]
+fn the_app_suites_state_route_attaches_as_a_window_of_this_version() {
+    let (dir, _core) = core_with(&[("many.txt", "one two\ntwo three\nTWO\n")]);
+    let mut app = App::new(dunce::canonicalize(dir.path()).unwrap(), (80, 12));
+    app.route.set(true);
+    app.open(&dir.path().join("many.txt")).unwrap();
+    let mut grid = Grid::new(80, 12, app.background());
+    app.draw(&mut grid);
+    app.handle(Event::Key(cellix_input::KeyEvent::ctrl('f')));
+    for c in "two".chars() {
+        app.handle(Event::Key(cellix_input::KeyEvent::plain(
+            cellix_input::Key::Char(c),
+        )));
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        app.draw(&mut grid);
+        let text = grid.text();
+        assert!(!text.contains("Not something this server does"), "{text}");
+        if text.contains("1 of 3") {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{text}");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}

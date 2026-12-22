@@ -427,6 +427,19 @@ fn route_from_env() -> bool {
 /// the workspace server's state route and a state client's window. On the state route an App
 /// test's draws are the window's grid and its presses are the window's input, so the same
 /// assertions read what a state window shows and changes.
+///
+/// What crosses between the App and the window here, and nothing more, since each crossing is
+/// one a real state client doesn't have and a test could pass on it while the product fails
+/// (#134); add to it only with the lead's yes:
+/// - A test's `app.run(command)` is done by the window (`Window::command`), as a person's key
+///   or palette pick is, and one the window has no way to do fails the test: that's the gap.
+///   What the App runs itself, as it handles the server's actions or an agent's tools, is the
+///   server's work and stays on the App (`App::run_here`).
+/// - `app.selected_text()` reads the window's selection as the window holds it after the last
+///   event, never worked out again here. It's for reading: the App never takes it, so nothing
+///   it does next acts on it, as in a state window.
+/// - What the window copies lands in the App's `outgoing_clipboard`, where a test reads a copy,
+///   as a terminal client hands the window's clipboard to the terminal.
 #[derive(Default)]
 pub(crate) struct RouteCell {
     on: bool,
@@ -466,6 +479,53 @@ pub(crate) fn draw(app: &App, grid: &mut Grid) -> bool {
     true
 }
 
+/// A test's `app.run(command)` on the state route: the window does it as a person's key or
+/// palette pick does it there, and a command it has no way to run fails the test, as the gap
+/// it is. Gives the command back where the route is off, or busy with the server's own turn,
+/// for the App to run itself (#134).
+pub(crate) fn run(app: &mut App, command: Command) -> Option<Command> {
+    if !app.route.on || app.route.busy.get() {
+        return Some(command);
+    }
+    app.route.busy.set(true);
+    let mut route = (app.route.route.get_mut().take()).unwrap_or_else(|| Box::new(Route::new(app)));
+    route.command(app, command);
+    *app.route.route.get_mut() = Some(route);
+    app.route.busy.set(false);
+    None
+}
+
+/// What the window has selected, for a test that reads `app.selected_text()` on the state
+/// route: the window owns its selection, and this reads it as the window holds it after the
+/// last event, never worked out again here. It's for reading only: nothing the App does next
+/// acts on it, since in a state window the App never has it (#134). None where the route is
+/// off or busy, or hasn't drawn yet, for the App's own.
+pub(crate) fn selected_text(app: &App) -> Option<Option<String>> {
+    let cell = &app.route;
+    if !cell.on || cell.busy.get() {
+        return None;
+    }
+    let route = cell.route.try_borrow().ok()?;
+    let route = route.as_ref()?;
+    Some(route.client.window.selected_text(&route.client.replica))
+}
+
+/// After the App polled, on the state route: what it did reaches the window, and what the
+/// window copied reaches `outgoing_clipboard`, where a test reads a copy, as a terminal
+/// client takes the window's clipboard to the terminal (#134).
+pub(crate) fn polled(app: &mut App) {
+    if !app.route.on || app.route.busy.get() {
+        return;
+    }
+    app.route.busy.set(true);
+    if let Some(mut route) = app.route.route.get_mut().take() {
+        route.settle_acting(app);
+        route.hand_clipboard(app);
+        *app.route.route.get_mut() = Some(route);
+    }
+    app.route.busy.set(false);
+}
+
 /// Takes the person's `event` through the state route, if it's on, and gives it back if it
 /// isn't, for the App to handle itself.
 pub(crate) fn handle(app: &mut App, event: Event) -> Option<Event> {
@@ -475,6 +535,7 @@ pub(crate) fn handle(app: &mut App, event: Event) -> Option<Event> {
     app.route.busy.set(true);
     let mut route = (app.route.route.get_mut().take()).unwrap_or_else(|| Box::new(Route::new(app)));
     route.handle(app, event);
+    route.hand_clipboard(app);
     *app.route.route.get_mut() = Some(route);
     app.route.busy.set(false);
     None
@@ -491,6 +552,8 @@ pub(crate) struct Route {
     client: Client,
     /// Actions that came while the App could only be read, for its next turn.
     acts: Vec<cellix_wire::state::Act>,
+    /// What the window copied last, for the App's `outgoing_clipboard`.
+    copied: Option<String>,
 }
 
 /// The most turns one settling takes: past it something keeps sending.
@@ -501,8 +564,10 @@ impl Route {
     /// sends one that offered state, of the App's view in front.
     fn new(app: &App) -> Self {
         let (mut server, conn) = Pipe::pair();
-        let mut link = state::Link::new(1, 1);
-        link.tree = state_tree::TreeLink::new(true);
+        // A window of this version, with every minor's surfaces: as the oldest, the server
+        // refused Find, suggestions and the rest (#134).
+        let mut link =
+            state::Link::for_minor(1, 1, cellix_wire::MINOR, cellix_wire::Link::default());
         let mut shared = state::Shared::default();
         let first = link.first(app, &mut shared, app.size().1);
         server.send(&ServerMsg::StateStart(link.start())).unwrap();
@@ -514,6 +579,7 @@ impl Route {
             shared,
             client: Client::new(app.size()),
             acts: Vec::new(),
+            copied: None,
         }
     }
 
@@ -575,14 +641,72 @@ impl Route {
         for out in out {
             match out {
                 Out::Send(msg) => self.conn.send(&msg).unwrap(),
-                // The window's own clipboard, which no App test can read.
-                Out::Clipboard(_) => {}
+                // The window's clipboard, kept for the App's `outgoing_clipboard`.
+                Out::Clipboard(text) => self.copied = Some(text),
             }
         }
     }
 
+    /// Draws the window into `grid`: the whole of it where it's the App's size, as a state
+    /// client's is, and otherwise the App's rows of it, leaving the rest to what draws round
+    /// the App, as the workspaces draw their bar under it. The window makes its grid its own
+    /// size, so a taller one lost its last rows (#134).
     fn draw(&mut self, app: &App, grid: &mut Grid) {
-        self.client.draw(grid, app.measure().as_ref());
+        if (grid.width(), grid.height()) == app.size() {
+            self.client.draw(grid, app.measure().as_ref());
+            return;
+        }
+        let blank = cellix_render::Style::default();
+        let mut own = Grid::new(1, 1, blank);
+        self.client.draw(&mut own, app.measure().as_ref());
+        let mut parts = own.into_parts();
+        let under = std::mem::replace(grid, Grid::new(1, 1, blank)).into_parts();
+        let mut cells = under.cells;
+        let wide = usize::from(parts.width.min(under.width));
+        for y in 0..usize::from(parts.height.min(under.height)) {
+            let from = y * usize::from(parts.width);
+            let to = y * usize::from(under.width);
+            cells[to..to + wide].clone_from_slice(&parts.cells[from..from + wide]);
+        }
+        let mut paint = under.paint;
+        paint.append(&mut parts.paint);
+        let mut regions = under.regions;
+        regions.append(&mut parts.regions);
+        *grid = Grid::from_parts(cellix_render::GridParts {
+            width: under.width,
+            height: under.height,
+            cells,
+            paint,
+            regions,
+            ..parts
+        });
+    }
+
+    /// A test's command, done as the window does it (`Window::command`), drawn first as a
+    /// person's key is. One the window has no way to run fails here.
+    fn command(&mut self, app: &mut App, command: Command) {
+        self.settle_acting(app);
+        let mut scratch = Grid::new(1, 1, cellix_render::Style::default());
+        self.draw(app, &mut scratch);
+        let measure = app.measure();
+        let client = &mut self.client;
+        let Some(out) = (client.window).command(&mut client.replica, command, measure.as_ref())
+        else {
+            panic!(
+                "a state window has no way to run {command:?}: on the state route a test's \
+                 app.run goes through the window's own commands, as a person's does (#134)"
+            );
+        };
+        self.out(out);
+        self.settle_acting(app);
+        self.hand_clipboard(app);
+    }
+
+    /// What the window copied, to `outgoing_clipboard`, where a test reads a copy.
+    fn hand_clipboard(&mut self, app: &mut App) {
+        if let Some(text) = self.copied.take() {
+            app.view.outgoing_clipboard = Some(text);
+        }
     }
 
     /// The person's `event`, as the terminal client on the state route takes it: keys,

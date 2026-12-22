@@ -7301,3 +7301,22 @@ Next: the client's own side (its stop gives up on a terminal nobody reads, keepi
 - The first verify failed `suggestions_are_ranked_by_the_server_from_every_open_file_and_a_papers_keys`: `\ref{` typed in a paper got a closing brace. The test was right: a frame opens a `.tex` as a page, and `Editor::type_char` pairs only off a page, so there the brace stays open while the labels are offered and after one is picked. The window now types a page's brackets and quotes as themselves, by `cellix_core::PAGE_EXTENSIONS` (which `Dialect::of` now keeps to, and `every_page_extension_has_a_dialect` holds in step). Both routes now assert the brace in the test: `references_and_citations_complete_inside_their_braces` on frames, the suggestions test on the state route (open, picked, then a `}` typed by hand isn't doubled).
 - Unverified: a wrap over a selection whose middle isn't held types over it rather than waiting for its lines. A page of definitions or a large page, which frames open as code and pair in, isn't paired in a state window.
 - Next: #153's foot once the bar-end fix is in int-040; otherwise more #134 gaps off the bar.
+
+## 2026-12-22 · The App suite's state route keeps the rows under the App (claude-state, #134)
+
+- Cause (d) of the state-route gaps: 12 `workspaces::tests` panicked in `Grid::row` (3000 past 2900) because `Window::draw` makes its grid the window's size, and the harness handed it the workspaces' grid, a row taller with their bar under the App. `Route::draw` now draws the window into the App's rows of a taller grid and leaves the rest.
+- Test `an_app_on_the_state_route_draws_only_its_own_rows_of_a_taller_grid` (ledger `state-harness-keeps-rows-under-the-app`), red first (the grid came back 60 × 10 for 60 × 11). With `CELLIX_APP_ROUTE=state`, `workspaces::tests` now has no panic: 17 pass, 23 fail on the bar, the foot and the folder finder (claude-desk's group 11, and the foot of my #153).
+- Next: cause (b), the App's own caret moves followed by the window's on the state route; then Go to Line.
+
+## 2026-12-22 · An App test's command goes through the window's own on the state route (claude-state, #134)
+
+- Cause (b): a test that ran a command on the App (`app.run(Command::Move(..))`) and then typed through the window typed where the window's caret had been, since the window keeps its own. A test's `app.run` on the state route is now done by the window (`Window::command`), as a person's key or palette pick is, and one the window has no way to do fails the test, as the gap it is: the lead ruled against mirroring the App's moves into the window, since the product has no such mirror. What the App runs itself, for the server's actions or an agent's tools, stays on the App (`App::run_here`).
+- Cause (c), in part: `app.selected_text()` reads the window's selection, read-only, as the window holds it; (f) what the window copies lands in `outgoing_clipboard`. The harness's doc comment lists what crosses and why, so nothing more is added lightly.
+- Tests `an_app_tests_command_takes_the_windows_own_path_on_the_state_route` (red first twice: the quote went in at the start of the line, and "b    a" for "    ab" for a move before the first draw) and `a_command_a_state_window_lacks_fails_an_app_test_on_the_state_route`; ledger `state-harness-runs-through-the-window`.
+- Unverified: not yet run after the rework (machine held for 0.39.0's release verify).
+
+## 2026-12-22 · The App suite's state route attaches as a window of this version (claude-state, #134)
+
+- A cause the 19 December list didn't name: the harness attached its window as the oldest state client, so the server refused Find, suggestions, replacing, opening by name and the rest ("Not something this server does"). `state::Link::for_minor` now sets what each minor added, for the server at a client's hello and for the harness at `cellix_wire::MINOR`.
+- Test `the_app_suites_state_route_attaches_as_a_window_of_this_version` (ledger `state-harness-attaches-current`), red first (the refusal on the status row).
+- With (d), the first form of (b) and this, 12 of my 120 Editor and Terminal gaps pass on the state route, from 4. Most of the rest are: tests reading the App's own selection or overlay where the window keeps its own (double click, Find's selection, Ctrl+D, Ctrl+J, Find over a terminal); pages, papers, notebooks and tables, which aren't on the state route (Documents); the window's clipboard, which the harness drops; and the window's status row, minimap, guides, breadcrumbs and blink, which the window doesn't draw yet.

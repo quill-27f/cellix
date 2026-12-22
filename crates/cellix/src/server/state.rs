@@ -374,6 +374,27 @@ fn head(buffer: &Buffer) -> Head {
 }
 
 impl Link {
+    /// A link to a window of `minor`, with what each minor up to it added, over a `display`
+    /// link: as the server attaches a state client at its hello, and as the App suite's state
+    /// route attaches its window, as one of this version (#134).
+    pub fn for_minor(epoch: u64, key: u64, minor: u16, display: cellix_wire::Link) -> Self {
+        let mut new = Self::new(epoch, key);
+        new.tree = TreeLink::new(minor >= TREE_MINOR);
+        new.refusals_named = minor >= PROGRAM_MINOR;
+        new.colours = minor >= COLOUR_MINOR;
+        new.opens_from = minor >= OPEN_FROM_MINOR;
+        new.searches = minor >= SEARCH_MINOR;
+        new.suggests = minor >= SUGGEST_MINOR;
+        new.bindings = minor >= cellix_wire::state::BINDINGS_MINOR;
+        new.problems = minor >= cellix_wire::state::PROBLEMS_MINOR;
+        new.compass_opens = minor >= COMPASS_OPEN_MINOR;
+        new.replaces = minor >= REPLACE_MINOR;
+        new.programs = ProgramLink::new(minor >= PROGRAM_MINOR, display);
+        new.compass = CompassLink::new(minor >= COMPASS_MINOR);
+        new.settings = SettingsLink::new(minor >= SETTINGS_MINOR);
+        new
+    }
+
     pub fn new(epoch: u64, key: u64) -> Self {
         Self {
             epoch,

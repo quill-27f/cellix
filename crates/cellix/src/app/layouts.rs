@@ -1479,7 +1479,7 @@ impl App {
         }
         if matches!(action, HeaderAction::Changes(_)) {
             self.show_explorer();
-            self.run(Command::ShowSourceControl)
+            self.run_here(Command::ShowSourceControl)
         }
     }
 }

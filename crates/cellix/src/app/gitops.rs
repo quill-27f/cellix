@@ -50,7 +50,7 @@ impl App {
             Command::CompareWith => self.compare_with_list(),
             Command::ShowHistory => {
                 if !self.rail_on(Command::ShowSourceControl) {
-                    self.run(Command::ShowSourceControl);
+                    self.run_here(Command::ShowSourceControl);
                 }
                 self.source.show_graph();
             }

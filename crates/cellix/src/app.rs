@@ -4675,6 +4675,9 @@ impl App {
             self.poll_rest() || scrolled || pdf || turns || clashed || loaded || installed;
         // A program that has just asked to hear of focus hears where the keyboard is at once.
         self.tell_keys();
+        // On the App suite's state route, what this did reaches the window (#134).
+        #[cfg(test)]
+        crate::server::state_harness::polled(self);
         changed
     }
 
@@ -5724,6 +5727,11 @@ impl App {
     }
 
     pub fn selected_text(&self) -> Option<String> {
+        // On the App suite's state route, what the window has selected: it owns the selection.
+        #[cfg(test)]
+        if let Some(text) = crate::server::state_harness::selected_text(self) {
+            return text;
+        }
         self.editors.get(self.active())?.selected_text()
     }
 
@@ -5958,7 +5966,7 @@ impl App {
             self.fit_dock();
             self.view.show_sidebar = true;
         } else if !self.compact() && self.review.is_some() {
-            self.run(Command::ShowSourceControl);
+            self.run_here(Command::ShowSourceControl);
         } else {
             self.toggle_sidebar();
         }
@@ -6583,7 +6591,7 @@ impl App {
             .position(|s| s.browser && !s.exited);
         let showing = self.dock.showing(Front::Session) && self.dock.active == browser;
         match browser {
-            Some(_) if showing => self.run(Command::CloseDock),
+            Some(_) if showing => self.run_here(Command::CloseDock),
             Some(index) => {
                 self.dock.active = Some(index);
                 self.dock.open = true;
@@ -9498,7 +9506,7 @@ impl App {
             && !self.workflow.keys.custom(key)
         {
             if self.nothing_over() {
-                self.run(Command::OpenSettings);
+                self.run_here(Command::OpenSettings);
             }
             return;
         }
@@ -9530,7 +9538,7 @@ impl App {
                 | Command::ResetZoom),
             ) = self.workflow.keys.command(key)
         {
-            self.run(cmd);
+            self.run_here(cmd);
             return;
         }
         // Esc stops a file transfer under way, before it means anything else.
@@ -9700,7 +9708,7 @@ impl App {
                 VimAction::Commands(commands) => {
                     self.neovim_line = vim.command_line().unwrap_or_default().to_string();
                     for command in commands {
-                        self.run(command);
+                        self.run_here(command);
                     }
                     return;
                 }
@@ -9713,7 +9721,7 @@ impl App {
         }
         if let Some(command) = action.or_else(|| self.workflow.keys.command(key)) {
             let open = self.view.suggest.is_some();
-            self.run(command);
+            self.run_here(command);
             match command {
                 Command::Complete => {}
                 Command::DeleteBackward if open => self.refresh_suggestions(),
@@ -9997,7 +10005,7 @@ impl App {
                 }
                 self.neovim_settle();
                 for command in commands {
-                    self.run(command);
+                    self.run_here(command);
                 }
                 return true;
             }
@@ -10012,12 +10020,12 @@ impl App {
                     return true;
                 }
                 (true, Key::Char('Z')) => {
-                    self.run(Command::Save);
-                    self.run(Command::CloseTab);
+                    self.run_here(Command::Save);
+                    self.run_here(Command::CloseTab);
                     return true;
                 }
                 (true, Key::Char('Q')) => {
-                    self.run(Command::CloseTab);
+                    self.run_here(Command::CloseTab);
                     return true;
                 }
                 (true, _) => {
@@ -10184,7 +10192,7 @@ impl App {
             }
             Choice::Stop => {
                 self.stop_confirmed = true;
-                self.run(Command::Quit);
+                self.run_here(Command::Quit);
             }
             Choice::ExportPdf(accepted) => self.export_pdf_with(accepted),
             Choice::ExportWord(path) => self.export_word_of(&path),
@@ -10204,7 +10212,7 @@ impl App {
             Choice::KeepRunning => {
                 self.keep_running = true;
                 self.stop_confirmed = true;
-                self.run(Command::Quit);
+                self.run_here(Command::Quit);
             }
             Choice::CloseSession(id) => {
                 if let Some(at) = self.dock.sessions.iter().position(|s| s.local_id == id) {
@@ -11644,7 +11652,7 @@ impl App {
                 self.commands_used.retain(|used| *used != command);
                 self.commands_used.insert(0, command);
                 self.commands_used.truncate(RECENT_COMMANDS);
-                self.run(command);
+                self.run_here(command);
             }
             Some(Item::Branch(name, _)) => {
                 let result = switch_branch(self.workspace.root(), &name);
@@ -12368,7 +12376,20 @@ impl App {
         self.explorer.refresh(&self.workspace);
     }
 
+    /// Runs `command`, as from outside the App: a test, or the server's actions on it. What
+    /// the App runs itself as it handles input or tools calls `run_here`, since on a state
+    /// route that work is the server's, never the window's.
     pub fn run(&mut self, command: Command) {
+        // On the App suite's state route, a test's command goes the way a person's does in a
+        // state window: through the window's own commands (#134).
+        #[cfg(test)]
+        let Some(command) = crate::server::state_harness::run(self, command) else {
+            return;
+        };
+        self.run_here(command);
+    }
+
+    fn run_here(&mut self, command: Command) {
         // Quit from a key, menu or palette belongs to this window while others remain.
         if command == Command::Quit && self.detach_if_shared() {
             return;
@@ -12648,7 +12669,7 @@ impl App {
             }
             // On a page, with words picked, it means what it means in any writing tool.
             Command::ToggleSidebar if self.on_page() && self.selected_text().is_some() => {
-                self.run(Command::Format(Format::Bold));
+                self.run_here(Command::Format(Format::Bold));
             }
             Command::SendToAgent => self.send_to_agent(),
             Command::CopyReview => self.copy_review(),
@@ -12807,7 +12828,7 @@ impl App {
                 self.dock.focused = false;
             }
             Command::RestartServer => self.restart_server(),
-            Command::TogglePanel if self.dock.open => self.run(Command::CloseDock),
+            Command::TogglePanel if self.dock.open => self.run_here(Command::CloseDock),
             // Back with what it showed, or with the agents when it never showed anything.
             Command::TogglePanel => {
                 if self.dock.front == Front::Session && self.dock.session().is_none() {
@@ -12849,7 +12870,7 @@ impl App {
             Command::ManageLayouts => {
                 self.view.maximized = None;
                 self.settings_page = None;
-                self.run(Command::OpenSettings);
+                self.run_here(Command::OpenSettings);
                 if let Some(page) = &mut self.settings_page {
                     page.filter = TextBox::new("layout");
                 }
@@ -14263,7 +14284,7 @@ impl App {
         // Desktop confirmed the fate of jobs only. Leave the save question to Cellix.
         self.keep_running = keep;
         self.stop_confirmed = true;
-        self.run(Command::Quit);
+        self.run_here(Command::Quit);
         true
     }
 
@@ -16239,7 +16260,7 @@ impl App {
                     Some(TabHit::Pick) => self.show_pane_tabs(),
                     Some(TabHit::Maximize) => self.toggle_maximized(Maximized::Pane),
                     Some(TabHit::Hide) if !self.pane_toggle_in_corner() => {
-                        self.run(Command::CloseDock)
+                        self.run_here(Command::CloseDock)
                     }
                     Some(TabHit::Tab(index)) => {
                         self.dock.active = Some(index);
@@ -16361,11 +16382,11 @@ impl App {
                     Some(AgentHit::Role(index)) => self.press_role(index),
                     Some(AgentHit::NewRole) => self.ask_where_new_role((screen.x + 1, y + 1)),
                     Some(AgentHit::Harness) if self.agents.harness.is_some() => {
-                        self.run(Command::ManageProjectHarness);
+                        self.run_here(Command::ManageProjectHarness);
                     }
                     // The workspace is there already: setup opens on its first screen, to scan
                     // it with an agent or answer the questions.
-                    Some(AgentHit::Harness) => self.run(Command::AdoptProjectHarness),
+                    Some(AgentHit::Harness) => self.run_here(Command::AdoptProjectHarness),
                     // No agent found: what Cellix looked for and where, whole, for a report.
                     Some(AgentHit::Copy(words)) => {
                         self.copy_text(words, "Copied where Cellix looked for agents");
@@ -19476,11 +19497,11 @@ impl App {
             ThreadHit::AcceptRewrite(id) => self.apply_rewrite(id, true),
             // The keyboard stays in the file, where the suggestions are.
             ThreadHit::AcceptAll => {
-                self.run(Command::AcceptAllChanges);
+                self.run_here(Command::AcceptAllChanges);
                 self.dock.focused = false;
             }
             ThreadHit::RejectAll => {
-                self.run(Command::RejectAllChanges);
+                self.run_here(Command::RejectAllChanges);
                 self.dock.focused = false;
             }
             ThreadHit::NextSuggestion => {
@@ -20961,7 +20982,7 @@ impl App {
                 }
             }
             WaitTarget::Thread(id) => self.open_thread(*id),
-            WaitTarget::Tests => self.run(Command::OpenDiff),
+            WaitTarget::Tests => self.run_here(Command::OpenDiff),
             // Compass's rows aren't in a workspace's own list, so none is found above.
             WaitTarget::Compass => {}
         }
@@ -21953,13 +21974,13 @@ impl App {
         let text = self.clipboard.clone();
         let area = self.focused_area();
         if text.ends_with('\n') {
-            self.run(Command::Move(cellix_input::Direction::Down, false));
-            self.run(Command::Move(
+            self.run_here(Command::Move(cellix_input::Direction::Down, false));
+            self.run_here(Command::Move(
                 cellix_input::Direction::LineColumnZero,
                 false,
             ));
         } else {
-            self.run(Command::Move(cellix_input::Direction::Right, false));
+            self.run_here(Command::Move(cellix_input::Direction::Right, false));
         }
         if let Some(editor) = self.editor_mut() {
             editor.buffer.replace(&mut editor.selections, &text);
@@ -22291,7 +22312,7 @@ impl App {
         if mouse.kind == MouseKind::Left
             && let Some(command) = self.action_at(mouse.x, mouse.y)
         {
-            self.run(command);
+            self.run_here(command);
             return;
         }
         // A press outside the drawer closes it, before the pane or anything under it takes
@@ -22384,7 +22405,7 @@ impl App {
                 .status_branch()
                 .is_some_and(|(at, end)| x >= at && x < end);
             if mouse.kind == MouseKind::Left && on_branch {
-                self.run(Command::SwitchBranch);
+                self.run_here(Command::SwitchBranch);
             }
             let on_problems = self
                 .status_problems()
@@ -22399,28 +22420,28 @@ impl App {
                 .status_compass()
                 .is_some_and(|(at, end)| x >= at && x < end);
             if mouse.kind == MouseKind::Left && on_compass {
-                self.run(Command::CompassAllProjects);
+                self.run_here(Command::CompassAllProjects);
             }
             if mouse.kind == MouseKind::Left && on_bell {
-                self.run(Command::ShowInbox);
+                self.run_here(Command::ShowInbox);
             }
             let on_workspaces = self
                 .status_workspaces()
                 .is_some_and(|(at, end)| x >= at && x < end);
             if mouse.kind == MouseKind::Left && on_workspaces {
-                self.run(Command::ShowWorkspaces);
+                self.run_here(Command::ShowWorkspaces);
             }
             let on_update = self
                 .status_update()
                 .is_some_and(|(at, end)| x >= at && x < end);
             if mouse.kind == MouseKind::Left && on_update {
-                self.run(Command::RestartServer);
+                self.run_here(Command::RestartServer);
             }
             let on_settings = self
                 .status_settings()
                 .is_some_and(|(at, end)| x >= at && x < end);
             if mouse.kind == MouseKind::Left && on_settings {
-                self.run(Command::OpenSettings);
+                self.run_here(Command::OpenSettings);
             }
             let on_zoom = self
                 .status_zoom()
@@ -22430,7 +22451,7 @@ impl App {
             }
             let on_quit = self.on_quit(x, y);
             if mouse.kind == MouseKind::Left && on_quit {
-                self.run(Command::Quit);
+                self.run_here(Command::Quit);
             }
             return;
         }
@@ -22513,7 +22534,7 @@ impl App {
                     .find(|(_, at, width)| x >= *at && x < at + width);
                 if let Some((index, _, _)) = tab {
                     self.show_tab(index);
-                    self.run(Command::CloseTab);
+                    self.run_here(Command::CloseTab);
                 }
             }
             // Turned with Ctrl held, the wheel zooms the file, as in VS Code and a browser:
@@ -22644,7 +22665,7 @@ impl App {
             }
             MouseKind::Left if in_sidebar && self.click_timeline(x, y) => {}
             MouseKind::Left if in_sidebar && self.on_explorer_header(mouse.fine_x, y) => {
-                self.run(Command::SwitchBranch);
+                self.run_here(Command::SwitchBranch);
             }
             MouseKind::Left if in_sidebar => self.click_explorer(y, mouse.mods),
             MouseKind::Left
@@ -22675,7 +22696,7 @@ impl App {
                     .page_switch()
                     .is_some_and(|(cell, _)| cell.contains(x, y)) =>
             {
-                self.run(Command::MarkdownPreview);
+                self.run_here(Command::MarkdownPreview);
             }
             MouseKind::Left if self.tabs_area().contains(x, y) => self.click_tab(x),
             MouseKind::Left => {
@@ -23717,7 +23738,7 @@ impl App {
                     }
                 }
             }
-            MenuAction::Run(command) => self.run(command),
+            MenuAction::Run(command) => self.run_here(command),
             MenuAction::Zoom(size) => self.zoom_to(size),
             // A tool from the description's More: used on the description as its button is.
             MenuAction::Tool(tool) if self.view.todo_under.is_some() => {
@@ -23825,7 +23846,7 @@ impl App {
             MenuAction::ReviewAway(index) => self.review_away(index),
             MenuAction::SetUpAgents => {
                 if self.settings_page.is_none() {
-                    self.run(Command::OpenSettings);
+                    self.run_here(Command::OpenSettings);
                 }
                 if let Some(page) = self.settings_page.as_mut() {
                     page.section = crate::settings_page::Section::Integrations;
@@ -23931,7 +23952,7 @@ impl App {
             }
             MenuAction::CloseTab(index) => {
                 self.show_tab(index);
-                self.run(Command::CloseTab);
+                self.run_here(Command::CloseTab);
             }
             MenuAction::CloseOtherTabs(index) => {
                 self.close_task_page();
@@ -24062,7 +24083,7 @@ impl App {
 
     pub(crate) fn open_settings_scope(&mut self, scope: cellix_wire::SettingsScope) {
         if self.settings_page.is_none() {
-            self.run(Command::OpenSettings);
+            self.run_here(Command::OpenSettings);
         }
         self.use_control(Control::ClearFilter);
         self.use_control(Control::Scope(scope));
@@ -24651,7 +24672,7 @@ impl App {
             return;
         };
         if let Some(action) = self.explorer.empty_action_at(area, y) {
-            self.run(match action {
+            self.run_here(match action {
                 0 => Command::NewDocument,
                 _ => Command::ShowAgents,
             });
@@ -25182,7 +25203,7 @@ impl App {
                     self.view.show_sidebar = true;
                     self.view.drawer = self.view_drawer();
                 }
-                command => self.run(*command),
+                command => self.run_here(*command),
             }
         }
     }
@@ -25377,7 +25398,7 @@ impl App {
                 // A little wider than the glyph, so it isn't a pixel hunt.
                 let y = self.tabs_area().y;
                 if x + 3 >= at + width {
-                    self.run(Command::CloseTab);
+                    self.run_here(Command::CloseTab);
                 } else if self.count_click(x, y) == 2 {
                     self.toggle_maximized(Maximized::Editor);
                 } else {
@@ -27719,12 +27740,12 @@ impl App {
             .into_iter()
             .find(|(_, cells, at)| x >= *at && x < at + cells.chars().count() as u16);
         match hit.map(|(label, _, at)| (label, at)) {
-            Some((PLAN_APPROVE, _)) => self.run(Command::ApprovePlan),
+            Some((PLAN_APPROVE, _)) => self.run_here(Command::ApprovePlan),
             Some((PLAN_RUN_ON, at)) => {
                 let y = self.plan_bar().y;
                 self.show_run_on_menu((at, y));
             }
-            Some(_) => self.run(Command::SendBackPlan),
+            Some(_) => self.run_here(Command::SendBackPlan),
             None => {}
         }
     }
@@ -29094,7 +29115,7 @@ impl App {
     fn use_tool(&mut self, tool: Tool, x: u16) {
         let below = (x, 2);
         match tool {
-            Tool::Format(format) => self.run(Command::Format(format)),
+            Tool::Format(format) => self.run_here(Command::Format(format)),
             Tool::Styles => {
                 let below = (x, 3);
                 let level =
@@ -29137,16 +29158,16 @@ impl App {
                     .collect();
                 self.show_menu((x, 3), items);
             }
-            Tool::Comment => self.run(Command::AddComment),
-            Tool::Track => self.run(Command::ToggleTracking),
-            Tool::RunCell => self.run(Command::RunCell),
-            Tool::RunAll => self.run(Command::RunAllCells),
-            Tool::Interrupt => self.run(Command::InterruptKernel),
-            Tool::Restart => self.run(Command::RestartKernel),
+            Tool::Comment => self.run_here(Command::AddComment),
+            Tool::Track => self.run_here(Command::ToggleTracking),
+            Tool::RunCell => self.run_here(Command::RunCell),
+            Tool::RunAll => self.run_here(Command::RunAllCells),
+            Tool::Interrupt => self.run_here(Command::InterruptKernel),
+            Tool::Restart => self.run_here(Command::RestartKernel),
             Tool::AddCode => self.add_cell(true),
             Tool::AddText => self.add_cell(false),
             Tool::Cite => self.show_citations(),
-            Tool::Build => self.run(Command::BuildPdf),
+            Tool::Build => self.run_here(Command::BuildPdf),
             Tool::Export => {
                 let below = (x, 3);
                 let items = vec![
@@ -29456,7 +29477,7 @@ impl App {
             .find(|row| row.y == y && (row.span.0..row.span.1).contains(&x));
         if let Some(row) = walked {
             match row.what {
-                WelcomeDo::Run(command) => self.run(command),
+                WelcomeDo::Run(command) => self.run_here(command),
                 WelcomeDo::Agent(program) => self.open_agent(&program),
             }
             return true;
@@ -29468,7 +29489,7 @@ impl App {
         let Some((.., command)) = rows.iter().find(|row| row.0 == y) else {
             return false;
         };
-        self.run(*command);
+        self.run_here(*command);
         true
     }
 

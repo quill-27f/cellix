@@ -217,7 +217,7 @@ impl App {
             Merged::Stopped(files) => {
                 // Source Control lists what's left to resolve, the first of it open.
                 if !self.source_showing() {
-                    self.run(Command::ShowSourceControl);
+                    self.run_here(Command::ShowSourceControl);
                 }
                 self.review = None;
                 if let Some(first) = files.first() {

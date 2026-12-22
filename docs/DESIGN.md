@@ -4363,7 +4363,12 @@ The App tests run on the state route too (#115 step 5). With
 a test's App is the server's: its draws are what a state client's window draws
 from the server's batches, over an in-memory connection that encodes every message,
 and its keys, pastes and presses reach the App only as that window's actions. The
-same assertions then read what a state window shows. An App held by a `Core` still
+same assertions then read what a state window shows. The window draws into the App's
+rows of the grid it's given and leaves the rest, as the workspaces draw their bar under the
+App. Its window attaches as one of this version (`Link::for_minor`, as
+at a client's hello). A test's `app.run` is done by the window, as a person's command is, and
+fails where the window has no way to do it; a test reads the window's selection and copies.
+Nothing else crosses, since a real state client has no such crossing. An App held by a `Core` still
 draws frames. Until step 6 the tests that fail there are the state route's to-do
 list (`target/test-state/gaps.md`), and the CI job may fail without failing the run.
 

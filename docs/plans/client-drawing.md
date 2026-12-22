@@ -463,3 +463,64 @@ with its id from the same counter.
   memory.
 - **Tests.** A golden `wire-1.23.bin` and mixed versions. Both routes are compared over a
   scripted full-screen session (as vim, less or htop draw), scrollback, resize and selection.
+
+## 9. How a surface joins the state route (decided 2026-12-22, for 0.41)
+
+Codex reviewed a first proposal, one generic Page of styled blocks for every surface, and
+showed it loses what windows need to draw and act. The lead's decisions, from that review:
+
+- **Typed rows, shared machinery.** Each surface keeps its own row type: Review a hunk's
+  paired sides with their line numbers, intraline ranges and moved marks; a conversation its
+  turns, items, tool states and plan steps; a document its blocks, with real table cells.
+  What they share is the range protocol, a sparse cache of rows and the styled runs inside a
+  row. Rows never arrive wrapped: the window wraps at its own width. Permissions stay on the
+  question protocol, a program's output on Program, drafts in the window's own fields.
+- **A press acts on what was painted.** A window keeps the hit map it last presented, and a
+  press, a key on a focused control, a menu or a toolbar takes its page, revision, row,
+  action and target from that map, never from the replica as it stands after a later apply.
+  A gesture that spans a change of layout (a reflow, a fold, a scroll, a refresh) is
+  cancelled; down and up must land on the same live control. The server checks the epoch,
+  the view, that the action is allowed and the exact version of what it acts on (a file's
+  base, a hunk's index, a proposal's revision), refuses on a mismatch and refreshes, and never
+  replays an effect it isn't sure of. Links carry a typed destination; the one shown is the
+  one taken. This holds for today's surfaces too.
+- **Edits and fills are different messages.** A snapshot is a revisioned head, a row count
+  and indexed chunks, with holes between. The first cut changes a page only by replacing a
+  row, appending, truncating the tail, or invalidating the page so the window fetches again;
+  arbitrary splices wait. A fill names the page, revision, generation and first index, and
+  fills only that version's slots; a stale one is dropped, never shown beside newer rows.
+  Ranges are half-open against a known revision. Unmounting, eviction, empty interest and
+  deletion each mean their own thing.
+- **Row identity.** Each row has an ID never reused in the page's life, apart from the turn,
+  thread or hunk that owns it; a fragment of a long row is that ID and a byte interval. The
+  scroll anchors to an ID and offset and falls back to the nearest survivor; the tail is
+  followed only while it was being followed. Filters are per view.
+- **Selection, copy and find** need a contract per surface: its selectable text (separators,
+  folded parts, a diff's side, controls), endpoints as logical IDs and offsets at a revision,
+  editing only where a range maps to a named source at its captured revision, a bounded copy
+  of unloaded ranges by request, and find with a query ID, a revision and bounded results.
+- **Budgets per connection**, not per row: the number and union of ranges with read-ahead,
+  bytes encoded and decoded, pending work, pinned selections, results and pictures, across
+  pages and batches, snapshots and heads alike. A malformed batch is refused whole.
+- **The route is picked at connect.** A connection has a floor covering every surface, role,
+  action and request that can appear; a peer below it gets frames from the start, never a
+  switch mid-connection. A newer client offered an older server's start falls back to frames
+  once, keeping drafts and uncertain outcomes.
+
+**Order.** Before any minor or golden, two slices settle the envelope, built over the slow
+link at two widths: a paired diff whose missing side crosses a chunk boundary, and a
+streamed reply during which an earlier tool completes. Then other surfaces join. All of it is
+0.41's; 0.40 carries the editor and terminal on the state route, still opt-in.
+
+**Tests every surface must have** (the review's invariants):
+
+1. A press between an apply and the next paint acts on what was painted, or is refused.
+2. A gesture across a reflow, fold or scroll is cancelled.
+3. The server refuses an action on a changed target and the window refreshes.
+4. A late fill after an edit fills nothing and leaves no mixed versions.
+5. Rows arrive unwrapped and draw the same at 40 and 88 columns.
+6. The scroll anchor survives a rebuild; the tail is followed only while followed.
+7. A selection across evicted rows copies all of it, or leaves the clipboard alone.
+8. An oversized watch and a malformed snapshot are refused within their budgets.
+9. An older peer gets frames at connect; two clients of different minors at once.
+10. Parity with the frame route on the App suite's state route, and a slow-link run.

@@ -622,23 +622,8 @@ impl Core {
         let mut link = None;
         if state::offered(&hello) {
             self.links += 1;
-            let mut new = state::Link::new(self.links, self.links);
-            new.tree = state_tree::TreeLink::new(hello.minor >= state::TREE_MINOR);
-            new.refusals_named = hello.minor >= state::PROGRAM_MINOR;
-            new.colours = hello.minor >= state::COLOUR_MINOR;
-            new.opens_from = hello.minor >= state::OPEN_FROM_MINOR;
-            new.searches = hello.minor >= state::SEARCH_MINOR;
-            new.suggests = hello.minor >= state::SUGGEST_MINOR;
-            new.bindings = hello.minor >= cellix_wire::state::BINDINGS_MINOR;
-            new.problems = hello.minor >= cellix_wire::state::PROBLEMS_MINOR;
-            new.compass_opens = hello.minor >= state::COMPASS_OPEN_MINOR;
-            new.replaces = hello.minor >= state::REPLACE_MINOR;
-            new.programs = state_program::ProgramLink::new(
-                hello.minor >= state::PROGRAM_MINOR,
-                hello.display.link,
-            );
-            new.compass = state_compass::CompassLink::new(hello.minor >= state::COMPASS_MINOR);
-            new.settings = state_settings::SettingsLink::new(hello.minor >= state::SETTINGS_MINOR);
+            let mut new =
+                state::Link::for_minor(self.links, self.links, hello.minor, hello.display.link);
             let rows = hello.display.rows;
             let shared = &mut self.shared;
             let first = self.app.with_view(view, |app| new.first(app, shared, rows));
