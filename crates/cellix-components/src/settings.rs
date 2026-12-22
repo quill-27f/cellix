@@ -1,21 +1,8 @@
 //! What Settings lists, as values: the person's own agents, the choices a setting can name,
 //! and which file each setting is saved in. Reading and writing them is the app's.
 
-use serde::{Deserialize, Serialize};
-
 pub use cellix_wire::SettingsScope as Scope;
-
-/// One of the person's own agent runners, from the `agents` setting: `command` runs the
-/// agent, and `like` says which of Cellix's agents it works like, so it gets that one's
-/// marks, flags and treatment. The command is a name on the PATH or a path; Cellix never
-/// reads the runner itself, only runs it.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(default)]
-pub struct CustomAgent {
-    pub name: String,
-    pub command: String,
-    pub like: String,
-}
+pub use cellix_wire::settings::CustomAgent;
 
 /// The agent choices `ask_agent` can name, in the order Settings shows them.
 pub const DEFAULT_AGENTS: [(&str, &str); 4] = [

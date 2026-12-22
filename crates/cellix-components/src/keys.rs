@@ -44,7 +44,7 @@ pub fn key_only_names() -> impl Iterator<Item = &'static str> {
 }
 
 /// Every command the page lists, by name.
-fn named() -> impl Iterator<Item = &'static (&'static str, Command)> {
+pub(crate) fn named() -> impl Iterator<Item = &'static (&'static str, Command)> {
     COMMANDS.iter().chain(KEYS_ONLY.iter())
 }
 
@@ -256,7 +256,7 @@ pub struct Shortcut {
 /// The person's keys, by the palette's name for each command, in place of its defaults. An
 /// empty list takes a command's keys away. A name without its category is read too, as
 /// settings written before commands had categories have it.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Bindings {
     /// Each key the person set, and its command.
     bound: HashMap<KeyEvent, Command>,

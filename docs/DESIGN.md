@@ -5838,6 +5838,27 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   replays from the log and re-exports). The app's `Todos` derefs to it and keeps the reading
   of `.cellix/todos.jsonl`. A program's mark (`icon_colour`, `initial`, `paint_program_mark`)
   came along into `icons`, which the dock re-exports.
+- Settings opens in a state window (1.37). The server sends the page open in that window as
+  `Object::Settings`/`Change::Settings` (`cellix_wire::settings::Shown`: the values, what was
+  found on the machine, the person's agents, shortcuts and layouts, an install under way),
+  whole as it changes and `Gone(SETTINGS)` once it's put away; each window has its own page,
+  as each view has. The window draws it where the files stand, alone on its tab row, with the
+  page's own component. Where it stands on the page (a section, a scope, the filter) is the
+  window's: `SettingsPage::navigate`, which the frame route's presses use too. A press that
+  changes something goes back as `Action::Settings(Press)` on `SETTINGS`, and the server does
+  what the same press does in its own window. `opened` counts the times the app opened it at a
+  place (Desktop's gear), so the window goes there and keeps its own place otherwise. Open
+  Settings is a palette command a state window sends to the shell (`commands::on_window`).
+- A state window's shortcuts are its view's key bindings (1.38). The server sends them in the
+  shell (`Shell::keybindings`, ordered so they encode the same each time): the view's
+  `settings.keybindings`, which Desktop's keyboard replaces (`WireCommand::Keyboard`, as on
+  frames), so what the person set or imported reaches the window that way, wherever it's drawn.
+  The window reads a Ctrl, Command, Alt or function key through `keys::Bindings::command` over
+  `cellix_wire::key_event`, as the frame App does: the person's keys first, then cellix-input's
+  defaults unless replaced, Command read as Ctrl. What a key is bound to it does itself (the
+  palette, Find, Complete, Save, Close, Copy, a numbered tab) or runs as the palette runs it
+  (`run_command`, the palette's own list); a command it doesn't list leaves the key as it was.
+  The palette shows the person's keys beside their commands.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as
@@ -6032,9 +6053,14 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   shape (`state::Client::pointer`), as a frame window's server sends `ServerMsg::Pointer`,
   by the frame route's rules (`App::pointer`): a bar over the editor's text and a program's,
   a hand over the tab rows and the tree, the two-way arrow on the side pane's line and while
-  it's dragged, and the arrow elsewhere and under a question or the palette. Clients read it
-  after each input: the terminal client sets it by OSC 22 as it does a frame's, and Desktop
-  sets its cursor.
+  it's dragged, and the arrow over a scrollbar, elsewhere and under a question or the
+  palette. Clients read it after each input: the terminal client sets it by OSC 22 as it does
+  a frame's, and Desktop sets its cursor.
+- **The scrollbar.** A press on a pane's scrollbar column brings the line that row of the
+  track stands for to the middle of the pane, as far as the file goes, and the drag that
+  follows is the scrollbar's until the button comes up, as the frame route's editor scrolls
+  (`Editor::scroll_to_row`); the caret stays. It moves the view only: the lines there are
+  asked for as the wheel's are, a jump past all asked asking a screen either side.
 - **Opening what a program's output names (1.33).** A Ctrl or Cmd press on the side pane's
   program opens what its output names there, as a Ctrl+press does on frames, even in a
   program that takes the mouse. The window reads the words (`ProgramPart::named_at`) with
@@ -6107,9 +6133,13 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   view's list. The server's own words go at once; when the language server answers the
   window's last ask, while the document is as it was asked, the list is sent again with its
   words ranked in, as a frame's grows when its language server answers. An answer that comes
-  after the document moved on is dropped: the window's next ask is answered instead. So a word
-  only the language server knows, typed on past an empty list faster than it answers, comes
-  with Complete. No wire change: a window takes a later `Suggestions` for the ask it made.
+  after the document moved on is dropped: the window's next ask is answered instead. The
+  language server is asked as the frame route asks it: with Complete, or once a word is long
+  enough for a list. A window takes a later `Suggestions` for the ask it made. From 1.39 the
+  first says `more` while the language server hasn't answered, and a window stops asking as a
+  word grows only on none with no more to come, so a word only the language server knows,
+  typed on faster than it answers, still comes, as on frames; where the language server then
+  has nothing either, the server says so, none and no more, and the window stops asking.
 - **A link's menu in a program's output.** A plain secondary press on what a program's output
   names opens the frame route's link menu under the pointer: Open Link and Copy Link on a web
   address, Open File and Copy Path on a word that looks like a file. The menu is the frame

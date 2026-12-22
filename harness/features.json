@@ -15828,6 +15828,34 @@
     "passes": true
   },
   {
+    "id": "state-window-scrollbar-press",
+    "milestone": 17,
+    "title": "A press on a state window's scrollbar brings that place of the file to the middle of the pane and a drag from it follows the pointer, as on frames, the caret staying and the pointer the arrow over it",
+    "test": "a_press_and_drag_on_the_scrollbar_scroll_through_the_file",
+    "passes": true
+  },
+  {
+    "id": "state-server-scrollbar-press",
+    "milestone": 17,
+    "title": "Through the server, a press on a state window's scrollbar brings lines never sent before from the middle of a long file",
+    "test": "a_press_on_a_state_windows_scrollbar_brings_that_part_of_the_file",
+    "passes": true
+  },
+  {
+    "id": "state-window-suggest-more",
+    "milestone": 17,
+    "title": "While a language server may still answer (wire 1.39), a state window keeps asking as the word grows on an answer with none, and keeps a list asked for before a word open; none with no more to come stops it",
+    "test": "a_language_server_still_to_answer_keeps_the_window_asking",
+    "passes": true
+  },
+  {
+    "id": "state-server-suggest-more",
+    "milestone": 17,
+    "title": "Through the server, a word only the language server knows comes to a state window's list though typed on past an empty list before the language server answered",
+    "test": "a_word_only_the_language_server_knows_comes_though_typed_on_before_it_answers",
+    "passes": true
+  },
+  {
     "id": "state-server-open-file-at-line",
     "milestone": 17,
     "title": "A file a state window's client opens by name and line (OpenFile, as Desktop's Ctrl+click in its shell panel sends) comes to the front of that window with its caret on the line, the server telling it which document; a window before 1.33 isn't told",
@@ -15972,6 +16000,20 @@
     "milestone": 17,
     "title": "A server older than 1.28 is sent no numbered tab key",
     "test": "a_numbered_tabs_key_is_sent_only_to_a_server_that_reads_it",
+    "passes": true
+  },
+  {
+    "id": "state-settings",
+    "milestone": 17,
+    "title": "A state window opens Settings from the palette or at the scope Desktop's gear names, draws it where the files stand alone on its tab row, and a press there changes the setting on the server, which sends the page back as it stands; Esc puts it away; a window before 1.37 is never sent it (#115)",
+    "test": "settings_opens_in_a_state_window_and_its_presses_change_the_setting",
+    "passes": true
+  },
+  {
+    "id": "state-key-bindings",
+    "milestone": 17,
+    "title": "A state window's shortcuts are its view's bindings, which the server sends in the shell: cellix-input's defaults (Ctrl+, opens Settings, Ctrl and a digit shows that tab) and what the person set or imported in their place, Desktop's imported Cmd+Shift+8 included; the palette shows the person's keys; a window before 1.38 is sent none",
+    "test": "a_state_window_reads_its_views_key_bindings",
     "passes": true
   },
   {

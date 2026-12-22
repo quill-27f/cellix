@@ -34,6 +34,7 @@ mod serve;
 mod state;
 mod state_compass;
 mod state_program;
+mod state_settings;
 mod state_tree;
 #[cfg(unix)]
 pub use serve::{
@@ -622,6 +623,7 @@ impl Core {
             new.opens_from = hello.minor >= state::OPEN_FROM_MINOR;
             new.searches = hello.minor >= state::SEARCH_MINOR;
             new.suggests = hello.minor >= state::SUGGEST_MINOR;
+            new.bindings = hello.minor >= cellix_wire::state::BINDINGS_MINOR;
             new.compass_opens = hello.minor >= state::COMPASS_OPEN_MINOR;
             new.replaces = hello.minor >= state::REPLACE_MINOR;
             new.programs = state_program::ProgramLink::new(
@@ -629,6 +631,7 @@ impl Core {
                 hello.display.link,
             );
             new.compass = state_compass::CompassLink::new(hello.minor >= state::COMPASS_MINOR);
+            new.settings = state_settings::SettingsLink::new(hello.minor >= state::SETTINGS_MINOR);
             let rows = hello.display.rows;
             let shared = &mut self.shared;
             let first = self.app.with_view(view, |app| new.first(app, shared, rows));
@@ -1788,6 +1791,8 @@ mod state_palette_tests;
 mod state_program_tests;
 #[cfg(test)]
 mod state_question_tests;
+#[cfg(test)]
+mod state_settings_tests;
 #[cfg(test)]
 mod state_tabs_tests;
 #[cfg(test)]

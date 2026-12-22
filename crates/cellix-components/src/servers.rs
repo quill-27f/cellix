@@ -2,6 +2,8 @@
 //! server covers, how it starts, the ways to install it in the order they're tried, and what
 //! Install does on a machine. Finding them and running an install is the app's (`install`).
 
+pub use cellix_wire::settings::Plan;
+
 /// One way to install a server.
 #[derive(Clone, Copy, Debug)]
 pub enum Way {
@@ -217,47 +219,3 @@ pub const SERVERS: [Server; 27] = [
         &[Way::Brew("marksman"), Way::Release(Release::Marksman)],
     ),
 ];
-
-/// What a server's Install does on this machine.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Plan {
-    /// A command for `sh`, and how its row says it: "Runs" and the command, or for a build
-    /// that's fetched, where from and where to.
-    Run { shell: String, says: String },
-    /// Nothing here can install it: what's needed, and a command for the person to run, where
-    /// one would help.
-    Needs { says: String, copy: Option<String> },
-}
-
-impl Plan {
-    /// The words its row shows while it's pointed at.
-    pub fn says(&self) -> &str {
-        match self {
-            Plan::Run { says, .. } | Plan::Needs { says, .. } => says,
-        }
-    }
-
-    /// A word or two its row shows at rest: the tool that installs it ("npm", "brew", "go"),
-    /// where a build is fetched from ("GitHub"), or what it needs ("needs .NET SDK").
-    pub fn tag(&self) -> String {
-        let says = self.says();
-        if let Some(from) = says.strip_prefix("Fetches ") {
-            let (_, after) = from.split_once(" from ").unwrap_or(("", from));
-            return after
-                .split_whitespace()
-                .next()
-                .unwrap_or_default()
-                .to_string();
-        }
-        if let Some(command) = says.strip_prefix("Runs ") {
-            return command
-                .split_whitespace()
-                .next()
-                .unwrap_or_default()
-                .to_string();
-        }
-        let needs = says.strip_prefix("Needs ").unwrap_or(says);
-        let first = needs.split(',').next().unwrap_or(needs).trim();
-        format!("needs {}", first.strip_prefix("the ").unwrap_or(first))
-    }
-}
