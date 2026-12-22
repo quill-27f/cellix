@@ -88,6 +88,27 @@ const STAYING_MINOR: u16 = 29;
 
 /// How long a refused connection is kept, for the `Shutdown` that may follow its `Hello`.
 const REFUSED_TIME: Duration = Duration::from_secs(2);
+/// How long a Cellix older than the answer to its stop or step down (`NotStopped`, 1.34;
+/// `Staying`, 1.29) is held open: it takes its connection closed for the server gone, and gives
+/// up asking within 10 s (0.39) or 5 s a read (0.38). It keeps a refusal from reading as
+/// Stopped; a 0.39 restart that then ends the server by force, as the person agreed, still can.
+const LINGER: Duration = Duration::from_secs(30);
+
+/// Whether a peer that said `said` (major, minor), refused a stop or kept waiting by `Staying`
+/// it can't read (`staying`), is held for `LINGER` rather than let go. Only where holding
+/// changes what it concludes: a 0.39 (1.29 to 1.33) asker takes a closed connection for the
+/// server gone, and one that waits out its own time says it didn't answer. A 0.38 (before 1.29)
+/// asker takes either for gone, so holding it only keeps the person waiting: it's let go at
+/// once (claude-1 on #107's linger). One that said nothing, or another major, can't be known,
+/// and is held.
+fn held(said: Option<(u16, u16)>, staying: bool) -> bool {
+    match said {
+        Some((major, minor)) if major == cellix_wire::MAJOR => {
+            !staying && (STAYING_MINOR..cellix_wire::STOP_CHECKED_SINCE).contains(&minor)
+        }
+        _ => true,
+    }
+}
 /// How long with no client before the language servers are stopped.
 const REST_AFTER: Duration = Duration::from_secs(600);
 /// How often a loop looks while something in the App is timed from a moment just past.
@@ -139,6 +160,8 @@ struct Greeting {
     conn: ServerConn,
     since: Instant,
     refused: bool,
+    /// The protocol major and minor its `Hello` said, refused or not.
+    said: Option<(u16, u16)>,
 }
 
 /// What the server keeps for one attached client.
@@ -191,6 +214,9 @@ struct Client {
     announce: Vec<String>,
     summary_at: Option<Instant>,
     disconnected: bool,
+    /// Once let go, its connection is held open for `LINGER`, not closed: it's from before
+    /// 1.34 and was refused a stop it can't read why of.
+    linger: bool,
     /// A remote Desktop may return after its transport vanishes.
     recoverable: bool,
     profile: Option<profile::Storage>,
@@ -224,6 +250,8 @@ pub struct Core {
     root: PathBuf,
     runtime: String,
     greetings: Vec<Greeting>,
+    /// Connections held open, unread, until their asker lets go or `LINGER` passes.
+    lingering: Vec<(ServerConn, Instant)>,
     clients: Vec<Client>,
     input_order: u64,
     /// The broker also counts legacy windows attached without the view protocol.
@@ -287,6 +315,7 @@ impl Core {
             root,
             runtime: runtime.unwrap_or_else(new_runtime),
             greetings: Vec::new(),
+            lingering: Vec::new(),
             clients: Vec::new(),
             input_order: 0,
             showing: None,
@@ -384,6 +413,7 @@ impl Core {
             conn,
             since: Instant::now(),
             refused: false,
+            said: None,
         });
         self.greet(Instant::now());
         Ok(())
@@ -405,6 +435,11 @@ impl Core {
             self.greet(now);
             self.hear();
             self.drop_gone(now);
+            // Read, though what comes is dropped unread: only a read sees its asker go.
+            self.lingering.retain_mut(|(conn, since)| {
+                while conn.try_recv().is_some() {}
+                !conn.closed() && now.saturating_duration_since(*since) < LINGER
+            });
         }
         if self.ended.is_some() {
             return Step {
@@ -580,6 +615,7 @@ impl Core {
                 while let Some(msg) = greeting.conn.try_recv() {
                     match msg {
                         ClientMsg::Hello(hello) if !greeting.refused => {
+                            greeting.said = Some((hello.major, hello.minor));
                             match answer(&hello, &self.runtime) {
                                 Ok(welcome) => {
                                     attached = Some((hello, welcome));
@@ -608,10 +644,16 @@ impl Core {
             // wasn't listed, or before what it holds is kept: if so, it says so and stays
             // (Codex on #107, 1 and 11).
             if let Some((keep, end_unheld, expect)) = shutdown {
-                // One that hasn't said who it is, or another major's, can't read why the server
-                // stays: it's let go, and the server's windows say why.
-                if self.stays(keep, end_unheld).is_some() {
-                    self.greetings.remove(index);
+                // One that hasn't said who it is, or another major's, may not read why the
+                // server stays: it's told, then held open until it gives up (`held`), never
+                // closed as if the server went, and the server's windows say why (codex-106 on
+                // #107's linger, 2).
+                if let Some(ending) = self.stays(keep, end_unheld) {
+                    let mut greeting = self.greetings.remove(index);
+                    let _ = greeting.conn.send(&ServerMsg::Staying { ending });
+                    if held(greeting.said, true) {
+                        self.lingering.push((greeting.conn, now));
+                    }
                     self.uncount();
                     return;
                 }
@@ -628,6 +670,16 @@ impl Core {
                 if let Err((changed, why)) = left {
                     let greeting = &mut self.greetings[index];
                     let _ = greeting.conn.send(&ServerMsg::NotStopped { changed, why });
+                    // One from before 1.34 can't read why, and takes its connection closed for
+                    // the server gone: a 0.39 stop says Stopped. It's held open until it gives
+                    // up (`held`; claude-life's review of #107's merge, 1); a 0.39 restart then
+                    // told nothing can still end it by force with `--force` or the person's yes.
+                    if held(greeting.said, false) {
+                        let greeting = self.greetings.remove(index);
+                        self.lingering.push((greeting.conn, now));
+                        self.uncount();
+                        continue;
+                    }
                     greeting.refused = true;
                     greeting.since = now;
                     index += 1;
@@ -755,6 +807,7 @@ impl Core {
             }
         }
         self.clients.push(Client {
+            linger: false,
             recoverable,
             profile: (recoverable && hello.caps.browser && hello.minor >= 12)
                 .then(profile::Storage::default),
@@ -954,6 +1007,9 @@ impl Core {
                 self.tell_showing();
                 self.app.remove_view(gone.view);
                 self.uncount();
+                if gone.linger {
+                    self.lingering.push((gone.conn, now));
+                }
                 // What's shared may have been laid out for it: the others draw again.
                 self.stale_all();
             } else {
@@ -1128,7 +1184,8 @@ impl Core {
                         client.send(&ServerMsg::Staying { ending });
                     } else {
                         // A peer from before 1.29 reads nothing that says so, and waits for
-                        // the server to go: it's let go now, and the windows say why.
+                        // the server to go: it's let go now, and the windows say why. Held, it
+                        // would conclude the same 5 s later (0.38's step down).
                         client.disconnected = true;
                     }
                     return;
@@ -1152,6 +1209,8 @@ impl Core {
                         client.send(&ServerMsg::NotStopped { changed, why });
                         client.recoverable = false;
                         client.disconnected = true;
+                        // As a refused greeting is: held open for one that can't read why.
+                        client.linger = held(Some((cellix_wire::MAJOR, client.minor)), false);
                     }
                 }
                 return;

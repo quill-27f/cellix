@@ -17481,5 +17481,19 @@
     "title": "A Stop from Desktop that another window came to show the workspace before stops nothing and is told it runs on there, each Stop answered",
     "test": "a_stop_another_window_came_before_is_told_it_runs_on",
     "passes": true
+  },
+  {
+    "id": "refused-stop-held-for-older-cellix",
+    "milestone": 17,
+    "title": "A 0.39 Cellix refused a stop, or one of another major kept waiting, has its connection held open until it gives up or leaves, so it never takes the refusal for the server gone; a 0.38 one is let go at once",
+    "test": "a_refused_stop_never_reads_as_gone_to_an_older_cellix",
+    "passes": true
+  },
+  {
+    "id": "held-connection-goes-with-asker",
+    "milestone": 17,
+    "title": "A connection held for an older Cellix goes as soon as its asker leaves, over a real socket too",
+    "test": "a_held_connection_goes_when_its_asker_leaves",
+    "passes": true
   }
 ]

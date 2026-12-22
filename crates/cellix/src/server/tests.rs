@@ -1003,6 +1003,161 @@ fn a_step_down_never_ends_work_that_runs_in_the_server_itself() {
     assert!(core.step(now).ended, "it went, as agreed");
 }
 
+/// A 0.39 Cellix (1.29 to 1.33) can't read why a stop was refused and takes its connection
+/// closed for the server gone: its `server stop` said Stopped (claude-life's review of #107's
+/// merge, 1). Its connection is held open until it gives up, or `LINGER` passes, whatever it
+/// asked (keeping its sessions or not) and whatever kept the server (a stop that named nothing,
+/// or its workspace not written), as one that said nothing or another major's is, also when
+/// the server stays for work of its own (codex-106 on b628243e, 2). One that reads `Staying` is
+/// told so and stays attached; one that reads why it was refused is let go; and a 0.38 one
+/// (before 1.29) is let go at once whatever it asked, as holding it changes nothing it
+/// concludes and only keeps the person waiting (claude-1). This keeps a 0.39 asker from
+/// reading a refusal as Stopped; 0.39's own restart, told nothing in time, can still end the
+/// server by force when the person says so.
+#[cfg(unix)]
+#[test]
+fn a_refused_stop_never_reads_as_gone_to_an_older_cellix() {
+    let major = cellix_wire::MAJOR;
+    let peers = [
+        (major, STAYING_MINOR - 1),
+        // 0.39's own, the Stop client that shipped (codex-106).
+        (major, STAYING_MINOR),
+        (major, cellix_wire::STOP_CHECKED_SINCE - 1),
+        (major + 1, cellix_wire::STOP_CHECKED_SINCE - 1),
+        (major, cellix_wire::MINOR),
+    ];
+    for way in ["named nothing", "work of its own", "not written"] {
+        for (major_said, minor) in peers {
+            let case = format!("{way}, {major_said}.{minor}");
+            let (dir, mut core) = core();
+            let root = dunce::canonicalize(dir.path()).unwrap();
+            let keep = way != "named nothing";
+            if way == "work of its own" {
+                let argv = ["sh", "-c", "sleep 30"].map(String::from);
+                core.app_mut().start_session("Stand-in", &argv, &[], &root);
+            }
+            if way == "not written" {
+                // Something in the copy's place that can't be written over.
+                core.app_mut().keep_state().unwrap();
+                let file = crate::hold::folder_of(&root).join("state.json");
+                std::fs::remove_file(&file).unwrap();
+                std::fs::create_dir(&file).unwrap();
+            }
+            let (server, mut asker) = Pipe::pair();
+            let mut said = hello(major_said, None, (80, 24));
+            if let ClientMsg::Hello(h) = &mut said {
+                h.minor = minor;
+            }
+            asker.send(&said).unwrap();
+            core.connect(server).unwrap();
+            let now = Instant::now();
+            asker
+                .send(&ClientMsg::Shutdown {
+                    keep_sessions: keep,
+                    end_unheld: false,
+                    expect: None,
+                })
+                .unwrap();
+            assert!(!core.step(now).ended, "{case}: it stays");
+            let mut held = Held::default();
+            held.take(&mut asker, true);
+            let ours = major_said == major;
+            let staying = (held.said.iter()).any(|m| matches!(m, ServerMsg::Staying { .. }));
+            let refused = (held.said.iter()).any(|m| matches!(m, ServerMsg::NotStopped { .. }));
+            if way == "work of its own" {
+                assert_eq!(
+                    staying,
+                    !ours || minor >= STAYING_MINOR,
+                    "{case}: {:?}",
+                    held.said
+                );
+            } else if ours {
+                assert!(refused, "{case}: {:?}", held.said);
+            }
+            // Past the time a refused greeting is kept.
+            assert!(!core.step(now + REFUSED_TIME * 2).ended);
+            held.take(&mut asker, true);
+            let attached = ours && way == "work of its own" && minor >= STAYING_MINOR;
+            let let_go = ours
+                && !attached
+                && (minor < STAYING_MINOR
+                    || way == "work of its own"
+                    || minor >= cellix_wire::STOP_CHECKED_SINCE);
+            if attached {
+                assert!(!asker.closed(), "{case}: told, it stays attached");
+            } else if let_go {
+                assert!(asker.closed(), "{case}: let go at once");
+            } else {
+                assert!(!asker.closed(), "{case}: closed, as if it went");
+                assert!(!core.step(now + LINGER + REFUSED_TIME).ended);
+                held.take(&mut asker, true);
+                assert!(asker.closed(), "{case}: held for good");
+            }
+            if way == "not written" {
+                std::fs::remove_dir(crate::hold::folder_of(&root).join("state.json")).unwrap();
+            }
+            core.app_mut().stop_sessions();
+        }
+    }
+}
+
+/// A connection held for an older Cellix is let go as soon as its asker leaves, over a real
+/// socket too, where only a read sees the end: never held its whole `LINGER` for no one
+/// (codex-106 on b628243e, 3).
+#[cfg(unix)]
+#[test]
+fn a_held_connection_goes_when_its_asker_leaves() {
+    use cellix_wire::{Conn, Stream, StreamOptions};
+    use std::os::unix::net::UnixStream;
+    let (_dir, mut core) = core();
+    let (a, b) = UnixStream::pair().unwrap();
+    core.connect(Box::new(Stream::new(
+        a.try_clone().unwrap(),
+        a,
+        StreamOptions::default(),
+    )))
+    .unwrap();
+    // Its process's own end of the socket: as it exits, every handle on it closes, the
+    // reading thread's too.
+    let end = b.try_clone().unwrap();
+    let mut asker =
+        Stream::<ClientMsg, ServerMsg>::new(b.try_clone().unwrap(), b, StreamOptions::default());
+    let mut said = hello(cellix_wire::MAJOR, None, (80, 24));
+    if let ClientMsg::Hello(h) = &mut said {
+        h.minor = cellix_wire::STOP_CHECKED_SINCE - 1;
+    }
+    asker.send(&said).unwrap();
+    let mut now = Instant::now();
+    let until = Instant::now() + Duration::from_secs(5);
+    while core.clients.is_empty() && Instant::now() < until {
+        core.step(now);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    asker
+        .send(&ClientMsg::Shutdown {
+            keep_sessions: false,
+            end_unheld: false,
+            expect: None,
+        })
+        .unwrap();
+    while core.lingering.is_empty() && Instant::now() < until {
+        now += TICK;
+        assert!(!core.step(now).ended);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(core.lingering.len(), 1, "held for the older Cellix");
+    let held_at = now;
+    end.shutdown(std::net::Shutdown::Both).unwrap();
+    drop(asker);
+    while !core.lingering.is_empty() && Instant::now() < until {
+        now += TICK;
+        core.step(now);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(core.lingering.is_empty(), "let go once its asker left");
+    assert!(now.duration_since(held_at) < LINGER, "before LINGER passed");
+}
+
 /// A Desktop window, attached as Desktop attaches: its quit is Desktop's dialog.
 fn attach_desktop(core: &mut Core) -> ClientConn {
     let (server, mut client) = Pipe::pair();

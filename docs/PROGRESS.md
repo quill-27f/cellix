@@ -7794,3 +7794,29 @@ codex-106 read the patch on its own, and its seven findings are in it:
   `claude` (inherited folders come first, by design) and passes with it off; that's the runner,
   not #107. Unverified: the whole verify, which waits for batches 11 and 12. The dialog's new line
   waits for the scenes, the ui-expert and the air check after the release, as everything does.
+
+## 2026-12-22 · A refused stop never reads as gone to a 0.39 Cellix (claude-desk, #107 in 0.40)
+
+claude-life's review of #107's merge, finding 1, with codex-106's look and claude-1's rule. A
+server refuses a stop that what it would end no longer matches, or that can't be kept on disk
+(`NotStopped`, 1.34), and stays for work of its own when asked to keep its sessions (`Staying`,
+1.29). A 0.39 Cellix (wire 1.29) can't read `NotStopped` and took its connection closed for the
+server gone: its `server stop` said Stopped when nothing stopped. A server now holds such a
+connection open for `LINGER` (30 s, past the 10 s a 0.39 asker waits), refused while greeting or
+once attached, keeping its sessions or not, whether the stop named nothing or couldn't be
+written; and one that said nothing or another major's, also when it stays for work of its own.
+A held connection is read, what comes dropped, so its asker leaving lets it go at once, over a
+socket too. One that reads the answer is told and let go, or stays attached for `Staying`.
+
+A 0.38 Cellix (wire 1.6) is let go at once, as before: its step down (`server/serve.rs` in
+v0.38.3) takes a read that times out after 5 s for gone just as it does a closed connection, so
+holding it changes nothing but keeps the person at a window's "Connecting" 5 s longer.
+
+What it doesn't do: a 0.39 restart, told nothing in time, still takes the server as hung, and
+with `--force` or the person's yes ends it by signal (0.39's `end_hung`), with what couldn't be
+kept. That is 0.39's, unchanged here; this only keeps a refusal from reading as Stopped.
+
+Tests: `a_refused_stop_never_reads_as_gone_to_an_older_cellix` (each way a stop is kept, for
+1.28, 1.29 as 0.39 shipped, 1.33, another major's and this one), `a_held_connection_goes_when_its_asker_leaves` (a real
+socket); red before (1.33 closed; held its whole LINGER; then 1.28 held), and the held one fails
+again with the drain taken out. Unverified: the whole verify, with batches 11 and 12.
