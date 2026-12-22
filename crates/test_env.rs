@@ -10,7 +10,9 @@
 //! `every_test_build_stands_in_a_home_of_its_own` fails on a test binary that leaves it out.
 //!
 //! What stays the person's: Cargo's and rustup's homes, and Git's identity, for the tests that
-//! commit. What goes: the variables that would reach the person's running Cellix or agent.
+//! commit. What goes: the variables that would reach the person's running Cellix or agent, and
+//! Git's own, which reach into a test's repository from the runner's: an author's name that
+//! overrides the test's, or the index and repository of a hook the tests run under.
 
 #![allow(dead_code)]
 
@@ -56,6 +58,18 @@ extern "C" fn stand_in() {
         return;
     }
     let started = var("HOME");
+    // Git's own variables, but where its global settings are: a name set where the run
+    // started overrode the one a test's repository gives its commits, and the blame a test
+    // reads named the runner (claude-surfaces), and under a hook GIT_DIR and GIT_INDEX_FILE
+    // would take a test's git to the repository being committed.
+    let gits: Vec<_> = std::env::vars_os()
+        .map(|(name, _)| name)
+        .filter(|name| from_the_run(name))
+        .collect();
+    for name in gits {
+        // SAFETY: before `main`, the process has one thread.
+        unsafe { std::env::remove_var(name) };
+    }
     // A run's own cache under /tmp, as harness/x gives one, is kept, with what the run's
     // guard counts as its; anything else, the person's own, is never used. Short, since a
     // socket's path under it has to fit in about a hundred bytes.
@@ -105,6 +119,11 @@ extern "C" fn stand_in() {
         // SAFETY: as above.
         unsafe { std::env::remove_var(name) };
     }
+}
+
+/// Whether `name` is one of Git's variables a test build doesn't keep from its run.
+fn from_the_run(name: &std::ffi::OsStr) -> bool {
+    name.as_encoded_bytes().starts_with(b"GIT_") && name != "GIT_CONFIG_GLOBAL"
 }
 
 fn under_tmp(path: &Path) -> bool {
@@ -196,6 +215,11 @@ fn this_test_build_stands_in_a_home_of_its_own() {
     ] {
         assert_eq!(var(name), Some(home.join(under)), "{name}");
     }
+    let gits: Vec<_> = std::env::vars_os()
+        .map(|(name, _)| name)
+        .filter(|name| from_the_run(name))
+        .collect();
+    assert!(gits.is_empty(), "Git's from the run: {gits:?}");
     for name in THEIRS {
         assert_eq!(std::env::var_os(name), None, "{name} is still the person's");
     }

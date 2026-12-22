@@ -7338,3 +7338,11 @@ Done:
 - A hidden `AFTER_REAP` hook runs the moment a git is reaped.
 
 Red first: `helpers_reaped.rs` forces the moment rather than hoping to meet it. The hook ends the helpers from another thread as soon as the git is reaped, and the test fails if that finishes before the git has left the list. It covers each way a git is reaped (waited for, looked at within its time, ended past it), each in a process of its own, as ending the helpers starts no more gits. With only the hook added beside the old reaping, all three failed; green with the fix.
+
+## 2026-12-22 · A test build keeps no Git variable from its run
+
+Why: cellix-review's `blame_names_the_commit` failed where the runner had GIT_AUTHOR_NAME set (claude-surfaces): the name overrode the one the test's repository gives its commits. Under a hook, GIT_DIR and GIT_INDEX_FILE would take a test's git to the repository being committed.
+
+Done: `crates/test_env.rs` takes away every GIT_ variable but GIT_CONFIG_GLOBAL, which keeps the person's identity for the tests that commit, in every test build before `main`; `this_test_build_stands_in_a_home_of_its_own` checks none is left.
+
+Red first: with the runner's author and committer set, `blame_names_the_commit` and `log::tests::the_log_reads_a_real_repository` failed on the old file; with it, cellix-review's git and log tests, 20, and the cellix lib's two stand-in tests pass under the same variables.
