@@ -2846,7 +2846,7 @@ fn a_terminal_handoff_opens_the_browser_without_restoring_or_replacing_kept_tabs
         let mut app = Desktop::load_window(
             path.clone(),
             &Context::default(),
-            Some((project.to_str().unwrap(), url)),
+            Some((project.to_str().unwrap(), url, None)),
         )
         .unwrap();
         TEST_CLI.with(|cli| *cli.borrow_mut() = None);
@@ -3388,4 +3388,19 @@ fn the_pointer_is_the_hand_over_what_desktop_draws_to_press() {
         &mut app,
         &["This window", "Dark", "Motion", "Check and install", "Done"],
     );
+}
+
+#[test]
+fn a_page_handed_to_a_new_window_names_the_agent_that_asked_for_it() {
+    let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        crate::browser_args(&args(&["/work", "http://localhost:5173/"])),
+        Some(("/work", "http://localhost:5173/", None))
+    );
+    assert_eq!(
+        crate::browser_args(&args(&["/work", "http://localhost:5173/", "Codex"])),
+        Some(("/work", "http://localhost:5173/", Some("Codex")))
+    );
+    assert_eq!(crate::browser_args(&args(&["/work"])), None);
+    assert_eq!(crate::browser_args(&args(&["/work", "u", ""])), None);
 }

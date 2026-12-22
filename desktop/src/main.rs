@@ -123,13 +123,13 @@ fn main() -> eframe::Result {
             #[cfg(target_os = "macos")]
             if std::env::args_os().nth(1).is_some_and(|s| s == "--browser") {
                 let args: Vec<_> = std::env::args().skip(2).collect();
-                let [folder, url] = args.as_slice() else {
-                    return Err("Expected --browser FOLDER URL".into());
+                let Some((folder, url, driver)) = browser_args(&args) else {
+                    return Err("Expected --browser FOLDER URL [AGENT]".into());
                 };
                 return Ok(Box::new(Desktop::load_window(
                     path,
                     &cc.egui_ctx,
-                    Some((folder, url)),
+                    Some((folder, url, driver)),
                 )?));
             }
             Ok(Box::new(Desktop::load(path, &cc.egui_ctx)?))
@@ -138,6 +138,17 @@ fn main() -> eframe::Result {
     #[cfg(target_os = "macos")]
     browser::shutdown();
     result
+}
+
+/// `--browser FOLDER URL [AGENT]`: the page, and the agent that asked for it, whom the person
+/// is asked about before it opens. The page's own opener has none.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn browser_args(args: &[String]) -> Option<(&str, &str, Option<&str>)> {
+    match args {
+        [folder, url] => Some((folder, url, None)),
+        [folder, url, agent] if !agent.is_empty() => Some((folder, url, Some(agent))),
+        _ => None,
+    }
 }
 
 fn shell() -> PathBuf {
@@ -408,7 +419,7 @@ impl Desktop {
     fn load_window(
         path: PathBuf,
         ctx: &Context,
-        browser: Option<(&str, &str)>,
+        browser: Option<(&str, &str, Option<&str>)>,
     ) -> std::io::Result<Self> {
         let home = if cfg!(test) {
             None
@@ -474,7 +485,7 @@ impl Desktop {
             }
         }
         #[cfg(target_os = "macos")]
-        if let Some((folder, url)) = browser {
+        if let Some((folder, url, driver)) = browser {
             let mut entry = Bookmark {
                 name: std::path::Path::new(folder)
                     .file_name()
@@ -492,7 +503,7 @@ impl Desktop {
                 true,
                 Some(&app.library),
             );
-            client.open_browser(url);
+            client.open_browser(url, driver);
             app.open_client(entry, client);
             return Ok(app);
         }

@@ -2419,6 +2419,8 @@ pub struct App {
     browser_install: Option<BrowserInstall>,
     browser_failure: Option<String>,
     desktop_browser_launch: Option<std::sync::mpsc::Receiver<bool>>,
+    /// Who is asking for the page being opened now: an agent, or nobody (the person).
+    page_asker: Option<String>,
     /// Saving on its own, and saving after formatting.
     workflow: workflow::State,
     /// Set when the user asks to leave.
@@ -2585,6 +2587,7 @@ impl App {
             browser_install: None,
             browser_failure: None,
             desktop_browser_launch: None,
+            page_asker: None,
             missing_servers: HashMap::new(),
             not_now: Vec::new(),
             offer_install: None,
@@ -13137,13 +13140,21 @@ impl App {
         }))
     }
 
+    /// Runs `open` for a page `asker` asked for (an agent), or the person's own with `None`.
+    fn asked_by<T>(&mut self, asker: Option<String>, open: impl FnOnce(&mut Self) -> T) -> T {
+        let before = std::mem::replace(&mut self.page_asker, asker);
+        let done = open(self);
+        self.page_asker = before;
+        done
+    }
+
     /// Opens a page in the side pane, in place of any page already there.
     fn open_in_pane(&mut self, target: &str) -> bool {
         if self.view.native_browser
             && self.settings.browser.is_none()
             && is_web_address(Path::new(target))
         {
-            self.view.page_request = Some((target.to_owned(), None));
+            self.view.page_request = Some((target.to_owned(), self.page_asker.clone()));
             return true;
         }
         let Some(mut argv) = self.pane_browser() else {
@@ -13162,6 +13173,10 @@ impl App {
         self.browser_failure = None;
         self.browser_offer = false;
         self.start_session(BROWSER, &argv, &[], &root);
+        let asker = self.page_asker.clone();
+        if let Some(session) = self.dock.sessions.iter_mut().find(|s| s.browser) {
+            session.browser_driver = asker;
+        }
         self.dock.front == Front::Session
             && self.dock.session().is_some_and(|session| session.browser)
     }
@@ -13328,11 +13343,12 @@ impl App {
             }
             let installed = note.starts_with("Installed");
             let retry = self.failed_browser_target();
+            let asker = self.failed_browser_driver();
             self.browser_offer = !installed && retry.is_none();
             self.browser_failure = (!installed).then_some(note);
             if installed {
                 if let Some(target) = retry {
-                    self.launch_browser_tab(&target);
+                    self.asked_by(asker, |app| app.launch_browser_tab(&target));
                 } else {
                     self.show_browser();
                 }
@@ -19901,23 +19917,23 @@ impl App {
                         opened,
                     );
                 }
+                let driver = self
+                    .dock
+                    .agent_session()
+                    .map(|session| session.name.clone())
+                    .or_else(|| self.agents.outside())
+                    .unwrap_or_else(|| "An agent".to_owned());
                 let answer = if self.view.native_browser && self.settings.browser.is_none() {
                     if self.view.browser_taken {
                         "The person has taken over this browser tab".to_owned()
                     } else {
-                        let driver = self
-                            .dock
-                            .agent_session()
-                            .map(|session| session.name.clone())
-                            .or_else(|| self.agents.outside())
-                            .unwrap_or_else(|| "An agent".to_owned());
                         self.view.page_request = Some((url.clone(), Some(driver)));
                         format!("Requested {url} in Desktop’s browser tab")
                     }
-                } else if self.open_in_pane(&url) {
+                } else if self.asked_by(Some(driver.clone()), |app| app.open_in_pane(&url)) {
                     format!("Opened {url} in Cellix's browser tab, in the side pane")
                 } else {
-                    self.open_page(url.clone());
+                    self.asked_by(Some(driver), |app| app.open_page(url.clone()));
                     format!(
                         "Cellix can't show pages in its side pane here (that takes \
                          terminal-browser, and a terminal that shows pictures); asked this \
@@ -36440,6 +36456,82 @@ mod tests {
             Some((url.to_string(), None))
         );
         assert!(app.take_outgoing(0).page_request.is_none());
+    }
+
+    /// An agent's page that couldn't open here keeps who asked: sent on to Desktop (or tried
+    /// again), it must ask the person as the agent's own request does, since the card is
+    /// pressed by whoever is attached, and a request with no asker is never asked about.
+    #[test]
+    #[cfg(unix)]
+    fn an_agents_failed_page_sent_to_desktop_from_its_card_still_asks() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dir.path().to_owned(), (170, 44));
+        let (_bin, machine) = stand_in_linux(&[(
+            "terminal-browser",
+            "echo 'Browser profile is locked'; exit 3",
+        )]);
+        app.machine = machine;
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+
+        let desktop = app.add_view_sized((170, 44));
+        app.with_view(desktop, |app| app.view.native_browser = true);
+        let url = "http://localhost:5173/fruit";
+        let (opened, _answer) = std::sync::mpsc::channel();
+        app.serve(Request::Open {
+            path: url.into(),
+            opened,
+        });
+        shows(&mut app, "Browser stopped");
+        let (x, y) = find(&screen(&app), "Open in Desktop");
+        click(&mut app, x + 3, y);
+        assert_eq!(
+            app.take_outgoing(desktop).page_request,
+            Some((url.to_string(), Some("An agent".to_string())))
+        );
+        assert!(app.take_outgoing(0).page_request.is_none());
+    }
+
+    /// Retry reopens the page for whoever asked for it, so a second failure keeps the asker.
+    #[test]
+    #[cfg(unix)]
+    fn retrying_an_agents_failed_page_keeps_who_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dir.path().to_owned(), (170, 44));
+        let (_bin, machine) = stand_in_linux(&[(
+            "terminal-browser",
+            "echo 'Browser profile is locked'; exit 3",
+        )]);
+        app.machine = machine;
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+        let url = "http://localhost:5173/fruit";
+        let (opened, _answer) = std::sync::mpsc::channel();
+        app.serve(Request::Open {
+            path: url.into(),
+            opened,
+        });
+        shows(&mut app, "Browser stopped");
+        assert_eq!(app.failed_browser_driver().as_deref(), Some("An agent"));
+        let (x, y) = find(&screen(&app), "Retry");
+        click(&mut app, x + 2, y);
+        shows(&mut app, "Browser stopped");
+        assert_eq!(app.failed_browser_driver().as_deref(), Some("An agent"));
+    }
+
+    /// The person's own page has no asker to keep.
+    #[test]
+    #[cfg(unix)]
+    fn a_page_the_person_opened_has_no_asker_after_it_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dir.path().to_owned(), (170, 44));
+        let (_bin, machine) = stand_in_linux(&[(
+            "terminal-browser",
+            "echo 'Browser profile is locked'; exit 3",
+        )]);
+        app.machine = machine;
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+        assert!(app.open_in_pane("http://localhost:5173/fruit"));
+        shows(&mut app, "Browser stopped");
+        assert_eq!(app.failed_browser_driver(), None);
     }
 
     #[test]

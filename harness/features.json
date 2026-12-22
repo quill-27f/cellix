@@ -13153,6 +13153,35 @@
     "passes": true
   },
   {
+    "id": "browser-handoff-keeps-who-asked",
+    "milestone": 17,
+    "title": "An agent's page that failed in the terminal browser still asks the person when its card sends it to Desktop, or retries it",
+    "test": "an_agents_failed_page_sent_to_desktop_from_its_card_still_asks",
+    "passes": true
+  },
+  {
+    "id": "browser-retry-keeps-who-asked",
+    "milestone": 17,
+    "title": "Retry on an agent's failed page keeps the agent that asked; the person's own page has none",
+    "test": "retrying_an_agents_failed_page_keeps_who_asked",
+    "passes": true
+  },
+  {
+    "id": "browser-own-failed-page-has-no-asker",
+    "milestone": 17,
+    "title": "A page the person opened has no asker after it fails, so nothing asks",
+    "test": "a_page_the_person_opened_has_no_asker_after_it_fails",
+    "passes": true
+  },
+  {
+    "id": "desktop-browser-window-names-the-asker",
+    "milestone": 17,
+    "title": "Desktop's --browser window takes the agent that asked for the page",
+    "test": "a_page_handed_to_a_new_window_names_the_agent_that_asked_for_it",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
     "id": "desktop-browser-handoff",
     "milestone": 16,
     "title": "Open the terminal’s page in a new Mac window and preserve the main window’s saved tabs",

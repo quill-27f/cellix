@@ -7293,3 +7293,9 @@ Next: the client's own side (its stop gives up on a terminal nobody reads, keepi
 - int-040's batch 12 and main at d3d14c94. By hand: app.rs, server.rs, harness/x, the ledger entry by entry; Review's presses and buttons-drawn moved beside its drawing in cellix-components (claude-surfaces), and so did To-dos' row presses and folded sub-tasks (claude-panels).
 - Eight Desktop features of 0.40 had no `"where": "desktop"`; the label check added in 0.39.2 found them.
 - Known: 0.39.2's to-do tests can't pass on the state route, since a state window doesn't draw the To-dos list yet (#134), as batch 12's own can't.
+
+## 2026-12-22 · An agent's failed page asks again when sent on (#189, claude-browser)
+
+- A page an agent asked for that couldn't open in the terminal browser left a card, and its Open in Desktop sent the page with no asker, so Desktop never asked the person; the card sits in the dock every view shares, so a press in any attached window counted. The failed session now keeps who asked (`browser_driver`), and Retry, Open in Desktop (an attached Desktop, or `open ... --browser FOLDER URL AGENT`) and the retry after an install pass it on. Desktop's `--browser` takes the agent as a third argument. The person's own page keeps no asker.
+- What an agent could do with such a page: read from the code, not tried live. Desktop asked per site for any action on a page without a driver (a standing grant for the site skips the asking), so reading and acting still needed approval; what was skipped was the approval to open and load the page, and the page's own scripts ran as the person's.
+- Unverified: the Desktop window opened by `--browser` with an agent, by hand.

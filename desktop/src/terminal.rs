@@ -1434,7 +1434,7 @@ impl Terminal {
         match link {
             // Desktop's own browser is on the Mac; elsewhere, the system's.
             #[cfg(target_os = "macos")]
-            links::Link::Url(url) if self.view.is_some() => self.open_browser(&url),
+            links::Link::Url(url) if self.view.is_some() => self.open_browser(&url, None),
             links::Link::Url(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
             links::Link::File { path, line } => {
                 let named = match line {
@@ -1467,9 +1467,10 @@ impl Terminal {
     }
 
     #[cfg(target_os = "macos")]
-    pub(super) fn open_browser(&mut self, url: &str) {
+    pub(super) fn open_browser(&mut self, url: &str, driver: Option<&str>) {
         if let Some(view) = &mut self.view {
-            view.browser.request(url.to_owned(), None);
+            view.browser
+                .request(url.to_owned(), driver.map(str::to_owned));
         }
     }
 

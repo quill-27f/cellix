@@ -413,6 +413,8 @@ pub struct Session {
     /// Once a page has painted, quitting the browser should remove its tab.
     browser_painted: bool,
     pub(crate) browser_target: Option<String>,
+    /// The agent that asked for this page, if one did: recovery passes it on, so the person is asked.
+    pub(crate) browser_driver: Option<String>,
     pub(crate) browser_failure: Option<BrowserFailure>,
     pub local_id: usize,
     /// Its identity on the state route (1.30), from the count documents take theirs from.
@@ -958,6 +960,7 @@ impl Session {
             browser: name == BROWSER,
             browser_painted: false,
             browser_target: None,
+            browser_driver: None,
             browser_failure: None,
             name: name.to_string(),
             local_id: {
