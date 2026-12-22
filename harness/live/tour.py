@@ -1361,8 +1361,15 @@ def install_card(scratch):
                             "</dev/null >/dev/null 2>&1 &"], ["until", "Allow browser access?"]]
         asking = access_prompt("https://orchard.example/")
         project = access_prompt("http://localhost:5173/harvest")
+        # A long host, the window then made narrow: every label of the origin shows, on lines
+        # of its own. A narrow window has no room for the pane's globe, so it's asked wide.
+        long_host = [*access_prompt(
+            "https://preview-4821.feature-branch.staging.orchard-example.internal.example:8443/"),
+            ["resize", 64, 40], ["wait", 0.6], ["until", "Allow browser access?"]]
         connecting = [*asking, ["click", ["Allow once", 4, -0.5, -1]], ["gone", "Allow browser access?"]]
         takeover = [*connecting, ["click", ["Connecting"]], ["until", "You control this page"]]
+        shoot("browser-site-approval-narrow", long_host, "notes.txt", size="170x44", cwd=browser,
+              env={"PATH": tools + ":/usr/bin:/bin"}, expect="Allow browser access?")
         for name, steps, words, background in [
             ("browser-project-approval", project, "Allow for this project", DARK),
             ("browser-project-approval-light", project, "Allow for this project", "eff1f5"),
