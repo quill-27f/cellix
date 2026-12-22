@@ -16141,6 +16141,449 @@
     "passes": true
   },
   {
+    "id": "last-window-lets-the-workspace-go",
+    "milestone": 17,
+    "title": "Quitting the last window on a workspace with nothing running asks nothing and lets it go on: the server keeps the unsaved edits, and a server started after has them back with Undo going on past them",
+    "test": "the_last_window_lets_the_workspace_go_with_its_edits_and_their_undo",
+    "passes": true
+  },
+  {
+    "id": "kept-edits-keep-their-undo",
+    "milestone": 17,
+    "title": "A file's undo and redo are kept beside its unsaved text and put back over the file read from disk, only where every step still fits it",
+    "test": "history_kept_as_json_undoes_past_where_a_restored_buffer_starts",
+    "passes": true
+  },
+  {
+    "id": "pty-last-window-quit-keeps-undo",
+    "milestone": 17,
+    "title": "The real binary: Ctrl+Q in the last terminal window asks nothing, the idle server ends by itself, and the next window has the edit back with Undo past where it was saved",
+    "test": "pty_quitting_the_last_window_keeps_unsaved_edits_and_undo_without_asking",
+    "passes": true
+  },
+  {
+    "id": "desktop-close-asks-only-where-something-ends",
+    "milestone": 17,
+    "title": "Desktop asks before closing only where something would end: a shell, or the last window on a workspace with agents or jobs running; a workspace with other windows or nothing running closes quietly",
+    "test": "closing_asks_only_where_something_would_end",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-machine-servers",
+    "milestone": 17,
+    "title": "A machine's page lists its running workspace servers with windows, agents, memory and CPU, with Restart, and Stop that says first what it would end, which Cancel takes back",
+    "test": "a_machines_page_lists_its_servers_and_stops_one_only_after_saying_what_ends",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-server-listing-reads-past-an-install",
+    "milestone": 17,
+    "title": "The servers listing reads past what an install printed and takes a listing from an older server that leaves facts out",
+    "test": "a_listing_reads_past_an_install_and_tolerates_an_older_server",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-remote-server-command-quoted",
+    "milestone": 17,
+    "title": "Desktop's cellix server command for another machine quotes the folder and refuses a CLI from before cellix server",
+    "test": "a_remote_server_command_quotes_the_folder_and_refuses_an_old_cli",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "unsaved-edits-kept-only-once-on-disk",
+    "milestone": 17,
+    "title": "Unsaved edits whose write fails keep the server and the quit's question, and are written once the disk takes them",
+    "test": "edits_that_couldnt_be_written_keep_the_server_and_the_question",
+    "passes": true
+  },
+  {
+    "id": "two-quits-at-once-keep-the-edits",
+    "milestone": 17,
+    "title": "Two windows quitting at once leave the last to keep the edits on disk",
+    "test": "two_windows_quitting_at_once_keep_the_edits_on_disk",
+    "passes": true
+  },
+  {
+    "id": "two-quits-at-once-with-a-job-ask",
+    "milestone": 17,
+    "title": "Two windows quitting at once while a job runs leave the last to ask about it",
+    "test": "two_windows_quitting_at_once_with_a_job_leave_the_last_to_ask",
+    "passes": true
+  },
+  {
+    "id": "kept-edits-belong-to-their-editor",
+    "milestone": 17,
+    "title": "Edits in a file closed without saving and opened again are kept, not the ones thrown away",
+    "test": "an_edit_in_a_file_opened_again_is_kept_not_the_one_thrown_away",
+    "passes": true
+  },
+  {
+    "id": "old-server-never-writes-over-newer",
+    "milestone": 17,
+    "title": "A server that let its folder go never writes its tabs and edits over a newer server's",
+    "test": "an_old_server_never_writes_over_a_newer_ones_edits",
+    "passes": true
+  },
+  {
+    "id": "kept-write-never-follows-a-link",
+    "milestone": 17,
+    "title": "Keeping the edits never writes through a link left beside state.json",
+    "test": "a_write_never_follows_a_link_left_beside_it",
+    "passes": true
+  },
+  {
+    "id": "kept-conflict-survives-restarts",
+    "milestone": 17,
+    "title": "A change on disk under kept edits stays a conflict across restarts, and Save asks first",
+    "test": "a_change_on_disk_under_kept_edits_stays_a_conflict_across_restarts",
+    "passes": true
+  },
+  {
+    "id": "kept-edits-of-a-gone-file-wait",
+    "milestone": 17,
+    "title": "Edits to a file moved away are kept aside until it's back, and the tab in front stays",
+    "test": "edits_to_a_file_moved_away_are_kept_until_it_comes_back",
+    "passes": true
+  },
+  {
+    "id": "kept-record-never-in-another-tab",
+    "milestone": 17,
+    "title": "A kept file that opens no tab of its own never puts its edits in another",
+    "test": "a_kept_record_that_opens_no_tab_of_its_own_never_lands_in_another",
+    "passes": true
+  },
+  {
+    "id": "one-bad-history-spares-the-rest",
+    "milestone": 17,
+    "title": "One file's unreadable Undo leaves its text and every other file's edits and Undo",
+    "test": "one_unreadable_history_never_takes_the_other_files_edits",
+    "passes": true
+  },
+  {
+    "id": "unreadable-state-copied-first",
+    "milestone": 17,
+    "title": "A state.json that can't be read is copied aside before anything is written over it",
+    "test": "a_kept_state_that_cant_be_read_is_copied_before_its_written_over",
+    "passes": true
+  },
+  {
+    "id": "kept-history-checked-both-ways",
+    "milestone": 17,
+    "title": "A kept Undo with a step out of place is refused, whichever way it goes, without a panic",
+    "test": "a_kept_history_with_a_step_out_of_place_is_refused_whichever_way_it_goes",
+    "passes": true
+  },
+  {
+    "id": "kept-branched-history-comes-back",
+    "milestone": 17,
+    "title": "A kept Undo that branched past its save comes back",
+    "test": "a_history_that_branched_past_its_save_comes_back",
+    "passes": true
+  },
+  {
+    "id": "server-stop-ends-only-what-was-listed",
+    "milestone": 17,
+    "title": "cellix server ls lists what stop ends from the server, and stop --expect ends nothing that wasn't listed, checked by the server itself",
+    "test": "server_stop_ends_only_what_was_listed",
+    "passes": true
+  },
+  {
+    "id": "desktop-stop-holds-while-as-shown",
+    "milestone": 17,
+    "title": "Desktop's Stop waiting for its second press holds only while its server is as shown",
+    "test": "a_stop_waiting_to_be_confirmed_holds_only_while_its_server_is_as_shown",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "quit-stop-cleared-by-cancel",
+    "milestone": 17,
+    "title": "A Stop chosen in a quit and then cancelled is asked about again at the next quit",
+    "test": "a_stop_then_cancelled_is_asked_again_at_the_next_quit",
+    "passes": true
+  },
+  {
+    "id": "quit-stop-checked-at-save",
+    "milestone": 17,
+    "title": "A job or window come while the save question was open is asked about before Save quits",
+    "test": "what_changed_while_the_save_question_was_open_is_asked_about",
+    "passes": true
+  },
+  {
+    "id": "release-writes-again",
+    "milestone": 17,
+    "title": "A window letting go, or a server asked to end, writes the edits again whatever a tick wrote before",
+    "test": "letting_go_writes_the_edits_again_whatever_was_written_before",
+    "passes": true
+  },
+  {
+    "id": "loading-tab-keeps-question",
+    "milestone": 17,
+    "title": "A tab still loading can't be kept whole: the window keeps its question and the server stays",
+    "test": "a_file_still_loading_keeps_the_question",
+    "passes": true
+  },
+  {
+    "id": "let-go-latched",
+    "milestone": 17,
+    "title": "A window that let go stays let go until it's gone, and what it sends after changes nothing",
+    "test": "a_window_let_go_stays_let_go_until_its_gone",
+    "passes": true
+  },
+  {
+    "id": "step-down-keeps-own-work",
+    "milestone": 17,
+    "title": "A step-down that keeps sessions refuses, naming them, while work runs in the server itself",
+    "test": "a_step_down_never_ends_work_that_runs_in_the_server_itself",
+    "passes": true
+  },
+  {
+    "id": "wait-editor-never-writes-state",
+    "milestone": 17,
+    "title": "An editor for another program never writes the folder's kept edits",
+    "test": "an_editor_for_another_program_never_writes_the_folders_kept_edits",
+    "passes": true
+  },
+  {
+    "id": "unreadable-state-never-overwritten",
+    "milestone": 17,
+    "title": "Kept edits that can't be read are never written over, and edits made meanwhile aren't said to be kept",
+    "test": "a_kept_state_that_cant_be_read_is_never_written_over",
+    "passes": true
+  },
+  {
+    "id": "state-told-apart-by-writer",
+    "milestone": 17,
+    "title": "Copies of the kept edits are told apart by which wrote them, so one started from nothing never has its copy written over by another",
+    "test": "kept_states_are_told_apart_by_who_wrote_them",
+    "passes": true
+  },
+  {
+    "id": "post-rename-failure-carries-on",
+    "milestone": 17,
+    "title": "A write that failed after its rename is carried on from, not taken for another server's",
+    "test": "a_write_that_failed_after_its_rename_is_carried_on_from",
+    "passes": true
+  },
+  {
+    "id": "kept-edits-own-folder-and-file",
+    "milestone": 17,
+    "title": "Kept edits are put back only in their own folder and the file their record names",
+    "test": "kept_edits_are_put_back_only_in_their_own_folder_and_file",
+    "passes": true
+  },
+  {
+    "id": "state-never-through-links",
+    "milestone": 17,
+    "title": "Kept edits are never read or written through a linked folder or file",
+    "test": "a_linked_folder_or_file_is_never_read_or_written_through",
+    "passes": true
+  },
+  {
+    "id": "failed-reload-keeps-conflict",
+    "milestone": 17,
+    "title": "A Reload that fails leaves the conflict, so Save still asks",
+    "test": "a_failed_reload_leaves_the_conflict",
+    "passes": true
+  },
+  {
+    "id": "stop-consent-as-drawn",
+    "milestone": 17,
+    "title": "A Stop agreed to covers what the question showed when it was drawn",
+    "test": "a_stop_agreed_to_covers_only_what_the_question_showed",
+    "passes": true
+  },
+  {
+    "id": "stop-checked-and-said",
+    "milestone": 17,
+    "title": "A stop naming what it ends goes only to a server that checks it, and only a goodbye counts as stopped",
+    "test": "a_stop_goes_only_where_its_checked_and_only_a_goodbye_is_gone",
+    "passes": true
+  },
+  {
+    "id": "refusing-server-not-forced",
+    "milestone": 17,
+    "title": "A server that answers and says why it stays is never ended by force",
+    "test": "a_server_that_answers_and_stays_is_not_ended",
+    "passes": true
+  },
+  {
+    "id": "desktop-shows-refusal",
+    "milestone": 17,
+    "title": "Desktop shows why a restart or stop didn't happen, in the server's own words",
+    "test": "a_refusal_is_said_in_the_servers_own_words",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "server-never-ends-unkept",
+    "milestone": 17,
+    "title": "The server never ends while unsaved edits can't be put on disk, whether its route lets go, its folder goes or it's signalled, and ends once they are",
+    "test": "a_server_never_ends_with_edits_it_couldnt_keep",
+    "passes": true
+  },
+  {
+    "id": "retire-leaves-refusing-server",
+    "milestone": 17,
+    "title": "An outdated process that refused to step down, or didn't answer, is left running; only a broker from before servers is signalled",
+    "test": "a_server_that_stays_is_never_signalled_away",
+    "passes": true
+  },
+  {
+    "id": "failed-write-retried",
+    "milestone": 17,
+    "title": "A failed write of the kept edits is tried again by every tick until one is on disk, and they aren't said to be kept before",
+    "test": "a_failed_write_is_tried_again_until_one_is_on_disk",
+    "passes": true
+  },
+  {
+    "id": "unconfirmed-write-known-again",
+    "milestone": 17,
+    "title": "A write that couldn't be read back after its rename is known for this one's own the next time",
+    "test": "a_write_unconfirmed_after_its_rename_is_known_again_as_its_own",
+    "passes": true
+  },
+  {
+    "id": "kept-edits-own-folder-identity",
+    "milestone": 17,
+    "title": "Kept edits go back only to the folder they were made in, by its identity when it was opened, never to one put in its place or named by a damaged copy",
+    "test": "kept_edits_go_back_only_to_the_folder_they_were_made_in",
+    "passes": true
+  },
+  {
+    "id": "desktop-stop-shown",
+    "milestone": 17,
+    "title": "A Stop chosen in Desktop ends only what its dialog showed: a job or window come since makes it refused, and one that names nothing asks",
+    "test": "a_stop_from_desktop_ends_only_what_it_showed",
+    "passes": true
+  },
+  {
+    "id": "desktop-press-answers-drawn-list",
+    "milestone": 17,
+    "title": "A Stop or Keep Running pressed in Desktop's close question answers the list it was pressed on: one that changed in the update taking the press is drawn and asked again, never stopped by that press",
+    "test": "a_press_answers_only_the_list_already_drawn",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "task-called-browser-is-a-task",
+    "milestone": 17,
+    "title": "A task called \"Browser\" opens beside the side pane's browser, keeps its name where the pane's programs are listed for Stop and Quit, and running either again replaces only itself: only how a tab was started makes it the browser",
+    "test": "a_task_called_browser_opens_beside_the_browser_and_keeps_its_name",
+    "passes": true
+  },
+  {
+    "id": "desktop-system-quit-asks-for-named-unkept",
+    "milestone": 17,
+    "title": "A quit from the system asks a person, and tells the system no, where a workspace would stop what it named without keeping it, as a prompt shell with no host; a workspace naming nothing ends unasked",
+    "test": "a_system_quit_asks_before_stopping_an_unhosted_shell_it_named",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "older-cellix-copy-never-written-over",
+    "milestone": 17,
+    "title": "A kept state.json with no id, as an older Cellix writes, is never written over unread: one written where there was none, or changed since it was read, stays and this one's edits go beside it; one unchanged since it was read is written over",
+    "test": "a_copy_an_older_cellix_wrote_is_never_written_over_unread",
+    "passes": true
+  },
+  {
+    "id": "kept-beside-said-when-folder-opens",
+    "milestone": 17,
+    "title": "Tabs and edits kept beside another Cellix's copy (state.ours-*.json) are said each time the folder opens, until they're moved, so a window that went before drawing doesn't leave them unknown",
+    "test": "edits_kept_beside_another_copy_are_said_when_the_folder_opens",
+    "passes": true
+  },
+  {
+    "id": "inproc-server-writes-when-its-terminal-goes",
+    "milestone": 17,
+    "title": "A terminal whose workspace's server runs in it (CELLIX_SERVER=inproc) has that server write its unsaved edits as it goes, even where the server refused to end for a program of its own, and says a write that failed",
+    "test": "an_in_process_server_writes_its_edits_when_its_terminal_goes",
+    "passes": true
+  },
+  {
+    "id": "desktop-question-names-what-ends",
+    "milestone": 17,
+    "title": "Desktop's Stop and Quit names every program it ends and carries their token; a system quit asks rather than stop what can't be kept",
+    "test": "desktop_stops_only_what_its_question_named",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "stop-dropped-when-changed",
+    "milestone": 17,
+    "title": "A Stop agreed to is dropped, never carried out, when what runs changed since, even with nothing busy",
+    "test": "a_stop_agreed_to_is_dropped_when_what_runs_changed_though_nothing_is_busy",
+    "passes": true
+  },
+  {
+    "id": "stop-must-name-what-ends",
+    "milestone": 17,
+    "title": "A stop that doesn't name what it ends ends nothing: the server says so and stays",
+    "test": "a_stop_that_names_nothing_ends_nothing",
+    "passes": true
+  },
+  {
+    "id": "served-quit-unkept-stops-nothing",
+    "milestone": 17,
+    "title": "A server's window whose quit can't put what it leaves on disk stops nothing and stays, saying so",
+    "test": "a_served_quit_whose_write_fails_stops_nothing",
+    "passes": true
+  },
+  {
+    "id": "stop-spares-what-came-after",
+    "milestone": 17,
+    "title": "A Stop never stops what came after it was agreed, such as an agent the route joined",
+    "test": "a_stop_never_stops_what_came_after_it_was_agreed",
+    "passes": true
+  },
+  {
+    "id": "stop-unkept-stops-nothing",
+    "milestone": 17,
+    "title": "A Stop whose workspace can't be written stops nothing and is let go, not tried again unasked",
+    "test": "a_stop_that_cant_keep_the_workspace_stops_nothing_and_is_let_go",
+    "passes": true
+  },
+  {
+    "id": "cli-stop-question-windows",
+    "milestone": 17,
+    "title": "The CLI's question before a stop names the windows it closes, and is asked for a server with windows alone",
+    "test": "the_stop_question_names_the_windows_too",
+    "passes": true
+  },
+  {
+    "id": "no-edit-after-quit",
+    "milestone": 17,
+    "title": "An edit sent after a window's quit, by the state route as by keys, is never made",
+    "test": "an_edit_sent_after_a_quit_is_never_made",
+    "passes": true
+  },
+  {
+    "id": "kept-state-pipe-never-waited",
+    "milestone": 17,
+    "title": "A pipe or device in place of the kept state is never waited on or read as it",
+    "test": "a_pipe_in_place_of_the_kept_state_is_never_waited_on",
+    "passes": true
+  },
+  {
+    "id": "stop-token-names-server-and-windows",
+    "milestone": 17,
+    "title": "A Stop's token names its server and the windows elsewhere by who they are: a server started again with the same jobs and counts, or a window replaced at the same count, gives another token",
+    "test": "a_stop_token_never_stands_for_another_server_or_window",
+    "passes": true
+  },
+  {
+    "id": "broker-names-windows-by-id",
+    "milestone": 17,
+    "title": "A broker names the windows it counts by its own start and their ids, the same windows the same name, one replaced or another broker's another",
+    "test": "windows_are_named_by_who_they_are_not_how_many",
+    "passes": true
+  },
+  {
     "id": "server-restart-keeps-what-cant-move",
     "milestone": 17,
     "title": "A restart never ends an ACP agent's conversation or a terminal no host holds unasked: the server stays and names them, an older peer is let go, and --anyway restarts",

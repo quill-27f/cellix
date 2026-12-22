@@ -4599,7 +4599,8 @@ with scene_home.tour_root(binary) as made:
           env={"PATH": f"{custom_tools}:{os.environ['PATH']}"}, cellix=True,
           expect="how a session resumes")
     shoot("18-settings-keyboard", [*settings, ["click", *ON("Keyboard")]], CODE_FILE)
-    shoot("19-dialog", [["keys", "x"], ["keys", CTRL("q")]], CODE_FILE)
+    # Closing an edited file asks; quitting lets the workspace go on with the edit (#107).
+    shoot("19-dialog", [["keys", "x"], ["keys", CTRL("w")]], CODE_FILE)
     # Workflow: tasks, Open Recent, and Settings' Editor and Keyboard sections, reached through
     # the palette so they don't hang on where the gear is.
     palette = lambda words: [*command(words, F1), ["wait", 0.5]]
@@ -4692,7 +4693,7 @@ with scene_home.tour_root(binary) as made:
     # On Don't Save by its words: a cell fixed by number fell under the dialog once its air
     # was evened out. The buttons stand lifted half a row over the row their words are
     # counted on, so the middle of that row is under them: the pointer goes half a row up.
-    shoot("38-hover-dialog", [["keys", "x"], ["keys", CTRL("q")], ["until", "Don't Save"],
+    shoot("38-hover-dialog", [["keys", "x"], ["keys", CTRL("w")], ["until", "Don't Save"],
                               ["move", *ON("Don't Save", 2, -0.5)], ["wait", 0.4]], CODE_FILE)
     shoot("39-hover-agents", [*LIST_AGENTS, ["wait", 0.5], ["move", *ON("Claude Code", 2)]], CODE_FILE)
     shoot("41-hover-tab-close", [["move", *ON("×", 0)]], CODE_FILE)

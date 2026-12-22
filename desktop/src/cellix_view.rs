@@ -808,6 +808,7 @@ impl CellixView {
                 | ServerMsg::Reply(_)
                 | ServerMsg::Transfer(_)
                 | ServerMsg::Workspace(_)
+                | ServerMsg::NotStopped { .. }
                 // Answers only the Shutdown of `cellix server restart`, which Desktop
                 // runs rather than sends.
                 | ServerMsg::Staying { .. }

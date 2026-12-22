@@ -301,6 +301,25 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             app.page = Page::Search;
             app.machine = Some(entry);
         }
+        // The servers still running on a machine, after their windows closed, with what each
+        // costs, Restart and Stop; Stop asking once where it would end an agent (#107).
+        "machine-servers-light"
+        | "machine-servers-dark"
+        | "machine-servers-stop-light"
+        | "machine-servers-stop-dark" => {
+            let host = Machine {
+                name: "Workstation".into(),
+                kind: Kind::Vitrine,
+                host: "Linux".into(),
+            };
+            let entry = host.entry(&app.space);
+            app.library.machines.push(host);
+            let stop = scene.starts_with("machine-servers-stop");
+            app.remote.preview(&entry, false);
+            app.servers.preview(&entry, stop);
+            app.page = Page::Search;
+            app.machine = Some(entry);
+        }
         // A machine reached through a connector that never answers, or that
         // fails at once: a workspace opened, one reopened after Keep Running,
         // and one saved, while the machine is being reached.
@@ -1026,10 +1045,24 @@ if __name__ == "__main__":
                 r#"{{"can_keep":{},"has_jobs":{},"dirty":false,"quit_result":"idle"}}"#,
                 state.0, state.1
             );
-            for (name, kind, host) in [
-                ("Orchard", Kind::Local, ""),
-                ("Cider press", Kind::Local, ""),
-                ("Staging server", Kind::Ssh, "staging.example.org"),
+            for (name, kind, host, ends) in [
+                (
+                    "Orchard",
+                    Kind::Local,
+                    "",
+                    &["claude-1", "npm run watch:integration-tests"][..],
+                ),
+                ("Cider press", Kind::Local, "", &["codex-2"][..]),
+                (
+                    "Staging server",
+                    Kind::Ssh,
+                    "staging.example.org",
+                    // Long enough to wrap, with a path that has no space to break at.
+                    &[
+                        "python3 scripts/replay_events.py --since=2026-12-01 --out=/srv/orchard/replays/december-full-run-with-retries.jsonl",
+                        "tail -f /var/log/orchard/worker.log",
+                    ][..],
+                ),
             ] {
                 let folder = if name == entry.name {
                     app.library.bookmarks[0].directory.clone()
@@ -1050,7 +1083,15 @@ if __name__ == "__main__":
                         keepalive: None,
                     },
                     // Clear the simulated login prompt before showing local tabs.
-                    client: Terminal::stand_in(&json, r"printf '\033[2J\033[H'; sleep 30", ""),
+                    client: {
+                        let mut client =
+                            Terminal::stand_in(&json, r"printf '\033[2J\033[H'; sleep 30", "");
+                        // What its server says Stop would end, where something runs.
+                        if state.1 {
+                            client.pretend_stop(ends);
+                        }
+                        client
+                    },
                     in_shell: false,
                     shell_focus: false,
                     shell: None,

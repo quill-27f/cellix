@@ -23,19 +23,69 @@ pub struct Splice {
     pub lines: usize,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct Edit {
     at: usize,
     removed: String,
     inserted: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct Txn {
     edits: Vec<Edit>,
     before: Selections,
     after: Selections,
     typing: bool,
+}
+
+/// A buffer's undo and redo history, as kept with its unsaved text so a workspace started
+/// again can undo past where it left off (`Buffer::history`, `Buffer::restore_history`).
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct History {
+    undo: Vec<Txn>,
+    redo: Vec<Txn>,
+    saved_at: Option<usize>,
+}
+
+/// About what one step's own record and one selection cost when written, beside its text.
+const STEP_COST: usize = 64;
+
+/// What writing `txns` costs, about: their text, each step and each selection.
+fn cost(txns: &[Txn]) -> usize {
+    txns.iter()
+        .map(|t| {
+            let text: usize = (t.edits.iter())
+                .map(|e| e.removed.len() + e.inserted.len() + STEP_COST)
+                .sum();
+            text + (t.before.len() + t.after.len() + 1) * STEP_COST
+        })
+        .sum()
+}
+
+/// Replaces `from` with `to` at `at` in `rope`, where `from` is there: or says it can't, and
+/// leaves it. Never past the end, whatever the numbers.
+fn swap(rope: &mut Rope, at: usize, from: &str, to: &str) -> bool {
+    let Some(end) = at.checked_add(from.chars().count()) else {
+        return false;
+    };
+    if end > rope.len_chars() || rope.slice(at..end) != from {
+        return false;
+    }
+    rope.remove(at..end);
+    rope.insert(at, to);
+    true
+}
+
+/// Undoes `txn` in `rope`, or says it can't: an edit that doesn't fit what's there.
+fn unapply(rope: &mut Rope, txn: &Txn) -> bool {
+    (txn.edits.iter().rev()).all(|e| swap(rope, e.at, &e.inserted, &e.removed))
+}
+
+/// Redoes `txn` in `rope`, or says it can't.
+fn reapply(rope: &mut Rope, txn: &Txn) -> bool {
+    txn.edits
+        .iter()
+        .all(|e| swap(rope, e.at, &e.removed, &e.inserted))
 }
 
 /// A text document with undo history and an optional file behind it.
@@ -49,6 +99,9 @@ pub struct Buffer {
     /// History length at the last save, or None once that state is unreachable.
     saved_at: Option<usize>,
     disk_mtime: Option<SystemTime>,
+    /// What the file held when it was last read or saved, as `content_hash`: the base unsaved
+    /// edits began from. A change on disk seen and let be leaves it (`acknowledge_disk`).
+    disk_hash: Option<u64>,
     revision: u64,
     /// The latest changes, for windows that hold part of the text (`splices_since`).
     journal: std::collections::VecDeque<Splice>,
@@ -58,6 +111,14 @@ pub struct Buffer {
     /// Shown, never changed: edits do nothing, as on a copy of an agent's transcript. It can
     /// still be read again from disk.
     pub read_only: bool,
+}
+
+/// A hash of a file's bytes, to tell later whether it still holds them: FNV-1a, as unsaved
+/// edits kept between runs have always named their base.
+pub fn content_hash(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf29ce484222325, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
+    })
 }
 
 impl Buffer {
@@ -70,8 +131,10 @@ impl Buffer {
     }
 
     pub fn open(path: &Path) -> io::Result<Self> {
-        let mut buffer = Self::from_text(&fs::read_to_string(path)?);
+        let text = fs::read_to_string(path)?;
+        let mut buffer = Self::from_text(&text);
         buffer.disk_mtime = fs::metadata(path)?.modified().ok();
+        buffer.disk_hash = Some(content_hash(text.as_bytes()));
         buffer.path = Some(path.to_path_buf());
         Ok(buffer)
     }
@@ -92,6 +155,13 @@ impl Buffer {
         self.loading.is_some()
     }
 
+    /// Its tail still to come, and never coming: a file still being read, for tests outside
+    /// this crate.
+    #[doc(hidden)]
+    pub fn hold_tail_for_test(&mut self) {
+        self.loading = Some(crate::loading::Loading::Tail(Default::default()));
+    }
+
     /// The new text comes after any edits already made. Their character
     /// offsets and undo records still refer to the same part of the rope.
     pub fn poll_load(&mut self) -> io::Result<bool> {
@@ -101,6 +171,11 @@ impl Buffer {
         self.rope.append(piece);
         self.revision += 1;
         self.forget_journal();
+        // Whole now, the text read is the base; with edits made while it loaded, unknown.
+        if self.loading.is_none() && self.undo.is_empty() {
+            let text = self.rope.to_string();
+            self.disk_hash = Some(content_hash(text.as_bytes()));
+        }
         Ok(true)
     }
 
@@ -108,8 +183,20 @@ impl Buffer {
     pub fn open_as(path: &Path, text: &str) -> io::Result<Self> {
         let mut buffer = Self::from_text(text);
         buffer.disk_mtime = fs::metadata(path)?.modified().ok();
+        buffer.disk_hash = fs::read(path).ok().map(|bytes| content_hash(&bytes));
         buffer.path = Some(path.to_path_buf());
         Ok(buffer)
+    }
+
+    /// What the file held when last read or saved, if known (`content_hash`).
+    pub fn disk_hash(&self) -> Option<u64> {
+        self.disk_hash
+    }
+
+    /// Takes `hash` as the base, as unsaved edits put back over a file name the base they
+    /// began from rather than what the file holds now.
+    pub fn set_disk_hash(&mut self, hash: Option<u64>) {
+        self.disk_hash = hash;
     }
 
     pub fn rope(&self) -> &Rope {
@@ -192,6 +279,7 @@ impl Buffer {
         }
         fs::rename(&tmp, path)?;
         self.disk_mtime = fs::metadata(path)?.modified().ok();
+        self.disk_hash = Some(content_hash(text.as_bytes()));
         self.saved_at = Some(self.undo.len());
         Ok(())
     }
@@ -248,6 +336,7 @@ impl Buffer {
         txn.after = selections.clone();
         self.saved_at = Some(self.undo.len());
         self.disk_mtime = fs::metadata(&path)?.modified().ok();
+        self.disk_hash = fs::read(&path).ok().map(|bytes| content_hash(&bytes));
         Ok(())
     }
 
@@ -273,6 +362,92 @@ impl Buffer {
         if let Some(txn) = self.undo.last_mut() {
             txn.after = selections.clone();
         }
+    }
+
+    /// The undo and redo history as it stands, to keep beside the unsaved text.
+    /// What writing the undo and redo history would cost, about, without copying it: so
+    /// one too long to keep is never copied to find that out.
+    pub fn history_cost(&self) -> usize {
+        cost(&self.undo) + cost(&self.redo)
+    }
+
+    pub fn history(&self) -> History {
+        History {
+            undo: self.undo.clone(),
+            redo: self.redo.clone(),
+            saved_at: self.saved_at,
+        }
+    }
+
+    /// Puts back unsaved `text` with the `history` kept beside it, over the file as read
+    /// from disk. Every step must fit, both ways from `text`: all of Undo back to the start,
+    /// and all of Redo forward, so no step can reach outside the text or take other text with
+    /// it (Codex on #107, 9). Where the history says where it was saved, that must give the
+    /// disk's text; one that branched off past its save says nowhere, and is taken as it is,
+    /// the file then unsaved at every step (10). Says whether it did; if not, nothing changed,
+    /// and `restore_unsaved` puts the text back alone.
+    pub fn restore_history(
+        &mut self,
+        selections: &mut Selections,
+        text: &str,
+        history: History,
+    ) -> bool {
+        if self.loading.is_some() {
+            return false;
+        }
+        let all = |txns: &[Txn]| {
+            txns.iter()
+                .all(|t| t.before.well_formed() && t.after.well_formed())
+        };
+        if !all(&history.undo) || !all(&history.redo) {
+            return false;
+        }
+        // Every step back, and every step forward, from the text, noting the text where it
+        // was saved on the way.
+        let undone = history.undo.len();
+        let (back_to_save, forward_to_save) = match history.saved_at {
+            Some(saved) if saved <= undone => (Some(undone - saved), None),
+            Some(saved) => (None, Some(saved - undone)),
+            None => (None, None),
+        };
+        let mut at_save = None;
+        let mut back = Rope::from_str(text);
+        for (step, txn) in history.undo.iter().rev().enumerate() {
+            if back_to_save == Some(step) {
+                at_save = Some(back.clone());
+            }
+            if !unapply(&mut back, txn) {
+                return false;
+            }
+        }
+        if back_to_save == Some(undone) {
+            at_save = Some(back);
+        }
+        let mut forward = Rope::from_str(text);
+        for (step, txn) in history.redo.iter().rev().enumerate() {
+            if forward_to_save == Some(step) {
+                at_save = Some(forward.clone());
+            }
+            if !reapply(&mut forward, txn) {
+                return false;
+            }
+        }
+        if forward_to_save == Some(history.redo.len()) {
+            at_save = Some(forward);
+        }
+        // Where it was saved, the disk's text.
+        if history.saved_at.is_some() && at_save.as_ref() != Some(&self.rope) {
+            return false;
+        }
+        self.rope = Rope::from_str(text);
+        self.undo = history.undo;
+        self.redo = history.redo;
+        self.saved_at = history.saved_at;
+        self.revision += 1;
+        // The whole text was replaced: no splice leads to it.
+        self.forget_journal();
+        selections.clamp(self.rope.len_chars());
+        true
     }
 
     fn push_edits(&mut self, edits: Vec<Edit>, before: Selections) {
@@ -588,6 +763,159 @@ impl Buffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Steps typed apart, each its own undo.
+    fn typed(buffer: &mut Buffer, s: &mut Selections, steps: &[&str]) {
+        for step in steps {
+            buffer.type_text(s, step);
+            if let Some(last) = buffer.undo.last_mut() {
+                last.typing = false;
+            }
+        }
+    }
+
+    #[test]
+    fn history_kept_as_json_undoes_past_where_a_restored_buffer_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("story.txt");
+        fs::write(&path, "once\n").unwrap();
+        let mut buffer = Buffer::open(&path).unwrap();
+        let mut s = Selections::default();
+        typed(&mut buffer, &mut s, &["a", "b"]);
+        buffer.save().unwrap();
+        typed(&mut buffer, &mut s, &["c", "d", "e"]);
+        assert!(buffer.undo(&mut s));
+        let (text, kept) = (
+            buffer.text(),
+            serde_json::to_string(&buffer.history()).unwrap(),
+        );
+        assert_eq!(text, "abcdonce\n");
+
+        let mut back = Buffer::open(&path).unwrap();
+        let mut at = Selections::default();
+        let history: History = serde_json::from_str(&kept).unwrap();
+        let read = back.revision();
+        assert!(back.restore_history(&mut at, &text, history));
+        assert_eq!(back.text(), "abcdonce\n");
+        assert!(
+            back.splices_since(read).is_none(),
+            "the text was put back whole: no splice from the disk's text leads to it"
+        );
+        assert!(back.is_dirty());
+        assert!(back.redo(&mut at));
+        assert_eq!(back.text(), "abcdeonce\n");
+        for _ in 0..3 {
+            assert!(back.undo(&mut at));
+        }
+        assert_eq!(back.text(), "abonce\n");
+        assert!(!back.is_dirty(), "where it was saved is clean again");
+        assert!(back.undo(&mut at) && back.undo(&mut at));
+        assert_eq!(back.text(), "once\n");
+        assert!(!back.undo(&mut at));
+
+        // Saved, then undone: what's on disk is ahead, in the redo stack.
+        let mut ahead = Buffer::open(&path).unwrap();
+        let mut s = Selections::default();
+        assert!(ahead.restore_history(&mut s, &text, serde_json::from_str(&kept).unwrap()));
+        assert!(ahead.undo(&mut s) && ahead.undo(&mut s) && ahead.undo(&mut s));
+        let behind = (ahead.text(), ahead.history());
+        assert_eq!(behind.0, "aonce\n");
+        let mut again = Buffer::open(&path).unwrap();
+        assert!(again.restore_history(&mut s, &behind.0, behind.1));
+        assert!(again.is_dirty());
+        assert!(again.redo(&mut s));
+        assert!(!again.is_dirty());
+        assert_eq!(again.text(), "abonce\n");
+
+        // The file changed on disk since: the history no longer leads to it.
+        fs::write(&path, "other\n").unwrap();
+        let mut changed = Buffer::open(&path).unwrap();
+        let history: History = serde_json::from_str(&kept).unwrap();
+        assert!(!changed.restore_history(&mut s, &text, history));
+        assert_eq!(changed.text(), "other\n");
+        assert!(!changed.is_dirty());
+    }
+
+    /// Saved, then one step undone: the saved text is ahead, in Redo. A step left in Undo
+    /// that doesn't fit, by far or by a little, is refused before it's put back, so Undo can
+    /// neither reach outside the text nor take other text with it (Codex on #107, 9).
+    #[test]
+    fn a_kept_history_with_a_step_out_of_place_is_refused_whichever_way_it_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("story.txt");
+        fs::write(&path, "once\n").unwrap();
+        let mut buffer = Buffer::open(&path).unwrap();
+        let mut s = Selections::default();
+        typed(&mut buffer, &mut s, &["a", "b"]);
+        buffer.save().unwrap();
+        assert!(buffer.undo(&mut s));
+        let text = buffer.text();
+        assert_eq!(text, "aonce\n");
+        for at in [usize::MAX, 400, 3] {
+            let mut history = buffer.history();
+            history.undo[0].edits[0].at = at;
+            let mut back = Buffer::open(&path).unwrap();
+            let mut s = Selections::default();
+            assert!(!back.restore_history(&mut s, &text, history), "at {at}");
+            assert_eq!(back.text(), "abonce\n", "nothing changed");
+        }
+        // Redo too, from the far end.
+        let mut history = buffer.history();
+        history.redo[0].edits[0].at = usize::MAX - 1;
+        let mut back = Buffer::open(&path).unwrap();
+        assert!(!back.restore_history(&mut s, &text, history));
+    }
+
+    /// Saved, undone past the save and edited another way: the history no longer says where
+    /// it was saved, and still comes back whole, each step checked (Codex on #107, 10).
+    #[test]
+    fn a_history_that_branched_past_its_save_comes_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("story.txt");
+        fs::write(&path, "once\n").unwrap();
+        let mut buffer = Buffer::open(&path).unwrap();
+        let mut s = Selections::default();
+        typed(&mut buffer, &mut s, &["a", "b"]);
+        buffer.save().unwrap();
+        assert!(buffer.undo(&mut s));
+        typed(&mut buffer, &mut s, &["x"]);
+        let (text, history) = (buffer.text(), buffer.history());
+        assert_eq!(text, "axonce\n");
+        assert_eq!(history.saved_at, None);
+
+        let mut back = Buffer::open(&path).unwrap();
+        let mut s = Selections::default();
+        assert!(back.restore_history(&mut s, &text, history));
+        assert!(back.is_dirty());
+        assert!(back.undo(&mut s));
+        assert_eq!(back.text(), "aonce\n");
+        assert!(
+            back.is_dirty(),
+            "the saved text is on no step of this branch"
+        );
+        assert!(back.undo(&mut s));
+        assert_eq!(back.text(), "once\n");
+    }
+
+    /// What keeping the history costs counts its selections, not only its text: many small
+    /// edits with many carets cost what they'd take to write (Codex on #107, 10).
+    #[test]
+    fn a_historys_cost_counts_its_carets() {
+        let mut buffer = Buffer::from_text(&"line\n".repeat(2000));
+        let mut s = Selections::default();
+        s.replace_all(
+            (0..2000)
+                .map(|line| crate::Selection::cursor(line * 5))
+                .collect(),
+        );
+        buffer.type_text(&mut s, "x");
+        let written = serde_json::to_vec(&buffer.history()).unwrap().len();
+        assert!(
+            buffer.history_cost() * 2 >= written,
+            "{} for {written}",
+            buffer.history_cost()
+        );
+    }
 
     fn at(s: &Selections) -> usize {
         s.primary().head

@@ -6013,6 +6013,281 @@ Each finding was shown by a test that failed first, then fixed.
 - Scene 326-also-open: a 160x44 window beside a 100x34 one says "Also open in Terminal on dev-box"; 323 and 325, the small windows, now say "Also open on dev-box". 322 to 325 show the note too.
 - Not changed, for the lead: ui-expert would close the 11 cells between "rust-analyzer: starting" and a message after it. That room is the wait's own, kept so the words after it don't jump while its words change, and every message after a wait has it.
 
+## 2026-12-19 · Quitting a window lets its workspace go on; Desktop lists and stops what still runs (#107)
+
+Done:
+- Quit (Ctrl+Q, the menu, the palette, a client's Keep Running) in the last window on a
+  workspace with nothing running asks nothing: the window lets go, the server keeps the unsaved
+  edits, writes them with their undo beside the folder, and goes by itself once nothing needs
+  it (`App::detach_served`). Only Stop and Quit, chosen where agents or jobs run, ends it, and
+  only that asks about unsaved files. A client's own Keep Running or Stop goes through
+  `App::quit_choosing`.
+- A file's undo and redo are kept beside its unsaved text (`KeptFile.history`, up to 4 MB of
+  edits) and put back over the file read from disk only where every step fits it, so Undo goes
+  on past a restart, back past where it was saved. Putting it back clears the splice journal,
+  since no splice leads from the disk's text to the edits (found when the parked patch met
+  the journal; its test checks it, red without).
+- Desktop asks before closing only where something would end: a shell, or the last window on
+  a workspace with agents or jobs running. The parked patch gated on `live()`, which a plain
+  terminal never is, so shells stopped asking; a plain terminal now always asks.
+- A machine's page lists its workspace servers (`cellix server ls --json`, locally or over the
+  machine's connection) with windows, what runs, memory and CPU, Restart and Stop. Stop says
+  first what it would end, in its row, where it would end an agent or close a window. In the
+  parked patch Cancel asked again rather than cancelling; the presses are now Ask, Cancel and
+  Do, and the page's test drives each.
+- Tests: `the_last_window_lets_the_workspace_go_with_its_edits_and_their_undo` (red with
+  `detach_served` off, as was `quitting_one_of_two_clients_leaves_the_other_editing_the_same_file`),
+  `history_kept_as_json_undoes_past_where_a_restored_buffer_starts`,
+  `pty_quitting_the_last_window_keeps_unsaved_edits_and_undo_without_asking`,
+  `closing_asks_only_where_something_would_end`,
+  `a_machines_page_lists_its_servers_and_stops_one_only_after_saying_what_ends` (red with the
+  old Cancel) and the listing's two parsing tests.
+- Tests changed with the design: `quit_asks_again_when_another_file_changes_after_the_question`
+  now starts from Stop, since a plain Quit no longer asks; the PTY test undoes two steps a
+  word, since a space ends a typing group. Tour scenes 19-dialog and 38-hover-dialog raise
+  the save question by closing the edited file, as Ctrl+Q no longer asks.
+- Scenes: desktop-machine-servers-light, -dark and -stop-light. ui-expert's must-fixes:
+  the path was cut to "/home/dev/or…", losing what tells two servers apart, so the folder now
+  comes first and is cut from its start ("…/dev/orchard  ·  1 window"; the page's test
+  asserts it); the card ran off the window's foot, so the gap above it is tighter and the
+  page has 24 px under it. Its should-fixes taken: the confirmation is in Stop's red, the
+  heading lines up with the card's edge. Left: the light theme's muted detail is Desktop's
+  usual muted ink, not measured here; the dark confirm state wasn't pictured.
+
+Unverified: the PTY test's red was not run on its own (the server test covers the same path).
+Next: the lead's next item.
+
+## 2026-12-19 · #107 after Codex's review: edits kept only once on disk, recovery per file, Stop bound to what it showed (claude-desk)
+
+Codex held d2234cfa (`.handover/desk-107-review.md`). Points 1-12 and 14 are fixed here, each red
+first; 13 and 15 come with claude-life's lifecycle work.
+- Keeping (1-4): `durable::write` writes a fresh file created new (never through a link left
+  there), private, synced, renamed, the folder synced and the bytes read back, under a lock
+  beside `state.json`. `keep_state` returns whether it reached the disk; the server's tick moves
+  its mark only then, and `Core::running` holds while edits are unkept, said once per reason.
+  `detach_served`, Shutdown and Restart keep first, and a quit whose write failed asks about the
+  edits. Each write carries a generation; a server that finds a newer one refuses. The mark hashes
+  the editor's object id. Two quits at once: a window letting go, by key or by command, no longer
+  counts as staying, so the last keeps the edits, or asks about a running job.
+- Recovery (5-10): each buffer keeps the hash of what it read or last saved, and a record keeps
+  that as its base with an unresolved conflict; an unknown base is a conflict. Records are read
+  one at a time; one that can't be read, or whose file is gone or opens no tab of its own, is
+  kept aside (`aside` in `state.json`), written again with the rest and put back when the file
+  opens. The active tab maps through records that didn't open. Paths that aren't Unicode keep
+  their bytes. A history that can't be read leaves the text, and Undo's loss is said. An
+  unreadable `state.json` is copied to `state.unreadable-*.json` first. `restore_history` checks
+  every step both ways with checked arithmetic and takes a history that branched past its save;
+  its cost counts steps and carets, measured before it's copied.
+- Stop (11, 12, 14): the server tells its route what Stop ends (every pane program, hosted or
+  not), and `ls` gives that with `running_known` and a `token`; `stop --expect=TOKEN` exits 6
+  when it changed. The server checks the token itself too (claude-2's ask): wire 1.25's
+  `Shutdown` has an optional `expect`, left out when empty so its frozen bytes don't change,
+  and the server answers `NotStopped { changed, why }` and stays when its stop set no longer
+  matches, or when its unsaved edits couldn't be kept; the CLI's own check stays for an older
+  server, which passes over the field. Before, a server that stayed for unkept edits closed the
+  connection and the CLI said "Stopped". Desktop's second press holds only while the token is the same, a failed
+  listing makes rows stale and inert, and a row whose facts are unknown asks. In a quit, Stop
+  agreed to holds for the jobs and windows it saw; Cancel or a failed save clears it, and Save
+  checks again before ending anything.
+- Wire 1.25 (still unlanded, so no new minor): `ClientMsg::Shutdown.expect`,
+  `ServerMsg::NotStopped`; the codec test round-trips a Shutdown with and without it.
+- Tests (each red on the old code): `edits_that_couldnt_be_written_keep_the_server_and_the_question`,
+  `two_windows_quitting_at_once_keep_the_edits_on_disk`,
+  `two_windows_quitting_at_once_with_a_job_leave_the_last_to_ask`,
+  `an_edit_in_a_file_opened_again_is_kept_not_the_one_thrown_away`,
+  `an_old_server_never_writes_over_a_newer_ones_edits`, `a_write_never_follows_a_link_left_beside_it`,
+  `a_failed_write_leaves_the_last_and_says_so`,
+  `a_change_on_disk_under_kept_edits_stays_a_conflict_across_restarts`,
+  `edits_to_a_file_moved_away_are_kept_until_it_comes_back`,
+  `a_kept_record_that_opens_no_tab_of_its_own_never_lands_in_another`,
+  `one_unreadable_history_never_takes_the_other_files_edits`,
+  `a_kept_state_that_cant_be_read_is_copied_before_its_written_over`,
+  `a_kept_history_with_a_step_out_of_place_is_refused_whichever_way_it_goes`,
+  `a_history_that_branched_past_its_save_comes_back`, `server_stop_ends_only_what_was_listed`,
+  `a_stop_waiting_to_be_confirmed_holds_only_while_its_server_is_as_shown`,
+  `a_stop_then_cancelled_is_asked_again_at_the_next_quit` (the server's own check and its
+  `NotStopped` red with them off, in `server_stop_ends_only_what_was_listed` and
+  `edits_that_couldnt_be_written_keep_the_server_and_the_question`),
+  `what_changed_while_the_save_question_was_open_is_asked_about`.
+- A test changed: `a_listing_reads_past_an_install_and_tolerates_an_older_server` said a server
+  that didn't give its windows had nothing to lose; that was point 12, and it now asks.
+  `a_machines_page_lists_its_servers_and_stops_one_only_after_saying_what_ends`: its stand-in
+  CLI lists as the old `ls` did, so the page rightly said it couldn't tell what runs; the
+  stand-in now says `running_known` and tokens, as `ls` does, and the test checks Stop passes
+  `--expect` with the row's token.
+
+Unverified: `a_file_whose_name_isnt_unicode_keeps_its_own_edits` returns early on macOS, whose
+file systems take only Unicode names, so only Linux runs it. An older server checks no token, so
+there only the CLI's check, the moment before it stops, stands. No machine crash was simulated; the syncs are as the code reads.
+Next: 13 and 15 once claude-life-noend lands.
+
+## 2026-12-20 · #107 after Codex's recheck: one writer for kept edits, Stop names exact work (claude-desk)
+
+Codex held 242d5c37 (`.handover/desk-107-recheck.md`, 15 points). All 15 are fixed here, each
+red first, mostly by making the model simpler rather than patching each case.
+- One writer (1-5, 7): `keep` is the only write of `state.json`. A tick skips it when the mark,
+  which names each editor, is unchanged; a release (a window letting go, `Shutdown`, Restart,
+  `finish`) always writes, and says Ok only once the bytes read back hold every unsaved tab's
+  whole text. A tab still loading or with no file can't be, so the quit keeps its question and
+  the server stays. The server's tick no longer gates keeping on `tick_mark`; the App's tick
+  keeps by its own mark and retries. Only a process that read the folder's kept edits writes:
+  `kept_generation` is None in a `--wait` editor, which never writes, and `kept_unread` blocks
+  writing (and keeping) when `state.json` can't be read or set aside. A damaged one, or one kept
+  for another folder, is renamed to `state.unreadable-*`/`state.other-*` before anything is
+  written. A write over any generation but its own is refused, the increment is checked, and a
+  write that failed after its rename finds its own bytes and carries on from them.
+  `durable::write` removes only a temp file it created.
+- Identity (8): `durable::read` opens no-follow inside a folder that isn't a link, and tells
+  missing from unreadable. `state.json` names its folder and the folder's dev/inode; another's
+  is set aside. A record whose `path_bytes` disagree with `path`, or whose path climbs out with
+  `..`, is kept aside, not opened. A file kept aside is put back only once it has loaded whole.
+- Leaving (6): a view that let go is latched (`leaving`) until removed, so a quit after a relay
+  is the last one, writing or asking; what a leaving window sends after its quit is dropped.
+- Conflicts (9): Reload and Save clear a conflict only once they succeed.
+- Stop (10-15): the route's facts carry `members`, each session by `local_id`, each view and
+  route window by id, and `ls`'s token covers them; it's empty where the server didn't say, and
+  such a server isn't stopped by token. Every CLI stop sends the token its question showed (or
+  `--expect`'s). The stopper reads the Welcome before sending `Shutdown`, and sends a token only
+  to a server of `STOP_CHECKED_SINCE` (1.25) or later; only `Bye` counts as gone, a timeout is
+  `Ending::Unanswered` (exit 5), and the server now says `Bye` to a greeting asker. A step-down
+  that keeps sessions refuses, naming them, while work runs in the server itself (15). Restart
+  keeps a refusal's reason and never force-ends a server that gave one; `restart`/`stop --json`
+  print each outcome, which Desktop shows. In a quit, the Stop scope is every session by
+  identity and the windows, captured when the question is drawn, checked again before acting
+  whatever is busy, and the question names shells at their prompt too. Desktop offers Stop only
+  on a row with a token and wraps the whole scope under its row with the folder in full.
+- Tests (red with each fix off, in one build with all off; the refusal branch on its own):
+  `letting_go_writes_the_edits_again_whatever_was_written_before`,
+  `a_file_still_loading_keeps_the_question`, `a_window_let_go_stays_let_go_until_its_gone`,
+  `a_step_down_never_ends_work_that_runs_in_the_server_itself`,
+  `an_editor_for_another_program_never_writes_the_folders_kept_edits`,
+  `a_kept_state_that_cant_be_read_is_never_written_over`,
+  `a_kept_state_at_the_last_generation_isnt_written_past`,
+  `a_write_that_failed_after_its_rename_is_carried_on_from`,
+  `kept_edits_are_put_back_only_in_their_own_folder_and_file`,
+  `a_linked_folder_or_file_is_never_read_or_written_through`,
+  `a_failed_reload_leaves_the_conflict`, `a_stop_agreed_to_covers_only_what_the_question_showed`,
+  `a_stop_goes_only_where_its_checked_and_only_a_goodbye_is_gone`,
+  `a_server_that_answers_and_stays_is_not_ended`, `a_refusal_is_said_in_the_servers_own_words`;
+  `server_stop_ends_only_what_was_listed` now also ends its helper and starts another of the same
+  name, and the old token is refused; `a_machines_page_lists_its_servers_and_stops_one_only_after_saying_what_ends`
+  checks the whole scope is drawn uncut, with long job names.
+- Tests changed: test Apps that keep state now restore first, as a window and a server do
+  (`project()` in app.rs, team.rs and agent_tab_tests, `reviewed()`, remote_tests' and
+  zoom_tests' helpers, the server tests' `core()`, the headless SIGTERM test, and
+  `pdf_tabs_come_back_in_the_next_run`); before, they wrote without having read, which is
+  what point 3 forbids. `edits_after_quit_s_don_t_save_are_kept`'s second run restores, so the
+  kept alpha.txt edit comes back and Don't Save throws it away with the rest; its assertions are
+  unchanged. `a_listing_reads_past_an_install_and_tolerates_an_older_server` now expects no token
+  for the old server instead of a question, since such a row can't be stopped from Desktop.
+  The machine page stand-in's calls carry `--json`.
+- Pictures: `harness/x scenes` gains `machine-servers-stop-dark`; the Stop scenes show the asked
+  row alone, running three jobs, so the wrapped scope and the whole card are in the picture. The
+  ui-expert's review moved the label 8 px closer under its row's words; air finds nothing new.
+
+Unverified: a crash between rename and folder sync wasn't simulated beyond the test hook. A
+server older than 1.25 can't be stopped by token: the CLI says to restart it first. Point 7 has no
+test of its own; the server's tick no longer decides whether to keep, so there's nothing left to
+confuse. Restarting with work that runs in the server itself is refused rather than asked.
+Next: merge int-039 once batch 9 lands, verify, and send the sha for batch 10.
+## 2026-12-20 · #107 r4, 2 and 3: a quit that can't keep the workspace, or no longer holds, stops nothing (claude-desk, for 0.40)
+
+From Codex's fourth look (`.claude/worktrees/codex-open/.handover/desk-107-r4-review.md`). Finding 1 (a moved folder
+stops live sessions) lands through noend, as claude-2 decided, and is checked after #107 rebases on int-040.
+
+- 2: a server's window whose Quit couldn't put what it leaves on disk fell through to `quit_now`, which stopped
+  every session, shells at their prompt included. `detach_served` now says why it didn't let go (`LetGo`). With
+  unsaved files the Save question comes first, as before. With none, and after that question, the window stays,
+  stops nothing and says "Didn't quit: …". After a Save question with a write that works, a server's window lets
+  the workspace go rather than quit and stop prompt shells.
+- 3: a Stop was carried out twice. The App's `quit_now` stopped everything, then `settle_quit` called
+  `release(false)`, which stopped the whole dock again, including an agent the route joined in between. A write that
+  failed came after the first stop, and the quit stayed set, so each later step stopped again. Now a served App
+  (`App::served`, set by `Core::new`) only notes what runs when it quits (`quit_members`). `settle_quit` writes
+  first, looks again, and stops once (`stop_for_quit`) only if what runs is unchanged. Otherwise it lets the quit
+  go (`quit_let_go`), tells the windows Cancelled and says why. `release` writes before it stops too, so a checked
+  CLI Shutdown whose write fails ends nothing.
+- Tests, red first: `a_served_quit_whose_write_fails_stops_nothing` (it quit),
+  `a_stop_never_stops_what_came_after_it_was_agreed` (the server ended, stopping the joined agent),
+  `a_stop_that_cant_keep_the_workspace_stops_nothing_and_is_let_go` (the job was stopped).
+- Unverified: Linux. Not done here: r4 4-7 and the hardening points, which come next.
+
+## 2026-12-20 · #107 fourth round after Codex's deciding review: one exit, ids, Stop by token (claude-desk)
+
+Codex held 5b0959a5 (`.handover/desk-107-r3-review.md`, 9 points and the hardening). Each is
+fixed here, red first, by five rules rather than cases:
+- (A) One exit (1, 2): `Core::leave` is how a server ends, whatever asks: a stop, a step down,
+  SIGTERM, its route letting go, its folder gone, a bridge's last client. It ends only once
+  `finish` wrote what it holds (`finish_said`), and with sessions kept, only when nothing runs in
+  the server itself; `Bye` goes only then. Otherwise it stays, says why once, and the headless
+  loop and the bridge ask again a second later. `end` no longer finishes or ignores a failure;
+  `settle_quit` answers Cancelled when the release fails. While edits aren't on disk, or a tab
+  can't be written whole, `running()` holds, so the route doesn't idle it out. route.rs's
+  `retire` signals only a broker its peer check names as one from before servers
+  (`retire_how`); a server that stays, or doesn't answer, is left running.
+  Found by the verify's guard, which ended two servers the pty tests left behind: one with an
+  idle ACP agent of its own after its folder went, now ended with the rest of what's idle
+  (`leave` without keeping sessions on that path), and one whose `state.json` a local window
+  had written since, which could never write its own: a process now keeps its copy beside
+  another's, `state.ours-*`, says where, and goes.
+- (B) A failed write latches (3): `kept_state` is the mark of the last write that reached the
+  disk, cleared by any failure, so an unchanged tick writes again rather than clear `unkept`.
+- (C) Ids, not generations (4, 5 and the post-rename retry): each copy of `state.json` has a
+  random id (`durable::fresh_id`). A write goes only over the copy whose id this process last
+  read or wrote, or none, checked under the lock; one unconfirmed past its rename keeps its id
+  as pending, and the copy is its own next time. `restore_state` reads and moves a damaged or
+  foreign copy aside under one lock. The folder's name and identity are taken when it's opened
+  (`kept_root`), not at write time. Whose a copy is is read on its own (`KeptOwner::read`): a
+  malformed owner is no one's to open here, and a wholly unreadable file is put aside as
+  unreadable. A non-UTF-8 root compares as it's written. `durable::read` opens with
+  O_NONBLOCK and reads only a plain file, so a pipe there is never waited on.
+- (D) Frozen once leaving (9): once a view lets go or the last quit is decided (`app.quit`),
+  `take` drops every message but a connection's upkeep, `Act` and the state route included.
+- (E) Stop by token (6, 7, 8): each window is told what Stop ends and its token
+  (`QuitState.ends`/`stop`; the scope now names the other views by id). Desktop's question lists
+  it per workspace, records each token at confirm, and sends `StopShown(token)`; a Stop with no
+  token, or the chord, asks in the workspace unless nothing would end (`quit_choosing`). A token
+  that no longer matches is refused and said. A Stop that lapsed asks again if something is
+  busy, and with nothing busy quits nothing (`stop_lapsed`, `after_lapse`), in `run` and in
+  `quit_decided`. A tokenless `Shutdown` with `keep_sessions: false` is refused (`NotStopped`).
+  Desktop's system quit, with work that can't be kept, asks a person and replies no. The CLI's
+  question names the windows it closes and asks for them alone. The route is told which
+  windows with how many (`tell_showing` calls `tell_jobs`, both leaving out windows gone), so a
+  listing between ticks names what it counts.
+- Tests (each red against stubs first): `a_server_never_ends_with_edits_it_couldnt_keep` (a real
+  headless loop in a child: route letting go and folder gone, 3 s each, no `Bye` until the write
+  can be made), `a_server_that_stays_is_never_signalled_away`,
+  `a_failed_write_is_tried_again_until_one_is_on_disk`, `kept_states_are_told_apart_by_who_wrote_them`
+  (replaces `a_kept_state_at_the_last_generation_isnt_written_past`),
+  `a_write_unconfirmed_after_its_rename_is_known_again_as_its_own`,
+  `kept_edits_go_back_only_to_the_folder_they_were_made_in`,
+  `a_pipe_in_place_of_the_kept_state_is_never_waited_on`, `an_edit_sent_after_a_quit_is_never_made`,
+  `a_stop_from_desktop_ends_only_what_it_showed`, `a_stop_that_names_nothing_ends_nothing`,
+  `a_stop_agreed_to_is_dropped_when_what_runs_changed_though_nothing_is_busy`,
+  `the_stop_question_names_the_windows_too`, `desktop_stops_only_what_its_question_named`.
+- Tests changed: the stopper in `edits_that_couldnt_be_written_keep_the_server_and_the_question`
+  and `a_file_still_loading_keeps_the_question`, and the stop case of
+  `letting_go_writes_the_edits_again_whatever_was_written_before`, step down
+  (`keep_sessions: true`), since a stop must name what it ends. `pty_detach_and_attach_keeps_unsaved_edits_and_the_agent_running`
+  ends with `cellix server stop --yes`, by token, instead of a tokenless `Shutdown`.
+  `desktop_quit_refuses_to_leave_an_unhosted_job` stops by the token it was shown.
+  `kept_states_are_told_apart_by_who_wrote_them` now expects A's copy beside B's, not a refusal,
+  and so does round one's `an_old_server_never_writes_over_a_newer_ones_edits`: the newer copy
+  is still never written over. Two of my
+  new tests were corrected before they first passed: the headless one expected the typed text
+  in the wrong order, and the Desktop server test's "window replaced" step became "a window
+  gone since it was shown", since with another window staying a Stop only lets this one go.
+- Pictures: the quit scenes' stand-ins say what Stop ends (`pretend_stop`, scenes only), one
+  long enough to wrap. Following the ui-expert, Desktop's question sets it apart in a tinted
+  block headed "Stop and Quit ends", each workspace's row with its jobs one to a line beneath,
+  in place of the plain list of workspaces; air finds nothing. Its optional points are left:
+  commands in monospace, and the paragraph's "Stop and Quit ends them", which the block repeats.
+
+Unverified: a linked ancestor or a parent swapped under the state folder is still outside the
+checks (the bytes stay). Desktop's PTY path has no token to send: its Stop asks in the workspace
+when something runs. Left to #116, which reworks Restart: legacy Restart's EOF counted as gone,
+its fallthrough on Unanswered, and listing hosts in the forced-restart warning.
+Next: Codex looks again.
 ## 2026-12-19 · #108 after Codex's review: labels only, a window counted once, wide names
 
 Done (Codex's batch 9 review of #108, the four the lead asked for, each red first):
@@ -6236,6 +6511,28 @@ Next: redo the merge onto claude-life's final restart branch.
 - Test: `desktop_state_window_shows_a_programs_picture_once_its_bitmap_comes`, against a fake server. A shell's screen with a picture placed shows nothing there until its bitmap comes alone, then shows its pixels, and drops it once the server forgets it. Red first: the picture was drawn with no pixels before its bitmap. With only the redraw removed, the picture never showed.
 - Merged claude-state at 998cdf66 for this (4d5a469a), which also brings 1.31 highlighting. It is queued for int-040.
 - Unverified: a real program's picture in Desktop's state window. The test's server is a fake, and no scene shows a program with a picture yet.
+
+## 2026-12-20 · #107 merged with int-040: its wire additions move to 1.34 (claude-desk, for 0.40)
+
+#107 is 0.40 now, so claude-desk-107 takes int-040 (d58c79c7) before its r4 fixes. On int-040,
+wire 1.25 is #108's, and a server of 1.25 to 1.32 would pass over `Shutdown.expect` and stop
+whatever runs. So `Shutdown.expect`, `NotStopped`, `StopShown` and `QuitState`'s `ends` and `stop`
+are now 1.34 (`MINOR` 34, `STOP_CHECKED_SINCE` 34; 1.33 is claude-state's, as claude-2 said), and
+`wire-1.34.bin` is blessed. The ledger keeps every entry of both. No code of int-040 used what
+#107 changed (`Shutdown`, `QuitState` as `Copy`, the quit paths), so nothing else moved.
+Unverified: when claude-state's 1.33 lands, `MINOR` and the golden replays need joining by hand.
+
+## 2026-12-20 · #107 r4, 4: a press in Desktop answers the list it was pressed on (claude-desk, for 0.40)
+
+Codex's fourth look at #107, 4: Desktop takes in a workspace's summary before it draws, so a
+release landing in the update that brought a new list of the same height was taken as a Stop of
+the new list, with its token, before the person had seen it. Desktop now keeps the close question
+as it was last drawn (`Closing::seen`: each workspace's Stop list and token, and which answers and
+notes it shows), and a Stop or Keep Running counts only when the question it would answer is
+that one; otherwise the new one is drawn and the press dropped. The tokens a Stop sends are
+the seen question's. Test: `a_press_answers_only_the_list_already_drawn` (red with the check
+off: a press on claude-1's list stopped codex-2's, t2). No pixels change, so no scenes.
+Unverified: only pointer presses were tried; the dialog's buttons have no keys of their own.
 
 ## 2026-12-20 · A state window's palette opens agents and terminals (#115, claude-dstate's Desktop tests)
 
@@ -6470,6 +6767,75 @@ Codex closed the waiting rerun (quitting, proof, the deadline) and points 2 to 4
   - `the_palette_starts_a_terminal_in_a_window_with_no_file` (server, through the codec): an empty workspace's palette shows "Agent: Open Codex", and New Terminal starts a program the side pane shows. Red with the server's old refusal: no side pane came.
 - No wire change: `Action::Command` on the shell was in 1.16's shape already, only refused. An older server says it works on a file.
 - Unverified: claude-dstate's two Desktop tests on the state route; I'm handing them back to claude-dstate.
+
+## 2026-12-21 · claude-desk-107 takes int-040 at bca7386c: #107 stays at wire 1.34 over claude-state's 1.33 (claude-desk, for 0.40)
+
+int-040 now speaks 1.33 (claude-state's pointer and OpenFrom), so #107 keeps `MINOR` 34 and
+`STOP_CHECKED_SINCE` 34, `wire-1.34.bin` is blessed again over the new bytes, and 1.33 is
+replayed with the others. Batch 10's dialogs take no letter for what loses work, so
+`an_edit_in_a_file_opened_again_is_kept_not_the_one_thrown_away` presses Don't Save where it's
+drawn instead of typing `n`.
+
+## 2026-12-21 · A task called "Browser" is a task, not the browser (claude-desk, #107 r4, 5)
+
+A tab was the browser when its name was "Browser", so a task the person named so ran as the
+browser: left out of what Stop and Quit list and of the agents here, never held, closed by the
+next page opened and closing the browser when run again. The flag now comes from how a tab is
+started (`Session::start_browser`, `App::start_browser`); the task keeps its name everywhere, and
+only its tab's id differs. `a_task_called_browser_opens_beside_the_browser_and_keeps_its_name`
+opens both side by side.
+
+## 2026-12-21 · A system quit asks before stopping an unhosted shell it named (claude-desk, #107 r4, 5)
+
+Desktop asked on a quit from the system only where a job ran that couldn't be kept, so a
+workspace whose only program was a prompt shell with no host, neither a job nor keepable, was
+stopped with the token of a list no one saw. Now whatever a live workspace names for Stop to
+end, with nothing kept, makes the quit ask a person and tell the system no; a workspace naming
+nothing, and a companion terminal, still end unasked, so logout never waits on a dialog
+(claude-2's answer, option (a)). `a_system_quit_asks_before_stopping_an_unhosted_shell_it_named`.
+Next: r4 6 and 7.
+
+## 2026-12-21 · An older Cellix's kept edits are never written over unread (claude-desk, #107 r4, 6)
+
+A process that found no `state.json`, or one with no id, took any copy with no id for its own,
+so a copy 0.38.3 wrote in between, unsaved text and all, was written over with no copy beside
+it. What a process last read or wrote is now one of none, an id, or, for a copy with no id, its
+bytes (length and hash): something where it found nothing is another's, and an id-less copy
+counts as its own only while its bytes are the same, so an upgraded folder is still written
+over. `a_copy_an_older_cellix_wrote_is_never_written_over_unread`. Not addressed: two current
+writers on a system without the Unix lock (Windows, paused), and 0.38.3 writing over a newer
+copy, which only it could change.
+
+## 2026-12-21 · An in-process server writes its edits when its terminal goes (claude-desk, #107 r4, 7)
+
+A terminal with `CELLIX_SERVER=inproc` let its server go by telling it to keep its sessions and
+stepping it once. A program of the server's own makes that refuse before anything is written,
+and the core was dropped all the same, so the last edits were lost and the terminal said Ok.
+Now, where the server hasn't ended after that step, the window has it write what it holds
+(`finish_said`), and a write that fails comes back as the terminal's error.
+`an_in_process_server_writes_its_edits_when_its_terminal_goes`. Left as it was: the workspace
+list dropping a local workspace whose `finish` failed after Quit, since a local Quit has the
+person settle unsaved files first, so only the tab layout is at stake there.
+
+## 2026-12-21 · Edits kept beside another's copy are said when the folder opens (claude-desk, #107 hardening)
+
+A release that found another Cellix had written `state.json` since put its own copy beside it,
+`state.ours-*.json`, and said so only in the window's message, which a server ending at once
+never drew: the bytes were safe but no one would know where. Reading the folder's state now
+lists each copy beside, oldest first, in the note it shows, every time until the file is moved.
+`edits_kept_beside_another_copy_are_said_when_the_folder_opens`. Next: the retire hardening.
+
+## 2026-12-21 · An upgrade never signals a server that agreed to step down (claude-desk, #107 hardening)
+
+An upgrade's retire asked an outdated server to step down and, where it said yes but hadn't
+ended within the start time, sent it SIGTERM by process id, unchecked: a race with the id's
+reuse that 0.38.3 had too. That fallback is gone; only a broker from before servers, named by
+its peer check, is ever signalled, and the window started next waits for the route as for any
+starting server. Unverified by a test: the path runs only on Linux, where `/proc` names a
+program an upgrade took, and the race needs an id reused within seconds;
+`a_server_that_stays_is_never_signalled_away` still holds the decision, and the Linux
+`a_window_replaces_a_broker_whose_program_an_upgrade_took` the replacement. Next: merge int-040
+and send the #107 tip.
 
 ## 2026-12-21 · Audits: failures, layout and axe (#117, 0.40, wire 1.36)
 
@@ -6730,6 +7096,34 @@ Done:
 - `Pane` now keeps a `Pace` (reach, where it last asked, which way, least room), and the `Pace` names its document. `wanted()` uses it only in that document. `pace()` starts it afresh for another document and on a fresh ask (a first ask, or a view past everything asked).
 - Tests, both red on 9822c3af's `pane.rs`: `a_jump_far_away_asks_for_a_screen_either_side` now outruns the link first and then jumps (60 lines asked before the fix, at most 21 now); `a_pane_looks_ahead_in_each_document_by_its_own_pace` outruns the link in A at the pane, then shows B (94..154 before the fix, 94..112 now). A first version switched with Ctrl+Tab, but the window lets B go while A shows, so B's next ask was fresh and didn't test the per-document state.
 - The trace: notch 239 B plain, 39 B remote amortized (50 at HEAD before #111, 46 after 9822c3af). Desktop's wheel run is unchanged: 100 ms waits 8 frames at the start, at most 159 ms; 300 ms waits 22 frames in one stretch, at most 765 ms; none after the ramp.
+## 2026-12-21 · Merge int-040 (6376d0b7) into #107 (claude-desk)
+
+int-040 batch 9, with 0.39's 11a and 11b and noend. The wire is at 1.35: 1.34 stays #107's
+(`STOP_CHECKED_SINCE` 34) and int-040's 1.35 golden, blessed again here, needed no change.
+noend's rule that Cellix ends no session by itself meets #107's that a server never leaves
+with edits unwritten: once its folder went, the server ends nothing, and goes only when
+nothing runs, the folder is still gone and `Core::leave` with sessions kept lets it, which
+closes Codex's r4 1 (a moved folder stopped a shell and a waiting agent). The route letting
+go waits for what ends with the server (noend) and then for `Core::leave` (#107). What an
+earlier Cellix left runs on, so it's out of what Stop names, its members and its token, and out
+of the shells Stop says it also closes; `cellix server stop` says it runs on after the stop
+#107 checks. A task's tab is found by the id it started with (int-040); a closing one called
+Browser is never the browser's, and `a_task_called_browser_opens_beside_the_browser_and_keeps_its_name`
+answers the question a running task's rerun now asks. Two of int-040's tests send what #107
+changed: Desktop's Stop carries the token of the list it showed, and `Shutdown` its `expect`.
+
+## 2026-12-21 · A Stop's token is its server's and names windows by who they are (claude-desk, #107 r4, 4)
+
+The second half of Codex's r4 4: the token Desktop sends back hashed session ids, which start
+again with each server, and only counted the windows elsewhere. A server started again with the
+same first job and counts, while an earlier tab waited for Save, gave the same token, and a
+window replaced by another at the same count changed nothing. Each App now makes a value of its
+own as it starts, part of every token, and the broker's `windows` answer carries a name for the
+windows it counts, made of its start, its process and their ids, which `Showing` as an older
+Cellix reads it passes over. `a_stop_token_never_stands_for_another_server_or_window`,
+`windows_are_named_by_who_they_are_not_how_many`. A broker before this one names none, so a
+window replaced behind it is still counted only.
+
 ## 2026-12-21 · The language server's words in a state window's suggestions (claude-state)
 
 - A state window's list had the words of open files, keywords and keys, but not the language server's, which a frame's list ranks in when it answers.
@@ -6763,6 +7157,10 @@ Done:
 - A jump only moves the view: the window asks for the lines there as it does for the wheel's, and claude-dstate's pacing (#111) reads a jump past all asked as fresh.
 - Tests: `a_press_and_drag_on_the_scrollbar_scroll_through_the_file` (the window; ledger `state-window-scrollbar-press`) and `a_press_on_a_state_windows_scrollbar_brings_that_part_of_the_file` (server, a 3000-line file; ledger `state-server-scrollbar-press`), both red with the press's arm off.
 - No tour scene: nothing drawn changed, and a tour step names a place by its words, which a scrollbar has none of.
+## 2026-12-21 · Merge int-040 batch 10 (704cecf9) into #107 (claude-desk)
+
+The state window's Replace, #149 part 2 and the browser's audits, at wire 1.39. 1.34 stays
+#107's; the golden replays keep both sides' versions. No other conflict.
 ## 2026-12-19 · A restart never ends what can't move unasked (Codex's restart review, 3)
 
 - `cellix server restart` keeping sessions ended an ACP agent's conversation and any program in a terminal no host holds, with no word: both run in the server itself. Now the server stays and answers `Staying{ending}` (wire 1.29, after #139's 1.28 in batch 11b; golden file added) naming them in the person's words; the CLI asks on a terminal or exits 6 with `{"ending":[…]}`, and `--anyway` (`Shutdown.end_unheld`) restarts, ending them. Desktop asks "Restart {name}'s server?" ("Claude Code’s conversation and the shell in Terminal 2 can’t move to the new server, so restarting ends them. Everything else moves.") with Restart Anyway in red and Cancel the default, Return answering Cancel; ui-expert reviewed it. A browser isn't named: it has nothing worth keeping.
@@ -7293,3 +7691,51 @@ Next: the client's own side (its stop gives up on a terminal nobody reads, keepi
 - int-040's batch 12 and main at d3d14c94. By hand: app.rs, server.rs, harness/x, the ledger entry by entry; Review's presses and buttons-drawn moved beside its drawing in cellix-components (claude-surfaces), and so did To-dos' row presses and folded sub-tasks (claude-panels).
 - Eight Desktop features of 0.40 had no `"where": "desktop"`; the label check added in 0.39.2 found them.
 - Known: 0.39.2's to-do tests can't pass on the state route, since a state window doesn't draw the To-dos list yet (#134), as batch 12's own can't.
+
+## 2026-12-21 · The guard's memory test reads a size it's given, not the machine's paging (claude-harness)
+
+- `test_memory_held_apart_from_the_group_counts_and_is_listed_after_the_stop` failed in claude-surfaces' verify: its setsid child really held 400 MB, but with swap 9.9 of 10 GB used it read as 10 MB resident, so the 200 MB budget was never passed and the job ended with 0. Now `harness/guard-fakes/rss/ps`, first on that test's `PATH`, says the process whose command ends with the test's mark is resident at 400 MB, in the job's tree and on its own; the child holds nothing and the test runs in 3 s, not 30.
+- Shown both ways: the old test fails (0, not 137) with the stand-in saying its child is 10 MB; the new one fails the same way with the stand-in made the real `ps`, and passes with it.
+- Open question, not changed: the guard counts `rss`, what's resident. On macOS a process's compressed or swapped-out pages aren't in it, so a job's real footprint (`phys_footprint`, as Activity Monitor's Memory column) can be far over its budget while the guard reads it under. Whether the budget should count that is a question for the budget rule, which stays as it is.
+
+## 2026-12-21 · claude-desk-107 takes int-040 at 269517d3: #107's stop path and 0.39's restart path meet in one asking (claude-desk, for 0.40)
+
+int-040 now has 0.39's restart (#116 at wire 1.29: `Shutdown.end_unheld`, `ServerMsg::Staying`,
+asking only the process meant, one deadline for the whole asking) beside #107's stop (1.34:
+`Shutdown.expect`, `NotStopped`, a goodbye said to the one asking). The two askings are now one,
+`shutdown_checked`: asked only of the process meant, then only as the server's answer to the
+hello says it can be asked, all of it inside `go`. `Ending` takes 0.39's two answers
+(`Elsewhere`, `Staying`) in place of its own `Asked`, so a restart and a stop read the same
+answers, and a restart that hears `NotStopped` says why rather than end the server by force.
+A server keeps both refusals: `stays` names what can't move, for a restart to put to the person,
+and `release` refuses a step down that would end its own sessions unless `end_unheld` says the
+person agreed. Desktop's `servers.rs` holds 0.39's runner (`command`, `run_command`, `Ran`) and
+#107's machine page over it. 0.39's stand-in server reads the request before it closes, as a
+real one does, since the request now follows its answer. `--json` and `--expect` stay on stop,
+and restart takes `--json` too; exit 6 is a stop's changed and a restart's staying.
+`a_step_down_never_ends_work_that_runs_in_the_server_itself` now expects `Staying` naming the
+session, not `NotStopped`: both refusals name the same sessions (running, no host holding them),
+and `stays` comes first, so a restart puts them to the person; agreed to (`end_unheld`), it
+ends. `release`'s own refusal stays behind it, for an asking that gets past `stays`.
+0.39's Desktop tests met #107 in three places, each fixed in the test. The restart tests set
+`XDG_CACHE_HOME` to the home holding their stand-in `cellix`, so the cache's `cellix` folder was
+that file: #107 says kept tabs it can't read rather than drop them silently, the notice took the
+bar, and the offer shortened. Their cache is now `$HOME/cache`. The machine page test expects the
+folder after `--`, as 0.39 passes it. `Served::under` stops a guest console's servers with the
+guest's own cache, `home/.cache`, where they keep their sessions: #107's stop stops only what
+`cellix server ls` lists, and the test's own cache listed nothing.
+- claude-life read the restart path: the #116 side holds; one gap for Cellixes before 1.34
+  follows as its own commit.
+
+## 2026-12-22 · #107 on int-040 3e35c09b (claude-desk, batch 13)
+
+#107 is rebased onto int-040 3e35c09b, which has batches 11 and 12 and all of 0.39.2.
+- Changed test: 0.39.2's `two_callers_for_one_name_through_the_broker_each_get_their_own_answer`
+  ended its server with a `Shutdown` that names nothing, which #107 refuses. It now stops the
+  server as a person does, `cellix server stop --yes`, as #107's other converted test does. What
+  it proves is unchanged: each of two callers gets its own answer.
+- Desktop's ten #107 tests are marked `"where": "desktop"` in the ledger. Each is `#[cfg(unix)]`,
+  so built on Linux too.
+- Checked, targeted: the #107 tests in cellix and cellix-agent, `tests/server.rs` whole, the wire's
+  tests, the ledger's Linux and macOS check, Clippy, and Desktop as verify runs it. Keep Running
+  passed five more runs. The full verify and linux-check are claude-1's, on batch 13.

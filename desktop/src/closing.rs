@@ -17,6 +17,12 @@ pub(super) struct Closing {
     pub scope: Scope,
     pub targets: Vec<Bookmark>,
     keep: bool,
+    /// What the question showed each workspace's Stop would end, by its token: a Stop sends
+    /// it back, and the workspace ends only that (Codex's third look at #107, 6).
+    shown: Vec<(Bookmark, String)>,
+    /// The question as it was last drawn: a press answers that one, never one that came in the
+    /// update that took the press (Codex's fourth look at #107, 4).
+    pub seen: Option<Question>,
     restart: bool,
     waiting: Option<Instant>,
     #[cfg(target_os = "macos")]
@@ -25,6 +31,20 @@ pub(super) struct Closing {
     deferred: Option<String>,
     // What to reopen after a Keep Running quit of the whole window.
     kept: Option<Kept>,
+}
+
+/// A workspace's Stop as the question shows it: its token, and what it ends by name.
+type Shown = (String, Vec<String>);
+
+/// What the close question shows: each workspace's Stop list with its token, and which
+/// answers and notes it offers. Compared whole, so any change makes it a new question.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Question {
+    stops: Vec<(Bookmark, Option<Shown>)>,
+    keep: bool,
+    jobs: bool,
+    dirty: bool,
+    ended: bool,
 }
 
 struct Kept {
@@ -88,7 +108,37 @@ impl Desktop {
             return;
         }
         self.closing.scope = scope;
+        self.closing.seen = None;
         self.page = Page::Close;
+    }
+
+    /// The close question as it would be drawn now, by what `close_controls` reads.
+    pub(super) fn close_question(&self) -> Question {
+        let tabs: Vec<&Tab> = self.closing_tabs().collect();
+        let states: Vec<_> = (tabs.iter())
+            .filter(|t| t.client.live())
+            .filter_map(|t| t.client.client_state())
+            .collect();
+        Question {
+            stops: (tabs.iter())
+                .map(|t| {
+                    let stop = t.client.stop_shown().filter(|_| t.client.live());
+                    (t.entry.clone(), stop.cloned())
+                })
+                .collect(),
+            keep: states.iter().any(|s| s.can_keep)
+                && states.iter().all(|s| !s.has_jobs || s.can_keep),
+            jobs: states.iter().any(|s| s.has_jobs),
+            dirty: states.iter().any(|s| s.dirty),
+            ended: tabs.iter().any(|t| t.shell.is_some() || !t.client.live()),
+        }
+    }
+
+    /// Takes a press on the close question only if what it answers was drawn before it: the
+    /// question drawn in this update becomes the one seen, and a press it changed is dropped,
+    /// so the person sees the new list and presses again.
+    pub(super) fn answers_what_was_seen(&mut self, now: Question) -> bool {
+        self.closing.seen.replace(now.clone()) == Some(now)
     }
 
     /// The window's close button, and a quit that never closes the window.
@@ -136,6 +186,19 @@ impl Desktop {
             .collect();
         let keep =
             states.iter().any(|s| s.can_keep) && states.iter().all(|s| !s.has_jobs || s.can_keep);
+        // What a live workspace names for Stop to end, as a prompt shell with no host: a
+        // program, not a terminal, and ended unkept only by a person (Codex's r4 look, 5).
+        let named = (self.tabs.iter())
+            .filter(|t| t.client.live())
+            .filter_map(|t| t.client.stop_shown())
+            .any(|(_, ends)| !ends.is_empty());
+        // What can't be kept would be stopped, which no one saw: a person is asked, and the
+        // system told no (Codex's third look at #107, 6).
+        if !keep && (named || states.iter().any(|s| s.has_jobs)) {
+            self.ask_close(Scope::Window);
+            quit::reply(false);
+            return;
+        }
         self.system_quit = true;
         self.confirm_close(ctx, keep);
     }
@@ -148,6 +211,32 @@ impl Desktop {
             self.system_quit = false;
             quit::reply(self.tabs.is_empty());
         }
+    }
+
+    /// Whether closing asks first (#107). Closing a window never stops a workspace: it asks
+    /// only where this is the last window on a workspace with agents or jobs running, the
+    /// other windows on it closing too, or where a shell beside a workspace would end.
+    pub(super) fn close_asks(&self) -> bool {
+        let tabs: Vec<&Tab> = self.closing_tabs().collect();
+        tabs.iter().any(|tab| {
+            // A plain terminal, a shell or a command, ends with its window, as does a shell
+            // beside a workspace.
+            if tab.shell.is_some() || !tab.client.is_workspace() {
+                return true;
+            }
+            // A workspace gone, or that hasn't said what runs in it, has nothing to lose here.
+            let Some(state) = tab.client.client_state().filter(|_| tab.client.live()) else {
+                return false;
+            };
+            // Desktop's own tabs on the same server, closing with this one, aren't left.
+            let identity = tab.client.identity();
+            let closing_with = tabs
+                .iter()
+                .filter(|other| identity.is_some() && other.client.identity() == identity)
+                .count()
+                .saturating_sub(1);
+            state.has_jobs && state.others <= closing_with
+        })
     }
 
     pub(super) fn closing_tabs(&self) -> impl Iterator<Item = &Tab> {
@@ -164,6 +253,7 @@ impl Desktop {
     }
 
     pub(super) fn confirm_close(&mut self, ctx: &Context, keep: bool) {
+        let seen = self.closing.seen.take();
         let mut tabs: Vec<_> = self.closing_tabs().collect();
         // Ask editors with unsaved changes first. A cancellation leaves
         // subsequent workspaces and ordinary terminals alone.
@@ -173,7 +263,20 @@ impl Desktop {
                 t.client.client_state().is_some_and(|s| s.dirty),
             )
         });
+        // The tokens of the question the person answered; else, unasked, of what's known now.
+        let shown = match seen {
+            Some(seen) => (seen.stops.into_iter())
+                .filter_map(|(entry, stop)| Some((entry, stop?.0)))
+                .collect(),
+            None => (tabs.iter())
+                .filter_map(|t| {
+                    let (token, _) = t.client.stop_shown()?;
+                    Some((t.entry.clone(), token.clone()))
+                })
+                .collect(),
+        };
         self.closing.targets = tabs.iter().map(|t| t.entry.clone()).collect();
+        self.closing.shown = shown;
         self.closing.keep = keep;
         let (selected, split, divider) = (
             self.library.selected,
@@ -314,6 +417,9 @@ impl Desktop {
             // session is hosted outside Desktop, so it counts as kept. Only an
             // explicit refusal below stops it.
             let system = self.system_quit;
+            let shown = (self.closing.shown.iter())
+                .find(|(shown, _)| shown == entry)
+                .map(|(_, token)| token.clone());
             let limit = Duration::from_secs(if system { 3 } else { 8 });
             let tab = &mut self.tabs[i];
             if let Some(sent) = self.closing.waiting {
@@ -348,7 +454,10 @@ impl Desktop {
                 tab.in_shell = false;
                 tab.shell_focus = false;
                 self.select(i);
-                if self.tabs[i].client.request_quit(self.closing.keep) {
+                if self.tabs[i]
+                    .client
+                    .request_quit(self.closing.keep, shown.as_deref())
+                {
                     self.closing.waiting = Some(Instant::now());
                     ctx.request_repaint();
                 } else if system {
@@ -731,6 +840,48 @@ fn shell_tab(dir: &std::path::Path, name: &str) -> Tab {
     }
 }
 
+/// Closing a window lets its workspaces go on, asking nothing, unless it's the last window on
+/// a workspace with agents or jobs running; a plain terminal ends with it, so it asks (#107).
+#[test]
+#[cfg(unix)]
+fn closing_asks_only_where_something_would_end() {
+    use cellix_wire::{ClientKind, Elsewhere, QuitState, Summary};
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    let summary = |has_jobs: bool, others: usize| Summary {
+        quit: QuitState {
+            can_keep: true,
+            has_jobs,
+            ..QuitState::default()
+        },
+        others: (0..others)
+            .map(|n| Elsewhere {
+                view: n as u32 + 2,
+                kind: ClientKind::Terminal,
+                machine: Some("dev-box".into()),
+            })
+            .collect(),
+        ..Summary::default()
+    };
+    let mut workspace = shell_tab(dir.path(), "orchard");
+    workspace.entry.kind = Kind::Local;
+    workspace.client.pretend_workspace(&summary(false, 0));
+    app.tabs.push(workspace);
+    app.select(0);
+    app.closing.scope = Scope::Window;
+    assert!(!app.close_asks(), "nothing runs: it goes on, unasked");
+    app.tabs[0].client.pretend_workspace(&summary(true, 0));
+    assert!(
+        app.close_asks(),
+        "the last window on a workspace with an agent running"
+    );
+    app.tabs[0].client.pretend_workspace(&summary(true, 1));
+    assert!(!app.close_asks(), "another window still has it");
+    app.tabs[0] = shell_tab(dir.path(), "docs");
+    assert!(app.close_asks(), "a shell ends with its window");
+}
+
 // Cmd+Q, the app menu and the Dock reach Desktop only as `quit::request`, made
 // by the delegate's applicationShouldTerminate:. Nothing else shows the dialog.
 #[test]
@@ -773,6 +924,195 @@ fn a_system_quit_is_answered_without_waiting_for_a_person() {
     app.watch_quit(&ctx);
     assert!(app.page != Page::Close, "logout must not wait on a dialog");
     assert!(app.tabs.is_empty() && !app.system_quit);
+}
+
+/// Stop and Quit names what it ends, every program by name, and a Stop chosen from it
+/// carries the token of what it named, which the workspace checks. A quit from the system
+/// never stops what can't be kept: it asks, as a person's quit does (Codex's third look at
+/// #107, 6).
+#[test]
+#[cfg(unix)]
+fn desktop_stops_only_what_its_question_named() {
+    use cellix_wire::{QuitState, Summary};
+    let _serial = quit::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    let summary = Summary {
+        quit: QuitState {
+            can_keep: false,
+            has_jobs: true,
+            ends: vec!["claude-1".into(), "npm run watch:integration-tests".into()],
+            stop: Some("t1".into()),
+            ..QuitState::default()
+        },
+        ..Summary::default()
+    };
+    let mut workspace = shell_tab(dir.path(), "orchard");
+    workspace.entry.kind = Kind::Local;
+    workspace.client.pretend_workspace(&summary);
+    app.tabs.push(workspace);
+    app.select(0);
+    assert_eq!(
+        app.tabs[0]
+            .client
+            .stop_shown()
+            .map(|(token, _)| token.as_str()),
+        Some("t1")
+    );
+    app.ask_close(Scope::Window);
+    crate::tests::frame(&mut app, &ctx, None);
+    let text = crate::tests::frame(&mut app, &ctx, None);
+    assert!(
+        text.contains("claude-1") && text.contains("npm run watch:integration-tests"),
+        "{text}"
+    );
+    app.back();
+
+    // The system's quit, with a job that can't be kept: asked, never stopped unseen.
+    app.watch_quit(&ctx);
+    assert!(quit::request(true));
+    app.watch_quit(&ctx);
+    assert!(app.page == Page::Close, "asked, not stopped");
+    assert_eq!(app.tabs.len(), 1);
+    app.back();
+}
+
+/// The system's quit never stops what a workspace named without keeping it: a prompt shell
+/// with no host, no job running and nothing to keep it, is listed by Stop, so the quit asks a
+/// person and tells the system no. A workspace with nothing named, as a plain terminal, ends
+/// without a dialog, as logout needs (Codex's r4 look at #107, 5).
+#[test]
+#[cfg(unix)]
+fn a_system_quit_asks_before_stopping_an_unhosted_shell_it_named() {
+    use cellix_wire::{QuitState, Summary};
+    let _serial = quit::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    let summary = |ends: Vec<String>| Summary {
+        quit: QuitState {
+            can_keep: false,
+            has_jobs: false,
+            ends,
+            stop: Some("t1".into()),
+            ..QuitState::default()
+        },
+        ..Summary::default()
+    };
+    let mut workspace = shell_tab(dir.path(), "orchard");
+    workspace.entry.kind = Kind::Local;
+    workspace
+        .client
+        .pretend_workspace(&summary(vec!["Shell".into()]));
+    app.tabs.push(workspace);
+    app.select(0);
+    app.watch_quit(&ctx);
+    assert!(quit::request(true));
+    app.watch_quit(&ctx);
+    assert!(app.page == Page::Close, "asked, not stopped unseen");
+    assert_eq!(app.tabs.len(), 1);
+    assert!(!app.system_quit, "the system was told no");
+    app.back();
+
+    // Nothing named: the workspace ends as a plain terminal does, unasked.
+    app.tabs[0].client.pretend_workspace(&summary(Vec::new()));
+    app.watch_quit(&ctx);
+    assert!(quit::request(true));
+    app.watch_quit(&ctx);
+    assert!(app.page != Page::Close, "logout never waits on a dialog");
+}
+
+/// A Stop answers the list the person saw. A press whose release lands in the update that
+/// brought a different list, of the same height, isn't taken for the new one: that list is
+/// drawn, and only a press on it stops it, by its own token (Codex's fourth look at #107, 4).
+#[test]
+#[cfg(unix)]
+fn a_press_answers_only_the_list_already_drawn() {
+    use cellix_wire::{QuitState, Summary};
+    use egui::{Event, PointerButton, Pos2, RawInput, Rect, Shape, pos2, vec2};
+    let _serial = quit::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    let summary = |token: &str, ends: &str| Summary {
+        quit: QuitState {
+            can_keep: false,
+            has_jobs: true,
+            ends: vec![ends.into()],
+            stop: Some(token.into()),
+            ..QuitState::default()
+        },
+        ..Summary::default()
+    };
+    let mut workspace = shell_tab(dir.path(), "orchard");
+    workspace.entry.kind = Kind::Local;
+    workspace
+        .client
+        .pretend_workspace(&summary("t1", "claude-1"));
+    app.tabs.push(workspace);
+    app.select(0);
+    let frame = |app: &mut Desktop, events: Vec<Event>| -> Vec<(String, Pos2)> {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(1024., 720.))),
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+        output.textures_delta.clear();
+        (output.shapes.into_iter())
+            .filter_map(|s| match s.shape {
+                Shape::Text(t) => Some((
+                    t.galley.text().to_owned(),
+                    t.pos + t.galley.rect.center().to_vec2(),
+                )),
+                _ => None,
+            })
+            .collect()
+    };
+    let press = |at: Pos2, pressed: bool| {
+        vec![
+            Event::PointerMoved(at),
+            Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            },
+        ]
+    };
+    let says = |texts: &[(String, Pos2)], words: &str| texts.iter().any(|(t, _)| t == words);
+    app.ask_close(Scope::Window);
+    frame(&mut app, Vec::new());
+    let texts = frame(&mut app, Vec::new());
+    assert!(says(&texts, "claude-1"), "{texts:?}");
+    let (_, stop) = (texts.iter())
+        .find(|(t, _)| t == "Stop and Quit")
+        .cloned()
+        .expect("the question offers Stop and Quit");
+    frame(&mut app, press(stop, true));
+    // Another list comes in the update that takes the release.
+    app.tabs[0]
+        .client
+        .pretend_workspace(&summary("t2", "codex-2"));
+    let texts = frame(&mut app, press(stop, false));
+    assert!(says(&texts, "codex-2"), "the new list is drawn: {texts:?}");
+    frame(&mut app, Vec::new());
+    assert_eq!(
+        app.tabs[0].client.quit_asked(),
+        None,
+        "a press made on claude-1's list never stops codex-2's"
+    );
+    assert!(app.page == Page::Close, "still asking");
+
+    // Pressed on the list now drawn, it stops that, by its token.
+    frame(&mut app, press(stop, true));
+    frame(&mut app, press(stop, false));
+    frame(&mut app, Vec::new());
+    assert_eq!(
+        app.tabs[0].client.quit_asked(),
+        Some(&(false, Some("t2".to_string())))
+    );
 }
 
 // Keep Running through a quit of the whole window, then a new Desktop opens the

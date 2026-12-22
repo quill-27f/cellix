@@ -67,12 +67,55 @@ impl App {
         Some(kept)
     }
 
-    /// Writes what a crash would lose: the open tabs and unsaved edits, and the comments not
-    /// yet sent. A server does so as they change, so a new one started after a panic loses at
-    /// most the last half second of typing.
-    pub(crate) fn keep_now(&self) {
+    /// Writes the comments not yet sent, which a crash would otherwise lose. The tabs and
+    /// unsaved edits are kept by each tick (`keep_state_said`), so a new server started after
+    /// a panic loses at most the last half second of typing.
+    pub(crate) fn keep_comments(&self) {
         self.keep_unsent();
-        self.keep_state();
+    }
+
+    /// `keep_state`, saying once for each reason where the tabs and unsaved edits couldn't be
+    /// written, and keeping the reason in `unkept`: while it stands the server stays for them
+    /// and a quit asks about them, and each tick tries again.
+    pub(crate) fn keep_state_said(&self) -> std::io::Result<()> {
+        self.said_of(self.keep_state())
+    }
+
+    /// `secure`, said as `keep_state_said` says: what a window letting go, or a server asked
+    /// to end, writes first, and what keeps the question or the server if it fails.
+    pub(crate) fn secure_said(&self) -> std::io::Result<()> {
+        self.keep_unsent();
+        self.said_of(self.secure())
+    }
+
+    /// `finish`, said as `keep_state_said` says: the last write of a server that ends, which
+    /// keeps it while it fails (Codex's third look at #107, 1).
+    pub(crate) fn finish_said(&self) -> std::io::Result<()> {
+        self.said_of(self.finish())
+    }
+
+    /// Whether unsaved edits here aren't on disk, or can't be yet: the server stays for them.
+    pub(crate) fn holds_unkept(&self) -> bool {
+        self.unkept.borrow().is_some() || !self.unkeepable().is_empty()
+    }
+
+    fn said_of(&self, kept: std::io::Result<()>) -> std::io::Result<()> {
+        match &kept {
+            Ok(()) => {
+                self.unkept.borrow_mut().take();
+            }
+            Err(error) => {
+                let why = error.to_string();
+                if self.unkept.borrow().as_deref() != Some(why.as_str()) {
+                    self.say(format!(
+                        "Unsaved edits couldn't be kept on disk ({why}): the workspace stays \
+                         open and tries again. Save them to be sure"
+                    ));
+                }
+                *self.unkept.borrow_mut() = Some(why);
+            }
+        }
+        kept
     }
 
     /// The workspace's display settings as they stand, every one said: a client on another

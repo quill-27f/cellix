@@ -148,7 +148,7 @@ pub enum QuitResult {
 }
 
 /// What Desktop's quit reads: today's `ClientState`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuitState {
     /// Whether the sessions can be kept running.
     pub can_keep: bool,
@@ -157,6 +157,13 @@ pub struct QuitState {
     /// Whether a file has unsaved edits.
     pub dirty: bool,
     pub result: QuitResult,
+    /// What Stop and Quit would end, as this window would be told: each program by name, then
+    /// the other windows. `stop` names it all, and is what a Stop chosen from it carries
+    /// (`WireCommand::StopShown`), so nothing else is ended. None from before 1.34 (#107).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ends: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<String>,
 }
 
 /// A workspace as the client's chrome sees it. Sent when it changes, at most twice a second.

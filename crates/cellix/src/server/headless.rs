@@ -43,6 +43,9 @@ pub fn start_headless() -> io::Result<()> {
 /// actually needs the workspace. While `gone` is set, the workspace's folder was deleted or
 /// moved away: it ends nothing, and ends itself once it holds no session at all and
 /// `still_gone` says the folder is still gone (`App::sessions_running`).
+/// Whatever would end it, a signal, the route letting go, the folder gone, it ends only as
+/// `Core::leave` lets it: never while unsaved edits aren't on disk, or with work of its own
+/// (Codex's third look at #107, 1 and 2). Until then it stays and tries again.
 pub fn run_headless(
     incoming: Receiver<Stream<ServerMsg, ClientMsg>>,
     count: Arc<AtomicUsize>,
@@ -56,6 +59,7 @@ pub fn run_headless(
     let mut core: Option<Core> = None;
     // What it said still runs, once its folder went.
     let mut said_before: Vec<String> = Vec::new();
+    let mut leaving = Leaving::default();
     loop {
         if gone.load(Ordering::SeqCst) {
             // Never made, it holds no session: what hosts keep for the folder runs on.
@@ -63,10 +67,11 @@ pub fn run_headless(
                 return Ok(());
             };
             // Nothing is ended. It goes only once it holds no session at all, and only if the
-            // folder is still gone then, as one put back just after a look keeps its server.
+            // folder is still gone then, as one put back just after a look keeps its server;
+            // even then, only once its edits are on disk (Codex's r4 look at #107, 1).
             let running = server.app().sessions_running();
-            if running.is_empty() && still_gone() {
-                server.shutdown(true, ByeReason::Shutdown);
+            if running.is_empty() && still_gone() && leaving.went(server, true, ByeReason::Shutdown)
+            {
                 return Ok(());
             }
             if !running.is_empty() && running != said_before {
@@ -84,15 +89,17 @@ pub fn run_headless(
             .as_ref()
             .is_some_and(|server| !server.app().sessions_ending_with_server().is_empty());
         if stopped || (route_done.load(Ordering::SeqCst) && !owns) {
-            if let Some(core) = &mut core {
-                let reason = if !stopped && core.clients() > 0 {
-                    ByeReason::Replaced
-                } else {
-                    ByeReason::Shutdown
-                };
-                core.shutdown(true, reason);
+            let Some(server) = &mut core else {
+                return Ok(());
+            };
+            let reason = if !stopped && server.clients() > 0 {
+                ByeReason::Replaced
+            } else {
+                ByeReason::Shutdown
+            };
+            if leaving.went(server, true, reason) {
+                return Ok(());
             }
-            return Ok(());
         }
         while let Ok(conn) = incoming.try_recv() {
             if let Some(start) = make.take() {
@@ -117,10 +124,45 @@ pub fn run_headless(
             }
         }
         if let Err(error) = crate::wake::wait_alone(wait) {
-            if let Some(server) = &mut core {
-                server.shutdown(true, ByeReason::Shutdown);
+            let Some(server) = &mut core else {
+                return Err(error);
+            };
+            if leaving.went(server, true, ByeReason::Shutdown) {
+                return Err(error);
             }
-            return Err(error);
+            std::thread::sleep(look);
+        }
+    }
+}
+
+/// A server asked to end, trying again while it can't: at most once a second, and saying
+/// why once for each reason.
+#[derive(Default)]
+struct Leaving {
+    tried: Option<Instant>,
+    said: Option<String>,
+}
+
+impl Leaving {
+    fn went(&mut self, server: &mut Core, keep_sessions: bool, reason: ByeReason) -> bool {
+        if self
+            .tried
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(1))
+        {
+            return false;
+        }
+        self.tried = Some(Instant::now());
+        match server.leave(keep_sessions, reason) {
+            Ok(()) => true,
+            Err(why) => {
+                if self.said.as_ref() != Some(&why) {
+                    server
+                        .app_mut()
+                        .say(format!("The workspace's server stays: {why}"));
+                    self.said = Some(why);
+                }
+                false
+            }
         }
     }
 }
@@ -243,7 +285,12 @@ mod tests {
             &AtomicBool::new(false),
             &AtomicBool::new(false),
             || false,
-            || Ok(Core::new(crate::App::new(root.clone(), (80, 24)), None)),
+            || {
+                // As `serve::workspace` makes it: what was kept is read before it's written.
+                let mut app = crate::App::new(root.clone(), (80, 24));
+                app.restore_state();
+                Ok(Core::new(app, None))
+            },
         )
         .unwrap();
         client.join().unwrap();
@@ -257,6 +304,140 @@ mod tests {
         );
         std::fs::write(
             std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("saved"),
+            "ok",
+        )
+        .unwrap();
+    }
+
+    /// Whatever would end it, the route letting go, the folder gone, the server stays while
+    /// its unsaved edits can't be put on disk, and goes once they are: it never ends with the
+    /// only copy, by any path (Codex's third look at #107, 1 and 2). Run in a child, as above.
+    #[test]
+    fn a_server_never_ends_with_edits_it_couldnt_keep() {
+        const CHILD: &str = "CELLIX_TEST_HEADLESS_KEEPS_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let home = tempfile::tempdir().unwrap();
+            let test = std::thread::current();
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", test.name().unwrap()])
+                .env(CHILD, "1")
+                .env("HOME", home.path())
+                .env("XDG_CONFIG_HOME", home.path().join(".config"))
+                .env("XDG_CACHE_HOME", home.path().join(".cache"))
+                .status()
+                .unwrap();
+            assert!(status.success());
+            assert!(home.path().join("kept").is_file(), "the child ran the test");
+            return;
+        }
+
+        start_headless().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("story.txt"), "once\n").unwrap();
+        let state = crate::hold::folder_of(&root).join("state.json");
+        let (a, b) = UnixStream::pair().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(Stream::waking(
+            a.try_clone().unwrap(),
+            a,
+            StreamOptions::default(),
+            crate::wake::poke,
+        ))
+        .unwrap();
+        let route_done = Arc::new(AtomicBool::new(false));
+        let gone = Arc::new(AtomicBool::new(false));
+        let client = {
+            let (route_done, gone, state) = (route_done.clone(), gone.clone(), state.clone());
+            std::thread::spawn(move || {
+                // A failed assertion here never strands the server: what's in the way goes,
+                // and the route lets go.
+                struct Unblock(std::path::PathBuf, Arc<AtomicBool>);
+                impl Drop for Unblock {
+                    fn drop(&mut self) {
+                        let _ = std::fs::remove_dir_all(&self.0);
+                        self.1.store(true, Ordering::SeqCst);
+                        crate::wake::poke();
+                    }
+                }
+                let _unblock = Unblock(state.clone(), route_done.clone());
+                let mut peer = Stream::<ClientMsg, ServerMsg>::new(
+                    b.try_clone().unwrap(),
+                    b,
+                    StreamOptions::default(),
+                );
+                peer.send(&ClientMsg::Hello(Hello {
+                    major: cellix_wire::MAJOR,
+                    minor: cellix_wire::MINOR,
+                    version: "test".into(),
+                    client: cellix_wire::ClientKind::Test,
+                    runtime: None,
+                    display: Default::default(),
+                    caps: Default::default(),
+                }))
+                .unwrap();
+                peer.send(&ClientMsg::Command(WireCommand::OpenFile(
+                    "story.txt".into(),
+                )))
+                .unwrap();
+                peer.send(&ClientMsg::Input(Input::Text("edited ".into())))
+                    .unwrap();
+                let mut dirty = || loop {
+                    match peer.recv_timeout(Duration::from_secs(10)) {
+                        Some(ServerMsg::Summary(s)) if s.quit.dirty => return,
+                        Some(_) => {}
+                        None => panic!("the edit never came"),
+                    }
+                };
+                dirty();
+                // Where state.json goes, a folder that can't be written over.
+                let _ = std::fs::remove_file(&state);
+                std::fs::create_dir_all(state.join("in the way")).unwrap();
+                peer.send(&ClientMsg::Input(Input::Text("more ".into())))
+                    .unwrap();
+                // Each way the server could end, in turn, and none ends it.
+                for why in [&route_done, &gone] {
+                    why.store(true, Ordering::SeqCst);
+                    crate::wake::poke();
+                    let since = Instant::now();
+                    while since.elapsed() < Duration::from_secs(3) {
+                        if let Some(ServerMsg::Bye { .. }) =
+                            peer.recv_timeout(Duration::from_millis(200))
+                        {
+                            panic!("it ended with edits it couldn't keep");
+                        }
+                    }
+                }
+                std::fs::remove_dir_all(&state).unwrap();
+                crate::wake::poke();
+                while let Some(msg) = peer.recv_timeout(Duration::from_secs(10)) {
+                    if let ServerMsg::Bye { .. } = msg {
+                        return;
+                    }
+                }
+                panic!("once they're kept it goes");
+            })
+        };
+        let count = Arc::new(AtomicUsize::new(1));
+        run_headless(
+            rx,
+            count.clone(),
+            &AtomicBool::new(false),
+            &route_done,
+            &gone,
+            || true,
+            || {
+                let mut app = crate::App::new(root.clone(), (80, 24));
+                app.restore_state();
+                Ok(Core::new(app, None))
+            },
+        )
+        .unwrap();
+        client.join().unwrap();
+        let kept = std::fs::read_to_string(&state).unwrap();
+        assert!(kept.contains("edited more once"), "{kept}");
+        std::fs::write(
+            std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("kept"),
             "ok",
         )
         .unwrap();

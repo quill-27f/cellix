@@ -159,7 +159,7 @@ impl App {
         }
         // A run whose tab closed before its end was proven may still be going. While its end
         // can still be seen nothing runs beside it; once it never can, the person is asked.
-        if let Some(old) = (self.dock.ending.iter()).find(|s| s.name == task.label) {
+        if let Some(old) = (self.dock.ending.iter()).find(|s| s.name == task.label && !s.browser) {
             if old.exited {
                 self.ask_run_anyway(task);
             } else {
@@ -550,7 +550,12 @@ mod tests {
         let task = task(dir.path(), "watch", "trap '' HUP; sleep 1");
         let first = rerun_agreed(&mut app, &task);
         app.view.desktop = true;
-        assert!(app.request_desktop_quit(false), "Desktop's Stop quits");
+        // Stop as Desktop sends it, with the token of the list it showed (#107).
+        let shown = app.stop_shown().1;
+        assert!(
+            app.request_desktop_quit(false, Some(&shown)),
+            "Desktop's Stop quits"
+        );
         assert_eq!(
             app.message.borrow().as_str(),
             "watch may still be running. Run it again when it has ended."

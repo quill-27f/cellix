@@ -306,7 +306,11 @@ pub struct View {
     /// first step, which the client turns and blinks itself (`Grid::blink_to`, `turn_to`), so
     /// an idle workspace sends nothing.
     pub(super) steady: bool,
+    /// To tell the client it's let go: taken by the next relay.
     detach: bool,
+    /// This window has let go, and stays let go until it's removed: it never counts as
+    /// staying again, and what it sends is no longer taken (Codex's recheck of #107, 6).
+    leaving: bool,
 }
 
 impl View {
@@ -424,6 +428,7 @@ impl View {
             chosen_theme: None,
             steady: false,
             detach: false,
+            leaving: false,
         }
     }
 }
@@ -491,6 +496,17 @@ pub struct Outgoing {
     pub attention: Option<&'static str>,
 }
 
+/// What came of a server's window trying to let its workspace go on Quit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LetGo {
+    /// Let go: the server keeps the workspace.
+    Done,
+    /// Not a server's window, or what runs is asked about first.
+    NotServed,
+    /// What it leaves couldn't be put on disk: it stays.
+    Unkept,
+}
+
 impl App {
     /// A native Desktop window attached to this very workspace can
     /// take the page, including over its existing SSH connection.
@@ -555,12 +571,61 @@ impl App {
         id
     }
 
+    /// Whether this window is letting go of the workspace, to be told so at the next relay.
+    pub(crate) fn letting_go(&self) -> bool {
+        self.view.leaving
+    }
+
+    /// Lets this window go, the workspace staying for the others.
+    pub(crate) fn let_go(&mut self) {
+        self.view.detach = true;
+        self.view.leaving = true;
+    }
+
+    /// The other windows on this workspace's server that aren't letting go.
+    pub(super) fn other_views_staying(&self) -> usize {
+        self.other_views_staying_ids().count()
+    }
+
+    /// Which they are.
+    pub(super) fn other_views_staying_ids(&self) -> impl Iterator<Item = ViewId> + '_ {
+        (self.views.parked.iter())
+            .filter(|(_, view)| !view.leaving)
+            .map(|(id, _)| *id)
+    }
+
     pub(super) fn detach_if_shared(&mut self) -> bool {
-        if self.view.steady && !self.views.parked.is_empty() {
-            self.view.detach = true;
+        // A window already letting go doesn't count, until it's gone (Codex on #107, 3, and
+        // its recheck, 6).
+        if self.view.steady && self.other_views_staying() > 0 {
+            self.let_go();
             return true;
         }
         false
+    }
+
+    /// The last window on a workspace's server lets it go rather than ending it, when
+    /// nothing runs or Keep Running was chosen: the server keeps the unsaved edits, writes
+    /// them with their undo, and lets the folder go once nothing needs it (#107). Only what
+    /// runs is asked about, and only Stop and Quit ends it.
+    pub(super) fn detach_served(&mut self) -> LetGo {
+        if !self.view.steady {
+            return LetGo::NotServed;
+        }
+        if !self.keep_running && (self.stop_confirmed || !self.dock.busy().is_empty()) {
+            return LetGo::NotServed;
+        }
+        // The edits are let go of only once they're on disk: otherwise the window asks about
+        // unsaved files, as it would with no server to keep them (Codex on #107, 1), and
+        // with none it stays, stopping nothing (its fourth look, 2).
+        if self.secure_said().is_err() {
+            return LetGo::Unkept;
+        }
+        self.keep_running = false;
+        self.stop_confirmed = false;
+        self.closing_workspace = false;
+        self.let_go();
+        LetGo::Done
     }
 
     /// A window went: its view goes with it. The last view stays, since an `App` always
@@ -983,6 +1048,7 @@ impl App {
             })
             .collect();
         let (can_keep, has_jobs, dirty) = self.desktop_work();
+        let (ends, stop) = self.stop_shown();
         cellix_wire::Summary {
             announce: None,
             folder: root.display().to_string(),
@@ -1001,6 +1067,8 @@ impl App {
                 has_jobs,
                 dirty,
                 result: cellix_wire::QuitResult::Idle,
+                ends,
+                stop: Some(stop),
             },
             compass: self.projects_visible(),
             context: self.context_percent(),

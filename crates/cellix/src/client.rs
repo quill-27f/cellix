@@ -683,7 +683,8 @@ impl Space {
 
     pub fn request_desktop_quit(&mut self, keep: bool) -> bool {
         match self {
-            Self::Local(app) => app.request_desktop_quit(keep),
+            // The chord carries no token: a Stop is asked about here unless nothing would end.
+            Self::Local(app) => app.request_desktop_quit(keep, None),
             Self::Remote(remote) => {
                 remote.command(if keep {
                     WireCommand::KeepRunning
@@ -707,7 +708,7 @@ impl Space {
         match self {
             Self::Local(app) => app.desktop_work(),
             Self::Remote(remote) => {
-                let quit = remote.summary.quit;
+                let quit = &remote.summary.quit;
                 (quit.can_keep, quit.has_jobs, quit.dirty)
             }
         }
@@ -767,10 +768,7 @@ impl Space {
     pub fn finish(&mut self) -> io::Result<()> {
         match self {
             Self::Local(app) => app.finish(),
-            Self::Remote(remote) => {
-                remote.detach();
-                Ok(())
-            }
+            Self::Remote(remote) => remote.detach(),
         }
     }
 
@@ -2249,6 +2247,7 @@ impl Remote {
             | ServerMsg::Snapshot(_)
             | ServerMsg::Delta(_)
             | ServerMsg::Reply(_)
+            | ServerMsg::NotStopped { .. }
             // A terminal client forwards no ports of its own, and copies no files.
             | ServerMsg::StopForward(_)
             | ServerMsg::Files(_)
@@ -2606,10 +2605,11 @@ impl Remote {
         });
     }
 
-    /// This window goes; the workspace stays.
-    fn detach(&mut self) {
+    /// This window goes; the workspace stays. Err only where the workspace's server runs in
+    /// this process and what it holds couldn't be written before it goes with it.
+    fn detach(&mut self) -> io::Result<()> {
         if self.ended() {
-            return;
+            return Ok(());
         }
         // A server in this process ends with it: it writes what it keeps first, as a
         // window hung up on does, and its sessions run on in their hosts.
@@ -2618,14 +2618,24 @@ impl Remote {
             self.send(ClientMsg::Shutdown {
                 keep_sessions: true,
                 end_unheld: true,
+                expect: None,
             });
             core.borrow_mut().step(Instant::now());
-            return;
+            // It goes with this process whatever it answered: one that refused, for a program
+            // of its own or a write that failed, still writes what it holds now, and a write
+            // that fails is said (Codex's r4 look at #107, 7).
+            let core = core.borrow();
+            return if core.ended() {
+                Ok(())
+            } else {
+                core.app().finish_said()
+            };
         }
         self.command(WireCommand::Detach);
         // The server keeps the workspace; this end closes, which is what tells it.
         let (_, closed) = wire::Pipe::pair();
         self.conn = closed;
+        Ok(())
     }
 }
 
@@ -3048,6 +3058,44 @@ mod tests {
     /// A workspace behind takes frames it never presents; resized, it gives their credit back
     /// with its resize, so the server sends one at the new size, and shown again it isn't left
     /// waiting on a frame that never comes (Codex's final recheck, 5).
+    /// A terminal whose workspace's server runs in it goes, and the server goes with it
+    /// whatever it answers: a program of the server's own, which refuses a keep-running end,
+    /// never leaves the unsaved edits unwritten (Codex's r4 look at #107, 7).
+    #[test]
+    #[cfg(unix)]
+    fn an_in_process_server_writes_its_edits_when_its_terminal_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("notes.txt"), "one\n").unwrap();
+        let mut app = App::new(root.clone(), (80, 20));
+        app.restore_state();
+        app.open(&root.join("notes.txt")).unwrap();
+        let job = ["sh".to_string(), "-c".into(), "sleep 30".into()];
+        app.start_session("job", &job, &[], &root);
+        assert_eq!(
+            app.unhosted(),
+            vec!["job".to_string()],
+            "a program of its own"
+        );
+        let state = crate::hold::folder_of(&root).join("state.json");
+        let core = Rc::new(RefCell::new(crate::server::Core::new(app, None)));
+        let display = wire::Display {
+            cols: 80,
+            rows: 20,
+            ..wire::Display::default()
+        };
+        let remote = Remote::in_process(core.clone(), &display).unwrap();
+        let mut space = Space::Remote(Box::new(remote));
+        core.borrow_mut()
+            .app_mut()
+            .handle(Event::Key(KeyEvent::plain(Key::Char('X'))));
+        let finished = space.finish();
+        core.borrow_mut().app_mut().stop_sessions();
+        finished.unwrap();
+        let kept = std::fs::read_to_string(&state).unwrap_or_default();
+        assert!(kept.contains("Xone"), "the edit is on disk: {kept}");
+    }
+
     #[test]
     fn a_workspace_behind_resized_gets_a_frame_at_its_new_size() {
         let dir = tempfile::tempdir().unwrap();

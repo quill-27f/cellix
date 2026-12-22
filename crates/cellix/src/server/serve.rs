@@ -6,7 +6,7 @@
 //! nothing asked of it is under way and nothing it looks after runs, writing the workspace's
 //! state first; and on `Shutdown`, SIGTERM or SIGINT, writing it as well.
 
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -146,6 +146,7 @@ pub fn run_after(root: &Path, wait: Option<Duration>) -> io::Result<()> {
     };
     let (desk, start_desk) = crate::broker::desk(&root, Some(views), stop.clone())?;
     let showing = desk.showing.clone();
+    let jobs = desk.jobs.clone();
     let held = crate::hold::folder_of(&root);
     let busy = {
         let (count, running) = (count.clone(), running.clone());
@@ -197,6 +198,7 @@ pub fn run_after(root: &Path, wait: Option<Duration>) -> io::Result<()> {
         || {
             let mut core = workspace(&root)?;
             core.showing = Some(showing);
+            core.jobs = Some(jobs);
             Ok(core)
         },
     );
@@ -507,26 +509,18 @@ pub fn reach_saying(
 /// retires a server whose program an upgrade took away. Says whether a server took it; a
 /// broker from before servers doesn't, and is signalled instead.
 pub fn step_down(root: &Path) -> bool {
-    shutdown(root, true)
+    step_down_saying(root) == Ending::Gone
 }
 
-/// What asking a server to end came to.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Asked {
-    /// It heard, and went: its end closed the connection.
-    Went,
-    /// It didn't answer, or didn't go in time.
-    Not,
-    /// Another process than the one meant listens on the socket now: nothing was asked of it.
-    Elsewhere,
-    /// It stays, as these would end with it, in the person's words (1.29): asked to keep its
-    /// sessions, it can't keep them.
-    Staying(Vec<String>),
+/// `step_down`, saying what came of it: a server that stays says why, and one that doesn't
+/// answer is told apart from both (Codex's recheck of #107, 14).
+pub fn step_down_saying(root: &Path) -> Ending {
+    shutdown(root, true, None)
 }
 
 /// `step_down`, of the server that is process `pid`: asked only on a connection whose other end
 /// is that process. A socket bound again by another server since is left alone.
-pub fn step_down_of(root: &Path, pid: u32) -> Asked {
+pub fn step_down_of(root: &Path, pid: u32) -> Ending {
     shutdown_at(
         &cellix_agent::socket_path(root),
         (true, false),
@@ -536,7 +530,7 @@ pub fn step_down_of(root: &Path, pid: u32) -> Asked {
 }
 
 /// `step_down_of`, ending what can't be kept, as the person said to once told what it is.
-pub fn step_down_ending_of(root: &Path, pid: u32) -> Asked {
+pub fn step_down_ending_of(root: &Path, pid: u32) -> Ending {
     shutdown_at(
         &cellix_agent::socket_path(root),
         (true, true),
@@ -546,18 +540,47 @@ pub fn step_down_ending_of(root: &Path, pid: u32) -> Asked {
 }
 
 /// Asks `root`'s server to end, and what runs in it, and waits for it to go: `cellix server
-/// stop`. Says whether a server took it.
-pub fn stop(root: &Path) -> bool {
-    shutdown(root, false)
+/// stop`. With `expect`, only while what it would end is what was listed under that token.
+pub fn stop(root: &Path, expect: Option<&str>) -> Ending {
+    shutdown(root, false, expect)
 }
 
-fn shutdown(root: &Path, keep_sessions: bool) -> bool {
-    shutdown_at(
+/// What came of asking a server to end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ending {
+    /// It took it and went.
+    Gone,
+    /// None answered as a server.
+    NotTaken,
+    /// It answered that it stays (`ServerMsg::NotStopped`): what it would end changed since it
+    /// was listed, or its unsaved edits couldn't be kept; or it can't check what it would end,
+    /// being from before it could, and wasn't asked.
+    Stays { changed: bool, why: String },
+    /// It took the request and said nothing more in time, or its connection closed without
+    /// its goodbye: never taken for gone (Codex's recheck of #107, 14).
+    Unanswered,
+    /// Another process than the one meant listens on the socket now: nothing was asked of it.
+    Elsewhere,
+    /// It stays, as these would end with it, in the person's words (1.29): asked to keep its
+    /// sessions, it can't keep them.
+    Staying(Vec<String>),
+}
+
+impl Ending {
+    /// Whether it went, as asked.
+    pub fn went(&self) -> bool {
+        *self == Ending::Gone
+    }
+}
+
+fn shutdown(root: &Path, keep_sessions: bool, expect: Option<&str>) -> Ending {
+    shutdown_checked(
         &cellix_agent::socket_path(root),
         (keep_sessions, false),
         None,
         GO,
-    ) == Asked::Went
+        expect,
+    )
 }
 
 /// How long a server that heard it's to end has to go: to write what it hadn't saved and leave.
@@ -578,21 +601,34 @@ fn shutdown_at(
     (keep_sessions, end_unheld): (bool, bool),
     meant: Option<u32>,
     go: Duration,
-) -> Asked {
+) -> Ending {
+    shutdown_checked(socket, (keep_sessions, end_unheld), meant, go, None)
+}
+
+/// `shutdown_at`, and with `expect`, only while what it would end is what was listed under
+/// that token, asked only of a server that checks it (Codex's recheck of #107, 11). Gone only
+/// once it says goodbye, or, from a server before goodbyes, closes the connection.
+fn shutdown_checked(
+    socket: &Path,
+    (keep_sessions, end_unheld): (bool, bool),
+    meant: Option<u32>,
+    go: Duration,
+    expect: Option<&str>,
+) -> Ending {
     let Ok(mut writer) = cellix_agent::route::connect_within(socket, ASK) else {
-        return Asked::Not;
+        return Ending::NotTaken;
     };
     if let Some(meant) = meant
         && cellix_agent::route::stream_peer(&writer) != Some(meant)
     {
-        return Asked::Elsewhere;
+        return Ending::Elsewhere;
     }
     let _ = writer.set_write_timeout(Some(ASK));
     if writeln!(writer, "{}", cellix_wire::GREETING).is_err() {
-        return Asked::Not;
+        return Ending::NotTaken;
     }
     let Ok(reader) = writer.try_clone() else {
-        return Asked::Not;
+        return Ending::NotTaken;
     };
     let _ = reader.set_read_timeout(Some(ASK));
     let hello = ClientMsg::Hello(cellix_wire::Hello {
@@ -604,15 +640,9 @@ fn shutdown_at(
         display: cellix_wire::Display::default(),
         caps: cellix_wire::Caps::default(),
     });
-    let shutdown = ClientMsg::Shutdown {
-        keep_sessions,
-        end_unheld,
-    };
-    let said = cellix_wire::write(&mut writer, &hello, false)
-        .and_then(|_| cellix_wire::write(&mut writer, &shutdown, false))
-        .and_then(|_| writer.flush());
+    let said = cellix_wire::write(&mut writer, &hello, false).and_then(|_| writer.flush());
     if said.is_err() {
-        return Asked::Not;
+        return Ending::NotTaken;
     }
     // One deadline for all of it, the answer's first frame too: read by read, a server
     // sending a little now and then held the asking for good (batch 5 review, 6).
@@ -621,36 +651,63 @@ fn shutdown_at(
         stream: reader,
         until,
     });
-    // Its answer to the hello says it's a server; a broker of before closes it unanswered.
-    let answered = match cellix_wire::read(&mut reader) {
-        Ok(cellix_wire::Incoming::Msg(payload)) => matches!(
-            cellix_wire::decode::<ServerMsg>(&payload),
-            Ok(ServerMsg::Welcome(_) | ServerMsg::Refused(_))
-        ),
-        _ => false,
+    // Its answer to the hello says it's a server, and which: a broker of before closes it
+    // unanswered. Only then is it asked, and only as it can be: a stop that names what it may
+    // end goes only to a server that checks that (Codex's recheck of #107, 11).
+    let minor = match cellix_wire::read(&mut reader) {
+        Ok(cellix_wire::Incoming::Msg(payload)) => match cellix_wire::decode::<ServerMsg>(&payload)
+        {
+            Ok(ServerMsg::Welcome(welcome)) => welcome.minor,
+            Ok(ServerMsg::Refused(refused)) => refused.minor,
+            _ => return Ending::NotTaken,
+        },
+        _ => return Ending::NotTaken,
     };
-    if !answered {
-        return Asked::Not;
+    let checked = minor >= cellix_wire::STOP_CHECKED_SINCE;
+    if expect.is_some() && !checked {
+        return Ending::Stays {
+            changed: false,
+            why: "its Cellix is older than this one and can't check what it would end: \
+                  restart it, then stop it"
+                .into(),
+        };
     }
-    // Then it goes: its end closes the connection. Only that says it went; or it says it
-    // stays, and why.
+    let shutdown = ClientMsg::Shutdown {
+        keep_sessions,
+        end_unheld,
+        expect: expect.map(str::to_string),
+    };
+    let asked = cellix_wire::write(&mut writer, &shutdown, false).and_then(|_| writer.flush());
+    if asked.is_err() {
+        return Ending::NotTaken;
+    }
+    // Then it says goodbye and goes, or says it stays. One from before goodbyes were said to
+    // the one asking only closed the connection.
     loop {
-        match reader.fill_buf() {
-            Ok([]) => return Asked::Went,
-            Ok(_) => {}
-            Err(e) if e.kind() == io::ErrorKind::ConnectionReset => return Asked::Went,
-            Err(_) => return Asked::Not,
-        }
         match cellix_wire::read(&mut reader) {
             Ok(cellix_wire::Incoming::Msg(payload)) => {
-                if let Ok(ServerMsg::Staying { ending }) = cellix_wire::decode(&payload) {
-                    return Asked::Staying(ending);
+                match cellix_wire::decode::<ServerMsg>(&payload) {
+                    Ok(ServerMsg::NotStopped { changed, why }) => {
+                        return Ending::Stays { changed, why };
+                    }
+                    // A server from 1.29 on, asked to keep sessions it can't, says what would
+                    // end, for the person to agree to (restart review, 3).
+                    Ok(ServerMsg::Staying { ending }) => return Ending::Staying(ending),
+                    Ok(ServerMsg::Bye { .. }) => return Ending::Gone,
+                    _ => {}
                 }
             }
-            Ok(cellix_wire::Incoming::Bytes(_)) => {}
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Asked::Went,
-            Err(e) if e.kind() == io::ErrorKind::ConnectionReset => return Asked::Went,
-            Err(_) => return Asked::Not,
+            Ok(_) => {}
+            Err(e)
+                if !checked
+                    && matches!(
+                        e.kind(),
+                        io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset
+                    ) =>
+            {
+                return Ending::Gone;
+            }
+            Err(_) => return Ending::Unanswered,
         }
     }
 }
@@ -690,6 +747,60 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
 
+    /// A stop that names what it may end goes only to a server that checks it, read from its
+    /// welcome first; and one that took the stop and said nothing more is never taken for
+    /// gone (Codex's recheck of #107, 11 and 14).
+    #[test]
+    fn a_stop_goes_only_where_its_checked_and_only_a_goodbye_is_gone() {
+        use cellix_wire::{ClientMsg, Incoming, STOP_CHECKED_SINCE, ServerMsg, Welcome};
+        use std::io::BufRead;
+        for minor in [STOP_CHECKED_SINCE - 1, STOP_CHECKED_SINCE] {
+            let dir = tempfile::tempdir_in("/tmp").unwrap();
+            let path = dir.path().join("s.sock");
+            let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+            let (asked, heard) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let _hello = cellix_wire::read(&mut reader);
+                let welcome = ServerMsg::Welcome(Welcome {
+                    major: cellix_wire::MAJOR,
+                    minor,
+                    version: "0.0.0".into(),
+                    runtime: "r".into(),
+                    view: 1,
+                    folder: "/".into(),
+                });
+                cellix_wire::write(&mut stream, &welcome, false).unwrap();
+                let wait = Some(Duration::from_secs(2));
+                reader.get_ref().set_read_timeout(wait).unwrap();
+                let stop = matches!(
+                    cellix_wire::read(&mut reader),
+                    Ok(Incoming::Msg(payload))
+                        if matches!(
+                            cellix_wire::decode::<ClientMsg>(&payload),
+                            Ok(ClientMsg::Shutdown { .. })
+                        )
+                );
+                let _ = asked.send(stop);
+                // Nothing more is said, and it doesn't go, past the asker's wait.
+                std::thread::sleep(super::ASK + Duration::from_secs(2));
+            });
+            let ending =
+                super::shutdown_checked(&path, (false, false), None, super::GO, Some("listed"));
+            let stop = heard.recv().unwrap();
+            if minor < STOP_CHECKED_SINCE {
+                assert!(!stop, "a server that can't check it isn't asked");
+                assert!(matches!(ending, super::Ending::Stays { .. }), "{ending:?}");
+            } else {
+                assert!(stop);
+                assert_eq!(ending, super::Ending::Unanswered);
+            }
+        }
+    }
+
     /// A step-down to a server that's hung with its backlog full gives up, rather than wait on
     /// the connection for good, as a connect there does on Linux.
     #[test]
@@ -715,7 +826,7 @@ mod tests {
         let stepped = heard
             .recv_timeout(Duration::from_secs(20))
             .expect("the step-down waited on its connection");
-        assert_eq!(stepped, super::Asked::Not);
+        assert!(!stepped.went(), "{stepped:?}");
         drop(listener);
     }
 
@@ -765,6 +876,9 @@ mod tests {
                 });
                 let _ = cellix_wire::write(&mut stream, &refused, false);
                 let _ = stream.flush();
+                // The request comes once it's answered, as a server's answer says how it can
+                // be asked: it's read, as a server reads it, before what the test does next.
+                while let Ok(1..) = stream.read(&mut chunk) {}
                 then(&mut stream);
             }
         });
@@ -820,7 +934,7 @@ mod tests {
         let (_dir, path, heard) = endpoint(|_| {});
         // The endpoint is this process; another is meant.
         let asked = super::shutdown_at(&path, (true, false), Some(1), Duration::from_secs(2));
-        assert_eq!(asked, super::Asked::Elsewhere);
+        assert_eq!(asked, super::Ending::Elsewhere);
         let got = heard.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(got.is_empty(), "it was sent {} bytes", got.len());
         // The one meant is asked.
@@ -831,7 +945,7 @@ mod tests {
             Some(std::process::id()),
             Duration::from_secs(2),
         );
-        assert_eq!(asked, super::Asked::Went);
+        assert_eq!(asked, super::Ending::Gone);
         assert!(
             !heard
                 .recv_timeout(Duration::from_secs(5))
@@ -860,7 +974,7 @@ mod tests {
         let (asked, took) = done
             .recv_timeout(Duration::from_secs(20))
             .expect("asking never gave up");
-        assert_eq!(asked, super::Asked::Not);
+        assert!(!asked.went(), "{asked:?}");
         assert!(took < Duration::from_secs(5), "{took:?}");
     }
 
@@ -904,7 +1018,7 @@ mod tests {
             let (asked, took) = done
                 .recv_timeout(Duration::from_secs(20))
                 .expect("asking never gave up");
-            assert_eq!(asked, super::Asked::Not);
+            assert!(!asked.went(), "{asked:?}");
             assert!(took < Duration::from_secs(5), "{took:?}");
         }
     }
@@ -917,10 +1031,10 @@ mod tests {
             std::thread::sleep(Duration::from_secs(5));
         });
         let asked = super::shutdown_at(&path, (true, false), None, Duration::from_secs(1));
-        assert_eq!(asked, super::Asked::Not);
+        assert!(!asked.went(), "{asked:?}");
         let (_dir, path, _heard) = endpoint(|_| {});
         let asked = super::shutdown_at(&path, (true, false), None, Duration::from_secs(2));
-        assert_eq!(asked, super::Asked::Went);
+        assert_eq!(asked, super::Ending::Gone);
     }
 
     /// Gone only when its lookup says it isn't there and the nearest folder above it is on the

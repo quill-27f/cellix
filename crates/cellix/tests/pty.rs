@@ -11318,6 +11318,74 @@ fn pty_a_slow_server_start_says_so_until_the_workspace_draws() {
     let _ = screen.wait_end();
 }
 
+/// Quitting the last terminal window on a folder asks nothing when nothing runs (#107): the
+/// window lets the workspace go, the idle server ends by itself, and the next window has the
+/// unsaved edit back, with Undo going on past it to what was saved and before.
+#[test]
+#[cfg(unix)]
+fn pty_quitting_the_last_window_keeps_unsaved_edits_and_undo_without_asking() {
+    let dir = project();
+    let file = dir.path().join("hello.txt");
+    let mut screen = server_window(dir.path(), (100, 30));
+    screen.wait_for("hello from a file");
+    screen.send(b"one ");
+    screen.wait_for("one hello from a file");
+    screen.send(b"\x13"); // Ctrl+S
+    let deadline = Instant::now() + WAIT;
+    while std::fs::read_to_string(&file).unwrap() != "one hello from a file\n" {
+        assert!(Instant::now() < deadline, "never saved");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    screen.send(b"two ");
+    screen.wait_for("one two hello from a file");
+    screen.send(b"\x11"); // Ctrl+Q
+    let status = screen.wait_end();
+    assert!(status.success(), "{status:?}\n{}", screen.story());
+    let story = String::from_utf8_lossy(&screen.raw.lock().unwrap()).into_owned();
+    assert!(!story.contains("Save changes"), "asked about saving");
+    let cli = |args: &[&str]| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"));
+        command
+            .arg("server")
+            .args(args)
+            .current_dir(dir.path())
+            .env("HOME", format!("{}/home", test_cache(dir.path())))
+            .env("XDG_CACHE_HOME", test_cache(dir.path()))
+            .env("CELLIX_APART", "session")
+            .stdin(std::process::Stdio::null());
+        command.output().unwrap()
+    };
+    // The server goes once nothing needs it, its edit kept.
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let listed = cli(&["ls", "--json"]);
+        let servers: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+        if servers.as_array().is_some_and(Vec::is_empty) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the server stayed: {servers}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "one hello from a file\n"
+    );
+
+    let mut again = server_window(dir.path(), (100, 30));
+    again.wait_for("one two hello from a file");
+    // A space ends a word's typing, so each word typed is two steps of Undo: the space,
+    // then the word.
+    again.send(b"\x1a\x1a"); // Ctrl+Z twice
+    again.wait_gone("two");
+    again.wait_for("one hello from a file");
+    // On past where it was saved, to what the file held before.
+    again.send(b"\x1a\x1a");
+    again.wait_gone("one");
+    again.wait_for("hello from a file");
+    again.close();
+    let _ = again.wait_end();
+}
+
 /// `cellix server restart` from another terminal: the window on the folder reconnects to the
 /// new server by itself, with its unsaved edit, and typing reaches it (#116).
 #[test]

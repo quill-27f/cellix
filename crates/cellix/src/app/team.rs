@@ -162,7 +162,7 @@ impl App {
             Note::Always { on } => {
                 if self.team.always != on {
                     self.team.always = on;
-                    self.keep_state();
+                    let _ = self.keep_state_said();
                 }
             }
         }
@@ -245,7 +245,9 @@ impl App {
                         target: WaitTarget::Session(session),
                     }),
                     Effect::Answered(key) => self.inbox.drop_key(&key),
-                    Effect::KeepAlways => self.keep_state(),
+                    Effect::KeepAlways => {
+                        let _ = self.keep_state_said();
+                    }
                     Effect::Launch(start) => {
                         let started = self.start_member(&start);
                         let name = start.name.clone();
@@ -1043,6 +1045,8 @@ mod tests {
             std::fs::set_permissions(&fake, mode).unwrap();
         }
         let mut app = App::new(dir.path().to_path_buf(), (240, 40));
+        // As a window on the folder reads what was kept before it writes.
+        app.restore_state();
         let fake = fake.display().to_string();
         app.agent_program = Some(fake.clone());
         app.team.quiet = Duration::from_millis(100);

@@ -20,7 +20,7 @@ use cellix_agent::team::{self, Answer, Asked, Call, Caller, Children, code};
 use cellix_agent::{AgentEvent, AgentState};
 use serde_json::{Value, json};
 
-use crate::dock::{BROWSER, Gone, Session};
+use crate::dock::{Gone, Session};
 use crate::hold::Member;
 
 /// How long after a person's last key in an agent a message to it waits.
@@ -770,7 +770,7 @@ impl Team {
         display: &str,
         argv: &[String],
     ) -> Option<Member> {
-        if display == crate::agents::SHELL.0 || display == BROWSER {
+        if display == crate::agents::SHELL.0 {
             return None;
         }
         let kind = match crate::agents::program_of(display) {

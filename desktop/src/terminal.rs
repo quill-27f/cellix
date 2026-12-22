@@ -333,11 +333,20 @@ pub(super) struct ClientState {
     pub has_jobs: bool,
     pub dirty: bool,
     pub quit_result: QuitResult,
+    /// How many other windows have the workspace open, as its server says (wire 1.25).
+    #[serde(default)]
+    pub others: usize,
 }
 
 #[derive(Default)]
 struct Snapshot {
     state: Option<ClientState>,
+    /// What Stop and Quit would end there, by name, and the token naming it, as the last
+    /// summary said (wire 1.34, #107).
+    stop: Option<(String, Vec<String>)>,
+    /// What a test's quit asked of the workspace: keep, and the token of what it may stop.
+    #[cfg(test)]
+    asked: Option<(bool, Option<String>)>,
     open_settings: bool,
     partial: Vec<u8>,
     items: Vec<crate::alerts::Item>,
@@ -372,6 +381,12 @@ impl alacritty_terminal::vte::Perform for Shape {
     }
 }
 
+/// What a workspace's Summary says Stop and Quit would end there, with its token.
+fn stop_of(summary: &cellix_wire::Summary) -> Option<(String, Vec<String>)> {
+    let token = summary.quit.stop.clone()?;
+    Some((token, summary.quit.ends.clone()))
+}
+
 /// The quit state a workspace's Summary carries, as Desktop's quit flow reads it.
 fn client_state_of(summary: &cellix_wire::Summary) -> ClientState {
     use cellix_wire::QuitResult as Wire;
@@ -380,6 +395,7 @@ fn client_state_of(summary: &cellix_wire::Summary) -> ClientState {
         can_keep: summary.quit.can_keep,
         has_jobs: summary.quit.has_jobs,
         dirty: summary.quit.dirty,
+        others: summary.others.len(),
         quit_result: match summary.quit.result {
             Wire::Pending => QuitResult::Pending,
             Wire::Cancelled => QuitResult::Cancelled,
@@ -761,6 +777,7 @@ impl Terminal {
         self.requested_copy = None;
         self.paste_events.pressed = None;
         self.inbox.state = None;
+        self.inbox.stop = None;
         self.inbox.pointer = Default::default();
         #[cfg(target_os = "macos")]
         let command = if matches!(self.recovery.profile, Profile::Ssh { .. })
@@ -917,6 +934,7 @@ impl Terminal {
         };
         self.recovery.wire = true;
         self.inbox.state = None;
+        self.inbox.stop = None;
         self.inbox.pointer = Default::default();
         self.fresh = false;
         self.paste_events.pressed = None;
@@ -1066,6 +1084,7 @@ impl Terminal {
         self.fresh = false;
         self.inbox.partial.clear();
         self.inbox.state = None;
+        self.inbox.stop = None;
         self.inbox.pointer = Default::default();
         self.offered = None;
         self.requested_copy = None;
@@ -1092,6 +1111,34 @@ impl Terminal {
     }
     pub(super) fn client_state(&self) -> Option<ClientState> {
         self.inbox.state
+    }
+    /// Whether it's a Cellix workspace's window, a terminal client or Desktop's own view,
+    /// rather than a plain terminal: a shell or a command.
+    pub(super) fn is_workspace(&self) -> bool {
+        self.client || self.view.is_some()
+    }
+    /// As if its server had said what Stop would end, for a picture of the question.
+    #[cfg(feature = "visual")]
+    pub(super) fn pretend_stop(&mut self, ends: &[&str]) {
+        let ends = ends.iter().map(|end| end.to_string()).collect();
+        self.inbox.stop = Some(("scene".into(), ends));
+    }
+    /// As if it were a workspace's window whose server had just sent `summary`.
+    #[cfg(test)]
+    pub(super) fn pretend_workspace(&mut self, summary: &cellix_wire::Summary) {
+        self.client = true;
+        self.fresh = true;
+        self.inbox.state = Some(client_state_of(summary));
+        self.inbox.stop = stop_of(summary);
+    }
+    #[cfg(test)]
+    pub(super) fn quit_asked(&self) -> Option<&(bool, Option<String>)> {
+        self.inbox.asked.as_ref()
+    }
+    /// What Stop and Quit would end in this workspace, and the token a Stop of it carries:
+    /// None where its server doesn't say (before 1.34).
+    pub(super) fn stop_shown(&self) -> Option<&(String, Vec<String>)> {
+        self.inbox.stop.as_ref()
     }
     pub(super) fn compass_state(&self) -> Option<bool> {
         self.client_state().filter(|_| self.live())?.compass
@@ -1185,18 +1232,26 @@ impl Terminal {
         })
     }
 
-    pub(super) fn request_quit(&mut self, keep: bool) -> bool {
+    /// Keep Running, or Stop: only what `shown` names, the token of what the question showed
+    /// it would end. Without one, the workspace asks itself (Codex's third look at #107, 6).
+    pub(super) fn request_quit(&mut self, keep: bool, shown: Option<&str>) -> bool {
+        #[cfg(test)]
+        {
+            self.inbox.asked = Some((keep, shown.map(str::to_owned)));
+        }
         if !self.live() || self.inbox.state.is_none() {
             return false;
         }
         let sent = if let Some(view) = &mut self.view {
             use cellix_wire::WireCommand;
-            view.send(&cellix_wire::ClientMsg::Command(if keep {
-                WireCommand::KeepRunning
-            } else {
-                WireCommand::Stop
+            view.send(&cellix_wire::ClientMsg::Command(match shown {
+                _ if keep => WireCommand::KeepRunning,
+                // Said only by a server of 1.34 or later, which knows it.
+                Some(token) => WireCommand::StopShown(token.to_string()),
+                None => WireCommand::RequestQuit,
             }))
         } else {
+            // The chord carries no token: the workspace asks before it stops what runs.
             let chord = if keep { b"\x1b[107;8u" } else { b"\x1b[113;8u" };
             self.session
                 .as_ref()
@@ -1754,6 +1809,7 @@ impl Terminal {
                 self.inbox.items = alerts_of(&summary);
                 self.inbox.at = Some(std::time::Instant::now());
                 self.inbox.state = Some(client_state_of(&summary));
+                self.inbox.stop = stop_of(&summary);
             }
             for heard in heard {
                 if let Some(generation) = generation {
@@ -5460,6 +5516,7 @@ fn desktop_reads_quit_compass_and_bounded_alerts_from_the_server_summary() {
             has_jobs: true,
             dirty: true,
             result: cellix_wire::QuitResult::Pending,
+            ..QuitState::default()
         },
         ..Summary::default()
     };

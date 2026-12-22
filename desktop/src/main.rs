@@ -365,6 +365,8 @@ struct Desktop {
     // A logout or shutdown quit is waiting for the editors' answers.
     system_quit: bool,
     remote: remote_sessions::Catalog,
+    /// Each machine's workspace servers, listed while its page is open (#107).
+    servers: servers::Servers,
     path: PathBuf,
     // A window opened from the terminal must leave the main window's
     // restore list and Keep Running state alone.
@@ -435,6 +437,7 @@ impl Desktop {
             running: discovery::Running::start(ctx),
             system_quit: false,
             remote: Default::default(),
+            servers: Default::default(),
             path,
             browser_window: browser.is_some(),
             restarting: Vec::new(),

@@ -21,6 +21,7 @@ pub mod compass_view;
 mod conflicts;
 mod context;
 mod dock;
+mod durable;
 mod editor;
 mod editorconfig;
 mod emoji;

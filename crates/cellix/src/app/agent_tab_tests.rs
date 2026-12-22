@@ -16,7 +16,9 @@ use crate::dock::Front;
 fn project() -> (TempDir, App) {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("alpha.txt"), "first line\n").unwrap();
-    let app = App::new(dir.path().to_path_buf(), (131, 30));
+    let mut app = App::new(dir.path().to_path_buf(), (131, 30));
+    // As a window on the folder reads what was kept before it writes.
+    app.restore_state();
     (dir, app)
 }
 
@@ -212,7 +214,7 @@ fn a_tabs_name_is_kept_for_the_next_run() {
     app.rejoin_sessions();
     assert_eq!(app.dock.sessions.len(), 1);
     app.dock.sessions[0].renamed = Some("refunds".into());
-    app.keep_state();
+    app.keep_state().unwrap();
     let mut next = App::new(dir.path().to_path_buf(), (130, 30));
     next.restore_state();
     next.rejoin_sessions();

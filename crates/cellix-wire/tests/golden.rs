@@ -272,6 +272,7 @@ fn restart_refused() -> Vec<Either> {
         Either::Client(ClientMsg::Shutdown {
             keep_sessions: true,
             end_unheld: false,
+            expect: None,
         }),
         Either::Server(ServerMsg::Staying {
             ending: vec![
@@ -282,6 +283,7 @@ fn restart_refused() -> Vec<Either> {
         Either::Client(ClientMsg::Shutdown {
             keep_sessions: true,
             end_unheld: true,
+            expect: None,
         }),
     ]
 }
@@ -1628,6 +1630,7 @@ fn the_encoding_of_the_golden_grid_is_unchanged() {
     replay(include_bytes!("golden/wire-1.31.bin"), true);
     replay(include_bytes!("golden/wire-1.32.bin"), true);
     replay(include_bytes!("golden/wire-1.33.bin"), true);
+    replay(include_bytes!("golden/wire-1.34.bin"), true);
     replay(include_bytes!("golden/wire-1.35.bin"), true);
     replay(include_bytes!("golden/wire-1.36.bin"), true);
     replay(include_bytes!("golden/wire-1.37.bin"), true);
@@ -2054,6 +2057,7 @@ fn a_shutdown_from_before_1_29_never_asks_to_end_what_cant_move() {
         ClientMsg::Shutdown {
             keep_sessions: true,
             end_unheld: false,
+            expect: None,
         }
     );
 

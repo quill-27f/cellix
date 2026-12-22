@@ -170,10 +170,17 @@ fn client_messages() -> Vec<ClientMsg> {
         ClientMsg::Shutdown {
             keep_sessions: true,
             end_unheld: false,
+            expect: None,
         },
         ClientMsg::Shutdown {
             keep_sessions: true,
             end_unheld: true,
+            expect: None,
+        },
+        ClientMsg::Shutdown {
+            keep_sessions: false,
+            end_unheld: false,
+            expect: Some("00c0ffee".into()),
         },
     ]
 }
@@ -206,6 +213,7 @@ fn summary() -> Summary {
             has_jobs: true,
             dirty: false,
             result: QuitResult::Pending,
+            ..QuitState::default()
         },
         compass: true,
         version: "0.37.0".into(),

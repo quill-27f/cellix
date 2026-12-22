@@ -110,6 +110,7 @@ pub(crate) fn desk(
         heard,
         views,
         showing: Default::default(),
+        jobs: Default::default(),
         stop,
     };
     let root = root.to_path_buf();

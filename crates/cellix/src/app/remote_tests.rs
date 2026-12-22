@@ -93,6 +93,8 @@ fn project() -> (TempDir, App) {
     app.side_path = Some(bin.into_os_string());
     let env = HashMap::from([("HOME".to_string(), home.display().to_string())]);
     app.remote.env = Some(env);
+    // As a window on the folder reads what was kept before it writes.
+    app.restore_state();
     (dir, app)
 }
 
@@ -453,7 +455,7 @@ fn a_remote_doc_is_read_through_its_mcp_server_and_opens_as_a_page() {
     );
 
     // The next run restores it as the tab it was, from the session, title and strip and all.
-    app.keep_state();
+    app.keep_state().unwrap();
     let mut again = App::new(dir.path().to_path_buf(), (210, 46));
     again.restore_state();
     let grid = screen(&again);
@@ -1127,7 +1129,7 @@ fn validate_on_a_draft_is_kept_through_sync_and_reopening_till_dismissed() {
         runs(dir.path()) == 4 && app.remote.reading.is_none()
     });
     assert!(screen(&app).text().contains("Holds up"));
-    app.keep_state();
+    app.keep_state().unwrap();
     let mut again = App::new(dir.path().to_path_buf(), (210, 46));
     again.restore_state();
     again.dock.open = true;
@@ -2170,7 +2172,7 @@ fn a_closed_remote_tab_stays_closed_after_a_restart() {
         "the other doc and the local file stay"
     );
 
-    app.keep_state();
+    app.keep_state().unwrap();
     drop(app);
     let mut again = App::new(root.clone(), (210, 46));
     again.side_path = Some(root.join("bin").into_os_string());
@@ -2238,7 +2240,7 @@ fn a_closed_remote_tab_stays_closed_after_a_restart() {
         again.run(Command::CloseTab);
     }
     assert!(again.editors.is_empty(), "no tabs at all");
-    again.keep_state();
+    again.keep_state().unwrap();
     drop(again);
     let mut third = App::new(root.clone(), (210, 46));
     third.restore_state();

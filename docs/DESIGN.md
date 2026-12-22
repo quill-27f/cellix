@@ -3087,7 +3087,96 @@ Each program in the side pane runs under a small host of its own: Cellix re-run 
 `cellix session-host`, which owns the PTY and a Unix socket and keeps recent output, in memory
 and in a log beside the socket. So Cellix can quit, or an SSH connection drop, and the next Cellix
 in that folder finds it with what it printed. Quitting offers Keep Running. A dropped connection
-keeps everything, since nobody can be asked. A host serves every Cellix that connects, as two
+keeps everything, since nobody can be asked. Closing or quitting a window lets its workspace go
+on, asking nothing (#107): its server keeps the unsaved edits, writes them with their undo
+beside the folder, and goes by itself once nothing runs in it, and the next window has them
+back with Undo going on past them. Only the last window on a workspace with agents or jobs
+running asks, Stop and Quit or Keep Running, and Stop asks about unsaved files too; with other
+windows on it, a window only lets go. A shell tab in Desktop still asks, as it ends with its
+window. What still runs is on Desktop's page for each machine, as `cellix server ls` lists it:
+each workspace server with its windows, what runs in it, its memory and CPU, Restart and Stop.
+Stop asks once, in its own row, where it would end an agent or close a window.
+
+Unsaved edits a window lets go of are kept only once their write is on disk: written to a
+fresh private file beside `state.json`, synced, renamed over it, the folder synced and the file
+read back, under the folder's lock, in a folder of its own that's never a link. There is one
+writer, `keep`: the tick writes what changed, by a mark that names each editor rather than its
+path; a release (a window letting go, `Shutdown`, Restart, the end of a run) always writes, and
+counts as kept only when what it read back holds every unsaved tab's whole text. A tab still
+loading, or one with no file, can't be, so the window keeps its question and the server stays,
+saying why, and a failed write is tried again each tick: a failure clears the mark, so a tick
+with nothing new writes again rather than take the last failure for kept. Only a process that read the folder's
+kept edits writes them: a `--wait` editor never does, and a `state.json` that can't be read is
+never taken for none. One that's damaged, or was kept for another folder, is moved aside under
+its own name first, and if that fails nothing is written over it, the read and the move under
+the one lock a write takes. Each write carries an id of its own, random, and names its folder
+and the folder's identity on disk as they were when the process opened it, not at write time; a
+write goes only over the copy whose id it last read or wrote, or onto none where it found none,
+under the lock. A copy with no id, as a Cellix before 0.40 writes, is known by its bytes: one
+that came where there was none, or changed since it was read, is another's. Where
+another wrote since, this one's copy is written beside it, `state.ours-*`, and said, so
+neither is lost and a server holding edits can still go. A copy beside is said again each time
+the folder's state is read, until it's moved, since the window that wrote it may go before
+anything is drawn. One
+that failed after its rename keeps its id as pending, so the copy is known as its own next time
+whether or not it could be read back. Whose a copy is is read on its own: one that can't say is
+no one's to open here. The kept state is read only from a plain file; a pipe there is never
+waited on.
+
+The server ends one way, `Core::leave`, whatever asks: a stop, a step down, a signal, its route
+letting go, its folder gone, the last client of a bridge. It ends only once what it holds is
+kept, as this process wrote it now, and nothing of its own would end with sessions kept; it
+says `Bye` only then. Otherwise it stays, says why once, and is asked again a second later; a
+refusal is never turned into an end. A folder gone ends what's idle in it, the server's own
+agents too, and then the server, once its edits are kept. While unsaved edits aren't on disk it counts as running,
+so its route doesn't idle it out. An upgrade's retire asks a server to step down and leaves one
+that stays, or doesn't answer, running; only a broker from before servers, which its peer
+check names, is signalled. One that said it would go is waited for and never signalled, since
+by the time it's slow its process id may be another program's. Once a window has let go, or the workspace's last quit is decided,
+nothing changes it, by keys or the state route alike: only a connection's own upkeep is taken. A window that let go stays let go until it's removed: it no longer counts
+as staying, and what it sends after is dropped. Putting them back reads each file's record on
+its own: a record whose bytes and name disagree, or whose path climbs out of the folder, or a
+file that can't be opened in a tab of its own, gone, a picture, already open, is kept aside,
+written again with the rest and put back when the file opens, whole. A record names the edits'
+base as the file was read or last saved, and a change on disk under them stays a conflict across
+restarts until a reload or save succeeds. Undo is checked both ways from the text before it's
+put back, and one that branched past its save comes back too.
+
+Stop ends only what was shown. The server tells its route what a stop ends, every program in
+its pane by an identity of its own and each window by its own, and `cellix server ls` gives a
+token for that; every stop carries one, the one the CLI's question showed or `--expect`'s, and
+the server checks it against what it holds as it's asked, answering `NotStopped`, staying, when
+it no longer matches or its unsaved edits couldn't be kept. A `Shutdown` that would stop work
+and names no token is refused; only a step down, which ends nothing, needs none. The CLI's
+question names the windows it closes too, and asks for those alone. Each window is told what
+Stop would end and its token (`QuitState.ends`, `stop`); Desktop's question lists it for each
+workspace, and its Stop sends that token back (`StopShown`), ended only if it still names what
+runs and which windows show it. The token is of that server alone, by a value each App
+makes as it starts, and names the windows elsewhere by their broker and ids, not only their
+count, so a server started again with the same jobs, or a window replaced by another, never
+takes a token shown for the one before. A Stop with no token, Desktop's chord included, asks in the
+workspace unless nothing would end. A quit from the system never stops what can't be kept: it
+asks a person and tells the system no. That holds for whatever a workspace names for Stop to
+end, a prompt shell with no host as much as a job; a workspace naming nothing, as a terminal
+beside it, ends unasked, so logout never waits on a dialog. A press in Desktop's question answers the question as it
+was drawn before the press: one changed in the update that takes the press is drawn again and
+the press dropped, so a token never goes for a list the person hadn't seen. A stop with a token is sent only to
+a server whose welcome says it checks one (wire 1.34), and only its `Bye` says it went: one that
+took it and said nothing more is never reported stopped. A step-down that keeps sessions refuses,
+naming them, while something runs in the server itself, which would end with it; Restart says
+the refusal's reason, and only a server that doesn't answer is ended by force. Desktop offers
+Stop only on a row with a token, and its second press holds only while the token is the same,
+showing everything it ends, wrapped, with the folder whole. A Stop agreed to in a quit's question
+holds for what the question showed when it was drawn, shells at their prompt named with it: a
+Cancel, a failed save, anything started or come since, and Quit asks again; with nothing busy
+by then, nothing is quit, and that's said.
+A server stops what runs for a quit itself, once: after the workspace is on disk, and only if
+what runs is still what ran when the quit was asked. An agent the route joined in between, or
+a write that failed, stops nothing; the quit is let go, the windows are told it was cancelled,
+and it isn't tried again unasked. A server's window whose Quit can't put what it leaves on disk
+stays and says so, stopping nothing; unsaved files are asked about first, as with no server.
+
+A host serves every Cellix that connects, as two
 computers on one machine; all see its output, and the program takes the size of whichever typed
 into it last, as tmux does. The program is told its socket (`CELLIX_HELD`), and an agent's hooks
 leave its own session id beside it.
@@ -4296,7 +4385,9 @@ training run shows in a shell. Frames become bitmaps on the `Grid`'s paint list 
 image, so a terminal without pictures falls back to the system browser.
 
 The browser button starts a fresh terminal. It drops a parent pane’s Pixel address
-and requests a separate page through the environment. The browser tab stays
+and requests a separate page through the environment. A tab is the browser only by how it was
+started, never by its name: a task the person called "Browser" is a task, listed by that name
+among what Stop and Quit end, opened beside the browser, and run again in its own tab. The browser tab stays
 open if the launcher is missing, fails to start or reports an error.
 An immediate exit before interaction also stays visible,
 even if the launcher drew a splash and reported success. The card shows the
@@ -4356,7 +4447,9 @@ With `CELLIX_SERVER=inproc` each terminal workspace runs a server in the window'
 process. The two sides exchange encoded messages through a pipe and share the wake
 for each half-second tick. When the workspace bar takes or gives a row, the window
 waits for a frame at the new size before showing the new layout. When a layer covers
-the workspace, the server draws just the status bar on a clear background.
+the workspace, the server draws just the status bar on a clear background. The server goes
+with the window: told to keep its sessions, it may refuse, for a program of its own or a write
+that failed, and still goes, so the window then has it write what it holds and says a failure.
 
 The App tests run on the state route too (#115 step 5). With
 `CELLIX_APP_ROUTE=state`, which `harness/x test-state` and CI's `app-state` job set,

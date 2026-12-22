@@ -318,13 +318,21 @@ fn in_process(
     if core.connect(Box::new(conn)).is_err() {
         return FAILED;
     }
+    let mut tried = None;
     loop {
         if core.step(Instant::now()).ended {
             return DETACHED;
         }
+        // It ends only once what it holds is on disk, as every server does (Codex's third look
+        // at #107, 1); until then it tries again, at most once a second.
         if core.clients() == 0 && !core.greeting_pending() {
-            core.shutdown(true, cellix_wire::ByeReason::Shutdown);
-            return DETACHED;
+            let due = tried.is_none_or(|at: Instant| at.elapsed() >= Duration::from_secs(1));
+            if due {
+                tried = Some(Instant::now());
+                if core.leave(true, cellix_wire::ByeReason::Shutdown).is_ok() {
+                    return DETACHED;
+                }
+            }
         }
         std::thread::sleep(Duration::from_millis(8));
     }

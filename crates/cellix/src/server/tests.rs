@@ -27,7 +27,9 @@ fn core() -> (tempfile::TempDir, Core) {
     let dir = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(dir.path()).unwrap();
     std::fs::write(root.join("notes.txt"), "one\n").unwrap();
-    let app = App::new(root, (80, 24));
+    let mut app = App::new(root, (80, 24));
+    // As a server's workspace reads what was kept before it writes (`serve::workspace`).
+    app.restore_state();
     (dir, Core::new(app, None))
 }
 
@@ -318,6 +320,7 @@ fn a_refused_client_may_still_ask_the_server_to_step_down() {
         .send(&ClientMsg::Shutdown {
             keep_sessions: true,
             end_unheld: false,
+            expect: None,
         })
         .unwrap();
     let step = core.step(Instant::now());
@@ -508,9 +511,8 @@ fn a_quit_question_follows_the_summary_that_sizes_its_window() {
     core.step(now);
     let mut held = Held::default();
     held.take(&mut client, true);
-    client
-        .send(&ClientMsg::Command(WireCommand::RequestQuit))
-        .unwrap();
+    // Stop asks about the unsaved file; a quit alone would let the workspace go (#107).
+    client.send(&ClientMsg::Command(WireCommand::Stop)).unwrap();
     core.step(now + FRAME_GAP);
     let mut pending = false;
     while let Some(msg) = client.try_recv() {
@@ -533,42 +535,735 @@ fn a_quit_question_follows_the_summary_that_sizes_its_window() {
 
 #[test]
 fn a_new_window_after_a_lost_quit_keeps_the_edits_without_the_question() {
+    // Only Stop asks about unsaved files now: a quit lets the workspace go with them (#107).
+    let quit = ClientMsg::Command(WireCommand::Stop);
+    let (_dir, mut core) = core();
+    let mut first = attach(&mut core, (100, 30));
+    let now = Instant::now();
+    first
+        .send(&ClientMsg::Command(WireCommand::OpenFile(
+            "notes.txt".into(),
+        )))
+        .unwrap();
+    first
+        .send(&ClientMsg::Input(cellix_wire::Input::Text("abc".into())))
+        .unwrap();
+    first.send(&quit).unwrap();
+    core.step(now);
+    let mut held = Held::default();
+    held.take(&mut first, true);
+    assert!(text_of(held.mirror.grid()).contains("Save changes"));
+    drop(first);
+    core.step(now + FRAME_GAP);
+    assert_eq!(core.clients(), 0);
+
+    let mut next = attach(&mut core, (100, 30));
+    let mut held = Held::default();
+    core.step(now + FRAME_GAP * 2);
+    held.take(&mut next, true);
+    let text = text_of(held.mirror.grid());
+    assert!(!text.contains("Save changes"), "{text}");
+    assert!(text.contains("abcone"), "{text}");
+    next.send(&quit).unwrap();
+    core.step(now + FRAME_GAP * 3);
+    held.take(&mut next, true);
+    assert!(text_of(held.mirror.grid()).contains("Save changes"));
+}
+
+/// The last window's quit lets the workspace go (#107): nothing is asked with nothing
+/// running, the server goes on, and its edits come back in the next server with their undo.
+#[test]
+fn the_last_window_lets_the_workspace_go_with_its_edits_and_their_undo() {
     for quit in [
         ctrl('q', false),
         ClientMsg::Command(WireCommand::RequestQuit),
+        ClientMsg::Command(WireCommand::KeepRunning),
     ] {
-        let (_dir, mut core) = core();
-        let mut first = attach(&mut core, (100, 30));
+        let (dir, mut core) = core();
+        let mut client = attach(&mut core, (100, 30));
         let now = Instant::now();
-        first
+        client
             .send(&ClientMsg::Command(WireCommand::OpenFile(
                 "notes.txt".into(),
             )))
             .unwrap();
-        first
-            .send(&ClientMsg::Input(cellix_wire::Input::Text("abc".into())))
+        for typed in ["a", "b"] {
+            client
+                .send(&ClientMsg::Input(cellix_wire::Input::Text(typed.into())))
+                .unwrap();
+            // Apart, so each is an undo of its own.
+            client.send(&ctrl('s', false)).unwrap();
+        }
+        client
+            .send(&ClientMsg::Input(cellix_wire::Input::Text("c".into())))
             .unwrap();
-        first.send(&quit).unwrap();
         core.step(now);
         let mut held = Held::default();
-        held.take(&mut first, true);
-        assert!(text_of(held.mirror.grid()).contains("Save changes"));
-        drop(first);
-        core.step(now + FRAME_GAP);
+        held.take(&mut client, true);
+        client.send(&quit).unwrap();
+        assert!(
+            !core.step(now + FRAME_GAP).ended,
+            "{quit:?} ended the server"
+        );
+        held.take(&mut client, true);
+        assert!(!core.app().asking(), "{quit:?} asked a question");
+        assert!(
+            held.said
+                .iter()
+                .any(|m| matches!(m, ServerMsg::Summary(s) if s.quit.result == QuitResult::Kept)),
+            "{quit:?} should release the window"
+        );
+        drop(client);
+        core.step(now + FRAME_GAP * 2);
         assert_eq!(core.clients(), 0);
+        // The folder's route lets an idle server go as nothing needs it.
+        core.leave(true, ByeReason::Shutdown).unwrap();
 
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join("notes.txt")).unwrap(),
+            "abone\n"
+        );
+        let mut app = App::new(root, (100, 30));
+        assert_eq!(app.restore_state(), 1);
+        let mut core = Core::new(app, None);
         let mut next = attach(&mut core, (100, 30));
         let mut held = Held::default();
-        core.step(now + FRAME_GAP * 2);
-        held.take(&mut next, true);
-        let text = text_of(held.mirror.grid());
-        assert!(!text.contains("Save changes"), "{text}");
-        assert!(text.contains("abcone"), "{text}");
-        next.send(&ctrl('q', false)).unwrap();
         core.step(now + FRAME_GAP * 3);
         held.take(&mut next, true);
-        assert!(text_of(held.mirror.grid()).contains("Save changes"));
+        assert!(text_of(held.mirror.grid()).contains("abcone"), "{quit:?}");
+        next.send(&ctrl('z', false)).unwrap();
+        core.step(now + FRAME_GAP * 4);
+        held.take(&mut next, true);
+        let text = text_of(held.mirror.grid());
+        assert!(
+            text.contains("abone") && !text.contains("abcone"),
+            "{quit:?}: undo goes on past the restart:\n{text}"
+        );
+        next.send(&ctrl('z', false)).unwrap();
+        core.step(now + FRAME_GAP * 5);
+        held.take(&mut next, true);
+        let text = text_of(held.mirror.grid());
+        assert!(text.contains("aone") && !text.contains("abone"), "{text}");
     }
+}
+
+/// The tabs and unsaved edits as the folder's `state.json` holds them.
+fn kept_text(root: &Path) -> String {
+    std::fs::read_to_string(crate::hold::folder_of(root).join("state.json")).unwrap_or_default()
+}
+
+/// A write of the unsaved edits that fails is tried again: until it's on disk the server
+/// stays for them and says so, and Quit asks about them rather than let them go. Once the
+/// write can be made, Quit lets go of them, and they come back (Codex on #107, 1).
+#[test]
+fn edits_that_couldnt_be_written_keep_the_server_and_the_question() {
+    let (dir, mut core) = core();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let mut client = attach(&mut core, (100, 30));
+    let mut held = Held::default();
+    let now = Instant::now();
+    client
+        .send(&ClientMsg::Command(WireCommand::OpenFile(
+            "notes.txt".into(),
+        )))
+        .unwrap();
+    client
+        .send(&ClientMsg::Input(cellix_wire::Input::Text("a".into())))
+        .unwrap();
+    core.step(now + TICK);
+    held.take(&mut client, true);
+    assert!(kept_text(&root).contains("aone"), "{}", kept_text(&root));
+
+    // Where state.json goes, a folder that can't be replaced.
+    let state = crate::hold::folder_of(&root).join("state.json");
+    std::fs::remove_file(&state).unwrap();
+    std::fs::create_dir(&state).unwrap();
+    std::fs::write(state.join("in the way"), "").unwrap();
+    client
+        .send(&ClientMsg::Input(cellix_wire::Input::Text("b".into())))
+        .unwrap();
+    core.step(now + TICK * 3);
+    held.take(&mut client, true);
+    assert!(core.running(), "the server stays for edits only it holds");
+    let text = text_of(held.mirror.grid());
+    assert!(text.contains("couldn't be kept"), "{text}");
+    client.send(&ctrl('q', false)).unwrap();
+    core.step(now + TICK * 4);
+    held.take(&mut client, true);
+    let released = |held: &Held| {
+        held.said
+            .iter()
+            .any(|m| matches!(m, ServerMsg::Summary(s) if s.quit.result == QuitResult::Kept))
+    };
+    assert!(
+        !released(&held),
+        "a quit never lets go of edits that aren't on disk"
+    );
+    let text = text_of(held.mirror.grid());
+    assert!(text.contains("Save changes"), "{text}");
+    // Asked to step down, as a restart asks, it says it stays and why, rather than go with
+    // the only copy (Codex on #107, 1): only the edits stand in its way.
+    let mut stopper = attach(&mut core, (80, 24));
+    stopper
+        .send(&ClientMsg::Shutdown {
+            keep_sessions: true,
+            end_unheld: false,
+            expect: None,
+        })
+        .unwrap();
+    assert!(!core.step(now + TICK * 4 + FRAME_GAP).ended);
+    let mut stopping = Held::default();
+    stopping.take(&mut stopper, true);
+    assert!(
+        stopping
+            .said
+            .iter()
+            .any(|m| matches!(m, ServerMsg::NotStopped { changed: false, .. })),
+        "{:?}",
+        stopping.said
+    );
+    drop(stopper);
+    client
+        .send(&ClientMsg::Input(cellix_wire::Input::Key {
+            key: cellix_wire::Key::Esc,
+            mods: cellix_wire::Mods::default(),
+            repeat: false,
+        }))
+        .unwrap();
+    core.step(now + TICK * 5);
+    held.take(&mut client, true);
+
+    std::fs::remove_dir_all(&state).unwrap();
+    client.send(&ctrl('q', false)).unwrap();
+    core.step(now + TICK * 6);
+    held.take(&mut client, true);
+    assert!(released(&held), "kept on disk, the window lets go");
+    assert!(!core.running(), "nothing left for the server to hold");
+    drop(client);
+    core.step(now + TICK * 7);
+    core.leave(true, ByeReason::Shutdown).unwrap();
+    let mut app = App::new(root, (100, 30));
+    assert_eq!(app.restore_state(), 1);
+    assert!(app.active_text().unwrap().contains("abone"));
+}
+
+/// Two windows quitting at once: the second is the last, so it keeps the edits on disk
+/// before it lets go, rather than both letting go of edits only memory holds (Codex on #107,
+/// 3).
+#[test]
+fn two_windows_quitting_at_once_keep_the_edits_on_disk() {
+    let (dir, mut core) = core();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let mut a = attach(&mut core, (80, 24));
+    let mut b = attach(&mut core, (80, 24));
+    let now = Instant::now();
+    a.send(&ClientMsg::Command(WireCommand::OpenFile(
+        "notes.txt".into(),
+    )))
+    .unwrap();
+    core.step(now);
+    // Typed and both quit between ticks: no tick writes it.
+    a.send(&ClientMsg::Input(cellix_wire::Input::Text("abc".into())))
+        .unwrap();
+    a.send(&ctrl('q', false)).unwrap();
+    b.send(&ctrl('q', false)).unwrap();
+    core.step(now + FRAME_GAP);
+    let (mut left, mut right) = (Held::default(), Held::default());
+    left.take(&mut a, true);
+    right.take(&mut b, true);
+    let released = |held: &Held| {
+        held.said
+            .iter()
+            .any(|m| matches!(m, ServerMsg::Summary(s) if s.quit.result == QuitResult::Kept))
+    };
+    assert!(released(&left) && released(&right));
+    assert!(
+        kept_text(&root).contains("abcone"),
+        "the last to go kept the edits: {}",
+        kept_text(&root)
+    );
+}
+
+/// Two windows quitting at once while a job runs: the first lets go, and the second, the
+/// last, asks about the job as a window alone would, rather than both let go unasked (Codex
+/// on #107, 3).
+#[cfg(unix)]
+#[test]
+fn two_windows_quitting_at_once_with_a_job_leave_the_last_to_ask() {
+    for quit in [
+        ctrl('q', false),
+        ClientMsg::Command(WireCommand::RequestQuit),
+    ] {
+        let (dir, mut core) = core();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let argv = ["sh", "-c", "sleep 30"].map(String::from);
+        core.app_mut().start_session("Stand-in", &argv, &[], &root);
+        let mut a = attach(&mut core, (80, 24));
+        let mut b = attach(&mut core, (80, 24));
+        let now = Instant::now();
+        core.step(now);
+        a.send(&quit).unwrap();
+        b.send(&quit).unwrap();
+        core.step(now + FRAME_GAP);
+        let (mut left, mut right) = (Held::default(), Held::default());
+        left.take(&mut a, true);
+        right.take(&mut b, true);
+        let released = |held: &Held| {
+            held.said
+                .iter()
+                .any(|m| matches!(m, ServerMsg::Summary(s) if s.quit.result == QuitResult::Kept))
+        };
+        assert!(released(&left), "{quit:?}: the first lets go");
+        assert!(
+            !released(&right),
+            "{quit:?}: the last doesn't let go unasked"
+        );
+        assert!(core.app().asking(), "{quit:?}: it's asked about the job");
+    }
+}
+
+/// Whether a window was told it's let go, with its edits kept.
+fn released(held: &Held) -> bool {
+    held.said
+        .iter()
+        .any(|m| matches!(m, ServerMsg::Summary(s) if s.quit.result == QuitResult::Kept))
+}
+
+/// A quit, or a stop, writes the edits again whatever a tick wrote before: what was written
+/// may be gone since, and the only copy would go with the server (Codex's recheck of #107, 1).
+#[test]
+fn letting_go_writes_the_edits_again_whatever_was_written_before() {
+    for stop in [false, true] {
+        let (dir, mut core) = core();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let mut client = attach(&mut core, (100, 30));
+        let mut held = Held::default();
+        let now = Instant::now();
+        client
+            .send(&ClientMsg::Command(WireCommand::OpenFile(
+                "notes.txt".into(),
+            )))
+            .unwrap();
+        client
+            .send(&ClientMsg::Input(cellix_wire::Input::Text("a".into())))
+            .unwrap();
+        core.step(now + TICK);
+        held.take(&mut client, true);
+        assert!(kept_text(&root).contains("aone"), "the tick wrote it");
+        std::fs::remove_file(crate::hold::folder_of(&root).join("state.json")).unwrap();
+        if stop {
+            // Stepping down, which names nothing it ends: a stop must name what it ends.
+            client
+                .send(&ClientMsg::Shutdown {
+                    keep_sessions: true,
+                    end_unheld: false,
+                    expect: None,
+                })
+                .unwrap();
+            assert!(core.step(now + TICK + FRAME_GAP).ended, "it steps down");
+        } else {
+            client.send(&ctrl('q', false)).unwrap();
+            core.step(now + TICK + FRAME_GAP);
+            held.take(&mut client, true);
+            assert!(released(&held));
+        }
+        assert!(
+            kept_text(&root).contains("aone"),
+            "stop {stop}: written again before letting go"
+        );
+    }
+}
+
+/// A file still loading when its edits would be let go can't be written whole: the window
+/// keeps its question, and the server stays (Codex's recheck of #107, 2).
+#[test]
+fn a_file_still_loading_keeps_the_question() {
+    let (dir, mut core) = core();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let mut client = attach(&mut core, (100, 30));
+    let mut held = Held::default();
+    let now = Instant::now();
+    client
+        .send(&ClientMsg::Command(WireCommand::OpenFile(
+            "notes.txt".into(),
+        )))
+        .unwrap();
+    client
+        .send(&ClientMsg::Input(cellix_wire::Input::Text("a".into())))
+        .unwrap();
+    core.step(now);
+    held.take(&mut client, true);
+    core.app_mut().pretend_still_loading();
+    client.send(&ctrl('q', false)).unwrap();
+    core.step(now + FRAME_GAP);
+    held.take(&mut client, true);
+    assert!(!released(&held), "never let go of what isn't whole on disk");
+    let mut stopper = attach(&mut core, (80, 24));
+    stopper
+        .send(&ClientMsg::Shutdown {
+            keep_sessions: true,
+            end_unheld: false,
+            expect: None,
+        })
+        .unwrap();
+    assert!(!core.step(now + FRAME_GAP * 2).ended, "the server stays");
+    let _ = root;
+}
+
+/// A window that quit while another stays is let go until it's gone: a quit from the other
+/// after a relay is the last, writing the edits or asking about a job, and what the first
+/// sends after its quit changes nothing (Codex's recheck of #107, 6).
+#[cfg(unix)]
+#[test]
+fn a_window_let_go_stays_let_go_until_its_gone() {
+    for job in [false, true] {
+        let (dir, mut core) = core();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        if job {
+            let argv = ["sh", "-c", "sleep 30"].map(String::from);
+            core.app_mut().start_session("Stand-in", &argv, &[], &root);
+        }
+        let mut a = attach(&mut core, (80, 24));
+        let mut b = attach(&mut core, (80, 24));
+        let now = Instant::now();
+        a.send(&ClientMsg::Command(WireCommand::OpenFile(
+            "notes.txt".into(),
+        )))
+        .unwrap();
+        core.step(now);
+        a.send(&ctrl('q', false)).unwrap();
+        // Sent after its quit, in the same step: taken from nothing.
+        a.send(&ClientMsg::Paste(cellix_wire::Paste::Text("zz".into())))
+            .unwrap();
+        core.step(now + FRAME_GAP);
+        let (mut left, mut right) = (Held::default(), Held::default());
+        left.take(&mut a, true);
+        right.take(&mut b, true);
+        assert!(released(&left), "job {job}: the first lets go");
+        // A relay later, with the first still connected, the other edits and quits.
+        b.send(&ClientMsg::Input(cellix_wire::Input::Text("b".into())))
+            .unwrap();
+        b.send(&ctrl('q', false)).unwrap();
+        core.step(now + FRAME_GAP * 2);
+        right.take(&mut b, true);
+        if job {
+            assert!(!released(&right), "the last doesn't let go unasked");
+            assert!(core.app().asking(), "it's asked about the job");
+        } else {
+            assert!(released(&right), "the last lets go");
+            let kept = kept_text(&root);
+            assert!(kept.contains("bone"), "the last wrote its edits: {kept}");
+            assert!(
+                !kept.contains("zz"),
+                "nothing after the first's quit: {kept}"
+            );
+        }
+    }
+}
+
+/// Asked to step down keeping its sessions, a server with work of its own, which would end
+/// with it, stays and says what (Codex's recheck of #107, 15): as 0.39's restart says it, what
+/// would end, for the person to agree to (1.29).
+#[cfg(unix)]
+#[test]
+fn a_step_down_never_ends_work_that_runs_in_the_server_itself() {
+    let (dir, mut core) = core();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let argv = ["sh", "-c", "sleep 30"].map(String::from);
+    core.app_mut().start_session("Stand-in", &argv, &[], &root);
+    let mut asker = attach(&mut core, (80, 24));
+    let now = Instant::now();
+    asker
+        .send(&ClientMsg::Shutdown {
+            keep_sessions: true,
+            end_unheld: false,
+            expect: None,
+        })
+        .unwrap();
+    assert!(!core.step(now).ended, "it stays");
+    let mut held = Held::default();
+    held.take(&mut asker, true);
+    assert!(
+        held.said.iter().any(|m| matches!(
+            m,
+            ServerMsg::Staying { ending } if ending.iter().any(|e| e.contains("Stand-in"))
+        )),
+        "{:?}",
+        held.said
+    );
+    // Agreed to, it ends them, as the person said.
+    asker
+        .send(&ClientMsg::Shutdown {
+            keep_sessions: true,
+            end_unheld: true,
+            expect: None,
+        })
+        .unwrap();
+    assert!(core.step(now).ended, "it went, as agreed");
+}
+
+/// A Desktop window, attached as Desktop attaches: its quit is Desktop's dialog.
+fn attach_desktop(core: &mut Core) -> ClientConn {
+    let (server, mut client) = Pipe::pair();
+    let mut said = hello(cellix_wire::MAJOR, None, (120, 30));
+    let ClientMsg::Hello(h) = &mut said else {
+        unreachable!()
+    };
+    h.client = ClientKind::Desktop;
+    h.display.tier = cellix_wire::Tier::Desktop;
+    client.send(&said).unwrap();
+    core.connect(server).unwrap();
+    client
+}
+
+/// What the last summary said Stop would end, and the token naming it.
+fn stop_shown(held: &Held) -> Option<(String, Vec<String>)> {
+    held.said.iter().rev().find_map(|m| match m {
+        ServerMsg::Summary(s) => Some((s.quit.stop.clone()?, s.quit.ends.clone())),
+        _ => None,
+    })
+}
+
+/// How many sessions in the side pane still run.
+fn still_running(core: &Core) -> usize {
+    core.app().stop_set().len()
+}
+
+/// A Stop chosen in Desktop's dialog ends what the dialog showed and nothing else: a job
+/// started since, or a window gone since, makes it refused; a Stop that
+/// names nothing asks rather than stop; one that names what runs now stops it, and nothing
+/// sent after it in the same breath is taken (Codex's third look at #107, 6 and 9).
+#[cfg(unix)]
+#[test]
+fn a_stop_from_desktop_ends_only_what_it_showed() {
+    let (dir, mut core) = core();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let argv = ["sh", "-c", "sleep 30"].map(String::from);
+    core.app_mut().start_session("first", &argv, &[], &root);
+    let mut desk = attach_desktop(&mut core);
+    let mut held = Held::default();
+    let mut now = Instant::now();
+    let mut step = |core: &mut Core, desk: &mut ClientConn, held: &mut Held| {
+        now += TICK;
+        let ended = core.step(now).ended;
+        held.take(desk, true);
+        ended
+    };
+    step(&mut core, &mut desk, &mut held);
+    let (token, ends) = stop_shown(&held).expect("Desktop is told what Stop ends");
+    assert_eq!(ends, ["first"]);
+
+    core.app_mut().start_session("second", &argv, &[], &root);
+    desk.send(&ClientMsg::Command(WireCommand::StopShown(token)))
+        .unwrap();
+    assert!(
+        !step(&mut core, &mut desk, &mut held),
+        "a job started since"
+    );
+    assert_eq!(still_running(&core), 2, "a job started since isn't stopped");
+    core.app_mut().drop_question_for_test();
+
+    desk.send(&ClientMsg::Command(WireCommand::Stop)).unwrap();
+    assert!(!step(&mut core, &mut desk, &mut held), "named nothing");
+    assert_eq!(
+        still_running(&core),
+        2,
+        "a Stop that names nothing stops nothing"
+    );
+    core.app_mut().drop_question_for_test();
+    core.app_mut().cancel_desktop_quit();
+
+    // A window there when it was shown, gone since: this one is now the last, and Stop would
+    // end the workspace for it, which wasn't what was shown. (While another stays, a Stop
+    // here only lets this window go.)
+    let others = |held: &Held| {
+        held.said.iter().rev().find_map(|m| match m {
+            ServerMsg::Summary(s) => Some(s.others.len()),
+            _ => None,
+        })
+    };
+    let other = attach(&mut core, (80, 24));
+    for _ in 0..50 {
+        if others(&held) == Some(1) {
+            break;
+        }
+        step(&mut core, &mut desk, &mut held);
+    }
+    assert_eq!(
+        others(&held),
+        Some(1),
+        "Desktop is told of the other window"
+    );
+    let (token, _) = stop_shown(&held).unwrap();
+    drop(other);
+    for _ in 0..50 {
+        if others(&held) == Some(0) {
+            break;
+        }
+        step(&mut core, &mut desk, &mut held);
+    }
+    assert_eq!(
+        others(&held),
+        Some(0),
+        "Desktop is told the other window went"
+    );
+    desk.send(&ClientMsg::Command(WireCommand::StopShown(token)))
+        .unwrap();
+    assert!(
+        !step(&mut core, &mut desk, &mut held),
+        "a window went since"
+    );
+    assert_eq!(still_running(&core), 2, "what's shown had another window");
+
+    // What it shows now, stopped; what came after the Stop isn't taken.
+    desk.send(&ClientMsg::Command(WireCommand::OpenFile(
+        "notes.txt".into(),
+    )))
+    .unwrap();
+    step(&mut core, &mut desk, &mut held);
+    step(&mut core, &mut desk, &mut held);
+    let (token, ends) = stop_shown(&held).unwrap();
+    assert_eq!(ends, ["first", "second"]);
+    desk.send(&ClientMsg::Command(WireCommand::StopShown(token)))
+        .unwrap();
+    desk.send(&ClientMsg::Input(cellix_wire::Input::Text("zz".into())))
+        .unwrap();
+    let mut ended = false;
+    for _ in 0..4 {
+        ended |= step(&mut core, &mut desk, &mut held);
+    }
+    assert!(ended, "what it showed is stopped");
+    assert!(!kept_text(&root).contains("zz"), "{}", kept_text(&root));
+}
+
+/// A stop that doesn't name what it ends ends nothing: the server says so and stays, with
+/// what runs in it (Codex's third look at #107, 8).
+#[cfg(unix)]
+#[test]
+fn a_stop_that_names_nothing_ends_nothing() {
+    let (dir, mut core) = core();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let argv = ["sh", "-c", "sleep 30"].map(String::from);
+    core.app_mut().start_session("Stand-in", &argv, &[], &root);
+    let mut asker = attach(&mut core, (80, 24));
+    asker
+        .send(&ClientMsg::Shutdown {
+            keep_sessions: false,
+            end_unheld: false,
+            expect: None,
+        })
+        .unwrap();
+    assert!(!core.step(Instant::now()).ended, "it stays");
+    let mut held = Held::default();
+    held.take(&mut asker, true);
+    assert!(
+        held.said
+            .iter()
+            .any(|m| matches!(m, ServerMsg::NotStopped { .. })),
+        "{:?}",
+        held.said
+    );
+    assert_eq!(still_running(&core), 1);
+    core.app_mut().stop_sessions();
+}
+
+/// The sessions that still run once a stop has had time to end them, by name.
+fn running_after_a_while(core: &mut Core) -> Vec<String> {
+    for _ in 0..20 {
+        core.app_mut().poll();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    core.app().stop_set()
+}
+
+/// A Stop agreed to in Desktop stops what it was agreed for once, after the workspace is on
+/// disk and a last look at what runs: an agent the route joined before the stop was settled
+/// isn't stopped by it, and nor is anything else then (Codex's fourth look at #107, 3).
+#[cfg(unix)]
+#[test]
+fn a_stop_never_stops_what_came_after_it_was_agreed() {
+    let (dir, mut core) = core();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let argv = ["sh", "-c", "sleep 30"].map(String::from);
+    core.app_mut().start_session("first", &argv, &[], &root);
+    let mut desk = attach_desktop(&mut core);
+    let mut held = Held::default();
+    let mut now = Instant::now();
+    now += TICK;
+    core.step(now);
+    held.take(&mut desk, true);
+    let (token, ends) = stop_shown(&held).expect("Desktop is told what Stop ends");
+    assert_eq!(ends, ["first"]);
+    // The Stop is heard, and a join the route passed on is taken before it's settled, as
+    // `serve` takes one in the same step.
+    let view = core.clients[0].view;
+    assert!(
+        core.app_mut()
+            .with_view(view, |app| app.request_desktop_quit(false, Some(&token)))
+    );
+    core.app_mut().start_session("joined", &argv, &[], &root);
+    now += TICK;
+    assert!(!core.step(now).ended, "what runs isn't what was agreed");
+    assert_eq!(
+        running_after_a_while(&mut core),
+        ["first", "joined"],
+        "nothing is stopped for a Stop that no longer holds"
+    );
+    assert!(!core.app().quit, "the quit is let go");
+    now += TICK;
+    assert!(!core.step(now).ended);
+    assert_eq!(running_after_a_while(&mut core).len(), 2);
+    core.app_mut().stop_sessions();
+}
+
+/// A Stop whose workspace can't be written stops nothing: the edits stay where they are, the
+/// windows are told it didn't happen, and it isn't tried again by itself, which would stop
+/// what runs with no one asked again (Codex's fourth look at #107, 3).
+#[cfg(unix)]
+#[test]
+fn a_stop_that_cant_keep_the_workspace_stops_nothing_and_is_let_go() {
+    let (dir, mut core) = core();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let argv = ["sh", "-c", "sleep 30"].map(String::from);
+    core.app_mut().start_session("first", &argv, &[], &root);
+    let mut desk = attach_desktop(&mut core);
+    let mut held = Held::default();
+    let mut now = Instant::now();
+    now += TICK;
+    core.step(now);
+    held.take(&mut desk, true);
+    let (token, _) = stop_shown(&held).unwrap();
+    // Something in the copy's place that can't be written over.
+    core.app_mut().keep_state().unwrap();
+    let file = crate::hold::folder_of(&root).join("state.json");
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    desk.send(&ClientMsg::Command(WireCommand::StopShown(token)))
+        .unwrap();
+    now += TICK;
+    assert!(!core.step(now).ended, "nothing written, nothing ended");
+    held.take(&mut desk, true);
+    assert!(
+        held.said
+            .iter()
+            .any(|m| matches!(m, ServerMsg::Summary(s) if s.quit.result == QuitResult::Cancelled)),
+        "Desktop is told the Stop didn't happen"
+    );
+    assert_eq!(
+        running_after_a_while(&mut core),
+        ["first"],
+        "nothing stopped"
+    );
+    assert!(!core.app().quit, "the quit is let go");
+    // Not tried again by itself, even once it could be written.
+    std::fs::remove_dir(&file).unwrap();
+    for _ in 0..3 {
+        now += TICK;
+        assert!(!core.step(now).ended);
+    }
+    assert_eq!(running_after_a_while(&mut core), ["first"]);
+    core.app_mut().stop_sessions();
 }
 
 #[test]
@@ -631,12 +1326,12 @@ fn quitting_one_of_two_clients_leaves_the_other_editing_the_same_file() {
         core.step(now + FRAME_GAP * 4);
         right.take(&mut b, true);
         assert!(text_of(right.mirror.grid()).contains("abczone"));
+        // The last window lets the workspace go too, its edits kept, asking nothing (#107).
         b.send(&ctrl('q', false)).unwrap();
         assert!(!core.step(now + FRAME_GAP * 5).ended);
-        assert!(
-            core.app().asking(),
-            "the last client must still answer the save question"
-        );
+        right.take(&mut b, true);
+        assert!(kept(&right), "{quit:?} should release the last window");
+        assert!(!core.app().asking());
     }
 }
 
@@ -728,9 +1423,7 @@ fn the_last_client_receives_the_quit_result_before_goodbye() {
     let mut held = Held::default();
     held.take(&mut client, true);
     held.said.clear();
-    client
-        .send(&ClientMsg::Command(WireCommand::RequestQuit))
-        .unwrap();
+    client.send(&ClientMsg::Command(WireCommand::Stop)).unwrap();
     assert!(core.step(now + FRAME_GAP).ended);
     held.take(&mut client, false);
     assert!(
@@ -2461,6 +3154,7 @@ fn a_connection_that_comes_as_its_server_ends_is_let_go_and_fails_nothing() {
         .send(&ClientMsg::Shutdown {
             keep_sessions: true,
             end_unheld: false,
+            expect: None,
         })
         .unwrap();
     core.connect(server).unwrap();

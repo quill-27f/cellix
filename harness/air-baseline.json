@@ -496,7 +496,7 @@
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
   },
   "19-dialog": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
     "'Full> {' right of a line": 2
   },
   "200-compass-side-untracked": {
@@ -778,7 +778,7 @@
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
   },
   "38-hover-dialog": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
     "'Full> {' right of a line": 2
   },
   "40-hover-find": {

@@ -122,6 +122,7 @@ mod worktree;
 mod zooming;
 
 use self::todos_form::TodoForm;
+use self::view::LetGo;
 pub use self::view::View;
 use crate::theme::Theme;
 use crate::threads::{self, Draft, Hit as ThreadHit};
@@ -2113,6 +2114,11 @@ pub struct App {
     dock: Dock,
     /// The user agreed to stop what's running, for this quit.
     stop_confirmed: bool,
+    /// What that agreement saw: the jobs running and the windows showing the workspace. Once
+    /// either changes it no longer holds, and Quit asks again (Codex on #107, 14).
+    stop_scope: Option<StopScope>,
+    /// What the Stop question showed, as it was drawn: what its answer agrees to.
+    stop_asked: Option<StopScope>,
     /// A build under way.
     build: Option<std::sync::mpsc::Receiver<Build>>,
     /// The file the build under way builds, as the status bar names it.
@@ -2219,9 +2225,33 @@ pub struct App {
     /// Stands in for asking the machine, in tests.
     #[cfg(test)]
     linger_answer: Option<bool>,
-    /// A mark of what was last written of the tabs and unsaved edits, so it's written when
-    /// it changes.
-    kept_state: std::cell::Cell<u64>,
+    /// A mark of what was last written of the tabs and unsaved edits, so a tick writes them
+    /// when they change. Set only once a write is confirmed on disk, and cleared when one
+    /// fails, so each tick writes until one is: a tick with nothing new never takes a failure
+    /// for kept (Codex's third look at #107, 3).
+    kept_state: std::cell::Cell<Option<u64>>,
+    /// The copy of `state.json` this process last read or wrote, which a write goes only over:
+    /// told apart by an id each copy is given, not by a count (#107; Codex's third look, 4).
+    /// None in a process that never writes it.
+    kept_base: RefCell<Option<KeptBase>>,
+    /// The folder as it was when this process read what was kept for it: what its writes say
+    /// they're for, whatever is at its name by then (Codex's third look at #107, 5).
+    kept_root: RefCell<Option<KeptOwner>>,
+    /// Where this process keeps its tabs and edits once another wrote `state.json` since: a
+    /// copy of its own beside it, never over theirs, so neither is lost.
+    kept_beside: RefCell<Option<PathBuf>>,
+    /// Why the kept tabs and edits couldn't be read or kept aside, when they couldn't: then
+    /// nothing here writes over them, and unsaved edits here aren't kept (Codex's recheck
+    /// of #107, 4).
+    kept_unread: RefCell<Option<String>>,
+    /// Why the tabs and unsaved edits couldn't be written last time, as last said.
+    pub(crate) unkept: std::cell::RefCell<Option<String>>,
+    /// Kept files whose edits couldn't be put back in their own tab, as the records were:
+    /// written again with the rest until the file opens, when they come back into it, so none
+    /// is lost or put over another buffer (Codex on #107, 6 to 8).
+    kept_aside: Vec<serde_json::Value>,
+    /// The kept tabs are being opened: an open puts nothing aside back by itself meanwhile.
+    restoring: bool,
     /// How many times the tabs and unsaved edits were gathered to be written.
     #[cfg(test)]
     state_copies: std::cell::Cell<usize>,
@@ -2351,6 +2381,13 @@ pub struct App {
     /// What the broker says of the other windows showing this workspace, in tests.
     #[cfg(test)]
     pub(crate) showing_answer: Option<(usize, usize)>,
+    /// What the broker names those windows by, in tests.
+    #[cfg(test)]
+    pub(crate) windows_answer: Option<String>,
+    /// What this App is apart from any other, a fresh one in a server started again included:
+    /// part of each Stop's token, as session ids start again with the process (Codex's r4
+    /// look at #107, 4).
+    incarnation: u64,
     /// Each transcript page made, by its file: the transcript it shows, and how long that was
     /// when the page was last written.
     transcript_pages: crate::transcript::Sources,
@@ -2427,6 +2464,13 @@ pub struct App {
     /// workspace server's state route and a state client's window (#115 step 5).
     #[cfg(test)]
     pub(crate) route: crate::server::state_harness::RouteCell,
+    /// Drawn by a workspace's server (`server::Core`), which ends what runs for a quit only
+    /// once the workspace is on disk, and only what ran when it was asked (Codex's fourth
+    /// look at #107, 3).
+    pub(crate) served: bool,
+    /// What ran when a served quit was asked, by `stop_members`: the server stops it only if
+    /// it's still what runs.
+    quit_members: Option<Vec<String>>,
 }
 
 impl App {
@@ -2506,7 +2550,14 @@ impl App {
             linger_command: vec!["loginctl".to_string(), "enable-linger".to_string()],
             #[cfg(test)]
             linger_answer: None,
-            kept_state: std::cell::Cell::new(0),
+            kept_state: std::cell::Cell::new(None),
+            kept_base: RefCell::new(None),
+            kept_root: RefCell::new(None),
+            kept_beside: RefCell::new(None),
+            kept_unread: RefCell::new(None),
+            unkept: std::cell::RefCell::new(None),
+            kept_aside: Vec::new(),
+            restoring: false,
             #[cfg(test)]
             state_copies: std::cell::Cell::new(0),
             kept_maximized: false,
@@ -2551,6 +2602,9 @@ impl App {
             codex_home: crate::transcript::codex_home().filter(|_| !cfg!(test)),
             #[cfg(test)]
             showing_answer: None,
+            #[cfg(test)]
+            windows_answer: None,
+            incarnation: incarnation(),
             transcript_pages: HashMap::new(),
             all_turns: None,
             source_search: None,
@@ -2623,6 +2677,8 @@ impl App {
             plan: None,
             dock: Dock::default(),
             stop_confirmed: false,
+            stop_scope: None,
+            stop_asked: None,
             build: None,
             building: String::new(),
             remove_after_build: Vec::new(),
@@ -2658,6 +2714,8 @@ impl App {
             quit: false,
             #[cfg(test)]
             route: crate::server::state_harness::RouteCell::from_env(),
+            served: false,
+            quit_members: None,
         };
         app.dock.docked = app.docked();
         app.agents.docked = app.docked();
@@ -3042,6 +3100,7 @@ impl App {
         self.load_committed(&mut editor);
         self.editors.push(editor);
         self.set_active(self.editors.len() - 1);
+        self.recover_aside(self.editors.len() - 1);
         self.workflow.recent.opened_file(path);
         self.attach_server(path);
         Ok(())
@@ -7149,7 +7208,12 @@ impl App {
             }
         }
         self.yield_to_hooks();
-        self.keep_state();
+        // A file kept aside that has finished loading takes its edits now (Codex's recheck of
+        // #107, 2).
+        for index in 0..self.editors.len() {
+            self.recover_aside(index);
+        }
+        let _ = self.keep_state_said();
         // An agent's answer, or a picture it has only now made, arrives between events.
         self.refresh_comment_pictures();
         if let Some(view) = &mut self.dock.pdf {
@@ -10158,14 +10222,177 @@ impl App {
 
     fn leave(&mut self, leaving: Leaving) {
         match leaving {
-            Leaving::Quit => self.quit_now(),
+            Leaving::Quit => self.quit_decided(),
             Leaving::CloseTab => self.close_tab(),
+        }
+    }
+
+    /// The unsaved files are answered for: quits, once what runs and what shows the workspace
+    /// are still what was agreed. A job started, or a window come, while the question was open
+    /// is asked about first (Codex on #107, 14).
+    fn quit_decided(&mut self) {
+        // Looked at again whatever runs now: a Stop agreed to for what's no longer so is
+        // forgotten, and then lets no window's quit end the workspace (Codex's recheck of
+        // #107, 13), nor quits for it, though nothing is busy now (its third look, 7).
+        if self.stop_lapsed() {
+            self.after_lapse();
+            return;
+        }
+        let agreed = self.stop_still_confirmed();
+        if !agreed && !self.dock.busy().is_empty() {
+            self.run(Command::Quit);
+            return;
+        }
+        if !agreed && self.detach_if_shared() {
+            return;
+        }
+        // A server's window lets the workspace go once its files are answered for, as a quit
+        // with nothing unsaved does, rather than end what runs (Codex's fourth look at #107, 2).
+        if !agreed {
+            match self.detach_served() {
+                LetGo::Done => return,
+                LetGo::Unkept => {
+                    self.quit_unkept();
+                    return;
+                }
+                LetGo::NotServed => {}
+            }
+        }
+        self.quit_now();
+    }
+
+    /// A served window's quit that couldn't put what it leaves on disk: nothing quits and
+    /// nothing stops, and it's said.
+    fn quit_unkept(&mut self) {
+        let why = self.unkept.borrow().clone().unwrap_or_default();
+        self.cancel_desktop_quit();
+        self.say(format!(
+            "Didn't quit: what this window leaves couldn't be kept on disk ({why}). Nothing \
+             was stopped; quit again once it can be"
+        ));
+    }
+
+    /// No question up, as if it had been answered elsewhere.
+    #[cfg(test)]
+    pub(crate) fn drop_question_for_test(&mut self) {
+        self.asking = None;
+    }
+
+    /// The tab in front as a file whose tail is still being read.
+    #[cfg(test)]
+    pub(crate) fn pretend_still_loading(&mut self) {
+        if let Some(editor) = self.editor_mut() {
+            editor.buffer.hold_tail_for_test();
+        }
+    }
+
+    /// What Stop and Quit ends, by name: every program in the side pane still running,
+    /// agents and jobs, under a host or the pane's own (Codex on #107, 12).
+    pub(crate) fn stop_set(&self) -> Vec<String> {
+        (self.dock.sessions.iter())
+            .filter(|s| !s.exited && !s.browser && !s.runs_on())
+            .map(|s| s.name.clone())
+            .collect()
+    }
+
+    /// Each of `stop_set` by an identity no other session has had in this process: a job
+    /// finished and another of its name started is another (Codex's recheck of #107, 10).
+    pub(crate) fn stop_members(&self) -> Vec<String> {
+        (self.dock.sessions.iter())
+            .filter(|s| !s.exited && !s.browser && !s.runs_on())
+            .map(|s| format!("s{}", s.local_id))
+            .collect()
+    }
+
+    /// What runs in this process itself rather than in a host of its own, as an ACP agent or
+    /// a terminal it owns: what ends with it, even when its sessions are kept.
+    pub(crate) fn unhosted(&self) -> Vec<String> {
+        (self.dock.sessions.iter())
+            .filter(|s| !s.exited && !s.browser && !s.can_outlive())
+            .map(|s| s.name.clone())
+            .collect()
+    }
+
+    /// Agrees to what Quit ends: what the question showed when it was drawn, or, for a
+    /// client's own Stop or Keep Running chosen without it, what there is as it arrives.
+    fn confirm_stop(&mut self) {
+        self.stop_confirmed = true;
+        let asked = self.stop_asked.take();
+        self.stop_scope = Some(asked.unwrap_or_else(|| self.stop_scope_now()));
+    }
+
+    /// Whether a Stop agreed to no longer holds, as what it would end changed: then it's
+    /// forgotten, and nothing is stopped for it (`after_lapse`). A Keep Running ends nothing,
+    /// so it never lapses here.
+    fn stop_lapsed(&mut self) -> bool {
+        self.stop_confirmed && !self.keep_running && !self.stop_still_confirmed()
+    }
+
+    /// After a Stop that lapsed: what's busy now is asked about; with nothing busy, nothing
+    /// is quit, and that's said, never a quit that ends what was never shown (Codex's third
+    /// look at #107, 7).
+    fn after_lapse(&mut self) {
+        if self.dock.busy().is_empty() {
+            self.say(
+                "What Stop would end changed since it was agreed to: nothing was stopped. Quit \
+                 again to choose",
+            );
+        } else {
+            self.run(Command::Quit);
+        }
+    }
+
+    /// Whether a Stop agreed to still holds: the same jobs run and the same windows show the
+    /// workspace. One that no longer does is forgotten.
+    fn stop_still_confirmed(&mut self) -> bool {
+        if !self.stop_confirmed {
+            return false;
+        }
+        if self.stop_scope.as_ref() == Some(&self.stop_scope_now()) {
+            return true;
+        }
+        self.stop_confirmed = false;
+        self.stop_scope = None;
+        self.keep_running = false;
+        false
+    }
+
+    /// What Stop and Quit would end, as this window is told it: what runs, by name, and the
+    /// token naming exactly that, which a Stop chosen from it carries back (Codex's third look
+    /// at #107, 6).
+    pub(crate) fn stop_shown(&self) -> (Vec<String>, String) {
+        use std::hash::{Hash, Hasher};
+        let scope = self.stop_scope_now();
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        scope.hash(&mut hash);
+        (self.stop_set(), format!("{:016x}", hash.finish()))
+    }
+
+    /// Everything Stop ends, each by its identity, shells at their prompt too, and the
+    /// windows showing the workspace: this server's others by theirs, and the count of those
+    /// elsewhere (Codex's recheck of #107, 13, and its third look, 6).
+    fn stop_scope_now(&self) -> StopScope {
+        let mut members = self.stop_members();
+        members.extend(self.other_views_staying_ids().map(|id| format!("v{id}")));
+        members.sort();
+        let here = self.other_views_staying();
+        let (elsewhere, named) = self.others_showing_named();
+        StopScope {
+            members,
+            windows: (here, elsewhere),
+            named,
+            incarnation: self.incarnation,
         }
     }
 
     fn choose(&mut self, choice: Choice) {
         match choice {
             Choice::Cancel => {
+                // A quit cancelled at any question leaves nothing agreed for the next one.
+                self.stop_confirmed = false;
+                self.stop_scope = None;
+                self.stop_asked = None;
+                self.keep_running = false;
                 #[cfg(unix)]
                 self.browser_question(browser_actions::terminal::Decision::Deny);
             }
@@ -10175,15 +10402,15 @@ impl App {
             Choice::Overwrite => self.write_file(),
             Choice::Reload => {
                 if let Some(editor) = self.editor_mut() {
-                    editor.conflict = false;
-                    let reloaded = editor.reload();
-                    if let Err(e) = reloaded {
-                        self.say(format!("Could not reload: {e}"));
+                    // The conflict stands until the file is read (Codex's recheck of #107, 9).
+                    match editor.reload() {
+                        Ok(()) => editor.conflict = false,
+                        Err(e) => self.say(format!("Could not reload: {e}")),
                     }
                 }
             }
             Choice::Stop => {
-                self.stop_confirmed = true;
+                self.confirm_stop();
                 self.run(Command::Quit);
             }
             Choice::ExportPdf(accepted) => self.export_pdf_with(accepted),
@@ -10203,7 +10430,7 @@ impl App {
             }
             Choice::KeepRunning => {
                 self.keep_running = true;
-                self.stop_confirmed = true;
+                self.confirm_stop();
                 self.run(Command::Quit);
             }
             Choice::CloseSession(id) => {
@@ -10217,7 +10444,14 @@ impl App {
             Choice::RunAnyway(task) => self.run_anyway(*task),
             Choice::Save(leaving) => match self.save_dirty(leaving == Leaving::CloseTab) {
                 Ok(()) => self.leave(leaving),
-                Err(error) => self.say(format!("Could not save: {error}")),
+                Err(error) => {
+                    if leaving == Leaving::Quit {
+                        self.stop_confirmed = false;
+                        self.stop_scope = None;
+                        self.keep_running = false;
+                    }
+                    self.say(format!("Could not save: {error}"));
+                }
             },
             Choice::Discard(leaving) => {
                 if leaving == Leaving::Quit {
@@ -12370,8 +12604,21 @@ impl App {
 
     pub fn run(&mut self, command: Command) {
         // Quit from a key, menu or palette belongs to this window while others remain.
-        if command == Command::Quit && self.detach_if_shared() {
-            return;
+        if command == Command::Quit {
+            if self.detach_if_shared() {
+                return;
+            }
+            match self.detach_served() {
+                LetGo::Done => return,
+                // Unsaved files are asked about as they'd be with no server; with none, a
+                // quit that can't keep what it leaves stops nothing (Codex's fourth look at
+                // #107, 2).
+                LetGo::Unkept if !self.editors.iter().any(|e| e.buffer.is_dirty()) => {
+                    self.quit_unkept();
+                    return;
+                }
+                LetGo::Unkept | LetGo::NotServed => {}
+            }
         }
         // Ctrl+Z with the comments in hand undoes their last action, not the document's.
         if command == Command::Undo && self.comments_have_undo() {
@@ -12423,7 +12670,8 @@ impl App {
         }
         let area = self.focused_area();
         match command {
-            Command::Quit if !self.stop_confirmed && !self.dock.busy().is_empty() => {
+            Command::Quit if self.stop_lapsed() => self.after_lapse(),
+            Command::Quit if !self.stop_still_confirmed() && !self.dock.busy().is_empty() => {
                 let can_keep = self.dock.sessions.iter().any(Session::can_outlive);
                 // Another window shows the same agents: closing this one leaves them there,
                 // and stopping them for it too is a choice of its own, never the first one.
@@ -12432,6 +12680,9 @@ impl App {
                 } else {
                     (0, 0)
                 };
+                // What it ends is what's there as the question is drawn: anything started or
+                // come after asks again (Codex's recheck of #107, 13).
+                self.stop_asked = Some(self.stop_scope_now());
                 if desktop + others > 0 {
                     self.put_question(Confirm {
                         title: if desktop > 0 {
@@ -13161,7 +13412,7 @@ impl App {
         let root = self.workspace.root().to_path_buf();
         self.browser_failure = None;
         self.browser_offer = false;
-        self.start_session(BROWSER, &argv, &[], &root);
+        self.start_browser(&argv, &root);
         self.dock.front == Front::Session
             && self.dock.session().is_some_and(|session| session.browser)
     }
@@ -13243,7 +13494,7 @@ impl App {
                     self.dock.close(old);
                 }
                 let root = self.workspace.root().to_path_buf();
-                self.start_session(BROWSER, &command, &[], &root);
+                self.start_browser(&command, &root);
                 match self.dock.session() {
                     Some(session) if session.browser && !session.exited => Ok(json!({})),
                     _ => Err("Cellix couldn't start terminal-browser in its side pane".into()),
@@ -13560,6 +13811,7 @@ impl App {
     }
 
     fn show_started_session(&mut self, name: &str, index: usize) {
+        let browser = self.dock.sessions.get(index).is_some_and(|s| s.browser);
         self.assign_started(index);
         self.dock.active = Some(index);
         self.dock.focused = true;
@@ -13568,17 +13820,46 @@ impl App {
         if !self.group_rects().is_empty() {
             self.fit_dock();
         }
-        if name != BROWSER {
+        if !browser {
             self.explain_pane(name);
         }
     }
 
-    fn start_session(&mut self, name: &str, argv: &[String], env: &[String], folder: &Path) {
+    pub(crate) fn start_session(
+        &mut self,
+        name: &str,
+        argv: &[String],
+        env: &[String],
+        folder: &Path,
+    ) {
+        self.start_session_as(name, false, argv, env, folder);
+    }
+
+    /// Starts the side pane's browser on `argv`: the tab that is the browser by how it was
+    /// started, not by its name.
+    fn start_browser(&mut self, argv: &[String], folder: &Path) {
+        self.start_session_as(BROWSER, true, argv, &[], folder);
+    }
+
+    fn start_session_as(
+        &mut self,
+        name: &str,
+        browser: bool,
+        argv: &[String],
+        env: &[String],
+        folder: &Path,
+    ) {
         self.dock.open = true;
-        let member = self.member_for(name, argv);
-        match self.spawn_session(name, argv, env, folder, member) {
+        // The browser is nobody's to message.
+        let member = (!browser).then(|| self.member_for(name, argv)).flatten();
+        let started = if browser {
+            self.spawn_browser(argv, folder)
+        } else {
+            self.spawn_session(name, argv, env, folder, member)
+        };
+        match started {
             Ok(index) => self.show_started_session(name, index),
-            Err(e) if name == BROWSER => {
+            Err(e) if browser => {
                 let address = argv.last().map(String::as_str).unwrap_or("about:blank");
                 self.keep_browser_failure(
                     address,
@@ -13587,6 +13868,36 @@ impl App {
             }
             Err(e) => self.say(format!("Could not start {name}: {e}")),
         }
+    }
+
+    /// What a tab of the side pane starts with on top of `env`: a member's name, and the
+    /// socket terminal-browser run there asks this window's pane through.
+    fn session_env(&self, env: &[String], member: Option<&crate::hold::Member>) -> Vec<String> {
+        let mut env = env.to_vec();
+        if let Some(member) = member {
+            let var = cellix_agent::team::NAME_VAR;
+            env.retain(|pair| !pair.starts_with(&format!("{var}=")));
+            env.push(format!("{var}={}", member.name));
+        }
+        // terminal-browser run here asks this window for its pane, not the terminal outside.
+        #[cfg(unix)]
+        if let Some(listener) = &self.browser_socket {
+            let var = crate::browser_socket::VAR;
+            env.retain(|pair| !pair.starts_with(&format!("{var}=")));
+            env.push(format!("{var}={}", listener.path().display()));
+        }
+        env
+    }
+
+    /// Starts the browser in a tab of the side pane and returns its tab. A browser has nothing
+    /// worth keeping, so it runs under no host.
+    fn spawn_browser(&mut self, argv: &[String], folder: &Path) -> io::Result<usize> {
+        let env = self.session_env(&[], None);
+        let size = self.session_size().unwrap_or((80, 24));
+        let session = Session::start_browser(argv, &env, folder, size, self.cell_size())?;
+        self.dock.sessions.push(session);
+        self.ask_about_logout();
+        Ok(self.dock.sessions.len() - 1)
     }
 
     /// Starts a program in a tab of the side pane, without bringing it to the front, and
@@ -13599,30 +13910,16 @@ impl App {
         folder: &Path,
         member: Option<crate::hold::Member>,
     ) -> io::Result<usize> {
-        let mut env = env.to_vec();
-        if let Some(member) = &member {
-            let var = cellix_agent::team::NAME_VAR;
-            env.retain(|pair| !pair.starts_with(&format!("{var}=")));
-            env.push(format!("{var}={}", member.name));
-        }
-        // terminal-browser run here asks this window for its pane, not the terminal outside.
-        #[cfg(unix)]
-        if let Some(listener) = &self.browser_socket {
-            let var = crate::browser_socket::VAR;
-            env.retain(|pair| !pair.starts_with(&format!("{var}=")));
-            env.push(format!("{var}={}", listener.path().display()));
-        }
+        let env = self.session_env(env, member.as_ref());
         let env = env.as_slice();
         let size = self.session_size().unwrap_or((80, 24));
-        // A browser has nothing worth keeping, and nothing else should end with Cellix.
-        // The program as it is now, should an upgrade have taken away the file this window
-        // was started from.
+        // Nothing else should end with Cellix. The program as it is now, should an upgrade
+        // have taken away the file this window was started from.
         let path = std::env::var_os("PATH").unwrap_or_default();
         let held = self
             .host_program
             .clone()
             .map(|program| crate::hold::own_program_from(program.clone(), &path).unwrap_or(program))
-            .filter(|_| name != BROWSER)
             .map(|program| {
                 let cell = self.cell_size();
                 let job = crate::hold::Job {
@@ -14247,7 +14544,9 @@ impl App {
         (hosted && !unhosted_job, busy, dirty)
     }
 
-    pub(crate) fn request_desktop_quit(&mut self, keep: bool) -> bool {
+    /// Desktop's Keep Running or Stop, chosen in its own question: Stop carries the token of
+    /// what that question showed, `shown` (`quit_choosing`).
+    pub(crate) fn request_desktop_quit(&mut self, keep: bool, shown: Option<&str>) -> bool {
         let (can_keep, has_jobs, _) = self.desktop_work();
         if !self.view.desktop
             || self.quit
@@ -14261,41 +14560,95 @@ impl App {
             return false;
         }
         // Desktop confirmed the fate of jobs only. Leave the save question to Cellix.
-        self.keep_running = keep;
+        self.quit_choosing(keep, shown)
+    }
+
+    /// A client's own Keep Running or Stop, chosen without this window's question: Keep
+    /// Running lets the workspace go on; Stop ends it, asking only about unsaved files, but
+    /// only what `shown` names, the token of what the client showed (`stop_shown`). One that
+    /// names something else is refused, saying so; one that names nothing is asked about here,
+    /// unless nothing would end (Codex's third look at #107, 6 and 8). Says whether it was
+    /// taken: quit, or asked about.
+    pub(crate) fn quit_choosing(&mut self, keep: bool, shown: Option<&str>) -> bool {
+        self.stop_asked = None;
+        if keep {
+            self.keep_running = true;
+            self.confirm_stop();
+            self.run(Command::Quit);
+            return true;
+        }
+        let now = self.stop_scope_now();
+        match shown {
+            Some(token) if token != self.stop_shown().1 => {
+                self.say("What Stop would end changed since it was shown: nothing was stopped");
+                return false;
+            }
+            None if !now.members.is_empty() => {
+                self.cancel_desktop_quit();
+                self.run(Command::Quit);
+                return true;
+            }
+            _ => {}
+        }
+        self.keep_running = false;
         self.stop_confirmed = true;
+        self.stop_scope = Some(now);
         self.run(Command::Quit);
         true
     }
 
     pub(crate) fn cancel_desktop_quit(&mut self) {
         self.stop_confirmed = false;
+        self.stop_scope = None;
         self.keep_running = false;
     }
 
-    /// Quits. What's in the side pane stops with it unless it was asked to stay.
+    /// Quits. What's in the side pane stops with it unless it was asked to stay. A server
+    /// stops it itself, after the workspace is on disk and only if it's still what runs then
+    /// (`server::Core`, `stop_for_quit`).
     fn quit_now(&mut self) {
         // Quitting starts nothing: a rerun that waits is dropped, and said to be (7c26929d
         // review, 2).
         self.drop_rerun();
         if !self.keep_running {
-            // An agent stopped by quitting is kept to be resumed next time, as one the
-            // machine's restart stopped is; one in a workspace closed on purpose isn't.
-            // What runs on, as what an earlier Cellix left, isn't stopped, so its record stays
-            // beside it to be joined again: kept aside, it was offered to be resumed while it
-            // still ran (9502151b review, 2).
-            if !self.closing_workspace {
-                for session in &self.dock.sessions {
-                    if !session.runs_on()
-                        && self.resumes_after_stop(session)
-                        && let Some(socket) = session.socket()
-                    {
-                        crate::hold::keep_to_resume(socket);
-                    }
-                }
+            if self.served {
+                self.quit_members = Some(self.stop_members());
+            } else {
+                self.stop_for_quit();
             }
-            self.dock.stop_all();
         }
         self.quit = true;
+    }
+
+    /// Whether what runs is still what ran when the served quit was asked.
+    pub(crate) fn quit_still_holds(&self) -> bool {
+        self.quit_members.as_ref() == Some(&self.stop_members())
+    }
+
+    /// A served quit that didn't happen: nothing of it is left to be done later.
+    pub(crate) fn quit_let_go(&mut self) {
+        self.quit = false;
+        self.quit_members = None;
+        self.cancel_desktop_quit();
+    }
+
+    /// What a quit that ends what runs does: an agent stopped by quitting is kept to be
+    /// resumed, unless its workspace was closed on purpose, and everything stops.
+    pub(crate) fn stop_for_quit(&mut self) {
+        // As one the machine's restart stopped is. What runs on, as what an earlier Cellix
+        // left, isn't stopped, so its record stays beside it to be joined again: kept aside, it
+        // was offered to be resumed while it still ran (9502151b review, 2).
+        if !self.closing_workspace {
+            for session in &self.dock.sessions {
+                if !session.runs_on()
+                    && self.resumes_after_stop(session)
+                    && let Some(socket) = session.socket()
+                {
+                    crate::hold::keep_to_resume(socket);
+                }
+            }
+        }
+        self.dock.stop_all();
     }
 
     /// Whether Stop and Quit keeps `session` to be resumed: an agent running under a host,
@@ -14320,20 +14673,26 @@ impl App {
     /// Desktop's, and the rest (terminals, an agent's own window). None where no broker
     /// answers, or one from before it counted them.
     fn others_showing(&self) -> (usize, usize) {
+        self.others_showing_named().0
+    }
+
+    /// `others_showing`, and what names them, where the broker says (`route::showing_named`).
+    fn others_showing_named(&self) -> ((usize, usize), Option<String>) {
         #[cfg(test)]
         if let Some(showing) = self.showing_answer {
-            return showing;
+            return (showing, self.windows_answer.clone());
         }
         #[cfg(unix)]
-        if let Some(showing) = cellix_agent::route::showing(self.workspace.root()) {
+        if let Some((showing, named)) = cellix_agent::route::showing_named(self.workspace.root()) {
             // This window is one of them.
-            return if self.view.desktop {
+            let counts = if self.view.desktop {
                 (showing.desktop.saturating_sub(1), showing.terminal)
             } else {
                 (showing.desktop, showing.terminal.saturating_sub(1))
             };
+            return (counts, named);
         }
-        (0, 0)
+        ((0, 0), None)
     }
 
     /// What quitting says while another window shows the same agents: that closing here
@@ -14356,12 +14715,31 @@ impl App {
         };
         let said = format!(
             "Close Here Only leaves {names} running {there}. Stop Everywhere stops {them} \
-             there too."
+             there too.{}",
+            self.shells_too()
         );
         match self.runs_on_detail() {
             Some(runs_on) => format!("{said} {runs_on}"),
             None => said,
         }
+    }
+
+    /// What Stop also closes beyond what's busy: the shells waiting at their prompt, said so
+    /// that what's agreed to is all it ends (Codex's recheck of #107, 13). Empty if none.
+    fn shells_too(&self) -> String {
+        let idle: Vec<&Session> = (self.dock.sessions.iter())
+            .filter(|s| !s.exited && !s.browser && !s.busy() && !s.runs_on())
+            .collect();
+        if idle.is_empty() {
+            return String::new();
+        }
+        let names = and_list(idle.iter().map(|s| s.name.as_str()));
+        let prompt = if idle.len() == 1 {
+            "its prompt"
+        } else {
+            "their prompts"
+        };
+        format!(" Stopping also closes {names}, waiting at {prompt}.")
     }
 
     /// What the dialog asking before quitting says: that Keep Running lets what's running go
@@ -14370,7 +14748,8 @@ impl App {
     /// are two things, and Stop read as forgetting them (a user who stopped to restart the
     /// machine). "Stops", not "ends", which read as ending the conversation.
     fn quit_detail(&self, can_keep: bool) -> String {
-        let said = self.quit_stops_detail(can_keep);
+        let said = format!("{}{}", self.quit_stops_detail(can_keep), self.shells_too());
+        let said = said.trim_start().to_string();
         match self.runs_on_detail() {
             Some(runs_on) if said.is_empty() => runs_on,
             Some(runs_on) => format!("{said} {runs_on}"),
@@ -20991,10 +21370,15 @@ impl App {
         }
     }
 
-    /// Writes comments into the `--wait` file. Called once, as the app exits.
+    /// Writes comments into the `--wait` file. Called once, as the app exits. Says why the
+    /// tabs and unsaved edits couldn't be kept, where they couldn't.
     pub fn finish(&self) -> io::Result<()> {
         self.keep_unsent();
-        self.keep_state();
+        // The last write, whatever the tick wrote before (Codex's recheck of #107, 1), by a
+        // process that writes them at all: a `--wait` editor doesn't (3).
+        if self.writes_state() || self.kept_unread.borrow().is_some() {
+            self.secure()?;
+        }
         let Some(path) = &self.wait_file else {
             return Ok(());
         };
@@ -21030,19 +21414,35 @@ impl App {
                 let (cursor, top) = editor
                     .restore_view
                     .unwrap_or((editor.selections.primary().head, editor.top));
+                // Undo goes on past a restart with the edits, unless the history is too
+                // long to write twice a second.
+                // Measured before it's copied, so one too long is never copied to find out.
+                let history = (unsaved.is_some() && editor.buffer.history_cost() <= KEPT_HISTORY)
+                    .then(|| editor.buffer.history());
+                let edited = unsaved.is_some();
                 Some(KeptFile {
                     path: self.relative(path),
+                    path_bytes: path_bytes(self.workspace.root(), path),
                     cursor,
                     top,
-                    // What the file held when the edits began, to tell if it changed since.
-                    base: unsaved.as_ref().and_then(|_| disk_hash(path)),
+                    // What the file held when the edits began: as it was read or last saved,
+                    // not as it is now, so a change on disk since is told next time (5).
+                    base: edited.then(|| editor.buffer.disk_hash()).flatten(),
+                    conflict: edited && (editor.conflict || editor.buffer.changed_on_disk()),
                     unsaved,
+                    history,
                     zoom: Some(editor.zoom_asked()).filter(|z| *z != crate::zoom::NORMAL),
                 })
             })
             .collect();
+        let owner = (self.kept_root.borrow().clone())
+            .unwrap_or_else(|| KeptOwner::of(self.workspace.root()));
         Kept {
+            id: None,
+            root: owner.root,
+            root_id: owner.root_id,
             files,
+            aside: self.kept_aside.clone(),
             active: (!self.editors.is_empty()).then(|| self.active()),
             pane: self.kept_pane(),
             emoji: self.emoji_used.iter().map(|e| e.to_string()).collect(),
@@ -21089,9 +21489,14 @@ impl App {
                 continue;
             };
             let unsaved = editor.buffer.is_dirty() && !self.thrown(editor);
-            let text = unsaved.then(|| editor.buffer.revision());
+            // The editor itself, not only its path: one closed and opened again at the same
+            // revision holds other text (Codex on #107, 2).
+            let text = unsaved.then(|| (editor.object, editor.buffer.revision()));
             let place = (editor.selections.primary().head, editor.top);
-            (path, place, text, editor.zoom_asked()).hash(&mut mark);
+            (path, place, text, editor.zoom_asked(), editor.conflict).hash(&mut mark);
+        }
+        for record in &self.kept_aside {
+            record.to_string().hash(&mut mark);
         }
         (self.editors.len(), self.active(), self.team.always).hash(&mut mark);
         self.emoji_used.hash(&mut mark);
@@ -21101,39 +21506,248 @@ impl App {
         mark.finish()
     }
 
-    /// Writes the open tabs and unsaved edits when they've changed since last time.
-    pub fn keep_state(&self) {
+    /// Writes the open tabs and unsaved edits when they've changed since the last write that
+    /// reached the disk: the tick's keeping, which a failure leaves to the next tick.
+    pub fn keep_state(&self) -> io::Result<()> {
+        self.keep(Keep::Tick)
+    }
+
+    /// Writes them now, whatever was written before, and says Ok only once the write is on
+    /// disk, read back, and holds every unsaved tab's whole text: what a window letting go,
+    /// or a server asked to end, needs before the edits are only on disk (Codex's recheck of
+    /// #107, 1 and 2).
+    pub(crate) fn secure(&self) -> io::Result<()> {
+        self.keep(Keep::Release)
+    }
+
+    /// Whether this process writes the workspace's kept tabs and edits: only one that read
+    /// them first, and could keep aside what it couldn't read. A `--wait` editor, or one that
+    /// found them unreadable, never writes over them (Codex's recheck of #107, 3 and 4).
+    pub(crate) fn writes_state(&self) -> bool {
+        self.kept_base.borrow().is_some()
+    }
+
+    /// The unsaved tabs a write can't hold whole: one still loading, or one with no file.
+    pub(super) fn unkeepable(&self) -> Vec<String> {
+        (self.editors.iter())
+            .filter(|e| e.buffer.is_dirty() && !self.thrown(e))
+            .filter(|e| e.buffer.incomplete() || e.buffer.path().is_none())
+            .map(|e| e.title())
+            .collect()
+    }
+
+    /// Writes the tabs and unsaved edits, over only the copy this process last read or wrote.
+    /// A tick skips it when nothing changed since a write that reached the disk; a release
+    /// never does. Says Ok only once every unsaved tab's whole text is on disk.
+    fn keep(&self, how: Keep) -> io::Result<()> {
+        let Some(base) = self.kept_base.borrow().clone() else {
+            // Kept tabs and edits that couldn't be read, or kept aside, are never written
+            // over; while that stands, unsaved edits here aren't kept.
+            let dirty = (self.editors.iter()).any(|e| e.buffer.is_dirty() && !self.thrown(e));
+            return match &*self.kept_unread.borrow() {
+                Some(why) if dirty => Err(io::Error::other(why.clone())),
+                _ => Ok(()),
+            };
+        };
+        let unkeepable = self.unkeepable();
+        let incomplete = || {
+            io::Error::other(format!(
+                "{} can't be written whole yet",
+                unkeepable.join(", ")
+            ))
+        };
         let mark = self.state_mark();
-        if self.kept_state.replace(mark) == mark {
-            return;
+        if how == Keep::Tick && self.kept_state.get() == Some(mark) {
+            return if unkeepable.is_empty() {
+                Ok(())
+            } else {
+                Err(incomplete())
+            };
         }
+        let written = self.write_state(&base);
+        self.kept_state.set(written.is_ok().then_some(mark));
+        written?;
+        if unkeepable.is_empty() {
+            Ok(())
+        } else {
+            Err(incomplete())
+        }
+    }
+
+    /// One write of the tabs and edits, under the folder's lock: only over the copy `base`
+    /// names, or none, and as a copy of a new id, read back before it counts.
+    fn write_state(&self, base: &KeptBase) -> io::Result<()> {
         #[cfg(test)]
         self.state_copies.set(self.state_copies.get() + 1);
-        let Ok(json) = serde_json::to_vec(&self.state()) else {
-            return;
-        };
         let file = self.state_file();
-        if let Some(folder) = file.parent() {
-            let _ = std::fs::create_dir_all(folder);
+        let _lock = crate::durable::lock(&file.with_extension("lock"))?;
+        // Nothing there, from the start or since, is this one's to write; something there
+        // that can't be read, or another's copy, is never written over.
+        if let Some(bytes) = crate::durable::read(&file)? {
+            let there = serde_json::from_slice::<KeptId>(&bytes)
+                .map_err(|_| {
+                    io::Error::other("the kept tabs and edits changed into what can't be read")
+                })?
+                .id;
+            if !base.holds(&bytes, &there) {
+                return self.keep_beside(&file);
+            }
         }
-        // Beside it and then renamed, so a crash mid-write leaves the last one whole.
-        let fresh = file.with_extension("json.new");
-        if private_write(&fresh, &json).is_ok() {
-            let _ = std::fs::rename(&fresh, &file);
+        let mut state = self.state();
+        let id = crate::durable::fresh_id()?;
+        state.id = Some(id.clone());
+        let json = serde_json::to_vec(&state).map_err(io::Error::other)?;
+        // Past its rename, the copy there may be this one, unconfirmed: it's known as this
+        // one's next time, whatever can be read now (Codex's recheck of #107, 5, and its third
+        // look).
+        *self.kept_base.borrow_mut() = Some(KeptBase {
+            last: base.last.clone(),
+            pending: Some(id.clone()),
+        });
+        let written = crate::durable::write(&file, &json);
+        let landed = written.is_ok()
+            || crate::durable::read(&file).ok().flatten().as_deref() == Some(json.as_slice());
+        if landed {
+            *self.kept_base.borrow_mut() = Some(KeptBase {
+                last: KeptCopy::Id(id),
+                pending: None,
+            });
         }
+        written
+    }
+
+    /// Writes the tabs and edits beside `state.json`, which another Cellix wrote since, under a
+    /// name of this process's own: theirs stays as it is, and these are on disk too, which is
+    /// said once. Read back before it counts.
+    fn keep_beside(&self, file: &Path) -> io::Result<()> {
+        let first = self.kept_beside.borrow().is_none();
+        let beside = (self.kept_beside.borrow().clone()).map_or_else(
+            || {
+                let id = crate::durable::fresh_id()?;
+                Ok::<_, io::Error>(file.with_file_name(format!("state.ours-{}.json", &id[..16])))
+            },
+            Ok,
+        )?;
+        let mut state = self.state();
+        state.id = Some(crate::durable::fresh_id()?);
+        let json = serde_json::to_vec(&state).map_err(io::Error::other)?;
+        crate::durable::write(&beside, &json)?;
+        if first {
+            self.say(format!(
+                "Another Cellix wrote this folder's tabs and edits since: these are kept at {}",
+                beside.display()
+            ));
+        }
+        *self.kept_beside.borrow_mut() = Some(beside);
+        Ok(())
     }
 
     /// Opens the tabs the last run here left, with their unsaved edits, and returns how many
     /// came back with edits. A file whose edits began before it changed on disk is marked, as
-    /// any file that changed under unsaved edits is.
+    /// any file that changed under unsaved edits is. Each record is read on its own: one that
+    /// can't be read, or whose file can't be opened in a tab of its own, is kept aside rather
+    /// than lost, and said (Codex on #107, 6 to 8).
     pub fn restore_state(&mut self) -> usize {
-        let kept = std::fs::read_to_string(self.state_file())
-            .ok()
-            .and_then(|text| serde_json::from_str::<Kept>(&text).ok());
-        let Some(state) = kept else {
+        let file = self.state_file();
+        let mut notes = Vec::new();
+        // The folder as it is now, opened: what this run's writes say they're for (Codex's
+        // third look at #107, 5).
+        *self.kept_root.borrow_mut() = Some(KeptOwner::of(self.workspace.root()));
+        // Read, and what can't be kept put aside, under the lock a write takes, so no write
+        // comes between (its 4). Without the lock nothing could be written anyway.
+        let lock = crate::durable::lock(&file.with_extension("lock"));
+        // This process writes them only once it has read them, or put aside what it couldn't:
+        // never over a copy it couldn't keep (Codex's recheck of #107, 3, 4 and 8).
+        let loaded = match crate::durable::read(&file) {
+            Ok(None) => {
+                *self.kept_base.borrow_mut() = Some(KeptBase::default());
+                None
+            }
+            Ok(Some(bytes)) => {
+                let loaded = KeptLoaded::parse(&bytes);
+                // Whose they are is read on its own: a copy whose other parts can't be read
+                // is still another folder's, and one that can't say is no one's to open here.
+                let theirs = !(loaded.owner.as_ref())
+                    .is_some_and(|owner| owner.of_workspace(self.workspace.root()));
+                if loaded.damaged || theirs {
+                    let why = if theirs { "other" } else { "unreadable" };
+                    let aside = (lock.as_ref())
+                        .map_err(|e| io::Error::new(e.kind(), e.to_string()))
+                        .and_then(|_| self.put_kept_aside(why));
+                    match aside {
+                        Ok(aside) => {
+                            *self.kept_base.borrow_mut() = Some(KeptBase::default());
+                            notes.push(if theirs {
+                                format!(
+                                    "The tabs and edits kept here were another folder's: they're \
+                                     kept at {}",
+                                    aside.display()
+                                )
+                            } else {
+                                format!(
+                                    "The tabs and edits kept last time couldn't all be read: \
+                                     they're kept at {}",
+                                    aside.display()
+                                )
+                            });
+                        }
+                        Err(error) => {
+                            *self.kept_unread.borrow_mut() = Some(format!(
+                                "the tabs and edits kept last time couldn't be kept aside: {error}"
+                            ));
+                            notes.push(format!(
+                                "The tabs and edits kept last time couldn't be kept aside \
+                                 ({error}): nothing here is written over them"
+                            ));
+                        }
+                    }
+                }
+                if theirs {
+                    None
+                } else {
+                    if !loaded.damaged {
+                        *self.kept_base.borrow_mut() = Some(KeptBase {
+                            last: KeptCopy::of(&bytes, loaded.id.clone()),
+                            pending: None,
+                        });
+                    }
+                    Some(loaded)
+                }
+            }
+            Err(error) => {
+                *self.kept_unread.borrow_mut() = Some(format!(
+                    "the tabs and edits kept last time can't be read: {error}"
+                ));
+                notes.push(format!(
+                    "The tabs and edits kept last time can't be read ({error}): nothing here is \
+                     written over them"
+                ));
+                None
+            }
+        };
+        drop(lock);
+        // Edits a release kept beside another's copy, said each time the folder opens until
+        // they're moved: the window that wrote them may have gone before it could say so
+        // (Codex's r4 look at #107, hardening).
+        notes.extend(kept_beside(&file).into_iter().map(|beside| {
+            format!(
+                "Tabs and edits kept beside another Cellix's are at {}",
+                beside.display()
+            )
+        }));
+        let Some(KeptLoaded {
+            kept: state,
+            records,
+            aside,
+            ..
+        }) = loaded
+        else {
             let default = self.library().default;
             if default > 0 {
                 self.dock.splits.initial = Some(default);
+            }
+            if !notes.is_empty() {
+                self.say(notes.join(". "));
             }
             // Nothing kept of the last run: no tabs are opened, remote docs' included. Their
             // cached reviews stay, to be opened on purpose.
@@ -21162,55 +21776,74 @@ impl App {
             .filter_map(|name| COMMANDS.iter().find(|(label, _)| goes_by(label, name)))
             .map(|(_, command)| *command)
             .collect();
-        let root = self.workspace.root().to_path_buf();
+        self.restoring = true;
         let mut unsaved = 0;
+        let mut undo_lost = 0;
+        let mut set_aside = Vec::new();
+        // Which tab each record became, by the record's place, so `active` still names the
+        // one in front when some didn't open.
         let mut opened = Vec::new();
-        for file in &state.files {
-            let path = root.join(&file.path);
-            if !path.is_file() {
-                continue;
-            }
-            // Recovering edits needs the full disk version for Undo,
-            // including when the edit deleted everything.
-            let result = if file.unsaved.is_some() {
-                self.open_file(&path, |_| Buffer::open(&path))
-            } else {
-                self.open(&path)
+        let earlier = std::mem::take(&mut self.kept_aside);
+        let count = records.len();
+        for (place, record) in records.into_iter().chain(earlier).chain(aside).enumerate() {
+            let put = KeptFile::read(&record).map(|(file, history_unread)| {
+                let put = self.put_back(&file);
+                (put, file, history_unread)
+            });
+            let index = match put {
+                Some((PutBack::Opened { index, edits, undo }, _, history_unread)) => {
+                    unsaved += usize::from(edits);
+                    undo_lost += usize::from(edits && (!undo || history_unread));
+                    Some(index)
+                }
+                Some((PutBack::Gone, ..)) => None,
+                Some((PutBack::Aside, file, _)) => {
+                    set_aside.push(file.path.clone());
+                    self.kept_aside.push(record);
+                    None
+                }
+                None => {
+                    set_aside.push(kept_name(&record));
+                    self.kept_aside.push(record);
+                    None
+                }
             };
-            if result.is_err() {
-                continue;
-            }
-            opened.push(self.active());
-            let Some(editor) = self.editor_mut() else {
-                continue;
-            };
-            if let Some(text) = &file.unsaved {
-                let changed = file.base.is_some() && disk_hash(&path) != file.base;
-                editor.buffer.restore_unsaved(&mut editor.selections, text);
-                editor.conflict |= changed;
-                unsaved += 1;
-            }
-            let length = editor.buffer.rope().len_chars();
-            editor.selections =
-                cellix_core::Selections::single(Selection::cursor(file.cursor.min(length)));
-            if let Some(zoom) = file.zoom {
-                editor.keep_zoom(zoom);
-            }
-            if editor.buffer.incomplete() {
-                editor.restore_view = Some((file.cursor, file.top));
-            } else {
-                editor.top = file.top;
+            if place < count {
+                opened.push(index);
             }
         }
+        self.restoring = false;
         // Remote docs come back as the tabs they were: the kept files name them like any
         // other, and one whose tab was closed stays closed. Its cached review, drafts and
         // comments stay for an intentional open; End Review is what takes them away.
-        if let Some(index) = state.active.and_then(|a| opened.get(a)) {
-            self.set_active(*index);
+        if let Some(index) = state.active.and_then(|a| opened.get(a).copied().flatten()) {
+            self.set_active(index);
         }
         // What came back is what's kept, so nothing is written until something changes.
-        self.kept_state.set(self.state_mark());
-        self.report_unsaved(unsaved);
+        self.kept_state.set(Some(self.state_mark()));
+        if unsaved > 0 {
+            let files = if unsaved == 1 { "file" } else { "files" };
+            let back = format!("Unsaved edits to {unsaved} {files} are back as you left them");
+            notes.insert(0, back);
+        }
+        if undo_lost > 0 {
+            let files = if undo_lost == 1 { "file" } else { "files" };
+            notes.push(format!(
+                "Undo for {undo_lost} {files} starts here: what led to the edits couldn't be kept"
+            ));
+        }
+        if !set_aside.is_empty() {
+            set_aside.sort();
+            set_aside.dedup();
+            notes.push(format!(
+                "Unsaved edits to {} couldn't be opened in their own tab: they're kept, and come \
+                 back when the file opens",
+                set_aside.join(", ")
+            ));
+        }
+        if !notes.is_empty() {
+            self.say(notes.join(". "));
+        }
         unsaved
     }
 
@@ -21221,6 +21854,130 @@ impl App {
                 "Unsaved edits to {unsaved} {files} are back as you left them"
             ));
         }
+    }
+
+    /// Opens one kept file in a tab of its own and puts back its edits, or says it couldn't.
+    /// Only a new text tab for that very file takes them: never one already open, a picture
+    /// shown beside, or another tab left in front (7).
+    fn put_back(&mut self, file: &KeptFile) -> PutBack {
+        let path = file.path_in(self.workspace.root());
+        let edits = file.unsaved.is_some();
+        if !path.is_file() {
+            return if edits { PutBack::Aside } else { PutBack::Gone };
+        }
+        let before = self.editors.len();
+        // Recovering edits needs the full disk version for Undo, including when the edit
+        // deleted everything.
+        let result = if edits {
+            self.open_file(&path, |_| Buffer::open(&path))
+        } else {
+            self.open(&path)
+        };
+        if result.is_err() {
+            return if edits { PutBack::Aside } else { PutBack::Gone };
+        }
+        let index = self.active();
+        let own = self
+            .editors
+            .get(index)
+            .is_some_and(|e| e.buffer.path() == Some(path.as_path()));
+        if !own {
+            return if edits { PutBack::Aside } else { PutBack::Gone };
+        }
+        let fresh = self.editors.len() == before + 1 && index == before;
+        let text_tab = self.editors[index].pdf.is_none() && !self.editors[index].buffer.read_only;
+        if edits && !(fresh && text_tab) {
+            return PutBack::Aside;
+        }
+        let undo = edits && self.put_unsaved(index, file);
+        let editor = &mut self.editors[index];
+        let length = editor.buffer.rope().len_chars();
+        editor.selections =
+            cellix_core::Selections::single(Selection::cursor(file.cursor.min(length)));
+        if let Some(zoom) = file.zoom {
+            editor.keep_zoom(zoom);
+        }
+        if editor.buffer.incomplete() {
+            editor.restore_view = Some((file.cursor, file.top));
+        } else {
+            editor.top = file.top;
+        }
+        PutBack::Opened { index, edits, undo }
+    }
+
+    /// Puts a kept file's unsaved edits into the tab at `index`, just opened on it, with their
+    /// Undo where it leads from what's on disk; says whether Undo came back. A file changed on
+    /// disk since the edits began, or one whose base isn't known, is a conflict, kept as one
+    /// until it's resolved (5).
+    fn put_unsaved(&mut self, index: usize, file: &KeptFile) -> bool {
+        let Some(text) = &file.unsaved else {
+            return false;
+        };
+        let path = file.path_in(self.workspace.root());
+        let changed = file.conflict || file.base.is_none() || disk_hash(&path) != file.base;
+        let editor = &mut self.editors[index];
+        // The history leads from the disk's text to the edits, or it isn't used.
+        let history = file.history.clone().filter(|_| !changed);
+        let restored = history.is_some_and(|history| {
+            editor
+                .buffer
+                .restore_history(&mut editor.selections, text, history)
+        });
+        if !restored {
+            editor.buffer.restore_unsaved(&mut editor.selections, text);
+        }
+        editor.buffer.set_disk_hash(file.base);
+        editor.conflict |= changed;
+        restored
+    }
+
+    /// A file just opened at `index` takes the edits kept aside for it, if there are any:
+    /// they began in it before it could be opened (6).
+    fn recover_aside(&mut self, index: usize) {
+        if self.restoring || self.kept_aside.is_empty() {
+            return;
+        }
+        let root = self.workspace.root().to_path_buf();
+        let Some(path) = self.editors.get(index).and_then(|e| e.buffer.path()) else {
+            return;
+        };
+        let path = path.to_path_buf();
+        let found = self.kept_aside.iter().position(|record| {
+            KeptFile::read(record)
+                .is_some_and(|(file, _)| file.unsaved.is_some() && file.path_in(&root) == path)
+        });
+        let Some(found) = found else {
+            return;
+        };
+        let editor = &self.editors[index];
+        // Only into the whole file: a part would make Undo lead back to that part alone.
+        let whole = !editor.buffer.incomplete();
+        if editor.pdf.is_some() || editor.buffer.read_only || editor.buffer.is_dirty() || !whole {
+            return;
+        }
+        let record = self.kept_aside.remove(found);
+        let Some((file, _)) = KeptFile::read(&record) else {
+            return;
+        };
+        self.put_unsaved(index, &file);
+        self.say(format!(
+            "Unsaved edits to {} kept from before are back",
+            file.path
+        ));
+    }
+
+    /// Moves a `state.json` that couldn't all be read, or was another folder's, out of the
+    /// way under a name of its own, before anything is written in its place: it's kept whole,
+    /// and nothing is written until it is (Codex's recheck of #107, 4 and 8). Under the lock
+    /// its reader holds.
+    fn put_kept_aside(&self, why: &str) -> io::Result<PathBuf> {
+        let file = self.state_file();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let aside = file.with_file_name(format!("state.{why}-{nanos:x}.json"));
+        std::fs::rename(&file, &aside)?;
+        Ok(aside)
     }
 
     /// The documents with Track Changes on, kept beside the project's sessions so it stays as
@@ -22058,7 +22815,6 @@ impl App {
         let Some(editor) = self.editor_mut() else {
             return;
         };
-        editor.conflict = false;
         // Open suggestions are saved as the marks that hold them, so whoever opens the file
         // next sees them too. Saying so keeps that from being a surprise.
         let open = if editor.rendered {
@@ -22066,7 +22822,12 @@ impl App {
         } else {
             0
         };
-        let note = match (editor.save(), open) {
+        let saved = editor.save();
+        // The conflict stands until the file is written (Codex's recheck of #107, 9).
+        if saved.is_ok() {
+            editor.conflict = false;
+        }
+        let note = match (saved, open) {
             (Ok(()), 0) => format!("Saved {}", editor.title()),
             (Ok(()), n) => format!(
                 "Saved {}, with {n} suggestion{} still open: {} in the file as marks until \
@@ -31082,7 +31843,24 @@ pub enum TileState {
 /// The open tabs and unsaved edits of a project, kept between runs.
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct Kept {
+    /// This copy's own id, new with each write: a writer goes only over the copy it last read
+    /// or wrote, so one that let the folder go never writes over what another wrote since
+    /// (#107; Codex's third look, 4). None from before ids.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+    /// The folder they were kept for, and its identity on disk: a copy that finds itself
+    /// beside another folder, or a folder put in this one's place, isn't put back into it
+    /// (Codex's recheck of #107, 8). None from before they were said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    root: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    root_id: Option<(u64, u64)>,
+    #[serde(default)]
     files: Vec<KeptFile>,
+    /// Records of files whose edits couldn't be put back in their own tab, as they were
+    /// read: kept until the file opens (Codex on #107, 6).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    aside: Vec<serde_json::Value>,
     /// Which of `files` was in front.
     active: Option<usize>,
     /// The side pane as it was left.
@@ -31097,6 +31875,287 @@ struct Kept {
     /// The person said agents here may start others without asking.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     agents_may_start: bool,
+}
+
+impl Kept {
+    /// Whether these were kept for `root` as it is now: the same folder by name and on disk.
+    #[cfg(test)]
+    fn of_workspace(&self, root: &Path) -> bool {
+        KeptOwner {
+            root: self.root.clone(),
+            root_id: self.root_id,
+        }
+        .of_workspace(root)
+    }
+}
+
+/// The folder kept edits are for: its name, and its identity on disk.
+#[derive(Clone, Debug, Default)]
+struct KeptOwner {
+    root: Option<String>,
+    root_id: Option<(u64, u64)>,
+}
+
+impl KeptOwner {
+    /// `root` as it is now.
+    fn of(root: &Path) -> Self {
+        Self {
+            root: Some(root.to_string_lossy().into_owned()),
+            root_id: folder_identity(root),
+        }
+    }
+
+    /// Who a kept copy says it's for, read from it alone: None if that can't be read, which
+    /// no folder takes for its own (Codex's third look at #107, 5).
+    fn read(whole: &serde_json::Map<String, serde_json::Value>) -> Option<Self> {
+        let root = match whole.get("root") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::String(root)) => Some(root.clone()),
+            Some(_) => return None,
+        };
+        let root_id = match whole.get("root_id") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(id) => Some(serde_json::from_value(id.clone()).ok()?),
+        };
+        Some(Self { root, root_id })
+    }
+
+    /// Whether these are `root` as it is now: the same folder by name, as it's written, and
+    /// on disk. None of either from before they were said.
+    fn of_workspace(&self, root: &Path) -> bool {
+        let named = (self.root.as_deref()).is_none_or(|kept| kept == root.to_string_lossy());
+        let same = self
+            .root_id
+            .is_none_or(|kept| folder_identity(root) == Some(kept));
+        named && same
+    }
+}
+
+/// The copies of the kept state a process wrote beside `file` where another had written since
+/// (`keep_beside`), oldest first.
+fn kept_beside(file: &Path) -> Vec<PathBuf> {
+    let Some(folder) = file.parent() else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut found: Vec<(std::time::SystemTime, PathBuf)> = entries
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            name.starts_with("state.ours-") && name.ends_with(".json")
+        })
+        .map(|entry| {
+            let when =
+                (entry.metadata().and_then(|m| m.modified())).unwrap_or(std::time::UNIX_EPOCH);
+            (when, entry.path())
+        })
+        .collect();
+    found.sort();
+    found.into_iter().map(|(_, path)| path).collect()
+}
+
+/// The copy of the kept state a process may write over.
+#[derive(Clone, Debug, Default)]
+struct KeptBase {
+    /// The copy it last read or wrote.
+    last: KeptCopy,
+    /// The id of a write of its own that went past its rename unconfirmed.
+    pending: Option<String>,
+}
+
+/// A copy of the kept state as a process last read or wrote it.
+#[derive(Clone, Debug, Default, PartialEq)]
+enum KeptCopy {
+    /// None was there.
+    #[default]
+    Absent,
+    /// One with this id.
+    Id(String),
+    /// One with no id, as a Cellix before 0.40 writes: known by its bytes, so another of its
+    /// writes since is never taken for it (Codex's r4 look at #107, 6).
+    Bytes(usize, u64),
+}
+
+impl KeptCopy {
+    fn of(bytes: &[u8], id: Option<String>) -> Self {
+        match id {
+            Some(id) => Self::Id(id),
+            None => {
+                use std::hash::{DefaultHasher, Hasher};
+                let mut digest = DefaultHasher::new();
+                digest.write(bytes);
+                Self::Bytes(bytes.len(), digest.finish())
+            }
+        }
+    }
+}
+
+impl KeptBase {
+    /// Whether the copy there, `bytes` whose id is `there`, is this process's to write over:
+    /// the one it last read or wrote, or a write of its own unconfirmed. Something there where
+    /// it found nothing is another's.
+    fn holds(&self, bytes: &[u8], there: &Option<String>) -> bool {
+        (there.is_some() && *there == self.pending)
+            || match &self.last {
+                KeptCopy::Absent => false,
+                last => *last == KeptCopy::of(bytes, there.clone()),
+            }
+    }
+}
+
+/// A folder's identity on disk, its device and inode, where the system has them.
+fn folder_identity(root: &Path) -> Option<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::metadata(root).ok()?;
+        Some((meta.dev(), meta.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = root;
+        None
+    }
+}
+
+/// A kept `state.json`, read a part at a time: each file's record on its own, so one that
+/// can't be read never takes the others with it (Codex on #107, 8).
+struct KeptLoaded {
+    id: Option<String>,
+    /// Whom it's for, read on its own.
+    owner: Option<KeptOwner>,
+    /// All but the files.
+    kept: Kept,
+    records: Vec<serde_json::Value>,
+    aside: Vec<serde_json::Value>,
+    /// Some of it couldn't be read: a copy is kept before it's written over.
+    damaged: bool,
+}
+
+impl KeptLoaded {
+    fn parse(bytes: &[u8]) -> Self {
+        let Ok(serde_json::Value::Object(mut whole)) = serde_json::from_slice(bytes) else {
+            // Whose it is can't be read either: it's put aside as one that couldn't be read,
+            // and nothing in it is opened.
+            return Self {
+                id: None,
+                owner: Some(KeptOwner::default()),
+                kept: Kept::default(),
+                records: Vec::new(),
+                aside: Vec::new(),
+                damaged: true,
+            };
+        };
+        let mut damaged = false;
+        let mut list = |name: &str| match whole.remove(name) {
+            Some(serde_json::Value::Array(records)) => records,
+            None => Vec::new(),
+            Some(_) => {
+                damaged = true;
+                Vec::new()
+            }
+        };
+        let (records, aside) = (list("files"), list("aside"));
+        let owner = KeptOwner::read(&whole);
+        let id = (whole.get("id").and_then(serde_json::Value::as_str)).map(String::from);
+        let kept =
+            serde_json::from_value::<Kept>(serde_json::Value::Object(whole)).unwrap_or_else(|_| {
+                damaged = true;
+                Kept::default()
+            });
+        Self {
+            id,
+            owner,
+            kept,
+            records,
+            aside,
+            damaged,
+        }
+    }
+}
+
+/// What a Stop was agreed to for: the jobs running, by name, and the windows showing the
+/// workspace, here and elsewhere, those elsewhere by what their broker names them, all of this
+/// App's and no other's.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct StopScope {
+    members: Vec<String>,
+    windows: (usize, (usize, usize)),
+    named: Option<String>,
+    incarnation: u64,
+}
+
+/// A value no other App has had, in this process or another: the process, the moment, and a
+/// count, hashed.
+fn incarnation() -> u64 {
+    use std::hash::{Hash, Hasher};
+    static MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    std::process::id().hash(&mut hash);
+    (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
+        .map_or(0, |d| d.as_nanos())
+        .hash(&mut hash);
+    MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        .hash(&mut hash);
+    hash.finish()
+}
+
+/// How a write of the kept tabs and edits goes: a tick's, which skips one that changed
+/// nothing, or a release's, which never does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Keep {
+    Tick,
+    Release,
+}
+
+/// What came of putting back one kept file.
+enum PutBack {
+    /// In its own tab at `index`, with its edits if it had any, and their Undo if `undo`.
+    Opened {
+        index: usize,
+        edits: bool,
+        undo: bool,
+    },
+    /// It had edits, and they're kept aside until the file opens.
+    Aside,
+    /// It had none, and there's nothing to open it in.
+    Gone,
+}
+
+/// What a kept record that couldn't be read is called when said: its path, if that much reads.
+fn kept_name(record: &serde_json::Value) -> String {
+    record
+        .get("path")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("a file")
+        .to_string()
+}
+
+/// A path under the project as its bytes, where its name isn't Unicode, so it's kept as it is
+/// rather than as a lookalike with stand-in characters (Codex on #107, 7).
+#[cfg(unix)]
+fn path_bytes(root: &Path, path: &Path) -> Option<Vec<u8>> {
+    use std::os::unix::ffi::OsStrExt;
+    let relative = path.strip_prefix(root).unwrap_or(path);
+    relative
+        .to_str()
+        .is_none()
+        .then(|| relative.as_os_str().as_bytes().to_vec())
+}
+
+#[cfg(not(unix))]
+fn path_bytes(_root: &Path, _path: &Path) -> Option<Vec<u8>> {
+    None
+}
+
+/// A copy's id alone, read before a write to see whether another wrote since.
+#[derive(serde::Deserialize)]
+struct KeptId {
+    #[serde(default)]
+    id: Option<String>,
 }
 
 /// The side pane's size and place as they were left, so it comes back the same.
@@ -31128,15 +32187,69 @@ struct KeptPane {
 struct KeptFile {
     /// From the project's root.
     path: String,
+    /// The same as bytes, where it isn't Unicode: `path` then only names it (`path_bytes`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    path_bytes: Option<Vec<u8>>,
     cursor: usize,
     top: usize,
     /// The text, when it had edits that weren't saved.
     unsaved: Option<String>,
-    /// What the file on disk held when they were kept.
+    /// Its undo and redo, with the unsaved text, so Undo goes on past a restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    history: Option<cellix_core::History>,
+    /// What the file on disk held when the edits began from it: as read or last saved.
     base: Option<u64>,
+    /// The file changed on disk under the edits, and that wasn't resolved.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    conflict: bool,
     /// The size its tab's words were zoomed to, in percent, when not their own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     zoom: Option<u16>,
+}
+
+impl KeptFile {
+    /// One record, read on its own: with its Undo if that reads, else with the text alone,
+    /// which `history_unread` says (8).
+    fn read(record: &serde_json::Value) -> Option<(Self, bool)> {
+        let (file, history_unread) = match serde_json::from_value::<Self>(record.clone()) {
+            Ok(file) => (file, false),
+            Err(_) => {
+                let mut bare = record.clone();
+                bare.as_object_mut()?.remove("history")?;
+                let file = serde_json::from_value::<Self>(bare).ok()?;
+                let history_unread = file.unsaved.is_some();
+                (file, history_unread)
+            }
+        };
+        file.names_one_place().then_some((file, history_unread))
+    }
+
+    /// Whether it names one file and only that: its bytes, where kept, are what its shown
+    /// path says, and a path in the folder never climbs out of it. One that doesn't is kept
+    /// aside, not opened (Codex's recheck of #107, 8). A tab of a file outside the folder is
+    /// kept by its whole path, on purpose.
+    fn names_one_place(&self) -> bool {
+        let shown = self
+            .path_bytes
+            .as_ref()
+            .is_none_or(|bytes| String::from_utf8_lossy(bytes) == self.path);
+        let path = Path::new(&self.path);
+        let inside = path.is_absolute()
+            || path
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)));
+        shown && inside
+    }
+
+    /// Where it is, under `root`.
+    fn path_in(&self, root: &Path) -> PathBuf {
+        #[cfg(unix)]
+        if let Some(bytes) = &self.path_bytes {
+            use std::os::unix::ffi::OsStrExt;
+            return root.join(std::ffi::OsStr::from_bytes(bytes));
+        }
+        root.join(&self.path)
+    }
 }
 
 /// What an agent's ask wants: a question to answer where its hook said it asks one, as
@@ -31152,33 +32265,14 @@ fn asked_kind(agent: &str, words: &str, acp: bool) -> crate::inbox::Kind {
     }
 }
 
-fn fnv_bytes(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf29ce484222325, |hash, byte| {
-        (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
-    })
-}
+/// The most characters of undo history kept for one file with its unsaved edits.
+const KEPT_HISTORY: usize = 4 << 20;
 
 /// What a file on disk holds, as a hash.
 fn disk_hash(path: &Path) -> Option<u64> {
-    std::fs::read(path).ok().map(|bytes| fnv_bytes(&bytes))
-}
-
-/// Writes a file only its owner can read: unsaved edits are as private as the files.
-fn private_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)?;
-        file.write_all(bytes)
-    }
-    #[cfg(not(unix))]
-    std::fs::write(path, bytes)
+    std::fs::read(path)
+        .ok()
+        .map(|bytes| cellix_core::content_hash(&bytes))
 }
 
 /// A button on the card of a session that stopped without finishing, and what it does.
@@ -31934,7 +33028,9 @@ mod tests {
         fs::write(dir.path().join("beta.rs"), "fn main() {}\n").unwrap();
         fs::create_dir(dir.path().join("src")).unwrap();
         fs::write(dir.path().join("src/lib.rs"), "pub fn x() {}\n").unwrap();
-        let app = App::new(dir.path().to_path_buf(), (100, 30));
+        let mut app = App::new(dir.path().to_path_buf(), (100, 30));
+        // As a window on the folder reads what was kept before it writes.
+        app.restore_state();
         (dir, app)
     }
 
@@ -33191,7 +34287,7 @@ mod tests {
             app.state().commands,
             ["Document: Toggle Spell Check", "View: Toggle Sidebar"]
         );
-        app.keep_state();
+        app.keep_state().unwrap();
         let mut next = App::new(dir.path().to_path_buf(), (100, 30));
         next.restore_state();
         next.run(Command::CommandPalette);
@@ -33327,7 +34423,7 @@ mod tests {
 
         // And a folder's state names what was last run the old way.
         app.commands_used = vec![Command::ToggleSidebar];
-        app.keep_state();
+        app.keep_state().unwrap();
         let file = app.state_file();
         let kept = fs::read_to_string(&file).unwrap();
         assert!(kept.contains("\"View: Toggle Sidebar\""), "{kept}");
@@ -33949,6 +35045,8 @@ mod tests {
         git(dir.path(), &["commit", "-q", "-m", "base"]);
         fs::write(dir.path().join("alpha.txt"), "first line\nCHANGED\n").unwrap();
         let mut app = App::new(dir.path().to_path_buf(), (120, 30));
+        // As a window on the folder reads what was kept before it writes.
+        app.restore_state();
         settle_disk(&mut app);
         (dir, app)
     }
@@ -34652,9 +35750,9 @@ mod tests {
         app.use_desktop("dark".into());
         dirty(&dir, &mut app);
         fs::create_dir(dir.path().join("alpha.cellix-tmp")).unwrap();
-        assert!(app.request_desktop_quit(false));
+        assert!(app.request_desktop_quit(false, None));
         assert!(app.asking());
-        assert!(!app.request_desktop_quit(true));
+        assert!(!app.request_desktop_quit(true, None));
         screen(&app);
         typed(&mut app, "y");
         enter(&mut app);
@@ -35993,6 +37091,75 @@ mod tests {
         app.run(Command::OpenInBrowser);
         let browsers = app.dock.sessions.iter().filter(|s| s.browser).count();
         assert_eq!(browsers, 1);
+    }
+
+    /// A task the person called "Browser" is their task, not the browser: it opens beside the
+    /// browser, keeps its name wherever the pane's programs are listed, and running either
+    /// again replaces only itself. Only the way a tab was started makes it the browser (Codex's
+    /// r4 look at #107, 5).
+    #[test]
+    #[cfg(unix)]
+    fn a_task_called_browser_opens_beside_the_browser_and_keeps_its_name() {
+        let (dir, mut app) = pane_browser_app();
+        app.run(Command::OpenInBrowser);
+        shows(&mut app, "showing page.html");
+        let task = crate::tasks::Task {
+            label: BROWSER.to_string(),
+            command: "echo task-running; sleep 30".to_string(),
+            folder: dir.path().to_path_buf(),
+            source: crate::tasks::Source::Configured,
+            build: false,
+            default_build: false,
+        };
+        app.run_task(task.clone());
+        let both = |app: &App| {
+            let browsers: Vec<_> = app.dock.sessions.iter().filter(|s| s.browser).collect();
+            let tasks: Vec<_> = (app.dock.sessions.iter())
+                .filter(|s| !s.browser && s.name == BROWSER)
+                .collect();
+            assert_eq!(browsers.len(), 1, "the browser stays open");
+            assert!(!browsers[0].exited);
+            assert_eq!(
+                tasks.len(),
+                1,
+                "the task opens beside it, under its own name"
+            );
+            (browsers[0].local_id, tasks[0].local_id)
+        };
+        let (browser, first) = both(&app);
+        assert_eq!(
+            app.stop_set(),
+            vec![BROWSER.to_string()],
+            "the task is listed by its name"
+        );
+        assert_eq!(app.unhosted(), vec![BROWSER.to_string()]);
+        // Running the task again replaces the task's tab, not the browser's: asked first, as
+        // its last run still runs, and run once that has ended.
+        app.run_task(task);
+        let asking = app.asking.as_ref().expect("running it again asks");
+        assert_eq!(asking.title, format!("Run {BROWSER} again?"));
+        let go = (asking.buttons.iter())
+            .position(|(label, _)| *label == "Stop and Run Again")
+            .expect("Stop and Run Again");
+        app.answer(go).unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let again = |app: &App| {
+            (app.dock.sessions.iter())
+                .any(|s| !s.browser && s.name == BROWSER && s.local_id != first)
+        };
+        while !again(&app) && std::time::Instant::now() < until {
+            app.poll();
+            app.handle(Event::Tick);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let (still, second) = both(&app);
+        assert_eq!(still, browser);
+        assert_ne!(second, first);
+        // Opening a page again replaces the browser's tab, not the task's.
+        app.run(Command::OpenInBrowser);
+        let (other, task_now) = both(&app);
+        assert_ne!(other, browser);
+        assert_eq!(task_now, second);
     }
 
     /// `cellix open <url>` shows an agent's web page in the side pane's browser, as the
@@ -38440,7 +39607,7 @@ chmod +x terminal-browser"#,
         let (dir, mut app) = project();
         app.open(&dir.path().join("alpha.txt")).unwrap();
         typed(&mut app, "EDIT ");
-        app.keep_state();
+        app.keep_state().unwrap();
         let gathered = app.state_copies.get();
         assert!(gathered > 0);
         // Twice a second with nothing new: the unsaved file isn't copied or read again.
@@ -38459,6 +39626,725 @@ chmod +x terminal-browser"#,
         assert_eq!(app.state_copies.get(), gathered + 2);
     }
 
+    /// A tab closed with Don't Save and the same file opened and edited again, to the same
+    /// place and revision, is kept: its mark is the editor's, not the path's (Codex on #107, 2).
+    #[test]
+    fn an_edit_in_a_file_opened_again_is_kept_not_the_one_thrown_away() {
+        let (dir, mut app) = project();
+        let alpha = dir.path().join("alpha.txt");
+        app.open(&alpha).unwrap();
+        typed(&mut app, "x");
+        app.keep_state().unwrap();
+        assert!(
+            fs::read_to_string(app.state_file())
+                .unwrap()
+                .contains("xfirst line")
+        );
+        app.run(Command::CloseTab);
+        // Don't Save has no letter: it's pressed where it's drawn.
+        let (x, y) = find(&screen(&app), "[Don't Save]");
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        assert!(app.editors.is_empty(), "closed without saving");
+        app.open(&alpha).unwrap();
+        typed(&mut app, "y");
+        app.keep_state().unwrap();
+        let kept = fs::read_to_string(app.state_file()).unwrap();
+        assert!(
+            kept.contains("yfirst line") && !kept.contains("xfirst line"),
+            "{kept}"
+        );
+    }
+
+    /// A server that let its folder go never writes over what a newer one wrote since: its
+    /// copy goes beside it, and says so (Codex on #107, 4, and its third look).
+    #[test]
+    fn an_old_server_never_writes_over_a_newer_ones_edits() {
+        let (dir, mut old) = project();
+        let root = dir.path().to_path_buf();
+        old.restore_state();
+        old.open(&root.join("alpha.txt")).unwrap();
+        typed(&mut old, "OLD ");
+        old.keep_state().unwrap();
+
+        let mut new = App::new(root.clone(), (100, 30));
+        assert_eq!(new.restore_state(), 1);
+        typed(&mut new, "NEW ");
+        new.keep_state().unwrap();
+
+        typed(&mut old, "LATE ");
+        old.keep_state().unwrap();
+        let kept = fs::read_to_string(new.state_file()).unwrap();
+        assert!(
+            kept.contains("OLD NEW ") && !kept.contains("LATE"),
+            "the old one's late write isn't over the new one's: {kept}"
+        );
+        let said = old.message.borrow().clone();
+        let beside = said.rsplit(' ').next().unwrap();
+        let late = fs::read_to_string(beside).unwrap();
+        assert!(late.contains("OLD LATE "), "{late}");
+    }
+
+    /// Edits a release kept beside another's copy are said whenever the folder opens again,
+    /// until they're moved: the window that wrote them may have gone before it could say so
+    /// (Codex's r4 look at #107, hardening).
+    #[test]
+    fn edits_kept_beside_another_copy_are_said_when_the_folder_opens() {
+        let (dir, mut old) = project();
+        let root = dir.path().to_path_buf();
+        old.open(&root.join("alpha.txt")).unwrap();
+        typed(&mut old, "OLD ");
+        old.keep_state().unwrap();
+        let mut new = App::new(root.clone(), (100, 30));
+        new.restore_state();
+        typed(&mut new, "NEW ");
+        new.keep_state().unwrap();
+        typed(&mut old, "LATE ");
+        old.secure().unwrap();
+        let said = old.message.borrow().clone();
+        let beside = said.rsplit(' ').next().unwrap().to_string();
+        // Gone before anything was drawn: the next window to open the folder says it.
+        drop(old);
+        for _ in 0..2 {
+            let mut next = App::new(root.clone(), (100, 30));
+            next.restore_state();
+            let told = next.message.borrow().clone();
+            assert!(told.contains(&beside), "{told}");
+        }
+        fs::remove_file(&beside).unwrap();
+        let mut moved = App::new(root.clone(), (100, 30));
+        moved.restore_state();
+        assert!(!moved.message.borrow().contains("state.ours-"));
+    }
+
+    /// A copy with no id, as a Cellix before this one writes, is another's too: one that came
+    /// where there was none when this one read, or that changed since this one read it, stays
+    /// as it is and these go beside it. One unchanged since it was read is this one's to write
+    /// over, as a folder kept by the last release is (Codex's r4 look at #107, 6).
+    #[test]
+    fn a_copy_an_older_cellix_wrote_is_never_written_over_unread() {
+        let (dir, mut app) = project();
+        let root = dir.path().to_path_buf();
+        let older = |text: &str| {
+            let mut other = App::new(root.clone(), (100, 30));
+            other.open(&root.join("alpha.txt")).unwrap();
+            typed(&mut other, text);
+            let mut state = other.state();
+            state.id = None;
+            let bytes = serde_json::to_vec(&state).unwrap();
+            fs::write(other.state_file(), &bytes).unwrap();
+            bytes
+        };
+        let beside = |app: &App| {
+            let said = app.message.borrow().clone();
+            assert!(said.contains("state.ours-"), "{said}");
+            fs::read_to_string(said.rsplit(' ').next().unwrap()).unwrap()
+        };
+        // Nothing there when this one read; an older Cellix writes before this one does.
+        let theirs = older("OLDER ");
+        app.open(&root.join("beta.rs")).unwrap();
+        typed(&mut app, "MINE ");
+        app.keep_state().unwrap();
+        assert_eq!(fs::read(app.state_file()).unwrap(), theirs, "theirs stays");
+        assert!(beside(&app).contains("MINE "));
+
+        // Read with no id, then changed by the older one again: kept as it is too.
+        let mut reader = App::new(root.clone(), (100, 30));
+        assert_eq!(reader.restore_state(), 1);
+        let again = older("AGAIN ");
+        typed(&mut reader, "READER ");
+        reader.keep_state().unwrap();
+        assert_eq!(
+            fs::read(reader.state_file()).unwrap(),
+            again,
+            "theirs stays"
+        );
+        assert!(beside(&reader).contains("READER "));
+
+        // Read with no id and unchanged since: this one's to write over.
+        let mut next = App::new(root.clone(), (100, 30));
+        assert_eq!(next.restore_state(), 1);
+        typed(&mut next, "NEXT ");
+        next.keep_state().unwrap();
+        let kept = fs::read_to_string(next.state_file()).unwrap();
+        assert!(kept.contains("NEXT ") && kept.contains("AGAIN "), "{kept}");
+        assert!(kept.contains("\"id\""), "written as this one's: {kept}");
+    }
+
+    /// An editor for another program (`--wait`) never read the folder's kept edits, so it
+    /// never writes over them, whatever it holds (Codex's recheck of #107, 3).
+    #[test]
+    fn an_editor_for_another_program_never_writes_the_folders_kept_edits() {
+        let (dir, mut app) = project();
+        let root = dir.path().to_path_buf();
+        app.open(&root.join("alpha.txt")).unwrap();
+        typed(&mut app, "KEPT ");
+        app.keep_state().unwrap();
+        let kept = fs::read_to_string(app.state_file()).unwrap();
+        // As `cellix --wait beta.rs` makes it: nothing restored.
+        let mut waiting = App::new(root.clone(), (100, 30));
+        waiting.wait_file = Some(root.join("beta.rs"));
+        waiting.open(&root.join("beta.rs")).unwrap();
+        typed(&mut waiting, "WAIT ");
+        waiting.handle(Event::Tick);
+        waiting.finish().unwrap();
+        assert_eq!(fs::read_to_string(app.state_file()).unwrap(), kept);
+    }
+
+    /// Kept edits that can't be read are never taken for none: nothing here writes over them,
+    /// and edits here aren't said to be kept (Codex's recheck of #107, 4).
+    #[cfg(unix)]
+    #[test]
+    fn a_kept_state_that_cant_be_read_is_never_written_over() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, mut app) = project();
+        let root = dir.path().to_path_buf();
+        app.open(&root.join("alpha.txt")).unwrap();
+        typed(&mut app, "KEPT ");
+        app.keep_state().unwrap();
+        let file = app.state_file();
+        let kept = fs::read(&file).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+        let mut again = App::new(root.clone(), (100, 30));
+        assert_eq!(again.restore_state(), 0);
+        again.open(&root.join("beta.rs")).unwrap();
+        typed(&mut again, "NEW ");
+        assert!(again.keep_state().is_err(), "edits here aren't kept");
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), kept);
+    }
+
+    /// A write that failed is tried again by each tick, whether anything changed or not, and
+    /// the edits aren't said to be kept until one is on disk: a tick with nothing new never
+    /// clears the failure (Codex's third look at #107, 3).
+    #[test]
+    fn a_failed_write_is_tried_again_until_one_is_on_disk() {
+        let (dir, mut app) = project();
+        app.open(&dir.path().join("alpha.txt")).unwrap();
+        typed(&mut app, "KEEP ");
+        app.keep_state().unwrap();
+        // The copy cleared, and something in its place that can't be written over.
+        let file = app.state_file();
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        assert!(app.secure_said().is_err(), "a quit can't let go of them");
+        assert!(
+            app.keep_state_said().is_err(),
+            "an unchanged tick writes, and fails"
+        );
+        assert!(app.unkept.borrow().is_some(), "still said to be unkept");
+        fs::remove_dir(&file).unwrap();
+        app.keep_state_said().unwrap();
+        assert!(app.unkept.borrow().is_none(), "kept once it's on disk");
+        let kept = fs::read_to_string(&file).unwrap();
+        assert!(kept.contains("KEEP first line"), "{kept}");
+    }
+
+    /// Copies of the kept edits are told apart by which wrote them, not by a count: one that
+    /// started from nothing after the copy was cleared never has its copy taken by another for
+    /// its own, and written over (Codex's third look at #107, 4). The other keeps its own
+    /// beside it, so a server holding them can still go.
+    #[test]
+    fn kept_states_are_told_apart_by_who_wrote_them() {
+        let (dir, mut a) = project();
+        let root = dir.path().to_path_buf();
+        a.open(&root.join("alpha.txt")).unwrap();
+        typed(&mut a, "A1 ");
+        a.keep_state().unwrap();
+        fs::remove_file(a.state_file()).unwrap();
+        let mut b = App::new(root.clone(), (100, 30));
+        b.restore_state();
+        b.open(&root.join("beta.rs")).unwrap();
+        typed(&mut b, "B1 ");
+        b.keep_state().unwrap();
+        typed(&mut a, "A2 ");
+        a.keep_state().unwrap();
+        let kept = fs::read_to_string(a.state_file()).unwrap();
+        assert!(
+            kept.contains("B1 ") && !kept.contains("A2 "),
+            "B's copy isn't A's to write over: {kept}"
+        );
+        // A's are kept beside it, under a name of their own, and said.
+        let beside: Vec<String> = fs::read_dir(a.state_file().parent().unwrap())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("state.ours-"))
+            .map(|e| fs::read_to_string(e.path()).unwrap())
+            .collect();
+        assert_eq!(beside.len(), 1);
+        assert!(beside[0].contains("A2 "), "{}", beside[0]);
+        let said = a.message.borrow().clone();
+        assert!(said.contains("state.ours-"), "{said}");
+    }
+
+    /// A write whose rename went through but which couldn't be read back, nor read again
+    /// straight after, is known for this one's own the next time, rather than taken for
+    /// another's for good (Codex's third look at #107, the retry after a rename).
+    #[test]
+    fn a_write_unconfirmed_after_its_rename_is_known_again_as_its_own() {
+        let (dir, mut app) = project();
+        app.open(&dir.path().join("alpha.txt")).unwrap();
+        typed(&mut app, "a");
+        crate::durable::FAIL_AFTER_RENAME.with(|fail| fail.set(true));
+        crate::durable::UNREAD_AFTER_RENAME.with(|unread| unread.set(1));
+        assert!(app.keep_state().is_err());
+        typed(&mut app, "b");
+        app.keep_state().unwrap();
+        let kept = fs::read_to_string(app.state_file()).unwrap();
+        assert!(kept.contains("abfirst line"), "{kept}");
+    }
+
+    /// Kept edits carry the identity of the folder they were made in, as it was when it was
+    /// opened: a folder put in its place by the same name, even with the same file, never
+    /// gets them, nor does a folder a copy names as another's whose other parts can't be
+    /// read. A folder whose name isn't Unicode is still its own (Codex's third look at #107, 5).
+    #[cfg(unix)]
+    #[test]
+    fn kept_edits_go_back_only_to_the_folder_they_were_made_in() {
+        let (dir, mut a) = project();
+        let root = dir.path().to_path_buf();
+        a.open(&root.join("alpha.txt")).unwrap();
+        typed(&mut a, "A's ");
+        let away = tempfile::tempdir().unwrap();
+        fs::rename(&root, away.path().join("moved")).unwrap();
+        fs::create_dir(&root).unwrap();
+        let same = fs::read(away.path().join("moved/alpha.txt")).unwrap();
+        fs::write(root.join("alpha.txt"), same).unwrap();
+        a.secure().unwrap();
+        let mut b = App::new(root.clone(), (100, 30));
+        assert_eq!(
+            b.restore_state(),
+            0,
+            "not into another folder by the same name"
+        );
+        assert!(b.editors.iter().all(|e| !e.buffer.is_dirty()));
+        drop(b);
+
+        // Another folder's copy, with a part that can't be read.
+        let (other, mut c) = project();
+        c.open(&other.path().join("alpha.txt")).unwrap();
+        typed(&mut c, "STOLEN ");
+        c.keep_state().unwrap();
+        let mut theirs: serde_json::Value =
+            serde_json::from_slice(&fs::read(c.state_file()).unwrap()).unwrap();
+        theirs["active"] = "not a place".into();
+        let mine = App::new(root.clone(), (100, 30)).state_file();
+        fs::remove_file(&mine).ok();
+        fs::write(&mine, serde_json::to_vec(&theirs).unwrap()).unwrap();
+        let mut d = App::new(root.clone(), (100, 30));
+        assert_eq!(
+            d.restore_state(),
+            0,
+            "never another folder's, damaged or not"
+        );
+        assert!(tab_text(&d, &root.join("alpha.txt")).is_none_or(|t| !t.contains("STOLEN")));
+
+        use std::os::unix::ffi::OsStrExt;
+        let odd = Path::new(std::ffi::OsStr::from_bytes(b"/nowhere/caf\xe9"));
+        let kept = Kept {
+            root: Some(odd.to_string_lossy().into_owned()),
+            ..Kept::default()
+        };
+        assert!(
+            kept.of_workspace(odd),
+            "its own, by a name that isn't Unicode"
+        );
+    }
+
+    /// A write that failed after its rename, as when the folder couldn't be synced, left this
+    /// one's own copy there: the next carries on from it, rather than take it for another
+    /// server's and never write again (Codex's recheck of #107, 5).
+    #[test]
+    fn a_write_that_failed_after_its_rename_is_carried_on_from() {
+        let (dir, mut app) = project();
+        app.open(&dir.path().join("alpha.txt")).unwrap();
+        typed(&mut app, "a");
+        crate::durable::FAIL_AFTER_RENAME.with(|fail| fail.set(true));
+        assert!(app.keep_state().is_err());
+        typed(&mut app, "b");
+        app.keep_state().unwrap();
+        let kept = fs::read_to_string(app.state_file()).unwrap();
+        assert!(kept.contains("abfirst line"), "{kept}");
+    }
+
+    /// Kept edits are put back only in the folder they were kept for: never through a link
+    /// to another's, never from another's copy, and never into a file other than the one a
+    /// record names (Codex's recheck of #107, 8).
+    #[cfg(unix)]
+    #[test]
+    fn kept_edits_are_put_back_only_in_their_own_folder_and_file() {
+        let (a_dir, _) = project();
+        let (b_dir, mut b) = project();
+        b.open(&b_dir.path().join("alpha.txt")).unwrap();
+        typed(&mut b, "THEIRS ");
+        b.keep_state().unwrap();
+        let a_root = a_dir.path().to_path_buf();
+        let a_file = App::new(a_root.clone(), (100, 30)).state_file();
+        fs::create_dir_all(a_file.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(b.state_file(), &a_file).unwrap();
+        let mut a = App::new(a_root.clone(), (100, 30));
+        assert_eq!(a.restore_state(), 0, "never through a link");
+        assert!(a.editors.is_empty());
+        fs::remove_file(&a_file).unwrap();
+        fs::copy(b.state_file(), &a_file).unwrap();
+        let mut a = App::new(a_root.clone(), (100, 30));
+        assert_eq!(a.restore_state(), 0, "never another folder's copy");
+        assert!(a.editors.is_empty());
+        assert!(a.message.borrow().contains("another folder's"));
+
+        // A record whose bytes name another file than it shows, or that climbs out of the
+        // folder, opens nothing.
+        let (dir, mut app) = project();
+        let root = dir.path().to_path_buf();
+        app.open(&root.join("alpha.txt")).unwrap();
+        typed(&mut app, "X ");
+        app.keep_state().unwrap();
+        let file = app.state_file();
+        let mut kept: serde_json::Value =
+            serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        let record = kept["files"][0].clone();
+        let mut climbs = record.clone();
+        climbs["path"] = "../alpha.txt".into();
+        kept["files"][0]["path_bytes"] = serde_json::json!(b"beta.rs".to_vec());
+        kept["files"].as_array_mut().unwrap().push(climbs);
+        fs::write(&file, serde_json::to_vec(&kept).unwrap()).unwrap();
+        drop(app);
+        let mut again = App::new(root.clone(), (100, 30));
+        assert_eq!(again.restore_state(), 0);
+        assert!(tab_text(&again, &root.join("beta.rs")).is_none_or(|t| !t.contains("X ")));
+        assert!(again.editors.iter().all(|e| !e.buffer.is_dirty()));
+    }
+
+    /// A Reload that fails leaves the conflict, so the next Save still asks rather than
+    /// write over the change (Codex's recheck of #107, 9).
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_reload_leaves_the_conflict() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, mut app) = project();
+        let root = dir.path().to_path_buf();
+        let alpha = root.join("alpha.txt");
+        app.open(&alpha).unwrap();
+        typed(&mut app, "B");
+        app.keep_state().unwrap();
+        fs::write(&alpha, "changed elsewhere\n").unwrap();
+        drop(app);
+        let mut again = App::new(root.clone(), (100, 30));
+        assert_eq!(again.restore_state(), 1);
+        let at = again.active();
+        assert!(again.editors[at].conflict);
+        fs::set_permissions(&alpha, fs::Permissions::from_mode(0o000)).unwrap();
+        again.choose(Choice::Reload);
+        let still = again.editors[at].conflict;
+        fs::set_permissions(&alpha, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(still, "the reload failed");
+        again.run(Command::Save);
+        let disk = fs::read_to_string(&alpha).unwrap();
+        assert_eq!(disk, "changed elsewhere\n", "Save asked first");
+    }
+
+    /// A Stop agreed to covers what the question showed: a job started while it was open is
+    /// asked about again, not stopped unasked (Codex's recheck of #107, 13).
+    #[cfg(unix)]
+    #[test]
+    fn a_stop_agreed_to_covers_only_what_the_question_showed() {
+        let (dir, mut app) = project();
+        let root = dir.path().to_path_buf();
+        let argv = ["sh", "-c", "sleep 30"].map(String::from);
+        app.start_session("first", &argv, &[], &root);
+        app.run(Command::Quit);
+        assert!(app.asking(), "asked about the job");
+        app.start_session("second", &argv, &[], &root);
+        app.asking = None;
+        app.choose(Choice::Stop);
+        assert!(!app.quit, "not quit: a job came since it was asked");
+        assert!(app.asking(), "asked again");
+        app.stop_sessions();
+    }
+
+    /// A Stop agreed to for what the question showed is dropped, never carried out, when what
+    /// runs changed since, even with nothing busy now: a job that finished, and a shell at its
+    /// prompt in its place, is another set (Codex's third look at #107, 7).
+    #[cfg(unix)]
+    #[test]
+    fn a_stop_agreed_to_is_dropped_when_what_runs_changed_though_nothing_is_busy() {
+        let (dir, mut app) = project();
+        let root = dir.path().to_path_buf();
+        let job = ["sh", "-c", "sleep 1"].map(String::from);
+        app.start_session("first", &job, &[], &root);
+        app.run(Command::Quit);
+        assert!(app.asking(), "asked about the job");
+        let ended = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while app
+            .dock
+            .sessions
+            .iter()
+            .any(|s| s.name == "first" && !s.exited)
+        {
+            assert!(std::time::Instant::now() < ended, "the job ends");
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        app.start_session(crate::agents::SHELL.0, &["sh".to_string()], &[], &root);
+        assert!(
+            app.dock.busy().is_empty(),
+            "a shell at its prompt isn't busy"
+        );
+        app.asking = None;
+        app.choose(Choice::Stop);
+        assert!(
+            !app.quit,
+            "nothing quit: what runs isn't what was asked about"
+        );
+        let shell = app.dock.sessions.iter().find(|s| s.shell);
+        assert!(shell.is_some_and(|s| !s.exited), "the shell runs on");
+        app.stop_sessions();
+    }
+
+    /// A server's window whose quit can't put what it leaves on disk stops nothing and stays,
+    /// with its clean tabs as after a Save question: a shell at its prompt isn't ended for a
+    /// write that failed. Once the write can be made, the window lets the workspace go, the
+    /// shell running on (Codex's fourth look at #107, 2).
+    #[cfg(unix)]
+    #[test]
+    fn a_served_quit_whose_write_fails_stops_nothing() {
+        let (dir, mut app) = project();
+        let root = dir.path().to_path_buf();
+        // A window a server drew for a client.
+        app.view.steady = true;
+        app.open(&root.join("alpha.txt")).unwrap();
+        app.keep_state().unwrap();
+        let file = app.state_file();
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        app.start_session(crate::agents::SHELL.0, &["sh".to_string()], &[], &root);
+        assert!(app.dock.busy().is_empty(), "a shell at its prompt");
+        let shell_runs = |app: &mut App| {
+            for _ in 0..10 {
+                app.poll();
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            app.dock.sessions.iter().any(|s| s.shell && !s.exited)
+        };
+        app.run(Command::Quit);
+        assert!(!app.quit, "not quit: what it leaves isn't on disk");
+        assert!(!app.asking());
+        assert!(shell_runs(&mut app), "the shell runs on");
+        let said = app.message.borrow().clone();
+        assert!(said.contains("Didn't quit"), "{said}");
+
+        app.dock.focused = false;
+        app.open(&root.join("alpha.txt")).unwrap();
+        typed(&mut app, "x");
+        assert!(app.editors.iter().any(|e| e.buffer.is_dirty()));
+        app.run(Command::Quit);
+        assert!(app.asking(), "the unsaved file is asked about");
+        app.choose(Choice::Discard(Leaving::Quit));
+        assert!(!app.quit, "not quit after the question either");
+        assert!(shell_runs(&mut app), "the shell runs on");
+
+        fs::remove_dir(&file).unwrap();
+        app.run(Command::Quit);
+        assert!(!app.quit, "let go, not quit");
+        assert!(app.letting_go(), "the window lets the workspace go");
+        assert!(shell_runs(&mut app), "the shell runs on");
+        app.stop_sessions();
+    }
+
+    /// The text of the tab open on `path`, if one is.
+    fn tab_text(app: &App, path: &Path) -> Option<String> {
+        (app.editors.iter())
+            .find(|e| e.buffer.path() == Some(path))
+            .map(|e| e.buffer.text())
+    }
+
+    /// A file changed on disk under kept edits, even before the change was seen and with the
+    /// edits kept again since, comes back as a conflict every run until it's resolved, and
+    /// Save asks rather than write over the change (Codex on #107, 5).
+    #[test]
+    fn a_change_on_disk_under_kept_edits_stays_a_conflict_across_restarts() {
+        let (dir, mut app) = project();
+        let root = dir.path().to_path_buf();
+        let alpha = root.join("alpha.txt");
+        app.open(&alpha).unwrap();
+        typed(&mut app, "B");
+        app.keep_state().unwrap();
+        fs::write(&alpha, "changed elsewhere\n").unwrap();
+        app.handle(Event::Key(KeyEvent::plain(Key::Right)));
+        app.keep_state().unwrap();
+        drop(app);
+        for run in 0..2 {
+            let mut again = App::new(root.clone(), (100, 30));
+            assert_eq!(again.restore_state(), 1);
+            assert!(again.editors[again.active()].conflict, "run {run}");
+            again.run(Command::Save);
+            let disk = fs::read_to_string(&alpha).unwrap();
+            assert_eq!(disk, "changed elsewhere\n", "run {run}: Save asked first");
+            again.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+            again.handle(Event::Key(KeyEvent::plain(Key::Left)));
+            again.keep_state().unwrap();
+        }
+    }
+
+    /// Edits to a file moved away are kept aside, through runs that change other files, until
+    /// it's back; the tab in front stays the one that was, though one before it didn't open
+    /// (Codex on #107, 6).
+    #[test]
+    fn edits_to_a_file_moved_away_are_kept_until_it_comes_back() {
+        let (dir, mut app) = project();
+        let root = dir.path().to_path_buf();
+        let (alpha, beta) = (root.join("alpha.txt"), root.join("beta.rs"));
+        app.open(&alpha).unwrap();
+        typed(&mut app, "A1 ");
+        app.open(&beta).unwrap();
+        typed(&mut app, "B1 ");
+        app.open(&root.join("src/lib.rs")).unwrap();
+        app.open(&beta).unwrap();
+        app.keep_state().unwrap();
+        drop(app);
+        fs::rename(&alpha, root.join("away.txt")).unwrap();
+
+        let mut again = App::new(root.clone(), (100, 30));
+        assert_eq!(again.restore_state(), 1);
+        let said = again.message.borrow().clone();
+        assert!(
+            said.contains("alpha.txt") && said.contains("kept"),
+            "{said}"
+        );
+        let front = again.editors[again.active()]
+            .buffer
+            .path()
+            .map(Path::to_path_buf);
+        assert_eq!(front, Some(beta.clone()), "the tab in front was beta.rs");
+        typed(&mut again, "B2 ");
+        again.keep_state().unwrap();
+        drop(again);
+        let mut still = App::new(root.clone(), (100, 30));
+        assert_eq!(still.restore_state(), 1);
+        still.keep_state().unwrap();
+        drop(still);
+
+        fs::rename(root.join("away.txt"), &alpha).unwrap();
+        let mut back = App::new(root.clone(), (100, 30));
+        assert_eq!(back.restore_state(), 2);
+        assert_eq!(
+            tab_text(&back, &alpha).unwrap(),
+            "A1 first line\nsecond line\n"
+        );
+        assert!(tab_text(&back, &beta).unwrap().contains("B2"));
+    }
+
+    /// A kept record whose file opens as a picture beside, not a tab, never puts its edits in
+    /// the tab left in front: they're kept aside (Codex on #107, 7).
+    #[test]
+    fn a_kept_record_that_opens_no_tab_of_its_own_never_lands_in_another() {
+        let (dir, mut app) = project();
+        let root = dir.path().to_path_buf();
+        let alpha = root.join("alpha.txt");
+        app.open(&alpha).unwrap();
+        typed(&mut app, "A1 ");
+        app.open(&root.join("beta.rs")).unwrap();
+        typed(&mut app, "B1 ");
+        app.keep_state().unwrap();
+        let file = app.state_file();
+        drop(app);
+        fs::write(root.join("pic.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+        let kept = fs::read_to_string(&file).unwrap();
+        fs::write(&file, kept.replace("\"beta.rs\"", "\"pic.png\"")).unwrap();
+
+        let mut again = App::new(root.clone(), (100, 30));
+        again.restore_state();
+        assert_eq!(
+            tab_text(&again, &alpha).unwrap(),
+            "A1 first line\nsecond line\n"
+        );
+        typed(&mut again, "A2 ");
+        again.keep_state().unwrap();
+        let kept = fs::read_to_string(&file).unwrap();
+        assert!(kept.contains("B1 fn main"), "kept aside, not lost: {kept}");
+    }
+
+    /// A file whose name isn't Unicode keeps its own edits, never a lookalike's whose name has
+    /// stand-in characters where its bytes were (Codex on #107, 7). Where the file system
+    /// takes only Unicode names, as macOS's do, there's nothing to tell apart.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_whose_name_isnt_unicode_keeps_its_own_edits() {
+        use std::os::unix::ffi::OsStrExt;
+        let (dir, mut app) = project();
+        let root = dir.path().to_path_buf();
+        let odd = root.join(std::ffi::OsStr::from_bytes(b"caf\xff.txt"));
+        if fs::write(&odd, "odd\n").is_err() {
+            return;
+        }
+        let lookalike = root.join("caf\u{FFFD}.txt");
+        fs::write(&lookalike, "lookalike\n").unwrap();
+        app.open(&odd).unwrap();
+        typed(&mut app, "E ");
+        app.keep_state().unwrap();
+        drop(app);
+        let mut again = App::new(root.clone(), (100, 30));
+        assert_eq!(again.restore_state(), 1);
+        assert_eq!(tab_text(&again, &odd).unwrap(), "E odd\n");
+        assert!(tab_text(&again, &lookalike).is_none());
+    }
+
+    /// One file's Undo that can't be read leaves that file its text, and every other file its
+    /// edits and Undo: and says Undo starts again there (Codex on #107, 8).
+    #[test]
+    fn one_unreadable_history_never_takes_the_other_files_edits() {
+        let (dir, mut app) = project();
+        let root = dir.path().to_path_buf();
+        let (alpha, beta) = (root.join("alpha.txt"), root.join("beta.rs"));
+        app.open(&alpha).unwrap();
+        typed(&mut app, "A1 ");
+        app.open(&beta).unwrap();
+        typed(&mut app, "B1 ");
+        app.keep_state().unwrap();
+        let file = app.state_file();
+        drop(app);
+        let mut kept: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        kept["files"][0]["history"] = serde_json::json!({});
+        fs::write(&file, kept.to_string()).unwrap();
+
+        let mut again = App::new(root.clone(), (100, 30));
+        assert_eq!(again.restore_state(), 2);
+        assert_eq!(
+            tab_text(&again, &alpha).unwrap(),
+            "A1 first line\nsecond line\n"
+        );
+        assert_eq!(tab_text(&again, &beta).unwrap(), "B1 fn main() {}\n");
+        let said = again.message.borrow().clone();
+        assert!(said.contains("Undo for 1 file starts here"), "{said}");
+    }
+
+    /// A kept state that can't be read at all is copied aside before anything is written over
+    /// it, and said (Codex on #107, 8).
+    #[test]
+    fn a_kept_state_that_cant_be_read_is_copied_before_its_written_over() {
+        let (dir, mut app) = project();
+        let file = app.state_file();
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "{\"files\": [{\"path\": \"alpha.txt\", \"unsav").unwrap();
+        assert_eq!(app.restore_state(), 0);
+        let said = app.message.borrow().clone();
+        assert!(said.contains("couldn't all be read"), "{said}");
+        app.open(&dir.path().join("alpha.txt")).unwrap();
+        typed(&mut app, "new ");
+        app.keep_state().unwrap();
+        let copies: Vec<_> = fs::read_dir(file.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("state.unreadable-")
+            })
+            .map(|e| fs::read_to_string(e.path()).unwrap())
+            .collect();
+        assert_eq!(copies, ["{\"files\": [{\"path\": \"alpha.txt\", \"unsav"]);
+    }
+
     #[test]
     fn tabs_and_unsaved_edits_come_back_in_the_next_run() {
         let (dir, mut app) = project();
@@ -38467,7 +40353,7 @@ chmod +x terminal-browser"#,
         app.open(&root.join("beta.rs")).unwrap();
         typed(&mut app, "EDIT ");
         app.open(&root.join("alpha.txt")).unwrap();
-        app.keep_state();
+        app.keep_state().unwrap();
         drop(app);
 
         // As after a dropped connection: a new Cellix in the same folder.
@@ -38522,7 +40408,7 @@ chmod +x terminal-browser"#,
         assert!(wide.w > area.w, "dragged wider: {area:?} {wide:?}");
         app.run(Command::MaximizePane);
         assert_eq!(app.view.maximized, Some(Maximized::Pane));
-        app.keep_state();
+        app.keep_state().unwrap();
         app.dock.stop_all();
         drop(app);
 
@@ -38552,7 +40438,7 @@ chmod +x terminal-browser"#,
         again.handle(mouse(MouseKind::Up, under.x + 2, under.y - 5));
         let taller = again.dock_area().unwrap();
         assert!(taller.h > under.h, "dragged taller: {under:?} {taller:?}");
-        again.keep_state();
+        again.keep_state().unwrap();
         drop(again);
         let mut third = App::new(root.clone(), (100, 30));
         third.restore_state();
@@ -38569,7 +40455,7 @@ chmod +x terminal-browser"#,
         let root = dir.path().to_path_buf();
         app.open(&root.join("beta.rs")).unwrap();
         typed(&mut app, "MINE ");
-        app.keep_state();
+        app.keep_state().unwrap();
         drop(app);
         fs::write(root.join("beta.rs"), "changed by someone else\n").unwrap();
         let mut again = App::new(root.clone(), (100, 30));
@@ -38637,8 +40523,11 @@ chmod +x terminal-browser"#,
             "what it asked about went"
         );
         drop(again);
-        // And in the file it asked about: an edit after the answer is new work, kept.
+        // And in the file it asked about: an edit after the answer is new work, kept. A window
+        // reads what was kept before it writes, so alpha.txt's edit is back, and thrown away
+        // with the rest.
         let mut app = App::new(root.clone(), (100, 30));
+        app.restore_state();
         app.open(&root.join("beta.rs")).unwrap();
         typed(&mut app, "THROWAWAY ");
         let beta = object(&app, "beta.rs");
@@ -40269,7 +42158,7 @@ chmod +x terminal-browser"#,
             .expect("its tab");
         click(&mut app, x, area.y);
         assert_eq!(app.dock.active, Some(other));
-        app.keep_state();
+        app.keep_state().unwrap();
         drop(app);
 
         let mut again = App::new(root.clone(), (160, 40));
@@ -42313,6 +44202,81 @@ chmod +x terminal-browser"#,
         assert_eq!(app.active_text().unwrap(), "  fn main() {}\n");
     }
 
+    /// Stop and Quit chosen, then the unsaved file's question cancelled: nothing is left
+    /// agreed, so the next Quit asks about the job again rather than stop it (Codex on #107,
+    /// 14).
+    #[test]
+    #[cfg(unix)]
+    fn a_stop_then_cancelled_is_asked_again_at_the_next_quit() {
+        let (dir, mut app) = project();
+        app.showing_answer = Some((0, 0));
+        app.open(&dir.path().join("alpha.txt")).unwrap();
+        typed(&mut app, "x");
+        session(&mut app, "echo ready; sleep 30");
+        assert!(app.editors[0].buffer.is_dirty());
+        app.run(Command::Quit);
+        app.choose(Choice::Stop);
+        assert!(app.asking.is_some(), "the unsaved file is asked about");
+        app.choose(Choice::Cancel);
+        app.asking = None;
+        app.run(Command::Save);
+        app.run(Command::Quit);
+        assert!(!app.quit, "the job is asked about again");
+        let title = app.asking.as_ref().map(|c| c.title.clone());
+        assert_eq!(title.as_deref(), Some("Stop what's running?"));
+    }
+
+    /// A job started, or a window come, while the unsaved files' question was open: Save
+    /// asks about what runs now rather than end it unasked (Codex on #107, 14).
+    #[test]
+    #[cfg(unix)]
+    fn what_changed_while_the_save_question_was_open_is_asked_about() {
+        for change in ["job", "window"] {
+            let (dir, mut app) = project();
+            app.showing_answer = Some((0, 0));
+            app.open(&dir.path().join("alpha.txt")).unwrap();
+            typed(&mut app, "x");
+            session(&mut app, "echo ready; sleep 30");
+            app.run(Command::Quit);
+            app.choose(Choice::Stop);
+            app.asking = None;
+            match change {
+                "job" => session(&mut app, "echo ready; sleep 31"),
+                _ => app.showing_answer = Some((1, 0)),
+            }
+            app.choose(Choice::Save(Leaving::Quit));
+            assert!(!app.quit, "{change}: asked first");
+            assert!(app.asking.is_some(), "{change}");
+        }
+    }
+
+    /// A Stop's token names this server and the windows elsewhere by who they are: a fresh
+    /// server with the same jobs and counts, or a window elsewhere replaced by another at the
+    /// same count, gives another token, so a Stop agreed to for one is never taken for the
+    /// other (Codex's r4 look at #107, 4).
+    #[test]
+    fn a_stop_token_never_stands_for_another_server_or_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut one = App::new(dir.path().to_path_buf(), (100, 30));
+        let mut two = App::new(dir.path().to_path_buf(), (100, 30));
+        one.showing_answer = Some((0, 1));
+        two.showing_answer = Some((0, 1));
+        assert_ne!(one.stop_shown().1, two.stop_shown().1, "another server");
+        one.windows_answer = Some("first".into());
+        let before = one.stop_shown().1;
+        assert_eq!(
+            one.stop_shown().1,
+            before,
+            "the same windows, the same token"
+        );
+        one.windows_answer = Some("second".into());
+        assert_ne!(
+            one.stop_shown().1,
+            before,
+            "a window replaced at the same count"
+        );
+    }
+
     #[test]
     #[cfg(unix)]
     fn desktop_quit_refuses_to_leave_an_unhosted_job() {
@@ -42321,9 +44285,11 @@ chmod +x terminal-browser"#,
         app.host_program = None;
         session(&mut app, "echo ready; sleep 9");
         assert_eq!(app.desktop_work(), (false, true, false));
-        assert!(!app.request_desktop_quit(true));
+        assert!(!app.request_desktop_quit(true, None));
         assert!(!app.quit && !app.stop_confirmed);
-        assert!(app.request_desktop_quit(false));
+        // Stopped as Desktop showed it: by the token of what it would end.
+        let shown = app.stop_shown().1;
+        assert!(app.request_desktop_quit(false, Some(&shown)));
         assert!(app.quit);
     }
 
@@ -48743,13 +50709,15 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         )
         .unwrap();
         let mut app = App::new(root.to_path_buf(), (150, 44));
+        // As a window on the folder reads what was kept before it writes.
+        app.restore_state();
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
         app.open(&one).unwrap();
         preview_page(&mut app, 0);
         app.open(&two).unwrap();
         preview_page(&mut app, 0);
         app.open(&one).unwrap();
-        app.keep_state();
+        app.keep_state().unwrap();
         drop(app);
 
         let mut again = App::new(root.to_path_buf(), (150, 44));
@@ -54954,7 +56922,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         app.editor_mut().unwrap().set_all_text("");
-        app.keep_state();
+        app.keep_state().unwrap();
         let mut back = App::new(dir.path().to_path_buf(), (100, 30));
         assert_eq!(back.restore_state(), 1);
         assert!(back.editors[back.active()].buffer.is_dirty());

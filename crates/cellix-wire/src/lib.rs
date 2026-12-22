@@ -59,6 +59,10 @@ pub const FORWARDS_SINCE: u16 = 24;
 /// The first minor that reads `Key::Number`, a digit pressed with Control (Ctrl+1 to 9 show
 /// a tab). A client sends it to no older peer, which could not decode it.
 pub const NUMBER_KEYS_SINCE: u16 = 28;
+/// The first minor whose server checks a `Shutdown`'s `expect` against what it would end, says
+/// `NotStopped` when it stays, and says `Bye` to whoever asked: a stop that names what it may
+/// end goes to none older (#107).
+pub const STOP_CHECKED_SINCE: u16 = 34;
 /// Keep the work a single wheel message can request within a Desktop scroll.
 pub const MAX_WHEEL_STEPS: u8 = 64;
 /// The first line a client writes on the folder's socket, before the binary protocol.

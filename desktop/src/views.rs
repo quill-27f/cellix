@@ -222,10 +222,17 @@ impl Desktop {
             return;
         }
         let close = self.page == Page::Close;
+        // A window lets its workspaces go on, asking nothing, unless it's the last one on a
+        // workspace with something running (#107).
+        if close && !self.close_asks() {
+            self.confirm_close(ctx, true);
+            return;
+        }
         let size = ctx.content_rect().size();
         let frame = Frame::popup(&ctx.global_style())
             .corner_radius(14)
             .inner_margin(22);
+        let question = close.then(|| self.close_question());
         let id = egui::Id::unique(("session-dialog", self.current, close, self.closing.scope));
         let answer = Modal::new(id)
             .area(Modal::default_area(id).fade_in(!cfg!(feature = "visual")))
@@ -243,8 +250,15 @@ impl Desktop {
         } else {
             answer.inner
         };
+        // A press answers the question drawn before it; one this update changed is drawn as it
+        // is now and asked again (Codex's fourth look at #107, 4).
+        let seen = question.is_none_or(|question| self.answers_what_was_seen(question));
         match action {
             DialogAction::None => return,
+            DialogAction::Close | DialogAction::Keep if !seen => {
+                ctx.request_repaint();
+                return;
+            }
             DialogAction::Close | DialogAction::Keep => {
                 self.confirm_close(ctx, matches!(action, DialogAction::Keep));
                 return;
@@ -272,7 +286,10 @@ impl Desktop {
                     tab.active().retry();
                 }
             }
-            DialogAction::Back => self.closing.scope = Default::default(),
+            DialogAction::Back => {
+                self.closing.scope = Default::default();
+                self.closing.seen = None;
+            }
         }
         self.select(self.current);
     }
@@ -309,7 +326,18 @@ impl Desktop {
         };
         ui.add(Label::new(RichText::new(&detail).weak()).truncate())
             .on_hover_text(detail);
-        if tabs.len() > 1 {
+        // What Stop ends, by workspace: every program by name, whole and one to a line, what
+        // the Stop sent stands for. Where it's shown, it lists the workspaces too.
+        let ending: Vec<(&Tab, &[String])> = (tabs.iter())
+            .map(|t| {
+                let ends = (t.client.stop_shown())
+                    .filter(|_| t.client.live())
+                    .map_or(&[][..], |(_, ends)| ends.as_slice());
+                (*t, ends)
+            })
+            .collect();
+        let listed = ending.iter().any(|(_, ends)| !ends.is_empty());
+        if tabs.len() > 1 && !listed {
             ScrollArea::vertical()
                 .max_height((size.y * 0.18).min(118.))
                 .show(ui, |ui| {
@@ -348,6 +376,35 @@ impl Desktop {
             ui.label(format!(
                 "Some jobs cannot continue after {closes}. {named} ends running jobs."
             ));
+        }
+        if listed {
+            Frame::new()
+                // A tint of the words' own colour, which shows in light and dark alike.
+                .fill(ui.visuals().text_color().gamma_multiply(0.07))
+                .corner_radius(6)
+                .inner_margin(10)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.y = 4.;
+                    ui.label(RichText::new(format!("{stop} ends")).strong());
+                    for (t, ends) in &ending {
+                        if tabs.len() > 1 {
+                            ui.add_space(4.);
+                            let row = format!("{}   ·   {}", t.entry.name, t.entry.destination());
+                            let row = if ends.is_empty() {
+                                format!("{row}   ·   nothing running")
+                            } else {
+                                row
+                            };
+                            ui.add(Label::new(RichText::new(row).weak()).wrap());
+                        }
+                        ui.indent(("ends", &t.entry.name), |ui| {
+                            for end in *ends {
+                                ui.add(Label::new(end.as_str()).wrap());
+                            }
+                        });
+                    }
+                });
         }
         if !jobs && !keep && !states.is_empty() {
             ui.label("No jobs are running.");
