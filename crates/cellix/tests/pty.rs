@@ -5358,7 +5358,27 @@ fn active_work_keeps_its_approved_contract_when_a_proposal_is_edited() {
             .len(),
         0
     );
+    // Set-aside checks before it asks: with no record, and with one that matches its folder,
+    // it says so and asks nothing, at a terminal or not.
+    let refused = String::from_utf8(cli(&["harness", "set-aside"]).stderr).unwrap();
+    assert!(refused.contains("no approval record"), "{refused}");
     approve();
+    let refused = cli(&["harness", "set-aside"]);
+    assert!(!refused.status.success());
+    let refused = String::from_utf8(refused.stderr).unwrap();
+    assert!(refused.contains("nothing needs setting aside"), "{refused}");
+    let mut asked = Screen::start_with(
+        &root,
+        &["harness", "set-aside"],
+        &[("HOME", home.as_path())],
+    );
+    asked.wait_for("nothing needs setting aside");
+    assert!(!asked.wait_end().success());
+    assert!(
+        !asked.contents().contains("Type set aside"),
+        "{}",
+        asked.contents()
+    );
     let first = json(&["harness", "revisions"])["head"]
         .as_str()
         .unwrap()

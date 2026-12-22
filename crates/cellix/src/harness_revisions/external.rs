@@ -34,6 +34,11 @@ pub struct Scope {
 }
 
 impl Scope {
+    /// Its checkout, and the device and inode it had when the grant was reviewed.
+    pub(super) fn checkout(&self) -> (&Path, (u64, u64)) {
+        (&self.worktree, (self.device, self.inode))
+    }
+
     fn check(&self) -> io::Result<()> {
         for id in [&self.id, &self.provider] {
             check_id(id).map_err(invalid)?;
@@ -202,7 +207,20 @@ pub fn issue(root: &Path, scope: Scope) -> io::Result<PathBuf> {
         scope.check()?;
         let path = path_for(&history.workspace, &scope.id)?;
         if let Some(prior) = history.worker_grants.get(&scope.id) {
-            if prior.scope != scope || prior.revoked_at.is_some() {
+            // A retry after a restart prepares its scope with the checkout's device now: it's
+            // the same scope where only the device differs and the record proves the checkout
+            // the one recorded. An inode doesn't change across a restart: another is another
+            // folder.
+            let same = prior.scope == scope || {
+                let mut recorded = scope.clone();
+                recorded.device = prior.scope.device;
+                recorded == prior.scope
+                    && Workspace::seen(&scope.worktree).is_ok_and(|(current, seen)| {
+                        current.path == scope.worktree
+                            && history.is_folder(prior.scope.checkout().1, &seen).is_ok()
+                    })
+            };
+            if !same || prior.revoked_at.is_some() {
                 return Err(invalid(
                     "use a new grant ID after revocation or a scope change",
                 ));
@@ -217,11 +235,8 @@ pub fn issue(root: &Path, scope: Scope) -> io::Result<PathBuf> {
         if history.head() != Some(scope.approved_revision.as_str()) {
             return Err(invalid("approved revision changed during grant review"));
         }
-        let current = Workspace::open(&scope.worktree)?;
-        if current.path != scope.worktree
-            || current.device != scope.device
-            || current.inode != scope.inode
-        {
+        let (current, seen) = Workspace::seen(&scope.worktree)?;
+        if current.path != scope.worktree || history.is_folder(scope.checkout().1, &seen).is_err() {
             return Err(invalid("external checkout changed during grant review"));
         }
         scheduler::check_registered(&history.workspace.path, &[&scope.worktree])?;
@@ -296,15 +311,23 @@ impl Credential {
                     "external worker grant is unavailable",
                 )
             })?;
-        let current = Workspace::open(&grant.scope.worktree)?;
-        if current.path != grant.scope.worktree
-            || current.device != grant.scope.device
-            || current.inode != grant.scope.inode
-        {
+        let (current, seen) = Workspace::seen(&grant.scope.worktree)?;
+        if current.path != grant.scope.worktree {
             return Err(invalid(
                 "external checkout changed; operator reconciliation required",
             ));
         }
+        history
+            .is_folder(grant.scope.checkout().1, &seen)
+            .map_err(|mismatch| match mismatch {
+                super::folders::Mismatch::Replaced => {
+                    invalid("external checkout changed; operator reconciliation required")
+                }
+                disk => disk.error(
+                    "the external grant's checkout",
+                    "revoke the grant and issue it again",
+                ),
+            })?;
         Ok(grant)
     }
 }
@@ -435,4 +458,46 @@ pub enum Request {
 pub fn list(root: &Path) -> io::Result<serde_json::Value> {
     let history = History::read(root)?;
     Ok(serde_json::json!(history.worker_grants.values().map(|g|serde_json::json!({"scope":g.scope,"issued_at":g.issued_at,"revoked_at":g.revoked_at})).collect::<Vec<_>>()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A grant retried with its checkout's inode another is another folder's scope, whatever
+    /// the record says of the device: refused, and the grant kept as issued.
+    #[test]
+    fn a_grant_retried_with_another_inode_is_refused() {
+        let (_home, _dir, root) = super::super::folders::tests::approved();
+        let scope = prepare(
+            &root,
+            "helper",
+            "helper",
+            "codex",
+            Role::Worker,
+            vec![],
+            &root,
+        )
+        .unwrap();
+        issue(&root, scope.clone()).unwrap();
+        for (device, inode) in [(0, 1), (7, 1)] {
+            super::super::folders::tests::restart(device);
+            let mut other = prepare(
+                &root,
+                "helper",
+                "helper",
+                "codex",
+                Role::Worker,
+                vec![],
+                &root,
+            )
+            .unwrap();
+            other.inode += inode;
+            let refused = issue(&root, other).unwrap_err().to_string();
+            assert!(refused.contains("scope change"), "{device}: {refused}");
+        }
+        super::super::folders::tests::no_restart();
+        let history = History::read(&root).unwrap();
+        assert_eq!(history.worker_grants["helper"].scope, scope);
+    }
 }

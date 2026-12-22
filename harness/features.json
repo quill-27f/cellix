@@ -16953,5 +16953,33 @@
     "title": "A command with a tab inside shows it as a mark and its card takes Allow (0.39.2)",
     "test": "a_command_with_a_tab_inside_shows_it_and_takes_allow",
     "passes": true
+  },
+  {
+    "id": "harness-approval-lasts-across-restart",
+    "milestone": 22,
+    "title": "A harness approval lasts across a Mac restart that gives its folder's disk another number (#163)",
+    "test": "an_approval_lasts_across_a_restart_that_changes_the_device",
+    "passes": true
+  },
+  {
+    "id": "harness-approval-from-before-restart-refused",
+    "milestone": 22,
+    "title": "An approval recorded before #163, read after a restart, is refused with the way out: set it aside, then approve again (#163)",
+    "test": "a_record_from_before_a_restart_is_refused_with_the_way_out",
+    "passes": true
+  },
+  {
+    "id": "harness-replaced-folder-refused",
+    "milestone": 22,
+    "title": "A folder replaced since its approval, or another disk's, is refused even where its device and inode match (#163)",
+    "test": "a_replaced_folder_is_refused",
+    "passes": true
+  },
+  {
+    "id": "harness-one-folder-rule",
+    "milestone": 22,
+    "title": "One rule tells a folder from another for every record that names one by device and inode (#163, for #107)",
+    "test": "one_rule_serves_every_record_that_names_a_folder",
+    "passes": true
   }
 ]

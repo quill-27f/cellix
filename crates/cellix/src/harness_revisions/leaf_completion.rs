@@ -84,8 +84,8 @@ pub(super) fn plan(
     })
 }
 
-fn current_log(workspace: &Workspace, written: &File) -> io::Result<File> {
-    let current = open_work_log(&workspace.path, Some(workspace))?;
+fn current_log(history: &History, written: &File) -> io::Result<File> {
+    let current = open_work_log(&history.workspace.path, Some(history))?;
     let old = written.metadata()?;
     let new = current.metadata()?;
     if old.dev() != new.dev() || old.ino() != new.ino() {
@@ -129,7 +129,7 @@ impl Intent {
         }
     }
 
-    fn apply(&self, workspace: &Workspace, task: &str) -> io::Result<String> {
+    fn apply(&self, history: &History, task: &str) -> io::Result<String> {
         let (operation, expected_events, journal_sha256, journal_bytes, number) = match self {
             Self::Unchanged { reason } => return Ok(reason.clone()),
             Self::Leaf {
@@ -146,7 +146,7 @@ impl Intent {
                 number,
             ),
         };
-        let mut file = open_work_log(&workspace.path, Some(workspace))?;
+        let mut file = open_work_log(&history.workspace.path, Some(history))?;
         let _held = Held::acquire(file.try_clone()?)?;
         let log = read_work_log(file.try_clone()?)?;
         let matches_prefix = |log: &super::WorkLog| {
@@ -189,7 +189,7 @@ impl Intent {
         drop(log);
         file.write_all(&bytes)?;
         file.sync_data()?;
-        let recorded = read_work_log(current_log(workspace, &file)?)?;
+        let recorded = read_work_log(current_log(history, &file)?)?;
         // Native appenders can add an item while the report is being written.
         // Every reader honors the conditional event's position in either order.
         Ok(observed(&recorded)
@@ -208,7 +208,7 @@ pub fn synchronize(root: &Path, task: &str, attempt: u32) -> io::Result<String> 
             .filter(|b| b.attempt == attempt && b.state == scheduler::State::Reported)
             .ok_or_else(|| invalid("select the current reported attempt"))?;
         status = match &binding.todo_completion {
-            Some(intent) => intent.apply(&history.workspace, task)?,
+            Some(intent) => intent.apply(history, task)?,
             None => "no_completion_intent".into(),
         };
         Ok(false)
@@ -255,7 +255,7 @@ mod tests {
     fn conditional_leaf_completion_recovers_without_reclosing_reopened_or_changed_work() {
         let project = tempfile::tempdir().unwrap();
         let root = project.path();
-        let identity = Workspace::open(root).unwrap();
+        let identity = super::super::empty(Workspace::open(root).unwrap());
         let task = todos::add(root, "Measure the baseline", "you", "you", None, "").unwrap();
         let intent = || {
             let log = work_log(root).unwrap();

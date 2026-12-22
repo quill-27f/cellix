@@ -7,6 +7,31 @@ use serde_json::{Value, json};
 use std::io;
 use std::path::Path;
 
+impl super::Binding {
+    /// Whether a program of its sessions may still be running, where it isn't released. A
+    /// native session's program is running until it's shown to have ended: no such process,
+    /// or another one with its number. An external one's can't be seen, so it may be running
+    /// unless the binding last changed before the machine last started (`booted`, None where
+    /// that can't be read); the boot time is no rule for a native one, as the clock moves it.
+    pub(in crate::harness_revisions) fn may_be_running(
+        &self,
+        booted: Option<std::time::SystemTime>,
+    ) -> bool {
+        if self.state == super::State::Released {
+            return false;
+        }
+        let changed = self.events.iter().map(|e| e.at).max().unwrap_or(0);
+        let booted = booted.and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok());
+        let before_boot = booted.is_some_and(|at| (changed as u128) < at.as_millis());
+        [&self.leader, &self.worker].into_iter().any(|session| {
+            match (session.pid, &session.start) {
+                (Some(pid), Some(start)) => !ended(read_start(pid), start),
+                _ => !before_boot,
+            }
+        })
+    }
+}
+
 impl Session {
     pub(crate) fn observed(session: &crate::dock::Session) -> io::Result<Self> {
         use std::os::unix::fs::{FileTypeExt, MetadataExt};
@@ -68,8 +93,60 @@ impl Session {
     }
 }
 
+/// Whether a program recorded as started at `start` has ended, from what reading its process
+/// now gave: no such process, or one started at another time (its number reused, or the
+/// machine restarted). A read that failed otherwise, as one refused, says nothing, and it
+/// counts as running.
+pub(super) fn ended(read: io::Result<String>, start: &str) -> bool {
+    match read {
+        Ok(now) => now != start,
+        Err(e) => e.raw_os_error() == Some(libc::ESRCH) || e.kind() == io::ErrorKind::NotFound,
+    }
+}
+
+/// When `pid` started, as `process_start` says it, or why that can't be said.
+#[cfg(target_os = "macos")]
+fn read_start(pid: u32) -> io::Result<String> {
+    let pid = i32::try_from(pid).map_err(|_| io::Error::from_raw_os_error(libc::ESRCH))?;
+    // SAFETY: proc_pidinfo fills at most one proc_bsdinfo. Check its exact size.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of_val(&info) as i32;
+    let read =
+        unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+    if read == size {
+        Ok(format!(
+            "{}:{}",
+            info.pbi_start_tvsec, info.pbi_start_tvusec
+        ))
+    } else if read <= 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Err(io::Error::other("a short read of the process"))
+    }
+}
+
 #[cfg(target_os = "linux")]
-fn process_start(pid: u32) -> Option<String> {
+fn read_start(pid: u32) -> io::Result<String> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"))?;
+    let ticks: u64 = stat
+        .rsplit_once(')')
+        .and_then(|(_, rest)| rest.split_whitespace().nth(19))
+        .and_then(|t| t.parse().ok())
+        .ok_or_else(|| io::Error::other("an unreadable process status"))?;
+    // Only the process's own entry missing means it ended: a boot id that can't be read, as
+    // where a container masks /proc/sys, says nothing of it.
+    let boot =
+        std::fs::read_to_string("/proc/sys/kernel/random/boot_id").map_err(io::Error::other)?;
+    Ok(format!("{}:{ticks}", boot.trim()))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn read_start(_: u32) -> io::Result<String> {
+    Err(io::Error::other("processes can't be read here"))
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn process_start(pid: u32) -> Option<String> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     // Field 22, after the parenthesized comm (field 2). The kernel timestamps
     // are relative to boot; include the boot ID to fence PID reuse on restart.
@@ -85,7 +162,7 @@ fn process_start(pid: u32) -> Option<String> {
 }
 
 #[cfg(target_os = "macos")]
-fn process_start(pid: u32) -> Option<String> {
+pub(super) fn process_start(pid: u32) -> Option<String> {
     let pid = i32::try_from(pid).ok()?;
     // SAFETY: proc_pidinfo fills at most one proc_bsdinfo. Check its exact size.
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
@@ -96,7 +173,7 @@ fn process_start(pid: u32) -> Option<String> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn process_start(_: u32) -> Option<String> {
+pub(super) fn process_start(_: u32) -> Option<String> {
     None
 }
 

@@ -6530,7 +6530,58 @@ require a new review. Repeating approval of the current revision returns its exi
 
 Each workspace has a private record under `~/.config/cellix/harness-revisions/`, keyed
 by a versioned SHA-256 digest of its canonical path bytes. The record includes the canonical workspace path, device and
-directory inode. Replacing the directory invalidates the association. An update syncs
+directory inode. Replacing the directory invalidates the association.
+
+A Mac gives a volume its device number as it mounts, so a restart can change it, and
+an approval keyed to it was refused after one (#163). The device and inode recorded stay
+as they were, since revision IDs, grant generations and key files hash them. Beside them,
+`folders` maps each recorded device and inode (the workspace's, each bound session's
+checkout, each external grant's) to what lasts across a restart: the volume's UUID
+(`fgetattrlist`), where it's mounted and its filesystem's type (`fstatfs`), the inode and
+the birth time, all read from one open handle so a swap between reads can't mix two
+folders. The mount point is there because the rest can be made: a disk image with the
+volume's UUID and the folder's inode and birth, mounted over a folder above it, would
+otherwise pass, where the real volume's mount can't be mounted over while in use. A birth time the system doesn't give is recorded as
+none, and none matches only none. Once a pair has an entry the entry decides, also where
+the device and inode read now equal the pair, since another volume can be given the old
+number. An entry is only added, under the settings lock after the record's whole check,
+and never replaced, and only as the folder was checked: all of a record from before in the
+update that records its workspace's, when it's next read on a volume that can be
+identified (where it first can't be, that update comes later, and records the checkouts
+there then), changing nothing else (schema 14, which a 0.39 Cellix refuses), and later only a checkout as it's bound or issued. A
+checkout away then, as on a volume not mounted, stays checked by device and inode until it's
+bound again: recorded when it came back, a folder that only happened to match would be
+taken for it for good. No read opens a checkout's path. The volume is read only when a
+record is checked or written, so a workspace with no record never needs it. Where a Mac
+volume gives no UUID, as network and some external ones don't, nothing lasting is
+recorded and the pair decides, as before #163, so a restart that changes its device
+refuses the record; where an entry was recorded and the UUID can't be read now, the
+record is refused, never matched by its device number. Where a record from before a
+restart has no entry, and only the device differs, it can't be told to be this folder's:
+it's refused with that said, and `cellix harness set-aside`, the person's own word at a
+terminal as approval is, keeps it in `removed/` under a name no other kept record has,
+trusting nothing in it, refusing while a program of a binding may still run, so the
+harness is approved again. It says what doesn't match before it asks. A native session's
+program has ended only where its process is gone or another started in its place; a read
+that fails otherwise counts as running, and the boot time, which the clock moves, is no
+rule for it. An external one can't be seen, so only a binding that last changed before the
+machine last started (`kern.boottime` read from the kernel, not a program on PATH) is
+taken as ended. Recorded checkouts compared with each other (one active
+worker per checkout) are taken as one folder where either has no entry and their
+inodes agree, so a conflict is found rather than missed. Socket identities and the live
+locks stay on device and inode: a restart ends what holds them.
+
+Linux keeps `st_dev` as the volume. It lasts across a reboot for a disk's own
+filesystems but not always: btrfs subvolumes, device-mapper and network mounts can be
+numbered again, and an approval there is then refused as after a restart on a Mac
+before #163. That is a known limit.
+
+The rule is one, for every record that names a folder by device and inode:
+`harness_revisions::folders::identify` reads a folder from one handle, and `same_folder`
+says whether it is the one recorded. The approval record and Desktop's kept state (#107)
+both call them, so a restart is judged the same way in each.
+
+An update syncs
 a complete replacement file, renames it and syncs its directory. A revision ID is the
 SHA-256 of the versioned, sorted-key JSON encoding of the workspace identity, parent
 revision and validated proposal. History preserves each approved contract and strategy.

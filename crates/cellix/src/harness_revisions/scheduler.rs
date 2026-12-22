@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::io;
+#[cfg(test)]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -22,6 +23,10 @@ pub struct Session {
     pub name: String,
     pub provider: String,
     pub worktree: PathBuf,
+    /// The checkout as it was when the session was bound. A binding outlives a restart, which
+    /// can change a Mac folder's device number, so the record's `folders` decides whether a
+    /// folder read later is this one (#163). The socket's below need not: a restart ends the
+    /// session that holds it, and with it the binding's live checks.
     worktree_device: u64,
     worktree_inode: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -37,6 +42,11 @@ pub struct Session {
 }
 
 impl Session {
+    /// Its checkout, and the device and inode it had when the session was bound.
+    pub(super) fn worktree_pair(&self) -> (&Path, (u64, u64)) {
+        (&self.worktree, (self.worktree_device, self.worktree_inode))
+    }
+
     pub(super) fn granted(grant: &super::external::Grant, device: u64, inode: u64) -> Self {
         Self {
             name: grant.scope.participant.clone(),
@@ -255,7 +265,7 @@ fn check_bounds(task: &str, constraints: &Constraints) -> io::Result<()> {
 }
 
 pub(super) fn validate(record: &History) -> io::Result<()> {
-    let mut owners = BTreeSet::new();
+    let mut owners: Vec<(u64, u64)> = Vec::new();
     for (task, attempts) in &record.bindings {
         if attempts.is_empty() || attempts.len() > 32 {
             return Err(invalid("invalid number of native binding attempts"));
@@ -353,30 +363,40 @@ pub(super) fn validate(record: &History) -> io::Result<()> {
                 ));
             }
             check_bounds(task, &binding.constraints)?;
-            if binding.state.active()
-                && !owners.insert((
-                    binding.worker.worktree_device,
-                    binding.worker.worktree_inode,
-                ))
-            {
-                return Err(invalid("conflicting native worktree ownership"));
+            if binding.state.active() {
+                let pair = binding.worker.worktree_pair().1;
+                if owners
+                    .iter()
+                    .any(|owner| record.may_be_one_folder(*owner, pair))
+                {
+                    return Err(invalid("conflicting native worktree ownership"));
+                }
+                owners.push(pair);
             }
         }
     }
     Ok(())
 }
 
-fn check_checkouts(root: &Path, binding: &Binding) -> io::Result<()> {
+fn check_checkouts(root: &Path, history: &History, binding: &Binding) -> io::Result<()> {
     for session in [&binding.leader, &binding.worker] {
-        let metadata = std::fs::symlink_metadata(&session.worktree)?;
-        if !metadata.is_dir()
-            || metadata.dev() != session.worktree_device
-            || metadata.ino() != session.worktree_inode
-        {
-            return Err(invalid(
-                "the selected session checkout was moved or replaced",
-            ));
+        let moved = || invalid("the selected session checkout was moved or replaced");
+        if !std::fs::symlink_metadata(&session.worktree)?.is_dir() {
+            return Err(moved());
         }
+        let seen = super::folders::identify(&session.worktree).map_err(|e| match e.kind() {
+            io::ErrorKind::Other => e,
+            _ => moved(),
+        })?;
+        history
+            .is_folder(session.worktree_pair().1, &seen)
+            .map_err(|mismatch| match mismatch {
+                super::folders::Mismatch::Replaced => moved(),
+                disk => disk.error(
+                    "the selected session checkout",
+                    "release the binding and bind the session again",
+                ),
+            })?;
     }
     check_registered(root, &[&binding.leader.worktree, &binding.worker.worktree])
 }
@@ -540,7 +560,7 @@ fn check_work(root: &Path, history: &History, binding: &Binding) -> io::Result<(
     // Current acceptance requires closed work. work_blocker above rejects a
     // closed task and permits explicit remediation when the same task reopens.
     leadership::permits_binding(history, &binding.leader.provider, &binding.worker.provider)?;
-    check_checkouts(&history.workspace.path, binding)
+    check_checkouts(&history.workspace.path, history, binding)
 }
 
 /// Prepare exactly what the operator will confirm. A second observation of the
@@ -694,10 +714,10 @@ fn store_binding(
         capacity = capacity.min(usize::from(proposal.contract.worker_limit().min(parallel)));
         active += 1;
         if binding.task != grant.task
-            && (
-                binding.worker.worktree_device,
-                binding.worker.worktree_inode,
-            ) == (grant.worker.worktree_device, grant.worker.worktree_inode)
+            && history.may_be_one_folder(
+                binding.worker.worktree_pair().1,
+                grant.worker.worktree_pair().1,
+            )
         {
             return Err(invalid(
                 "project native concurrency conflict: an active worker owns its checkout",
@@ -1107,10 +1127,221 @@ mod tests {
             worker_report: None,
             todo_completion: None,
         };
-        check_checkouts(&main, &binding).unwrap();
-        assert!(check_checkouts(&linked, &binding).is_err());
+        let mut history = super::super::empty(super::super::Workspace::open(&main).unwrap());
+        check_checkouts(&main, &history, &binding).unwrap();
+        assert!(check_checkouts(&linked, &history, &binding).is_err());
+        let worker = binding.worker.clone();
         binding.worker.worktree = base.clone();
-        assert!(check_checkouts(&main, &binding).is_err());
+        assert!(check_checkouts(&main, &history, &binding).is_err());
+
+        // A binding made before a restart, whose checkouts had no lasting identity recorded,
+        // can't be told to be them after one changed their device numbers: refused, with the
+        // way out. Recorded, it holds across one; a replaced checkout never does.
+        binding.worker = worker;
+        super::super::folders::tests::restart(7);
+        let refused = check_checkouts(&main, &history, &binding)
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("disk ID changed"), "{refused}");
+        assert!(refused.contains("bind the session again"), "{refused}");
+        super::super::folders::tests::no_restart();
+        for session in [&binding.leader, &binding.worker] {
+            let (path, pair) = session.worktree_pair();
+            let seen = super::super::folders::identify(path).unwrap();
+            assert!(history.record_folder(pair, &seen));
+        }
+        super::super::folders::tests::restart(7);
+        check_checkouts(&main, &history, &binding).unwrap();
+        std::fs::rename(&linked, base.join("old-linked")).unwrap();
+        std::fs::create_dir(&linked).unwrap();
+        let refused = check_checkouts(&main, &history, &binding)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            refused,
+            "the selected session checkout was moved or replaced"
+        );
+        super::super::folders::tests::no_restart();
+    }
+
+    /// A checkout away when its record was migrated, as on a volume not mounted then, isn't
+    /// recorded when it comes back, where a folder that only happened to match would be taken
+    /// for it for good; it is as it's bound again, which checks it.
+    #[test]
+    fn a_checkout_away_at_migration_is_recorded_only_as_its_bound_again() {
+        let base = tempfile::tempdir().unwrap();
+        let base = dunce::canonicalize(base.path()).unwrap();
+        let (main, away) = (base.join("main"), base.join("away"));
+        std::fs::create_dir(&main).unwrap();
+        std::fs::create_dir(&away).unwrap();
+        let session = |dir: &Path| {
+            let folder = std::fs::metadata(dir).unwrap();
+            Session {
+                name: "worker".into(),
+                provider: "fixture".into(),
+                worktree: dir.to_owned(),
+                worktree_device: folder.dev(),
+                worktree_inode: folder.ino(),
+                socket_device: Some(1),
+                socket_inode: Some(3),
+                pid: Some(1),
+                start: Some("fixture".into()),
+                external_grant: None,
+            }
+        };
+        let binding = |attempt: u32, state: State| Binding {
+            task: "brief-work".into(),
+            revision: "fixture".into(),
+            attempt,
+            leader: session(&main),
+            worker: session(&away),
+            constraints: Constraints::default(),
+            state,
+            operator_scheduled_at: None,
+            events: vec![],
+            reported_work_sha256: None,
+            reconciliation: None,
+            worker_report: None,
+            todo_completion: None,
+        };
+        let away_pair = binding(1, State::Delegated).worker.worktree_pair().1;
+        let mut history = super::super::empty(super::super::Workspace::open(&main).unwrap());
+        history
+            .bindings
+            .insert("brief-work".into(), vec![binding(1, State::Delegated)]);
+        let before = |h: &History| h.unrecorded().into_iter().map(|(_, p)| p).collect();
+        // Migrated with the checkout away: the workspace is recorded, the checkout isn't.
+        std::fs::rename(&away, base.join("unmounted")).unwrap();
+        let named = before(&history);
+        assert!(history.record_folders(&named));
+        assert!(history.workspace_recorded());
+        assert!(!history.has_folder(away_pair));
+        // Back, it isn't recorded by a later update that didn't bind it.
+        std::fs::rename(base.join("unmounted"), &away).unwrap();
+        let named = before(&history);
+        assert!(!history.record_folders(&named));
+        assert!(!history.has_folder(away_pair));
+        // Bound again, after the attempt is released, it is.
+        history.bindings.get_mut("brief-work").unwrap()[0].state = State::Released;
+        let named = before(&history);
+        history
+            .bindings
+            .get_mut("brief-work")
+            .unwrap()
+            .push(binding(2, State::Bound));
+        assert!(history.record_folders(&named));
+        assert!(history.has_folder(away_pair));
+    }
+
+    /// A binding's programs may still run unless it was released or each is shown to have
+    /// ended: a native one by its process, gone or another's now, whatever the boot time says;
+    /// an external one, which can't be seen, only by the binding last changing before the
+    /// machine last started.
+    #[test]
+    fn a_bindings_programs_may_run_until_shown_ended() {
+        let me = std::process::id();
+        let session = |pid: Option<u32>, start: Option<String>| Session {
+            name: "worker".into(),
+            provider: "fixture".into(),
+            worktree: "/".into(),
+            worktree_device: 1,
+            worktree_inode: 2,
+            socket_device: pid.map(|_| 1),
+            socket_inode: pid.map(|_| 3),
+            pid,
+            start,
+            external_grant: None,
+        };
+        let mut gone = std::process::Command::new("true").spawn().unwrap();
+        let gone_pid = gone.id();
+        gone.wait().unwrap();
+        let running = || session(Some(me), native::process_start(me));
+        let reused = || session(Some(me), Some("an earlier start".into()));
+        let ended = || session(Some(gone_pid), Some("its start".into()));
+        let external = || session(None, None);
+        let at = cellix_review::todos::now();
+        let mut binding = Binding {
+            task: "brief-work".into(),
+            revision: "fixture".into(),
+            attempt: 1,
+            leader: ended(),
+            worker: running(),
+            constraints: Constraints::default(),
+            state: State::Delegated,
+            operator_scheduled_at: None,
+            events: vec![Transition {
+                state: State::Bound,
+                at,
+            }],
+            reported_work_sha256: None,
+            reconciliation: None,
+            worker_report: None,
+            todo_completion: None,
+        };
+        let booted = |ms: u64| Some(std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms));
+        assert!(binding.may_be_running(booted(at - 1)));
+        assert!(binding.may_be_running(None));
+        // A clock set forward moves the boot time past the binding: a native program still
+        // running is still running.
+        assert!(
+            binding.may_be_running(booted(at + 1)),
+            "the boot time is no rule for it"
+        );
+        binding.worker = reused();
+        assert!(!binding.may_be_running(booted(at - 1)));
+        binding.worker = external();
+        assert!(
+            binding.may_be_running(booted(at - 1)),
+            "an external program can't be seen"
+        );
+        assert!(binding.may_be_running(None));
+        assert!(
+            !binding.may_be_running(booted(at + 1)),
+            "changed before the start"
+        );
+        binding.state = State::Released;
+        assert!(!binding.may_be_running(None));
+    }
+
+    /// The machine's start is read from the kernel, as the system's own `sysctl` says it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_boot_time_is_the_kernels() {
+        let said = std::process::Command::new("/usr/sbin/sysctl")
+            .args(["-n", "kern.boottime"])
+            .output()
+            .unwrap();
+        let said = String::from_utf8(said.stdout).unwrap();
+        let seconds: u64 = said
+            .split("sec = ")
+            .nth(1)
+            .unwrap()
+            .split(',')
+            .next()
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let booted = crate::hold::booted_at().unwrap();
+        assert_eq!(
+            booted,
+            std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds)
+        );
+    }
+
+    /// Only no such process, or another started in its place, is a program ended: a read that
+    /// failed otherwise, as one refused, counts as running.
+    #[test]
+    fn only_a_missing_or_other_process_is_one_ended() {
+        let refused = || Err(std::io::Error::from_raw_os_error(libc::EPERM));
+        let missing = || Err(std::io::Error::from_raw_os_error(libc::ESRCH));
+        let gone = || Err(std::io::Error::from(std::io::ErrorKind::NotFound));
+        assert!(!native::ended(refused(), "1:2"));
+        assert!(!native::ended(Err(std::io::Error::other("short")), "1:2"));
+        assert!(native::ended(missing(), "1:2"));
+        assert!(native::ended(gone(), "1:2"));
+        assert!(native::ended(Ok("3:4".into()), "1:2"));
+        assert!(!native::ended(Ok("1:2".into()), "1:2"));
     }
 
     /// A session holding harness work hears its pace now and then as it works: nothing in its
