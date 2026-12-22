@@ -7318,3 +7318,13 @@ On int-040 3e35c09b: batch 12's two new test binaries, cellix-review's `helpers_
 Unverified: the integration tests (pty, cli, hold, server, mcp and the rest) and Desktop's in the stand-in home, Linux CI's `.init_array`, and a real tour scene's hosts ending; these come with the verify after batch 12, then `TOUR_ONLY=245-layout-drop,108-terminal-find-first`.
 
 Next: that verify; then #137's merge; then the server-restart pty test (#R in RESUME).
+
+## 2026-12-22 · Desktop's login-shell PATH test runs with the PATH Desktop starts with, not its runner's (#186)
+
+Why: `recovery::tests::the_local_client_runs_with_the_login_shells_path` failed where the runner's PATH held a `claude` in ~/.local/bin: the local client's PATH puts folders inherited beyond the system's first, as a PATH set on purpose, and the test inherited whatever its runner had. The product's order was checked first: from Finder or the Dock, Desktop inherits launchd's PATH, all system folders, so the login shell's come first; from a terminal, that terminal's PATH leads, as a Cellix started there has it, and as VS Code does. Inherited first is right, so only the test changes (claude-1 agreed).
+
+Done:
+- A test-only `TEST_INHERITED_PATH` beside `TEST_SHELL_PATH`: what a test says Desktop started with. The test says launchd's PATH, as from the Dock, and now checks the PATH the client ran with, not only what it found: the shell's folder first where the shell answered, launchd's first where it didn't.
+- Its last check looked for a `claude` the stand-in no longer had since it was renamed `cellix-test-claude`, so it could never fail; it looks for that name now.
+
+Red first: without the override, the test failed on the runner's PATH, whose first folder isn't the system's; green with it.
