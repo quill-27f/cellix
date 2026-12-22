@@ -83,16 +83,20 @@ load_limit() { awk -v c="$(sysctl -n hw.ncpu 2>/dev/null)" -v f="$slot_load" 'BE
 over() { awk -v l="${1:-0}" -v m="$2" 'BEGIN { exit !(l >= m) }'; }
 gpu_stat() { ioreg -r -d 1 -w 0 -c IOAccelerator 2>/dev/null | grep -o "\"$1\"=[0-9]*" | head -1 | cut -d= -f2; }
 
-# Prints "total_mb pid pid ..." for pid and all its descendants, by their parents, in a session of
-# their own or not: what the budgets count. The cellix a PTY test drives, and what Cellix starts
+# Prints "total_mb pid pid ..." for pid, every process in its group, and all their descendants, by
+# their parents, in a session of their own or not: what the budgets count. The group counts whoever
+# its parent is: sccache's server forks itself off and its parent exits, so it and every rustc it
+# runs live on in the job's group under launchd, and counting by parents alone read none of it
+# (claude-ports' #140). The cellix a PTY test drives, and what Cellix starts
 # apart, as ACP agents and hooks, run outside the job's group, and a leak there is what a 137 is
 # for (claude-review of fb7c9285). A stop ends only the group; what of this survives it is listed
 # with what it holds (`apart`).
 tree() {
-  ps -A -o pid=,ppid=,rss= | awk -v root="$1" '
-    { ppid[$1] = $2; rss[$1] = $3 }
+  ps -A -o pid=,ppid=,pgid=,rss= | awk -v root="$1" '
+    { ppid[$1] = $2; pgid[$1] = $3; rss[$1] = $4 }
     END {
       keep[root] = 1
+      for (p in pgid) if (pgid[p] == root) keep[p] = 1
       do { grew = 0
         for (p in ppid) if (!(p in keep) && (ppid[p] in keep)) { keep[p] = 1; grew = 1 }
       } while (grew)

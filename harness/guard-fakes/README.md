@@ -10,7 +10,7 @@ real program.
 - `df -g .` says 500 GB available.
 - `rss/ps`, put first on the `PATH` by the one test that wants it, says the process whose
   command ends with `CELLIX_FAKE_RSS_MARK` is resident at `CELLIX_FAKE_RSS_KB`, in both the
-  ways the guard reads a size: its job's tree (`ps -A -o pid=,ppid=,rss=`) and one process
+  ways the guard reads a size: its job's tree (`ps -A -o pid=,ppid=,pgid=,rss=`, and the guard's older `pid=,ppid=,rss=`) and one process
   (`ps -o rss= -p PID`). Any other process, and every call without the mark, is the real `ps`.
 
 The disk stand-in came after 2026-12-20, when 19 GB was free on the real disk, under the

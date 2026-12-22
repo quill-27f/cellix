@@ -563,6 +563,28 @@ class Reap(unittest.TestCase):
         subprocess.run(["sh", "-c", found[0][1]], check=True)
         self.assertTrue(gone_within(apart))
 
+    def test_memory_held_in_the_jobs_group_by_one_its_parent_left_counts(self):
+        # sccache's server forks itself off and its parent exits: it runs on in the job's group
+        # under launchd, with every rustc it starts, and the budget, counting only what descends
+        # from the job, read none of it (claude-ports' #140). Whatever is in the job's group
+        # counts, with what descends from it, and the group's stop ends it.
+        mark = f"left-in-group-{os.getpid()}"
+        env = {**self.env(), "CELLIX_FAKE_RSS_MARK": mark, "CELLIX_FAKE_RSS_KB": str(400 << 10)}
+        env["PATH"] = f"{RSS}:{env['PATH']}"
+        held = f"python3 -I -c 'import time; time.sleep(60)' {mark}"
+        job = f"( {held} & echo $! >> {self.pids} ); sleep 30; exit 0"
+        with tempfile.TemporaryFile("w+") as err:
+            ran = subprocess.run([GUARD, "--mem-mb", "200", "--label", "reaptest", "--",
+                                  "sh", "-c", job], cwd=self.repo, stdout=subprocess.DEVNULL,
+                                 stderr=err, env=env, timeout=150)
+            err.seek(0)
+            said = err.read()
+        [left] = self.started()
+        self.addCleanup(lambda: alive(left) and os.kill(left, signal.SIGKILL))
+        self.assertEqual(ran.returncode, 137, said)
+        self.assertIn("over memory budget: 4", said)
+        self.assertTrue(gone_within(left), "the group's stop left it running")
+
     def test_a_group_whose_leader_ended_just_before_the_stop_is_still_stopped(self):
         # The leader can end while the guard samples a timed-out job; the rest of its group
         # still runs past its time, and the group's number can't be another's while any of it
