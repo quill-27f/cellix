@@ -48,6 +48,15 @@ fn app_icon() -> egui::IconData {
 
 fn main() -> eframe::Result {
     credentials::askpass();
+    // Before the development bundle, which it doesn't need.
+    #[cfg(target_os = "macos")]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == "--check-webkit")
+    {
+        browser::check_webkit();
+        return Ok(());
+    }
     #[cfg(all(target_os = "macos", any(debug_assertions, feature = "visual")))]
     browser::development_bundle().expect("launch the development browser bundle");
     if std::env::args_os()

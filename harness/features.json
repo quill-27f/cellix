@@ -13664,6 +13664,14 @@
     "where": "desktop"
   },
   {
+    "id": "desktop-first-launch-asks-webkit",
+    "milestone": 17,
+    "title": "Desktop's first launch on a Mac asks WebKit for the profiles older versions kept, and doesn't crash",
+    "test": "the_first_launch_can_ask_webkit_for_its_old_profiles",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
     "id": "browser-crx3",
     "milestone": 17,
     "title": "The Web Store requires a signed archive, a matching developer ID and the Store publisher",

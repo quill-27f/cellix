@@ -208,6 +208,35 @@ extern "C" bool cellix_chromium_check(const char *temporary) {
   }
 }
 
+// WebKit's store class, set up. `fetchAllDataStoreIdentifiers:` alone doesn't start WebKit:
+// it answers on a run loop that is still null, and the process dies (0.39.0 at every launch
+// until the marker was there). Making a store starts it; this one keeps nothing on disk.
+static Class WebKitStores() API_AVAILABLE(macos(14.0)) {
+  NSBundle *kit = [NSBundle bundleWithPath:@"/System/Library/Frameworks/WebKit.framework"];
+  if (![kit load]) return nil;
+  Class store = NSClassFromString(@"WKWebsiteDataStore");
+  (void)[store nonPersistentDataStore];
+  return store;
+}
+
+// Asks for this app's named stores as the migration does, and deletes none. True once WebKit
+// has answered.
+extern "C" bool cellix_webkit_answers() {
+  @autoreleasepool {
+    if (@available(macOS 14.0, *)) {
+      Class store = WebKitStores();
+      if (!store) return false;
+      __block bool answered = false;
+      [store fetchAllDataStoreIdentifiers:^(NSArray<NSUUID *> *) { answered = true; }];
+      NSDate *end = [NSDate dateWithTimeIntervalSinceNow:20];
+      while (!answered && end.timeIntervalSinceNow > 0)
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+      return answered;
+    }
+    return true;
+  }
+}
+
 // Only this app's named stores were used for SSH. The default local
 // WebKit store has no identifier. Load the framework only for migration.
 extern "C" void cellix_forget_webkit_profiles(const char *marker) {
@@ -217,9 +246,7 @@ extern "C" void cellix_forget_webkit_profiles(const char *marker) {
       [[NSData data] writeToFile:file atomically:YES];
     };
     if (@available(macOS 14.0, *)) {
-      NSBundle *kit = [NSBundle bundleWithPath:@"/System/Library/Frameworks/WebKit.framework"];
-      if (![kit load]) return;
-      Class store = NSClassFromString(@"WKWebsiteDataStore");
+      Class store = WebKitStores();
       if (!store) return;
       [store fetchAllDataStoreIdentifiers:^(NSArray<NSUUID *> *ids) {
         dispatch_group_t group = dispatch_group_create();

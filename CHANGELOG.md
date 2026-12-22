@@ -2,6 +2,11 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.39.1] - 2026-12-22
+
+### Fixed
+- **Cellix Desktop opens again on a Mac.** 0.39.0's Desktop crashed each time it was opened, before its window showed: on its first launch it asks the Mac's WebKit for browser profiles older versions kept for SSH machines, to remove them, and it asked before WebKit had started. The terminal Cellix wasn't affected. If you use Desktop 0.39.0, update with `brew upgrade --cask cellix-desktop`, or download Desktop from the release page.
+
 ## [0.39.0] - 2026-12-22
 
 Before you update:

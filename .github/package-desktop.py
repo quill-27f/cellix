@@ -116,6 +116,8 @@ def package(cli_target, desktop_target, version, native):
                 home = Path(tmp) / "home"
                 home.mkdir(mode=0o700)
                 env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), TMPDIR=tmp)
+                # The first launch asks WebKit for old profiles; 0.39.0 died there.
+                subprocess.run([gui, "--check-webkit"], check=True, timeout=40, cwd=tmp, env=env)
                 subprocess.run([gui, "--check-browser"], check=True, timeout=40, cwd=tmp, env=env)
             subprocess.run(["ditto", "-c", "-k", "--keepParent", root, name + ".zip"], check=True)
         elif windows:

@@ -6333,3 +6333,10 @@ one paging under full swap is, ends only when it wakes, SIGKILL or not; Windows 
 - The Linux check isn't green: 3153 of 3155 workspace tests passed, with 139 of 139 and 228 of 228 in its other two parts. The two failures were timeouts (compass_plan_refreshes_when_a_saved_harness_appears_or_changes, setup_and_manage_start_one_project_lead_through_a_slow_sign_in), and every slowed binary gained about 60 s, so the virtual machine's stalls are suspected, not proven (#164). Released at the person's word.
 - Not run: a second full tour after the release fixes, the hand checks (`harness/x hand`), and the performance comparison on the final tree. Unverified: Windows (paused).
 - Next: 0.40 (int-040): #107, #137, #140, the state route's parity gaps (#134, #153) and its default.
+
+## 2026-12-22 · Cellix 0.39.1: Desktop opens on a Mac again (#175, claude-5)
+
+- The person upgraded to Desktop 0.39.0 and it didn't open. The crash reports all end in WebKit's `fetchAllDataStoreIdentifiers`, a null run loop: `migrate()` called it before anything had started WebKit. It ran at every launch until its marker file was there, which only an answer writes, so it could never get past it. A small program doing the same crashed 3 of 3 times, and answered 5 of 5 once a store had been made first.
+- `WebKitStores()` now makes a store that keeps nothing on disk before anyone asks. `--check-webkit` asks as the first launch does and deletes nothing.
+- Why nothing caught it: `migrate()` is left out of test and visual builds, the packaging check ran only `--check-browser`, which returns before it, and I published after checking the apps' signatures and versions without opening one.
+- Test: `the_first_launch_can_ask_webkit_for_its_old_profiles` runs the real program in a home of its own. `package-desktop.py` runs the same check on the signed app before it's zipped.

@@ -18,7 +18,7 @@ use controls::*;
 use egui::{Rect, Ui, UiBuilder, vec2};
 #[cfg(any(debug_assertions, feature = "visual"))]
 pub(crate) use mac::development_bundle;
-pub(crate) use mac::{check_package, in_window, shutdown};
+pub(crate) use mac::{check_package, check_webkit, in_window, shutdown};
 use serde::Deserialize;
 use std::time::Duration;
 

@@ -6,6 +6,7 @@ use std::cell::Cell;
 use std::ffi::{CStr, CString, c_char, c_void};
 
 unsafe extern "C" {
+    fn cellix_webkit_answers() -> bool;
     fn cellix_chromium_check(profile: *const c_char) -> bool;
     fn cellix_chromium_start(root: *const c_char, temporary: bool) -> bool;
     fn cellix_chromium_stop();
@@ -33,6 +34,13 @@ unsafe extern "C" {
     fn cellix_page_finish();
     fn cellix_page_act(page: *mut c_void, op: *const c_char, arg: *const c_char);
     fn cellix_page_read(page: *mut c_void) -> *mut c_char;
+}
+
+/// Asks WebKit for the old profiles as the first launch does, deleting none.
+pub(crate) fn check_webkit() {
+    // SAFETY: called on the main thread, before anything else starts.
+    assert!(unsafe { cellix_webkit_answers() }, "WebKit did not answer");
+    println!("WebKit answered");
 }
 
 /// Run from the signed bundle, with neither a network site nor an existing
