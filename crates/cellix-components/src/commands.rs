@@ -526,6 +526,12 @@ pub fn on_workspace(command: Command) -> bool {
     )
 }
 
+/// What opens in the window rather than in a file: Settings (1.37). A state window sends it
+/// to the shell, as it does what works on the workspace.
+pub fn on_window(command: Command) -> bool {
+    command == Command::OpenSettings
+}
+
 /// A palette command's id on the state route.
 pub fn id_of(command: Command) -> Option<&'static str> {
     IDS.iter().find(|(_, c)| *c == command).map(|(id, _)| *id)

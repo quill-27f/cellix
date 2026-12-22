@@ -191,13 +191,40 @@ fn a_press_on_compass_changes_the_windows_page_or_is_sent_to_the_server() {
         }]
     );
 
-    // What isn't carried yet says so.
-    let then = take(
-        Hit::OpenAt("docs/PLAN.md".into(), None),
-        here,
-        &mut page,
-        &mut side,
+    // A project's file is the server's to open, from the page's project (1.38).
+    assert_eq!(
+        take(
+            Hit::OpenAt("docs/PLAN.md".into(), Some(4)),
+            here,
+            &mut page,
+            &mut side
+        )
+        .send,
+        [Press::Open {
+            root: root.clone(),
+            file: "docs/PLAN.md".into(),
+            line: Some(4),
+            evidence: false,
+        }]
     );
+    assert_eq!(
+        take(
+            Hit::OpenArchitecture("src/sync.rs:18".into()),
+            here,
+            &mut page,
+            &mut side
+        )
+        .send,
+        [Press::Open {
+            root: root.clone(),
+            file: "src/sync.rs:18".into(),
+            line: None,
+            evidence: true,
+        }]
+    );
+
+    // What isn't carried yet says so.
+    let then = take(Hit::ManageHarness(root.clone()), here, &mut page, &mut side);
     assert!(then.send.is_empty());
     assert!(
         then.say

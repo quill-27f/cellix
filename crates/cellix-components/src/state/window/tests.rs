@@ -3791,6 +3791,205 @@ fn a_language_server_still_to_answer_keeps_the_window_asking() {
     assert!(f.window.suggesting.is_none());
 }
 
+/// A measure with pictures whose rows are Cellix's own, taller than the terminal's line.
+struct Airy;
+
+impl cellix_render::Measure for Airy {
+    fn advances(&self, text: &str, font: cellix_render::Font) -> std::rc::Rc<Vec<f32>> {
+        CellMeasure.advances(text, font)
+    }
+
+    fn in_cells(&self) -> bool {
+        false
+    }
+
+    fn row_air(&self) -> f32 {
+        1.5
+    }
+}
+
+/// A window's grid says its rows are roomy where its measure's are, as the frame route's
+/// does, so a field or a button stands in the middle of its row rather than drawn for a
+/// terminal's short line: Settings' filter stood 4 px from its edge without it.
+#[test]
+fn a_window_grid_is_roomy_where_its_rows_are() {
+    let mut f = fixture("hello\n");
+    f.window.draw(&f.replica, &mut f.grid, &Airy);
+    assert!(f.grid.roomy, "rows of Cellix's own");
+    f.window.draw(&f.replica, &mut f.grid, &Pictures);
+    assert!(!f.grid.roomy, "the terminal's line");
+}
+
+/// Ctrl and a reported digit shows that tab of the row, Ctrl+9 the last, past the last
+/// nothing, by the default keymap the window reads its keys through (#139, 1.38).
+#[test]
+fn ctrl_and_a_digit_shows_that_tab() {
+    let mut f = fixture("a\n");
+    assert_eq!(f.window.active(), Some(A));
+    f.key(Key::Number(2), true);
+    assert_eq!(f.window.active(), Some(B));
+    f.key(Key::Number(1), true);
+    assert_eq!(f.window.active(), Some(A));
+    f.key(Key::Number(9), true);
+    assert_eq!(f.window.active(), Some(B));
+    f.key(Key::Number(5), true);
+    assert_eq!(f.window.active(), Some(B), "past the last");
+}
+
+/// The keys the shell carries for the window's view are its keys (1.38): one the person
+/// bound runs its command, the default it replaced no longer does, and the palette shows the
+/// person's key beside the command, as a frame window's does.
+#[test]
+fn the_views_bindings_are_the_windows_keys() {
+    let mut f = fixture("one\ntwo\n");
+    let out = f.window.resize(&mut f.replica, (80, 24));
+    f.take(out);
+    let serial = f.window.serial;
+    let mut keybindings = std::collections::BTreeMap::new();
+    keybindings.insert("Edit: Undo".to_string(), vec!["Ctrl+Shift+8".to_string()]);
+    f.batch(
+        serial,
+        vec![Change::Shell(Shell {
+            revision: 3,
+            tabs: f.replica.shell.tabs.clone(),
+            active: Some(A),
+            keybindings,
+            ..Shell::default()
+        })],
+    );
+    let undo = |f: &Fixture| {
+        (f.acts().iter())
+            .filter(|a| matches!(&a.action, Action::Command(id) if id == "undo"))
+            .count()
+    };
+    let ctrl = |shift| Mods {
+        ctrl: true,
+        shift,
+        ..Mods::default()
+    };
+    let press = |f: &mut Fixture, key, mods| {
+        f.input(Input::Key {
+            key,
+            mods,
+            repeat: false,
+        })
+    };
+    press(&mut f, Key::Char('8'), ctrl(true));
+    assert_eq!(undo(&f), 1, "the person's key");
+    press(&mut f, Key::Char('z'), ctrl(false));
+    assert_eq!(undo(&f), 1, "the default it replaced");
+    press(&mut f, Key::Char('p'), ctrl(true));
+    f.input(Input::Text("undo".into()));
+    let shown = (0..24).map(|y| f.row(y)).collect::<Vec<_>>().join("\n");
+    assert!(
+        shown.contains("Edit: Undo") && shown.contains("Ctrl+Shift+8"),
+        "{shown}"
+    );
+    assert!(!shown.contains("Ctrl+Z"), "{shown}");
+}
+
+/// Compass's Open (1.38): a press on a project's file in its page, here a section of the
+/// paper, asks the server to open it from that project's folder at the section's line, and
+/// the page makes way for the file, which comes to the front as the server says (as 1.33's
+/// `Opened`). A server before 1.38 can't, and the window says so, leaving the page up.
+#[test]
+fn a_projects_file_pressed_in_compass_is_opened_by_the_server() {
+    use cellix_wire::WireCommand;
+    use cellix_wire::compass::{Kind, Press, Research, Section};
+    use cellix_wire::state::COMPASS;
+
+    let mut f = fixture("alpha\nbeta\n");
+    let out = f.window.resize(&mut f.replica, (120, 70));
+    f.take(out);
+    let (mut shown, root) = crate::compass::tests::shown();
+    shown.projects[0].kind = Kind::Research;
+    shown.projects[0].research = Some(Research {
+        paper: Some("paper/main.md".into()),
+        manuscript: vec![Section {
+            title: "Method".into(),
+            file: "paper/main.md".into(),
+            line: 12,
+            words: 300,
+            todo: false,
+            empty: false,
+            out_of_date: false,
+        }],
+        ..Research::default()
+    });
+    f.batch(0, vec![Change::Compass(Box::new(shown))]);
+    let foot = 69;
+    let open_page = |f: &mut Fixture| {
+        let button = at_words(f, foot, "Compass").expect("the button");
+        f.press(button, foot);
+        let y = (2..foot)
+            .find(|y| f.row(*y).trim_start().starts_with("sync"))
+            .unwrap_or_else(|| panic!("a row for sync: {}", f.grid.text()));
+        let x = at_words(f, y, "sync").unwrap();
+        f.press(x + 1, y);
+        // The paper is in the Research view.
+        let tabs = (2..foot)
+            .find(|y| f.row(*y).contains("Brief") && f.row(*y).contains("Research"))
+            .unwrap_or_else(|| panic!("the views: {}", f.grid.text()));
+        let x = at_words(f, tabs, "Research").unwrap();
+        f.press(x + 1, tabs);
+        (2..foot)
+            .find(|y| f.row(*y).contains("› Method"))
+            .unwrap_or_else(|| panic!("the paper's section: {}", f.grid.text()))
+    };
+    let opens = |f: &Fixture| -> Vec<Press> {
+        (f.acts().into_iter())
+            .filter(|a| a.target == COMPASS)
+            .filter_map(|a| match &a.action {
+                Action::Compass(press @ Press::Open { .. }) => Some(press.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // Before 1.38 it says it can't, and the page stays.
+    f.replica.minor = 33;
+    let y = open_page(&mut f);
+    let x = at_words(&f, y, "Method").unwrap();
+    f.press(x, y);
+    assert!(opens(&f).is_empty());
+    assert!(
+        f.grid
+            .text()
+            .contains("isn't in this window with this server yet"),
+        "{}",
+        f.grid.text()
+    );
+    assert!(f.row(0).contains("Compass: sync"), "{:?}", f.row(0));
+    f.key(Key::Esc, false);
+
+    f.sent.clear();
+    f.replica.minor = cellix_wire::compass::OPEN_SINCE;
+    let y = open_page(&mut f);
+    let x = at_words(&f, y, "Method").unwrap();
+    f.press(x, y);
+    assert_eq!(
+        opens(&f),
+        [Press::Open {
+            root,
+            file: "paper/main.md".into(),
+            line: Some(12),
+            evidence: false,
+        }]
+    );
+    assert_eq!(
+        commands(&f),
+        [
+            WireCommand::ShowCompass(true),
+            WireCommand::ShowCompass(false)
+        ]
+    );
+    assert!(
+        f.row(0).contains("a.txt"),
+        "the file's tabs: {:?}",
+        f.row(0)
+    );
+}
+
 /// A secondary press on a web address in a program's output opens the frame route's menu under
 /// the pointer, with Open Link and Copy Link, as on frames; on what looks like a file, Open
 /// File and Copy Path. Open Link asks the server to open it, as a Ctrl+press does, and Copy
