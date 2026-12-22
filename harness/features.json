@@ -16309,5 +16309,19 @@
     "title": "A notice's buttons are the Ports pill's height on the very first frame",
     "test": "a_notices_buttons_are_the_pill_height_on_the_first_frame",
     "passes": true
+  },
+  {
+    "id": "browser-checks-recipe-shipped",
+    "milestone": 17,
+    "title": "Every agent's plugin (Claude Code, Codex, Gemini) carries the recipe for checking a page: sizes, schemes and the audits",
+    "test": "every_agent_has_the_recipe_for_checking_a_page",
+    "passes": true
+  },
+  {
+    "id": "browser-checks-recipe-names-real-commands",
+    "milestone": 17,
+    "title": "The recipe names only commands `cellix browser` has",
+    "test": "the_page_check_recipe_names_only_commands_the_cli_has",
+    "passes": true
   }
 ]
