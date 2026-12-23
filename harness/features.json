@@ -20338,5 +20338,54 @@
     "title": "A watch of lines, with no page revision, is written byte for byte as 1.44 wrote it, and reads both ways (#134)",
     "test": "a_watch_of_lines_is_written_as_1_44_wrote_it_and_read_both_ways",
     "passes": true
+  },
+  {
+    "id": "page-rows-late-fill",
+    "milestone": 17,
+    "title": "A page's rows sent before an edit fill nothing after it, so no rows of two versions mix (#134)",
+    "test": "a_late_fill_after_an_edit_fills_nothing_and_leaves_no_mixed_versions",
+    "passes": true
+  },
+  {
+    "id": "page-rows-refused",
+    "milestone": 17,
+    "title": "Rows of a revision not yet headed, past the page's end or of a generation not yet asked are refused (#134)",
+    "test": "rows_of_a_revision_not_yet_headed_or_past_the_end_or_unasked_are_refused",
+    "passes": true
+  },
+  {
+    "id": "page-rows-older-watch",
+    "milestone": 17,
+    "title": "An older watch's rows are kept where the newest watch still looks, as documents' are (#111, #134)",
+    "test": "an_older_watchs_rows_are_kept_where_the_newest_still_looks",
+    "passes": true
+  },
+  {
+    "id": "page-rows-gap",
+    "milestone": 17,
+    "title": "Edits from a revision the window doesn't hold are a gap, and everything held of the page goes (#134)",
+    "test": "edits_from_another_revision_are_a_gap_and_everything_held_goes",
+    "passes": true
+  },
+  {
+    "id": "page-rows-edits",
+    "milestone": 17,
+    "title": "Appends, truncates and an invalidate give the head's row count, or change nothing (#134)",
+    "test": "appends_truncates_and_invalidates_make_the_heads_count_or_nothing_changes",
+    "passes": true
+  },
+  {
+    "id": "page-rows-evict",
+    "milestone": 17,
+    "title": "Scrolling a long page keeps the rows of its ranges and the anchor, and lets the rest go (#134)",
+    "test": "scrolling_a_long_page_keeps_its_ranges_and_the_anchor_and_nothing_else",
+    "passes": true
+  },
+  {
+    "id": "page-rows-anchor",
+    "milestone": 17,
+    "title": "A page's scroll anchor is found by its row, then by where it was (#134)",
+    "test": "the_anchor_is_found_by_its_row_then_by_where_it_was",
+    "passes": true
   }
 ]
