@@ -641,6 +641,7 @@ impl Replica {
             ranges: all.clone(),
             need: all,
             resolution: 0,
+            revision: 0,
         }
     }
 
@@ -689,6 +690,7 @@ impl Replica {
             ranges,
             need,
             resolution: 0,
+            revision: 0,
         }
     }
 
@@ -733,6 +735,7 @@ impl Replica {
             ranges,
             need,
             resolution: 0,
+            revision: 0,
         }
     }
 
@@ -748,6 +751,7 @@ impl Replica {
             ranges: Vec::new(),
             need: Vec::new(),
             resolution: 0,
+            revision: 0,
         }
     }
 
@@ -804,7 +808,7 @@ impl Replica {
                 }
                 Object::Compass(shown) => compass = Some(*shown),
                 Object::Settings(shown) => settings = Some(*shown),
-                Object::Unknown(_) => unknown = true,
+                Object::Diff { .. } | Object::Unknown(_) => unknown = true,
             }
         }
         if unknown {
@@ -1140,7 +1144,11 @@ impl Replica {
                 }
                 Change::Compass(shown) => compass = Some(*shown),
                 Change::Settings(shown) => settings = Some(Some(*shown)),
-                Change::Unknown(_) => {
+                Change::DiffHead(_)
+                | Change::DiffRows(_)
+                | Change::DiffEdits(_)
+                | Change::DiffColours { .. }
+                | Change::Unknown(_) => {
                     // The snapshot asked for is the repair: unreadable too, and it gives up.
                     self.unreadable = self.unreadable.max(1);
                     return Err(Problem::Resync {

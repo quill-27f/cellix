@@ -21,6 +21,7 @@ pub mod grid;
 mod history;
 pub mod ledger;
 mod msg;
+pub mod page;
 pub mod profile;
 pub mod review;
 pub mod settings;

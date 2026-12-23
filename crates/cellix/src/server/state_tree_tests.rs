@@ -258,6 +258,7 @@ fn a_folder_never_told_of_is_not_listed() {
         ranges: vec![Lines::new(0, u32::MAX)],
         need: vec![Lines::new(0, u32::MAX)],
         resolution: 0,
+        revision: 0,
     }));
     settle(&mut core, &mut [&mut a]);
     assert_eq!(core.shared.folders.held(), 0);

@@ -375,6 +375,7 @@ fn golden_state() -> Vec<Either> {
             ranges: vec![Lines::new(0, 40)],
             need: vec![Lines::new(0, 40)],
             resolution: 0,
+            revision: 0,
         })),
         Either::Server(ServerMsg::Delta(Delta {
             epoch: 9,
@@ -499,6 +500,7 @@ fn golden_tree() -> Vec<Either> {
             ranges: vec![Lines::new(0, u32::MAX)],
             need: vec![Lines::new(0, u32::MAX)],
             resolution: 0,
+            revision: 0,
         })),
         Either::Server(ServerMsg::Delta(Delta {
             epoch: 9,
@@ -683,6 +685,7 @@ fn golden_program() -> Vec<Either> {
             ranges: vec![Lines::new(100, 144)],
             need: vec![Lines::new(100, 144)],
             resolution: 0,
+            revision: 0,
         })),
         Either::Server(ServerMsg::Snapshot(Snapshot {
             epoch: 9,

@@ -20317,5 +20317,26 @@
     "title": "An agent's name in the side pane's list stands on the line of the time beside it",
     "test": "a_name_stands_on_its_times_line",
     "passes": true
+  },
+  {
+    "id": "diff-page-wire",
+    "milestone": 17,
+    "title": "A diff page's head, rows, edits and colours, and a watch by revision, read back as written (#134)",
+    "test": "a_diff_pages_head_rows_edits_and_colours_read_back_as_written",
+    "passes": true
+  },
+  {
+    "id": "diff-page-older-peer",
+    "milestone": 17,
+    "title": "A peer without diff pages reads each of their changes as unknown and the rest of the batch stands, and an edit of a newer kind reads as unknown beside those known (#134)",
+    "test": "a_peer_without_pages_reads_them_as_unknown_and_the_rest_of_the_batch_stands",
+    "passes": true
+  },
+  {
+    "id": "watch-of-lines-as-1-44",
+    "milestone": 17,
+    "title": "A watch of lines, with no page revision, is written byte for byte as 1.44 wrote it, and reads both ways (#134)",
+    "test": "a_watch_of_lines_is_written_as_1_44_wrote_it_and_read_both_ways",
+    "passes": true
   }
 ]
