@@ -20387,5 +20387,47 @@
     "title": "A page's scroll anchor is found by its row, then by where it was (#134)",
     "test": "the_anchor_is_found_by_its_row_then_by_where_it_was",
     "passes": true
+  },
+  {
+    "id": "replica-diff-watch",
+    "milestone": 17,
+    "title": "A state window's replica watches an offered diff page by rows at its revision, with the object's one watch generation, and fills it (#134)",
+    "test": "an_offered_page_is_watched_by_rows_at_its_revision_and_fills",
+    "passes": true
+  },
+  {
+    "id": "replica-diff-bad-fill",
+    "milestone": 17,
+    "title": "A batch with a bad fill of a diff page changes nothing of the page (#134)",
+    "test": "a_batch_with_a_bad_fill_changes_nothing_of_the_page",
+    "passes": true
+  },
+  {
+    "id": "replica-diff-gap",
+    "milestone": 17,
+    "title": "Edits from a revision the replica doesn't hold drop the page's rows and the window watches again (#134)",
+    "test": "edits_from_a_revision_not_held_drop_the_rows_and_the_window_watches_again",
+    "passes": true
+  },
+  {
+    "id": "replica-diff-colours",
+    "milestone": 17,
+    "title": "A diff page's colours are taken only for rows held at the revision held (#134)",
+    "test": "colours_come_for_rows_held_at_the_revision_held",
+    "passes": true
+  },
+  {
+    "id": "replica-diff-gone",
+    "milestone": 17,
+    "title": "A diff page that goes, or is left out of a whole snapshot, is let go (#134)",
+    "test": "a_page_gone_or_left_out_of_a_whole_snapshot_is_let_go",
+    "passes": true
+  },
+  {
+    "id": "replica-diff-snapshot",
+    "milestone": 17,
+    "title": "A snapshot restarts a diff page, and a fill from before it lands nowhere (#134)",
+    "test": "a_snapshot_restarts_the_page_and_an_older_fill_after_it_lands_nowhere",
+    "passes": true
   }
 ]

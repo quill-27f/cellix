@@ -11,8 +11,10 @@ use cellix_wire::state::{
 };
 
 mod folders;
+mod pages;
 mod programs;
 
+pub use pages::Diff;
 pub use programs::Prog;
 
 /// Why a batch wasn't applied, and what the window does about it.
@@ -538,6 +540,8 @@ pub struct Replica {
     pub questions: Vec<Question>,
     /// The programs this window watches (1.30).
     programs: HashMap<ObjectId, Prog>,
+    /// The diff pages this window was offered or watches (#134).
+    diffs: HashMap<ObjectId, Diff>,
     /// The newest watch generation of each object, kept past letting it go so a late answer
     /// to an older watch is still known as one.
     generations: HashMap<ObjectId, u32>,
@@ -582,6 +586,8 @@ pub struct Applied {
     pub suggested: Option<(ObjectId, Vec<Suggestion>, u32, bool)>,
     /// The batch's splices in order, for the window's own unconfirmed edits to follow.
     pub splices: Vec<Splice>,
+    /// Pages whose head, rows or colours came or changed (#134).
+    pub pages: Vec<ObjectId>,
 }
 
 /// A splice as applied, without its text.
@@ -768,6 +774,7 @@ impl Replica {
         let mut programs = Vec::new();
         let mut compass = None;
         let mut settings = None;
+        let mut diffs = Vec::new();
         let mut unknown = false;
         for object in snapshot.objects {
             match object {
@@ -808,7 +815,8 @@ impl Replica {
                 }
                 Object::Compass(shown) => compass = Some(*shown),
                 Object::Settings(shown) => settings = Some(*shown),
-                Object::Diff { .. } | Object::Unknown(_) => unknown = true,
+                Object::Diff { head, fills } => diffs.push(self.snapshot_diff(*head, fills)?),
+                Object::Unknown(_) => unknown = true,
             }
         }
         if unknown {
@@ -847,6 +855,8 @@ impl Replica {
             // And the Settings page, open in this window or not.
             self.settings = settings.take();
             applied.settings = true;
+            // And every diff page offered or watched.
+            self.diffs.clear();
         }
         if let Some(shown) = settings {
             self.settings = Some(shown);
@@ -872,6 +882,10 @@ impl Replica {
         for (id, doc) in docs {
             self.docs.insert(id, doc);
             applied.docs.push(id);
+        }
+        for (id, diff) in diffs {
+            self.diffs.insert(id, diff);
+            applied.pages.push(id);
         }
         for (id, mut prog) in programs {
             if let Some(old) = self.programs.get(&id) {
@@ -912,6 +926,7 @@ impl Replica {
         let mut work: HashMap<ObjectId, Doc> = HashMap::new();
         let mut folder_work: HashMap<ObjectId, Folder> = HashMap::new();
         let mut program_work: HashMap<ObjectId, Prog> = HashMap::new();
+        let mut diff_work: HashMap<ObjectId, Diff> = HashMap::new();
         let mut questions: Option<Vec<Question>> = None;
         let mut gone = Vec::new();
         let mut applied = Applied {
@@ -1013,6 +1028,7 @@ impl Replica {
                     work.remove(&id);
                     folder_work.remove(&id);
                     program_work.remove(&id);
+                    diff_work.remove(&id);
                     let asked = questions.get_or_insert_with(|| self.questions.clone());
                     if asked.iter().any(|q| q.id == id) {
                         asked.retain(|q| q.id != id);
@@ -1144,11 +1160,13 @@ impl Replica {
                 }
                 Change::Compass(shown) => compass = Some(*shown),
                 Change::Settings(shown) => settings = Some(Some(*shown)),
-                Change::DiffHead(_)
+                change @ (Change::DiffHead(_)
                 | Change::DiffRows(_)
                 | Change::DiffEdits(_)
-                | Change::DiffColours { .. }
-                | Change::Unknown(_) => {
+                | Change::DiffColours { .. }) => {
+                    pages::change(&mut diff_work, &self.diffs, change, &mut applied)?;
+                }
+                Change::Unknown(_) => {
                     // The snapshot asked for is the repair: unreadable too, and it gives up.
                     self.unreadable = self.unreadable.max(1);
                     return Err(Problem::Resync {
@@ -1181,6 +1199,7 @@ impl Replica {
         }
         self.folders.extend(folder_work);
         self.programs.extend(program_work);
+        self.diffs.extend(diff_work);
         if let Some(questions) = questions {
             self.questions = questions;
         }
@@ -1194,6 +1213,8 @@ impl Replica {
             applied.folders.retain(|f| *f != id);
             self.programs.remove(&id);
             applied.programs.retain(|p| *p != id);
+            self.diffs.remove(&id);
+            applied.pages.retain(|p| *p != id);
         }
         self.seq = delta.seq;
         self.through = self.through.max(delta.through);
