@@ -1676,6 +1676,25 @@ fn pty_restores_the_terminal_on_exit() {
     }
 }
 
+/// The pid of the server `look` lists (`cellix server ls --json`). A busy one that doesn't
+/// answer in `ls`'s 2 s is listed without its facts, or not at all: asked again, as a person
+/// would, for as long as a test waits.
+#[cfg(unix)]
+fn answered_pid(look: &dyn Fn() -> serde_json::Value) -> u64 {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let said = look();
+        if let Some(pid) = said["pid"].as_u64() {
+            return pid;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the server never answered: {said}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// Clicks a column into `words`, where the screen shows them, counting letters, not bytes.
 #[cfg(unix)]
 fn click_on(screen: &mut Screen, words: &str) {
@@ -11957,7 +11976,7 @@ fn pty_a_window_reconnects_by_itself_after_cellix_server_restart() {
         let servers: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
         servers[0].clone()
     };
-    let before = server()["pid"].as_u64().unwrap();
+    let before = answered_pid(&server);
     let restarted = cli(&["restart"]);
     assert!(restarted.status.success(), "{restarted:?}");
     // The window pauses typing while it reconnects: it's back once the new server lists it.
@@ -12001,7 +12020,7 @@ fn pty_the_palette_restarts_the_workspace_server_and_the_window_follows() {
         let servers: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
         servers[0].clone()
     };
-    let before = server()["pid"].as_u64().unwrap();
+    let before = answered_pid(&server);
     screen.send(b"\x1b[112;6u"); // Ctrl+Shift+P
     screen.wait_for("Type to search");
     screen.send(b"Restart Workspace Server");
@@ -12078,7 +12097,7 @@ fn pty_a_state_window_shows_types_resizes_and_comes_back_after_a_restart() {
         let servers: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
         servers[0].clone()
     };
-    let before = server()["pid"].as_u64().unwrap();
+    let before = answered_pid(&server);
     let restarted = cli(&["restart"]);
     assert!(restarted.status.success(), "{restarted:?}");
     // Typing waits while the window reconnects: it's back once the new server lists it.
@@ -13383,7 +13402,7 @@ fn pty_roles_the_lead_starts_and_links_show_on_the_open_page_and_after_a_restart
             serde_json::from_slice(&out.stdout).unwrap_or(serde_json::Value::Null);
         servers[0].clone()
     };
-    let before = listed()["pid"].as_u64().unwrap();
+    let before = answered_pid(&listed);
     let restarted = cellix_cli(&["server", "restart"]);
     assert!(restarted.status.success(), "{restarted:?}");
     let deadline = Instant::now() + WAIT;

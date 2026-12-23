@@ -9274,3 +9274,15 @@ Unproven: no test looks at the card's fill (the pictures did); Linux; the tour (
 - Nothing of Cellix changed. A person can still see Allow lit up to half a second after the rows are read (#238).
 - The check's `docker run --rm` loses its logs when the guard stops it at 30 minutes, so the failed test's name was lost with the first run. Its parts, run as separate jobs that write their logs to the Mac, kept them.
 - The next verify failed `a_lead_that_failed_to_start_is_retried_and_its_review_reaches_the_reviewer` with an empty name: the stand-in's `echo … >> file` makes the file before it writes the line, and the test took the empty file. It waits for the whole line now. The other tests that wait on a file wait for a line or for a file moved into place.
+
+## 2026-12-23: Two console tests need a Unix terminal (Windows CI)
+
+- GitHub's desktop (windows-latest) job failed `a_full_console_keeps_a_half_close_and_a_close_in_order_instead_of_dropping_them` ("the guest never heard the close: 0 ops") and `a_console_whose_start_fails_leaves_no_bridge_and_lets_a_retry_start` ("the child never ended").
+- The tests, not Pty on Windows. The first's guest is `sh -c "stty raw -echo; sleep 3; cat > file"`, the second's child is `true` and `sleep`: none of these exists under ConPTY, so no guest ever read or ended. Nothing in Cellix was seen to fail there.
+- Both are now `#[cfg(unix)]` as their neighbours are, with a line saying why, so they still run on macOS and Linux. No real Windows machine and no msvc build was tried; what Windows does with a console guest is unproven.
+
+## 2026-12-23: The roles PTY test asks a busy server again (GitHub's Mac)
+
+- GitHub's macos job failed `pty_roles_the_lead_starts_and_links_show_on_the_open_page_and_after_a_restart`: one `cellix server ls --json` gave no pid, and the test unwrapped it and lost what `ls` had said. `ls` gives a server 2 s to answer, then lists it without its facts or names it on standard error, which is by design and what Desktop reads. Which of the two happened there isn't known.
+- The test now asks until it answers, up to its usual wait, and prints what was listed if it never does. The other PTY and server tests that read one pid in the same way do too (`answered_pid`, `server_pid`).
+- Also in 0.40.0's run: the Mac Desktop job got no runner in 15 minutes and never ran, and app-state's red is the state route's list (1,501 App tests, #134), which may fail.

@@ -1026,6 +1026,25 @@ fn server_ls(place: &Place) -> Vec<serde_json::Value> {
     serde_json::from_slice(&out.stdout).unwrap()
 }
 
+/// The pid of the place's one server. A busy one that doesn't answer in `ls`'s 2 s is listed
+/// without its facts, or named on standard error alone: asked again, as a person would.
+fn server_pid(place: &Place) -> u64 {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let out = server(place, &["ls", "--json"]);
+        assert!(out.status.success(), "{out:?}");
+        let listed: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+        if let Some(pid) = listed.first().and_then(|s| s["pid"].as_u64()) {
+            return pid;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the server never answered: {out:?}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// Stops the place's server and what it runs, as the person does: Cellix ends nothing by
 /// itself, so an agent a test started runs on after it otherwise.
 fn stop_server(place: &Place, helper: u32) {
@@ -1054,7 +1073,7 @@ fn a_folder_named_like_a_flag_after_two_dashes_is_only_a_folder() {
     let place = Place::new();
     let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
     client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
-    let pid = server_ls(&place)[0]["pid"].as_u64().unwrap() as u32;
+    let pid = server_pid(&place) as u32;
     for name in ["--all", "--force"] {
         std::fs::create_dir(place.root.join(name)).unwrap();
         let ran = server(&place, &["restart", "--", name]);
@@ -1084,7 +1103,7 @@ fn a_restart_for_another_server_leaves_this_one_alone() {
     let place = Place::new();
     let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
     client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
-    let pid = server_ls(&place)[0]["pid"].as_u64().unwrap() as u32;
+    let pid = server_pid(&place) as u32;
     let folder = dunce::canonicalize(&place.root).unwrap();
     let folder = folder.display().to_string();
     let ran = server(&place, &["restart", "--runtime=another", "--", &folder]);
@@ -1159,7 +1178,7 @@ fn a_server_ends_when_its_folder_is_gone() {
     let place = Place::new();
     let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
     client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
-    let pid = server_ls(&place)[0]["pid"].as_u64().unwrap() as u32;
+    let pid = server_pid(&place) as u32;
     std::fs::remove_dir_all(&place.root).unwrap();
     client.wait_heard(|m| {
         matches!(
@@ -1197,7 +1216,7 @@ fn a_gone_folder_ends_nothing_and_its_server_stays_while_it_holds_sessions() {
     wait_until("the agents never said how they are", || {
         agent_state(&place, "idle") == "done" && agent_state(&place, "busy") == "working"
     });
-    let pid = server_ls(&place)[0]["pid"].as_u64().unwrap() as u32;
+    let pid = server_pid(&place) as u32;
     let folder = dunce::canonicalize(&place.root).unwrap();
     let _ = client.detach();
     let moved = place.root.with_file_name("moved");
@@ -1232,7 +1251,7 @@ fn a_failed_look_at_its_socket_leaves_the_server_running() {
     let place = Place::new();
     let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
     client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
-    let pid = server_ls(&place)[0]["pid"].as_u64().unwrap() as u32;
+    let pid = server_pid(&place) as u32;
     // SAFETY: getuid has no preconditions.
     let sockets = place
         .tmp
@@ -1340,7 +1359,7 @@ fn server_restart_ends_a_stopped_server_and_its_agent_answers_from_the_new_one()
     let folder = folder.display().to_string();
     let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
     let helper = start_helper(&mut client, &place, "helper");
-    let pid = server_ls(&place)[0]["pid"].as_u64().unwrap() as u32;
+    let pid = server_pid(&place) as u32;
     let mut stopped = Stopped::new(pid, &folder);
 
     let asked = server(&place, &["restart", &folder]);
@@ -1410,7 +1429,7 @@ fn server_restart_ends_a_stopped_server_whose_backlog_is_full() {
     let folder = canonical.display().to_string();
     let client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
     wait_until("the server never listed", || !server_ls(&place).is_empty());
-    let pid = server_ls(&place)[0]["pid"].as_u64().unwrap() as u32;
+    let pid = server_pid(&place) as u32;
     let mut stopped = Stopped::new(pid, &folder);
     let socket = socket_of(&place);
     let mut knocks = Vec::new();
@@ -2058,7 +2077,7 @@ fn server_restart_ends_a_hung_server_and_the_agent_runs_on() {
     let hang = [("CELLIX_SERVER_HANG_FOR_TEST", "1")];
     let mut client = Client::attach(&place, &[], &hang, cellix_wire::MAJOR);
     let helper = start_helper(&mut client, &place, "helper");
-    let before = server_ls(&place)[0]["pid"].as_u64().unwrap();
+    let before = server_pid(&place);
     let asked = server(&place, &["restart", &folder.display().to_string()]);
     let said = String::from_utf8_lossy(&asked.stderr).to_string();
     assert_eq!(asked.status.code(), Some(5), "{asked:?}");
@@ -2105,7 +2124,7 @@ fn a_forced_restart_ends_only_the_server_it_was_asked_about() {
     let hang = [("CELLIX_SERVER_HANG_FOR_TEST", "1")];
     let mut client = Client::attach(&place, &[], &hang, cellix_wire::MAJOR);
     client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
-    let before = server_ls(&place)[0]["pid"].as_u64().unwrap();
+    let before = server_pid(&place);
     let asked = server(&place, &["restart", &at]);
     assert_eq!(asked.status.code(), Some(5), "{asked:?}");
     let named: serde_json::Value = serde_json::from_slice(&asked.stdout).unwrap();
@@ -2560,7 +2579,7 @@ fn a_restart_never_ends_what_cant_move_unasked() {
 
     let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
     client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
-    let pid = server_ls(&place)[0]["pid"].as_u64().unwrap() as u32;
+    let pid = server_pid(&place) as u32;
     client.send(&ClientMsg::Command(WireCommand::StartAgent("shell".into())));
     client.send(&ClientMsg::Command(WireCommand::StartAgent(
         command.clone(),
@@ -2701,7 +2720,7 @@ fn a_signal_ends_a_server_running_an_acp_agent_and_keeps_its_edits() {
 
     let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
     client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
-    let pid = server_ls(&place)[0]["pid"].as_u64().unwrap() as u32;
+    let pid = server_pid(&place) as u32;
     let server = keep(pid);
     type_into_notes(&mut client, &place, "zz");
     // A shell in a host of its own, which runs on through the signal.

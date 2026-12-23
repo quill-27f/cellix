@@ -977,6 +977,9 @@ mod tests {
         );
     }
 
+    /// The guest is `sh` with `stty raw` on a Unix tty, and its output is read from a file: there
+    /// is no such guest under ConPTY, so this runs on macOS and Linux.
+    #[cfg(unix)]
     #[test]
     fn a_full_console_keeps_a_half_close_and_a_close_in_order_instead_of_dropping_them() {
         use crate::door::Wire;
@@ -1056,6 +1059,9 @@ mod tests {
         assert!(ops.starts_with('t') && ops[1..=sent].chars().all(|c| c == 'i'));
     }
 
+    /// The child is `true` and `sleep`, and its end is read from the Unix pty's own exit: neither
+    /// program is there under ConPTY, so this runs on macOS and Linux.
+    #[cfg(unix)]
     #[test]
     fn a_console_whose_start_fails_leaves_no_bridge_and_lets_a_retry_start() {
         let console = Console::default();
