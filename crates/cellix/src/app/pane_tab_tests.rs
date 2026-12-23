@@ -50,12 +50,7 @@ fn mouse(app: &mut App, kind: MouseKind, x: u16, y: u16) {
 fn stand_in(dir: &Path, title: &str) -> String {
     let fake = dir.join("fake-agent");
     let script = format!("#!/bin/sh\nprintf '\\033]0;{title}\\007'\nexec sleep 30\n");
-    fs::write(&fake, script).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::test_program::write_program(&fake, script).unwrap();
     fake.display().to_string()
 }
 
@@ -1640,12 +1635,7 @@ fn printing_stand_in(dir: &Path, title: &str, text: &str) -> String {
     let fake = dir.join("printing-agent");
     let script =
         format!("#!/bin/sh\nprintf '\\033]0;{title}\\007'\nprintf '{text}'\nexec sleep 30\n");
-    fs::write(&fake, script).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::test_program::write_program(&fake, script).unwrap();
     fake.display().to_string()
 }
 
@@ -2381,12 +2371,7 @@ fn a_custom_runner_starts_in_the_side_pane_as_its_like_agent() {
     fs::create_dir(&bin).unwrap();
     // Publish the readiness marker only after both recorded values have been written.
     let script = "#!/bin/sh\nprintf '%s' \"$*\" > pending.args\nprintf '%s' \"$CELLIX_AGENT\" > started.agent\n/bin/mv pending.args started.args\nprintf '\\033]0;ds agent\\007'\nexec sleep 30\n";
-    fs::write(bin.join("claude-ds"), script).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(bin.join("claude-ds"), fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::test_program::write_program(&bin.join("claude-ds"), script).unwrap();
     app.side_path = Some(bin.into_os_string());
     app.settings.agents.push(crate::settings::CustomAgent {
         name: "Claude (DeepSeek)".to_string(),

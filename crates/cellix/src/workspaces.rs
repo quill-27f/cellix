@@ -34,8 +34,9 @@ const MARK: f32 = 1.0;
 /// How far before the mark's room a spinner or dot starts, in cells: it's wider than the
 /// room, and stands centred on it.
 const MARK_LEAD: f32 = 0.15;
-/// How far a chip stands in from the top and bottom of its row: three quarters of a row
-/// tall. At two thirds, the tails of words of 12 pt stood on its lower edge.
+/// How far a chip stands in from the top and bottom of its row where the row has no room to
+/// spare: three quarters of a row tall. At two thirds, the tails of words of 12 pt stood on
+/// its lower edge. On a row with room it's the foot's one chip height (`FOOT_CHIP`).
 const CHIP_INSET: f32 = 0.12;
 /// How far the bar's chips and words are raised in their row on the pixel tiers, so 8 px of
 /// air are left under them at the window's edge, and none crosses into the row above, whose
@@ -188,6 +189,8 @@ pub struct Workspaces {
     start: Starter,
     /// Whether the terminal says Cellix is the window in front. Without word from it, it is.
     focused: bool,
+    /// The terminal has said it came back to the front, so it can be waited for (`used`).
+    says_back: bool,
     notifier: Notifier,
     /// Notifications for the terminal to show, as title and body, waiting to be written.
     pub notifications: Vec<(String, String)>,
@@ -257,6 +260,7 @@ impl Workspaces {
             machine,
             start,
             focused: true,
+            says_back: false,
             notifier: Notifier::default(),
             notifications: Vec::new(),
             printed: false,
@@ -271,13 +275,35 @@ impl Workspaces {
     /// The terminal said Cellix came to the front, or went behind another window.
     pub fn set_focused(&mut self, focused: bool) {
         self.focused = focused;
-        // Behind another window, a caret stays shown and nothing wakes for its blink.
+        // Behind another window, a caret stays shown and nothing wakes for its blink; and
+        // what the screen shows isn't seen, however long it stands there: a dialog's time
+        // starts again once it's back in front (Codex's review of bde23a36, 1).
         for workspace in &mut self.list {
             workspace.space.set_window_focused(focused);
+            if !focused {
+                workspace.space.unseen();
+            }
         }
         // Back in front, what wasn't told yet can be seen.
         if focused {
             self.notifier.clear();
+        }
+    }
+
+    /// The terminal said it's in front again.
+    pub(crate) fn came_back(&mut self) {
+        self.says_back = true;
+        self.set_focused(true);
+    }
+
+    /// Input came though the terminal last said it isn't in front. A press takes the window to
+    /// the front, whatever the terminal says. A key or a paste does only where the terminal
+    /// has never said it came back, as one that tells of leaving alone: elsewhere it can be a
+    /// program's, as `tmux send-keys` to a pane nobody looks at, and a dialog there must not
+    /// come to stand seen (claude-dstate on batch 13).
+    pub(crate) fn used(&mut self, pressed: bool) {
+        if !self.focused && (pressed || !self.says_back) {
+            self.set_focused(true);
         }
     }
 
@@ -368,8 +394,10 @@ impl Workspaces {
         } else {
             (0, 0)
         };
+        let own = self.shows_bar() && !self.one_bar();
         for workspace in &self.list {
             workspace.space.set_status_room(room);
+            workspace.space.set_bar_row(own);
         }
     }
 
@@ -412,24 +440,54 @@ impl Workspaces {
         if let Some(frame) = self.presented_frame() {
             self.acknowledge(frame);
         }
+        self.no_input_waiting();
     }
 
     /// The frame of the workspace in front that the screen just written shows, as (workspace,
     /// frame): none where a layer covers it, whose frames show nothing till it's put away and
     /// the workspace written again (Codex's final recheck, 4).
     pub fn presented_frame(&mut self) -> Option<(usize, u64)> {
-        // A dialog stands seen only on the workspace the screen shows, uncovered: the others'
-        // time starts again once they're shown (Codex's recheck of 0163907a).
+        // A dialog stands seen only on the workspace the screen shows, uncovered, with the
+        // terminal in front: the others' time starts again once they're shown (Codex's
+        // recheck of 0163907a; review of bde23a36, 1).
         let front = (!self.choosing && self.layer.is_none()).then_some(self.active);
+        let seen = front.filter(|_| self.focused);
         for (index, workspace) in self.list.iter_mut().enumerate() {
-            if Some(index) != front {
+            if Some(index) != seen {
                 workspace.space.unseen();
             }
         }
         let active = front?;
         let space = self.space_mut();
-        space.shown_now(Instant::now());
+        if seen.is_some() {
+            space.shown_now();
+        }
         space.take_unacked().map(|seq| (active, seq))
+    }
+
+    /// The input about to be dispatched was read from the system at `at`, or, with none,
+    /// just now: an answer it makes goes by how long its dialog had stood then, not when it's
+    /// sent (Codex's review of bde23a36, 2; #138).
+    pub fn reading(&mut self, at: Option<Instant>) {
+        for workspace in &mut self.list {
+            workspace.space.reading(at);
+        }
+    }
+
+    /// Whether a dialog of any workspace is timed now: only then does the loop ask the
+    /// terminal its size before input acts (claude-5 on #138, g).
+    pub fn timing(&self) -> bool {
+        self.list.iter().any(|w| w.space.timing())
+    }
+
+    /// A look for input after the last presentation found none waiting: what that
+    /// presentation showed stands seen from now, so input typed before it, read late because
+    /// the loop was held up writing, never counts its time (claude-5 on #138, f).
+    pub fn no_input_waiting(&mut self) {
+        let now = Instant::now();
+        for workspace in &mut self.list {
+            workspace.space.quiet(now);
+        }
     }
 
     /// The terminal said it changed size in a read the loop hadn't sized for: what each
@@ -477,6 +535,7 @@ impl Workspaces {
         }
         let mut workspace = (self.start)(root, size);
         workspace.space.set_window_focused(self.focused);
+        workspace.space.timed_by_window();
         self.list.push(workspace);
         self.fit();
         self.list.len() - 1
@@ -1588,9 +1647,9 @@ impl Workspaces {
             let hovered = self.hovered(span);
             let chip = Bounds::cells(
                 span.start,
-                f32::from(y) + CHIP_INSET,
+                f32::from(y) + self.chip_inset(),
                 span.end - span.start,
-                1.0 - 2.0 * CHIP_INSET,
+                1.0 - 2.0 * self.chip_inset(),
             );
             // The workspace in front is in the accent, with everything on it in the colour
             // that reads there. Without pictures there's no chip, and its name is brighter.
@@ -1719,9 +1778,9 @@ impl Workspaces {
                 + self.room(PAD);
             let chip = Bounds::cells(
                 start,
-                f32::from(y) + CHIP_INSET,
+                f32::from(y) + self.chip_inset(),
                 width,
-                1.0 - 2.0 * CHIP_INSET,
+                1.0 - 2.0 * self.chip_inset(),
             );
             let on_it = self.hover.is_some_and(|(x, hy)| {
                 self.on_bar(hy) && f32::from(x) + 0.5 >= start && f32::from(x) + 0.5 < start + width
@@ -1761,6 +1820,18 @@ impl Workspaces {
         }
     }
 
+    /// How far the bar's chips stand in from the top and bottom of their row: on a row with
+    /// room, as far as the status bar's items do (#159).
+    fn chip_inset(&self) -> f32 {
+        if !crate::measures::roomy(&*self.measure()) {
+            CHIP_INSET
+        } else if self.one_bar() {
+            crate::measures::ONE_ROW_CHIP.0
+        } else {
+            crate::measures::FOOT_CHIP.0
+        }
+    }
+
     /// The button that opens another folder as a workspace: labelled, so it says what it
     /// does, with a tip above it on hover.
     fn draw_new_button(&self, grid: &mut Grid, y: u16, base: Style) {
@@ -1772,9 +1843,9 @@ impl Workspaces {
         });
         let chip = Bounds::cells(
             start,
-            f32::from(y) + CHIP_INSET,
+            f32::from(y) + self.chip_inset(),
             end - start,
-            1.0 - 2.0 * CHIP_INSET,
+            1.0 - 2.0 * self.chip_inset(),
         );
         // A quiet button, with a hover that shows: it took a picked row's wash, and a menu's
         // hover under the pointer, which on the frame were 1.07 to 1 apart.
@@ -2127,6 +2198,7 @@ impl Workspaces {
                 on_it || leaving,
                 (theme, measure.as_ref()),
                 None,
+                true,
             );
         }
         // What the pointer is on says what it does, where the keys are named otherwise.
@@ -3441,7 +3513,11 @@ mod tests {
             (chip.expect("a chip"), word.expect("the branch"))
         };
         let (chip, word) = places(&spaces);
-        assert_eq!(chip, units(CHIP_INSET) - units(PAIR.1), "the chips, higher");
+        assert_eq!(
+            chip,
+            units(spaces.chip_inset()) - units(PAIR.1),
+            "the chips, higher"
+        );
         assert_eq!(word, units(PAIR.0), "the status bar's words, lower");
         // The tip over the button, on the status bar's row: at its top, and kept to it.
         let (start, _) = spaces.new_button();
@@ -3472,7 +3548,10 @@ mod tests {
         );
         assert!(!grid.paint_on_row(29).any(shadowed), "nor on the bar's");
         // The tip isn't moved with the pair: the chips under it are where they were.
-        assert_eq!(places(&spaces).0, units(CHIP_INSET) - units(PAIR.1));
+        assert_eq!(
+            places(&spaces).0,
+            units(spaces.chip_inset()) - units(PAIR.1)
+        );
         // Sharing the status bar's row there's one row and nothing to pair.
         spaces.handle(Event::Resize(140, 30));
         assert!(spaces.one_bar());
@@ -3486,7 +3565,74 @@ mod tests {
             } if *fill == accent && near(bounds.y, bar) => Some(bounds.y - bar),
             _ => None,
         });
-        assert_eq!(chip, Some(units(CHIP_INSET)));
+        assert_eq!(chip, Some(units(spaces.chip_inset())));
+    }
+
+    /// Every chip in the window's foot is one height where a row has room: the workspaces'
+    /// tiles, as the status bar's items at its right end are, here the bell's under the
+    /// pointer, on Desktop's rows, in a foot of two rows and of one (#159). The tiles stood
+    /// 41 px tall beside the right end's 44.
+    #[test]
+    fn every_chip_in_the_foot_is_one_height() {
+        use cellix_render::{FontMeasure, Paint, UNIT};
+        let (_dir, first, second) = projects();
+        let mut spaces = spaces();
+        spaces.open(first);
+        spaces.open(second);
+        spaces.app_mut().set_branch("main");
+        let desktop: Rc<dyn Measure> = Rc::new(FontMeasure::new(17, 54).with_type_row(36));
+        for workspace in &mut spaces.list {
+            workspace.space.set_measure(desktop.clone());
+        }
+        for (wide, one_bar) in [(90, false), (170, true)] {
+            spaces.handle(Event::Resize(wide, 30));
+            spaces.handle(Event::Tick);
+            assert_eq!(spaces.one_bar(), one_bar, "{wide} columns");
+            let status = if one_bar { 29 } else { 28 };
+            let (from, to) = (spaces.app_mut().end_items())
+                .and_then(|end| end.bell)
+                .expect("the bell");
+            let middle = (from + to) / 2.0;
+            spaces.handle(Event::Mouse(MouseEvent {
+                kind: MouseKind::Move,
+                x: middle as u16,
+                y: status,
+                fine_x: middle,
+                fine_y: f32::from(status) + 0.5,
+                mods: Mods::default(),
+            }));
+            let grid = screen(&spaces);
+            let accent = spaces.theme().accent;
+            let on_row = |y: i32, row: u16| (y - i32::from(row) * UNIT).abs() < UNIT / 2;
+            let tile = grid.paint.iter().find_map(|p| match p {
+                Paint::Panel {
+                    bounds,
+                    fill: Some(fill),
+                    ..
+                } if *fill == accent && on_row(bounds.y, 29) => Some(bounds.h),
+                _ => None,
+            });
+            let x = (middle * UNIT as f32) as i32;
+            let bell = grid.paint.iter().find_map(|p| match p {
+                Paint::Panel {
+                    bounds,
+                    fill: Some(fill),
+                    ..
+                } if *fill != accent
+                    && on_row(bounds.y, status)
+                    && bounds.x <= x
+                    && x < bounds.x + bounds.w =>
+                {
+                    Some(bounds.h)
+                }
+                _ => None,
+            });
+            let (tile, bell) = (tile.expect("a tile"), bell.expect("the bell's chip"));
+            assert_eq!(
+                tile, bell,
+                "{wide} columns: the tile and the bell's chip, in units"
+            );
+        }
     }
 
     /// New Workspace is a quiet button, as every action that isn't the main one is, and a step
@@ -3591,11 +3737,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_folder_opens_as_a_workspace_with_an_agent_started_in_it() {
-        use std::os::unix::fs::PermissionsExt;
         let (dir, first, second) = projects();
         let fake = dir.path().join("fake-agent");
-        fs::write(&fake, "#!/bin/sh\nsleep 9\n").unwrap();
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write_program(&fake, "#!/bin/sh\nsleep 9\n").unwrap();
         let program = fake.display().to_string();
         let start: Starter = Box::new(move |root, size| {
             let mut app = App::new(root, size);
@@ -3979,7 +4123,9 @@ mod tests {
         let tall = Rc::new(FontMeasure::new(17, 50).with_type_row(36));
         spaces.app_mut().set_measure(tall);
         let (chip, mark, word) = places(&spaces);
-        assert_eq!((chip, word), (units(CHIP_INSET), 0));
+        // On a row with room the chips are the status bar's items' height (#159), the one-row
+        // foot's where the bar shares the status bar's row.
+        assert_eq!((chip, word), (units(spaces.chip_inset()), 0));
         assert!(mark >= 0, "{mark}");
         // On the terminal's own line the bar is raised, its words a little more. The
         // branch's mark, a whole row tall, goes no further than the bar: further, a sliver of
@@ -5053,6 +5199,257 @@ mod tests {
         settle(&mut spaces);
         assert!(!core.borrow().app().asking(), "n answers once it's stood");
         assert_eq!(fs::read_to_string(root.join("notes.txt")).unwrap(), "one\n");
+    }
+
+    /// Workspaces over a server in this process whose dialogs wait, with notes.txt open and
+    /// edited, and the server's core to look at.
+    fn remote_with_an_edit() -> (
+        tempfile::TempDir,
+        PathBuf,
+        Workspaces,
+        Rc<std::cell::RefCell<crate::server::Core>>,
+    ) {
+        use std::cell::RefCell;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap().join("api-server");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("notes.txt"), "one\n").unwrap();
+        let cores: Rc<RefCell<Vec<Rc<RefCell<crate::server::Core>>>>> = Rc::default();
+        let kept = cores.clone();
+        let held: Starter = Box::new(move |root, size| {
+            let mut app = App::new(root, size);
+            app.arm_dialogs();
+            let core = Rc::new(RefCell::new(crate::server::Core::new(app, None)));
+            kept.borrow_mut().push(core.clone());
+            let display = cellix_wire::Display {
+                cols: size.0,
+                rows: size.1,
+                ..cellix_wire::Display::default()
+            };
+            let remote = crate::client::Remote::in_process(core, &display)
+                .expect("the server in this process takes its window");
+            Workspace {
+                space: Space::Remote(Box::new(remote)),
+                server: None,
+            }
+        });
+        let mut spaces = Workspaces::new((100, 30), "dev-box".to_string(), held);
+        spaces.open(root.clone());
+        spaces.space_mut().open(&root.join("notes.txt")).unwrap();
+        present_a_while(&mut spaces);
+        key(&mut spaces, Key::Char('x'), Mods::default());
+        present_a_while(&mut spaces);
+        let core = cores.borrow()[0].clone();
+        (dir, root, spaces, core)
+    }
+
+    /// Polls a while, drawing and presenting as the terminal does.
+    fn present_a_while(spaces: &mut Workspaces) {
+        for _ in 0..20 {
+            spaces.poll();
+            let (width, height) = spaces.size();
+            let mut grid = Grid::new(width, height, spaces.space().background());
+            spaces.draw(&mut grid);
+            spaces.presented();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    fn close_tab(spaces: &mut Workspaces) {
+        let ctrl = Mods {
+            ctrl: true,
+            ..Mods::default()
+        };
+        key(spaces, Key::Char('w'), ctrl);
+    }
+
+    /// A dialog's time doesn't run while the terminal is behind another window or tab, though
+    /// it goes on writing and presenting there: n in the read that brings it back answers
+    /// nothing that loses work, however long the dialog stood hidden; n once it has stood
+    /// again in front answers (Codex's review of bde23a36, 1; #138).
+    #[test]
+    fn a_dialogs_time_stops_while_the_terminal_is_hidden() {
+        let (_dir, root, mut spaces, core) = remote_with_an_edit();
+        close_tab(&mut spaces);
+        present_a_while(&mut spaces);
+        assert!(core.borrow().app().asking(), "Save changes? asked");
+        spaces.set_focused(false);
+        for _ in 0..4 {
+            present_a_while(&mut spaces);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        present_a_while(&mut spaces);
+        // Back, and n in the same read.
+        spaces.set_focused(true);
+        key(&mut spaces, Key::Char('n'), Mods::default());
+        present_a_while(&mut spaces);
+        assert!(
+            core.borrow().app().asking(),
+            "n answered a dialog that stood hidden"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        present_a_while(&mut spaces);
+        key(&mut spaces, Key::Char('n'), Mods::default());
+        present_a_while(&mut spaces);
+        assert!(!core.borrow().app().asking(), "n answers once it's stood");
+        assert_eq!(fs::read_to_string(root.join("notes.txt")).unwrap(), "one\n");
+    }
+
+    /// A local workspace's dialog stands seen from when the terminal presents it, as a
+    /// remote one's does, not from when it was drawn: n after a draw that wasn't shown answers
+    /// nothing that loses work; n once it has been presented 300 ms answers (Codex's review of
+    /// bde23a36, 4; #138).
+    #[test]
+    fn a_local_workspaces_dialog_times_from_when_it_was_presented() {
+        let (_dir, root, _) = projects();
+        let mut spaces = spaces();
+        spaces.open(root.clone());
+        spaces.app_mut().arm_dialogs();
+        spaces.app_mut().open(&root.join("notes.txt")).unwrap();
+        key(&mut spaces, Key::Char('x'), Mods::default());
+        close_tab(&mut spaces);
+        assert!(spaces.app().asking(), "Save changes? asked");
+        // Drawn, and not on the screen: the terminal is stuck writing, or it's hidden.
+        screen(&spaces);
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        key(&mut spaces, Key::Char('n'), Mods::default());
+        assert!(spaces.app().asking(), "n answered a dialog never presented");
+        present_a_while(&mut spaces);
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        present_a_while(&mut spaces);
+        key(&mut spaces, Key::Char('n'), Mods::default());
+        assert!(!spaces.app().asking(), "n answers once it's stood");
+        assert_eq!(
+            fs::read_to_string(root.join("notes.txt")).unwrap(),
+            "some notes\n"
+        );
+    }
+
+    /// An answer goes by how long its dialog had stood when its key was read from the system,
+    /// not when Cellix got round to sending it: n read 100 ms after the dialog was presented
+    /// and held up 350 ms answers nothing that loses work; n read once it has stood answers
+    /// (Codex's review of bde23a36, 2; #138).
+    #[test]
+    fn an_answer_goes_by_when_its_key_was_read_not_sent() {
+        let (_dir, root, mut spaces, core) = remote_with_an_edit();
+        close_tab(&mut spaces);
+        spaces.poll();
+        let (width, height) = spaces.size();
+        let mut grid = Grid::new(width, height, spaces.space().background());
+        spaces.draw(&mut grid);
+        spaces.presented();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let read = Instant::now();
+        // Held up in Cellix: a write that blocks, a busy batch.
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        spaces.reading(Some(read));
+        key(&mut spaces, Key::Char('n'), Mods::default());
+        present_a_while(&mut spaces);
+        assert!(
+            core.borrow().app().asking(),
+            "n read 100 ms in answered by when it was sent"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        present_a_while(&mut spaces);
+        spaces.reading(Some(Instant::now()));
+        key(&mut spaces, Key::Char('n'), Mods::default());
+        present_a_while(&mut spaces);
+        assert!(
+            !core.borrow().app().asking(),
+            "n read once it stood answers"
+        );
+        assert_eq!(fs::read_to_string(root.join("notes.txt")).unwrap(), "one\n");
+    }
+
+    /// A dialog presented while input still waits to be read doesn't stand seen until a look
+    /// finds none waiting: a loop held up writing reads late what was typed before the
+    /// dialog showed, and that input mustn't have its time (claude-5 on #138, f).
+    #[test]
+    fn a_dialogs_time_starts_once_no_input_waits_after_it_was_presented() {
+        let (_dir, _root, mut spaces, core) = remote_with_an_edit();
+        close_tab(&mut spaces);
+        spaces.poll();
+        let (width, height) = spaces.size();
+        let mut grid = Grid::new(width, height, spaces.space().background());
+        spaces.draw(&mut grid);
+        // Presented as the real loop does, with input waiting all the while.
+        if let Some(frame) = spaces.presented_frame() {
+            spaces.acknowledge(frame);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        spaces.poll();
+        spaces.reading(Some(Instant::now()));
+        key(&mut spaces, Key::Char('n'), Mods::default());
+        spaces.poll();
+        assert!(core.borrow().app().asking(), "no quiet look yet");
+        spaces.no_input_waiting();
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        spaces.poll();
+        spaces.reading(Some(Instant::now()));
+        key(&mut spaces, Key::Char('n'), Mods::default());
+        spaces.poll();
+        assert!(!core.borrow().app().asking(), "n answers once it's stood");
+    }
+
+    /// The dialog's time holds back only an answer that loses work, nothing else: a letter
+    /// typed in the read that brings the terminal back reaches the file at once, and Escape
+    /// answers a question the moment it's up (claude-5 on #138, e).
+    #[test]
+    fn only_an_answer_that_loses_work_waits_for_the_dialogs_time() {
+        let (_dir, _root, mut spaces, core) = remote_with_an_edit();
+        spaces.set_focused(false);
+        present_a_while(&mut spaces);
+        spaces.set_focused(true);
+        key(&mut spaces, Key::Char('q'), Mods::default());
+        present_a_while(&mut spaces);
+        let (width, height) = spaces.size();
+        let mut grid = Grid::new(width, height, spaces.space().background());
+        spaces.draw(&mut grid);
+        assert!(grid.text().contains("xqone"), "{}", grid.text());
+        close_tab(&mut spaces);
+        spaces.poll();
+        key(&mut spaces, Key::Esc, Mods::default());
+        present_a_while(&mut spaces);
+        assert!(!core.borrow().app().asking(), "Escape answers at once");
+    }
+
+    /// A terminal that said it lost the front and nothing since: typing there means it's in
+    /// front, so a dialog stands seen and takes its answer. One that has said before when it
+    /// came back is waited for: keys a program sends to a pane nobody looks at answer nothing,
+    /// however long the dialog stands, until a press or the terminal's word.
+    #[test]
+    fn a_dialog_behind_another_window_takes_no_typed_answer_until_its_back_in_front() {
+        let stood = |spaces: &mut Workspaces| {
+            present_a_while(spaces);
+            std::thread::sleep(std::time::Duration::from_millis(350));
+            present_a_while(spaces);
+            spaces.reading(Some(Instant::now()));
+            spaces.used(false);
+            key(spaces, Key::Char('n'), Mods::default());
+            present_a_while(spaces);
+        };
+        // It never says it came back.
+        let (_dir, _root, mut spaces, core) = remote_with_an_edit();
+        spaces.set_focused(false);
+        spaces.used(false);
+        close_tab(&mut spaces);
+        stood(&mut spaces);
+        assert!(!core.borrow().app().asking(), "typed in front, n answers");
+        // It does, and hasn't.
+        let (_dir, _root, mut spaces, core) = remote_with_an_edit();
+        spaces.came_back();
+        spaces.set_focused(false);
+        close_tab(&mut spaces);
+        stood(&mut spaces);
+        stood(&mut spaces);
+        assert!(
+            core.borrow().app().asking(),
+            "keys sent behind answer nothing"
+        );
+        // A press brings it to the front, and the dialog's time starts then.
+        spaces.used(true);
+        stood(&mut spaces);
+        assert!(!core.borrow().app().asking(), "in front again, n answers");
     }
 
     #[test]

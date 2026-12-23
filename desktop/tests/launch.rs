@@ -22,3 +22,8 @@ fn the_first_launch_can_ask_webkit_for_its_old_profiles() {
         assert!(String::from_utf8_lossy(&out.stdout).contains("WebKit answered"));
     }
 }
+
+// Every test build stands in a home of its own (#166).
+#[cfg(test)]
+#[path = "../../crates/test_env.rs"]
+mod test_env;

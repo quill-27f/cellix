@@ -47,12 +47,8 @@ fn repository() -> (tempfile::TempDir, PathBuf) {
 /// A stand-in for Codex that runs `work` in the folder it's started in, then waits.
 fn stand_in(dir: &Path, work: &str) -> String {
     let fake = dir.join("fake-codex");
-    fs::write(&fake, format!("#!/bin/sh\n{work}\nexec sleep 60\n")).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::test_program::write_program(&fake, format!("#!/bin/sh\n{work}\nexec sleep 60\n"))
+        .unwrap();
     fake.display().to_string()
 }
 
@@ -275,4 +271,137 @@ fn a_conflict_is_said_before_anything_merges_and_discard_asks_first() {
             .all(|s| s.exited || s.branch.is_none())
     );
     assert!(cellix_review::agent_branch::load(&root).agents.is_empty());
+}
+
+/// The question's words, whole, as they were put: the screen wraps them.
+fn asked(app: &App) -> String {
+    let confirm = app.asking.as_ref().expect("a question is asked");
+    format!("{}\n{}", confirm.title, confirm.detail)
+}
+
+/// Whether Codex's program still runs in its tab.
+fn codex_runs(app: &App) -> bool {
+    (app.dock.sessions.iter()).any(|s| s.name.contains("Codex") && !s.exited)
+}
+
+/// The ordinary loss first (#194): a run's output that git ignores, in the agent's worktree,
+/// went for good with a discard, and Review never showed it. The question names it, under
+/// words saying it exists nowhere else, and counts what else goes.
+#[test]
+fn a_discard_names_what_git_doesnt_keep() {
+    let (dir, root) = repository();
+    fs::write(root.join(".gitignore"), "runs/\n").unwrap();
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-qm", "Ignore runs"]);
+    let mut app = App::new(root.clone(), (240, 50));
+    let work = "mkdir runs; printf 'a,b\\n' > runs/out.csv; touch done";
+    let folder = start_codex(&mut app, dir.path(), work, "done");
+    open_review(&mut app);
+    let list = app.main_area().x;
+    press(&mut app, "done", list);
+    press(&mut app, crate::review::DISCARD_WORK, list);
+    let words = asked(&app);
+    assert!(words.contains("Discard Codex's worktree?"), "{words}");
+    assert!(
+        words.contains(
+            "Codex stops. Its folder and the branch agent/codex are deleted, with 1 uncommitted \
+             change. The project stays as it is."
+        ),
+        "{words}"
+    );
+    assert!(
+        words.ends_with("\n\nGit can't bring these back:\n  runs/  4 B, 1 file\n"),
+        "{words}"
+    );
+    let text = screen(&app).text();
+    assert!(
+        text.lines().any(|row| row.trim() == "runs/  4 B, 1 file"),
+        "a row of its own: {text}"
+    );
+    app.press_button("Discard");
+    assert!(!folder.exists(), "named, it doesn't stop the discard");
+}
+
+/// A commit, an edited file or a new file that came in the agent's worktree after the
+/// question would have gone unseen: each stops the discard, with nothing stopped, and says
+/// what came. Asked again, it goes (#194).
+#[test]
+fn a_discard_takes_nothing_that_came_after_its_question() {
+    let (dir, root) = repository();
+    let mut app = App::new(root.clone(), (240, 50));
+    let folder = start_codex(&mut app, dir.path(), "touch done", "done");
+    let list = app.main_area().x;
+    type Late = fn(&Path);
+    let lates: [(&str, Late); 3] = [
+        ("a commit", |folder| {
+            git(folder, &["commit", "-q", "--allow-empty", "-m", "Late"]);
+        }),
+        ("uncommitted changes", |folder| {
+            fs::write(folder.join("cart.rs"), "fn total() -> u8 { 3 }\n").unwrap();
+        }),
+        ("uncommitted changes", |folder| {
+            fs::write(folder.join("notes.md"), "late\n").unwrap();
+        }),
+    ];
+    for (what, late) in lates {
+        // Open once; after a refusal it's open already, read again to look at.
+        if app.review.is_none() {
+            open_review(&mut app);
+        }
+        wait(&mut app, "Review read", |app| {
+            app.review.as_ref().is_some_and(|r| !r.is_reading())
+        });
+        press(&mut app, "done", list);
+        press(&mut app, crate::review::DISCARD_WORK, list);
+        assert!(app.asking.is_some(), "{}", screen(&app).text());
+        late(&folder);
+        app.press_button("Discard");
+        assert!(folder.exists(), "{what}: nothing goes");
+        let text = screen(&app).text();
+        assert!(
+            text.contains(&format!(
+                "Nothing discarded from Codex's worktree: {what} came"
+            )),
+            "{what}: {text}"
+        );
+        assert!(codex_runs(&app), "{what}: nothing was stopped");
+        assert!(
+            app.review.is_some(),
+            "{what}: Review is there to look again"
+        );
+    }
+    wait(&mut app, "Review read", |app| {
+        app.review.as_ref().is_some_and(|r| !r.is_reading())
+    });
+    press(&mut app, "done", list);
+    press(&mut app, crate::review::DISCARD_WORK, list);
+    app.press_button("Discard");
+    assert!(!folder.exists(), "asked again, it goes");
+}
+
+/// What the agent writes as it's stopped would go unseen too: the discard stops it, waits
+/// for it to end and looks again, and on a difference deletes nothing and says so (#194).
+#[test]
+#[cfg(unix)]
+fn a_discard_takes_nothing_its_agent_wrote_as_it_stopped() {
+    let (dir, root) = repository();
+    let mut app = App::new(root.clone(), (240, 50));
+    let work = "touch done; trap 'echo late > late.txt; exit 0' HUP; while :; do sleep 0.1; done";
+    let folder = start_codex(&mut app, dir.path(), work, "done");
+    open_review(&mut app);
+    let list = app.main_area().x;
+    press(&mut app, "done", list);
+    press(&mut app, crate::review::DISCARD_WORK, list);
+    assert!(asked(&app).contains("\nCodex stops. "), "{}", asked(&app));
+    app.press_button("Discard");
+    assert!(folder.join("late.txt").exists(), "it wrote as it stopped");
+    assert!(folder.exists(), "nothing goes");
+    let text = screen(&app).text();
+    assert!(
+        text.contains(
+            "Stopped Codex; nothing discarded from its worktree: uncommitted changes came"
+        ),
+        "{text}"
+    );
+    assert!(!codex_runs(&app), "said stopped, it is");
 }

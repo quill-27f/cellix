@@ -214,7 +214,12 @@ pub(crate) fn home() -> Option<PathBuf> {
     if let Some(home) = TEST_HOME.with(|home| home.borrow().clone()) {
         return Some(home);
     }
-    std::env::var_os("HOME").map(PathBuf::from)
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    // Cellix's settings and Compass's tracking are kept under it.
+    if let Some(home) = &home {
+        crate::kept_apart_in_tests(home);
+    }
+    home
 }
 
 pub use cellix_components::settings::{COMPASS_SUMMARIES, CustomAgent, scope_of};

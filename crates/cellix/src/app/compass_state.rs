@@ -97,6 +97,26 @@ impl App {
         Ok((object, line.and_then(|n| u32::try_from(n).ok())))
     }
 
+    /// The pictures of the research paper of the tracked project at `root`, as paths the
+    /// page draws them by, for a state window's `Press::Pictures` (1.43): none where the
+    /// paper names none that were found.
+    pub(crate) fn state_compass_figures(
+        &self,
+        root: &std::path::Path,
+    ) -> Result<Vec<std::path::PathBuf>, String> {
+        if !(self.compass.tracking.tracked.iter()).any(|t| t.folder == root) {
+            return Err("That isn't a project Compass tracks here".into());
+        }
+        Ok((self.compass.project(root))
+            .and_then(|p| p.research.as_ref())
+            .map(|research| {
+                (research.figures.iter())
+                    .filter_map(|f| f.path.as_ref().map(|p| root.join(p)))
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
     /// Does what a state window's Compass press asks.
     pub(crate) fn state_compass_press(&mut self, press: Press) -> Result<(), String> {
         let kind = |research| {
@@ -175,6 +195,8 @@ impl App {
             }
             // Answered with the document it opened, which the server tells that window alone.
             Press::Open { .. } => return Err("Not something this server does".into()),
+            // Decoded for the window that asked, by its link (`state_compass_figures`).
+            Press::Pictures(_) => return Err("Not something this server does".into()),
             Press::Unknown(_) => return Err("Not something this server does".into()),
         };
         self.use_compass_hit(hit);

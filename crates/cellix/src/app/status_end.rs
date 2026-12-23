@@ -16,9 +16,8 @@ pub(super) const ICON_BEARING: f32 = 0.09;
 /// the 2.25 px the tests' font leaves at 16 px a column and the under 1 px the tour's leaves
 /// at 19.
 pub(super) const WORDS_END_BEARING: f32 = 0.07;
-/// Where the item chips stand in their row, as fractions of it, on a row with room: the
-/// height Compass's needs so the tail of "you" clears its foot.
-const ITEM_CHIP: (f32, f32) = (0.09, 0.91);
+/// Where the item chips stand in their row, as fractions of it, on a row with room.
+const ITEM_CHIP: (f32, f32) = crate::measures::FOOT_CHIP;
 
 /// The items' chips, each as (from, to) in columns, the line before the power mark, and
 /// where the words before them end.
@@ -33,10 +32,13 @@ pub(crate) struct EndItems {
     pub(crate) words_end: f32,
 }
 
-/// The rows an item's chip spans, on every tier: one height for them all.
-pub(crate) fn item_chip(measure: &dyn Measure) -> (f32, f32) {
-    if crate::measures::roomy(measure) {
+/// The rows an item's chip spans, on every tier: one height for them all, and the foot's
+/// one-row height where the status bar's row is the window's last (`foot_chip`).
+pub(crate) fn item_chip(measure: &dyn Measure, one_row: bool) -> (f32, f32) {
+    if crate::measures::roomy(measure) && !one_row {
         ITEM_CHIP
+    } else if crate::measures::roomy(measure) {
+        crate::measures::ONE_ROW_CHIP
     } else {
         status_chip(measure)
     }

@@ -755,13 +755,13 @@ impl Desktop {
         if let Some(machine) = scope {
             let folder = machine.kind != Kind::Custom;
             let size = vec2(158., 34.);
-            let width = if folder {
+            let buttons = if folder {
                 size.x * 2. + ui.spacing().item_spacing.x
             } else {
                 size.x
             };
             ui.allocate_ui_with_layout(
-                vec2(width, size.y),
+                vec2(buttons, size.y),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     if ui
@@ -775,10 +775,11 @@ impl Desktop {
                             .add(egui::Button::new("+  Add workspace").min_size(size))
                             .clicked()
                     {
-                        self.add_workspace(Some(machine));
+                        self.add_workspace(Some(machine.clone()));
                     }
                 },
             );
+            self.running_servers(ui, colors, &machine, width);
             return;
         }
         if let Some(kind) = card_grid(ui, colors) {
@@ -790,6 +791,209 @@ impl Desktop {
         }
         ui.add_space(8.);
         self.launch_links(ui, colors);
+    }
+}
+
+/// `folder`, then `rest`, on one line `width` wide: the folder cut from its start where the
+/// line is too long ("…/dev/orchard  ·  1 window"), so its own name stays.
+fn folder_then(p: &Painter, folder: &str, rest: &str, width: f32, size: f32) -> String {
+    let line = |folder: &str| {
+        [folder, rest]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("  ·  ")
+    };
+    let wide = |s: &str| {
+        p.layout_no_wrap(s.into(), FontId::proportional(size), Color32::WHITE)
+            .size()
+            .x
+    };
+    let whole = line(folder);
+    if wide(&whole) <= width {
+        return whole;
+    }
+    let name_at = folder.trim_end_matches('/').rfind('/').unwrap_or(0);
+    // Whole parts of the path go first, then what's left is cut at the end as any line is.
+    let mut cut = folder
+        .char_indices()
+        .map(|(i, _)| i)
+        .filter(|&i| folder[i..].starts_with('/'));
+    cut.find_map(|i| {
+        let shorter = line(&format!("…{}", &folder[i..]));
+        (i > 0 && (wide(&shorter) <= width || i >= name_at)).then_some(shorter)
+    })
+    .unwrap_or(whole)
+}
+
+/// A press on a server's row: Stop's first press asking, Cancel, or what to do now.
+enum Press {
+    Ask(servers::Server),
+    Cancel,
+    Do(servers::Server, servers::Act),
+}
+
+impl Desktop {
+    /// The machine's workspace servers, each with what it costs and Restart and Stop (#107):
+    /// closing a window lets a workspace go on, and this is where it's stopped. Stop asks
+    /// once, in its row, where it would end agents or close windows.
+    fn running_servers(&mut self, ui: &mut Ui, colors: &Ink, machine: &Bookmark, width: f32) {
+        if matches!(machine.kind, Kind::Shell | Kind::Custom) {
+            return;
+        }
+        let ctx = ui.ctx().clone();
+        let listing = self.servers.poll(machine, &ctx);
+        if listing.rows.is_empty() && listing.error.is_none() {
+            return;
+        }
+        let mut pressed = None;
+        ui.add_space(14.);
+        ui.allocate_ui_with_layout(
+            vec2(width, 20.),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.label(
+                    RichText::new("Running servers")
+                        .size(13.)
+                        .color(colors.muted),
+                );
+            },
+        );
+        ui.add_space(8.);
+        Frame::new()
+            .fill(colors.card)
+            .stroke((1., colors.line))
+            .corner_radius(12)
+            .inner_margin(9)
+            .show(ui, |ui| {
+                ui.set_width((width - 20.).max(40.));
+                let count = listing.rows.len();
+                for (i, server) in listing.rows.iter().enumerate() {
+                    let rect = tile(ui, 64.);
+                    let id = ui.scope_id().with(("server", &server.folder));
+                    let acting = (listing.acting.as_ref())
+                        .filter(|(folder, _)| *folder == server.folder)
+                        .map(|(_, act)| *act);
+                    let confirming = (listing.confirming.as_ref())
+                        .is_some_and(|asked| server.same_stop(asked));
+                    // A listing that failed leaves rows that may no longer be so: nothing is
+                    // done to them until they're listed again.
+                    let stale = listing.stale;
+                    // Two buttons at the right, and what it costs before them.
+                    let buttons = Rect::from_min_max(pos2(rect.right() - 176., rect.top()), rect.max);
+                    let usage_width = if rect.width() > 520. { 132. } else { 0. };
+                    let words = Rect::from_min_max(
+                        rect.min + vec2(40., 0.),
+                        pos2(buttons.left() - usage_width - 12., rect.bottom()),
+                    );
+                    let p = ui.painter();
+                    Icon::Folder.draw(p, rect.left_center() + vec2(16., 0.), 20., colors.accent);
+                    text(p, words.translate(vec2(0., -9.)), server.name(), 14., colors.text);
+                    let red = if ui.visuals().dark_mode {
+                        Color32::from_rgb(255, 154, 146)
+                    } else {
+                        Color32::from_rgb(166, 44, 47)
+                    };
+                    // The folder first, cut from its start so its own name stays: it's what
+                    // tells two servers apart, and stays while a Stop is asked.
+                    let detail =
+                        folder_then(p, &server.folder, &server.detail(), words.width(), 12.);
+                    text(p, words.translate(vec2(0., 10.)), &detail, 12., colors.muted);
+                    if usage_width > 0. {
+                        let usage = Rect::from_min_max(
+                            pos2(words.right() + 12., rect.top()),
+                            pos2(buttons.left() - 12., rect.bottom()),
+                        );
+                        text(p, usage, &server.usage(), 12., colors.muted);
+                    }
+                    // What a Stop ends, all of it and wrapped, never cut, with its folder whole
+                    // (Codex's recheck of #107, 12).
+                    if confirming && let Some(ends) = server.stop_ends() {
+                        // Close under its row's words, to read as the row's own.
+                        ui.add_space(-8.);
+                        ui.horizontal(|ui| {
+                            ui.add_space(40.);
+                            let words = format!("Stop {}? {ends}", server.folder);
+                            let words = RichText::new(words).size(12.).color(red);
+                            ui.add(egui::Label::new(words).wrap());
+                        });
+                        ui.add_space(12.);
+                    }
+                    if i + 1 < count {
+                        let y = ui.cursor().top();
+                        let ends = [pos2(rect.left(), y), pos2(rect.right(), y)];
+                        ui.painter().line_segment(ends, (1., colors.line));
+                    }
+                    let mut buttons_ui = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(buttons.shrink2(vec2(6., 14.)))
+                            .layout(egui::Layout::right_to_left(egui::Align::Center))
+                            .id_salt(id),
+                    );
+                    let ui = &mut buttons_ui;
+                    ui.spacing_mut().item_spacing.x = 8.;
+                    let size = vec2(76., 30.);
+                    if let Some(act) = acting {
+                        ui.label(RichText::new(act.doing()).size(12.).color(colors.muted));
+                        ui.spinner();
+                        continue;
+                    }
+                    let stop_label = if confirming { "Stop" } else { "Stop…" };
+                    let stop = egui::Button::new(stop_label).min_size(size);
+                    let stop = if confirming {
+                        egui::Button::new(RichText::new("Stop").color(ui.visuals().window_fill))
+                            .fill(red)
+                            .min_size(size)
+                    } else {
+                        stop
+                    };
+                    // Only one whose server names what a stop ends is stopped from here.
+                    let named = server.token().is_some();
+                    let tip = if named {
+                        format!("Stop the workspace server of {}", server.folder)
+                    } else {
+                        "This server's Cellix can't say what stopping it would end: restart it, \
+                         then stop it"
+                            .to_string()
+                    };
+                    let stop = ui.add_enabled(!stale && named, stop);
+                    let stop = stop.on_hover_text(&tip).on_disabled_hover_text(&tip);
+                    if stop.clicked() {
+                        // A first press says what it would end, where it would end something.
+                        pressed = Some(match server.stop_ends() {
+                            Some(_) if !confirming => Press::Ask(server.clone()),
+                            _ => Press::Do(server.clone(), servers::Act::Stop),
+                        });
+                    }
+                    if confirming {
+                        if ui.add(egui::Button::new("Cancel").min_size(size)).clicked() {
+                            pressed = Some(Press::Cancel);
+                        }
+                    } else {
+                        let tip = "Start it again from the Cellix installed now, keeping unsaved edits and running agents. One running in Cellix itself can't be kept: it says so, and nothing restarts";
+                        if ui
+                            .add_enabled(!stale, egui::Button::new("Restart").min_size(size))
+                            .on_hover_text(tip)
+                            .clicked()
+                        {
+                            pressed = Some(Press::Do(server.clone(), servers::Act::Restart));
+                        }
+                    }
+                }
+                if let Some(error) = &listing.error {
+                    ui.add_space(8.);
+                    ui.label(RichText::new(error).size(12.).color(colors.muted));
+                    ui.add_space(4.);
+                }
+            });
+        // Air under the card where the page scrolls to its end.
+        ui.add_space(24.);
+        match pressed {
+            None => {}
+            Some(Press::Ask(server)) => self.servers.poll(machine, &ctx).confirming = Some(server),
+            Some(Press::Cancel) => self.servers.poll(machine, &ctx).confirming = None,
+            Some(Press::Do(server, act)) => self.servers.act(machine, &server, act, &ctx),
+        }
     }
 }
 

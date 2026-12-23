@@ -27,6 +27,12 @@ binary, out = sys.argv[1], os.path.abspath(sys.argv[2])
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
 import scene_home
+import leftovers
+
+# Every cache a scene had, so its hosts are ended once it has gone, and as the tour ends, by a
+# stop for its time too (#166: scenes given a folder of their own left their hosts for days).
+CACHES = leftovers.Caches()
+leftovers.stop_on_term()
 
 os.makedirs(out, exist_ok=True)
 CTRL = lambda c: chr(ord(c) - 96)
@@ -107,6 +113,10 @@ EXPECT = {
     "108-frame-suggest": "word",
     "108-terminal-state-settings": "Changes apply",
     "108-terminal-state-settings-light": "Changes apply",
+    "108-state-layout-delete": "Delete the layout Review day?",
+    "108-state-layout-delete-light": "Delete the layout Review day?",
+    "108-frame-layout-delete": "Delete the layout Review day?",
+    "108-frame-layout-changed": "changed since they were drawn",
     "108-state-replace": " of ",
     "108-state-replace-light": " of ",
     "108-frame-replace": " of ",
@@ -132,6 +142,11 @@ EXPECT = {
     "13-review": "Discard",
     "13-source-control": "SOURCE CONTROL",
     "13-source-control-light": "SOURCE CONTROL",
+    "13-source-control-narrow": "SOURCE CONTROL",
+    "13-source-control-narrow-light": "SOURCE CONTROL",
+    "13-source-control-wide": "SOURCE CONTROL",
+    "13-source-branch-hover": "SOURCE CONTROL",
+    "13-source-branches": "Switch branch",
     "320-changed-marks": "// //! A bounded queue",
     "320-changed-marks-light": "// //! A bounded queue",
     # The diff it opens: SOURCE CONTROL shows before the press too, and a loaded machine
@@ -300,7 +315,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 645 if CELLS else 661
+SCENES_IN_ALL = 650 if CELLS else 666
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -830,6 +845,9 @@ def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None
     if own_cache:
         extra = {**extra, "XDG_CACHE_HOME": own_cache}
     extra = {"TMPDIR": extra["XDG_CACHE_HOME"], **extra}
+    # What the scenes before left in a cache that has gone since, as a `with` block's has.
+    CACHES.end_gone()
+    CACHES.track(extra["XDG_CACHE_HOME"])
     ours = os.path.realpath(cwd or ROOT) == os.path.realpath(ROOT) and not cellix
     said = tempfile.NamedTemporaryFile(suffix=".txt", delete=False)
     said.close()
@@ -920,10 +938,11 @@ def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None
         if own_cache:
             # A retake starts afresh too: kept in the cache, what the first try left (a tab,
             # the folder's consent to agents starting agents) changed what the second showed.
-            subprocess.run(["pkill", "-9", "-f", own_cache])
+            leftovers.end_hosts(own_cache)
             shutil.rmtree(own_cache, ignore_errors=True)
             previous = own_cache
             own_cache = tempfile.mkdtemp(prefix="cx")
+            CACHES.track(own_cache)
             if env.get("TMPDIR") == previous:
                 env["TMPDIR"] = own_cache
             env["XDG_CACHE_HOME"] = own_cache
@@ -932,7 +951,7 @@ def shoot(name, steps, *args, size="120x40", background=DARK, cwd=None, env=None
         if os.path.exists(left):
             os.unlink(left)
     if own_cache:
-        subprocess.run(["pkill", "-9", "-f", own_cache])
+        leftovers.end_hosts(own_cache)
         shutil.rmtree(own_cache, ignore_errors=True)
     if setup:
         return
@@ -1361,8 +1380,15 @@ def install_card(scratch):
                             "</dev/null >/dev/null 2>&1 &"], ["until", "Allow browser access?"]]
         asking = access_prompt("https://orchard.example/")
         project = access_prompt("http://localhost:5173/harvest")
+        # A long host, the window then made narrow: every label of the origin shows, on lines
+        # of its own. A narrow window has no room for the pane's globe, so it's asked wide.
+        long_host = [*access_prompt(
+            "https://preview-4821.feature-branch.staging.orchard-example.internal.example:8443/"),
+            ["resize", 64, 40], ["wait", 0.6], ["until", "Allow browser access?"]]
         connecting = [*asking, ["click", ["Allow once", 4, -0.5, -1]], ["gone", "Allow browser access?"]]
         takeover = [*connecting, ["click", ["Connecting"]], ["until", "You control this page"]]
+        shoot("browser-site-approval-narrow", long_host, "notes.txt", size="170x44", cwd=browser,
+              env={"PATH": tools + ":/usr/bin:/bin"}, expect="Allow browser access?")
         for name, steps, words, background in [
             ("browser-project-approval", project, "Allow for this project", DARK),
             ("browser-project-approval-light", project, "Allow for this project", "eff1f5"),
@@ -3154,6 +3180,91 @@ exit 1
               expect="A guess: most recent commits")
 
 
+REFUSED_APPROVAL_SCENES = ["350-harness-approval-refused", "351-harness-approval-refused-72",
+                           "352-harness-set-aside-ask", "353-harness-set-aside-ask-72",
+                           "354-harness-set-aside-done"]
+
+
+def refused_approval_scenes(scratch, binary):
+    """The Review of a workspace whose approval can't be used (#163): why, under the page's
+    heading, and Set aside old approval in Approve's place; its question in the foot, wide
+    and at 72 columns; and the page once it's set aside, with Approve back. The record is
+    approved as the CLI approves, then its folder's entry is changed, as a folder replaced
+    since gives: a restart's own refusal, the disk identity, needs a record from 0.39 and a
+    device the folder no longer has, which no scene can make. The two say why in words of the
+    same length, in the same place."""
+    only = os.environ.get("TOUR_ONLY")
+    if only and not set(only.split(",")) & set(REFUSED_APPROVAL_SCENES):
+        return
+    import pty
+    import threading
+    root = os.path.join(scratch, "ledger")
+    os.makedirs(os.path.join(root, ".cellix"))
+    env = {**os.environ, "HOME": HOME}
+    cli = [os.path.abspath(binary), "harness"]
+    with open(os.path.join(root, ".cellix", "harness.json"), "wb") as proposal:
+        subprocess.run([*cli, "preview", "--objective", "Reconcile the ledger each night",
+                        "--criterion", "Every entry matches its invoice."],
+                       cwd=root, env=env, stdout=proposal, check=True)
+    # Approve asks on the terminal: answered there, as the person types it.
+    master, slave = pty.openpty()
+    said = bytearray()
+
+    def drain():
+        try:
+            while chunk := os.read(master, 8192):
+                said.extend(chunk)
+        except OSError:
+            pass  # The terminal's other end closed.
+
+    reader = threading.Thread(target=drain, daemon=True)
+    reader.start()
+    try:
+        os.write(master, b"approve\n")
+        approved = subprocess.run([*cli, "approve"], cwd=root, env=env, stdin=slave,
+                                  stderr=slave, stdout=subprocess.DEVNULL, timeout=15)
+    finally:
+        os.close(slave)
+        reader.join()
+        os.close(master)
+    if approved.returncode:
+        raise RuntimeError(said.decode(errors="replace"))
+    records = os.path.join(HOME, ".config", "cellix", "harness-revisions")
+    changed = 0
+    for name in os.listdir(records):
+        path = os.path.join(records, name)
+        if not name.endswith(".json"):
+            continue
+        with open(path) as f:
+            record = json.load(f)
+        if os.path.realpath(record.get("workspace", {}).get("path", "")) != os.path.realpath(root):
+            continue
+        for lasting in record.get("folders", {}).values():
+            lasting["birth"] = [1, 0]
+            changed += 1
+        with open(path, "w") as f:
+            json.dump(record, f)
+    if not changed:
+        raise RuntimeError(f"no folder entry for {root} in {records}")
+    review = [*command("Harness: Set up project"), ["until", "can't be used"],
+              ["until", "Set aside old approval"]]
+    for scene, size in [("350-harness-approval-refused", "150x44"),
+                        ("351-harness-approval-refused-72", "72x44")]:
+        shoot(scene, review, cwd=root, size=size, cellix=True, expect="Set aside old approval")
+    # Its question, which no letter answers and whose Set aside waits for a press of its own.
+    # The button is the last place that says it: the refusal above names it too.
+    ask = [*review, ["click", *FOOT("Set aside old approval")], ["until", "Set aside the old approval for"],
+           ["wait", 0.5]]
+    for scene, size in [("352-harness-set-aside-ask", "150x44"),
+                        ("353-harness-set-aside-ask-72", "72x44")]:
+        shoot(scene, ask, cwd=root, size=size, cellix=True, expect="Set aside the old approval for")
+    # Set aside, the last place that says it: the refusal and the question say it above.
+    # Last of the scenes, as it sets the record aside.
+    shoot("354-harness-set-aside-done",
+          [*ask, ["click", *FOOT("Set aside")], ["until", "The old approval is set aside"]],
+          cwd=root, size="150x44", cellix=True, expect="The old approval is set aside")
+
+
 def compass_scenes(scratch):
     """Compass: the sidebar's view of a workspace not tracked and of one that is, with an
     agent's note to answer; All projects in the layer above the workspaces, from the bar at
@@ -3655,6 +3766,9 @@ def agent_worktrees(scratch):
         f.write("#!/bin/sh\n"
                 "printf 'def tax(total):\\n    return total * 0.2\\n' > tax.py\n"
                 "printf 'def total(items):\\n    return sum(i.price for i in items)\\n' > cart.py\n"
+                # What git doesn't keep, which Discard's question names (#194).
+                "mkdir -p runs; for n in 1 2 3; do printf 'a,b\\n' > runs/out$n.csv; done\n"
+                "printf 'KEY=1\\n' > .env\n"
                 "printf '{\"session_id\":\"cx-wt\",\"cwd\":\"%s\"}' \"$PWD\" | "
                 f"'{binary}' hook --agent Codex session-start > /dev/null 2>&1\n"
                 "printf 'Codex is working on the tax rules\\n'\nexec sleep 300\n")
@@ -3669,6 +3783,9 @@ def agent_worktrees(scratch):
         with open(f"{root}/cart.py", "w") as f:
             f.write("def total(items):\n    return sum(items)\n")
         git(root, "init", "-q", "-b", "main")
+        # Out of git, and so out of every other scene's lists.
+        with open(f"{root}/.git/info/exclude", "w") as f:
+            f.write("runs/\n.env\n")
         git(root, "add", "-A")
         git(root, "commit", "-qm", "First")
         if ticked:
@@ -4380,6 +4497,16 @@ with scene_home.tour_root(binary) as made:
           CODE_FILE, size="72x44")
     shoot("13-source-control", [["click", *REVIEW], ["wait", 0.8]], CODE_FILE)
     shoot("13-source-control-light", [["click", *REVIEW], ["wait", 0.8]], CODE_FILE, background="eff1f5")
+    # The branch on Source Control's heading as on the Explorer's (to-do 155): the mark, the
+    # name and the chevron after the title, narrow and wide, pointed at, and pressed.
+    shoot("13-source-control-narrow", [["click", *REVIEW], ["wait", 0.8]], CODE_FILE, size="80x40")
+    shoot("13-source-control-narrow-light", [["click", *REVIEW], ["wait", 0.8]], CODE_FILE,
+          size="80x40", background="eff1f5")
+    shoot("13-source-control-wide", [["click", *REVIEW], ["wait", 0.8]], CODE_FILE, size="170x44")
+    shoot("13-source-branch-hover", [["click", *REVIEW], ["wait", 0.8], ["move", *ON("main")],
+                                     ["wait", 0.4]], CODE_FILE)
+    shoot("13-source-branches", [["click", *REVIEW], ["wait", 0.8], ["click", *ON("main")],
+                                 ["until", "Switch branch"], ["wait", 0.4]], CODE_FILE)
     # A line changed and not saved: what changed is blue in the gutter, the tree and the tab.
     for scene, extra in [("320-changed-marks", {}), ("320-changed-marks-light", {"background": "eff1f5"})]:
         shoot(scene, [["until", "VecDeque"], ["keys", "// "], ["wait", 1.2]], CODE_FILE, **extra)
@@ -4463,6 +4590,17 @@ with scene_home.tour_root(binary) as made:
     git(shop, "worktree", "add", "-q", "-b", "fix/pop-order", f"{scratch}/shop.worktrees/fix-pop-order")
     shoot("14-worktree-menu", [*LIST_AGENTS, ["wait", 0.5], ["right", *ON("fix/pop-order")],
                                ["until", "Remove Worktree"], ["move", *ON("Remove Worktree")], ["wait", 0.4]],
+          "README.md", cwd=shop)
+    # Remove Worktree…'s question, naming what git doesn't keep there, which goes with it.
+    with open(f"{shop}/.git/info/exclude", "w") as f:
+        f.write("target/\n")
+    os.makedirs(f"{scratch}/shop.worktrees/fix-pop-order/target/debug")
+    for n in range(12):
+        with open(f"{scratch}/shop.worktrees/fix-pop-order/target/debug/part{n}.o", "wb") as f:
+            f.write(b"\0" * (n + 1) * 300_000)
+    shoot("14-worktree-remove-ask", [*LIST_AGENTS, ["wait", 0.5], ["right", *ON("fix/pop-order")],
+                                     ["until", "Remove Worktree"], ["click", *ON("Remove Worktree")],
+                                     ["until", "Remove the worktree"], ["wait", 0.4]],
           "README.md", cwd=shop)
     agent_worktrees(scratch)
     agent_clashes(scratch)
@@ -4599,7 +4737,8 @@ with scene_home.tour_root(binary) as made:
           env={"PATH": f"{custom_tools}:{os.environ['PATH']}"}, cellix=True,
           expect="how a session resumes")
     shoot("18-settings-keyboard", [*settings, ["click", *ON("Keyboard")]], CODE_FILE)
-    shoot("19-dialog", [["keys", "x"], ["keys", CTRL("q")]], CODE_FILE)
+    # Closing an edited file asks; quitting lets the workspace go on with the edit (#107).
+    shoot("19-dialog", [["keys", "x"], ["keys", CTRL("w")]], CODE_FILE)
     # Workflow: tasks, Open Recent, and Settings' Editor and Keyboard sections, reached through
     # the palette so they don't hang on where the gear is.
     palette = lambda words: [*command(words, F1), ["wait", 0.5]]
@@ -4692,7 +4831,7 @@ with scene_home.tour_root(binary) as made:
     # On Don't Save by its words: a cell fixed by number fell under the dialog once its air
     # was evened out. The buttons stand lifted half a row over the row their words are
     # counted on, so the middle of that row is under them: the pointer goes half a row up.
-    shoot("38-hover-dialog", [["keys", "x"], ["keys", CTRL("q")], ["until", "Don't Save"],
+    shoot("38-hover-dialog", [["keys", "x"], ["keys", CTRL("w")], ["until", "Don't Save"],
                               ["move", *ON("Don't Save", 2, -0.5)], ["wait", 0.4]], CODE_FILE)
     shoot("39-hover-agents", [*LIST_AGENTS, ["wait", 0.5], ["move", *ON("Claude Code", 2)]], CODE_FILE)
     shoot("41-hover-tab-close", [["move", *ON("×", 0)]], CODE_FILE)
@@ -5567,6 +5706,44 @@ with scene_home.tour_root(binary) as made:
             shoot(name, [["until", "bounded queue"], *command("Open Settings"),
                          ["until", "Changes apply"], ["wait", 0.5]],
                   CODE_FILE, env={**in_shell(cache), "CELLIX_STATE": "on"}, **light)
+    # A saved layout's Delete in Settings, which can't be undone, asks first, naming it; and a
+    # press on a row whose list changed since it was drawn (another window deleted the layout,
+    # here the library rewritten beside the program) does nothing and says so (#134, 1.43).
+    # On the state route and on frames, at 252-layout-settings' size. Each has a HOME of its
+    # own, whose library holds one saved layout.
+    def saved_layout(home):
+        folder = os.path.join(home, ".config", "cellix")
+        os.makedirs(folder, exist_ok=True)
+        library = os.path.join(folder, "layouts.json")
+        with open(library, "w") as f:
+            json.dump({"default": 0, "saved": [{"name": "Review day", "cuts": [], "width": None,
+                       "height": None, "agents_view": False, "launches": []}]}, f)
+        return library
+    # Settings opened and filtered by typing, as a person would: a state window has no
+    # Manage Layouts of its own yet (#173).
+    settings_layouts = [["until", "bounded queue"], *command("Open Settings"),
+                        ["until", "Changes apply"], ["keys", "layout"], ["until", "Review day"],
+                        ["wait", 0.5]]
+    for name, state, light in (("108-state-layout-delete", True, {}),
+                               ("108-state-layout-delete-light", True, {"background": "eff1f5"}),
+                               ("108-frame-layout-delete", False, {})):
+        with tempfile.TemporaryDirectory(prefix="cx") as cache:
+            saved_layout(cache)
+            env = {**in_shell(cache), "HOME": cache, **({"CELLIX_STATE": "on"} if state else {})}
+            shoot(name, [*settings_layouts, ["click", ["Delete"]],
+                         ["until", "Delete the layout Review day?"], ["wait", 0.5]],
+                  CODE_FILE, size="180x48", env=env, **light)
+    # On frames only: a state window is sent the new list as soon as the file changes, and
+    # redraws without the row before a press can come, so its refusal is a race too narrow to
+    # picture; the server's tests hold a window's paint to prove it.
+    for name, state, light in (("108-frame-layout-changed", False, {}),):
+        with tempfile.TemporaryDirectory(prefix="cx") as cache:
+            library = saved_layout(cache)
+            env = {**in_shell(cache), "HOME": cache, **({"CELLIX_STATE": "on"} if state else {})}
+            emptied = f"printf '%s' '{{\"default\":0,\"saved\":[]}}' > {shlex.quote(library)}"
+            shoot(name, [*settings_layouts, ["run", emptied], ["click", ["Delete"]],
+                         ["until", "changed since they were drawn"], ["wait", 0.5]],
+                  CODE_FILE, size="180x48", env=env, **light)
     # Find's Replace (1.39): Ctrl+R opens the bar with its replace row, the words found and
     # what they become typed into it, on the state route as on frames.
     replace = [["until", "VecDeque"], ["wait", 0.3], ["keys", CTRL("r")], ["wait", 0.4],
@@ -5890,6 +6067,7 @@ with scene_home.tour_root(binary) as made:
     shoot("230-project-harness-setup", [*command("Harness: Set up project"), ["until", question]],
           CODE_FILE, cwd=ROOT, size="150x44", expect=question)
     setup_scenes(scratch, binary)
+    refused_approval_scenes(scratch, binary)
     science_scene = "256-harness-science-strategy"
     if not os.environ.get("TOUR_ONLY") or science_scene in os.environ["TOUR_ONLY"].split(","):
         research = os.path.join(scratch, "baseline-study")

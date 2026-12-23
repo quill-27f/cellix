@@ -215,7 +215,7 @@ impl App {
             }
             Hit::Settings | Hit::StartAgent => {
                 self.view.page = None;
-                self.run(if hit == Hit::Settings {
+                self.run_here(if hit == Hit::Settings {
                     Command::OpenSettings
                 } else {
                     Command::ListAgents

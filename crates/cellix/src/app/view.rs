@@ -56,6 +56,9 @@ struct Keyboard {
 
 /// One window's own state. The `App` holds the view it draws and handles for in `App::view`.
 pub struct View {
+    /// Why this window's last Stop was let go, for its quit's answer to say
+    /// (`QuitState::refused`): of its own last request, never another's.
+    pub(super) stop_refused: Option<String>,
     // The display.
     appearance: Appearance,
     keyboard: Keyboard,
@@ -171,6 +174,9 @@ pub struct View {
     /// one: at the row's start, for the workspaces, and before the bell, for the machine's
     /// name. Nothing of either where that bar has a row of its own.
     pub(crate) status_room: std::cell::Cell<(u16, u16)>,
+    /// Whether the bar of workspaces has a row of its own under the status bar, so the foot
+    /// is two rows and the status bar's row isn't the window's last.
+    pub(crate) bar_row: std::cell::Cell<bool>,
     /// What the status bar painted, as a run of the grid's paint: the bar of workspaces
     /// raises it with its own where the two share a row.
     pub(crate) status_paint: std::cell::Cell<(usize, usize)>,
@@ -210,6 +216,12 @@ pub struct View {
     pub(crate) stamps_input: bool,
     /// What the window said of the input being handled now.
     pub(crate) seen: Option<(u64, u32)>,
+    /// The dialog placement the last draw drew, if it drew one: what a window in this
+    /// process times once it has presented that draw.
+    pub(crate) drew_dialog: std::cell::Cell<Option<u64>>,
+    /// Since when that has stood on the screen of a window in this process, by its clock, as
+    /// a server's windows time theirs (Codex's review of bde23a36, 4).
+    pub(crate) window_shown: crate::shown::Shown<u64>,
     /// Desktop's bridge has no terminal window to draw its All Projects or
     /// Notifications page. Keep that page with just this client.
     pub(crate) direct_desktop: bool,
@@ -306,13 +318,18 @@ pub struct View {
     /// first step, which the client turns and blinks itself (`Grid::blink_to`, `turn_to`), so
     /// an idle workspace sends nothing.
     pub(super) steady: bool,
+    /// To tell the client it's let go: taken by the next relay.
     detach: bool,
+    /// This window has let go, and stays let go until it's removed: it never counts as
+    /// staying again, and what it sends is no longer taken (Codex's recheck of #107, 6).
+    leaving: bool,
 }
 
 impl View {
     /// A window as it starts, `size` cells and in `theme`.
     pub(super) fn new(size: (u16, u16), theme: Theme) -> View {
         View {
+            stop_refused: None,
             size,
             measure: Rc::new(CellMeasure),
             theme,
@@ -367,6 +384,7 @@ impl View {
             blink: blink::Blink::default(),
             strip_first: std::cell::Cell::new(None),
             status_room: std::cell::Cell::new((0, 0)),
+            bar_row: std::cell::Cell::new(false),
             status_paint: std::cell::Cell::new((0, 0)),
             status_browser: std::cell::Cell::new(None),
             status_zoom: std::cell::Cell::new(None),
@@ -380,6 +398,8 @@ impl View {
             keys_answer_dialogs: true,
             stamps_input: false,
             seen: None,
+            drew_dialog: std::cell::Cell::new(None),
+            window_shown: crate::shown::Shown::default(),
             direct_desktop: false,
             native_browser: false,
             browser_actions: false,
@@ -424,6 +444,7 @@ impl View {
             chosen_theme: None,
             steady: false,
             detach: false,
+            leaving: false,
         }
     }
 }
@@ -491,6 +512,17 @@ pub struct Outgoing {
     pub attention: Option<&'static str>,
 }
 
+/// What came of a server's window trying to let its workspace go on Quit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LetGo {
+    /// Let go: the server keeps the workspace.
+    Done,
+    /// Not a server's window, or what runs is asked about first.
+    NotServed,
+    /// What it leaves couldn't be put on disk: it stays.
+    Unkept,
+}
+
 impl App {
     /// A native Desktop window attached to this very workspace can
     /// take the page, including over its existing SSH connection.
@@ -555,12 +587,61 @@ impl App {
         id
     }
 
+    /// Whether this window is letting go of the workspace, to be told so at the next relay.
+    pub(crate) fn letting_go(&self) -> bool {
+        self.view.leaving
+    }
+
+    /// Lets this window go, the workspace staying for the others.
+    pub(crate) fn let_go(&mut self) {
+        self.view.detach = true;
+        self.view.leaving = true;
+    }
+
+    /// The other windows on this workspace's server that aren't letting go.
+    pub(super) fn other_views_staying(&self) -> usize {
+        self.other_views_staying_ids().count()
+    }
+
+    /// Which they are.
+    pub(super) fn other_views_staying_ids(&self) -> impl Iterator<Item = ViewId> + '_ {
+        (self.views.parked.iter())
+            .filter(|(_, view)| !view.leaving)
+            .map(|(id, _)| *id)
+    }
+
     pub(super) fn detach_if_shared(&mut self) -> bool {
-        if self.view.steady && !self.views.parked.is_empty() {
-            self.view.detach = true;
+        // A window already letting go doesn't count, until it's gone (Codex on #107, 3, and
+        // its recheck, 6).
+        if self.view.steady && self.other_views_staying() > 0 {
+            self.let_go();
             return true;
         }
         false
+    }
+
+    /// The last window on a workspace's server lets it go rather than ending it, when
+    /// nothing runs or Keep Running was chosen: the server keeps the unsaved edits, writes
+    /// them with their undo, and lets the folder go once nothing needs it (#107). Only what
+    /// runs is asked about, and only Stop and Quit ends it.
+    pub(super) fn detach_served(&mut self) -> LetGo {
+        if !self.view.steady {
+            return LetGo::NotServed;
+        }
+        if !self.keep_running && (self.stop_confirmed || !self.dock.busy().is_empty()) {
+            return LetGo::NotServed;
+        }
+        // The edits are let go of only once they're on disk: otherwise the window asks about
+        // unsaved files, as it would with no server to keep them (Codex on #107, 1), and
+        // with none it stays, stopping nothing (its fourth look, 2).
+        if self.secure_said().is_err() {
+            return LetGo::Unkept;
+        }
+        self.keep_running = false;
+        self.stop_confirmed = false;
+        self.closing_workspace = false;
+        self.let_go();
+        LetGo::Done
     }
 
     /// A window went: its view goes with it. The last view stays, since an `App` always
@@ -900,6 +981,9 @@ impl App {
                 cellix_wire::BarPlace::SharedRow { left, right } => (left, right),
                 _ => (0, 0),
             });
+            app.view
+                .bar_row
+                .set(chrome.bar == cellix_wire::BarPlace::OwnRow);
             app.view.above.set(chrome.above.and_then(|tab| match tab {
                 cellix_wire::AboveTab::Workspaces => Some(crate::above::Tab::Workspaces),
                 cellix_wire::AboveTab::Projects => Some(crate::above::Tab::Projects),
@@ -983,6 +1067,7 @@ impl App {
             })
             .collect();
         let (can_keep, has_jobs, dirty) = self.desktop_work();
+        let (ends, stop) = self.stop_shown();
         cellix_wire::Summary {
             announce: None,
             folder: root.display().to_string(),
@@ -1001,6 +1086,9 @@ impl App {
                 has_jobs,
                 dirty,
                 result: cellix_wire::QuitResult::Idle,
+                ends,
+                stop: Some(stop),
+                refused: self.stop_refused().map(String::from),
             },
             compass: self.projects_visible(),
             context: self.context_percent(),

@@ -15,19 +15,23 @@ mod stash;
 pub mod tasks;
 pub mod threads;
 pub mod todos;
+pub mod unkept;
 
 pub use diff::{
     FileDiff, Hunk, LineChange, LineUndo, Row, RowKind, Side, diff_stat, file_diff, hunk_patch,
     line_changes, rank_changes, reject_hunk, reject_line,
 };
+#[doc(hidden)]
+pub use git::AFTER_REAP;
 pub use git::end_helpers;
 #[cfg(unix)]
 pub use git::registered_checkouts;
 pub use git::{
     Branch, Change, Entry, Worktree, add_worktree, ahead_behind, blame_line, branches,
-    changed_files, commit, create_branch, current_branch, discard, has_remote, head, head_text,
-    index_text, main_checkout, numstat, publish, pull, push, remove_worktree, stage, stage_patch,
-    staged_count, status_entries, switch_branch, unstage, valid_branch, worktrees,
+    changed_files, commit, contents, create_branch, current_branch, discard, has_remote, head,
+    head_text, index_text, main_checkout, numstat, publish, pull, push, remove_worktree, stage,
+    stage_patch, staged_contents, staged_count, staged_tree, staged_tree_or_why, status_entries,
+    switch_branch, unstage, valid_branch, worktrees,
 };
 pub use history::{
     Turn, TurnUndone, changed_between, changed_since, checkpoint, numstat_between, restore,
@@ -58,6 +62,11 @@ pub fn append_comments(document: &str, comments: &[Comment]) -> String {
     }
     out
 }
+
+// Every test build stands in a home of its own (#166).
+#[cfg(test)]
+#[path = "../../test_env.rs"]
+mod test_env;
 
 #[cfg(test)]
 mod tests {

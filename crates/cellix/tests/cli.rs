@@ -1,3 +1,6 @@
+#[path = "../src/test_program.rs"]
+mod test_program;
+
 use std::process::Command;
 
 #[test]
@@ -545,7 +548,7 @@ fn a_folders_broker_starts_agents_after_an_upgrade_took_its_program() {
     let root = root.canonicalize().unwrap();
     // The version that was installed when the broker started.
     let installed = old.join("cellix");
-    std::fs::copy(env!("CARGO_BIN_EXE_cellix"), &installed).unwrap();
+    crate::test_program::copy_program(env!("CARGO_BIN_EXE_cellix").as_ref(), &installed).unwrap();
     // The version an upgrade put on PATH.
     let upgraded = std::path::Path::new(env!("CARGO_BIN_EXE_cellix"))
         .parent()
@@ -836,7 +839,12 @@ fn a_window_waits_for_the_broker_it_started_while_that_runs() {
     let program = std::path::Path::new(env!("CARGO_BIN_EXE_cellix"));
 
     // Slow: the broker starts seven seconds after it's launched, its process running all along.
-    let slow = Mutex::new(None);
+    // Whether it runs is asked of the child itself, so one that ended is seen to have, not
+    // taken for running by `broker_runs` till the window's minute is out; and what it said is
+    // kept, to be said should the window fail (claude-1's Linux check of batch 13: NotFound
+    // after the minute, and nothing to say why).
+    let said = dir.path().join("broker.err");
+    let slow = Arc::new(Mutex::new(None::<KillOnDrop>));
     let launch = || {
         let mut command = Command::new("sh");
         command
@@ -849,17 +857,28 @@ fn a_window_waits_for_the_broker_it_started_while_that_runs() {
             command
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
-                .stderr(Stdio::null())
+                .stderr(std::fs::File::create(&said).unwrap())
                 .spawn()
                 .unwrap(),
         );
-        let pid = broker.0.id();
         *slow.lock().unwrap() = Some(broker);
-        Ok(move || broker_runs(pid))
+        let slow = slow.clone();
+        Ok(move || {
+            let mut held = slow.lock().unwrap();
+            let broker = held.as_mut().unwrap();
+            Some(broker.0.try_wait().unwrap().is_none())
+        })
     };
     let began = Instant::now();
-    let (window, _) =
-        cellix_agent::attach(&root, Default::default(), (false, false, false), launch).unwrap();
+    let attached = cellix_agent::attach(&root, Default::default(), (false, false, false), launch);
+    let (window, _) = attached.unwrap_or_else(|e| {
+        let ended = (slow.lock().unwrap().as_mut()).map(|broker| broker.0.try_wait());
+        panic!(
+            "{e} after {:?}; the broker: {ended:?}, and it said {:?}",
+            began.elapsed(),
+            std::fs::read_to_string(&said).unwrap_or_default()
+        )
+    });
     assert!(
         began.elapsed() >= Duration::from_secs(7),
         "{:?}",
@@ -914,8 +933,11 @@ fn a_window_replaces_a_broker_whose_program_an_upgrade_took() {
         std::fs::create_dir_all(folder).unwrap();
     }
     let root = root.canonicalize().unwrap();
+    // Asked to step down first, as the binary has `retire` do from the start of `main`: an old
+    // server is never signalled (#107). `harness/linux/upgrade-check.sh` runs a real release.
+    cellix_agent::route::step_down_with(cellix::server::step_down);
     let installed = old.join("cellix");
-    std::fs::copy(env!("CARGO_BIN_EXE_cellix"), &installed).unwrap();
+    crate::test_program::copy_program(env!("CARGO_BIN_EXE_cellix").as_ref(), &installed).unwrap();
     let mut stale = start_broker(&installed, &root, &home);
     wait_broker(&mut stale.0, &root);
     std::fs::remove_dir_all(&old).unwrap();
@@ -1170,6 +1192,63 @@ fn todo_list_keeps_an_open_parents_finished_sub_tasks() {
     ] {
         assert!(listed.contains(words), "{words:?}:\n{listed}");
     }
+}
+
+/// `cellix todo parent` moves a to-do under another, or to the top with none, as the list then
+/// shows; a move that would make two levels is refused and says why.
+#[test]
+fn todo_parent_moves_a_to_do_under_another_or_to_the_top() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q"]);
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .args(args)
+            .current_dir(root)
+            .env_remove("CELLIX_AGENT")
+            .output()
+            .unwrap()
+    };
+    let done = |args: &[&str]| {
+        let output = run(args);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_string()
+    };
+    let ship = done(&["todo", "add", "Ship", "the", "release"]);
+    let tag = done(&["todo", "add", "Tag", "the", "build"]);
+    let notes = done(&["todo", "add", "Write", "the", "notes", "--parent", &ship]);
+    let parent_of = |number: &str| {
+        let json: serde_json::Value =
+            serde_json::from_str(&done(&["todo", "list", "--json"])).unwrap();
+        let items = json.as_array().unwrap().clone();
+        let id_of = |n: &str| {
+            items
+                .iter()
+                .find(|i| i["number"].as_u64() == n.parse().ok())
+                .map(|i| i["id"].as_str().unwrap().to_string())
+        };
+        let item = items
+            .iter()
+            .find(|i| i["number"].as_u64() == number.parse().ok())
+            .unwrap();
+        let parent = item["parent"].as_str().map(str::to_string);
+        (parent, id_of(&ship))
+    };
+    done(&["todo", "parent", &tag, &ship]);
+    let (parent, ship_id) = parent_of(&tag);
+    assert_eq!(parent, ship_id, "under Ship the release");
+    assert!(done(&["todo", "list"]).contains("0/2"), "its count follows");
+    done(&["todo", "parent", &notes, "none"]);
+    assert_eq!(parent_of(&notes).0, None, "at the top");
+    // Two levels: refused, and it says why.
+    let refused = run(&["todo", "parent", &ship, &notes]);
+    assert!(!refused.status.success());
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(said.contains("sub-tasks"), "{said}");
 }
 
 /// The to-dos an agent keeps with `cellix todo` are the workspace's, kept with no Cellix
@@ -2889,7 +2968,6 @@ fn an_imported_methodology_carries_its_gates_and_capability_requirements_between
 #[cfg(unix)]
 fn harness_discovers_only_native_metadata_and_keeps_account_identity_private() {
     use serde_json::Value;
-    use std::os::unix::fs::PermissionsExt;
     let temp = tempfile::tempdir().unwrap();
     let workspace = temp.path().join("workspace");
     let nested = workspace.join("nested");
@@ -2901,8 +2979,7 @@ fn harness_discovers_only_native_metadata_and_keeps_account_identity_private() {
     std::fs::create_dir(&bin).unwrap();
     let trace = temp.path().join("requests");
     let executable = |path: &std::path::Path, body: &str| {
-        std::fs::write(path, body).unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write_program(path, body).unwrap();
     };
     executable(
         &bin.join("codex"),
@@ -3177,7 +3254,7 @@ fn task_guidance_loads_one_selected_versioned_methodology_including_portable_ext
 #[test]
 #[cfg(unix)]
 fn project_provider_config_directories_never_start_a_native_probe() {
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::os::unix::fs::symlink;
     let temp = tempfile::tempdir().unwrap();
     let outer = temp.path().join("project");
     let inner = outer.join("nested");
@@ -3196,12 +3273,11 @@ fn project_provider_config_directories_never_start_a_native_probe() {
     let marker = temp.path().join("started");
     for name in ["codex", "claude"] {
         let file = bin.join(name);
-        std::fs::write(
+        crate::test_program::write_program(
             &file,
             b"#!/bin/sh\nprintf invoked >> \"$CELLIX_TEST_MARKER\"\nexit 1\n",
         )
         .unwrap();
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     let probe = |provider: &str, var: &str, location: &std::path::Path| {
         let out = Command::new(env!("CARGO_BIN_EXE_cellix"))
@@ -3511,3 +3587,8 @@ fn a_hook_notes_the_persons_answer_and_links_the_work_after_it() {
     );
     assert!(none.contains("No decision"), "{none}");
 }
+
+// Every test build stands in a home of its own (#166).
+#[cfg(test)]
+#[path = "../../test_env.rs"]
+mod test_env;

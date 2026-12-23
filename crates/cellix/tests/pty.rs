@@ -1,6 +1,9 @@
 //! Runs the real binary in a PTY, types and clicks like a terminal would, and reads
 //! the screen back through a terminal emulator.
 
+#[path = "../src/test_program.rs"]
+mod test_program;
+
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -1281,6 +1284,60 @@ fn an_answer_that_loses_work_waits_300_ms_in_the_binary() {
     assert_eq!(file(), "hello from a file\n");
     screen.send(b"\x11");
     screen.wait_exit();
+}
+
+/// A resize makes what a dialog showed void: Enter with Don't Save picked and long since
+/// armed, read with the resize, answers nothing and the edit stays; Enter once the dialog has
+/// stood again at the new size answers (Codex's review of bde23a36, 3; #138). Cellix is held
+/// still while both are put in, so it finds them waiting together: the new size is presented
+/// with the Enter still unread, and no look can find the input quiet before it's read, however
+/// slow the machine. That can't race; the narrower order, a press read before a resize the
+/// terminal hasn't said, is `moved_under`'s unit test.
+#[test]
+#[cfg(unix)]
+fn a_resize_and_its_enter_together_answer_nothing_that_loses_work() {
+    let dir = project();
+    let mut screen = Screen::start(dir.path(), &["hello.txt"]);
+    screen.wait_for("hello from a file");
+    screen.send(b"x");
+    screen.wait_for("xhello from a file");
+    screen.send(b"\x17"); // Ctrl+W
+    screen.wait_for("Don't Save");
+    screen.send(b"\t"); // the pick on Don't Save
+    std::thread::sleep(READ);
+    let before = cell_of(&screen, "Don't Save");
+    let pid = screen.child.process_id().unwrap() as i32;
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGSTOP) }, 0);
+    screen.resize((110, 32));
+    screen.send(b"\r");
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGCONT) }, 0);
+    // Drawn again at the new size, the Enter read with it or about to be.
+    let deadline = Instant::now() + WAIT;
+    while cell_of(&screen, "Don't Save") == before {
+        assert!(
+            Instant::now() < deadline,
+            "never drawn at the new size:\n{}",
+            screen.contents()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(150));
+    assert!(
+        screen.contents().contains("Don't Save"),
+        "Enter answered across the resize"
+    );
+    std::thread::sleep(READ);
+    assert!(
+        screen.contents().contains("Don't Save"),
+        "Enter answered across the resize, late"
+    );
+    screen.send(b"\r");
+    screen.wait_gone("Don't Save");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("hello.txt")).unwrap(),
+        "hello from a file\n"
+    );
+    screen.send(b"\x11");
 }
 
 fn project() -> tempfile::TempDir {
@@ -3249,7 +3306,6 @@ fn the_folders_broker_runs_in_a_launchd_job_of_its_own_and_takes_it_away_as_it_e
 #[test]
 #[cfg(unix)]
 fn the_wheel_over_a_rejoined_full_screen_program_still_reaches_it() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = project();
     let root = dir.path().canonicalize().unwrap();
     let heard = root.join("heard");
@@ -3263,8 +3319,7 @@ fn the_wheel_over_a_rejoined_full_screen_program_still_reaches_it() {
          exec cat >> '{}'\n",
         heard.display()
     );
-    std::fs::write(&program, script).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_program::write_program(&program, script).unwrap();
     // Short, since a socket's path has to fit in about a hundred bytes.
     let cache = tempfile::tempdir_in("/tmp").unwrap();
     let env = [
@@ -3343,10 +3398,8 @@ fn rejoined_after_a_hang_up(
     (script, shown): (&str, &str),
     heard: &Path,
 ) -> (Screen, usize) {
-    use std::os::unix::fs::PermissionsExt;
     let program = root.join("stand-in");
-    std::fs::write(&program, format!("#!/bin/sh\n{script}")).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_program::write_program(&program, format!("#!/bin/sh\n{script}")).unwrap();
     let env = [("XDG_CACHE_HOME", cache), ("SHELL", Path::new("/bin/sh"))];
     let mut screen = Screen::start_with(root, &["hello.txt"], &env);
     screen.wait_for("hello from a file");
@@ -3489,7 +3542,6 @@ fn hook(dir: &Path, cache: &Path, kind: &str, input: &str) {
 #[test]
 #[cfg(unix)]
 fn an_agent_asking_while_cellix_is_behind_becomes_a_terminal_notification() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = project();
     let cache = tempfile::Builder::new()
         .prefix("cxn")
@@ -3500,12 +3552,11 @@ fn an_agent_asking_while_cellix_is_behind_becomes_a_terminal_notification() {
     // in, isn't listed, counted or rung for. A stand-in for Claude Code that waits.
     let bin = tempfile::tempdir().unwrap();
     let claude = bin.path().join("claude");
-    std::fs::write(
+    crate::test_program::write_program(
         &claude,
         "#!/bin/sh\necho 'stand-in claude'\nexec sleep 60\n",
     )
     .unwrap();
-    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     let cellix = Path::new(env!("CARGO_BIN_EXE_cellix")).parent().unwrap();
     let path = std::env::join_paths([bin.path(), cellix, Path::new("/usr/bin"), Path::new("/bin")])
         .unwrap();
@@ -3602,7 +3653,6 @@ fn split_sessions_survive_stop_restart_and_resume() {
 
 #[cfg(unix)]
 fn stopped_pair(split: bool) {
-    use std::os::unix::fs::PermissionsExt;
     let dir = project();
     let home = tempfile::tempdir().unwrap();
     let bin = tempfile::tempdir().unwrap();
@@ -3621,8 +3671,7 @@ fn stopped_pair(split: bool) {
             log = args.display()
         );
         let path = bin.path().join(program);
-        std::fs::write(&path, script).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write_program(&path, script).unwrap();
     }
     let cellix = Path::new(env!("CARGO_BIN_EXE_cellix")).parent().unwrap();
     let path = std::env::join_paths([bin.path(), cellix, Path::new("/usr/bin"), Path::new("/bin")])
@@ -3781,7 +3830,6 @@ fn stopped_pair(split: bool) {
 #[test]
 #[cfg(unix)]
 fn stand_ins_for_copilot_and_cursor_report_through_the_hooks_setup_installed() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = project();
     let home = tempfile::tempdir().unwrap();
     let bin = home.path().join("bin");
@@ -3810,8 +3858,7 @@ fn stand_ins_for_copilot_and_cursor_report_through_the_hooks_setup_installed() {
         }
         script.push_str("echo 'stand-in hooks ran'\nsleep 60\n");
         let path = bin.join(name);
-        std::fs::write(&path, script).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write_program(&path, script).unwrap();
     };
     let root = dir.path().canonicalize().unwrap().display().to_string();
     stand_in(
@@ -3989,14 +4036,12 @@ done
 #[test]
 #[cfg(unix)]
 fn pty_each_agent_resumed_at_a_terminals_prompt_is_listed_as_its_hooks_say() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = project();
     let home = tempfile::tempdir().unwrap();
     let bin = home.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
     let claude = bin.join("claude");
-    std::fs::write(&claude, RESUMING_CLAUDE).unwrap();
-    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_program::write_program(&claude, RESUMING_CLAUDE).unwrap();
     let path =
         std::env::join_paths([bin.as_path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
     let path = std::path::PathBuf::from(path);
@@ -4073,7 +4118,6 @@ fn pty_each_agent_resumed_at_a_terminals_prompt_is_listed_as_its_hooks_say() {
 #[test]
 #[cfg(unix)]
 fn a_stand_in_for_kiro_cli_reports_through_the_hooks_setup_installed() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = project();
     let home = tempfile::tempdir().unwrap();
     let bin = home.path().join("bin");
@@ -4109,8 +4153,7 @@ sleep 60
         asks = event("PermissionRequest", asks),
     );
     let stand_in = bin.join("kiro-cli");
-    std::fs::write(&stand_in, script).unwrap();
-    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_program::write_program(&stand_in, script).unwrap();
     let cellix = Path::new(env!("CARGO_BIN_EXE_cellix")).parent().unwrap();
     let path = std::env::join_paths([
         bin.as_path(),
@@ -4221,13 +4264,11 @@ done
 #[test]
 #[cfg(unix)]
 fn pty_agents_start_and_message_each_other_through_the_socket() {
-    use std::os::unix::fs::PermissionsExt;
     use std::process::{Command, Stdio};
     let dir = project();
     let root = dir.path().canonicalize().unwrap();
     let fake = root.join("fake-agent");
-    std::fs::write(&fake, FAKE_AGENT).unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_program::write_program(&fake, FAKE_AGENT).unwrap();
     // Short, since a socket's path has to fit in about a hundred bytes.
     let cache = tempfile::tempdir_in("/tmp").unwrap();
     let agent = |args: &[&str], folder: &Path| {
@@ -4433,14 +4474,12 @@ done
 #[test]
 #[cfg(unix)]
 fn agents_keep_talking_after_the_cellix_hangs_up() {
-    use std::os::unix::fs::PermissionsExt;
     use std::process::{Command, Stdio};
     let dir = project();
     let root = dir.path().canonicalize().unwrap();
     for (name, script) in [("fake-agent", FAKE_AGENT), ("fake-relay", FAKE_RELAY)] {
         let path = root.join(name);
-        std::fs::write(&path, script).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write_program(&path, script).unwrap();
     }
     // Short, since a socket's path has to fit in about a hundred bytes.
     let cache = tempfile::tempdir_in("/tmp").unwrap();
@@ -4568,14 +4607,12 @@ done
 #[test]
 #[cfg(unix)]
 fn pty_an_agent_that_puts_its_name_aside_starts_one_of_the_persons() {
-    use std::os::unix::fs::PermissionsExt;
     use std::process::{Command, Stdio};
     let dir = project();
     let root = dir.path().canonicalize().unwrap();
     for (name, script) in [("fake-agent", FAKE_AGENT), ("fake-starter", FAKE_STARTER)] {
         let path = root.join(name);
-        std::fs::write(&path, script).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write_program(&path, script).unwrap();
     }
     // Short, since a socket's path has to fit in about a hundred bytes.
     let cache = tempfile::tempdir_in("/tmp").unwrap();
@@ -4705,6 +4742,10 @@ fn headless(dir: &Path, steps: &[String], env: &[(&str, &Path)]) -> String {
         .env("HOME", scratch.path())
         .env("XDG_CACHE_HOME", scratch.path())
         .env("CELLIX_ROW_FIT", "0");
+    // Where each input and frame went, hop by hop, said when the script fails: a key a busy
+    // machine seemed to ignore had to be hunted by force before 0.39.0.
+    let trace = scratch.path().join("input-trace.log");
+    command.env("CELLIX_INPUT_TRACE", &trace);
     for (name, value) in env {
         command.env(name, value);
     }
@@ -4714,10 +4755,102 @@ fn headless(dir: &Path, steps: &[String], env: &[(&str, &Path)]) -> String {
     let printed = String::from_utf8_lossy(&output.stdout).into_owned();
     assert!(
         output.status.success(),
-        "{printed}{}",
-        String::from_utf8_lossy(&output.stderr)
+        "{printed}{}{}",
+        String::from_utf8_lossy(&output.stderr),
+        trace_end(&trace)
     );
     printed
+}
+
+/// The end of a run's input trace, for its failure.
+#[cfg(unix)]
+fn trace_end(trace: &Path) -> String {
+    const LINES: usize = 200;
+    let Ok(text) = std::fs::read_to_string(trace) else {
+        return String::new();
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    let from = lines.len().saturating_sub(LINES);
+    format!(
+        "\nthe input trace's last {} of {} lines:\n{}",
+        lines.len() - from,
+        lines.len(),
+        lines[from..].join("\n")
+    )
+}
+
+/// A headless script that fails says where its input went, hop by hop: the step that sent
+/// the key, the window reading it and taking it, so a key a busy machine seemed to ignore
+/// says where it stopped.
+#[test]
+#[cfg(unix)]
+fn a_failing_headless_script_shows_where_its_input_went() {
+    let project = project();
+    let steps = [
+        r#"["until","hello from a file"]"#.to_owned(),
+        r#"["keys","\\e"]"#.to_owned(),
+        r#"["until","words this screen never shows",2]"#.to_owned(),
+    ];
+    // The screen as text, for its "until" steps to read.
+    let scratch = tempfile::tempdir().unwrap();
+    let text = scratch.path().join("screen.txt");
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        headless(
+            project.path(),
+            &steps,
+            &[("CELLIX_SCREEN_TEXT", text.as_path())],
+        );
+    }))
+    .expect_err("the script fails");
+    let said = failed.downcast_ref::<String>().cloned().unwrap_or_default();
+    for hop in [
+        "terminal step [\"keys\", \"\\\\e\"]",
+        "window read key Esc Press",
+        "window takes key Esc Press",
+    ] {
+        assert!(said.contains(hop), "no {hop:?} in: {said}");
+    }
+}
+
+/// A shell Cellix starts doesn't see the trace's variable, so a Cellix run in it doesn't write
+/// into the same trace; the server Cellix starts still traces into it.
+#[test]
+#[cfg(unix)]
+fn a_shell_cellix_starts_never_writes_into_its_trace() {
+    let project = project();
+    let scratch = tempfile::tempdir().unwrap();
+    let text = scratch.path().join("screen.txt");
+    let trace = scratch.path().join("trace.log");
+    let steps = [
+        r#"["until","hello from a file"]"#.to_owned(),
+        r#"["keys","\\eOP"]"#.to_owned(),
+        r#"["until","Type to search"]"#.to_owned(),
+        r#"["keys","New Terminal"]"#.to_owned(),
+        r#"["until","New Terminal"]"#.to_owned(),
+        r#"["keys","\r"]"#.to_owned(),
+        r#"["gone","New Terminal"]"#.to_owned(),
+        r#"["keys","echo \"seen:${CELLIX_INPUT_TRACE:-none}:\" > seen.txt\r"]"#.to_owned(),
+        r#"["until-file","seen.txt","seen:"]"#.to_owned(),
+        // Its shell ended before the script is, and its tab with it: a server keeps a shell
+        // that still runs, with its session host, after its window goes.
+        r#"["keys","exit\r"]"#.to_owned(),
+        r#"["gone","> seen.txt"]"#.to_owned(),
+    ];
+    headless(
+        project.path(),
+        &steps,
+        &[
+            ("CELLIX_SCREEN_TEXT", text.as_path()),
+            ("CELLIX_INPUT_TRACE", trace.as_path()),
+        ],
+    );
+    let seen = std::fs::read_to_string(project.path().join("seen.txt")).unwrap();
+    assert_eq!(seen.trim(), "seen:none:", "the shell saw the trace's file");
+    let traced = std::fs::read_to_string(&trace).unwrap();
+    assert!(
+        traced.contains(" server takes key"),
+        "the server traced nothing: {traced}"
+    );
 }
 
 /// What a `["bytes", label]` step said: (bytes written, files taken, the files' bytes).
@@ -5023,7 +5156,6 @@ fn pty_comments_waiting_lists_a_pages_comments() {
 #[test]
 #[cfg(unix)]
 fn pty_ask_answers_a_side_question_on_a_card() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = project();
     std::fs::write(
         dir.path().join("note.md"),
@@ -5040,8 +5172,7 @@ fn pty_ask_answers_a_side_question_on_a_card() {
         r = record.display()
     );
     let claude = bin.path().join("claude");
-    std::fs::write(&claude, script).unwrap();
-    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_program::write_program(&claude, script).unwrap();
     // Only the stand-in and the system's own tools: never a real agent's command line.
     let path = std::path::PathBuf::from(format!("{}:/usr/bin:/bin", bin.path().display()));
     let mut screen = Screen::start_with(
@@ -5180,7 +5311,6 @@ done
 #[test]
 #[cfg(unix)]
 fn pty_a_catch_up_agent_notes_with_dates_and_sources() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = project();
     let root = dir.path().canonicalize().unwrap();
     let git = |args: &[&str]| {
@@ -5210,8 +5340,7 @@ fn pty_a_catch_up_agent_notes_with_dates_and_sources() {
         .unwrap();
     let bin = tempfile::tempdir().unwrap();
     let claude = bin.path().join("claude");
-    std::fs::write(&claude, CATCH_UP_CLAUDE).unwrap();
-    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_program::write_program(&claude, CATCH_UP_CLAUDE).unwrap();
     let cellix = Path::new(env!("CARGO_BIN_EXE_cellix")).parent().unwrap();
     let path = std::env::join_paths([bin.path(), cellix, Path::new("/usr/bin"), Path::new("/bin")])
         .unwrap();
@@ -5358,7 +5487,27 @@ fn active_work_keeps_its_approved_contract_when_a_proposal_is_edited() {
             .len(),
         0
     );
+    // Set-aside checks before it asks: with no record, and with one that matches its folder,
+    // it says so and asks nothing, at a terminal or not.
+    let refused = String::from_utf8(cli(&["harness", "set-aside"]).stderr).unwrap();
+    assert!(refused.contains("no approval record"), "{refused}");
     approve();
+    let refused = cli(&["harness", "set-aside"]);
+    assert!(!refused.status.success());
+    let refused = String::from_utf8(refused.stderr).unwrap();
+    assert!(refused.contains("nothing needs setting aside"), "{refused}");
+    let mut asked = Screen::start_with(
+        &root,
+        &["harness", "set-aside"],
+        &[("HOME", home.as_path())],
+    );
+    asked.wait_for("nothing needs setting aside");
+    assert!(!asked.wait_end().success());
+    assert!(
+        !asked.contents().contains("Type set aside"),
+        "{}",
+        asked.contents()
+    );
     let first = json(&["harness", "revisions"])["head"]
         .as_str()
         .unwrap()
@@ -8946,7 +9095,7 @@ fn external_participants_share_pinned_assignments_without_replay_or_privilege_es
 #[test]
 #[cfg(unix)]
 fn survey_opens_one_subscription_lead_with_its_role_as_its_first_turn() {
-    use std::{fs, os::unix::fs::PermissionsExt};
+    use std::fs;
     let project = project();
     let home = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(project.path()).unwrap();
@@ -8955,9 +9104,7 @@ fn survey_opens_one_subscription_lead_with_its_role_as_its_first_turn() {
     // Both the metadata command and the interactive executable are this fake. No
     // personal installation or account is consulted, including when a probe fails.
     let program = tools.join("claude");
-    fs::write(
-        &program,
-        r##"#!/bin/sh
+    crate::test_program::write_program(&program, r##"#!/bin/sh
 if [ "$1" = auth ] && [ "$2" = status ]; then
   if [ -e "$HOME/subscribed" ]; then
     printf '%s\n' '{"loggedIn":true,"authMethod":"claude.ai"}'
@@ -8972,10 +9119,7 @@ fi
 printf '{"cwd":"%s","session_id":"fixture-session"}\n' "$PWD" | cellix hook --agent 'Claude Code' session-start > "$HOME/lead-context"
 n=0
 while [ ! -e "$HOME/stop" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
-"##,
-    )
-    .unwrap();
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+"##).unwrap();
     let search =
         std::env::join_paths([tools.as_path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
     let env = [
@@ -9189,12 +9333,12 @@ while [ ! -e "$HOME/stop" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); don
 #[test]
 #[cfg(unix)]
 fn codex_lead_uses_the_native_login_and_rejects_an_inherited_endpoint() {
-    use std::{fs, os::unix::fs::PermissionsExt};
+    use std::fs;
     let home = tempfile::tempdir().unwrap();
     let tools = home.path().join("bin");
     fs::create_dir(&tools).unwrap();
     let fake = tools.join("codex");
-    fs::write(
+    crate::test_program::write_program(
         &fake,
         r##"#!/usr/bin/env python3
 import json, os, sys, time
@@ -9222,7 +9366,6 @@ else:
 "##,
     )
     .unwrap();
-    fs::set_permissions(fake, fs::Permissions::from_mode(0o700)).unwrap();
     let search =
         std::env::join_paths([tools.as_path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
     for endpoint in ["https://gateway.invalid", ""] {
@@ -9734,7 +9877,6 @@ fn reach_activation(setup: &mut Screen) {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn a_pinned_to_do_is_given_to_the_lead_from_manage_harness() {
     use serde_json::Value;
-    use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
     let project = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(project.path()).unwrap();
@@ -9749,8 +9891,7 @@ fn a_pinned_to_do_is_given_to_the_lead_from_manage_harness() {
         ("codex", "exec sleep 300"),
     ] {
         let file = tools.path().join(program);
-        std::fs::write(&file, format!("#!/bin/sh\n{does}\n")).unwrap();
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write_program(&file, format!("#!/bin/sh\n{does}\n")).unwrap();
     }
     let bin = env!("CARGO_BIN_EXE_cellix");
     let cellix = Path::new(bin).parent().unwrap();
@@ -9964,7 +10105,6 @@ fn a_pinned_to_do_is_given_to_the_lead_from_manage_harness() {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn a_lead_that_failed_to_start_is_retried_and_its_review_reaches_the_reviewer() {
     use serde_json::Value;
-    use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
     let project = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(project.path()).unwrap();
@@ -10004,8 +10144,7 @@ fn a_lead_that_failed_to_start_is_retried_and_its_review_reaches_the_reviewer() 
     let codex = format!("#!/bin/sh\n{}", runs("reviewer"));
     for (program, script) in [("claude", claude), ("codex", codex)] {
         let file = tools.path().join(program);
-        std::fs::write(&file, script).unwrap();
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write_program(&file, script).unwrap();
     }
     let bin = env!("CARGO_BIN_EXE_cellix");
     let cellix = Path::new(bin).parent().unwrap();
@@ -10546,7 +10685,6 @@ fn desktop_takes_input_after_the_original_terminal_hangs_up() {
 #[test]
 #[cfg(unix)]
 fn desktop_takes_over_a_terminals_codex_and_resumes_its_conversation_once_its_host_is_lost() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = project();
     let root = dir.path().canonicalize().unwrap();
     let home = tempfile::tempdir().unwrap();
@@ -10566,8 +10704,7 @@ fn desktop_takes_over_a_terminals_codex_and_resumes_its_conversation_once_its_ho
         pids = pids.display()
     );
     let program = bin.path().join("codex");
-    std::fs::write(&program, script).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_program::write_program(&program, script).unwrap();
     let cellix = Path::new(env!("CARGO_BIN_EXE_cellix")).parent().unwrap();
     let path = std::env::join_paths([bin.path(), cellix, Path::new("/usr/bin"), Path::new("/bin")])
         .unwrap();
@@ -10664,7 +10801,6 @@ fn desktop_takes_over_a_terminals_codex_and_resumes_its_conversation_once_its_ho
 #[test]
 #[cfg(unix)]
 fn quitting_a_terminal_while_desktop_shows_the_workspace_leaves_its_agents_running() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = project();
     let root = dir.path().canonicalize().unwrap();
     let home = tempfile::tempdir().unwrap();
@@ -10675,8 +10811,7 @@ fn quitting_a_terminal_while_desktop_shows_the_workspace_leaves_its_agents_runni
         pids.display()
     );
     let program = bin.path().join("codex");
-    std::fs::write(&program, script).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_program::write_program(&program, script).unwrap();
     let cellix = Path::new(env!("CARGO_BIN_EXE_cellix")).parent().unwrap();
     let path = std::env::join_paths([bin.path(), cellix, Path::new("/usr/bin"), Path::new("/bin")])
         .unwrap();
@@ -10965,7 +11100,6 @@ exec sleep 120
 #[test]
 #[cfg(unix)]
 fn pty_an_agent_in_its_own_worktree_reports_to_the_workspace() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap().join("shop");
     std::fs::create_dir(&root).unwrap();
@@ -10997,8 +11131,7 @@ fn pty_an_agent_in_its_own_worktree_reports_to_the_workspace() {
         .unwrap();
     let bin = tempfile::tempdir().unwrap();
     let codex = bin.path().join("codex");
-    std::fs::write(&codex, WORKTREE_CODEX).unwrap();
-    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_program::write_program(&codex, WORKTREE_CODEX).unwrap();
     let cellix = Path::new(env!("CARGO_BIN_EXE_cellix")).parent().unwrap();
     let path = std::env::join_paths([bin.path(), cellix, Path::new("/usr/bin"), Path::new("/bin")])
         .unwrap();
@@ -11069,7 +11202,6 @@ fn pty_an_agent_in_its_own_worktree_reports_to_the_workspace() {
 #[test]
 #[cfg(unix)]
 fn pty_two_agents_on_one_port_are_named_before_it_fails() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = project();
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -11093,8 +11225,7 @@ fn pty_two_agents_on_one_port_are_named_before_it_fails() {
     );
     for (name, script) in [("claude", serve), ("codex", wants)] {
         let path = bin.path().join(name);
-        std::fs::write(&path, script).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write_program(&path, script).unwrap();
     }
     let path =
         std::env::join_paths([bin.path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
@@ -11150,7 +11281,6 @@ fn pty_two_agents_on_one_port_are_named_before_it_fails() {
 #[test]
 #[cfg(unix)]
 fn desktop_with_a_thin_path_lists_the_agent_the_login_shell_has() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = project();
     let scratch = tempfile::tempdir_in("/tmp").unwrap();
     let scratch = scratch.path().canonicalize().unwrap();
@@ -11159,8 +11289,7 @@ fn desktop_with_a_thin_path_lists_the_agent_the_login_shell_has() {
     std::fs::create_dir_all(&home).unwrap();
     std::fs::create_dir_all(&agents).unwrap();
     let write = |path: &Path, text: &str| {
-        std::fs::write(path, text).unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write_program(path, text).unwrap();
     };
     write(&agents.join("claude"), "#!/bin/sh\nexec sleep 30\n");
     // The person's login shell: its startup files greet, put the agent's folder on PATH as
@@ -11214,14 +11343,12 @@ fn desktop_with_a_thin_path_lists_the_agent_the_login_shell_has() {
 #[cfg(unix)]
 #[test]
 fn desktop_finds_agents_after_interactive_shell_startup_exits() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = project();
     let scratch = tempfile::tempdir().unwrap();
     let home = scratch.path().join("Local User");
     let write = |path: &Path, text: &str| {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write_program(path, text).unwrap();
     };
     write(
         &home.join("tools/bin/claude"),
@@ -11316,6 +11443,74 @@ fn pty_a_slow_server_start_says_so_until_the_workspace_draws() {
     );
     screen.close();
     let _ = screen.wait_end();
+}
+
+/// Quitting the last terminal window on a folder asks nothing when nothing runs (#107): the
+/// window lets the workspace go, the idle server ends by itself, and the next window has the
+/// unsaved edit back, with Undo going on past it to what was saved and before.
+#[test]
+#[cfg(unix)]
+fn pty_quitting_the_last_window_keeps_unsaved_edits_and_undo_without_asking() {
+    let dir = project();
+    let file = dir.path().join("hello.txt");
+    let mut screen = server_window(dir.path(), (100, 30));
+    screen.wait_for("hello from a file");
+    screen.send(b"one ");
+    screen.wait_for("one hello from a file");
+    screen.send(b"\x13"); // Ctrl+S
+    let deadline = Instant::now() + WAIT;
+    while std::fs::read_to_string(&file).unwrap() != "one hello from a file\n" {
+        assert!(Instant::now() < deadline, "never saved");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    screen.send(b"two ");
+    screen.wait_for("one two hello from a file");
+    screen.send(b"\x11"); // Ctrl+Q
+    let status = screen.wait_end();
+    assert!(status.success(), "{status:?}\n{}", screen.story());
+    let story = String::from_utf8_lossy(&screen.raw.lock().unwrap()).into_owned();
+    assert!(!story.contains("Save changes"), "asked about saving");
+    let cli = |args: &[&str]| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"));
+        command
+            .arg("server")
+            .args(args)
+            .current_dir(dir.path())
+            .env("HOME", format!("{}/home", test_cache(dir.path())))
+            .env("XDG_CACHE_HOME", test_cache(dir.path()))
+            .env("CELLIX_APART", "session")
+            .stdin(std::process::Stdio::null());
+        command.output().unwrap()
+    };
+    // The server goes once nothing needs it, its edit kept.
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let listed = cli(&["ls", "--json"]);
+        let servers: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+        if servers.as_array().is_some_and(Vec::is_empty) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the server stayed: {servers}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "one hello from a file\n"
+    );
+
+    let mut again = server_window(dir.path(), (100, 30));
+    again.wait_for("one two hello from a file");
+    // A space ends a word's typing, so each word typed is two steps of Undo: the space,
+    // then the word.
+    again.send(b"\x1a\x1a"); // Ctrl+Z twice
+    again.wait_gone("two");
+    again.wait_for("one hello from a file");
+    // On past where it was saved, to what the file held before.
+    again.send(b"\x1a\x1a");
+    again.wait_gone("one");
+    again.wait_for("hello from a file");
+    again.close();
+    let _ = again.wait_end();
 }
 
 /// `cellix server restart` from another terminal: the window on the folder reconnects to the
@@ -11763,12 +11958,11 @@ fn pty_all_projects_finishes_reading_the_windows_own_tracking_file() {
 /// failed runtime. Click the actual globe in the side pane for both attempts.
 #[cfg(unix)]
 fn click_browser_in_terminal(mode: &str) {
-    use std::os::unix::fs::PermissionsExt;
     let dir = project();
     let scratch = tempfile::tempdir_in("/tmp").unwrap();
     let base = scratch.path();
     let launcher = base.join("terminal-browser");
-    std::fs::write(
+    crate::test_program::write_program(
         &launcher,
         r#"#!/bin/sh
 echo "$@" >> "$HOME/launches"
@@ -11785,7 +11979,6 @@ exec sleep 30
 "#,
     )
     .unwrap();
-    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
     let path = format!("{}:/usr/bin:/bin", base.display());
     let text = base.join("screen");
     let steps = [
@@ -11837,13 +12030,12 @@ fn pty_browser_button_owns_its_terminal_and_retries_on_the_server() {
 #[test]
 #[cfg(unix)]
 fn pty_browser_startup_failures_keep_the_reason_and_retry_in_the_pane() {
-    use std::os::unix::fs::PermissionsExt;
     for mode in ["local", "process"] {
         let dir = project();
         let scratch = tempfile::tempdir_in("/tmp").unwrap();
         let base = scratch.path();
         let launcher = base.join("launcher");
-        std::fs::write(
+        crate::test_program::write_program(
             &launcher,
             r#"#!/bin/sh
 echo "$@" >> "$HOME/launches"
@@ -11861,7 +12053,6 @@ esac
 "#,
         )
         .unwrap();
-        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
         let path = format!("{}:/usr/bin:/bin", base.display());
         let mut steps = vec![
             r#"["until","hello from a file"]"#.into(),
@@ -11919,13 +12110,12 @@ esac
 #[test]
 #[cfg(unix)]
 fn pty_terminal_browser_refuses_and_cancels_agent_requests() {
-    use std::os::unix::fs::PermissionsExt;
     for mode in ["local", "process"] {
         let dir = project();
         let scratch = tempfile::tempdir_in("/tmp").unwrap();
         let base = scratch.path();
         let launcher = base.join("terminal-browser");
-        std::fs::write(
+        crate::test_program::write_program(
             &launcher,
             r#"#!/bin/sh
 echo "$@" >> "$HOME/launches"
@@ -11935,7 +12125,6 @@ exec sleep 30
 "#,
         )
         .unwrap();
-        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
         let path = format!("{}:/usr/bin:/bin", base.display());
         let request = |command: &str, log: &str| {
             serde_json::json!([
@@ -12094,7 +12283,6 @@ fn a_fresh_desktop_start_does_not_claim_a_session_ended() {
 #[cfg(unix)]
 #[test]
 fn pty_font_interface_size_and_zoom_resize_running_shell_and_agent_tabs() {
-    use std::os::unix::fs::PermissionsExt;
     // A repeatable tile width at the one/two-row threshold. With this
     // font the available 82.35 columns fall between the old and new
     // status measures (82 and 83). A random folder name hid the extra resize.
@@ -12126,8 +12314,7 @@ report()
 while True: signal.pause()
 "#;
     let claude = home.join("claude");
-    std::fs::write(&claude, program).unwrap();
-    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_program::write_program(&claude, program).unwrap();
     std::fs::write(dir.path().join("full.py"), program).unwrap();
     std::fs::write(dir.path().join("stage"), "start").unwrap();
     let path = format!("{}:/usr/bin:/bin", home.display());
@@ -12249,15 +12436,14 @@ while True: signal.pause()
 #[test]
 #[cfg(unix)]
 fn setup_and_manage_start_one_project_lead_through_a_slow_sign_in() {
-    use std::{fs, os::unix::fs::PermissionsExt};
+    use std::fs;
     for (setup, agent) in [(true, "codex"), (false, "claude")] {
         let project = project();
         let home = tempfile::tempdir_in("/tmp").unwrap();
         let bin = home.path().join("bin");
         fs::create_dir(&bin).unwrap();
         let program = bin.join(agent);
-        fs::write(&program, include_str!("fixtures/lead.sh")).unwrap();
-        fs::set_permissions(program, fs::Permissions::from_mode(0o700)).unwrap();
+        crate::test_program::write_program(&program, include_str!("fixtures/lead.sh")).unwrap();
         let path = std::env::join_paths([bin.as_path(), Path::new("/usr/bin"), Path::new("/bin")])
             .unwrap();
         let mut env = vec![
@@ -12370,7 +12556,6 @@ fn setup_and_manage_start_one_project_lead_through_a_slow_sign_in() {
 #[test]
 fn a_cellix_hung_up_on_leaves_none_of_its_gits_running() {
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
     let dir = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(dir.path()).unwrap();
@@ -12379,15 +12564,10 @@ fn a_cellix_hung_up_on_leaves_none_of_its_gits_running() {
     let file = fake.path().join("pids");
     // A git that hangs where the tab's did, saying its pid; any other is the real one.
     let git = fake.path().join("git");
-    fs::write(
-        &git,
-        format!(
+    crate::test_program::write_program(&git, format!(
             "#!/bin/sh\ncase \"$*\" in\n*'rev-parse --verify -q HEAD'*) echo $$ >> '{}'; exec sleep 60 ;;\nesac\nexec /usr/bin/git \"$@\"\n",
             file.display()
-        ),
-    )
-    .unwrap();
-    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+        )).unwrap();
     let pids = || -> Vec<i32> {
         (fs::read_to_string(&file).unwrap_or_default().lines())
             .filter_map(|line| line.trim().parse().ok())
@@ -12436,3 +12616,8 @@ fn a_cellix_hung_up_on_leaves_none_of_its_gits_running() {
     let left: Vec<i32> = pids().into_iter().filter(|&pid| alive(pid)).collect();
     assert!(left.is_empty(), "its gits run on after it: {left:?}");
 }
+
+// Every test build stands in a home of its own (#166).
+#[cfg(test)]
+#[path = "../../test_env.rs"]
+mod test_env;

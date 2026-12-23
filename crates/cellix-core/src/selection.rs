@@ -2,7 +2,7 @@ use ropey::Rope;
 
 /// A cursor, or a selected range when `anchor` differs from `head`. Positions are
 /// char indices into the rope.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Selection {
     pub anchor: usize,
     pub head: usize,
@@ -55,7 +55,7 @@ pub enum Motion {
 
 /// One or more selections, kept sorted and non-overlapping. The last one added is
 /// primary: it is what the view follows.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Selections {
     items: Vec<Selection>,
     primary: usize,
@@ -85,6 +85,12 @@ impl Selections {
 
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
+    }
+
+    /// Whether these came whole, as read back from a file: one selection at least, and the
+    /// primary one of them.
+    pub fn well_formed(&self) -> bool {
+        self.primary < self.items.len()
     }
 
     pub fn primary(&self) -> Selection {

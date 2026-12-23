@@ -95,10 +95,27 @@ pub struct Replica {
 
 impl Replica {
     pub fn new(shown: Shown) -> Self {
-        Self {
-            shown,
-            pictures: HashMap::new(),
-        }
+        let mut replica = Self::default();
+        replica.take(shown);
+        replica
+    }
+
+    /// Takes what the server sent: its figures (1.43) are held by the bitmaps they name,
+    /// whose pixels the client puts in as it holds them, as a program's pictures are.
+    pub fn take(&mut self, shown: Shown) {
+        self.pictures = (shown.pictures.iter())
+            .map(|p| {
+                let bitmap = Bitmap {
+                    id: p.bitmap,
+                    width: 0,
+                    height: 0,
+                    kind: cellix_render::Pixels::Rgba,
+                    pixels: std::sync::Arc::new(Vec::new()),
+                };
+                (p.path.clone(), (bitmap, p.width, p.height))
+            })
+            .collect();
+        self.shown = shown;
     }
 }
 

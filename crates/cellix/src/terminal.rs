@@ -79,7 +79,13 @@ fn wait_for_input(wait: Duration, woken: bool) -> io::Result<bool> {
         }
         let woke = crate::wake::wait(libc::STDIN_FILENO, wait)?;
         return if woke.input {
-            ct::poll(LOOK)
+            let got = ct::poll(LOOK)?;
+            if !got {
+                crate::input_trace::note(|| {
+                    "window: the terminal's input woke the wait, crossterm read nothing".into()
+                });
+            }
+            Ok(got)
         } else {
             Ok(false)
         };
@@ -842,6 +848,23 @@ fn through_osc(
     }
 }
 
+/// Whether a dialog's placement may have moved under the input just read: a resize anywhere
+/// in it, or a window whose size is no longer the one the workspaces were drawn at, as a
+/// terminal that reflows before it says so leaves it (Codex's review of bde23a36, 3). The
+/// terminal is asked its size only while a dialog is timed, since that's a system call per read
+/// (claude-5 on #138, g); a size it can't say counts as moved.
+fn moved_under(
+    batch: &[ct::Event],
+    timing: bool,
+    drawn: (u16, u16),
+    size_now: impl FnOnce() -> Option<(u16, u16)>,
+) -> bool {
+    if !timing {
+        return false;
+    }
+    batch.iter().any(|e| matches!(e, ct::Event::Resize(..))) || size_now() != Some(drawn)
+}
+
 /// Read one terminal event, withholding answers to probes from text fields.
 fn read_events(
     osc: &mut Osc,
@@ -849,6 +872,7 @@ fn read_events(
     messages: &mut Vec<(Msg, String)>,
 ) -> io::Result<(Vec<ct::Event>, bool)> {
     let read = ct::read()?;
+    crate::input_trace::note(|| format!("window read {}", crate::input_trace::event(&read)));
     let bytes = bytes_of(&read);
     let mut events = Vec::new();
     // The terminal's answers first, then its clipboard's messages.
@@ -856,6 +880,14 @@ fn read_events(
         through_osc(osc, event, &mut events, messages);
     }
     let more = ct::poll(patience(osc, replies, Instant::now()))?;
+    crate::input_trace::note(|| {
+        format!(
+            "window read gives {} events, more {more}, held: message {} answer {}",
+            events.len(),
+            osc.reading(),
+            replies.holding()
+        )
+    });
     // An Alt+] or an Esc with nothing after it, even after waiting, was a key.
     if !more {
         for event in replies.release() {
@@ -2395,6 +2427,9 @@ pub fn run(options: Options) -> io::Result<()> {
                 && matches!(spaces.space(), Space::Remote(remote) if !remote.frame_fits())
             {
                 // Leave the last screen up until the frame at the new size arrives.
+                crate::input_trace::note(|| {
+                    format!("window waits for a frame at {:?}", spaces.size())
+                });
                 turning = None;
                 blinking = None;
                 redraw = false;
@@ -2430,7 +2465,15 @@ pub fn run(options: Options) -> io::Result<()> {
                 if backend.gliding().is_none() || last_present.elapsed() >= SCROLL_PRESENT {
                     backend.set_lines(lines.1);
                     let mark = out.total();
+                    let begun = Instant::now();
                     backend.present(&grid, &mut out)?;
+                    crate::input_trace::note(|| {
+                        format!(
+                            "window drew {} bytes in {} ms",
+                            out.total() - mark,
+                            begun.elapsed().as_millis()
+                        )
+                    });
                     presented = true;
                     if let Some(id) = desktop_ready.take() {
                         write!(out, "\x1b]777;cellix;1;ready;{id}\x1b\\")?;
@@ -2476,12 +2519,35 @@ pub fn run(options: Options) -> io::Result<()> {
                 if presented {
                     spaces.presented_state();
                 }
-                if presented && let Some(frame) = spaces.presented_frame() {
+                if presented {
+                    let frame = spaces.presented_frame();
                     // A look that fails counts as keys waiting (Codex's recheck of ad643bff, 1).
-                    if ct::poll(Duration::ZERO).unwrap_or(true) {
-                        acknowledge_after_keys = Some(frame);
-                    } else {
-                        spaces.acknowledge(frame);
+                    let waiting = ct::poll(Duration::ZERO).unwrap_or(true);
+                    match frame {
+                        Some(frame) if waiting => {
+                            crate::input_trace::note(|| {
+                                format!(
+                                    "window presented frame {} at {width}x{height}, acked after the keys waiting",
+                                    frame.1
+                                )
+                            });
+                            acknowledge_after_keys = Some(frame);
+                        }
+                        Some(frame) => {
+                            crate::input_trace::note(|| {
+                                format!(
+                                    "window presented frame {} at {width}x{height}, acked",
+                                    frame.1
+                                )
+                            });
+                            spaces.acknowledge(frame);
+                        }
+                        None => {}
+                    }
+                    // None waiting: a dialog it presented stands seen from now, and input
+                    // typed before it showed can't come after that (claude-5 on #138, f).
+                    if !waiting {
+                        spaces.no_input_waiting();
                     }
                 }
                 redraw = false;
@@ -2553,7 +2619,8 @@ pub fn run(options: Options) -> io::Result<()> {
                 let mut messages = Vec::new();
                 // The cell's size the terminal said after its question's wait stopped.
                 let mut late_cell = None;
-                loop {
+                // Whether the read emptied what was waiting.
+                let quiet = loop {
                     osc.transfer_on = spaces.space().transfer_waiting();
                     let (events, more) = read_events(&mut osc, &mut replies, &mut messages)?;
                     let mut typing = false;
@@ -2588,8 +2655,19 @@ pub fn run(options: Options) -> io::Result<()> {
                         came_back |= matches!(event, ct::Event::FocusGained);
                         left |= matches!(event, ct::Event::FocusLost);
                         match event {
-                            ct::Event::FocusGained => spaces.set_focused(true),
+                            ct::Event::FocusGained => spaces.came_back(),
                             ct::Event::FocusLost => spaces.set_focused(false),
+                            // Input can come with no word that the window is back in front;
+                            // a dialog asked then would never stand seen, nor take an answer.
+                            ct::Event::Paste(_) => spaces.used(false),
+                            ct::Event::Key(key) if key.kind != KeyEventKind::Release => {
+                                spaces.used(false);
+                            }
+                            ct::Event::Mouse(mouse)
+                                if matches!(mouse.kind, ct::MouseEventKind::Down(_)) =>
+                            {
+                                spaces.used(true);
+                            }
                             _ => {}
                         }
                         // Coming back, or typing, can leave the terminal showing a pointer of its own.
@@ -2604,9 +2682,9 @@ pub fn run(options: Options) -> io::Result<()> {
                     // pasted picture is read whole first.
                     let slice = started.elapsed() >= INPUT_SLICE && !typing && !osc.reading();
                     if slice || !more {
-                        break;
+                        break !more;
                     }
-                }
+                };
                 // A cell's size that came after its question's wait stopped, as over a slow
                 // link: taken as one that came in time, and before the input read with it, so
                 // a press in pixels lands by it and not by the guess from the window's pixels.
@@ -2700,6 +2778,16 @@ pub fn run(options: Options) -> io::Result<()> {
                 if cfg!(windows) {
                     batch = pasted_keys(batch, &mut pasting, Instant::now());
                 }
+                // Read from the system from `started`: an answer in it goes by how long its
+                // dialog had stood then, not when it's dispatched (Codex's review of bde23a36,
+                // 2). And a resize the terminal says after a press it had already reflowed for
+                // leaves no dialog seen before anything in the read acts (3).
+                spaces.reading(Some(started));
+                if moved_under(&batch, spaces.timing(), spaces.size(), || {
+                    size().ok().map(|lines| display.grid_size(lines))
+                }) {
+                    spaces.resized();
+                }
                 for event in batch {
                     // Explicit show/hide, never toggle. A delayed dismissal
                     // must not reopen Compass or type into an agent.
@@ -2728,6 +2816,9 @@ pub fn run(options: Options) -> io::Result<()> {
                         // A queued key is not an answer to a new save prompt.
                         break;
                     }
+                    crate::input_trace::note(|| {
+                        format!("window takes {}", crate::input_trace::event(&event))
+                    });
                     match translate(event, mouse_cell(&display)).map(|e| cmd_left(e, ghostty)) {
                         // The size check above handles it, and compares against the old size; a
                         // dialog's time starts again before anything after it in this read.
@@ -2749,10 +2840,18 @@ pub fn run(options: Options) -> io::Result<()> {
                         }
                     }
                 }
+                spaces.reading(None);
                 // The keys that were waiting have gone: the frame presented before them is
-                // acknowledged now.
+                // acknowledged now, and, with nothing left waiting, a dialog it showed stands
+                // seen from now.
                 if let Some(frame) = acknowledge_after_keys.take() {
+                    crate::input_trace::note(|| {
+                        format!("window acks frame {} after the keys", frame.1)
+                    });
                     spaces.acknowledge(frame);
+                }
+                if quiet {
+                    spaces.no_input_waiting();
                 }
                 // Saving on focus change saves as the window is left, as VS Code does.
                 if left {
@@ -2922,6 +3021,32 @@ pub fn run(options: Options) -> io::Result<()> {
 mod tests {
     use super::*;
     use crossterm::event::{KeyEvent as CtKey, KeyEventState};
+
+    /// A press the terminal says before the resize it had already reflowed for: while a
+    /// dialog is timed, the read leaves it unseen before anything in it acts, by a resize
+    /// anywhere in the read or by the size the terminal says now; with none timed, the
+    /// terminal isn't asked (Codex's review of bde23a36, 3; claude-5 on #138, g).
+    #[test]
+    fn a_dialog_is_unseen_under_a_press_read_before_its_resize() {
+        let press = ct::Event::Mouse(ct::MouseEvent {
+            kind: ct::MouseEventKind::Down(ct::MouseButton::Left),
+            column: 40,
+            row: 20,
+            modifiers: KeyModifiers::NONE,
+        });
+        let drawn = (100, 30);
+        let read = [press.clone(), ct::Event::Resize(120, 30)];
+        assert!(moved_under(&read, true, drawn, || Some(drawn)));
+        // Reflowed, and not said yet.
+        let alone = std::slice::from_ref(&press);
+        assert!(moved_under(alone, true, drawn, || Some((120, 30))));
+        assert!(moved_under(alone, true, drawn, || None));
+        assert!(!moved_under(alone, true, drawn, || Some(drawn)));
+        // No dialog timed: no system call, whatever came.
+        assert!(!moved_under(&read, false, drawn, || panic!(
+            "asked the terminal"
+        )));
+    }
 
     fn embedded_spaces() -> (tempfile::TempDir, Workspaces) {
         let dir = tempfile::tempdir().unwrap();

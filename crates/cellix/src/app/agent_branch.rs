@@ -4,9 +4,11 @@
 //! isn't touched until the merge. Kept apart from `app.rs`, which reaches here through a
 //! handful of calls; the git of it is `cellix_review::agent_branch`.
 
+use super::worktree::{STOP_WAIT, not_kept, unkept_since};
 use super::*;
 use crate::review::{BranchWork, Fixed};
 use cellix_review::agent_branch::{self, Merged, Record};
+use cellix_review::unkept::{self, Unkept};
 
 impl App {
     /// Reads the project's word on worktrees for the Agents tab's box: None outside a
@@ -217,7 +219,7 @@ impl App {
             Merged::Stopped(files) => {
                 // Source Control lists what's left to resolve, the first of it open.
                 if !self.source_showing() {
-                    self.run(Command::ShowSourceControl);
+                    self.run_here(Command::ShowSourceControl);
                 }
                 self.review = None;
                 if let Some(first) = files.first() {
@@ -247,29 +249,40 @@ impl App {
         if self.discard_refused(&record) {
             return;
         }
+        // What would go, read before it's asked; unread, nothing is asked or discarded.
+        let Some(unkept) = unkept::read(&record.path, Some(&record.into)) else {
+            self.say(format!(
+                "Kept {}'s worktree: what's in it couldn't be read",
+                record.agent
+            ));
+            return;
+        };
+        let with = match unkept.counted() {
+            counted if counted.is_empty() => String::new(),
+            counted => format!(", with {counted}"),
+        };
         let running: Vec<String> = (self.running_in(&record.path).into_iter())
             .map(|index| self.dock.sessions[index].name.clone())
             .collect();
+        // What stops comes first: it happens at once.
         let stops = match running.len() {
             0 => String::new(),
-            1 => format!(" {}, running there, stops.", running[0]),
-            _ => format!(
-                " {}, running there, stop.",
-                and_list(running.iter().map(String::as_str))
-            ),
+            1 => format!("{} stops. ", running[0]),
+            _ => format!("{} stop. ", and_list(running.iter().map(String::as_str))),
         };
         self.put_question(Confirm {
             title: format!("Discard {}'s worktree?", record.agent),
             detail: format!(
-                "Its folder and its branch {} go, with all the work in them. The project stays \
-                 as it is.{stops}",
-                record.branch
+                "{stops}Its folder and the branch {} are deleted{with}. The project stays as it \
+                 is.{}",
+                record.branch,
+                not_kept(&unkept)
             ),
             buttons: vec![
                 ("Cancel", Choice::Cancel),
                 (
                     "Discard",
-                    Choice::Worktree(WorktreeChoice::Discard(record.path.clone())),
+                    Choice::Worktree(WorktreeChoice::Discard(record.path.clone(), unkept)),
                 ),
             ],
             selected: 0,
@@ -277,7 +290,9 @@ impl App {
     }
 
     /// Takes the agent's worktree and branch away, stopping it first where it still runs there.
-    pub(super) fn discard_branch_work(&mut self, path: &Path) {
+    /// What's there is looked at again against what the question said, `seen`, before anything
+    /// stops, and again once what ran there has ended: on a difference nothing goes (#194).
+    pub(super) fn discard_branch_work(&mut self, path: &Path, seen: Unkept) {
         let root = self.workspace.root().to_path_buf();
         let mut store = agent_branch::load(&root);
         let Some(at) = store.agents.iter().position(|r| r.path == path) else {
@@ -288,7 +303,37 @@ impl App {
         if self.discard_refused(&record) {
             return;
         }
-        for index in self.running_in(&record.path).into_iter().rev() {
+        if let Err(why) = unkept_since(&record.path, Some(&record.into), &seen) {
+            self.say(format!(
+                "Nothing discarded from {}'s worktree: {why}. Look again, then Discard",
+                record.agent
+            ));
+            self.review = Some(self.new_review(root));
+            return;
+        }
+        let running = self.running_in(&record.path);
+        if !running.is_empty() {
+            // Stopped, then looked at once more: it may have written as it went.
+            for &index in &running {
+                self.dock.sessions[index].stop();
+            }
+            for &index in &running {
+                self.dock.sessions[index].wait_ended(STOP_WAIT);
+            }
+            if let Err(why) = unkept_since(&record.path, Some(&record.into), &seen) {
+                let names: Vec<String> = (running.iter())
+                    .map(|&index| self.dock.sessions[index].name.clone())
+                    .collect();
+                self.say(format!(
+                    "Stopped {}; nothing discarded from its worktree: {why}. Look again, then \
+                     Discard",
+                    and_list(names.iter().map(String::as_str))
+                ));
+                self.review = Some(self.new_review(root));
+                return;
+            }
+        }
+        for index in running.into_iter().rev() {
             self.dock.close(index);
         }
         match agent_branch::discard(&root, &record) {

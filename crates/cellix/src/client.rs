@@ -83,21 +83,58 @@ impl Space {
         }
     }
 
-    /// The screen just written shows this workspace, uncovered (`Remote::shown_now`).
-    pub fn shown_now(&mut self, now: Instant) {
-        if let Self::Remote(remote) = self {
-            remote.shown_now(now);
+    /// The screen just written shows this workspace, uncovered, where the person sees it
+    /// (`Remote::shown_now`, `App::window_presented`).
+    pub fn shown_now(&mut self) {
+        match self {
+            Self::Remote(remote) => remote.shown_now(),
+            Self::Local(app) => app.window_presented(),
+        }
+    }
+
+    /// A look for input after the last presenting found none waiting (`Shown::quiet`).
+    pub fn quiet(&mut self, now: Instant) {
+        match self {
+            Self::Remote(remote) => remote.shown.quiet(now),
+            Self::Local(app) => app.view.window_shown.quiet(now),
+        }
+    }
+
+    /// Whether the window times a dialog of it now (`Shown::timing`).
+    pub fn timing(&self) -> bool {
+        match self {
+            Self::Remote(remote) => remote.shown.timing(),
+            Self::Local(app) => app.view.window_shown.timing(),
+        }
+    }
+
+    /// The input about to be dispatched was read at `at` (`Shown::reading`).
+    pub fn reading(&mut self, at: Option<Instant>) {
+        match self {
+            Self::Remote(remote) => remote.shown.reading(at),
+            Self::Local(app) => app.view.window_shown.reading(at),
+        }
+    }
+
+    /// A window in this process holds it: a local workspace's dialog goes by the window's
+    /// clock, as a remote one's does.
+    pub fn timed_by_window(&mut self) {
+        if let Self::Local(app) = self {
+            app.timed_by_window();
         }
     }
 
     /// The screen shows none of this workspace now, behind another, covered or resized: no
     /// dialog of it stands there seen.
     pub fn unseen(&mut self) {
-        if let Self::Remote(remote) = self {
-            remote.seen_dialog = None;
-            if let Some(state) = remote.state.get_mut() {
-                state.unseen();
+        match self {
+            Self::Remote(remote) => {
+                remote.shown.unseen();
+                if let Some(state) = remote.state.get_mut() {
+                    state.unseen();
+                }
             }
+            Self::Local(app) => app.window_unseen(),
         }
     }
 
@@ -151,7 +188,7 @@ impl Space {
 
     pub fn handle(&mut self, event: Event) {
         match self {
-            Self::Local(app) => app.handle(event),
+            Self::Local(app) => app.handle_seen(event, Instant::now()),
             Self::Remote(remote) => remote.handle(event),
         }
     }
@@ -453,6 +490,14 @@ impl Space {
         }
     }
 
+    /// Whether the bar of workspaces has a row of its own under this one's status bar.
+    pub fn set_bar_row(&self, own: bool) {
+        match self {
+            Self::Local(app) => app.view.bar_row.set(own),
+            Self::Remote(remote) => remote.chrome.own_row.set(own),
+        }
+    }
+
     /// The status bar's paint, as a range of the grid's list, from the last draw.
     pub fn status_paint(&self) -> (usize, usize) {
         match self {
@@ -683,7 +728,8 @@ impl Space {
 
     pub fn request_desktop_quit(&mut self, keep: bool) -> bool {
         match self {
-            Self::Local(app) => app.request_desktop_quit(keep),
+            // The chord carries no token: a Stop is asked about here unless nothing would end.
+            Self::Local(app) => app.request_desktop_quit(keep, None),
             Self::Remote(remote) => {
                 remote.command(if keep {
                     WireCommand::KeepRunning
@@ -707,7 +753,7 @@ impl Space {
         match self {
             Self::Local(app) => app.desktop_work(),
             Self::Remote(remote) => {
-                let quit = remote.summary.quit;
+                let quit = &remote.summary.quit;
                 (quit.can_keep, quit.has_jobs, quit.dirty)
             }
         }
@@ -767,10 +813,7 @@ impl Space {
     pub fn finish(&mut self) -> io::Result<()> {
         match self {
             Self::Local(app) => app.finish(),
-            Self::Remote(remote) => {
-                remote.detach();
-                Ok(())
-            }
+            Self::Remote(remote) => remote.detach(),
         }
     }
 
@@ -1073,6 +1116,8 @@ struct NoticeButton {
 #[derive(Default)]
 struct Chrome {
     room: Cell<(u16, u16)>,
+    /// The bar has a row of its own under the status bar.
+    own_row: Cell<bool>,
     above: Cell<Option<Tab>>,
     workspaces: usize,
     inbox_shared: Option<Vec<Listed>>,
@@ -1128,7 +1173,7 @@ pub struct Remote {
     /// The dialog placement on the screen, and since when it has stood there seen: from its
     /// first presenting where nothing covers it, and none once it's behind, covered or the
     /// window resized. Each input says how long, by this clock (`ClientMsg::Seen`).
-    seen_dialog: Option<(u64, Instant)>,
+    shown: crate::shown::Shown<u64>,
     held: wire::ledger::Held,
     summary: wire::Summary,
     facts: wire::ViewFacts,
@@ -1270,7 +1315,7 @@ impl Remote {
             wheel: None,
             unacked: None,
             frame_dialog: None,
-            seen_dialog: None,
+            shown: crate::shown::Shown::default(),
             grid: Grid::new(display.cols, display.rows, theme.activity),
             seq: 0,
             held: wire::ledger::Held::new(),
@@ -1456,15 +1501,17 @@ impl Remote {
     }
 
     pub fn send(&mut self, msg: ClientMsg) {
+        crate::input_trace::note(|| {
+            format!("window sends {}", crate::input_trace::client_msg(&msg))
+        });
         self.flush_wheel();
         let Some(msg) = self.state_input(msg) else {
             return;
         };
         // Read from the person's system now: how long the dialog had stood on the screen.
         if matches!(msg, ClientMsg::Input(_))
-            && let Some((dialog, since)) = self.seen_dialog
+            && let Some((dialog, ms)) = self.shown.seen(Instant::now())
         {
-            let ms = u32::try_from(since.elapsed().as_millis()).unwrap_or(u32::MAX);
             let _ = self.conn.send(&ClientMsg::Seen { dialog, ms });
         }
         // A connection that's gone shows as closed at the next poll.
@@ -1472,13 +1519,10 @@ impl Remote {
     }
 
     /// The screen just written shows this workspace, uncovered: the dialog its last frame
-    /// draws has stood there since it was first so, and one new to the screen starts now.
-    fn shown_now(&mut self, now: Instant) {
-        self.seen_dialog = match (self.frame_dialog, self.seen_dialog) {
-            (Some(dialog), Some((seen, since))) if seen == dialog => Some((seen, since)),
-            (Some(dialog), _) => Some((dialog, now)),
-            (None, _) => None,
-        };
+    /// draws keeps the time it has stood, and one new to the screen stands once a look finds
+    /// no input waiting (`Shown`).
+    fn shown_now(&mut self) {
+        self.shown.presented(self.frame_dialog);
     }
 
     /// Whether the window draws from the workspace's data.
@@ -1654,7 +1698,7 @@ impl Remote {
                     let display = self.display.clone();
                     self.send(ClientMsg::Resize(display));
                     // Its buttons move, or might: their time starts again once shown.
-                    self.seen_dialog = None;
+                    self.shown.unseen();
                     // What it took at the old size won't be presented: after the resize, which
                     // leaves those frames nothing to answer, their credit goes back, so the
                     // server sends one at this size, in front or behind (Codex's final
@@ -2103,7 +2147,7 @@ impl Remote {
         self.display = display.clone();
         self.send(ClientMsg::Resize(display));
         // Its buttons move, or might: their time starts again once shown.
-        self.seen_dialog = None;
+        self.shown.unseen();
         // What it took in at the old size won't be presented now: acknowledged, after the
         // resize, so the server forgets what those frames showed and sends one at the new
         // size rather than wait for them.
@@ -2116,6 +2160,9 @@ impl Remote {
     }
 
     fn take(&mut self, msg: ServerMsg) {
+        crate::input_trace::note(|| {
+            format!("window receives {}", crate::input_trace::server_msg(&msg))
+        });
         let Some(msg) = self.take_state(msg) else {
             return;
         };
@@ -2148,6 +2195,14 @@ impl Remote {
                         if (self.grid.cursor, self.grid.caret) != caret {
                             self.blink.restart();
                         }
+                        crate::input_trace::note(|| {
+                            format!(
+                                "window took frame {seq} at {}x{}, fits {}",
+                                self.grid.width(),
+                                self.grid.height(),
+                                self.frame_fits()
+                            )
+                        });
                         if self.frame_fits() {
                             self.unacked = Some(seq);
                         } else {
@@ -2249,12 +2304,15 @@ impl Remote {
             | ServerMsg::Snapshot(_)
             | ServerMsg::Delta(_)
             | ServerMsg::Reply(_)
+            | ServerMsg::NotStopped { .. }
             // A terminal client forwards no ports of its own, and copies no files.
             | ServerMsg::StopForward(_)
             | ServerMsg::Files(_)
             // A window's Shutdown asks to end what can't move, so only `cellix server
             // restart` is ever told the server stays.
             | ServerMsg::Staying { .. }
+            // Only `cellix server stop` asks to stop whatever runs, so only it is told.
+            | ServerMsg::Ended { .. }
             | ServerMsg::Unknown => {}
         }
     }
@@ -2342,7 +2400,9 @@ impl Remote {
         // server does, and again once that's known (`send_chrome` sends what changed).
         let minor = self.welcome.as_ref().map_or(0, |welcome| welcome.minor);
         let room = self.chrome.room.get();
-        let bar = if room == (0, 0) {
+        let bar = if room == (0, 0) && self.chrome.own_row.get() {
+            wire::BarPlace::OwnRow
+        } else if room == (0, 0) {
             wire::BarPlace::None
         } else {
             wire::BarPlace::SharedRow {
@@ -2606,10 +2666,11 @@ impl Remote {
         });
     }
 
-    /// This window goes; the workspace stays.
-    fn detach(&mut self) {
+    /// This window goes; the workspace stays. Err only where the workspace's server runs in
+    /// this process and what it holds couldn't be written before it goes with it.
+    fn detach(&mut self) -> io::Result<()> {
         if self.ended() {
-            return;
+            return Ok(());
         }
         // A server in this process ends with it: it writes what it keeps first, as a
         // window hung up on does, and its sessions run on in their hosts.
@@ -2618,14 +2679,24 @@ impl Remote {
             self.send(ClientMsg::Shutdown {
                 keep_sessions: true,
                 end_unheld: true,
+                expect: None,
             });
             core.borrow_mut().step(Instant::now());
-            return;
+            // It goes with this process whatever it answered: one that refused, for a program
+            // of its own or a write that failed, still writes what it holds now, and a write
+            // that fails is said (Codex's r4 look at #107, 7).
+            let core = core.borrow();
+            return if core.ended() {
+                Ok(())
+            } else {
+                core.app().finish_said()
+            };
         }
         self.command(WireCommand::Detach);
         // The server keeps the workspace; this end closes, which is what tells it.
         let (_, closed) = wire::Pipe::pair();
         self.conn = closed;
+        Ok(())
     }
 }
 
@@ -3048,6 +3119,44 @@ mod tests {
     /// A workspace behind takes frames it never presents; resized, it gives their credit back
     /// with its resize, so the server sends one at the new size, and shown again it isn't left
     /// waiting on a frame that never comes (Codex's final recheck, 5).
+    /// A terminal whose workspace's server runs in it goes, and the server goes with it
+    /// whatever it answers: a program of the server's own, which refuses a keep-running end,
+    /// never leaves the unsaved edits unwritten (Codex's r4 look at #107, 7).
+    #[test]
+    #[cfg(unix)]
+    fn an_in_process_server_writes_its_edits_when_its_terminal_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("notes.txt"), "one\n").unwrap();
+        let mut app = App::new(root.clone(), (80, 20));
+        app.restore_state();
+        app.open(&root.join("notes.txt")).unwrap();
+        let job = ["sh".to_string(), "-c".into(), "sleep 30".into()];
+        app.start_session("job", &job, &[], &root);
+        assert_eq!(
+            app.unhosted(),
+            vec!["job".to_string()],
+            "a program of its own"
+        );
+        let state = crate::hold::folder_of(&root).join("state.json");
+        let core = Rc::new(RefCell::new(crate::server::Core::new(app, None)));
+        let display = wire::Display {
+            cols: 80,
+            rows: 20,
+            ..wire::Display::default()
+        };
+        let remote = Remote::in_process(core.clone(), &display).unwrap();
+        let mut space = Space::Remote(Box::new(remote));
+        core.borrow_mut()
+            .app_mut()
+            .handle(Event::Key(KeyEvent::plain(Key::Char('X'))));
+        let finished = space.finish();
+        core.borrow_mut().app_mut().stop_sessions();
+        finished.unwrap();
+        let kept = std::fs::read_to_string(&state).unwrap_or_default();
+        assert!(kept.contains("Xone"), "the edit is on disk: {kept}");
+    }
+
     #[test]
     fn a_workspace_behind_resized_gets_a_frame_at_its_new_size() {
         let dir = tempfile::tempdir().unwrap();
@@ -3622,6 +3731,15 @@ mod tests {
         assert_eq!(chrome.above, Some(wire::AboveTab::Notifications));
         assert_eq!(chrome.bar, wire::BarPlace::SharedRow { left: 17, right: 8 });
         assert!(server.try_recv().is_none());
+        // A bar with a row of its own under the status bar says so, so the server's foot is
+        // two rows and its chips the two-row foot's height (b13's foot fix).
+        window.set_status_room((0, 0));
+        window.set_bar_row(true);
+        window.poll();
+        let Some(ClientMsg::Chrome(chrome)) = server.try_recv() else {
+            panic!("missing chrome for the bar's own row")
+        };
+        assert_eq!(chrome.bar, wire::BarPlace::OwnRow);
     }
 
     #[test]

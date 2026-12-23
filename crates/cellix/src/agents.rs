@@ -2453,12 +2453,7 @@ mod found_tests {
         let bin = dir.path().join("bin");
         fs::create_dir(&bin).unwrap();
         for name in ["claude-ds", "codex-fast", "gemini-2", "claude-zz"] {
-            fs::write(bin.join(name), "#!/bin/sh\n").unwrap();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
-            }
+            crate::test_program::write_program(&bin.join(name), "#!/bin/sh\n").unwrap();
         }
         // A runner's file that can't run, and one already added: neither is offered.
         fs::write(bin.join("opencode-frozen"), "#!/bin/sh\n").unwrap();

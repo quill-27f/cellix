@@ -119,6 +119,47 @@ pub fn header_layout(
     alone(&name)
 }
 
+/// A header whose title is a fixed label, as Source Control's, which doesn't give way as a
+/// folder's name does: the label stays whole, and the branch takes what's left of the row,
+/// whole, cut in its middle to no fewer than six letters, or not shown. Cut for the branch,
+/// "SOURCE CONTROL" read as "SOURCE CON…" in a narrow sidebar (to-do 155's review).
+pub fn label_header(
+    area: Rect,
+    label: &str,
+    branch: Option<&str>,
+    measure: &dyn Measure,
+) -> Header {
+    let title_font = crate::sidebar::title_font();
+    let small = Font {
+        size: BRANCH_SIZE,
+        ..Font::default()
+    };
+    let left = f32::from(area.x) + 2.0;
+    let room = (f32::from(area.right()) - 1.0 - left).max(0.0);
+    let label = label.to_uppercase();
+    let title = crate::measures::clip_as(&label, room, title_font, measure);
+    let (Some(branch), true) = (branch, title == label) else {
+        return Header {
+            title,
+            branch: None,
+        };
+    };
+    let wide = measure.width(&title, title_font);
+    let x = left + wide + BRANCH_GAP + BRANCH_LEAD;
+    let left_over = room - wide - BRANCH_GAP - BRANCH_ROOM;
+    let branch = if measure.width(branch, small) <= left_over {
+        let chip = x + measure.width(branch, small) + BRANCH_TAIL;
+        Some((x, branch.to_string(), chip))
+    } else {
+        let shown = clip_branch(branch, left_over.max(0.0), small, measure);
+        let least = BRANCH_LEAST.min(branch.chars().count());
+        let fits = measure.width(&shown, small) <= left_over;
+        let kept = fits && shown.chars().count() >= least && shown != "…";
+        kept.then_some((x, shown, left + room))
+    };
+    Header { title, branch }
+}
+
 /// The branch cut in its middle to fit `room`, the cut moved to a "/" or "-" within three
 /// letters, so neither end is a piece of a word: "feature/…-block", not "featu…ard-block"
 /// (the ui-expert's review of to-do 122).
@@ -189,9 +230,21 @@ pub fn draw_header(
     (hover, desktop): (Option<(u16, u16)>, bool),
     grid: &mut Grid,
 ) {
+    let header = header_layout(area, root_name, branch, look.measure);
+    draw_laid_header(look, area, &header, (hover, desktop), grid);
+}
+
+/// A header laid out already, as `header_layout` or `label_header` lays it, drawn as
+/// `draw_header` draws the Explorer's.
+pub fn draw_laid_header(
+    look: Look,
+    area: Rect,
+    header: &Header,
+    (hover, desktop): (Option<(u16, u16)>, bool),
+    grid: &mut Grid,
+) {
     let (theme, measure) = (look.theme, look.measure);
     grid.fill(area, theme.sidebar);
-    let header = header_layout(area, root_name, branch, measure);
     // The folder's name, as every sidebar's title is, cut to the room the header gives it.
     let end = crate::sidebar::title(grid, area, &header.title, theme);
     if let Some((x, shown, chip_end)) = &header.branch {

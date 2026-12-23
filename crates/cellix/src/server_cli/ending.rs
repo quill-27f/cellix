@@ -211,10 +211,9 @@ pub(super) fn end_confirmed(
     target: &Ident,
     listening: impl Fn() -> Look,
     answers: impl Fn() -> bool,
-    step_down: impl Fn() -> crate::server::Asked,
+    step_down: impl Fn() -> crate::server::Ending,
     step_wait: Duration,
 ) -> Result<Went, String> {
-    use crate::server::Asked;
     const MOVED: &str = "another process listens on its socket now; nothing was signalled";
     // The question can stay open for long: it's looked at again first.
     match seen_gone(procs, target) {
@@ -239,9 +238,16 @@ pub(super) fn end_confirmed(
     still()?;
     if answers() {
         match step_down() {
-            Asked::Elsewhere => return Err(MOVED.into()),
-            Asked::Went if gone_within(procs, target, step_wait) => return Ok(Went::SteppedDown),
-            Asked::Went | Asked::Not | Asked::Staying(_) => {}
+            crate::server::Ending::Elsewhere => return Err(MOVED.into()),
+            crate::server::Ending::Gone if gone_within(procs, target, step_wait) => {
+                return Ok(Went::SteppedDown);
+            }
+            // It answered, and said why it stays: that's never ended by force (Codex's
+            // recheck of #107, 14).
+            crate::server::Ending::Stays { why, .. } => {
+                return Err(format!("it answered again, and stays: {why}"));
+            }
+            _ => {}
         }
     }
     if end(procs, target, still)? {
@@ -398,12 +404,12 @@ fn listening(list: &str, socket: &Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::server::Asked;
+    use crate::server::Ending;
     use std::cell::RefCell;
 
     /// A step-down that isn't taken.
-    fn not() -> Asked {
-        Asked::Not
+    fn not() -> Ending {
+        Ending::NotTaken
     }
     use std::collections::HashMap;
 
@@ -585,7 +591,7 @@ mod tests {
         let fake = Fake::with(std::slice::from_ref(&hung));
         let step_down = || {
             fake.table.borrow_mut().remove(&100);
-            Asked::Went
+            crate::server::Ending::Gone
         };
         assert_eq!(
             end_confirmed(
@@ -601,6 +607,28 @@ mod tests {
         assert!(fake.sent.borrow().is_empty());
     }
 
+    /// One that answers again and says why it stays isn't ended by force: what it couldn't
+    /// keep would be lost (Codex's recheck of #107, 14).
+    #[test]
+    fn a_server_that_answers_and_stays_is_not_ended() {
+        let hung = cellix(100, 1);
+        let fake = Fake::with(std::slice::from_ref(&hung));
+        let step_down = || crate::server::Ending::Stays {
+            changed: false,
+            why: "its unsaved edits couldn't be kept on disk".into(),
+        };
+        let went = end_confirmed(
+            &fake,
+            &hung,
+            || Ok(Some(100)),
+            || true,
+            step_down,
+            Duration::from_secs(10),
+        );
+        assert!(went.is_err_and(|why| why.contains("couldn't be kept")));
+        assert!(fake.sent.borrow().is_empty(), "nothing signalled");
+    }
+
     /// The socket was bound again by server B while the question was open, A still hung: B
     /// isn't asked to step down, and A isn't signalled (batch 3 review, 3.5).
     #[test]
@@ -610,7 +638,7 @@ mod tests {
         let asked = std::cell::Cell::new(0);
         let step_down = || {
             asked.set(asked.get() + 1);
-            Asked::Went
+            Ending::Gone
         };
         let went = end_confirmed(
             &fake,
@@ -630,7 +658,7 @@ mod tests {
             &hung,
             || Ok(Some(100)),
             || true,
-            || Asked::Elsewhere,
+            || Ending::Elsewhere,
             Duration::ZERO,
         );
         assert!(went.unwrap_err().contains("another process listens"));

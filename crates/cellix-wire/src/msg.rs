@@ -480,6 +480,9 @@ pub enum WireCommand {
     Keyboard(Keyboard),
     /// Only preferences Cellix recognizes, converted on the client. (1.9)
     Imported(Option<String>),
+    /// The answer to Quit's question: stop what it showed, named by `QuitState::stop`, and
+    /// nothing else. The workspace refuses it if what runs isn't that now. (1.34, #107)
+    StopShown(String),
     #[serde(other)]
     Unknown,
 }
@@ -543,11 +546,16 @@ pub enum ClientMsg {
     /// sessions running in their hosts or not. Frozen, but for `end_unheld`, which a peer from
     /// before 1.29 doesn't send: keeping sessions, the server stays while any runs that no host
     /// holds, as an ACP agent's conversation, and says which (`ServerMsg::Staying`), unless
-    /// it's asked to end those.
+    /// it's asked to end those; and for `expect`, left out when there's none, which an older
+    /// server passes over.
     Shutdown {
         keep_sessions: bool,
         #[serde(default)]
         end_unheld: bool,
+        /// Only while what it would end is still what `cellix server ls` listed under this
+        /// token (1.34): else it answers `NotStopped`, changed, and stays (Codex on #107, 11).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expect: Option<String>,
     },
     /// Goes before an input: the dialog placement (`Frame::dialog`) the window had on the
     /// screen as it read the input from the person's system, and for how long it had stood
@@ -790,6 +798,12 @@ pub enum ServerMsg {
     Snapshot(crate::state::Snapshot),
     Delta(crate::state::Delta),
     Reply(crate::state::Reply),
+    /// The server isn't going, as `Shutdown` asked (1.34): what it would end changed since it
+    /// was listed, or its unsaved edits couldn't be kept on disk. It says so, and stays.
+    NotStopped {
+        changed: bool,
+        why: String,
+    },
     /// The server is going. Frozen.
     Bye {
         reason: ByeReason,
@@ -799,6 +813,12 @@ pub enum ServerMsg {
     /// the asker to put to them; `end_unheld` asks again, ending those (1.29).
     Staying {
         ending: Vec<String>,
+    },
+    /// Before its goodbye to a stop of whatever runs (`STOP_WHATEVER`): what it ended, by name,
+    /// as it counted them once the person had agreed and before anything ended (1.34). Last but
+    /// `Unknown`, so each message before it keeps its place on the wire.
+    Ended {
+        ended: Vec<String>,
     },
     #[serde(other)]
     Unknown,

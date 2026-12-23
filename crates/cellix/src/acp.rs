@@ -1506,6 +1506,9 @@ pub struct Tab {
     /// length and hash (none: not there): a write is taken only over that, so it never erases
     /// a change the agent didn't read, as the person's own save while its card waited (#138).
     pub(crate) on_disk: Vec<(PathBuf, Option<Bytes>)>,
+    /// What the agent was last given of each file it read through Cellix, an open buffer's
+    /// text where the file was open: a write isn't taken over words typed in that buffer since.
+    pub(crate) given: Vec<(PathBuf, Bytes)>,
     /// Rows the conversation is scrolled back from its end: 0 follows what comes.
     pub back: usize,
     /// Messages waiting for the turn under way to end.
@@ -1526,6 +1529,7 @@ impl Tab {
             context: Vec::new(),
             edits: Vec::new(),
             on_disk: Vec::new(),
+            given: Vec::new(),
             back: 0,
             queued: Vec::new(),
             asked: None,

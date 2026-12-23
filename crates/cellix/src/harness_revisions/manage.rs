@@ -411,6 +411,10 @@ pub fn record(root: &Path, manage: &Manage, ask: &Ask, reason: &str) -> Result<S
     match ask {
         Ask::StartOver | Ask::Remove => remove(root, manage, reason),
         Ask::Assign { .. } => Err("Work is given out with its sessions, not a reason.".into()),
+        // Asked on the Review, of a record Manage can't read (`set_aside`).
+        Ask::SetAside => {
+            Err("An approval is set aside from the Review, not Manage harness.".into())
+        }
         Ask::Pause => run_control::record(root, &id, reason, None)
             .map(|_| "Paused. No new work goes out until it's resumed.".to_string())
             .map_err(|e| e.to_string()),

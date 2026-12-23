@@ -2255,13 +2255,11 @@ done
 /// PATH, and run in its place.
 #[cfg(unix)]
 fn catch_up_project(size: (u16, u16)) -> (TempDir, App) {
-    use std::os::unix::fs::PermissionsExt;
     let dir = project();
     let bin = dir.path().join("bin");
     fs::create_dir_all(&bin).unwrap();
     let agent = bin.join("claude");
-    fs::write(&agent, CATCH_UP_AGENT).unwrap();
-    fs::set_permissions(&agent, fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_program::write_program(&agent, CATCH_UP_AGENT).unwrap();
     let mut app = App::new(dir.path().to_path_buf(), size);
     app.side_path = Some(bin.clone().into_os_string());
     app.agent_program = Some(agent.display().to_string());
@@ -2925,11 +2923,9 @@ done
 #[test]
 #[cfg(unix)]
 fn a_catch_up_whose_agent_never_says_its_ready_is_given_the_work_at_its_prompt() {
-    use std::os::unix::fs::PermissionsExt;
     let (_dir, mut app) = catch_up_project((160, 50));
     let agent = _dir.path().join("bin/claude");
-    fs::write(&agent, SILENT_AGENT).unwrap();
-    fs::set_permissions(&agent, fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_program::write_program(&agent, SILENT_AGENT).unwrap();
     app.run(Command::CompassTrack);
     let grid = until(&mut app, "offered a catch-up", |t| t.contains("Not now"));
     click(&mut app, on_row(&grid, "Not now", "Start"));
@@ -3129,17 +3125,16 @@ fn a_catch_up_whose_start_never_answers_offers_the_button_and_never_sends_on_a_g
 #[cfg(unix)]
 fn an_agent_run_by_a_wrapper_is_heard_through_its_hooks() {
     use cellix_agent::AgentState;
-    use std::os::unix::fs::PermissionsExt;
     let (dir, mut app) = catch_up_project((160, 50));
     let bin = dir.path().join("bin");
-    fs::write(
-        bin.join("real-agent"),
+    crate::test_program::write_program(
+        &bin.join("real-agent"),
         "#!/bin/sh\nprintf 'agent pid %s\\n' $$\nexec cat\n",
     )
     .unwrap();
     // Not `exec`: the wrapper waits on the agent, as a script that sets things up after.
     let wrapper = bin.join("claude");
-    fs::write(
+    crate::test_program::write_program(
         &wrapper,
         format!(
             "#!/bin/sh\n{} \"$@\"\necho wrapper done\n",
@@ -3147,9 +3142,6 @@ fn an_agent_run_by_a_wrapper_is_heard_through_its_hooks() {
         ),
     )
     .unwrap();
-    for file in [&wrapper, &bin.join("real-agent")] {
-        fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
-    }
     app.run(Command::CompassTrack);
     let grid = until(&mut app, "offered a catch-up", |t| t.contains("Not now"));
     click(&mut app, on_row(&grid, "Not now", "Start"));

@@ -49,16 +49,11 @@ fn menu_cells(grid: &Grid) -> usize {
 /// A stand-in for an agent's program that names itself in its terminal's title and waits.
 fn stand_in(dir: &Path) -> String {
     let fake = dir.join("fake-agent");
-    fs::write(
+    crate::test_program::write_program(
         &fake,
         "#!/bin/sh\nprintf '\\033]0;pricing page\\007'\nexec sleep 30\n",
     )
     .unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
-    }
     fake.display().to_string()
 }
 

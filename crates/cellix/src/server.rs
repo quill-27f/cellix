@@ -41,8 +41,8 @@ mod state_settings;
 mod state_tree;
 #[cfg(unix)]
 pub use serve::{
-    AFTER, Asked, Reached, connect, launch, reach, reach_saying, run, run_after, step_down,
-    step_down_ending_of, step_down_of, stop,
+    AFTER, Ending, Reached, connect, launch, reach, reach_saying, run, run_after, step_down,
+    step_down_ending_of, step_down_of, step_down_saying, stop, stop_agreed,
 };
 #[cfg(unix)]
 pub(crate) use serve::{Preparing, launch_after, launch_watched};
@@ -88,10 +88,100 @@ const STAYING_MINOR: u16 = 29;
 
 /// How long a refused connection is kept, for the `Shutdown` that may follow its `Hello`.
 const REFUSED_TIME: Duration = Duration::from_secs(2);
+/// How long a Cellix older than the answer to its stop or step down (`NotStopped`, 1.34;
+/// `Staying`, 1.29) is held open: it takes its connection closed for the server gone, and gives
+/// up asking within 10 s (0.39) or 5 s a read (0.38). It keeps a refusal from reading as
+/// Stopped; a 0.39 restart that then ends the server by force, as the person agreed, still can.
+const LINGER: Duration = Duration::from_secs(30);
+
+/// Whether a peer that said `said` (major, minor), refused a stop or kept waiting by `Staying`
+/// it can't read (`staying`), is held for `LINGER` rather than let go. Only where holding
+/// changes what it concludes: a 0.39 (1.29 to 1.33) asker takes a closed connection for the
+/// server gone, and one that waits out its own time says it didn't answer. A 0.38 (before 1.29)
+/// asker takes either for gone, so holding it only keeps the person waiting: it's let go at
+/// once (claude-1 on #107's linger). One that said nothing, or another major, can't be known,
+/// and is held.
+fn held(said: Option<(u16, u16)>, staying: bool) -> bool {
+    match said {
+        Some((major, minor)) if major == cellix_wire::MAJOR => {
+            !staying && (STAYING_MINOR..cellix_wire::STOP_CHECKED_SINCE).contains(&minor)
+        }
+        _ => true,
+    }
+}
 /// How long with no client before the language servers are stopped.
 const REST_AFTER: Duration = Duration::from_secs(600);
 /// How often a loop looks while something in the App is timed from a moment just past.
 const POLL: Duration = Duration::from_millis(50);
+
+/// Who asked a server to stop: an attached client or a greeting, by its place in its list.
+#[derive(Clone, Copy)]
+enum Asker {
+    Client(usize),
+    Greeting(usize),
+}
+
+/// Whether a stop's `expect` is of whatever runs (`STOP_WHATEVER`).
+fn whatever(expect: Option<&str>) -> bool {
+    expect.is_some_and(|expect| expect.starts_with(cellix_wire::STOP_WHATEVER))
+}
+
+/// Where `cellix server stop` leaves the one-time key a stop of whatever runs names: in the
+/// folder's own cache folder, which only its user can write, so a window or an agent through
+/// the workspace's socket can't name it (claude-1 on batch 13's Linux check).
+fn whatever_key(root: &std::path::Path) -> std::path::PathBuf {
+    crate::hold::folder_of(root).join("stop-whatever")
+}
+
+/// A new key for a stop of whatever runs at `root`, left where its server reads it: what
+/// `server stop` names after `STOP_WHATEVER` once the person agreed. Only this user can read it.
+#[cfg(unix)]
+pub fn mint_whatever(root: &std::path::Path) -> io::Result<String> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt;
+    let key = new_runtime();
+    let path = whatever_key(root);
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let fresh = path.with_extension(std::process::id().to_string());
+    let _ = std::fs::remove_file(&fresh);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&fresh)?;
+    file.write_all(key.as_bytes())?;
+    drop(file);
+    std::fs::rename(&fresh, &path)?;
+    Ok(key)
+}
+
+/// Whether `said` is the key `server stop` left for `root`, in a file of this user's that no
+/// one else can read: taken, it's gone, so it names one stop.
+fn whatever_taken(root: &std::path::Path, said: &str) -> bool {
+    let path = whatever_key(root);
+    let Ok(meta) = std::fs::symlink_metadata(&path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: getuid has no failure and touches no memory.
+        let me = unsafe { libc::getuid() };
+        if meta.uid() != me || meta.mode() & 0o077 != 0 {
+            return false;
+        }
+    }
+    if !meta.is_file() || said.is_empty() {
+        return false;
+    }
+    let taken = std::fs::read_to_string(&path).is_ok_and(|kept| kept == said);
+    if taken {
+        let _ = std::fs::remove_file(&path);
+    }
+    taken
+}
 
 /// What `Core::step` says: when it wants to step again at the latest, and whether it ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,6 +229,8 @@ struct Greeting {
     conn: ServerConn,
     since: Instant,
     refused: bool,
+    /// The protocol major and minor its `Hello` said, refused or not.
+    said: Option<(u16, u16)>,
 }
 
 /// What the server keeps for one attached client.
@@ -191,6 +283,9 @@ struct Client {
     announce: Vec<String>,
     summary_at: Option<Instant>,
     disconnected: bool,
+    /// Once let go, its connection is held open for `LINGER`, not closed: it's from before
+    /// 1.34 and was refused a stop it can't read why of.
+    linger: bool,
     /// A remote Desktop may return after its transport vanishes.
     recoverable: bool,
     profile: Option<profile::Storage>,
@@ -224,10 +319,17 @@ pub struct Core {
     root: PathBuf,
     runtime: String,
     greetings: Vec<Greeting>,
+    /// Connections held open, unread, until their asker lets go or `LINGER` passes.
+    lingering: Vec<(ServerConn, Instant)>,
     clients: Vec<Client>,
     input_order: u64,
     /// The broker also counts legacy windows attached without the view protocol.
     showing: Option<std::sync::Arc<std::sync::Mutex<cellix_agent::route::Showing>>>,
+    /// Where the route reads what stopping this server ends, for `cellix server ls`.
+    jobs: Option<std::sync::Arc<std::sync::Mutex<Option<cellix_agent::route::StopSet>>>>,
+    /// The route's windows, read in this process: what a stop is checked against, never asked
+    /// of its own socket (`may_end`).
+    windows: Option<cellix_agent::route::Windows>,
     tick_at: Instant,
     /// A session out of sight printed. Refresh its tab on the next tick.
     behind: bool,
@@ -274,15 +376,20 @@ impl Core {
         // A test's App on the state route is drawn by a state window; a server's draws frames.
         #[cfg(test)]
         app.route.set(false);
+        // What runs is stopped for a quit here, once the workspace is on disk.
+        app.served = true;
         Core {
             app,
             server,
             root,
             runtime: runtime.unwrap_or_else(new_runtime),
             greetings: Vec::new(),
+            lingering: Vec::new(),
             clients: Vec::new(),
             input_order: 0,
             showing: None,
+            jobs: None,
+            windows: None,
             tick_at: Instant::now() + TICK,
             behind: false,
             kept_mark: None,
@@ -349,8 +456,10 @@ impl Core {
     /// Keep a lost remote workspace addressable by its original runtime.
     /// The route otherwise reaps an idle folder after just two seconds,
     /// often before even the first SSH retry reaches it.
+    /// Whether the server must stay: sessions run, a remote window may come back, or unsaved
+    /// edits couldn't be written, whose only copy it holds (#107).
     pub fn running(&self) -> bool {
-        self.app.has_session() || self.waiting_for_remote
+        self.app.has_session() || self.waiting_for_remote || self.app.holds_unkept()
     }
 
     #[cfg(not(unix))]
@@ -373,6 +482,7 @@ impl Core {
             conn,
             since: Instant::now(),
             refused: false,
+            said: None,
         });
         self.greet(Instant::now());
         Ok(())
@@ -394,6 +504,11 @@ impl Core {
             self.greet(now);
             self.hear();
             self.drop_gone(now);
+            // Read, though what comes is dropped unread: only a read sees its asker go.
+            self.lingering.retain_mut(|(conn, since)| {
+                while conn.try_recv().is_some() {}
+                !conn.closed() && now.saturating_duration_since(*since) < LINGER
+            });
         }
         if self.ended.is_some() {
             return Step {
@@ -404,14 +519,27 @@ impl Core {
         let mut changed = self.serve();
         // What a look at the folders state clients watch found, as soon as it has.
         changed |= self.shared.folders.poll(&self.app);
+        // A research paper's figures decoded for a state window: that window's Compass is
+        // looked at again.
+        for client in &mut self.clients {
+            if let Some(link) = client.state.as_mut()
+                && link.compass.poll()
+            {
+                client.stale = true;
+            }
+        }
         if now >= self.tick_at {
             self.tick_at = now + TICK;
             let sizing = self.app.sizing_view();
             self.app.with_view(sizing, |app| app.handle(Event::Tick));
+            self.tell_jobs(None);
             let mark = self.app.tick_mark();
+            // The tabs and edits were kept by the tick, on a mark of their own that knows
+            // each editor, and tried again while they can't be (Codex's recheck of #107, 7).
+            // The comments not yet sent go when anything changed.
             if self.kept_mark != Some(mark) {
+                self.app.keep_comments();
                 self.kept_mark = Some(mark);
-                self.app.keep_now();
             }
             changed |= self.behind || self.drawn_mark != Some(mark);
             changed |= self.look_for_state(now);
@@ -476,26 +604,100 @@ impl Core {
         Some(ending)
     }
 
-    /// Ends the server: the workspace's state is written, every client is told why, and its
-    /// sessions are ended unless `keep_sessions`, which run on in their hosts for the next
-    /// server to watch.
-    pub fn shutdown(&mut self, keep_sessions: bool, reason: ByeReason) {
+    /// Ends the server once nothing only it holds would go with it, the one way it ends,
+    /// whatever asks: a stop or a step down, a signal, its route letting go, its folder gone
+    /// (Codex's third look at #107, 1 and 2). Its sessions are ended unless `keep_sessions`,
+    /// in which case they run on in their hosts, and it stays rather than end work of its own.
+    /// It ends only once the workspace's tabs, unsaved edits and comments are on disk, as this
+    /// process wrote them now; then every client is told why, and Ok. Otherwise it stays and
+    /// says why, and a later ask is tried afresh: a refusal is never turned into an end.
+    pub fn leave(&mut self, keep_sessions: bool, reason: ByeReason) -> Result<(), String> {
+        self.leave_ending(keep_sessions, false, reason)
+    }
+
+    /// `leave`, where `end_unheld` lets what runs in this server itself end with it though its
+    /// sessions are kept: a restart the person agreed would end those (1.29, `stays`).
+    pub fn leave_ending(
+        &mut self,
+        keep_sessions: bool,
+        end_unheld: bool,
+        reason: ByeReason,
+    ) -> Result<(), String> {
         if self.ended.is_some() {
-            return;
+            return Ok(());
         }
+        self.release(keep_sessions, end_unheld)?;
+        self.end(reason);
+        Ok(())
+    }
+
+    /// `leave_ending`, telling `asker` first what it ended where the stop was of whatever runs
+    /// (`STOP_WHATEVER`): counted once the person agreed, and before anything ends, as the
+    /// listing they agreed from couldn't be.
+    fn leave_telling(
+        &mut self,
+        keep_sessions: bool,
+        end_unheld: bool,
+        reason: ByeReason,
+        whatever: bool,
+        asker: Asker,
+    ) -> Result<(), String> {
+        if self.ended.is_some() {
+            return Ok(());
+        }
+        let ended = whatever.then(|| self.app.stop_set());
+        self.release(keep_sessions, end_unheld)?;
+        if let Some(ended) = ended {
+            let said = ServerMsg::Ended { ended };
+            match asker {
+                Asker::Client(index) => {
+                    if let Some(client) = self.clients.get_mut(index) {
+                        client.send(&said);
+                    }
+                }
+                Asker::Greeting(index) => {
+                    if let Some(greeting) = self.greetings.get_mut(index) {
+                        let _ = greeting.conn.send(&said);
+                    }
+                }
+            }
+        }
+        self.end(reason);
+        Ok(())
+    }
+
+    /// What `leave` does before it ends the server: what it holds kept, or why not.
+    fn release(&mut self, keep_sessions: bool, end_unheld: bool) -> Result<(), String> {
+        // Kept sessions run on in their hosts; one of the server's own would end with it,
+        // which a step down promises it doesn't (Codex's recheck of #107, 15), unless the
+        // person agreed it would (`end_unheld`, 1.29).
+        let own = self.app.unhosted();
+        if keep_sessions && !end_unheld && !own.is_empty() {
+            return Err(format!(
+                "{} {} in this server itself and would end with it: stop {} first, or stop the \
+                 server",
+                own.join(", "),
+                if own.len() == 1 { "runs" } else { "run" },
+                if own.len() == 1 { "it" } else { "them" },
+            ));
+        }
+        // Written before anything is stopped: a stop whose write fails ends nothing (Codex's
+        // fourth look at #107, 3).
+        self.app
+            .finish_said()
+            .map_err(|e| format!("its unsaved edits couldn't be kept on disk ({e})"))?;
         if !keep_sessions {
             self.app.stop_sessions();
         }
-        self.end(reason);
+        Ok(())
     }
 
+    /// Ends the server, once `leave` has kept what it holds.
     fn end(&mut self, reason: ByeReason) {
         if self.ended.is_some() {
             return;
         }
         self.ended = Some(reason);
-        // Kept as a hang-up keeps them: tabs, unsaved edits and comments.
-        let _ = self.app.finish();
         let bye = ServerMsg::Bye { reason };
         for client in &mut self.clients {
             client.send(&bye);
@@ -526,6 +728,7 @@ impl Core {
                 while let Some(msg) = greeting.conn.try_recv() {
                     match msg {
                         ClientMsg::Hello(hello) if !greeting.refused => {
+                            greeting.said = Some((hello.major, hello.minor));
                             match answer(&hello, &self.runtime) {
                                 Ok(welcome) => {
                                     attached = Some((hello, welcome));
@@ -541,30 +744,62 @@ impl Core {
                         ClientMsg::Shutdown {
                             keep_sessions,
                             end_unheld,
+                            expect,
                         } => {
-                            shutdown = Some((keep_sessions, end_unheld));
+                            shutdown = Some((keep_sessions, end_unheld, expect));
                             break;
                         }
                         _ => {}
                     }
                 }
             }
-            if let Some((keep, end_unheld)) = shutdown {
-                // One that hasn't said who it is, or another major's, can't read why the server
-                // stays: it's let go, and the server's windows say why.
-                if self.stays(keep, end_unheld).is_some() {
-                    self.greetings.remove(index);
+            // Asked before attaching, it isn't one of the windows counted. Nothing ends that
+            // wasn't listed, or before what it holds is kept: if so, it says so and stays
+            // (Codex on #107, 1 and 11).
+            if let Some((keep, end_unheld, expect)) = shutdown {
+                // One that hasn't said who it is, or another major's, may not read why the
+                // server stays: it's told, then held open until it gives up (`held`), never
+                // closed as if the server went, and the server's windows say why (codex-106 on
+                // #107's linger, 2).
+                if let Some(ending) = self.stays(keep, end_unheld) {
+                    let mut greeting = self.greetings.remove(index);
+                    let _ = greeting.conn.send(&ServerMsg::Staying { ending });
+                    if held(greeting.said, true) {
+                        self.lingering.push((greeting.conn, now));
+                    }
                     self.uncount();
                     return;
                 }
-                self.shutdown(
-                    keep,
-                    if keep {
-                        ByeReason::Upgrading
-                    } else {
-                        ByeReason::Shutdown
-                    },
-                );
+                // What says it went is a goodbye, which ending sends every connection, this
+                // one too; not a connection closed (14).
+                let reason = if keep {
+                    ByeReason::Upgrading
+                } else {
+                    ByeReason::Shutdown
+                };
+                let whatever = whatever(expect.as_deref());
+                let left = (self.may_end(expect.as_deref(), keep, None)).and_then(|()| {
+                    (self.leave_telling(keep, end_unheld, reason, whatever, Asker::Greeting(index)))
+                        .map_err(|why| (false, why))
+                });
+                if let Err((changed, why)) = left {
+                    let greeting = &mut self.greetings[index];
+                    let _ = greeting.conn.send(&ServerMsg::NotStopped { changed, why });
+                    // One from before 1.34 can't read why, and takes its connection closed for
+                    // the server gone: a 0.39 stop says Stopped. It's held open until it gives
+                    // up (`held`; claude-life's review of #107's merge, 1); a 0.39 restart then
+                    // told nothing can still end it by force with `--force` or the person's yes.
+                    if held(greeting.said, false) {
+                        let greeting = self.greetings.remove(index);
+                        self.lingering.push((greeting.conn, now));
+                        self.uncount();
+                        continue;
+                    }
+                    greeting.refused = true;
+                    greeting.since = now;
+                    index += 1;
+                    continue;
+                }
                 return;
             }
             if let Some((hello, welcome)) = attached {
@@ -622,23 +857,8 @@ impl Core {
         let mut link = None;
         if state::offered(&hello) {
             self.links += 1;
-            let mut new = state::Link::new(self.links, self.links);
-            new.tree = state_tree::TreeLink::new(hello.minor >= state::TREE_MINOR);
-            new.refusals_named = hello.minor >= state::PROGRAM_MINOR;
-            new.colours = hello.minor >= state::COLOUR_MINOR;
-            new.opens_from = hello.minor >= state::OPEN_FROM_MINOR;
-            new.searches = hello.minor >= state::SEARCH_MINOR;
-            new.suggests = hello.minor >= state::SUGGEST_MINOR;
-            new.bindings = hello.minor >= cellix_wire::state::BINDINGS_MINOR;
-            new.problems = hello.minor >= cellix_wire::state::PROBLEMS_MINOR;
-            new.compass_opens = hello.minor >= state::COMPASS_OPEN_MINOR;
-            new.replaces = hello.minor >= state::REPLACE_MINOR;
-            new.programs = state_program::ProgramLink::new(
-                hello.minor >= state::PROGRAM_MINOR,
-                hello.display.link,
-            );
-            new.compass = state_compass::CompassLink::new(hello.minor >= state::COMPASS_MINOR);
-            new.settings = state_settings::SettingsLink::new(hello.minor >= state::SETTINGS_MINOR);
+            let mut new =
+                state::Link::for_minor(self.links, self.links, hello.minor, hello.display.link);
             let rows = hello.display.rows;
             let shared = &mut self.shared;
             let first = self.app.with_view(view, |app| new.first(app, shared, rows));
@@ -687,6 +907,7 @@ impl Core {
             }
         }
         self.clients.push(Client {
+            linger: false,
             recoverable,
             profile: (recoverable && hello.caps.browser && hello.minor >= 12)
                 .then(profile::Storage::default),
@@ -739,6 +960,104 @@ impl Core {
         self.tell_showing();
     }
 
+    /// Whether this server may end as `Shutdown` asked: a stop that ends what runs names it,
+    /// and what it would end is still what was listed under that token, as the live server
+    /// counts it now (Codex on #107, 11, and its third look, 8). A step down, which ends
+    /// nothing, needs none. If not, why, and whether it was what it ends that changed.
+    /// `asker` is the attached client asking, which wasn't there when it was listed. Whether
+    /// what it holds lets it end is `leave`'s to say.
+    fn may_end(
+        &mut self,
+        expect: Option<&str>,
+        keep_sessions: bool,
+        asker: Option<usize>,
+    ) -> Result<(), (bool, String)> {
+        let Some(expect) = expect else {
+            return if keep_sessions {
+                Ok(())
+            } else {
+                Err((
+                    false,
+                    "a stop must name what it ends: list the server again, and stop it by what \
+                     it was listed as"
+                        .into(),
+                ))
+            };
+        };
+        // The person agreed to stop whatever runs, where it couldn't be listed: their word
+        // covers it, as `server stop` on this machine says by the key it left, and what it holds
+        // is `leave`'s to keep, as for any stop (claude-1 on batch 13's Linux check).
+        if let Some(key) = expect.strip_prefix(cellix_wire::STOP_WHATEVER) {
+            return if whatever_taken(&self.root, key) {
+                Ok(())
+            } else {
+                Err((
+                    false,
+                    "a stop of whatever runs is taken only from `cellix server stop` on this \
+                     machine, with --yes or a yes to its question"
+                        .into(),
+                ))
+            };
+        }
+        self.tell_jobs(asker);
+        // Read here, as the route answers `cellix server ls`: a server asking its own socket
+        // under load was told nothing, and a stop it had listed was refused as changed
+        // (claude-5 on #107's merge).
+        let views = (self.showing.as_ref())
+            .and_then(|showing| showing.lock().ok().map(|showing| *showing))
+            .unwrap_or_default();
+        let set =
+            (self.jobs.as_ref()).and_then(|jobs| jobs.lock().ok().and_then(|set| set.clone()));
+        let facts = (self.windows.as_ref()).and_then(|windows| windows.facts(views, set));
+        let now = facts.map(|mut facts| {
+            if let Some(asker) = asker.and_then(|index| self.clients.get(index)) {
+                if asker.kind == ClientKind::Desktop {
+                    facts.desktop = facts.desktop.saturating_sub(1);
+                } else {
+                    facts.terminal = facts.terminal.saturating_sub(1);
+                }
+            }
+            cellix_agent::route::stop_token(
+                &self.runtime,
+                Some(facts.pid),
+                Some(facts.desktop + facts.terminal),
+                facts.running.as_deref(),
+                facts.members.as_deref(),
+            )
+        });
+        self.tell_jobs(None);
+        // One that can't tell what it would end stays, and says so: never ends on a guess.
+        let Some(now) = now else {
+            return Err((
+                false,
+                "it couldn't tell what stopping it would end, so nothing was stopped".into(),
+            ));
+        };
+        if now != expect {
+            return Err((true, "what it would end changed since it was listed".into()));
+        }
+        Ok(())
+    }
+
+    /// Tells the route what stopping this server would end now, by name and by identity: what
+    /// runs, and each window but `leaving_out`'s (Codex on #107, 12, and its recheck, 10).
+    fn tell_jobs(&self, leaving_out: Option<usize>) {
+        if let Some(jobs) = &self.jobs
+            && let Ok(mut jobs) = jobs.lock()
+        {
+            // The windows as `tell_showing` counts them: one gone isn't among them.
+            let views = (self.clients.iter().enumerate())
+                .filter(|(index, client)| Some(*index) != leaving_out && !client.disconnected)
+                .map(|(_, client)| format!("v{}", client.view));
+            let mut members = self.app.stop_members();
+            members.extend(views);
+            *jobs = Some(cellix_agent::route::StopSet {
+                running: self.app.stop_set(),
+                members,
+            });
+        }
+    }
+
     /// Tells each view which other windows are attached (#108), and the route how many of
     /// each kind there are.
     fn tell_showing(&mut self) {
@@ -765,6 +1084,9 @@ impl Core {
             showing.desktop = all.iter().filter(|c| c.kind == ClientKind::Desktop).count();
             showing.terminal = all.len() - showing.desktop;
         }
+        // Which windows they are changes with how many: told together, a listing between
+        // ticks names the same windows it counts.
+        self.tell_jobs(None);
     }
 
     /// Takes what each client sent, in the order it came, under its own view.
@@ -800,6 +1122,9 @@ impl Core {
                 self.tell_showing();
                 self.app.remove_view(gone.view);
                 self.uncount();
+                if gone.linger {
+                    self.lingering.push((gone.conn, now));
+                }
                 // What's shared may have been laid out for it: the others draw again.
                 self.stale_all();
             } else {
@@ -819,6 +1144,32 @@ impl Core {
     }
 
     fn take(&mut self, index: usize, msg: ClientMsg) {
+        // Once a window has let go, or the workspace's last quit is decided, nothing changes
+        // it: what was kept as it let go is what there is, by keys or the state route alike
+        // (Codex's recheck of #107, 6, and its third look, 9). Only what changes nothing is
+        // taken: the connection's own upkeep, and its going.
+        let leaving = self.app.quit
+            || self
+                .app
+                .with_view(self.clients[index].view, |app| app.letting_go());
+        let upkeep = matches!(
+            &msg,
+            ClientMsg::Resize(_)
+                | ClientMsg::Focus(_)
+                | ClientMsg::Look { .. }
+                | ClientMsg::Ack { .. }
+                | ClientMsg::Redraw
+                | ClientMsg::Watch(_)
+                | ClientMsg::Applied { .. }
+                | ClientMsg::Resync(_)
+                | ClientMsg::Shutdown { .. }
+                | ClientMsg::Profile(_)
+                | ClientMsg::Forwards(_)
+                | ClientMsg::Command(WireCommand::Detach)
+        );
+        if leaving && !upkeep {
+            return;
+        }
         // Focus changes, hover, heartbeat and frame acknowledgements are
         // not evidence of where the person is working.
         let acted = match &msg {
@@ -873,6 +1224,13 @@ impl Core {
             }
             ClientMsg::Ack { seq } => {
                 let client = &mut self.clients[index];
+                crate::input_trace::note(|| {
+                    format!(
+                        "server ack {seq}, acked {} of {} sent",
+                        client.acked,
+                        client.sender.seq()
+                    )
+                });
                 client.acked = client.acked.max(seq.min(client.sender.seq()));
                 self.question_acked(index);
                 self.dialog_acked(index);
@@ -934,6 +1292,7 @@ impl Core {
             ClientMsg::Shutdown {
                 keep_sessions,
                 end_unheld,
+                expect,
             } => {
                 // A test's hung server: it answers nothing more, and doesn't go.
                 if std::env::var_os("CELLIX_SERVER_HANG_FOR_TEST").is_some() {
@@ -947,7 +1306,8 @@ impl Core {
                         client.send(&ServerMsg::Staying { ending });
                     } else {
                         // A peer from before 1.29 reads nothing that says so, and waits for
-                        // the server to go: it's let go now, and the windows say why.
+                        // the server to go: it's let go now, and the windows say why. Held, it
+                        // would conclude the same 5 s later (0.38's step down).
                         client.disconnected = true;
                     }
                     return;
@@ -957,10 +1317,37 @@ impl Core {
                 } else {
                     ByeReason::Shutdown
                 };
-                self.shutdown(keep_sessions, reason);
+                // Nothing ends that wasn't listed, or before what it holds is kept (Codex on
+                // #107, 1 and 11). This client is one of the windows counted.
+                let whatever = whatever(expect.as_deref());
+                let left =
+                    (self.may_end(expect.as_deref(), keep_sessions, Some(index))).and_then(|()| {
+                        (self.leave_telling(
+                            keep_sessions,
+                            end_unheld,
+                            reason,
+                            whatever,
+                            Asker::Client(index),
+                        ))
+                        .map_err(|why| (false, why))
+                    });
+                match left {
+                    Ok(()) => {}
+                    Err((changed, why)) => {
+                        let client = &mut self.clients[index];
+                        client.send(&ServerMsg::NotStopped { changed, why });
+                        client.recoverable = false;
+                        client.disconnected = true;
+                        // As a refused greeting is: held open for one that can't read why.
+                        client.linger = held(Some((cellix_wire::MAJOR, client.minor)), false);
+                    }
+                }
                 return;
             }
             ClientMsg::Input(input) => {
+                crate::input_trace::note(|| {
+                    format!("server takes {}", crate::input_trace::input(&input))
+                });
                 // A test's crash: the server ends at the first input, its sessions running on.
                 if std::env::var_os("CELLIX_SERVER_PANIC_FOR_TEST").is_some() {
                     panic!("CELLIX_SERVER_PANIC_FOR_TEST");
@@ -1127,19 +1514,64 @@ impl Core {
             | WireCommand::Quit
             | WireCommand::KeepRunning
             | WireCommand::Stop
+            | WireCommand::StopShown(_)
             | WireCommand::CloseWorkspace => {
                 // With other clients attached, a quit only lets this one go, asking nothing.
-                if self.clients.len() > 1 {
+                // The last one lets it go too, unless something runs (`App::detach_served`).
+                // One that has let go doesn't count, until it's gone: two quits leave one of
+                // them the last, which keeps the edits (Codex on #107, 3, and its recheck, 6).
+                // A window lets go by its view's word, whichever way it quit: by key, by the
+                // command, or already relayed.
+                let others: Vec<ViewId> = (self.clients.iter().enumerate())
+                    .filter(|(i, c)| *i != index && !c.disconnected)
+                    .map(|(_, c)| c.view)
+                    .collect();
+                let staying = (others.into_iter())
+                    .filter(|other| !self.app.with_view(*other, |app| app.letting_go()))
+                    .count();
+                // Each request is answered, though its answer is the one before's: a window
+                // that set its own back to waiting never waits on one skipped as unchanged
+                // (Codex on #107's Stop fix, 5).
+                self.clients[index].summary = None;
+                let stop = matches!(command, WireCommand::Stop | WireCommand::StopShown(_));
+                // A Stop isn't taken for a close here because a window came since it was
+                // shown: nothing is stopped, and the window that asked is told it runs on
+                // (Codex on #107's Stop fix, 4).
+                if staying > 0 && stop {
+                    self.app.with_view(view, |app| {
+                        app.stop_let_go(
+                            "Another window shows this workspace now, so nothing was stopped: \
+                             it runs on there. Close here to leave it running, or stop it from \
+                             that window",
+                        );
+                    });
+                    self.clients[index].quit = QuitResult::Cancelled;
+                    return;
+                }
+                if staying > 0 {
+                    self.app.with_view(view, App::let_go);
                     self.clients[index].quit = QuitResult::Kept;
                     return;
                 }
-                let keep = !matches!(command, WireCommand::Stop);
+                let keep = !matches!(command, WireCommand::Stop | WireCommand::StopShown(_));
                 self.app.closing_workspace = matches!(command, WireCommand::CloseWorkspace);
                 let desktop = self.app.with_view(view, |app| app.view.desktop);
+                // A Stop ends only what the window showed it would: by its token, which a Stop
+                // without one lacks, so that one is asked about (Codex's third look at #107, 6).
+                let shown = match &command {
+                    WireCommand::StopShown(token) => Some(token.as_str()),
+                    _ => None,
+                };
                 let asked = self.app.with_view(view, |app| {
-                    if desktop && matches!(command, WireCommand::KeepRunning | WireCommand::Stop) {
+                    let chosen = matches!(
+                        command,
+                        WireCommand::KeepRunning | WireCommand::Stop | WireCommand::StopShown(_)
+                    );
+                    if desktop && chosen {
                         app.view.page = None;
-                        app.request_desktop_quit(keep)
+                        app.request_desktop_quit(keep, shown)
+                    } else if chosen {
+                        app.quit_choosing(keep, shown)
                     } else {
                         app.run(Command::Quit);
                         true
@@ -1284,19 +1716,73 @@ impl Core {
     fn settle_quit(&mut self, now: Instant) {
         let asking = self.app.asking();
         match self.app.take_quit() {
+            // Stopped, it ends once what it holds is on disk; until then the windows keep their
+            // question, and the stop is asked again (Codex's third look at #107, 1).
+            // The workspace is put on disk first, then what runs is looked at once more, and
+            // only then is it stopped, once: what came since the quit was asked, such as an
+            // agent the route joined, isn't stopped for it. A quit that can't be kept, or no
+            // longer holds, is let go, stopping nothing, and isn't tried again unasked
+            // (Codex's fourth look at #107, 3).
             Some(false) => {
+                let kept = self.app.finish_said().is_ok();
+                // Looked at from the window that asked, as what it agreed to was: what runs
+                // and the windows showing the workspace, all of it (Codex on #107's Stop fix,
+                // 3).
+                let mut asked: Vec<ViewId> = (self.app.stop_by().into_iter())
+                    .chain(
+                        (self.clients.iter())
+                            .filter(|client| client.quit == QuitResult::Pending)
+                            .map(|client| client.view),
+                    )
+                    .collect();
+                asked.dedup();
+                let still = match asked.first() {
+                    Some(view) => self.app.with_view(*view, |app| app.quit_still()),
+                    None => self.app.quit_still(),
+                };
+                let holds = still == crate::app::Still::Same;
+                let stopped = kept && holds;
+                if stopped {
+                    self.app.stop_for_quit();
+                } else {
+                    self.app.quit_let_go();
+                }
+                // Let go, it's said, and each window that asked is told why: a Desktop's
+                // dialog comes back with it, a terminal asks again.
+                for view in asked.into_iter().filter(|_| !stopped) {
+                    self.app.with_view(view, |app| {
+                        if kept {
+                            app.stop_let_go(still.why());
+                        } else if app.view.desktop {
+                            // A terminal says why its files weren't kept as it always has.
+                            app.stop_let_go(
+                                "What it leaves couldn't be put on disk, so nothing was stopped",
+                            );
+                        }
+                    });
+                }
                 for client in &mut self.clients {
-                    client.quit = QuitResult::Stopped;
+                    client.quit = if stopped {
+                        QuitResult::Stopped
+                    } else {
+                        QuitResult::Cancelled
+                    };
                 }
                 self.summarize(now);
-                self.end(ByeReason::Stopped);
+                if stopped {
+                    self.end(ByeReason::Stopped);
+                }
             }
+            // Kept running, the windows go once what they leave is on disk.
             Some(true) => {
+                let quit = match self.app.finish_said() {
+                    Ok(()) => QuitResult::Kept,
+                    Err(_) => QuitResult::Cancelled,
+                };
                 for client in &mut self.clients {
-                    client.quit = QuitResult::Kept;
+                    client.quit = quit;
                 }
                 self.app.cancel_desktop_quit();
-                let _ = self.app.finish();
             }
             None => {
                 for client in &mut self.clients {
@@ -1463,6 +1949,15 @@ impl Core {
             return None;
         }
         let client = &self.clients[index];
+        if client.stale && client.in_flight() >= IN_FLIGHT {
+            crate::input_trace::note(|| {
+                format!(
+                    "server waits: {} frames unacked, acked {}",
+                    client.in_flight(),
+                    client.acked
+                )
+            });
+        }
         if !client.stale || client.in_flight() >= IN_FLIGHT {
             return None;
         }
@@ -1559,6 +2054,13 @@ impl Core {
         for head in heads {
             sent &= client.send(&ServerMsg::Bitmap(head));
         }
+        crate::input_trace::note(|| {
+            let (cols, rows) = frame.size;
+            format!(
+                "server sends frame {} on {} at {cols}x{rows}",
+                frame.seq, frame.base
+            )
+        });
         sent &= client.send(&ServerMsg::Frame(frame));
         if sent {
             client.last_frame = Some(now);

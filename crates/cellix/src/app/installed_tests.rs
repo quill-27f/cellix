@@ -41,12 +41,7 @@ fn install(program: &Path, version: &str) {
     );
     // Another file, as an installer leaves: the one before may still be running.
     let fresh = program.with_extension("new");
-    fs::write(&fresh, script).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&fresh, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::test_program::write_program(&fresh, script).unwrap();
     fs::rename(&fresh, program).unwrap();
 }
 

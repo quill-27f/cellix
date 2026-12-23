@@ -822,7 +822,7 @@ fn a_frame_key_answers_about_the_question_s_file() {
     assert_eq!(text_of(&core, b_txt), "yone\n");
 }
 
-/// Quit's Don't Save throws away only what the question was about: a file edited after
+/// Stop's Don't Save throws away only what the question was about: a file edited after
 /// it was asked makes it ask again, and nothing is lost or quit.
 #[test]
 fn quit_asks_again_when_another_file_changes_after_the_question() {
@@ -834,7 +834,8 @@ fn quit_asks_again_when_another_file_changes_after_the_question() {
     core.app_mut().state_edit(a_txt, 0, 0, "x").unwrap();
     let mut a = Raw::attach(&mut core);
     settle(&mut core, &mut [&mut a]);
-    core.app_mut().run(cellix_input::Command::Quit);
+    // Stop: a plain Quit lets the workspace go on with its edits, asking nothing (#107).
+    core.app_mut().quit_choosing(false, None);
     settle_at(&mut core, &mut [&mut a], later(1));
     let first = a.replica.questions.first().cloned().expect("asked");
     assert_eq!(first.title, "Save changes to a.txt?");
@@ -1046,6 +1047,34 @@ fn a_late_gone_never_closes_a_folder_opened_again() {
     a.open(again);
     settle_at(&mut core, &mut [&mut a], clock.next());
     assert_eq!(a.names(again), ["lib.rs"]);
+}
+
+/// Once a window has quit, nothing it sends after changes the workspace, by the state route
+/// as by keys: an edit queued behind its quit isn't made, so what was kept as it let go is
+/// all there is (Codex's third look at #107, 9).
+#[test]
+fn an_edit_sent_after_a_quit_is_never_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = core_in(dir.path());
+    core.app_mut().restore_state();
+    let [a_txt] = open_files(&mut core, &["a.txt"])[..] else {
+        unreachable!()
+    };
+    let mut a = Raw::attach(&mut core);
+    settle(&mut core, &mut [&mut a]);
+    a.send(ClientMsg::Command(cellix_wire::WireCommand::RequestQuit));
+    let at = revision(&core, a_txt);
+    a.act_at(
+        a_txt,
+        at,
+        Action::Edit {
+            at: 0,
+            remove: 0,
+            insert: "late ".into(),
+        },
+    );
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(text_of(&core, a_txt), "one\n", "nothing after the quit");
 }
 
 /// A state window's answer that loses work is taken only once the window says it had shown

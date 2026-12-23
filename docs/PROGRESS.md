@@ -6013,6 +6013,281 @@ Each finding was shown by a test that failed first, then fixed.
 - Scene 326-also-open: a 160x44 window beside a 100x34 one says "Also open in Terminal on dev-box"; 323 and 325, the small windows, now say "Also open on dev-box". 322 to 325 show the note too.
 - Not changed, for the lead: ui-expert would close the 11 cells between "rust-analyzer: starting" and a message after it. That room is the wait's own, kept so the words after it don't jump while its words change, and every message after a wait has it.
 
+## 2026-12-19 · Quitting a window lets its workspace go on; Desktop lists and stops what still runs (#107)
+
+Done:
+- Quit (Ctrl+Q, the menu, the palette, a client's Keep Running) in the last window on a
+  workspace with nothing running asks nothing: the window lets go, the server keeps the unsaved
+  edits, writes them with their undo beside the folder, and goes by itself once nothing needs
+  it (`App::detach_served`). Only Stop and Quit, chosen where agents or jobs run, ends it, and
+  only that asks about unsaved files. A client's own Keep Running or Stop goes through
+  `App::quit_choosing`.
+- A file's undo and redo are kept beside its unsaved text (`KeptFile.history`, up to 4 MB of
+  edits) and put back over the file read from disk only where every step fits it, so Undo goes
+  on past a restart, back past where it was saved. Putting it back clears the splice journal,
+  since no splice leads from the disk's text to the edits (found when the parked patch met
+  the journal; its test checks it, red without).
+- Desktop asks before closing only where something would end: a shell, or the last window on
+  a workspace with agents or jobs running. The parked patch gated on `live()`, which a plain
+  terminal never is, so shells stopped asking; a plain terminal now always asks.
+- A machine's page lists its workspace servers (`cellix server ls --json`, locally or over the
+  machine's connection) with windows, what runs, memory and CPU, Restart and Stop. Stop says
+  first what it would end, in its row, where it would end an agent or close a window. In the
+  parked patch Cancel asked again rather than cancelling; the presses are now Ask, Cancel and
+  Do, and the page's test drives each.
+- Tests: `the_last_window_lets_the_workspace_go_with_its_edits_and_their_undo` (red with
+  `detach_served` off, as was `quitting_one_of_two_clients_leaves_the_other_editing_the_same_file`),
+  `history_kept_as_json_undoes_past_where_a_restored_buffer_starts`,
+  `pty_quitting_the_last_window_keeps_unsaved_edits_and_undo_without_asking`,
+  `closing_asks_only_where_something_would_end`,
+  `a_machines_page_lists_its_servers_and_stops_one_only_after_saying_what_ends` (red with the
+  old Cancel) and the listing's two parsing tests.
+- Tests changed with the design: `quit_asks_again_when_another_file_changes_after_the_question`
+  now starts from Stop, since a plain Quit no longer asks; the PTY test undoes two steps a
+  word, since a space ends a typing group. Tour scenes 19-dialog and 38-hover-dialog raise
+  the save question by closing the edited file, as Ctrl+Q no longer asks.
+- Scenes: desktop-machine-servers-light, -dark and -stop-light. ui-expert's must-fixes:
+  the path was cut to "/home/dev/or…", losing what tells two servers apart, so the folder now
+  comes first and is cut from its start ("…/dev/orchard  ·  1 window"; the page's test
+  asserts it); the card ran off the window's foot, so the gap above it is tighter and the
+  page has 24 px under it. Its should-fixes taken: the confirmation is in Stop's red, the
+  heading lines up with the card's edge. Left: the light theme's muted detail is Desktop's
+  usual muted ink, not measured here; the dark confirm state wasn't pictured.
+
+Unverified: the PTY test's red was not run on its own (the server test covers the same path).
+Next: the lead's next item.
+
+## 2026-12-19 · #107 after Codex's review: edits kept only once on disk, recovery per file, Stop bound to what it showed (claude-desk)
+
+Codex held d2234cfa (`.handover/desk-107-review.md`). Points 1-12 and 14 are fixed here, each red
+first; 13 and 15 come with claude-life's lifecycle work.
+- Keeping (1-4): `durable::write` writes a fresh file created new (never through a link left
+  there), private, synced, renamed, the folder synced and the bytes read back, under a lock
+  beside `state.json`. `keep_state` returns whether it reached the disk; the server's tick moves
+  its mark only then, and `Core::running` holds while edits are unkept, said once per reason.
+  `detach_served`, Shutdown and Restart keep first, and a quit whose write failed asks about the
+  edits. Each write carries a generation; a server that finds a newer one refuses. The mark hashes
+  the editor's object id. Two quits at once: a window letting go, by key or by command, no longer
+  counts as staying, so the last keeps the edits, or asks about a running job.
+- Recovery (5-10): each buffer keeps the hash of what it read or last saved, and a record keeps
+  that as its base with an unresolved conflict; an unknown base is a conflict. Records are read
+  one at a time; one that can't be read, or whose file is gone or opens no tab of its own, is
+  kept aside (`aside` in `state.json`), written again with the rest and put back when the file
+  opens. The active tab maps through records that didn't open. Paths that aren't Unicode keep
+  their bytes. A history that can't be read leaves the text, and Undo's loss is said. An
+  unreadable `state.json` is copied to `state.unreadable-*.json` first. `restore_history` checks
+  every step both ways with checked arithmetic and takes a history that branched past its save;
+  its cost counts steps and carets, measured before it's copied.
+- Stop (11, 12, 14): the server tells its route what Stop ends (every pane program, hosted or
+  not), and `ls` gives that with `running_known` and a `token`; `stop --expect=TOKEN` exits 6
+  when it changed. The server checks the token itself too (claude-2's ask): wire 1.25's
+  `Shutdown` has an optional `expect`, left out when empty so its frozen bytes don't change,
+  and the server answers `NotStopped { changed, why }` and stays when its stop set no longer
+  matches, or when its unsaved edits couldn't be kept; the CLI's own check stays for an older
+  server, which passes over the field. Before, a server that stayed for unkept edits closed the
+  connection and the CLI said "Stopped". Desktop's second press holds only while the token is the same, a failed
+  listing makes rows stale and inert, and a row whose facts are unknown asks. In a quit, Stop
+  agreed to holds for the jobs and windows it saw; Cancel or a failed save clears it, and Save
+  checks again before ending anything.
+- Wire 1.25 (still unlanded, so no new minor): `ClientMsg::Shutdown.expect`,
+  `ServerMsg::NotStopped`; the codec test round-trips a Shutdown with and without it.
+- Tests (each red on the old code): `edits_that_couldnt_be_written_keep_the_server_and_the_question`,
+  `two_windows_quitting_at_once_keep_the_edits_on_disk`,
+  `two_windows_quitting_at_once_with_a_job_leave_the_last_to_ask`,
+  `an_edit_in_a_file_opened_again_is_kept_not_the_one_thrown_away`,
+  `an_old_server_never_writes_over_a_newer_ones_edits`, `a_write_never_follows_a_link_left_beside_it`,
+  `a_failed_write_leaves_the_last_and_says_so`,
+  `a_change_on_disk_under_kept_edits_stays_a_conflict_across_restarts`,
+  `edits_to_a_file_moved_away_are_kept_until_it_comes_back`,
+  `a_kept_record_that_opens_no_tab_of_its_own_never_lands_in_another`,
+  `one_unreadable_history_never_takes_the_other_files_edits`,
+  `a_kept_state_that_cant_be_read_is_copied_before_its_written_over`,
+  `a_kept_history_with_a_step_out_of_place_is_refused_whichever_way_it_goes`,
+  `a_history_that_branched_past_its_save_comes_back`, `server_stop_ends_only_what_was_listed`,
+  `a_stop_waiting_to_be_confirmed_holds_only_while_its_server_is_as_shown`,
+  `a_stop_then_cancelled_is_asked_again_at_the_next_quit` (the server's own check and its
+  `NotStopped` red with them off, in `server_stop_ends_only_what_was_listed` and
+  `edits_that_couldnt_be_written_keep_the_server_and_the_question`),
+  `what_changed_while_the_save_question_was_open_is_asked_about`.
+- A test changed: `a_listing_reads_past_an_install_and_tolerates_an_older_server` said a server
+  that didn't give its windows had nothing to lose; that was point 12, and it now asks.
+  `a_machines_page_lists_its_servers_and_stops_one_only_after_saying_what_ends`: its stand-in
+  CLI lists as the old `ls` did, so the page rightly said it couldn't tell what runs; the
+  stand-in now says `running_known` and tokens, as `ls` does, and the test checks Stop passes
+  `--expect` with the row's token.
+
+Unverified: `a_file_whose_name_isnt_unicode_keeps_its_own_edits` returns early on macOS, whose
+file systems take only Unicode names, so only Linux runs it. An older server checks no token, so
+there only the CLI's check, the moment before it stops, stands. No machine crash was simulated; the syncs are as the code reads.
+Next: 13 and 15 once claude-life-noend lands.
+
+## 2026-12-20 · #107 after Codex's recheck: one writer for kept edits, Stop names exact work (claude-desk)
+
+Codex held 242d5c37 (`.handover/desk-107-recheck.md`, 15 points). All 15 are fixed here, each
+red first, mostly by making the model simpler rather than patching each case.
+- One writer (1-5, 7): `keep` is the only write of `state.json`. A tick skips it when the mark,
+  which names each editor, is unchanged; a release (a window letting go, `Shutdown`, Restart,
+  `finish`) always writes, and says Ok only once the bytes read back hold every unsaved tab's
+  whole text. A tab still loading or with no file can't be, so the quit keeps its question and
+  the server stays. The server's tick no longer gates keeping on `tick_mark`; the App's tick
+  keeps by its own mark and retries. Only a process that read the folder's kept edits writes:
+  `kept_generation` is None in a `--wait` editor, which never writes, and `kept_unread` blocks
+  writing (and keeping) when `state.json` can't be read or set aside. A damaged one, or one kept
+  for another folder, is renamed to `state.unreadable-*`/`state.other-*` before anything is
+  written. A write over any generation but its own is refused, the increment is checked, and a
+  write that failed after its rename finds its own bytes and carries on from them.
+  `durable::write` removes only a temp file it created.
+- Identity (8): `durable::read` opens no-follow inside a folder that isn't a link, and tells
+  missing from unreadable. `state.json` names its folder and the folder's dev/inode; another's
+  is set aside. A record whose `path_bytes` disagree with `path`, or whose path climbs out with
+  `..`, is kept aside, not opened. A file kept aside is put back only once it has loaded whole.
+- Leaving (6): a view that let go is latched (`leaving`) until removed, so a quit after a relay
+  is the last one, writing or asking; what a leaving window sends after its quit is dropped.
+- Conflicts (9): Reload and Save clear a conflict only once they succeed.
+- Stop (10-15): the route's facts carry `members`, each session by `local_id`, each view and
+  route window by id, and `ls`'s token covers them; it's empty where the server didn't say, and
+  such a server isn't stopped by token. Every CLI stop sends the token its question showed (or
+  `--expect`'s). The stopper reads the Welcome before sending `Shutdown`, and sends a token only
+  to a server of `STOP_CHECKED_SINCE` (1.25) or later; only `Bye` counts as gone, a timeout is
+  `Ending::Unanswered` (exit 5), and the server now says `Bye` to a greeting asker. A step-down
+  that keeps sessions refuses, naming them, while work runs in the server itself (15). Restart
+  keeps a refusal's reason and never force-ends a server that gave one; `restart`/`stop --json`
+  print each outcome, which Desktop shows. In a quit, the Stop scope is every session by
+  identity and the windows, captured when the question is drawn, checked again before acting
+  whatever is busy, and the question names shells at their prompt too. Desktop offers Stop only
+  on a row with a token and wraps the whole scope under its row with the folder in full.
+- Tests (red with each fix off, in one build with all off; the refusal branch on its own):
+  `letting_go_writes_the_edits_again_whatever_was_written_before`,
+  `a_file_still_loading_keeps_the_question`, `a_window_let_go_stays_let_go_until_its_gone`,
+  `a_step_down_never_ends_work_that_runs_in_the_server_itself`,
+  `an_editor_for_another_program_never_writes_the_folders_kept_edits`,
+  `a_kept_state_that_cant_be_read_is_never_written_over`,
+  `a_kept_state_at_the_last_generation_isnt_written_past`,
+  `a_write_that_failed_after_its_rename_is_carried_on_from`,
+  `kept_edits_are_put_back_only_in_their_own_folder_and_file`,
+  `a_linked_folder_or_file_is_never_read_or_written_through`,
+  `a_failed_reload_leaves_the_conflict`, `a_stop_agreed_to_covers_only_what_the_question_showed`,
+  `a_stop_goes_only_where_its_checked_and_only_a_goodbye_is_gone`,
+  `a_server_that_answers_and_stays_is_not_ended`, `a_refusal_is_said_in_the_servers_own_words`;
+  `server_stop_ends_only_what_was_listed` now also ends its helper and starts another of the same
+  name, and the old token is refused; `a_machines_page_lists_its_servers_and_stops_one_only_after_saying_what_ends`
+  checks the whole scope is drawn uncut, with long job names.
+- Tests changed: test Apps that keep state now restore first, as a window and a server do
+  (`project()` in app.rs, team.rs and agent_tab_tests, `reviewed()`, remote_tests' and
+  zoom_tests' helpers, the server tests' `core()`, the headless SIGTERM test, and
+  `pdf_tabs_come_back_in_the_next_run`); before, they wrote without having read, which is
+  what point 3 forbids. `edits_after_quit_s_don_t_save_are_kept`'s second run restores, so the
+  kept alpha.txt edit comes back and Don't Save throws it away with the rest; its assertions are
+  unchanged. `a_listing_reads_past_an_install_and_tolerates_an_older_server` now expects no token
+  for the old server instead of a question, since such a row can't be stopped from Desktop.
+  The machine page stand-in's calls carry `--json`.
+- Pictures: `harness/x scenes` gains `machine-servers-stop-dark`; the Stop scenes show the asked
+  row alone, running three jobs, so the wrapped scope and the whole card are in the picture. The
+  ui-expert's review moved the label 8 px closer under its row's words; air finds nothing new.
+
+Unverified: a crash between rename and folder sync wasn't simulated beyond the test hook. A
+server older than 1.25 can't be stopped by token: the CLI says to restart it first. Point 7 has no
+test of its own; the server's tick no longer decides whether to keep, so there's nothing left to
+confuse. Restarting with work that runs in the server itself is refused rather than asked.
+Next: merge int-039 once batch 9 lands, verify, and send the sha for batch 10.
+## 2026-12-20 · #107 r4, 2 and 3: a quit that can't keep the workspace, or no longer holds, stops nothing (claude-desk, for 0.40)
+
+From Codex's fourth look (`.claude/worktrees/codex-open/.handover/desk-107-r4-review.md`). Finding 1 (a moved folder
+stops live sessions) lands through noend, as claude-2 decided, and is checked after #107 rebases on int-040.
+
+- 2: a server's window whose Quit couldn't put what it leaves on disk fell through to `quit_now`, which stopped
+  every session, shells at their prompt included. `detach_served` now says why it didn't let go (`LetGo`). With
+  unsaved files the Save question comes first, as before. With none, and after that question, the window stays,
+  stops nothing and says "Didn't quit: …". After a Save question with a write that works, a server's window lets
+  the workspace go rather than quit and stop prompt shells.
+- 3: a Stop was carried out twice. The App's `quit_now` stopped everything, then `settle_quit` called
+  `release(false)`, which stopped the whole dock again, including an agent the route joined in between. A write that
+  failed came after the first stop, and the quit stayed set, so each later step stopped again. Now a served App
+  (`App::served`, set by `Core::new`) only notes what runs when it quits (`quit_members`). `settle_quit` writes
+  first, looks again, and stops once (`stop_for_quit`) only if what runs is unchanged. Otherwise it lets the quit
+  go (`quit_let_go`), tells the windows Cancelled and says why. `release` writes before it stops too, so a checked
+  CLI Shutdown whose write fails ends nothing.
+- Tests, red first: `a_served_quit_whose_write_fails_stops_nothing` (it quit),
+  `a_stop_never_stops_what_came_after_it_was_agreed` (the server ended, stopping the joined agent),
+  `a_stop_that_cant_keep_the_workspace_stops_nothing_and_is_let_go` (the job was stopped).
+- Unverified: Linux. Not done here: r4 4-7 and the hardening points, which come next.
+
+## 2026-12-20 · #107 fourth round after Codex's deciding review: one exit, ids, Stop by token (claude-desk)
+
+Codex held 5b0959a5 (`.handover/desk-107-r3-review.md`, 9 points and the hardening). Each is
+fixed here, red first, by five rules rather than cases:
+- (A) One exit (1, 2): `Core::leave` is how a server ends, whatever asks: a stop, a step down,
+  SIGTERM, its route letting go, its folder gone, a bridge's last client. It ends only once
+  `finish` wrote what it holds (`finish_said`), and with sessions kept, only when nothing runs in
+  the server itself; `Bye` goes only then. Otherwise it stays, says why once, and the headless
+  loop and the bridge ask again a second later. `end` no longer finishes or ignores a failure;
+  `settle_quit` answers Cancelled when the release fails. While edits aren't on disk, or a tab
+  can't be written whole, `running()` holds, so the route doesn't idle it out. route.rs's
+  `retire` signals only a broker its peer check names as one from before servers
+  (`retire_how`); a server that stays, or doesn't answer, is left running.
+  Found by the verify's guard, which ended two servers the pty tests left behind: one with an
+  idle ACP agent of its own after its folder went, now ended with the rest of what's idle
+  (`leave` without keeping sessions on that path), and one whose `state.json` a local window
+  had written since, which could never write its own: a process now keeps its copy beside
+  another's, `state.ours-*`, says where, and goes.
+- (B) A failed write latches (3): `kept_state` is the mark of the last write that reached the
+  disk, cleared by any failure, so an unchanged tick writes again rather than clear `unkept`.
+- (C) Ids, not generations (4, 5 and the post-rename retry): each copy of `state.json` has a
+  random id (`durable::fresh_id`). A write goes only over the copy whose id this process last
+  read or wrote, or none, checked under the lock; one unconfirmed past its rename keeps its id
+  as pending, and the copy is its own next time. `restore_state` reads and moves a damaged or
+  foreign copy aside under one lock. The folder's name and identity are taken when it's opened
+  (`kept_root`), not at write time. Whose a copy is is read on its own (`KeptOwner::read`): a
+  malformed owner is no one's to open here, and a wholly unreadable file is put aside as
+  unreadable. A non-UTF-8 root compares as it's written. `durable::read` opens with
+  O_NONBLOCK and reads only a plain file, so a pipe there is never waited on.
+- (D) Frozen once leaving (9): once a view lets go or the last quit is decided (`app.quit`),
+  `take` drops every message but a connection's upkeep, `Act` and the state route included.
+- (E) Stop by token (6, 7, 8): each window is told what Stop ends and its token
+  (`QuitState.ends`/`stop`; the scope now names the other views by id). Desktop's question lists
+  it per workspace, records each token at confirm, and sends `StopShown(token)`; a Stop with no
+  token, or the chord, asks in the workspace unless nothing would end (`quit_choosing`). A token
+  that no longer matches is refused and said. A Stop that lapsed asks again if something is
+  busy, and with nothing busy quits nothing (`stop_lapsed`, `after_lapse`), in `run` and in
+  `quit_decided`. A tokenless `Shutdown` with `keep_sessions: false` is refused (`NotStopped`).
+  Desktop's system quit, with work that can't be kept, asks a person and replies no. The CLI's
+  question names the windows it closes and asks for them alone. The route is told which
+  windows with how many (`tell_showing` calls `tell_jobs`, both leaving out windows gone), so a
+  listing between ticks names what it counts.
+- Tests (each red against stubs first): `a_server_never_ends_with_edits_it_couldnt_keep` (a real
+  headless loop in a child: route letting go and folder gone, 3 s each, no `Bye` until the write
+  can be made), `a_server_that_stays_is_never_signalled_away`,
+  `a_failed_write_is_tried_again_until_one_is_on_disk`, `kept_states_are_told_apart_by_who_wrote_them`
+  (replaces `a_kept_state_at_the_last_generation_isnt_written_past`),
+  `a_write_unconfirmed_after_its_rename_is_known_again_as_its_own`,
+  `kept_edits_go_back_only_to_the_folder_they_were_made_in`,
+  `a_pipe_in_place_of_the_kept_state_is_never_waited_on`, `an_edit_sent_after_a_quit_is_never_made`,
+  `a_stop_from_desktop_ends_only_what_it_showed`, `a_stop_that_names_nothing_ends_nothing`,
+  `a_stop_agreed_to_is_dropped_when_what_runs_changed_though_nothing_is_busy`,
+  `the_stop_question_names_the_windows_too`, `desktop_stops_only_what_its_question_named`.
+- Tests changed: the stopper in `edits_that_couldnt_be_written_keep_the_server_and_the_question`
+  and `a_file_still_loading_keeps_the_question`, and the stop case of
+  `letting_go_writes_the_edits_again_whatever_was_written_before`, step down
+  (`keep_sessions: true`), since a stop must name what it ends. `pty_detach_and_attach_keeps_unsaved_edits_and_the_agent_running`
+  ends with `cellix server stop --yes`, by token, instead of a tokenless `Shutdown`.
+  `desktop_quit_refuses_to_leave_an_unhosted_job` stops by the token it was shown.
+  `kept_states_are_told_apart_by_who_wrote_them` now expects A's copy beside B's, not a refusal,
+  and so does round one's `an_old_server_never_writes_over_a_newer_ones_edits`: the newer copy
+  is still never written over. Two of my
+  new tests were corrected before they first passed: the headless one expected the typed text
+  in the wrong order, and the Desktop server test's "window replaced" step became "a window
+  gone since it was shown", since with another window staying a Stop only lets this one go.
+- Pictures: the quit scenes' stand-ins say what Stop ends (`pretend_stop`, scenes only), one
+  long enough to wrap. Following the ui-expert, Desktop's question sets it apart in a tinted
+  block headed "Stop and Quit ends", each workspace's row with its jobs one to a line beneath,
+  in place of the plain list of workspaces; air finds nothing. Its optional points are left:
+  commands in monospace, and the paragraph's "Stop and Quit ends them", which the block repeats.
+
+Unverified: a linked ancestor or a parent swapped under the state folder is still outside the
+checks (the bytes stay). Desktop's PTY path has no token to send: its Stop asks in the workspace
+when something runs. Left to #116, which reworks Restart: legacy Restart's EOF counted as gone,
+its fallthrough on Unanswered, and listing hosts in the forced-restart warning.
+Next: Codex looks again.
 ## 2026-12-19 · #108 after Codex's review: labels only, a window counted once, wide names
 
 Done (Codex's batch 9 review of #108, the four the lead asked for, each red first):
@@ -6236,6 +6511,28 @@ Next: redo the merge onto claude-life's final restart branch.
 - Test: `desktop_state_window_shows_a_programs_picture_once_its_bitmap_comes`, against a fake server. A shell's screen with a picture placed shows nothing there until its bitmap comes alone, then shows its pixels, and drops it once the server forgets it. Red first: the picture was drawn with no pixels before its bitmap. With only the redraw removed, the picture never showed.
 - Merged claude-state at 998cdf66 for this (4d5a469a), which also brings 1.31 highlighting. It is queued for int-040.
 - Unverified: a real program's picture in Desktop's state window. The test's server is a fake, and no scene shows a program with a picture yet.
+
+## 2026-12-20 · #107 merged with int-040: its wire additions move to 1.34 (claude-desk, for 0.40)
+
+#107 is 0.40 now, so claude-desk-107 takes int-040 (d58c79c7) before its r4 fixes. On int-040,
+wire 1.25 is #108's, and a server of 1.25 to 1.32 would pass over `Shutdown.expect` and stop
+whatever runs. So `Shutdown.expect`, `NotStopped`, `StopShown` and `QuitState`'s `ends` and `stop`
+are now 1.34 (`MINOR` 34, `STOP_CHECKED_SINCE` 34; 1.33 is claude-state's, as claude-2 said), and
+`wire-1.34.bin` is blessed. The ledger keeps every entry of both. No code of int-040 used what
+#107 changed (`Shutdown`, `QuitState` as `Copy`, the quit paths), so nothing else moved.
+Unverified: when claude-state's 1.33 lands, `MINOR` and the golden replays need joining by hand.
+
+## 2026-12-20 · #107 r4, 4: a press in Desktop answers the list it was pressed on (claude-desk, for 0.40)
+
+Codex's fourth look at #107, 4: Desktop takes in a workspace's summary before it draws, so a
+release landing in the update that brought a new list of the same height was taken as a Stop of
+the new list, with its token, before the person had seen it. Desktop now keeps the close question
+as it was last drawn (`Closing::seen`: each workspace's Stop list and token, and which answers and
+notes it shows), and a Stop or Keep Running counts only when the question it would answer is
+that one; otherwise the new one is drawn and the press dropped. The tokens a Stop sends are
+the seen question's. Test: `a_press_answers_only_the_list_already_drawn` (red with the check
+off: a press on claude-1's list stopped codex-2's, t2). No pixels change, so no scenes.
+Unverified: only pointer presses were tried; the dialog's buttons have no keys of their own.
 
 ## 2026-12-20 · A state window's palette opens agents and terminals (#115, claude-dstate's Desktop tests)
 
@@ -6470,6 +6767,75 @@ Codex closed the waiting rerun (quitting, proof, the deadline) and points 2 to 4
   - `the_palette_starts_a_terminal_in_a_window_with_no_file` (server, through the codec): an empty workspace's palette shows "Agent: Open Codex", and New Terminal starts a program the side pane shows. Red with the server's old refusal: no side pane came.
 - No wire change: `Action::Command` on the shell was in 1.16's shape already, only refused. An older server says it works on a file.
 - Unverified: claude-dstate's two Desktop tests on the state route; I'm handing them back to claude-dstate.
+
+## 2026-12-21 · claude-desk-107 takes int-040 at bca7386c: #107 stays at wire 1.34 over claude-state's 1.33 (claude-desk, for 0.40)
+
+int-040 now speaks 1.33 (claude-state's pointer and OpenFrom), so #107 keeps `MINOR` 34 and
+`STOP_CHECKED_SINCE` 34, `wire-1.34.bin` is blessed again over the new bytes, and 1.33 is
+replayed with the others. Batch 10's dialogs take no letter for what loses work, so
+`an_edit_in_a_file_opened_again_is_kept_not_the_one_thrown_away` presses Don't Save where it's
+drawn instead of typing `n`.
+
+## 2026-12-21 · A task called "Browser" is a task, not the browser (claude-desk, #107 r4, 5)
+
+A tab was the browser when its name was "Browser", so a task the person named so ran as the
+browser: left out of what Stop and Quit list and of the agents here, never held, closed by the
+next page opened and closing the browser when run again. The flag now comes from how a tab is
+started (`Session::start_browser`, `App::start_browser`); the task keeps its name everywhere, and
+only its tab's id differs. `a_task_called_browser_opens_beside_the_browser_and_keeps_its_name`
+opens both side by side.
+
+## 2026-12-21 · A system quit asks before stopping an unhosted shell it named (claude-desk, #107 r4, 5)
+
+Desktop asked on a quit from the system only where a job ran that couldn't be kept, so a
+workspace whose only program was a prompt shell with no host, neither a job nor keepable, was
+stopped with the token of a list no one saw. Now whatever a live workspace names for Stop to
+end, with nothing kept, makes the quit ask a person and tell the system no; a workspace naming
+nothing, and a companion terminal, still end unasked, so logout never waits on a dialog
+(claude-2's answer, option (a)). `a_system_quit_asks_before_stopping_an_unhosted_shell_it_named`.
+Next: r4 6 and 7.
+
+## 2026-12-21 · An older Cellix's kept edits are never written over unread (claude-desk, #107 r4, 6)
+
+A process that found no `state.json`, or one with no id, took any copy with no id for its own,
+so a copy 0.38.3 wrote in between, unsaved text and all, was written over with no copy beside
+it. What a process last read or wrote is now one of none, an id, or, for a copy with no id, its
+bytes (length and hash): something where it found nothing is another's, and an id-less copy
+counts as its own only while its bytes are the same, so an upgraded folder is still written
+over. `a_copy_an_older_cellix_wrote_is_never_written_over_unread`. Not addressed: two current
+writers on a system without the Unix lock (Windows, paused), and 0.38.3 writing over a newer
+copy, which only it could change.
+
+## 2026-12-21 · An in-process server writes its edits when its terminal goes (claude-desk, #107 r4, 7)
+
+A terminal with `CELLIX_SERVER=inproc` let its server go by telling it to keep its sessions and
+stepping it once. A program of the server's own makes that refuse before anything is written,
+and the core was dropped all the same, so the last edits were lost and the terminal said Ok.
+Now, where the server hasn't ended after that step, the window has it write what it holds
+(`finish_said`), and a write that fails comes back as the terminal's error.
+`an_in_process_server_writes_its_edits_when_its_terminal_goes`. Left as it was: the workspace
+list dropping a local workspace whose `finish` failed after Quit, since a local Quit has the
+person settle unsaved files first, so only the tab layout is at stake there.
+
+## 2026-12-21 · Edits kept beside another's copy are said when the folder opens (claude-desk, #107 hardening)
+
+A release that found another Cellix had written `state.json` since put its own copy beside it,
+`state.ours-*.json`, and said so only in the window's message, which a server ending at once
+never drew: the bytes were safe but no one would know where. Reading the folder's state now
+lists each copy beside, oldest first, in the note it shows, every time until the file is moved.
+`edits_kept_beside_another_copy_are_said_when_the_folder_opens`. Next: the retire hardening.
+
+## 2026-12-21 · An upgrade never signals a server that agreed to step down (claude-desk, #107 hardening)
+
+An upgrade's retire asked an outdated server to step down and, where it said yes but hadn't
+ended within the start time, sent it SIGTERM by process id, unchecked: a race with the id's
+reuse that 0.38.3 had too. That fallback is gone; only a broker from before servers, named by
+its peer check, is ever signalled, and the window started next waits for the route as for any
+starting server. Unverified by a test: the path runs only on Linux, where `/proc` names a
+program an upgrade took, and the race needs an id reused within seconds;
+`a_server_that_stays_is_never_signalled_away` still holds the decision, and the Linux
+`a_window_replaces_a_broker_whose_program_an_upgrade_took` the replacement. Next: merge int-040
+and send the #107 tip.
 
 ## 2026-12-21 · Audits: failures, layout and axe (#117, 0.40, wire 1.36)
 
@@ -6730,6 +7096,34 @@ Done:
 - `Pane` now keeps a `Pace` (reach, where it last asked, which way, least room), and the `Pace` names its document. `wanted()` uses it only in that document. `pace()` starts it afresh for another document and on a fresh ask (a first ask, or a view past everything asked).
 - Tests, both red on 9822c3af's `pane.rs`: `a_jump_far_away_asks_for_a_screen_either_side` now outruns the link first and then jumps (60 lines asked before the fix, at most 21 now); `a_pane_looks_ahead_in_each_document_by_its_own_pace` outruns the link in A at the pane, then shows B (94..154 before the fix, 94..112 now). A first version switched with Ctrl+Tab, but the window lets B go while A shows, so B's next ask was fresh and didn't test the per-document state.
 - The trace: notch 239 B plain, 39 B remote amortized (50 at HEAD before #111, 46 after 9822c3af). Desktop's wheel run is unchanged: 100 ms waits 8 frames at the start, at most 159 ms; 300 ms waits 22 frames in one stretch, at most 765 ms; none after the ramp.
+## 2026-12-21 · Merge int-040 (6376d0b7) into #107 (claude-desk)
+
+int-040 batch 9, with 0.39's 11a and 11b and noend. The wire is at 1.35: 1.34 stays #107's
+(`STOP_CHECKED_SINCE` 34) and int-040's 1.35 golden, blessed again here, needed no change.
+noend's rule that Cellix ends no session by itself meets #107's that a server never leaves
+with edits unwritten: once its folder went, the server ends nothing, and goes only when
+nothing runs, the folder is still gone and `Core::leave` with sessions kept lets it, which
+closes Codex's r4 1 (a moved folder stopped a shell and a waiting agent). The route letting
+go waits for what ends with the server (noend) and then for `Core::leave` (#107). What an
+earlier Cellix left runs on, so it's out of what Stop names, its members and its token, and out
+of the shells Stop says it also closes; `cellix server stop` says it runs on after the stop
+#107 checks. A task's tab is found by the id it started with (int-040); a closing one called
+Browser is never the browser's, and `a_task_called_browser_opens_beside_the_browser_and_keeps_its_name`
+answers the question a running task's rerun now asks. Two of int-040's tests send what #107
+changed: Desktop's Stop carries the token of the list it showed, and `Shutdown` its `expect`.
+
+## 2026-12-21 · A Stop's token is its server's and names windows by who they are (claude-desk, #107 r4, 4)
+
+The second half of Codex's r4 4: the token Desktop sends back hashed session ids, which start
+again with each server, and only counted the windows elsewhere. A server started again with the
+same first job and counts, while an earlier tab waited for Save, gave the same token, and a
+window replaced by another at the same count changed nothing. Each App now makes a value of its
+own as it starts, part of every token, and the broker's `windows` answer carries a name for the
+windows it counts, made of its start, its process and their ids, which `Showing` as an older
+Cellix reads it passes over. `a_stop_token_never_stands_for_another_server_or_window`,
+`windows_are_named_by_who_they_are_not_how_many`. A broker before this one names none, so a
+window replaced behind it is still counted only.
+
 ## 2026-12-21 · The language server's words in a state window's suggestions (claude-state)
 
 - A state window's list had the words of open files, keywords and keys, but not the language server's, which a frame's list ranks in when it answers.
@@ -6763,6 +7157,10 @@ Done:
 - A jump only moves the view: the window asks for the lines there as it does for the wheel's, and claude-dstate's pacing (#111) reads a jump past all asked as fresh.
 - Tests: `a_press_and_drag_on_the_scrollbar_scroll_through_the_file` (the window; ledger `state-window-scrollbar-press`) and `a_press_on_a_state_windows_scrollbar_brings_that_part_of_the_file` (server, a 3000-line file; ledger `state-server-scrollbar-press`), both red with the press's arm off.
 - No tour scene: nothing drawn changed, and a tour step names a place by its words, which a scrollbar has none of.
+## 2026-12-21 · Merge int-040 batch 10 (704cecf9) into #107 (claude-desk)
+
+The state window's Replace, #149 part 2 and the browser's audits, at wire 1.39. 1.34 stays
+#107's; the golden replays keep both sides' versions. No other conflict.
 ## 2026-12-19 · A restart never ends what can't move unasked (Codex's restart review, 3)
 
 - `cellix server restart` keeping sessions ended an ACP agent's conversation and any program in a terminal no host holds, with no word: both run in the server itself. Now the server stays and answers `Staying{ending}` (wire 1.29, after #139's 1.28 in batch 11b; golden file added) naming them in the person's words; the CLI asks on a terminal or exits 6 with `{"ending":[…]}`, and `--anyway` (`Shutdown.end_unheld`) restarts, ending them. Desktop asks "Restart {name}'s server?" ("Claude Code’s conversation and the shell in Terminal 2 can’t move to the new server, so restarting ends them. Everything else moves.") with Restart Anyway in red and Cancel the default, Return answering Cancel; ui-expert reviewed it. A browser isn't named: it has nothing worth keeping.
@@ -7293,3 +7691,530 @@ Next: the client's own side (its stop gives up on a terminal nobody reads, keepi
 - int-040's batch 12 and main at d3d14c94. By hand: app.rs, server.rs, harness/x, the ledger entry by entry; Review's presses and buttons-drawn moved beside its drawing in cellix-components (claude-surfaces), and so did To-dos' row presses and folded sub-tasks (claude-panels).
 - Eight Desktop features of 0.40 had no `"where": "desktop"`; the label check added in 0.39.2 found them.
 - Known: 0.39.2's to-do tests can't pass on the state route, since a state window doesn't draw the To-dos list yet (#134), as batch 12's own can't.
+
+## 2026-12-22 · Brackets and quotes pair in a state window (claude-state)
+
+- A #134 gap from claude-gate's list (`brackets_close_and_step_over`, `a_selection_is_wrapped_in_quotes`, `backspace_removes_an_empty_pair`): a state window typed brackets and quotes as plain letters. Now they close, wrap a selection, step over a closing one already there, and Backspace takes an empty pair, as `Editor::type_char` and `backspace` do. In `window/typing.rs`; `edit_placing` now takes the selection to leave inside what was put in.
+- Test `brackets_and_quotes_close_wrap_and_step_over_as_typed` (ledger `state-brackets-close`), red before. No tour: nothing is drawn differently.
+- The first verify failed `suggestions_are_ranked_by_the_server_from_every_open_file_and_a_papers_keys`: `\ref{` typed in a paper got a closing brace. The test was right: a frame opens a `.tex` as a page, and `Editor::type_char` pairs only off a page, so there the brace stays open while the labels are offered and after one is picked. The window now types a page's brackets and quotes as themselves, by `cellix_core::PAGE_EXTENSIONS` (which `Dialect::of` now keeps to, and `every_page_extension_has_a_dialect` holds in step). Both routes now assert the brace in the test: `references_and_citations_complete_inside_their_braces` on frames, the suggestions test on the state route (open, picked, then a `}` typed by hand isn't doubled).
+- Unverified: a wrap over a selection whose middle isn't held types over it rather than waiting for its lines. A page of definitions or a large page, which frames open as code and pair in, isn't paired in a state window.
+- Next: #153's foot once the bar-end fix is in int-040; otherwise more #134 gaps off the bar.
+
+## 2026-12-22 · The App suite's state route keeps the rows under the App (claude-state, #134)
+
+- Cause (d) of the state-route gaps: 12 `workspaces::tests` panicked in `Grid::row` (3000 past 2900) because `Window::draw` makes its grid the window's size, and the harness handed it the workspaces' grid, a row taller with their bar under the App. `Route::draw` now draws the window into the App's rows of a taller grid and leaves the rest.
+- Test `an_app_on_the_state_route_draws_only_its_own_rows_of_a_taller_grid` (ledger `state-harness-keeps-rows-under-the-app`), red first (the grid came back 60 × 10 for 60 × 11). With `CELLIX_APP_ROUTE=state`, `workspaces::tests` now has no panic: 17 pass, 23 fail on the bar, the foot and the folder finder (claude-desk's group 11, and the foot of my #153).
+- Next: cause (b), the App's own caret moves followed by the window's on the state route; then Go to Line.
+
+## 2026-12-22 · An App test's command goes through the window's own on the state route (claude-state, #134)
+
+- Cause (b): a test that ran a command on the App (`app.run(Command::Move(..))`) and then typed through the window typed where the window's caret had been, since the window keeps its own. A test's `app.run` on the state route is now done by the window (`Window::command`), as a person's key or palette pick is, and one the window has no way to do fails the test, as the gap it is: the lead ruled against mirroring the App's moves into the window, since the product has no such mirror. What the App runs itself, for the server's actions or an agent's tools, stays on the App (`App::run_here`).
+- Cause (c), in part: `app.selected_text()` reads the window's selection, read-only, as the window holds it; (f) what the window copies lands in `outgoing_clipboard`. The harness's doc comment lists what crosses and why, so nothing more is added lightly.
+- Tests `an_app_tests_command_takes_the_windows_own_path_on_the_state_route` (red first twice: the quote went in at the start of the line, and "b    a" for "    ab" for a move before the first draw) and `a_command_a_state_window_lacks_fails_an_app_test_on_the_state_route`; ledger `state-harness-runs-through-the-window`.
+- Unverified: not yet run after the rework (machine held for 0.39.0's release verify).
+
+## 2026-12-22 · The App suite's state route attaches as a window of this version (claude-state, #134)
+
+- A cause the 19 December list didn't name: the harness attached its window as the oldest state client, so the server refused Find, suggestions, replacing, opening by name and the rest ("Not something this server does"). `state::Link::for_minor` now sets what each minor added, for the server at a client's hello and for the harness at `cellix_wire::MINOR`.
+- Test `the_app_suites_state_route_attaches_as_a_window_of_this_version` (ledger `state-harness-attaches-current`), red first (the refusal on the status row).
+- With (d), the first form of (b) and this, 12 of my 120 Editor and Terminal gaps pass on the state route, from 4. Most of the rest are: tests reading the App's own selection or overlay where the window keeps its own (double click, Find's selection, Ctrl+D, Ctrl+J, Find over a terminal); pages, papers, notebooks and tables, which aren't on the state route (Documents); the window's clipboard, which the harness drops; and the window's status row, minimap, guides, breadcrumbs and blink, which the window doesn't draw yet.
+
+## 2026-12-22 · A Settings press acts on the row that was painted (claude-state, #134, wire 1.43)
+
+- A breach of the painted-press rule found by reading for #134: several Settings presses named a row by its place in a list another window can change, and the server acted on its list as it stood. Another window deleting a layout made this one's Delete take the layout after it, at once; Default agent could pick the runner after the one shown; Install could install a server another window had just installed. The frame route had the same race.
+- Wire 1.43: the window sends the revision of the list it painted (`Shown::revision`, per list, FNV-1a of the rows' identities); the server checks it against the live list the press acts on (the library on disk, the person's runners, the machine's servers), since a view's page is refreshed only when it opens or the view changes it, so a check against the page agreed with a stale paint. A mismatch does nothing, takes the lists again and says "… changed since they were drawn. Choose again". A peer from before 1.43 sends or takes no such press. The frame route checks against what its page last drew. golden `wire-1.43.bin` blessed: only the minor's bytes differ from 1.42's.
+- Tests, each red first: `a_layouts_delete_in_a_state_window_acts_on_the_layout_it_painted` (two state windows; Two deleted for One), `a_window_before_checked_rows_has_its_row_presses_refused`, `a_layouts_delete_acts_on_the_layout_painted_there`, `a_default_agent_pick_acts_on_the_runner_painted_there` (Beta made default for Alpha), `install_acts_on_the_server_as_painted` (installed again).
+- From the lead's review before its verify: the words say "changed since they were drawn, so nothing was done" (the second part from the ui-expert's review, the lead's yes), since an agent or the app may have changed the list as well as another window; below 1.43 each end says what to do (restart the workspace, or update Cellix where the window runs), tested both ways (`a_window_on_an_older_workspace_sends_no_row_press_and_says_what_to_do`); and a layout's Delete, which deleted at once, asks first, naming it, and deletes by name (`layout_settings_rename_delete_and_start_new_workspaces` now answers it, Cancel first).
+- Not done here: Remove Agent and Rename Layout still act by place after their question or prompt; they go with the frame route's medium cases (6 to 11 of the list sent to the lead).
+- Tour scenes `108-state-layout-delete` (dark and light), `108-frame-layout-delete` and `108-frame-layout-changed`, at Settings filtered by typing "layout" (a state window has no Manage Layouts yet, #173). The refusal is pictured on frames only: a state window is sent the new list as soon as the file changes and redraws without the row before a press comes, so its refusal is too narrow a race to picture; the server's tests hold the paint. The ui-expert's review: the question's words, button order and padding are right; its Delete was a grey button where the row's is red, so `Choice::DeleteLayout` now counts as destroying and its Delete is drawn in the error colour on both routes (both tests check it, red first). Being every dialog's, not this one's: nothing dims the page under a dialog, so the air check finds rows cut at its edge, and the dialog stands off the pane's middle. The lead put them to the person on the canvas (boards DialogToday and DialogScrim, dark and light: a scrim over the window and the dialog centred on the pane); the air baseline is unchanged.
+- Retaken after the colour change and the new words: all four scenes came; the state question's Delete is red, and the frame's row says the new words. Air: nine findings, all rows cut under the dialog (the every-dialog matter above), the baseline unchanged. After the words changed, the whole cellix-wire crate and 149 targeted tests (layout, Settings, state) passed.
+
+## 2026-12-22 · A menu, question or prompt acts on what it was opened on (claude-state, #134)
+
+- The frame route's medium cases from the reading for #134 (6 to 11 of the list sent to the lead): what stays open after a press named its row by place in a list that can change meanwhile, and acted on whatever had the place by the time it was answered. Each now names what it was opened on by what it is, and does nothing once that's gone, saying so ("… meanwhile, so nothing was done.").
+- 6: a spelling fix and a language server's fix carry the document's editor and revision (`MenuAction::Fix`, `App::code_actions_on`, taken when the fixes are asked for): an agent's edit reloaded while the menu was open put the word in the middle of another, and the server's lines and columns into the wrong line. Now: "The file changed since the menu opened, so nothing was done. Open the menu again."
+- 7: a file tab's Close and Close Others carry the tab's editor, or the Task page (`menu::TabOf`): another window closing a tab before it made Close take the one after.
+- 8 and 9: a side pane tab's menu (Open Transcript, Rename, Split, Move to Machine, Review Changes, Move to This Machine, Close Tab) and the Rename prompt carry the session's number (`menu::SessionOf`): a tab before it ending made Rename name the next tab and Close Tab ask about it, or index past the end.
+- 10: a reply's menu, its Delete question and its Edit carry the reply's place, author, time and words (`threads::ReplyOf`), found where it moved to: Delete took the next reply, and the edit was saved over another or lost. A reply that went while its words were being changed isn't saved; the words stay in the box with the status saying why.
+- 11 and Rename Layout: Remove's answer and Rename's new name go by the name asked about (`Choice::RemoveAgent(String)`, `PromptAction::RenameLayout(String)`), as Delete does since 1.43's Settings work.
+- Tests, each red first, for the reason named: `a_spelling_fix_does_nothing_once_the_file_changed_under_its_menu` (the word went into "sentence"), `a_quick_fix_does_nothing_once_the_file_changed_since_it_was_asked_for` (the fix landed on the moved line), `a_tabs_menu_closes_the_tab_it_was_opened_on_after_another_closes` (gamma closed for beta), `a_tabs_menu_and_its_rename_keep_to_their_tab_when_one_before_it_closes` (three renamed for two), `a_replys_delete_and_edit_keep_to_their_reply_when_one_before_it_goes` (the edit not saved), `remove_agent_removes_the_agent_it_asked_about` (Gamma removed for Beta), `a_layouts_rename_names_the_layout_it_asked_for` (nothing renamed). The side pane test's Close Tab half was added after its first run, and seen red on its own afterwards with the old close by place put back in: "index out of bounds: the len is 2 but the index is 2". 269 targeted tests passed (replies, the side pane's tabs, fixes, tab menus, layouts, Settings, handoff, transcripts, and the server's); Clippy on the crate is clean.
+- Not done here: the state route's own presses of these (#173, 0.41). No tour scenes: nothing drawn changed but the status line's words.
+
+## 2026-12-22 · Moves by word and to the ends in a state window (claude-state, #134)
+
+- The first of the no-wire editor list: Ctrl+Left and Right, Ctrl+Home and End, with Shift selecting, did nothing in a state window (its key routing found no command for them). `Window::move_far` (`state/window/moves.rs`) does them as the frame route's `Motion` does, with `cellix_core::is_word`, across line ends. The far end's lines come as the view reaches them: Ctrl+End's column is the last line's end once it's held (`Pane::clamp`), and a word move stops at a line's edge where the next line isn't held.
+- Test, red first (the caret stayed at the start for every press): `ctrl_arrows_go_by_word_and_ctrl_home_and_end_to_the_ends`, answering the window's watch as the server would. 91 state window tests pass, and Clippy on cellix-components is clean. `a_command_a_state_window_lacks_fails_an_app_test_on_the_state_route` (c2's) used a word move as the command a state window lacks; it now uses Select the Next Match (Ctrl+D, #192), which still is.
+- Not done here: Home goes to column 0 in a state window where the frame's goes to the indent first. No tour scenes: nothing drawn changed.
+- Next: Go to Line, which needs the frame's prompt drawn by `cellix_components` too.
+
+## 2026-12-22 · Tests can't reach the person's own Cellix: every test build stands in a home of its own (#166)
+
+Why: test runs outside harness/x reached the person's real Cellix twice in a day. With only TMPDIR set, a PTY test reopening recent folders started debug brokers for their real projects, took the routes, and overwrote ide.json, state.json, recent.json and slow-frames.log. A lib test starting a Claude-like agent rewrote ~/.local/share/cellix/claude-code, which their Claude Code loads (claude-browser's test binary, 10:46, HOME the person's; the launch writes the plugin where Claude Code's settings don't load it already). `harness/x snapshot` ran with the real cache and home. A rule didn't hold, so this makes it impossible.
+
+Done:
+- `crates/test_env.rs`, included in every test binary: each crate's lib, the cellix binary, every integration test file, Desktop's lib and main (vendored cellix-crossterm aside). Run by the loader before `main`, it gives the whole process a home, cache (also TMPDIR), data, config and state folder under /tmp, so whatever a test starts, by any path, inherits them. Cargo's and rustup's homes and Git's identity stay the person's. CELLIX_AGENT, CELLIX_NAME, CELLIX_HELD, CELLIX_DESKTOP_PIXELS, TERMINAL_BROWSER_TERMINAL_SOCKET, CLAUDE_CONFIG_DIR and CODEX_HOME are taken away. A run's own cache under /tmp, as harness/x gives, is kept; a folder it made itself goes as it exits.
+- `every_test_build_stands_in_a_home_of_its_own` fails on a test binary that leaves the file out; `this_test_build_stands_in_a_home_of_its_own` runs in each.
+- Fail loudly, as claude-5 asked rather than skip the install under test: `kept_apart_in_tests` panics in a test build that would keep anything outside /tmp at the sessions folder (recent.json, ide.json, state.json, sockets), the plugin writes, Claude Code's (or Codex's, Gemini's) settings and Cellix's own settings home. The system's per-user temporary folder doesn't count: the person's Cellix keeps agents' sockets there.
+- The guard gives a job that runs tests, a test binary or an example (named anywhere in its command, as `sh -c` runs one) the same stand-in, which covers doctests and examples; a job over memory now gets KILL at once, and one stopped for its time TERM and up to 5 s for what it started to end.
+- `harness/live/leftovers.py`: a TERM runs a script's cleanup (perf.py's stopped run had skipped its `finally`, leaving a server and five hosts for days), and the tour ends the hosts of every cache it gave a scene once that cache has gone, and of all at its end (the layout and Find scenes' own TemporaryDirectory caches left twenty hosts). Hosts are ended by both /tmp and /private/tmp paths.
+- `harness/x snapshot` runs in its own cache. AGENTS.md says it.
+- The unreachable host (socket folder gone) is #132's: its description has the case and the two options.
+
+Red first:
+- Rust, one build with the constructor emptied, the check a no-op and mux.rs's include taken out: the four new tests failed, each on its own line; green after.
+- The guard's new tests on int-040's guard.sh: five failed (no stand-in for `cargo test`, test binaries and examples, no kept run cache, TERM with 2 s, TERM before KILL over memory); the sixth, a job running no tests keeps its environment, passes on both. The first green found a real gap, a test binary named inside `sh -c`, now covered. The whole reap suite passes, 56 tests.
+- leftovers with its two parts made no-ops: the given-cache and TERM tests failed; green after.
+- Green: the cellix lib, 2150 tests, ran in the stand-in home with one failure, which wasn't a leak: `a_headless_server_saves_edits_and_says_goodbye_on_sigterm` runs its own binary again with a home it chose, and the constructor stood in another over it. A test binary started by a test (the marker already set) now keeps what that test gave it; that test and the four new ones pass, and cellix-agent's 97 and cellix-review's 144 lib tests too.
+
+On int-040 3e35c09b: batch 12's two new test binaries, cellix-review's `helpers_end` and Desktop's `launch`, stand in it too; both pass there, and so do `every_test_build_stands_in_a_home_of_its_own` and Desktop's recovery tests (#186).
+
+Unverified: the integration tests (pty, cli, hold, server, mcp and the rest) and Desktop's in the stand-in home, Linux CI's `.init_array`, and a real tour scene's hosts ending; these come with the verify after batch 12, then `TOUR_ONLY=245-layout-drop,108-terminal-find-first`.
+
+Next: that verify; then #137's merge; then the server-restart pty test (#R in RESUME).
+
+## 2026-12-22 · Desktop's login-shell PATH test runs with the PATH Desktop starts with, not its runner's (#186)
+
+Why: `recovery::tests::the_local_client_runs_with_the_login_shells_path` failed where the runner's PATH held a `claude` in ~/.local/bin: the local client's PATH puts folders inherited beyond the system's first, as a PATH set on purpose, and the test inherited whatever its runner had. The product's order was checked first: from Finder or the Dock, Desktop inherits launchd's PATH, all system folders, so the login shell's come first; from a terminal, that terminal's PATH leads, as a Cellix started there has it, and as VS Code does. Inherited first is right, so only the test changes (claude-1 agreed).
+
+Done:
+- A test-only `TEST_INHERITED_PATH` beside `TEST_SHELL_PATH`: what a test says Desktop started with. The test says launchd's PATH, as from the Dock, and now checks the PATH the client ran with, not only what it found: the shell's folder first where the shell answered, launchd's first where it didn't.
+- Its last check looked for a `claude` the stand-in no longer had since it was renamed `cellix-test-claude`, so it could never fail; it looks for that name now.
+
+Red first: without the override, the test failed on the runner's PATH, whose first folder isn't the system's; green with it.
+## 2026-12-22 · Stand-in programs are never busy when a test starts them (0.40, #160, claude-panels)
+
+- The Linux check of 0.39's fixes failed `ask::tests::a_run_is_read_only_told_it_is_a_side_question_and_streams_back` with "Text file busy". On Linux a program open for writing anywhere can't be started. Tests are threads of one process, and a thread starting a program forks first: until its child starts its own program, the child holds a copy of every handle the process had open. So a stand-in written with `fs::write` and closed can still be held open by another test's child when its own test starts it. Renaming after the write, as #160 first said, wouldn't help: the copied handle is to the same file under its new name.
+- `crates/cellix/src/test_program.rs`: `write_program(path, body)` has a `cat` of its own write the program under a name beside it, then makes it runnable and renames it into place, so the test process never holds it open for writing; `copy_program(from, to)` does the same with `cp`. Std only: the binaries under `crates/cellix/tests` take it by `#[path]`. Off Unix both are a plain write or copy.
+- Every test that wrote a program and then made it runnable uses it now: 92 places across 35 files, most changed by a script that reads Rust's strings and changed only a write followed by its chmod; the rest by hand. Two CLI tests that copy Cellix's binary and start the copy use `copy_program`. Left alone: folders made private (0o700) or opened, a copy run through `python3`, and `cellix-review`'s `helpers_end`, the only test in its binary, which writes its stand-in before any thread starts. Product code writes no program it runs.
+- Test: `a_program_written_here_starts_while_other_threads_start_theirs`, eight threads that each write a stand-in and start it, forty times over.
+- On the Mac: fmt and Clippy over all of cellix's targets clean, the race test green with the tests beside it. On Linux, in a container of its own as an ordinary user with `--init` (rust:1-bookworm, arm64): red with the race test writing its stand-ins the old way, `fs::write` and a chmod, 11 of 320 starts failed with "Text file busy (os error 26)"; green three runs of three; the `cli` binary, whose copied-binary tests hit it before, 37 of 37.
+
+## 2026-12-22 · One chip height at the window's foot (0.40, #159, claude-panels)
+
+- From claude-gate's ui-expert: on Desktop's rows the workspaces' tiles and New Workspace stood 41 px tall, in 0.12 of their row, beside the status bar's items at its right end at 44 px (0.09), which grew so the tail of Compass's "you" clears its chip's foot.
+- The person hasn't picked between the two ways on the canvas (A: the workspaces' chips grow to 44; B: the right end's shrink to 41), so this builds A, the recommended one, as its own commit; B stays on the canvas. Every chip in the foot takes `measures::FOOT_CHIP`, (0.09, 0.91), on a row with room: the workspaces' tiles (`Workspaces::chip_inset`), the right end's items, the status bar's own chips (`measures::status_chip`) and Desktop's Restart Server offer, which kept a copy of the old numbers. The terminal's line keeps its own.
+- Test: `every_chip_in_the_foot_is_one_height` (on Desktop's 54 px rows, in a foot of two rows and of one, a tile and the bell's chip under the pointer are one height). Red with the tiles at their old inset (49 units against the bell's 52); green with the 46 workspaces tests beside it; Desktop's offer tests and its Clippy with `cli-smoke` clean.
+
+## 2026-12-22 · A site's question: its origin set apart, its rows of buttons closer (0.40, #162, claude-panels)
+
+- From ui-expert's review of claude-surfaces' finding (5): on both routes a site's question had a whole row between its two rows of buttons, and the origin that asks in the body's grey with nothing under it, so it read as the question's first words.
+- The origin is drawn in the words' colour, with an empty row between it and what it asks, on every tier. Batch 12 made the dialog one component on both routes (`cellix_components::dialog`), so it's there: `Dialog::origin` says how many of its first lines name who asks, which the app sets for a site's question. Where a row has room, the first row of buttons comes down half a row (`dialog::button_raise`): half a row between the rows, while the words and the last row stay where every dialog has them, so the frame keeps the air a one-row question has over its title and under its buttons, and the words stand further from the buttons than the rows from each other. The press and the pointer take each row's own raise, in `dialog::pressed`, the dialog's hover and `App::confirm_click`. Rows stay whole on the terminal's line.
+- The first draft brought the words down with the first row and the second row up, a quarter each; ui-expert measured what that did: the frame, kept to whole rows, took the half row as a quarter more air over the title and under the buttons (49 and 50 px where a one-row question has 35 and 36), so the words came down 14 px. The test now compares the frame's air with a one-row question's; it failed on that draft (37 units over the title against 21).
+- Tests: `a_sites_question_sets_its_origin_apart_and_keeps_its_button_rows_close`, and `a_long_host_in_a_narrow_pane_is_shown_whole` (a host of 85 characters in a 40-column window: every character of it drawn in the words' colour inside the window, the buttons too; it fails when the origin keeps only its first line). The tour's `browser-site-approval-narrow` asks wide, then makes the window 64 columns: a narrow window has no room for the pane's globe.
+- Red on 0.39.2's code (the origin in grey) and on the first draft (the air over the title); green with 70 confirm, dialog and browser tests beside it; Clippy clean. Rebased onto int-040 (3e35c09b) into the shared dialog: both tests and 125 confirm, dialog, browser and worktree tests green there, and cellix-components' 229.
+- Unverified: a state window's question. The wire's `Question` has no origin and no second row of buttons (`under` is 0 there), so a state window draws a site's question as any other, as before; carrying both needs the protocol to say what a site's question is. The two tests are the frame route's.
+## 2026-12-22 · The guard's stop can't reach a group whose number another process has now (claude-2's 0.40 check, claude-harness)
+
+- Asked after claude-panels' verify ended with 144 during my stop of a verify. That wasn't it: their verify died at 07:12, before my stop, and 144 is SIGURG's number, which is ignored by default. But looking showed a gap. `stop_tree` signalled group N if any group N existed. A group's number isn't given to another process while any of it runs. Once all of it has ended, though, and bash has taken the leader's exit, N can go to another process that makes a group of its own, as another worktree's guard does for its job. Two windows:
+  - A budget or timeout stop when the job ends on its own while it's being sampled; a timeout's snapshot takes seconds.
+  - A stop of the guard (INT or TERM) after `wait "$child"`, while the output was still being copied on.
+- `stop_tree` now signals only if the leader is gone with the group still there (the rest is the job's, as the fb7c9285 review wants), or the leader is alive with the start `ps` gave when the job began. Otherwise it says "process group N is another process's now … nothing was signalled". `child` is cleared as soon as the job is waited for, so a stop from there on signals nothing, and leftovers are listed as before.
+- Tests, in `harness/test_guard_reap.py`:
+  - `test_a_stop_signals_nothing_once_the_groups_number_is_anothers` uses `guard-fakes/restarted/ps`, which says the leader started in 1970 once the job has named it.
+  - `test_a_stop_once_the_job_has_ended_signals_nothing_it_left`: a leftover in the job's group keeps writing, nobody reads the guard, so the copying holds it, and a TERM then must leave the leftover running.
+- Red first on the old guard:
+  - The first killed the job when its timeout came, at 2 s.
+  - The second's TERM ended the leftover, and then the guard hung.
+- The hang: the trap ran inside `relayed`'s `read -t 1`, whose timer was still armed. It fired during `stop_tree`'s `sleep 2`, and bash went back to the read as if it had timed out. The trap's KILL and `exit 130` were lost, so the stop was swallowed, and the guard waited on for good, for a relay that a reader who never reads holds. With `child` cleared before `relayed`, the trap there only exits. A comment in `relayed` says why the trap there must stay short.
+- Both suites pass: reap, 54 tests, and queue, 18. The two new tests passed three runs of three.
+- Unverified: a real reuse of a group's number can't be made on demand; the stand-in stands for it. Not yet committed, as there's no full verify until 0.39.0 ships (claude-5).
+## 2026-12-22 · The guard doesn't count a process it couldn't read, and nothing ties to the job (claude-surfaces' report, claude-harness)
+
+- Two lint jobs (surf's and claude-dstate's) passed, and each ended with 70: "left 3 program(s) built here running". The three were Claude Code's own processes (`claude daemon`, `bg-pty-host`, `bg-spare`), started by the lead's session restart while the jobs ran. Neither their program nor their folder could be read (errno 2), so they were "left running, or may be", and counted.
+- `judge` now says such a process is `unread` when nothing of it was read but it's listed the same twice outside the job's group, with no parent proven the job's. The guard lists it in guard.log and on stderr ("running, unread, and nothing ties it to this job", with its checked command), and doesn't count it. One read as little in the job's group stays unsure and counts. One under a parent proven the job's is said in that one's left-running line and counts.
+- Test, red first (50 was unsure): `test_one_of_which_nothing_could_be_read_outside_the_job_is_said_unread`. The reap suite passes, 55 tests. Full verify pending, after 0.39.0 ships (claude-5).
+- Unverified: the guard's count leaving `unread` out has no test of its own. A real process that can't be read at all can't be made on demand. The count does as it does for `unowned` and `peer`.
+## 2026-12-22 · Harness approvals last across a restart (#163, claude-harness)
+
+- A Mac gives a volume its device number as it mounts, so after a restart a workspace's folder had another, and every approval record, bound session and external grant keyed to the old one was refused.
+- The device and inode recorded stay as they were: revision IDs, grant generations, key files' scope digests and leaf-completion keys hash them, and each still holds byte for byte (revision IDs are now checked with the device the record names, not the one read now). Beside them, the record's `folders` maps each recorded device and inode to what lasts: the volume's UUID on macOS (`fgetattrlist` on the open folder), `st_dev` on Linux, the inode and the birth time, all from one open handle. A birth time not given is recorded as none and matches only none.
+- Once a pair has its entry, the entry decides, also where the device and inode now equal it (another volume can be given the old number). An entry is only added, under the settings lock, after the record's whole check, and never replaced. A record from before gains its entries when next read, as a separate update that changes nothing else (schema 14); a failed write leaves the record and the read's yes. A read inside an update doesn't take the lock again.
+- Checked so: the workspace on every read, update and removal, the To-do log's folder before a completion, each bound checkout, and each external grant's checkout. Two recorded checkouts with no entry and one inode are taken as one, so the one-worker-per-checkout check finds a conflict rather than missing it. Socket identities and live locks stay on device and inode.
+- A record from before a restart, with no entry and only the device different, is refused with what happened and the way out: `cellix harness set-aside`, typed by the person at a terminal as approval is. It keeps the record in `removed/` under a name no other has (remove's keeping, now shared), trusts nothing in it, and refuses while a binding's program may still run: one not released, changed since the machine last started, whose program isn't seen to have ended (an external one never is). Then the harness is approved again.
+- Tests, red first, with `is_folder` set to compare only device and inode, as every old check did: `an_approval_lasts_across_a_restart_that_changes_the_device`, `what_lasts_decides_even_where_the_device_and_inode_are_the_same`, and the checkout check after a restart in `linked_checkouts_share_one_local_binding_authority` failed then; green after. Also `a_record_from_before_gains_what_lasts_once_and_nothing_else`, `a_record_from_before_a_restart_is_refused_with_the_way_out`, `a_record_that_matches_isnt_set_aside`, `a_replaced_folder_is_refused`, `an_entry_is_only_added`, `recorded_checkouts_with_no_entry_and_one_inode_are_taken_as_one`, `two_reading_a_record_from_before_at_once_leave_one_valid_record`, `a_failed_rewrite_leaves_the_record_and_the_yes`, `a_bindings_programs_may_run_until_shown_ended`, and on macOS `a_folder_reads_as_its_volumes_uuid_with_its_inode_and_birth`. A restart is a stand-in (`folders::tests::restart`) that moves what a read sees.
+- A volume with no UUID (network and some external volumes on a Mac): the UUID is read only when a record is checked or written. Where it can't be read and the pair has no entry, today's check stands (device and inode equal), and no entry is added; a changed device then refuses, with set-aside the way out. Where the pair has an entry and the UUID can't be read now, it's refused. Test: `on_a_volume_that_cant_be_identified_the_check_is_todays`, through a stand-in volume with no UUID; it has no red, as the stand-in is new with it: the patch before refused at the first read on such a volume.
+- Codex's read-only review (review-163), all fixed:
+  - Blocker: entries could pass the 2,048 a record is read with. The writer now stops there; past it a folder is checked by device and inode, as before. Only checkouts that are checked again are recorded: the workspace's, those of bindings not released, and those of grants not revoked. Test `a_record_keeps_no_more_entries_than_it_reads` was red: a 2,049th was added.
+  - A checkout away when the rest were recorded, as on a volume not mounted then, was never recorded by a read. A read now records any checked folder that is, now, the one recorded, on a volume that can be identified, with no lock taken to find that out.
+  - A grant retried after a restart was refused as a changed scope, as its scope is prepared with the device now. It's the same grant where only the device and inode differ and the checkout is, by the record, the one recorded. Test `a_grant_retried_after_a_restart_is_the_same_grant` was red: "use a new grant ID".
+  - The birth-time test assumed this system gives one. It now sets both sides itself.
+  - `two_kept_aside_in_one_millisecond_are_both_kept` gives one millisecond three times (`keep_aside_at`).
+  - Two migrating at once are threads in one process. The lock is `flock` on a descriptor of each's own, which holds between threads as between processes.
+  - Codex said it couldn't judge approval bypasses or an agent driving the confirmation. That needs another reviewer.
+- claude-review's approval review (`.claude/worktrees/codex-open/.handover/folders-163-security.md`), all fixed, red first:
+  - Looser than 0.39 in principle: once an entry existed, the device no longer counted, and the volume UUID, inode and birth can all be made in a disk image mounted over a folder above the workspace. The mount point and filesystem type (`fstatfs`, same handle) are now a required part of an entry. Red: `what_lasts_decides_even_where_the_device_and_inode_are_the_same` passed another mount.
+  - An away checkout recorded when it came back would pin a folder that only happened to match. Entries are now recorded only in the update that records the workspace's, or as a checkout is bound or issued; one away is bound again, as today. This undoes Codex's should-fix (a read retrying it), and no read opens checkout paths, where a hung network mount would have hung it. Red: `a_checkout_away_at_migration_is_recorded_only_as_its_bound_again`.
+  - A retried grant compares the inode; only the device may differ, and only where the record proves the checkout. Red: `a_grant_retried_with_another_inode_is_refused`, accepted while both were swapped.
+  - `cellix harness set-aside` checks first, then asks, naming the real mismatch (`harness_revisions::unmatched`). Red: in `active_work_keeps_its_approved_contract_when_a_proposal_is_edited` it asked for a terminal before saying the record matched.
+  - The boot time comes from `sysctl(CTL_KERN, KERN_BOOTTIME)`, not a `sysctl` found on PATH (`the_boot_time_is_the_kernels`). Its other caller, `hold::Stopped::by_restart`, only decides whether a session is offered to resume, and gains the same.
+  - The boot rule is only for sessions with no pid: a clock set forward moves the boot time. Red: `a_bindings_programs_may_run_until_shown_ended`.
+  - Only no such process, or another started in its place, is a program ended; a failed read counts as running. Red: `only_a_missing_or_other_process_is_one_ended`.
+- claude-review's recheck: all closed, nothing looser than 0.39. Its four residuals:
+  - Fixed: on Linux, a boot id that can't be read (a container masking /proc/sys) no longer counts a live worker as ended; only its own /proc entry missing does.
+  - Fixed in DESIGN: where a workspace's volume first can't be identified and later can, the migrating update comes then and records the checkouts present at that moment.
+  - Left: with a real external disk unplugged, an image named like it gets the same /Volumes/<name> mount and passes; 0.39 is as open there (the old device number by attach order), and while the real disk is mounted both refuse.
+  - Left: a home that ran the first #163 build has entries with no mount, and its record fails to parse with serde's missing field rather than set-aside's words. Nothing like it shipped.
+- One rule for every record that names a folder: claude-desk's kept state for #107 needs the same test, so `harness_revisions::folders` gives the crate `identify(path)` (one handle, no link followed), `same_folder(pair, recorded, seen)`, `Seen`, `Lasting` (with `well_formed`), `Mismatch` and the restart stand-ins for tests. `History::is_folder` calls `same_folder`; the two callers that dropped the handle use `identify`. Test: `one_rule_serves_every_record_that_names_a_folder`, which uses them as #107 will (written with them, so not red first: there was nothing to fail).
+- The refusals' words, from the ui-expert's review of the press's pictures: "the folder's disk ID changed since it was approved, which a Mac restart can do, so Cellix can't tell it's the same folder", "the folder isn't the one you approved; it was replaced, or it's on another disk", and "the folder's disk can't be identified now, though it could be when it was approved, so Cellix can't tell it's the same folder".
+- Unverified: a real restart; a real volume with no UUID; Linux's `st_dev` changing across a reboot (btrfs, device-mapper, network mounts), a known limit in DESIGN. The press where the refusal shows is the next commit.
+## 2026-12-22 · An input trace, so a PTY test that fails says where its key went
+
+Done:
+- Before 0.39.0, a key the real binary seemed to ignore on a busy machine was hunted by force for a morning: traced builds run side by side, with no failure caught isolated. Its next failure should explain itself.
+- `CELLIX_INPUT_TRACE=<file>` (crates/cellix/src/input_trace.rs), off by default and costing nothing then. The window and its server append to one file, a whole line at a time, so their lines come in order. Each hop is noted: what the window read from the terminal and took, what it sent, what the server took, the frames the server sent and held back at three unacknowledged, each frame the window took and whether it fit, when it was presented and acknowledged (or the acknowledgement held for waiting keys), and how long a whole redraw took in bytes and milliseconds.
+- claude-5's rule, as it goes into the product: it never records what was typed or pasted. Only an event's kind, its length and keys by name (Enter, Esc, F5); a letter is `char`. The file is made 0600, and a link or anything but a plain file where it should be is refused, not followed.
+- claude-1's review, before batch 13: a message's kind is named without formatting what it carries (a snapshot or a file's text was formatted whole to keep its first word, in every PTY test); a pipe where the file should be is refused at once (O_NONBLOCK) rather than holding the start; a file already there must be the person's and is made 0600; and the variable is taken out of Cellix's environment first thing in main, so shells and agents it starts don't write into the trace, while the server it starts is given it again.
+- term.py writes its script's steps into the same file, so the trace says which step each line answers.
+- Every headless PTY test turns it on in its own folder. A script that fails puts the trace's last 200 lines into its failure.
+- Tests: `the_trace_says_no_typed_or_pasted_words`, `the_trace_file_is_private_and_never_a_link`, `a_message_s_kind_is_named_without_formatting_what_it_carries` and `the_trace_never_waits_on_a_pipe_and_keeps_an_old_file_private` (unit); `a_shell_cellix_starts_never_writes_into_its_trace` (PTY); `a_failing_headless_script_shows_where_its_input_went` (PTY), red with the trace left off in `headless()`, green with it. It and the font test pass with the trace on, with the server as a process and in the window's (`CELLIX_SERVER=inproc`, as `harness/x linux-check` runs them).
+- It measured the whole redraw behind 0.39.0's late key: tens of milliseconds in a release build at a normal load, seconds only under heavy load, so the event loop stays as it is (0.39.2's entry, to-do #176).
+
+Unverified:
+- Not yet caught: a real failure explained by it. The traced font test hasn't failed since this went in.
+- A trace file already there that belongs to another user is refused; no test, since one needs a second user to own it.
+## 2026-12-22 · Review's Commit commits what it showed as staged, or nothing (#193)
+
+- Commit in Review committed whatever the index held when git ran, so an agent that staged something else while the message was typed had it committed under the person's message, unseen. Now what's staged is read as git's tree id (`staged_tree`, `git write-tree`) with each read of Review, and Commit's button is drawn with it. The press checks it against the index now; on a difference nothing is asked, Review is read again and says why. The answer checks it again right before git commits; on a difference nothing is committed, Review is read again, and the typed message is kept for the next Commit. From the palette, with no button drawn, it's what's staged at the press.
+- Tests, red on int-040 first: `commit_takes_what_review_showed_staged_or_nothing` (ledger `commit-takes-what-review-showed`: the staged file swapped for another with the count alike, while typing; red committed the other file) and `commit_asks_nothing_when_what_is_staged_changed_since_it_was_shown` (`commit-asks-nothing-once-staged-changed`; red opened the prompt).
+- Unverified: the state route, where Review isn't drawn yet (#134 carries the tree id in its Commit). Source Control's own Commit has the same gap and is left as it was: it commits what's staged at the press, or stages what it listed.
+- Next: #194, Discard and Remove Worktree name what would go for good.
+## 2026-12-22 · The harness page and Give tell a refused approval from none (#163, claude-harness)
+
+- A recorded approval that can't be used (as one from before a restart that changed its folder's disk number) read as none on the Project setup page, which showed the saved proposal as "Draft saved, not approved". Give left the harness off its menu, or said "no approved harness". Only pressing Approve said why.
+- `harness_revisions::refusal(root)` gives why a recorded approval can't be used, and None where there's none or it reads. The setup page keeps it while open (`Page::refused`) and shows it above its note in the error colour: "This workspace's approval can't be used: …", with the record's own way out (`cellix harness set-aside`). Give still offers the harness's lead, marked "can't be used", and choosing it says the refusal.
+- Test, red first (the page said "Draft saved, not approved"): `a_refused_approval_is_told_from_none_on_the_page_and_in_give`. It reaches the refusal through `harness_revisions::as_after_a_restart`, a test stand-in for a record from before #163 read after a restart.
+- Unverified: how it looks; it's UI, so its tour scenes and the ui-expert review wait for the release. The one-press set-aside where it shows is the next commit.
+## 2026-12-22 · An agent's failed page asks again when sent on (#189, claude-browser)
+
+- A page an agent asked for that couldn't open in the terminal browser left a card, and its Open in Desktop sent the page with no asker, so Desktop never asked the person; the card sits in the dock every view shares, so a press in any attached window counted. The failed session now keeps who asked (`browser_driver`), and Retry, Open in Desktop (an attached Desktop, or `open ... --browser FOLDER URL AGENT`) and the retry after an install pass it on. Desktop's `--browser` takes the agent as a third argument. The person's own page keeps no asker.
+- What an agent could do with such a page: read from the code, not tried live. Desktop asked per site for any action on a page without a driver (a standing grant for the site skips the asking), so reading and acting still needed approval; what was skipped was the approval to open and load the page, and the page's own scripts ran as the person's.
+- Unverified: the Desktop window opened by `--browser` with an agent, by hand.
+
+## 2026-12-22 · cellix-review never signals a git it has reaped (#187)
+
+Why: `git_within` reaped its git (`wait` or `try_wait`) and only then took its group off the list `end_helpers` signals. Helpers ended in between, as a server stops, sent SIGKILL to a group number the git had given up, which could by then be another program's. `hold/host.rs` already keeps this rule for its program, with its lock.
+
+Done:
+- A git is reaped only under the list's lock, and leaves the list in the same hold, so `end_helpers`, which signals under that lock, either reaches it unreaped or doesn't see it. An untimed git is waited for without being reaped (`waitid` with `WNOWAIT`), then reaped under the lock; a timed one is looked at every 10 ms as before, each look under the lock. One past its time is ended and reaped the same way, looked at rather than waited for.
+- A hidden `AFTER_REAP` hook runs the moment a git is reaped.
+
+Red first: `helpers_reaped.rs` forces the moment rather than hoping to meet it. The hook ends the helpers from another thread as soon as the git is reaped, and the test fails if that finishes before the git has left the list. It covers each way a git is reaped (waited for, looked at within its time, ended past it), each in a process of its own, as ending the helpers starts no more gits. With only the hook added beside the old reaping, all three failed; green with the fix.
+## 2026-12-21 · The guard's memory test reads a size it's given, not the machine's paging (claude-harness)
+
+- `test_memory_held_apart_from_the_group_counts_and_is_listed_after_the_stop` failed in claude-surfaces' verify: its setsid child really held 400 MB, but with swap 9.9 of 10 GB used it read as 10 MB resident, so the 200 MB budget was never passed and the job ended with 0. Now `harness/guard-fakes/rss/ps`, first on that test's `PATH`, says the process whose command ends with the test's mark is resident at 400 MB, in the job's tree and on its own; the child holds nothing and the test runs in 3 s, not 30.
+- Shown both ways: the old test fails (0, not 137) with the stand-in saying its child is 10 MB; the new one fails the same way with the stand-in made the real `ps`, and passes with it.
+- Open question, not changed: the guard counts `rss`, what's resident. On macOS a process's compressed or swapped-out pages aren't in it, so a job's real footprint (`phys_footprint`, as Activity Monitor's Memory column) can be far over its budget while the guard reads it under. Whether the budget should count that is a question for the budget rule, which stays as it is.
+
+## 2026-12-21 · claude-desk-107 takes int-040 at 269517d3: #107's stop path and 0.39's restart path meet in one asking (claude-desk, for 0.40)
+
+int-040 now has 0.39's restart (#116 at wire 1.29: `Shutdown.end_unheld`, `ServerMsg::Staying`,
+asking only the process meant, one deadline for the whole asking) beside #107's stop (1.34:
+`Shutdown.expect`, `NotStopped`, a goodbye said to the one asking). The two askings are now one,
+`shutdown_checked`: asked only of the process meant, then only as the server's answer to the
+hello says it can be asked, all of it inside `go`. `Ending` takes 0.39's two answers
+(`Elsewhere`, `Staying`) in place of its own `Asked`, so a restart and a stop read the same
+answers, and a restart that hears `NotStopped` says why rather than end the server by force.
+A server keeps both refusals: `stays` names what can't move, for a restart to put to the person,
+and `release` refuses a step down that would end its own sessions unless `end_unheld` says the
+person agreed. Desktop's `servers.rs` holds 0.39's runner (`command`, `run_command`, `Ran`) and
+#107's machine page over it. 0.39's stand-in server reads the request before it closes, as a
+real one does, since the request now follows its answer. `--json` and `--expect` stay on stop,
+and restart takes `--json` too; exit 6 is a stop's changed and a restart's staying.
+`a_step_down_never_ends_work_that_runs_in_the_server_itself` now expects `Staying` naming the
+session, not `NotStopped`: both refusals name the same sessions (running, no host holding them),
+and `stays` comes first, so a restart puts them to the person; agreed to (`end_unheld`), it
+ends. `release`'s own refusal stays behind it, for an asking that gets past `stays`.
+0.39's Desktop tests met #107 in three places, each fixed in the test. The restart tests set
+`XDG_CACHE_HOME` to the home holding their stand-in `cellix`, so the cache's `cellix` folder was
+that file: #107 says kept tabs it can't read rather than drop them silently, the notice took the
+bar, and the offer shortened. Their cache is now `$HOME/cache`. The machine page test expects the
+folder after `--`, as 0.39 passes it. `Served::under` stops a guest console's servers with the
+guest's own cache, `home/.cache`, where they keep their sessions: #107's stop stops only what
+`cellix server ls` lists, and the test's own cache listed nothing.
+- claude-life read the restart path: the #116 side holds; one gap for Cellixes before 1.34
+  follows as its own commit.
+
+## 2026-12-22 · #107 on int-040 3e35c09b (claude-desk, batch 13)
+
+#107 is rebased onto int-040 3e35c09b, which has batches 11 and 12 and all of 0.39.2.
+- Changed test: 0.39.2's `two_callers_for_one_name_through_the_broker_each_get_their_own_answer`
+  ended its server with a `Shutdown` that names nothing, which #107 refuses. It now stops the
+  server as a person does, `cellix server stop --yes`, as #107's other converted test does. What
+  it proves is unchanged: each of two callers gets its own answer.
+- Desktop's ten #107 tests are marked `"where": "desktop"` in the ledger. Each is `#[cfg(unix)]`,
+  so built on Linux too.
+- Checked, targeted: the #107 tests in cellix and cellix-agent, `tests/server.rs` whole, the wire's
+  tests, the ledger's Linux and macOS check, Clippy, and Desktop as verify runs it. Keep Running
+  passed five more runs. The full verify and linux-check are claude-1's, on batch 13.
+
+## 2026-12-22 · A Stop let go is said and asked again, and a server reads its windows in its own process (claude-desk, #107 in 0.40)
+
+The cause. Merged with int-040, Desktop's `keep_running_leaves_the_session_and_a_new_desktop_reattaches_to_it`
+failed about one run in twelve under load: Desktop's Stop came back `Cancelled`, nothing stopped,
+and Desktop closed its dialog as if the person had cancelled. A Stop carries the token the window
+was shown, a hash of what Stop would end, and the windows elsewhere are part of it. A server
+counted those by asking the folder's broker over its socket, which is its own route, within
+300 ms. Under load the look timed out, the failed look was taken as "no windows", the scope
+differed from the token just shown, and the Stop was refused: "What Stop would end changed since
+it was shown" went only to the status line of a window Desktop doesn't show. A Stop agreed to in
+a quit's question could be lost the same way after the save question (`stop_lapsed`), with only
+a word in the status line when nothing was busy. 0.39 has none of this: it has no token, and its
+Stop never looks at the socket.
+
+The fix, as claude-5 set it. A server reads its windows in its own process
+(`route::Windows::showing_named`, given to the App as `windows_here`), never over its socket;
+the route's `WINDOWS` answer reads the same. A Cellix with no server asks the broker, twice
+within the limit (`showing_looked`), and a broker there that still doesn't say is "can't tell",
+never "none". Only a look that tells and differs is a change. A token where the windows couldn't
+be told is marked, and Desktop's list says so, so a Stop chosen from it was chosen knowing. A Stop
+let go, changed or can't-tell, at the token or at the lapse, is never let go unsaid: a terminal
+puts its question again with the reason; a Desktop window says why in `QuitState.refused`
+(wire 1.34, which isn't released; the 1.39 golden is blessed again with it), and Desktop's close
+question comes back with that reason, asked whatever runs. A server before 1.34 says no reason,
+and its Cancelled closes the question as before.
+
+A server checking a stop it listed (`may_end`) asked itself over its own socket the same way,
+within 2 s; it now reads its route in its own process (`route::Windows::facts`), and one that
+can't tell stays and says so (`NotStopped`, not "changed"), never ending on a guess.
+
+codex-106 read the patch on its own, and its seven findings are in it:
+- A quit's Stop question is said and agreed from one look (`put_stop_question`): where the
+  windows elsewhere can't be told, it says so, and only then does an unknown agree with an
+  unknown. A change in what runs is a change whatever couldn't be told (`StopScope::ends`, and
+  the token's first half).
+- A Stop agreed to is looked at once for each step of a quit (`stop_check`): one that lapsed is
+  asked again, never quit for on a second look; a Keep Running never lapses.
+- The server's last look before it stops is at all that was agreed, windows too, from the window
+  that asked (`quit_still`), and a Stop let go there tells that window why, a failed write too.
+- A Stop from Desktop that another window came before is told it runs on there, not taken for a
+  close here.
+- The reason is the window's own (`View::stop_refused`), of its last request only, and goes to
+  the window whose Stop it was (`stop_by`), whichever answered the save question; each quit
+  request gets its summary, though it's the one before's.
+- The in-process readers wait for the route's state no longer than a look does, then can't tell:
+  the route holds it while it writes to a window, which one that doesn't read can hold up.
+- The test's stand-in broker is stopped and joined; the route's ready goes after the desk starts.
+
+- Checked on the merge, targeted: the Keep Running test 40 times in a row on a fresh build, all
+  passed; the new tests, Desktop's `closing::` tests and Clippy, clean. Desktop's
+  `the_local_client_runs_with_the_login_shells_path` fails wherever the runner's own PATH has a
+  `claude` (inherited folders come first, by design) and passes with it off; that's the runner,
+  not #107. Unverified: the whole verify, which waits for batches 11 and 12. The dialog's new line
+  waits for the scenes, the ui-expert and the air check after the release, as everything does.
+
+## 2026-12-22 · A refused stop never reads as gone to a 0.39 Cellix (claude-desk, #107 in 0.40)
+
+claude-life's review of #107's merge, finding 1, with codex-106's look and claude-1's rule. A
+server refuses a stop that what it would end no longer matches, or that can't be kept on disk
+(`NotStopped`, 1.34), and stays for work of its own when asked to keep its sessions (`Staying`,
+1.29). A 0.39 Cellix (wire 1.29) can't read `NotStopped` and took its connection closed for the
+server gone: its `server stop` said Stopped when nothing stopped. A server now holds such a
+connection open for `LINGER` (30 s, past the 10 s a 0.39 asker waits), refused while greeting or
+once attached, keeping its sessions or not, whether the stop named nothing or couldn't be
+written; and one that said nothing or another major's, also when it stays for work of its own.
+A held connection is read, what comes dropped, so its asker leaving lets it go at once, over a
+socket too. One that reads the answer is told and let go, or stays attached for `Staying`.
+
+A 0.38 Cellix (wire 1.6) is let go at once, as before: its step down (`server/serve.rs` in
+v0.38.3) takes a read that times out after 5 s for gone just as it does a closed connection, so
+holding it changes nothing but keeps the person at a window's "Connecting" 5 s longer.
+
+What it doesn't do: a 0.39 restart, told nothing in time, still takes the server as hung, and
+with `--force` or the person's yes ends it by signal (0.39's `end_hung`), with what couldn't be
+kept. That is 0.39's, unchanged here; this only keeps a refusal from reading as Stopped.
+
+Tests: `a_refused_stop_never_reads_as_gone_to_an_older_cellix` (each way a stop is kept, for
+1.28, 1.29 as 0.39 shipped, 1.33, another major's and this one), `a_held_connection_goes_when_its_asker_leaves` (a real
+socket); red before (1.33 closed; held its whole LINGER; then 1.28 held), and the held one fails
+again with the drain taken out. Unverified: the whole verify, with batches 11 and 12.
+
+## 2026-12-22 · A test build keeps no Git variable from its run
+
+Why: cellix-review's `blame_names_the_commit` failed where the runner had GIT_AUTHOR_NAME set (claude-surfaces): the name overrode the one the test's repository gives its commits. Under a hook, GIT_DIR and GIT_INDEX_FILE would take a test's git to the repository being committed.
+
+Done: `crates/test_env.rs` takes away every GIT_ variable but GIT_CONFIG_GLOBAL, which keeps the person's identity for the tests that commit, in every test build before `main`; `this_test_build_stands_in_a_home_of_its_own` checks none is left.
+
+Red first: with the runner's author and committer set, `blame_names_the_commit` and `log::tests::the_log_reads_a_real_repository` failed on the old file; with it, cellix-review's git and log tests, 20, and the cellix lib's two stand-in tests pass under the same variables.
+- Tests: `a_sites_question_sets_its_origin_apart_and_keeps_its_button_rows_close`, and `a_long_host_in_a_narrow_pane_is_shown_whole` (a host of 85 characters in a 40-column window: every character of it drawn in the words' colour inside the window, the buttons too; it fails when the origin keeps only its first line; a full line breaks before its last "." or ":", so no line ends in the hyphen of a host's own "orchard-example", which the review of the narrow picture caught, and the test fails on the old break, which cut "exa" from "mple"). The tour's `browser-site-approval-narrow` asks wide, then makes the window 64 columns: a narrow window has no room for the pane's globe.
+- Red on 0.39.2's code (the origin in grey) and on the first draft (the air over the title); green with 70 confirm, dialog and browser tests beside it; Clippy clean. Rebased onto int-040 (3e35c09b) into the shared dialog: both tests and 125 confirm, dialog, browser and worktree tests green there, and cellix-components' 229.
+- Unverified: a state window's question. The wire's `Question` has no origin and no second row of buttons (`under` is 0 there), so a state window draws a site's question as any other, as before; carrying both needs the protocol to say what a site's question is. The two tests are the frame route's.
+- Tests (written red first, unrun until the machine is free): `an_open_parents_finished_sub_tasks_fold_under_their_own_chip`, `clear_done_takes_no_finished_sub_task_of_an_open_parent`, `a_parents_chip_takes_a_press_only_where_it_was_drawn`, and in the CLI `todo_list_keeps_an_open_parents_finished_sub_tasks`.
+- Next: run them red on the base and green, the older tests that show a finished sub-task under an open parent, then the to-dos scenes' pictures, ui-expert and air.
+## 2026-12-22 · `cellix todo parent N M|none` moves a to-do under another or to the top (0.40, claude-panels)
+
+- Nothing could move a to-do to another parent, so a list grown untidy couldn't be put right by hand (claude-5, tidying #102).
+- A `Parent` line in the log (`todos::reparent`), read under the one-level rule (`todos::moves`): under a top-level to-do other than itself, and only a to-do without sub-tasks of its own. A move that breaks it is refused when written, saying why, and passed over when read. A Cellix from before moves skips the line, as it skips any it can't read.
+- Tests: `a_to_do_moves_under_another_and_back_keeping_one_level` (cellix-review) and `todo_parent_moves_a_to_do_under_another_or_to_the_top` (CLI), green on int-040 (3e35c09b) with the to-do tests beside them; Clippy clean once the CLI test compared numbers as numbers.
+- For the harness's owner: `WorkLog::continuously_present` (harness_revisions.rs) compares a to-do's parent among what identifies it, so a moved to-do followed by any removal reads as gone; unchanged here.
+- Unverified: an agent's mirrored list (`Replace`) moving one back, which it would where its own list says otherwise.
+## 2026-12-22 · A refused approval is set aside from the Review with one press (#163, claude-harness)
+
+- `cellix harness set-aside` alone was another manual harness step. Now, where the page's refusal is one setting aside answers (`harness_revisions::unmatched`: the record can't be matched to its folder), the Review's Approve, which would be refused, gives its place to **Set aside old approval**.
+- It asks in the foot, as Manage's Remove does: what it does, Cancel and Set aside. Focus starts on Cancel, so Enter cancels, and no letter arms it: only a click or key the person gives in the window reaches it, the way Approve is reached. Confirmed, it calls `harness_revisions::set_aside`, the function the CLI uses: refused while a worker may still be running, the record kept under a name no other has. The page then says to approve again, and Approve is back.
+- Test, red first (no such button): `a_refused_approval_is_set_aside_with_one_press_and_approved_again`. It covers: letters typed don't ask; Enter at the question cancels and the record stays; Set aside then Approve gives one new revision.
+- claude-review's review of the press (`.claude/worktrees/codex-open/.handover/set-aside-press-review.md`): only the person's own click or key reaches it, nothing beyond what reaches Approve. Two fixes, red first:
+  - Two quick clicks confirmed it: the question's Set aside stands where Set aside old approval was. Set aside is now taken only by a single click, or a key, once the question has stood `DIALOG_ARM` (300 ms) by the app's clock; the second click of a double click never is. Otherwise it's said, and the question stays. Tests: `a_double_click_never_sets_an_approval_aside`, `set_aside_waits_until_its_question_has_stood`.
+  - Enter in the box for why reached it, though the box isn't shown for this question. That box now answers only Manage's questions. Test: `enter_in_the_box_for_why_never_sets_an_approval_aside`.
+- Tour scenes, new (`refused_approval_scenes` in harness/live/tour.py): 350/351 the refused Review wide and at 72 columns, 352/353 its question, 354 once set aside. The record is approved through the CLI, then its folder's entry changed, which gives the replaced refusal: a restart's own needs a record from 0.39 and a device the folder no longer has, which no scene can make. `SCENES_IN_ALL` is five more.
+- What the pictures and the ui-expert's two reviews changed, the tests red first where a cell test can show it:
+  - The page said to run `cellix harness set-aside` beside the press, and its tag said "Draft saved, not approved". Now one line in the error's colour, "The approval for ledger can't be used.", then why and "Set it aside at the foot, then approve the harness again." quietly; the tag says "Approval can't be used", its words in the error's colour on the tag's own fill.
+  - Set aside old approval has the keyboard as the page opens: Enter there only asks, and the question's Cancel has it then.
+  - The question: "Set aside the old approval for ledger?", "The old record is kept with removed harnesses, and nothing in it is trusted. Any agent it gave work to must have stopped. Then approve the harness again.", under Remove's trash; the note after: "…kept with removed harnesses. Approve the harness again."
+  - A question's rows in the foot are counted with the measure, as `manage_foot` draws them (`wrap_in`), not by cells: on pixels the question's words took a row less than counted, and an empty row stood under its buttons. This is shared with Manage harness's questions; 263, 265, 267, 268 and 269 were retaken, and the first four's buttons now sit on the foot's own row. No test: a cell grid counts the same either way; the pictures show it.
+- Left, with why:
+  - 269 (Manage harness's Assign question): its buttons now sit 14 px lower than the others', as its row keeps a half-row drop of its own (`manage_foot`); 27 px stay under them. Its design, not this change's, to settle.
+  - 267/268: Replace's and Remove's questions cover the rows that asked them, and the page can't scroll them into view: as before this change.
+  - The foot's buttons move when Set aside old approval, wider, takes Approve's place; Start the lead isn't greyed out while there's nothing to approve.
+  - The bottom bar's workspace chip at 72 columns: a name with a descender ("ledger") comes 5 px from its edge. The air check flags it in 351 and 353; it's the bar every surface shares, not this page.
+- Unverified: a refusal while a worker runs is said under the question; that path is covered by `set_aside`'s own checks, not by this test.
+
+## 2026-12-22 · A foot of one row keeps its chips clear of the window's foot (0.40, after #159, claude-panels)
+
+- b13's check failed `the_bottom_bars_hovered_branch_is_one_chip_fitted_to_its_name` on the Mac and on Linux: the hovered branch's chip stood 4.69 px over the foot, where it wants 5. #159 gave every chip in the foot `FOOT_CHIP`, (0.09, 0.91), the status bar's own chips (branch, problems, bell, Quit) among them, which had been (0.12, 0.88); in a 50 px row that leaves 4.5 px. I had run only the workspaces' tests for #159.
+- In pictures the foot of two rows was fine (33-hover-branch: the branch's chip 23 px over the workspaces' chips; 206-compass-bar-narrow-lit: 17 px between the rows, 24 to the window's foot): the case is a foot of one row, the window's last, with nothing under it.
+- claude-1's rule: where the foot is one row, every chip in it takes `measures::ONE_ROW_CHIP`, (0.12, 0.88), 6 px clear on both sides at 50 px, centred and one height in that foot; everywhere else `FOOT_CHIP`. `measures::foot_chip(measure, one_row)` gives either; the status bar's chips and items (`App::foot_chip`, `status_end::item_chip`, `draw_quit`) ask `App::one_row_foot`, and the workspaces' tiles `Workspaces::chip_inset`, which is the one-row inset where the bar shares the status bar's row.
+- How an app knows: the bar of workspaces tells each app whether it has a row of its own under the status bar (`Space::set_bar_row`, beside `set_status_room`). A local app keeps it in `view.bar_row`; a remote one's window sends `BarPlace::OwnRow`, on the wire since it began and never sent until now (an older server reads it as no bar, its chips the one-row foot's, as before #159), and the server's app reads it back. A bare app, with no bar, has a foot of one row.
+- Tests: `the_bottom_bars_hovered_branch_is_one_chip_fitted_to_its_name` unchanged and green; `the_bars_marks_stand_in_the_middle_of_their_chips_on_a_tall_row`, which held the end items to 0.09 in a bare app, and `on_a_tall_row_nothing_in_the_bar_is_raised` now ask for the foot's own height; `terminal_focus_colour_and_workspace_chrome_change_once_per_event` also sees `OwnRow` sent; `every_chip_in_the_foot_is_one_height` green in a foot of two rows and of one.
+- Not this: claude-harness's 351 and 353 (72 columns) flag the tail of the "g" in "ledger" 5 px from its own tile's foot, in a foot of two rows. The tiles' words are centred on their capitals; a button's are centred on the font's span (`button_label`), which would leave the tail about 11 px clear. Its own change, to follow.
+## 2026-12-22 · #107 on Linux: `server stop` is never a dead end, and an upgrade from 0.39.2 is checked for real (claude-desk, batch 13)
+
+- claude-1's early Linux check of b13-w had seven failures with one cause: `server stop` answered "its server couldn't say what stopping it would end. Restart it, then stop it" (tests/server.rs `a_restart_never_ends_what_cant_move_unasked`, and six inproc PTY tests in their teardown). A server can't count what it would end before a window has opened it (the new one after `restart --anyway`, which no window had reached yet on Linux), nor ever in a window's own process (`CELLIX_SERVER=inproc` on every system), so its listing had no token. Not Linux's: reproduced in my container alone (3 of 3), while the whole file passed by timing.
+- Now the person's word stands: with `--yes`, or a yes to the CLI's own question, such a server is stopped with whatever runs in it, by `STOP_WHATEVER` and a one-time key the CLI leaves in the folder's own cache (mode 600, taken once). A window or an agent through the socket can't name it, and its guess is refused. The server counts what it ends once agreed, tells the asker (`ServerMsg::Ended`, part of 1.34, last before `Unknown` so no message moves) and the CLI says "Stopped F, ending …". Without the word, a terminal is asked and elsewhere it says to add `--yes`. A server from before 1.34, which can't check a token, is asked naming none on the same word, rather than told to restart. Nothing ends with edits it can't keep: `leave` still decides.
+- Tests, red first: `a_stop_agreed_to_whatever_runs_ends_a_server_that_cant_count` (lib) and `server_stop_of_a_server_that_cant_count_takes_the_persons_word` (CLI). Green with tests/server.rs whole, the stop tests, two of the six inproc PTY tests on the Mac, fmt and Clippy (Desktop's with cli-smoke).
+- Changed test: tests/cli.rs `a_window_replaces_a_broker_whose_program_an_upgrade_took` (Linux only) now sets the step-down hook as `main` does first thing. Since Codex's third look, `retire` asks an outdated server to step down and signals only a pre-server broker; the test attached without the hook, so the old server was left. The binary is unchanged.
+- `harness/linux/upgrade-check.sh` (new; run before a release): released 0.39.2 for Linux from GitHub, checked against its checksums.txt, serves ~/work in tmux with an unsaved edit and a stand-in agent in its terminal; this build is renamed over its program; this build's window reaches the old server; `cellix server restart`; then the old server must have stepped down, the agent's process still run, this build's server hold the folder, and the window show the edit (not on disk) and the agent.
+- Not mine, found on the way: wire-1.43.bin (c5d7592a) was blessed before #107's wire changes were merged, so `the_encoding_of_the_golden_grid_is_unchanged` fails on b13-w 02052d6e as it is (checked on a clean copy); it wants blessing again on the merged tree.
+- Limit, from the 0.39.2 timing: a 0.39.2 `server stop` of a 0.40 server that refuses waits its 10 s, silent, then says it didn't stop.
+## 2026-12-22 · Discard and Remove Worktree name what goes for good, and take nothing new (#194)
+
+- Discarding an agent's worktree, or removing any worktree, deleted what git ignores there (a run's `runs/`, `.env`, `target/`) and new files over Review's 10 MB, which Review never shows: an ordinary loss, not only a race. Each question now lists them under "Git can't bring these back:", an empty row before and after, each indented with its size, a folder as one line with its file count, largest first, four and then "and N more"; read within 2 s, and what wasn't is said ("These couldn't be listed in full"), never left out. They don't stop the discard. Discard's question says first what stops, then what's deleted: "Codex stops. Its folder and the branch agent/codex are deleted, with 1 commit and 2 uncommitted changes." Remove names the branch that stays, and its button is in the error colour as Discard's is (`cellix_review::unkept`).
+- The question carries what it read. On the answer it's read again; anything new (a commit, an uncommitted change, files outside git) and nothing goes, nothing stops, and it says what came. An agent running there is then stopped, waited for up to 2 s, and looked at once more: what it wrote as it went stops the discard too, said as "Stopped Codex; nothing discarded". Where the worktree can't be read, nothing is asked. One function for Discard and Remove Worktree (`app/worktree.rs`: `not_kept`, `unkept_since`).
+- A dialog's detail keeps its line breaks now (`dialog::lines`): a row each, an empty row for two together, a part starting with two spaces kept whole as a list's item; and a word no longer wraps onto a last row of its own, in any dialog.
+- ui-expert reviewed the two questions; its three blockers (the list not reading as one, Remove not in the error colour, the words) are fixed here. Its findings for every dialog are with the lead: half-row paragraph spacing, dimming behind a modal, the error red's 4.3:1 contrast, a focus ring, the air check flagging text a dialog covers.
+- Tests, each red on int-040 first: `a_discard_names_what_git_doesnt_keep` (ledger `discard-names-what-git-doesnt-keep`), `a_discard_takes_nothing_that_came_after_its_question` (`discard-takes-nothing-new-since-asked`: a commit, an edited file and a new file, each after the question), `a_discard_takes_nothing_its_agent_wrote_as_it_stopped` (`discard-takes-nothing-written-as-stopped`), `removing_a_worktree_names_what_git_doesnt_keep_and_takes_nothing_new` (`remove-worktree-names-what-git-doesnt-keep`); `unkept`'s unit test.
+- Tour: scene 315 now has a stand-in Codex leaving `runs/` and `.env`, excluded through `.git/info/exclude` so no other scene changes; a new scene `14-worktree-remove-ask` with an ignored `target/`. The air check's one finding there is accepted (`AIR_ACCEPT=1`): the Agents pane's text the dialog covers shows a stroke at its edge, as under any dialog or menu over that pane (14-worktree-menu has the same); the checker skipping covered text is #200.
+- Unverified: the state route (#134's DiscardWork carries the snapshot); a program that ignores the hang-up past 2 s is checked as it is then. Merge's `git add -A` with files over 10 MB is next, or a to-do.
+
+## 2026-12-22 · Source Control commits what it listed, or nothing (#196)
+
+- Source Control's Commit had #193's gap: it committed what was staged at the press, and with nothing staged it staged the files it listed, whatever they held by then. Its list is now read with what it was read from (`source::Listed`): what was staged, as git's tree (read first, so a mismatch refuses rather than passes), and each unstaged file's content as git would store it. Commit checks what's staged against it; Commit All checks each file's content, stages them, and checks what was staged, taking it back out if a file changed as it was added. On a difference nothing is committed or left staged, the list is read again, it names what changed, and the message stays. A merge's finishing commit goes the same way (`stage_as_listed`, also from `finish_underway`).
+- Mid-merge with conflicts, git can't write what's staged: Review's Commit said "What's staged changed since Review showed it" (#193); now it says git's reason, "Can't commit while kept.txt has conflicts: resolve them first", at the press and on the answer, keeping the message. Source Control already said "1 file still in conflict: settle them and Mark Resolved". A file added by intent only doesn't stop `write-tree`, and Commit asks.
+- What's staged is now read with `git ls-files --stage`, not `git write-tree` as #193 had it: write-tree takes the index's lock, so a git status from Cellix's own reads beside it made it fail, and a commit in Review or Source Control then refused saying what's staged had changed when nothing had. ls-files only reads, and names conflicted files by their stage. Found when ordinary Source Control commits failed beside the reads in tests.
+- Tests, red first: `commit_all_takes_each_file_as_listed_or_nothing` (ledger `commit-all-takes-files-as-listed`), `commit_takes_nothing_staged_since_source_control_listed_it` (`source-commit-takes-nothing-staged-since`), `commit_says_why_while_a_merge_has_conflicts` (`commit-says-why-mid-merge`).
+- Unverified: the state route (Source Control on it is #134's); a file changed between the check after staging and git's commit, a window of one git command.
+## 2026-12-22 · A research paper's figures in a state window (wire 1.43, claude-gate)
+
+- A state window's Compass drew a research paper's figures as their captions and Open, as on the cell tier: its replica had nowhere to get pixels from. From 1.43 (`compass::PICTURES_SINCE`), as the Research view shows a project whose paper has figures, the window asks once, `Press::Pictures(root)`. The server's Compass link decodes each figure for that window's own cell, on a thread of its own (`rendered::thumbnail`, up to `FIGURE_SIZE`, as the frame route's `want_pictures` asks), and adds it to that window's Compass as `Shown::pictures`: path, bitmap id, size in cells. The bitmap goes before the batch, from a ledger of the link's own; figures may take a quarter of what the window may hold of pictures. The replica holds them as id-only bitmaps the client fills, as a program's pictures are, so the page draws them as the frame route's does. A window on cells is sent none; a project Compass doesn't track is refused; a change of cell decodes them again.
+- The server's own window keeps its pictures, keyed by path alone, apart: a state window's are decoded for its cell and never written there.
+- Tests, red first: `a_research_papers_figures_are_asked_for_once_and_drawn_as_the_server_sent_them` (components: not asked before 1.43, asked once at 1.43, drawn at 30 × 6 cells as the bitmap named, still the caption on cells; red: nothing asked) and `a_state_window_is_sent_a_research_papers_figures_decoded_for_its_cell` (server: a real 320 × 144 PNG in a LaTeX paper, decoded for a 16 × 36 cell, its bitmap sent before it, held by the window's replica; a window on cells sent none; an untracked folder refused; red: it didn't compile without `Press::Pictures` handled). `golden_give` gains the ask and a figure. It was built as 1.40; int-040 has blessed 1.42 since, so it shares 1.43 with claude-state's Settings rows (#134), unreleased alike, and wire-1.43.bin is blessed once with both: `golden_settings` gains a row press carrying its list's painted revision, which 1.43 means and the bytes didn't hold before. No older golden changed.
+- Unverified: how it looks in a real state window (a tour scene of the state route's Research view comes with the next tour there, after 0.39.0 ships), and a PDF figure, which decodes on the same thread as the frame route's.
+
+## 2026-12-22 · The branch shows the same in the Explorer's and Source Control's headings (to-do 155, claude-gate)
+
+- The ui-expert's 0.39 review (item 6): the Explorer's heading has the branch's mark, its name and a chevron a gap after the title, and Source Control's had the name alone at the row's right, with no mark and nothing to press. Source Control's title row now draws through the Explorer's own `tree::draw_header`, in the room left of its ⋯ button, so both have the mark, the name and the chevron the same distance after their titles; `source::on_branch` lays the row out the same way, and a press on the name runs Switch branch as the Explorer's does. Its title is a fixed label, so it never gives way to the branch as a folder's name does: `tree::label_header` keeps "SOURCE CONTROL" whole and gives the branch what's left, whole, cut in its middle or not shown. Through the Explorer's layout it read "SOURCE CON…" in a narrow sidebar, which `section_headings_look_one_way_in_source_control_and_agent_context` caught.
+- Test, red first: `the_branch_shows_the_same_in_the_explorers_and_source_controls_headings` (App, painted and on cells: the same name and gaps within a unit after either title, and a press on Source Control's name opens "Switch branch").
+- The tour gains `13-source-control-narrow`, `-narrow-light`, `-wide`, `13-source-branch-hover` and `13-source-branches` beside the dark and light ones.
+
+## 2026-12-22 · Save never writes over a change it hasn't asked about (#138, 5)
+
+- Codex's review of bde23a36, 5: Save checked only `editor.conflict`, which the periodic disk look sets; a change made after the last look, or between the look and Save changes? → Save, was renamed over. Also any change that kept the file's modified time (the look compared that alone).
+- `Buffer` keeps `OnDisk` (modified time, length, inode, change time, and a hash of the bytes it read or wrote; or Absent). `save_as` writes the new text beside the file and, last before the rename, checks the file is still that one: the same stat, or other stat with the same bytes. Otherwise `ChangedOnDisk`, a typed `io::Error`. The disk look uses the same check, so the same words written again no longer read as a change.
+- The window turns a refusal into the existing question (Cancel / Reload Theirs / Overwrite; a deleted file: Cancel / Save Again). Overwrite saves over the version the question was about (`Editor::asked_about`, `save_over`): one changed again is asked about again. Save changes? → Save stops the close or quit at the changed file and asks (`SaveStopped`). Auto save marks the conflict and stops, without a question. A state window's Save goes through Save. Every other `Buffer::save` caller (notebook outputs, tracking, IDE saveDocument, a LaTeX build's files, LSP edits to an unopened file) is refused the same way.
+- Not through a buffer, so not covered (claude-5's ask, listed): Review's Reject, Reject Line and Undo Discard (`std::fs::write` after checking the open buffer isn't dirty), `track_in_root` and `load_table_packages` writing a paper's root that isn't open, Review comments' `finish` (read then append), and an ACP agent's edits (`acp_tab.rs`). The gap left in Save is a write between the last look and the rename (DESIGN).
+- Tests, red first (8 failed on fdfd2ba0, each with the outside change lost or the file written back): `saving_never_erases_a_change_made_since_the_last_look`, `saving_never_erases_a_change_that_kept_its_time_and_length`, `the_same_words_written_again_are_saved_over_without_asking`, `overwrite_covers_only_the_change_it_was_asked_about`, `quitting_with_save_never_erases_a_change_made_since_the_last_look`, `a_file_deleted_outside_is_not_saved_back_without_asking`, `a_state_windows_save_never_erases_a_change_made_since_the_last_look`, `auto_save_never_erases_a_change_that_kept_its_time_and_length`.
+- With #107 (claude-desk), as claude-1 settled it: the buffer keeps both its file on disk (`disk`, as last read, written or told of, moved by `acknowledge_disk`) and #107's base (`disk_hash`, what unsaved edits began from, which `acknowledge_disk` leaves); one hash for both, `content_hash` (FNV-1a, the format kept edits already name their base by), and each from one read with its stat, a notebook's reload included. Reload clears the conflict and the version asked about only once the file is read, Save only once it's written; a Save on a quit stopped by a change on disk undoes the agreed stop as #107's error does (`a_quits_save_all_stopped_by_a_change_on_disk_quits_nothing_after`, red first). Kept edits look at the disk without taking a new stat as seen (`differs_on_disk`).
+- Unverified: Windows has no inode or change time in `Stat` (modified time and length only, then the bytes); no full verify yet.
+
+## 2026-12-22 · A dialog's time runs only while the window shows it, and from when input was read (#138, 1 to 4)
+
+Done: `crates/test_env.rs` takes away every GIT_ variable but GIT_CONFIG_GLOBAL, which keeps the person's identity for the tests that commit, in every test build before `main`; `this_test_build_stands_in_a_home_of_its_own` checks none is left.
+
+Red first: with the runner's author and committer set, `blame_names_the_commit` and `log::tests::the_log_reads_a_real_repository` failed on the old file; with it, cellix-review's git and log tests, 20, and the cellix lib's two stand-in tests pass under the same variables.
+- Tests: `a_sites_question_sets_its_origin_apart_and_keeps_its_button_rows_close`, and `a_long_host_in_a_narrow_pane_is_shown_whole` (a host of 85 characters in a 40-column window: every character of it drawn in the words' colour inside the window, the buttons too; it fails when the origin keeps only its first line; a full line breaks before its last "." or ":", so no line ends in the hyphen of a host's own "orchard-example", which the review of the narrow picture caught, and the test fails on the old break, which cut "exa" from "mple"). The tour's `browser-site-approval-narrow` asks wide, then makes the window 64 columns: a narrow window has no room for the pane's globe.
+- Red on 0.39.2's code (the origin in grey) and on the first draft (the air over the title); green with 70 confirm, dialog and browser tests beside it; Clippy clean. Rebased onto int-040 (3e35c09b) into the shared dialog: both tests and 125 confirm, dialog, browser and worktree tests green there, and cellix-components' 229.
+- Unverified: a state window's question. The wire's `Question` has no origin and no second row of buttons (`under` is 0 there), so a state window draws a site's question as any other, as before; carrying both needs the protocol to say what a site's question is. The two tests are the frame route's.
+- Tests (written red first, unrun until the machine is free): `an_open_parents_finished_sub_tasks_fold_under_their_own_chip`, `clear_done_takes_no_finished_sub_task_of_an_open_parent`, `a_parents_chip_takes_a_press_only_where_it_was_drawn`, and in the CLI `todo_list_keeps_an_open_parents_finished_sub_tasks`.
+- Next: run them red on the base and green, the older tests that show a finished sub-task under an open parent, then the to-dos scenes' pictures, ui-expert and air.
+## 2026-12-22 · `cellix todo parent N M|none` moves a to-do under another or to the top (0.40, claude-panels)
+
+- Nothing could move a to-do to another parent, so a list grown untidy couldn't be put right by hand (claude-5, tidying #102).
+- A `Parent` line in the log (`todos::reparent`), read under the one-level rule (`todos::moves`): under a top-level to-do other than itself, and only a to-do without sub-tasks of its own. A move that breaks it is refused when written, saying why, and passed over when read. A Cellix from before moves skips the line, as it skips any it can't read.
+- Tests: `a_to_do_moves_under_another_and_back_keeping_one_level` (cellix-review) and `todo_parent_moves_a_to_do_under_another_or_to_the_top` (CLI), green on int-040 (3e35c09b) with the to-do tests beside them; Clippy clean once the CLI test compared numbers as numbers.
+- For the harness's owner: `WorkLog::continuously_present` (harness_revisions.rs) compares a to-do's parent among what identifies it, so a moved to-do followed by any removal reads as gone; unchanged here.
+- Unverified: an agent's mirrored list (`Replace`) moving one back, which it would where its own list says otherwise.
+## 2026-12-22 · A refused approval is set aside from the Review with one press (#163, claude-harness)
+
+- `cellix harness set-aside` alone was another manual harness step. Now, where the page's refusal is one setting aside answers (`harness_revisions::unmatched`: the record can't be matched to its folder), the Review's Approve, which would be refused, gives its place to **Set aside old approval**.
+- It asks in the foot, as Manage's Remove does: what it does, Cancel and Set aside. Focus starts on Cancel, so Enter cancels, and no letter arms it: only a click or key the person gives in the window reaches it, the way Approve is reached. Confirmed, it calls `harness_revisions::set_aside`, the function the CLI uses: refused while a worker may still be running, the record kept under a name no other has. The page then says to approve again, and Approve is back.
+- Test, red first (no such button): `a_refused_approval_is_set_aside_with_one_press_and_approved_again`. It covers: letters typed don't ask; Enter at the question cancels and the record stays; Set aside then Approve gives one new revision.
+- claude-review's review of the press (`.claude/worktrees/codex-open/.handover/set-aside-press-review.md`): only the person's own click or key reaches it, nothing beyond what reaches Approve. Two fixes, red first:
+  - Two quick clicks confirmed it: the question's Set aside stands where Set aside old approval was. Set aside is now taken only by a single click, or a key, once the question has stood `DIALOG_ARM` (300 ms) by the app's clock; the second click of a double click never is. Otherwise it's said, and the question stays. Tests: `a_double_click_never_sets_an_approval_aside`, `set_aside_waits_until_its_question_has_stood`.
+  - Enter in the box for why reached it, though the box isn't shown for this question. That box now answers only Manage's questions. Test: `enter_in_the_box_for_why_never_sets_an_approval_aside`.
+- Tour scenes, new (`refused_approval_scenes` in harness/live/tour.py): 350/351 the refused Review wide and at 72 columns, 352/353 its question, 354 once set aside. The record is approved through the CLI, then its folder's entry changed, which gives the replaced refusal: a restart's own needs a record from 0.39 and a device the folder no longer has, which no scene can make. `SCENES_IN_ALL` is five more.
+- What the pictures and the ui-expert's two reviews changed, the tests red first where a cell test can show it:
+  - The page said to run `cellix harness set-aside` beside the press, and its tag said "Draft saved, not approved". Now one line in the error's colour, "The approval for ledger can't be used.", then why and "Set it aside at the foot, then approve the harness again." quietly; the tag says "Approval can't be used", its words in the error's colour on the tag's own fill.
+  - Set aside old approval has the keyboard as the page opens: Enter there only asks, and the question's Cancel has it then.
+  - The question: "Set aside the old approval for ledger?", "The old record is kept with removed harnesses, and nothing in it is trusted. Any agent it gave work to must have stopped. Then approve the harness again.", under Remove's trash; the note after: "…kept with removed harnesses. Approve the harness again."
+  - A question's rows in the foot are counted with the measure, as `manage_foot` draws them (`wrap_in`), not by cells: on pixels the question's words took a row less than counted, and an empty row stood under its buttons. This is shared with Manage harness's questions; 263, 265, 267, 268 and 269 were retaken, and the first four's buttons now sit on the foot's own row. No test: a cell grid counts the same either way; the pictures show it.
+- Left, with why:
+  - 269 (Manage harness's Assign question): its buttons now sit 14 px lower than the others', as its row keeps a half-row drop of its own (`manage_foot`); 27 px stay under them. Its design, not this change's, to settle.
+  - 267/268: Replace's and Remove's questions cover the rows that asked them, and the page can't scroll them into view: as before this change.
+  - The foot's buttons move when Set aside old approval, wider, takes Approve's place; Start the lead isn't greyed out while there's nothing to approve.
+  - The bottom bar's workspace chip at 72 columns: a name with a descender ("ledger") comes 5 px from its edge. The air check flags it in 351 and 353; it's the bar every surface shares, not this page.
+- Unverified: a refusal while a worker runs is said under the question; that path is covered by `set_aside`'s own checks, not by this test.
+
+## 2026-12-22 · A foot of one row keeps its chips clear of the window's foot (0.40, after #159, claude-panels)
+
+- b13's check failed `the_bottom_bars_hovered_branch_is_one_chip_fitted_to_its_name` on the Mac and on Linux: the hovered branch's chip stood 4.69 px over the foot, where it wants 5. #159 gave every chip in the foot `FOOT_CHIP`, (0.09, 0.91), the status bar's own chips (branch, problems, bell, Quit) among them, which had been (0.12, 0.88); in a 50 px row that leaves 4.5 px. I had run only the workspaces' tests for #159.
+- In pictures the foot of two rows was fine (33-hover-branch: the branch's chip 23 px over the workspaces' chips; 206-compass-bar-narrow-lit: 17 px between the rows, 24 to the window's foot): the case is a foot of one row, the window's last, with nothing under it.
+- claude-1's rule: where the foot is one row, every chip in it takes `measures::ONE_ROW_CHIP`, (0.12, 0.88), 6 px clear on both sides at 50 px, centred and one height in that foot; everywhere else `FOOT_CHIP`. `measures::foot_chip(measure, one_row)` gives either; the status bar's chips and items (`App::foot_chip`, `status_end::item_chip`, `draw_quit`) ask `App::one_row_foot`, and the workspaces' tiles `Workspaces::chip_inset`, which is the one-row inset where the bar shares the status bar's row.
+- How an app knows: the bar of workspaces tells each app whether it has a row of its own under the status bar (`Space::set_bar_row`, beside `set_status_room`). A local app keeps it in `view.bar_row`; a remote one's window sends `BarPlace::OwnRow`, on the wire since it began and never sent until now (an older server reads it as no bar, its chips the one-row foot's, as before #159), and the server's app reads it back. A bare app, with no bar, has a foot of one row.
+- Tests: `the_bottom_bars_hovered_branch_is_one_chip_fitted_to_its_name` unchanged and green; `the_bars_marks_stand_in_the_middle_of_their_chips_on_a_tall_row`, which held the end items to 0.09 in a bare app, and `on_a_tall_row_nothing_in_the_bar_is_raised` now ask for the foot's own height; `terminal_focus_colour_and_workspace_chrome_change_once_per_event` also sees `OwnRow` sent; `every_chip_in_the_foot_is_one_height` green in a foot of two rows and of one.
+- Not this: claude-harness's 351 and 353 (72 columns) flag the tail of the "g" in "ledger" 5 px from its own tile's foot, in a foot of two rows. The tiles' words are centred on their capitals; a button's are centred on the font's span (`button_label`), which would leave the tail about 11 px clear. Its own change, to follow.
+## 2026-12-22 · #107 on Linux: `server stop` is never a dead end, and an upgrade from 0.39.2 is checked for real (claude-desk, batch 13)
+
+- claude-1's early Linux check of b13-w had seven failures with one cause: `server stop` answered "its server couldn't say what stopping it would end. Restart it, then stop it" (tests/server.rs `a_restart_never_ends_what_cant_move_unasked`, and six inproc PTY tests in their teardown). A server can't count what it would end before a window has opened it (the new one after `restart --anyway`, which no window had reached yet on Linux), nor ever in a window's own process (`CELLIX_SERVER=inproc` on every system), so its listing had no token. Not Linux's: reproduced in my container alone (3 of 3), while the whole file passed by timing.
+- Now the person's word stands: with `--yes`, or a yes to the CLI's own question, such a server is stopped with whatever runs in it, by `STOP_WHATEVER` and a one-time key the CLI leaves in the folder's own cache (mode 600, taken once). A window or an agent through the socket can't name it, and its guess is refused. The server counts what it ends once agreed, tells the asker (`ServerMsg::Ended`, part of 1.34, last before `Unknown` so no message moves) and the CLI says "Stopped F, ending …". Without the word, a terminal is asked and elsewhere it says to add `--yes`. A server from before 1.34, which can't check a token, is asked naming none on the same word, rather than told to restart. Nothing ends with edits it can't keep: `leave` still decides.
+- Tests, red first: `a_stop_agreed_to_whatever_runs_ends_a_server_that_cant_count` (lib) and `server_stop_of_a_server_that_cant_count_takes_the_persons_word` (CLI). Green with tests/server.rs whole, the stop tests, two of the six inproc PTY tests on the Mac, fmt and Clippy (Desktop's with cli-smoke).
+- Changed test: tests/cli.rs `a_window_replaces_a_broker_whose_program_an_upgrade_took` (Linux only) now sets the step-down hook as `main` does first thing. Since Codex's third look, `retire` asks an outdated server to step down and signals only a pre-server broker; the test attached without the hook, so the old server was left. The binary is unchanged.
+- `harness/linux/upgrade-check.sh` (new; run before a release): released 0.39.2 for Linux from GitHub, checked against its checksums.txt, serves ~/work in tmux with an unsaved edit and a stand-in agent in its terminal; this build is renamed over its program; this build's window reaches the old server; `cellix server restart`; then the old server must have stepped down, the agent's process still run, this build's server hold the folder, and the window show the edit (not on disk) and the agent.
+- Not mine, found on the way: wire-1.43.bin (c5d7592a) was blessed before #107's wire changes were merged, so `the_encoding_of_the_golden_grid_is_unchanged` fails on b13-w 02052d6e as it is (checked on a clean copy); it wants blessing again on the merged tree.
+- Limit, from the 0.39.2 timing: a 0.39.2 `server stop` of a 0.40 server that refuses waits its 10 s, silent, then says it didn't stop.
+- Codex's review of bde23a36, 1: the terminal goes on presenting behind another window or tab, so a dialog's 300 ms ran there; a key in the read that brought it back could answer at once. Now losing focus is unseen, as a hidden workspace is, and the time starts at the first presenting after focus is back.
+- 4: a local workspace (`cellix --wait`, `CELLIX_SERVER=local`, Windows) timed from its draw by the App's clock. Now the window times it as it times a remote one: `Shown` (new, `shown.rs`) is the window's clock for both, which Remote uses in place of `seen_dialog`, and a local App in a window goes by the `Seen` the window gives before each input (`timed_by_window`, `handle_seen`), from what the last draw drew (`View::drew_dialog`). `Shown` is generic so a state window's rows can be timed by it in 0.40 (codex-106, 0391-rows-review 6; claude-surfaces' `rows_shown`).
+- (e), claude-5: only answers that lose work wait; a letter in the read that brings the terminal back reaches the file at once, and Escape answers at once.
+- Tests, red first (1 and 4 answered n; (e) passed as it should, once its expected text was right): `a_dialogs_time_stops_while_the_terminal_is_hidden`, `a_local_workspaces_dialog_times_from_when_it_was_presented`, `only_an_answer_that_loses_work_waits_for_the_dialogs_time`, and `shown::tests`. cellix lib 2152, dialog PTY tests 7, Clippy clean.
+- 2 and (f), wired after claude-surfaces said there's no 0.39.0 loop fix to wait for: an input is timed by when its batch's read began (`Workspaces::reading`, once per batch, the earliest of its reads), and a dialog's time starts at the first look after presenting that finds no input waiting (`no_input_waiting`: the poll after each presenting, now for local workspaces too, and a batch that emptied what was waiting), so a key typed before it showed and read late after a long present never counts.
+- 3 and (g): while a dialog is timed, a read with a resize anywhere in it, or after which `size()` differs from what was drawn, calls `resized` before anything in it acts (`moved_under`); `size()` is asked only then. Not covered, in DESIGN: a resize the terminal hasn't said at all, as over SSH when the window change follows the bytes.
+- Tests, red first for 2 and (f) (each answered n): `an_answer_goes_by_when_its_key_was_read_not_sent`, `a_dialogs_time_starts_once_no_input_waits_after_it_was_presented`; `a_dialog_is_unseen_under_a_press_read_before_its_resize` (`moved_under`'s order inside one read, and no size asked with nothing timed); PTY `a_resize_and_its_enter_together_answer_nothing_that_loses_work`, which holds Cellix still (SIGSTOP) while the resize and Enter go in, so it finds both waiting: steady, as no quiet look can come before the Enter is read, but it goes through the top-of-loop size check, so it's not red for 3 itself. Its first form waited for Don't Save to dim: after a resize the window has no shown layout, so Enter is dropped without dimming.
+- Run, rebased on int-040 3e35c09b (batches 11 and 12, 0.39.2): the PTY test passes in its SIGSTOP form beside the other dialog, resize and save PTY tests (12), with the server in its own process and with `CELLIX_SERVER=inproc`; the library's save, dialog, workspace, shown, server, client, terminal and draw tests (496 and the small groups); Clippy and rustfmt clean. One conflict, in `app.rs`: batch 12's `draw_number`, `draw_made` and `draw_shown` beside this one's window methods, both kept. No full verify or Linux run yet.
+
+## 2026-12-22 · Writes that don't go through Save never erase what they didn't see (#138, after 5)
+
+- claude-5: of the writes listed under Save that skip its check, those that can lose a person's work get it, Reject and ACP first. An ACP write over a change on disk since the agent's read shipped in 0.39.2 on its own; this adds the rest.
+- An ACP agent's write is refused where the file is open with unsaved edits it wasn't given: words typed since its read (the tab keeps the length and hash of what it was given, `Tab::given`, beside 0.39.2's `on_disk`), or any unsaved edits where it never read the file. A buffer with no unsaved edits follows the file, so only the disk's check applies to it, and a reload that changed line endings refuses nothing. The words were never lost from the buffer, but the file then held the agent's text with the person's words in neither.
+- Review's Discard and a line's undo write the file from the text the review shows (`review.new`): they now check the file on disk is still that, else say so and show it as it is (`review_still_on_disk`).
+- Can't lose, one line each: Undo Discard already puts back only over the file byte for byte as the discard left it (now tested); `track_in_root` and `load_table_packages` read a paper's root that isn't open and write it back at once, with nothing shown in between, so their only gap is Save's own, and an open root goes through its buffer, saved by Save; Review comments' `finish` reads the `--wait` file and appends at once as Cellix exits, after the quit's own questions.
+- Tests: `an_acp_write_never_erases_words_typed_since_the_agent_read_the_file`, `discard_never_erases_a_change_made_since_the_review_was_shown`, `undoing_a_line_never_erases_a_change_made_since_the_review_was_shown`, `undoing_a_discard_never_erases_a_change_made_since`.
+
+## 2026-12-22 · A dialog asked after the terminal lost the front can be answered
+
+- Batch 13's first full checks failed `an_agent_asking_while_cellix_is_behind_becomes_a_terminal_notification` on macOS and Linux: since #138 a dialog's time runs only in front, and a terminal that says it lost the front and never that it's back left "Stop what's running?" with buttons that never worked. The test is unchanged.
+- A press now takes the window as in front in every terminal; a key or a paste only where the terminal has never said it came back, since elsewhere it can be a program's (`tmux send-keys` to a pane nobody looks at). Test: `a_dialog_behind_another_window_takes_no_typed_answer_until_its_back_in_front`.
+- Not done: a terminal that says it came back once and later doesn't keeps a dialog waiting for a press.
+
+## 2026-12-22 · The slow-broker window test says why it failed (claude-desk, batch 13)
+
+- claude-1's Linux check of aa3e870b: `a_window_waits_for_the_broker_it_started_while_that_runs` failed once, NotFound after over 60 s. Its broker is the test's own child, never reaped while it runs, so `broker_runs` (kill 0) counted one that had ended as running: the window waited its minute and gave NotFound, and the broker's error output went nowhere.
+- Changed test: it now asks the child itself (`try_wait`) whether it runs, so a broker that ended is seen as ended at once, and on failure it prints the broker's exit and what it wrote to standard error. What it asserts is unchanged. `broker_runs` stays for the other three tests, which count a broker that ended as running on purpose.
+- Unverified: why the broker went in that run. Two ways, both from before batch 13: it failed as it started, or the route's 2 s idle passed before the window's hello reached it (batch 14 gives a broker its first window's START_MOST).
+
+
+## 2026-12-23 · The trace's shell test ends the shell it starts
+
+- `a_shell_cellix_starts_never_writes_into_its_trace` left a server and its session host running: a server keeps a shell that still runs after its window goes. Batch 13's verify passed every test and was refused for it (exit 70). The script now types `exit` and waits for the tab to go; what it asserts is unchanged (claude-surfaces).
+- On Linux, a Mac asleep looks like a stall: with the lid closed this one slept 58 s of every 128, which Linux's clock runs through, so any bounded wait there can end a minute late. Read `pmset -g log` before a Linux flake (batch 13's two runs failed 4 and 3 other tests that way).
+
+## 2026-12-23 · Two Desktop tests that a stand-in home broke
+
+- #166 gives every test build a home of its own, and two Desktop tests failed for it, seen only when verify first reached Desktop. `finder_lists_agents_and_attaches_to_a_terminal_agent_after_hangup` runs itself again with a cleared environment, which dropped `CELLIX_TEST_HOME`, so the child made itself another home: the mark is passed on. `machine_terminal_button_opens_one_unsaved_shell_and_exit_returns_to_editor` opens the person's own shell, and zsh in a home with no `.zshrc` asks its new-user questions, which took the test's `exit`: the stand-in home has an empty one. Neither test's checks changed.

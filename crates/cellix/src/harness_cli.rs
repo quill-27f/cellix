@@ -33,6 +33,7 @@ const HARNESS_HELP: &str = "Usage: cellix harness setup [--choose-strategy]
 
 Unix approval records:
        cellix harness approve
+       cellix harness set-aside
        cellix harness revisions
        cellix harness revision ID
        cellix harness rollback REVISION [--preview]
@@ -186,7 +187,7 @@ pub(super) fn command(args: &[&str]) -> ExitCode {
             #[cfg(unix)]
             [
                 "evaluate" | "activate-strategy" | "rollback" | "acceptance" | "accept" | "approve"
-                | "revisions" | "revision" | "pin" | "preflight" | "review",
+                | "set-aside" | "revisions" | "revision" | "pin" | "preflight" | "review",
                 ..,
             ] => revision_command(args),
             ["brief", key, workspace @ ..] if workspace.len() <= 1 => {
@@ -457,6 +458,35 @@ fn revision_command(args: &[&str]) -> Result<String, String> {
             }
             let id = approve_and_track(&root, &history, proposal)?;
             serde_json::json!({"workspace":root,"revision":id})
+        }
+        ["set-aside"] => {
+            // Checked before asking, so the question names what's wrong; set_aside checks again.
+            let why = revisions::unmatched(&root)
+                .map_err(|e| e.to_string())?
+                .ok_or("the approval record matches this folder: nothing needs setting aside")?;
+            // The person's own word, by the rule approve has.
+            if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
+                return Err("confirm setting the record aside in an interactive terminal".into());
+            }
+            let mut err = std::io::stderr().lock();
+            writeln!(
+                err,
+                "Workspace {}\n{why}.\nSetting it aside keeps it in removed/ and trusts nothing in it; the harness is then approved again, as a new one.\nType set aside to go on.",
+                root.display()
+            )
+            .and_then(|()| err.flush())
+            .map_err(|e| e.to_string())?;
+            let mut answer = String::new();
+            std::io::stdin()
+                .lock()
+                .take(32)
+                .read_line(&mut answer)
+                .map_err(|e| e.to_string())?;
+            if answer.trim_end_matches(['\r', '\n']) != "set aside" {
+                return Err("cancelled: the record stays".into());
+            }
+            let kept = revisions::set_aside(&root).map_err(|e| e.to_string())?;
+            serde_json::json!({"workspace":root,"kept":kept,"next":"cellix harness approve"})
         }
         [verb @ ("rollback" | "activate-strategy"), target, opts @ ..] => {
             use revisions::StrategySource;

@@ -5,6 +5,7 @@
 
 use cellix_input::{Key as InputKey, KeyEvent};
 use cellix_render::{Bounds, Grid, Icon, Measure, Rect};
+use cellix_wire::settings::{List, ROWS_CHECKED_MINOR};
 use cellix_wire::state::{Action, SETTINGS};
 use cellix_wire::{Input, MouseKind};
 
@@ -18,11 +19,31 @@ use crate::tabs;
 /// What the Settings tab is called.
 const NAME: &str = "Settings";
 
+/// What a press on a row by its place says to a server from before 1.43, which can't check
+/// the row is still the one drawn: what to do, rather than a button that does nothing.
+pub const OLDER_SERVER: &str = "This workspace's Cellix is older than this window and can't \
+     check that row: restart the workspace to change it from here";
+
 /// The Settings page a window shows, and the place the app last opened it at.
 pub struct SettingsPart {
     pub page: SettingsPage,
     opened: Option<u64>,
+    /// The revision of each list a press names by place, as the page was last drawn: a press
+    /// acts on the row that was painted, never on what has come since (#134).
+    painted: [Option<u64>; 4],
 }
+
+/// Where a list's revision is kept in `SettingsPart::painted`.
+fn slot(list: List) -> usize {
+    match list {
+        List::Layouts => 0,
+        List::Agents => 1,
+        List::Found => 2,
+        List::Servers => 3,
+    }
+}
+
+const LISTS: [List; 4] = [List::Layouts, List::Agents, List::Found, List::Servers];
 
 impl std::fmt::Debug for SettingsPart {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -45,6 +66,7 @@ impl Window {
         let part = self.settings.get_or_insert_with(|| SettingsPart {
             page: SettingsPage::new(Found::default()),
             opened: None,
+            painted: [None; 4],
         });
         part.page.take(shown);
         if part.opened != Some(shown.opened) {
@@ -113,6 +135,7 @@ impl Window {
             .collect();
         let values = Values::sent(&shown.values, &names);
         (part.page).draw(grid, area, &values, (hover, look.measure), look.theme);
+        part.painted = LISTS.map(|list| Some(shown.revision(list)));
         self.hits.push((area, Hit::Settings));
         true
     }
@@ -228,7 +251,26 @@ impl Window {
         if part.page.navigate(&control) {
             return Vec::new();
         }
-        self.act_on(replica, SETTINGS, Action::Settings(control.press()))
+        let painted = part.painted;
+        let press = control.press();
+        let Some(list) = press.list() else {
+            return self.act_on(replica, SETTINGS, Action::Settings(press));
+        };
+        // A row named by its place: only as it was painted, and only to a server that checks
+        // the list hasn't changed since.
+        if replica.minor < ROWS_CHECKED_MINOR {
+            self.said = Some(OLDER_SERVER.into());
+            return Vec::new();
+        }
+        let painted = painted[slot(list)];
+        let now = replica.settings.as_ref().map(|shown| shown.revision(list));
+        let Some(painted) = painted.filter(|painted| Some(*painted) == now) else {
+            // It has changed since it was painted: nothing, and the page is drawn again.
+            self.said = Some(list.changed().into());
+            return Vec::new();
+        };
+        self.serial += 1;
+        vec![self.send(SETTINGS, painted, Action::Settings(press))]
     }
 
     /// Puts the page away here at once, and on the server.

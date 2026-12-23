@@ -10,6 +10,9 @@ use cellix_review::{Commit, Entry, Stash, ahead_behind, stashes, status_entries}
 
 use crate::graph::Graph;
 
+use cellix_components::look::Look;
+use cellix_components::tree;
+
 use crate::explorer::file_color;
 use crate::field::TextBox;
 use crate::theme::Theme;
@@ -33,6 +36,21 @@ const ABORT_WIDTH: u16 = 7;
 const BOX_ROOM: f32 = 0.12;
 /// Where the ⋯ button stands in the title row, from the panel's right edge.
 pub const MORE_FROM_RIGHT: u16 = 4;
+/// The sidebar's title.
+const TITLE: &str = "Source Control";
+
+/// The title row up to a column before the menu's button: the room the title and the
+/// branch's picker share.
+fn title_room(row: Rect) -> Rect {
+    let more = row.right().saturating_sub(MORE_FROM_RIGHT);
+    Rect::new(row.x, row.y, more.saturating_sub(row.x), 1)
+}
+
+/// Whether column `x` of the title row, `area`'s first, is on the branch's picker.
+pub fn on_branch(area: Rect, branch: Option<&str>, x: f32, measure: &dyn Measure) -> bool {
+    let row = Rect::new(area.x, area.y, area.w, 1);
+    tree::label_header(title_room(row), TITLE, branch, measure).on_branch(x)
+}
 /// Commits the graph lists.
 const GRAPH_COMMITS: usize = 100;
 /// The button beside Commit that has an agent review what Commit or Push would take.
@@ -120,6 +138,7 @@ enum Line {
 #[derive(Default)]
 struct Read {
     entries: Vec<Entry>,
+    listed: Listed,
     remote: Remote,
     underway: Option<Underway>,
     stashes: Vec<Stash>,
@@ -138,9 +157,43 @@ pub struct Remote {
 /// Room a spinner takes before a button's words, with the air after it, in cells.
 const SPIN_ROOM: f32 = 1.6;
 
+/// What the list was read from, so Commit commits that and nothing else (#196): what was
+/// staged, as git's tree or why git can't write one, and each unstaged file's content.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    pub staged: Result<String, String>,
+    pub files: Vec<(PathBuf, Option<String>)>,
+}
+
+impl Default for Listed {
+    /// Nothing read yet: Commit waits for a read rather than take what's staged now.
+    fn default() -> Self {
+        Listed {
+            staged: Err("Still reading what changed: Commit again in a moment".to_string()),
+            files: Vec::new(),
+        }
+    }
+}
+
+/// The list's entries and what they were read from. What's staged is read first, so where
+/// something is staged meanwhile the two differ and Commit refuses, never the other way.
+fn read_listed(root: &Path) -> (Vec<Entry>, Listed) {
+    let staged = cellix_review::staged_tree_or_why(root);
+    let entries = status_entries(root);
+    let paths: Vec<PathBuf> = (entries.iter())
+        .filter(|e| e.is_unstaged())
+        .map(|e| e.path.clone())
+        .collect();
+    let contents = cellix_review::contents(root, &paths);
+    let files = paths.into_iter().zip(contents).collect();
+    (entries, Listed { staged, files })
+}
+
 #[derive(Default)]
 pub struct Source {
     pub entries: Vec<Entry>,
+    /// What `entries` were read from; None until they've been read.
+    pub listed: Option<Listed>,
     /// The commit's message, with its caret or selection.
     pub message: TextBox,
     pub focused: bool,
@@ -174,7 +227,7 @@ impl Source {
         let root = root.to_path_buf();
         let (done, reading) = crate::wake::channel();
         std::thread::spawn(move || {
-            let entries = status_entries(&root);
+            let (entries, listed) = read_listed(&root);
             let counts = ahead_behind(&root);
             let remote = Remote {
                 counts,
@@ -187,6 +240,7 @@ impl Source {
                 underway: underway(&root),
                 stashes: stashes(&root),
                 entries,
+                listed,
                 remote,
                 settled,
             });
@@ -198,6 +252,13 @@ impl Source {
     #[cfg(test)]
     pub fn is_reading(&self) -> bool {
         self.reading.is_some()
+    }
+
+    /// Reads the list now, on this thread, with what it was read from.
+    pub fn read_list_now(&mut self, root: &Path) {
+        let (entries, listed) = read_listed(root);
+        self.entries = entries;
+        self.listed = Some(listed);
     }
 
     /// Reads again after a change, so what was already on its way can't undo it.
@@ -226,6 +287,7 @@ impl Source {
             self.graph.open = open.filter(|(hash, _)| listed(hash));
         }
         self.entries = read.entries;
+        self.listed = Some(read.listed);
         self.remote = read.remote;
         self.underway = read.underway;
         self.stashes = read.stashes;
@@ -506,7 +568,7 @@ impl Source {
         grid: &mut Grid,
         area: Rect,
         branch: Option<&str>,
-        hover: Option<(u16, u16)>,
+        (hover, desktop): (Option<(u16, u16)>, bool),
         measure: &dyn Measure,
         theme: &Theme,
     ) {
@@ -527,11 +589,15 @@ impl Source {
             let hovered = hover.is_some_and(|h| whole.contains(h.0, h.1));
             match line {
                 Line::Title => {
-                    crate::palette::sidebar_title(grid, whole, "Source Control", theme);
+                    // The title and the branch's picker as the Explorer has them: the mark,
+                    // the name and the chevron the same gap after the title (to-do 155), in
+                    // the room left of the menu's button.
+                    let look = Look { theme, measure };
+                    let heading = title_room(whole);
+                    // Its title stays whole, and the branch has what's left (to-do 155's review).
+                    let header = tree::label_header(heading, TITLE, branch, measure);
+                    tree::draw_laid_header(look, heading, &header, (hover, desktop), grid);
                     let more = right.saturating_sub(MORE_FROM_RIGHT);
-                    if let Some(branch) = branch {
-                        grid.label_right(more.saturating_sub(1), y, branch, quiet, 90);
-                    }
                     let on_more =
                         hover.is_some_and(|h| h.1 == y && (more..more + 2).contains(&h.0));
                     if on_more {

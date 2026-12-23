@@ -3,6 +3,7 @@
 //! from `app.rs`, which reaches here through a handful of calls.
 
 use super::*;
+use cellix_review::unkept::{self, Unkept};
 
 /// The dialog's measures: its width in columns and its rows (an edge, the title, the box,
 /// where it goes, which agent, the buttons, an edge). A row of air before the agents as well
@@ -35,14 +36,55 @@ pub(super) struct NewWorktree {
 /// What's asked before a worktree is taken away.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum WorktreeChoice {
-    /// Take it away, if git finds nothing in it that would be lost.
-    Remove(PathBuf),
+    /// Take it away, if git finds nothing in it that would be lost. Each that takes one away
+    /// carries what it held as the question said, to see nothing came since (#194).
+    Remove(PathBuf, Unkept),
     /// Take it away, changes and all: asked a second time.
-    RemoveAnyway(PathBuf),
+    RemoveAnyway(PathBuf, Unkept),
     /// Merge an agent's work from its worktree here though it conflicts, to resolve.
     MergeThrough(PathBuf),
     /// Throw an agent's worktree and its branch away.
-    Discard(PathBuf),
+    Discard(PathBuf, Unkept),
+}
+
+/// How many of the files git doesn't keep a question names, before "and N more".
+const NOT_KEPT_NAMED: usize = 4;
+
+/// How long a discard waits for what it stopped to end before it looks again.
+pub(super) const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// What a question about taking a worktree away lists besides what it says: the files git
+/// doesn't keep, which go for good with the folder and that Review never showed, a line each,
+/// largest first (#194). Empty where there are none.
+pub(super) fn not_kept(unkept: &Unkept) -> String {
+    if unkept.outside.is_empty() {
+        return String::new();
+    }
+    // An empty row before the list and after it, its items indented under their heading.
+    let mut said = "\n\nGit can't bring these back:".to_string();
+    for line in unkept.outside_lines(NOT_KEPT_NAMED) {
+        said.push_str("\n  ");
+        said.push_str(&line);
+    }
+    said.push('\n');
+    said
+}
+
+/// What `path` holds now, where it's still what a question showed as `seen`; else what came
+/// since, said as "a commit came in it since you were asked", or that it couldn't be read. One
+/// look for Discard and Remove Worktree alike, on the answer (#194).
+pub(super) fn unkept_since(
+    path: &Path,
+    base: Option<&str>,
+    seen: &Unkept,
+) -> Result<Unkept, String> {
+    let Some(now) = unkept::read(path, base) else {
+        return Err("what's in it couldn't be read".to_string());
+    };
+    match seen.moved(&now) {
+        Some(what) => Err(format!("{what} came in it since you were asked")),
+        None => Ok(now),
+    }
 }
 
 /// Where a worktree of `branch` goes: in a folder beside the project's own checkout, named
@@ -414,15 +456,32 @@ impl App {
         self.show_menu(at, items);
     }
 
-    /// Asks before taking a worktree away. Its branch stays whatever's answered.
+    /// Asks before taking a worktree away, naming what git doesn't keep there. Its branch
+    /// stays whatever's answered. Where what's in it can't be read, nothing is asked.
     pub(super) fn ask_remove_worktree(&mut self, path: PathBuf) {
         let name = worktree_name(&path);
+        let Some(unkept) = unkept::read(&path, None) else {
+            self.say(format!(
+                "Kept the worktree {name}: what's in it couldn't be read"
+            ));
+            return;
+        };
+        let branch = match cellix_review::current_branch(&path) {
+            Some(branch) => format!("Its branch {branch}"),
+            None => "Its branch".to_string(),
+        };
         self.put_question(Confirm {
             title: format!("Remove the worktree {name}?"),
-            detail: "Its folder goes. Its branch stays, with every commit on it.".to_string(),
+            detail: format!(
+                "Its folder is deleted. {branch} stays, with every commit on it.{}",
+                not_kept(&unkept)
+            ),
             buttons: vec![
                 ("Cancel", Choice::Cancel),
-                ("Remove", Choice::Worktree(WorktreeChoice::Remove(path))),
+                (
+                    "Remove",
+                    Choice::Worktree(WorktreeChoice::Remove(path, unkept)),
+                ),
             ],
             selected: 0,
         });
@@ -436,24 +495,38 @@ impl App {
 
     pub(super) fn choose_worktree(&mut self, choice: WorktreeChoice) {
         let root = self.workspace.root().to_path_buf();
-        let (path, force) = match choice {
-            WorktreeChoice::Remove(path) => (path, false),
-            WorktreeChoice::RemoveAnyway(path) => (path, true),
+        let (path, seen, force) = match choice {
+            WorktreeChoice::Remove(path, seen) => (path, seen, false),
+            WorktreeChoice::RemoveAnyway(path, seen) => (path, seen, true),
             WorktreeChoice::MergeThrough(_) => return self.merge_branch_work(true),
-            WorktreeChoice::Discard(path) => return self.discard_branch_work(&path),
+            WorktreeChoice::Discard(path, seen) => return self.discard_branch_work(&path, seen),
         };
 
         let name = worktree_name(&path);
+        // Something that came since the question would go unseen: nothing goes.
+        let now = match unkept_since(&path, None, &seen) {
+            Ok(now) => now,
+            Err(why) => {
+                self.say(format!(
+                    "Kept the worktree {name}: {why}. Look again, then Remove"
+                ));
+                self.refresh_agents();
+                return;
+            }
+        };
         // Changes not committed there would go with it: asked again, and only then forced.
         if !force && !cellix_review::changed_files(&path).is_empty() {
             self.put_question(Confirm {
                 title: format!("{name} has changes that aren't committed"),
-                detail: "Removing it loses them. Its branch stays.".to_string(),
+                detail: format!(
+                    "Removing it deletes them. Its branch stays.{}",
+                    not_kept(&now)
+                ),
                 buttons: vec![
                     ("Cancel", Choice::Cancel),
                     (
                         "Remove Anyway",
-                        Choice::Worktree(WorktreeChoice::RemoveAnyway(path)),
+                        Choice::Worktree(WorktreeChoice::RemoveAnyway(path, now)),
                     ),
                 ],
                 selected: 0,
@@ -993,5 +1066,54 @@ mod tests {
             panic!("no menu on the project's row");
         };
         assert_eq!(menu.action(1), None, "greyed");
+    }
+
+    /// Remove Worktree takes what git ignores there with the folder, as Discard does: its
+    /// question names it, and what came since the question stops it (#194).
+    #[test]
+    fn removing_a_worktree_names_what_git_doesnt_keep_and_takes_nothing_new() {
+        let (dir, root) = repository();
+        let tree = dir.path().join("queue.worktrees/runs");
+        git(
+            &root,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "runs",
+                &tree.display().to_string(),
+            ],
+        );
+        let tree = dunce::canonicalize(&tree).unwrap();
+        // Worktrees share the project's own exclusions.
+        fs::write(root.join(".git/info/exclude"), "runs/\n").unwrap();
+        fs::create_dir(tree.join("runs")).unwrap();
+        fs::write(tree.join("runs/out.csv"), "a,b\n").unwrap();
+        let mut app = App::new(root.clone(), (150, 40));
+        app.ask_remove_worktree(tree.clone());
+        let detail = &app.asking.as_ref().expect("asked").detail;
+        assert!(
+            detail.ends_with("\n\nGit can't bring these back:\n  runs/  4 B, 1 file\n"),
+            "{detail}"
+        );
+        fs::write(tree.join("runs/late.csv"), "late\n").unwrap();
+        app.press_button("Remove");
+        assert!(tree.join("runs/late.csv").exists(), "nothing goes");
+        let text = screen(&app).text();
+        assert!(
+            text.contains("Kept the worktree runs: files outside git came in it"),
+            "{text}"
+        );
+        app.ask_remove_worktree(tree.clone());
+        assert!(
+            app.asking
+                .as_ref()
+                .unwrap()
+                .detail
+                .contains("runs/  9 B, 2 files")
+        );
+        app.press_button("Remove");
+        assert!(!tree.exists(), "asked again, it goes");
     }
 }

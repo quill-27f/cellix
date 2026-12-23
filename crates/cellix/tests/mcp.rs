@@ -543,3 +543,8 @@ fn shared_project_documents_resolve_only_granted_paths_and_page_one_version() {
             .success()
     );
 }
+
+// Every test build stands in a home of its own (#166).
+#[cfg(test)]
+#[path = "../../test_env.rs"]
+mod test_env;

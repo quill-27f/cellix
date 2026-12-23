@@ -1,0 +1,299 @@
+//! Writing what must survive: the only copy of unsaved edits is the workspace's `state.json`
+//! once a window has let go of them (#107). A write counts only once it's on disk: written to
+//! a file of its own, made here and nowhere else, synced, renamed over the last, the folder
+//! synced, and read back. One writer at a time, under the folder's lock.
+use std::fs::File;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+/// A new id no other copy has had: what tells copies of kept state apart (Codex's third look
+/// at #107, 4).
+pub(crate) fn fresh_id() -> io::Result<String> {
+    let mut bytes = [0u8; 16];
+    #[cfg(unix)]
+    io::Read::read_exact(&mut File::open("/dev/urandom")?, &mut bytes)?;
+    #[cfg(not(unix))]
+    {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        bytes = (nanos ^ u128::from(std::process::id()) << 96).to_le_bytes();
+    }
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// An exclusive lock on a file beside what's written, released when it's dropped.
+pub(crate) struct Lock {
+    _file: File,
+}
+
+/// Takes `path`'s lock, waiting for another writer to finish. Made private to this account.
+pub(crate) fn lock(path: &Path) -> io::Result<Lock> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Never through a link someone left there.
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = options.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        loop {
+            // SAFETY: flock on a descriptor this owns; released when the file closes.
+            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
+                break;
+            }
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(error);
+            }
+        }
+    }
+    Ok(Lock { _file: file })
+}
+
+/// The folder `path` is in, made if `make` and it isn't there, and only if it's a folder of its
+/// own: never a link to another, as to another workspace's (Codex's recheck of #107, 8).
+fn own_folder(path: &Path, make: bool) -> io::Result<&Path> {
+    let folder = path
+        .parent()
+        .ok_or_else(|| io::Error::other("no folder to write in"))?;
+    if make {
+        std::fs::create_dir_all(folder)?;
+    }
+    let meta = std::fs::symlink_metadata(folder)?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err(io::Error::other(format!(
+            "{} isn't a folder of its own",
+            folder.display()
+        )));
+    }
+    Ok(folder)
+}
+
+/// What's at `path`, read only from its own folder and never through a link: None where
+/// nothing is, and an error where something is but can't be read, which is never taken for
+/// nothing (Codex's recheck of #107, 4 and 8). Only a plain file is read: a pipe or a device
+/// put there is never waited on (its third look).
+pub(crate) fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    #[cfg(test)]
+    if FAIL_READS.with(|fail| fail.get() > 0) {
+        FAIL_READS.with(|fail| fail.set(fail.get() - 1));
+        return Err(io::Error::other("couldn't be read (a test's)"));
+    }
+    match own_folder(path, false) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        other => other?,
+    };
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Opening a pipe to read waits for a writer; this never does.
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    match options.open(path) {
+        Ok(mut file) => {
+            if !file.metadata()?.is_file() {
+                return Err(io::Error::other(format!("{} isn't a file", path.display())));
+            }
+            let mut bytes = Vec::new();
+            std::io::Read::read_to_end(&mut file, &mut bytes)?;
+            Ok(Some(bytes))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Puts `bytes` at `path` so that once this says Ok they're there after a crash or a power
+/// loss, and nothing else was: a file of its own beside it, created only if nothing has that
+/// name (so never through a link), private, synced, then renamed over `path`, the folder
+/// synced, and what's there read back. On a failure before the rename `path` holds what it
+/// held; after it, `path` may hold `bytes` without their being sure, which a caller reads to
+/// know (`read`).
+pub(crate) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let folder = own_folder(path, true)?;
+    let fresh = fresh_beside(path);
+    let mut created = false;
+    let written = (|| {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&fresh)?;
+        created = true;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&fresh, path)
+    })();
+    if let Err(error) = written {
+        // Only what this made: a name taken before was someone else's.
+        if created {
+            let _ = std::fs::remove_file(&fresh);
+        }
+        return Err(error);
+    }
+    #[cfg(test)]
+    if FAIL_AFTER_RENAME.with(|fail| fail.replace(false)) {
+        let unread = UNREAD_AFTER_RENAME.with(|unread| unread.replace(0));
+        FAIL_READS.with(|fail| fail.set(fail.get() + unread));
+        return Err(io::Error::other("the folder couldn't be synced (a test's)"));
+    }
+    sync_folder(folder)?;
+    if read(path)?.as_deref() != Some(bytes) {
+        return Err(io::Error::other(format!(
+            "{} didn't read back as written",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The next write fails just after its rename, as when the folder can't be synced.
+    pub(crate) static FAIL_AFTER_RENAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The next this many reads fail, as when the disk won't answer for a moment.
+    pub(crate) static FAIL_READS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// As many reads as this fail after the write `FAIL_AFTER_RENAME` fails.
+    pub(crate) static UNREAD_AFTER_RENAME: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// A name beside `path` no other write has: this process's, and a count it keeps.
+fn fresh_beside(path: &Path) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let name = path
+        .file_name()
+        .map_or_else(|| "kept".to_string(), |n| n.to_string_lossy().into_owned());
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    path.with_file_name(format!(
+        ".{name}.{}.{}.{nanos:x}.new",
+        std::process::id(),
+        COUNT.fetch_add(1, Ordering::Relaxed)
+    ))
+}
+
+/// Syncs the folder, so the rename itself is on disk. Where a folder can't be opened to
+/// sync, as on Windows, the rename is as durable as the system makes it.
+fn sync_folder(folder: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        File::open(folder)?.sync_all()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = folder;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A link left where the new file would be is never followed: what it points at stays.
+    #[test]
+    #[cfg(unix)]
+    fn a_write_never_follows_a_link_left_beside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let sentinel = dir.path().join("sentinel");
+        std::fs::write(&sentinel, "mine").unwrap();
+        let path = dir.path().join("state.json");
+        // The old fixed name, and a lock that's a link.
+        std::os::unix::fs::symlink(&sentinel, dir.path().join("state.json.new")).unwrap();
+        std::os::unix::fs::symlink(&sentinel, dir.path().join("state.lock")).unwrap();
+        assert!(lock(&dir.path().join("state.lock")).is_err());
+        write(&path, b"kept").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"kept");
+        assert_eq!(std::fs::read(&sentinel).unwrap(), b"mine");
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "private to this account");
+    }
+
+    /// A folder that's a link, as to another workspace's, is never read or written through,
+    /// and something that can't be read is never taken for nothing (Codex's recheck of #107,
+    /// 4 and 8).
+    #[test]
+    #[cfg(unix)]
+    fn a_linked_folder_or_file_is_never_read_or_written_through() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = dir.path().join("other");
+        std::fs::create_dir(&other).unwrap();
+        std::fs::write(other.join("state.json"), "theirs").unwrap();
+        let linked = dir.path().join("linked");
+        std::os::unix::fs::symlink(&other, &linked).unwrap();
+        assert!(read(&linked.join("state.json")).is_err());
+        assert!(write(&linked.join("state.json"), b"mine").is_err());
+        assert_eq!(std::fs::read(other.join("state.json")).unwrap(), b"theirs");
+
+        let own = dir.path().join("own");
+        std::fs::create_dir(&own).unwrap();
+        std::os::unix::fs::symlink(other.join("state.json"), own.join("state.json")).unwrap();
+        assert!(
+            read(&own.join("state.json")).is_err(),
+            "a file that's a link"
+        );
+        assert_eq!(
+            read(&own.join("none.json")).unwrap(),
+            None,
+            "nothing is nothing"
+        );
+    }
+
+    /// A write that can't be made leaves what was there, and says so.
+    #[test]
+    fn a_failed_write_leaves_the_last_and_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        write(&path, b"first").unwrap();
+        // A folder where the file should be renamed to can't be replaced by a file.
+        let blocked = dir.path().join("blocked");
+        std::fs::create_dir(&blocked).unwrap();
+        std::fs::write(blocked.join("inside"), "x").unwrap();
+        assert!(write(&blocked, b"second").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"first");
+        let left: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".new"))
+            .collect();
+        assert!(left.is_empty(), "nothing left beside it: {left:?}");
+    }
+
+    /// A pipe, or anything but a plain file, put where the kept state goes is never waited on
+    /// or taken for it: reading it says at once that it can't be read (Codex's third look at
+    /// #107, hardening).
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_in_place_of_the_kept_state_is_never_waited_on() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: mkfifo with a NUL-terminated path this owns.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let (said, heard) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = said.send(read(&path).is_err());
+        });
+        let answer = heard.recv_timeout(std::time::Duration::from_secs(5));
+        assert_eq!(answer, Ok(true), "said at once, and not taken for a file");
+    }
+}

@@ -12,6 +12,7 @@ mod clicks;
 mod compass;
 mod finding;
 mod link_menu;
+mod moves;
 mod palette;
 mod pane;
 mod prediction;
@@ -25,6 +26,7 @@ mod tree;
 mod typing;
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use cellix_render::{Bounds, Grid, Measure, Rect, Rgb, Style};
 use cellix_wire::settings::SETTINGS_MINOR;
@@ -1420,7 +1422,7 @@ impl Window {
             return Vec::new();
         }
         match key {
-            Key::Char(c) => self.type_text(replica, &c.to_string()),
+            Key::Char(c) => self.type_char(replica, c),
             Key::Enter => self.newline(replica),
             Key::Tab => self.type_text(replica, typing::INDENT),
             Key::Backspace => self.delete(replica, false),
@@ -1467,6 +1469,17 @@ impl Window {
             Command::Save => self.act(replica, Action::Save),
             Command::CloseTab => self.act(replica, Action::Close),
             Command::Copy => self.copy(replica).into_iter().collect(),
+            // By word and to the ends, as the frame editor's: the window holds the lines.
+            Command::Move(
+                direction @ (cellix_input::Direction::WordLeft
+                | cellix_input::Direction::WordRight
+                | cellix_input::Direction::Top
+                | cellix_input::Direction::Bottom),
+                extend,
+            ) => {
+                self.move_far(replica, direction, extend);
+                Vec::new()
+            }
             Command::ShowTab(n) => {
                 if let Some(id) = self.chrome.nth(n) {
                     self.pick(Some(id));
@@ -1475,6 +1488,59 @@ impl Window {
             }
             _ => self.run_command(replica, command)?,
         })
+    }
+
+    /// Does `command` as this window does it: as its key where it has one (Enter for a new
+    /// line, End for the line's end), and otherwise as a key bound to it or the palette would.
+    /// None where the window has no way to: the App suite's state route runs a test's
+    /// `app.run` here, so a command the window lacks fails as the gap it is (#134).
+    pub fn command(
+        &mut self,
+        replica: &mut Replica,
+        command: cellix_input::Command,
+        measure: &dyn Measure,
+    ) -> Option<Vec<Out>> {
+        use cellix_input::{Command, Direction};
+        let key = match command {
+            Command::Newline => Some((Key::Enter, false)),
+            Command::DeleteBackward => Some((Key::Backspace, false)),
+            Command::DeleteForward => Some((Key::Delete, false)),
+            Command::Indent => Some((Key::Tab, false)),
+            Command::Move(direction, extend) => match direction {
+                Direction::Left => Some((Key::Left, extend)),
+                Direction::Right => Some((Key::Right, extend)),
+                Direction::Up => Some((Key::Up, extend)),
+                Direction::Down => Some((Key::Down, extend)),
+                Direction::LineStart => Some((Key::Home, extend)),
+                Direction::LineEnd => Some((Key::End, extend)),
+                // Its page keys scroll and select nothing, so a selecting one is a gap.
+                Direction::PageUp if !extend => Some((Key::PageUp, false)),
+                Direction::PageDown if !extend => Some((Key::PageDown, false)),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some((key, shift)) = key {
+            let mods = Mods {
+                shift,
+                ..Mods::default()
+            };
+            let input = Input::Key {
+                key,
+                mods,
+                repeat: false,
+            };
+            return Some(self.input(replica, &input, measure));
+        }
+        self.key_command(replica, command)
+    }
+
+    /// The text selected in the pane with the keys, where the window holds all of it.
+    pub fn selected_text(&self, replica: &Replica) -> Option<String> {
+        let id = self.active()?;
+        let doc = self.shown(replica, id)?;
+        let (from, to) = self.panes[self.focus].selection()?;
+        Self::text_of(&doc, from, to)
     }
 
     fn total(&self, replica: &Replica, pane: usize) -> u32 {
@@ -1628,6 +1694,9 @@ impl Window {
             if from < to {
                 return Some((from, to, String::new()));
             }
+            if !forward && let Some((start, end)) = typing::empty_pair(doc, from) {
+                return Some((start, end, String::new()));
+            }
             let (line, column) = doc.position_of(from)?;
             if forward {
                 let len = doc.line(line)?.chars().count();
@@ -1661,16 +1730,17 @@ impl Window {
         self.edit_placing(replica, |doc, from, to| {
             make(doc, from, to).map(|(at, end, insert)| {
                 let caret = insert.len();
-                (at, end, insert, caret)
+                (at, end, insert, caret..caret)
             })
         })
     }
 
-    /// As `edit`, with the caret put `caret` bytes into what was put in rather than after it.
+    /// As `edit`, with the selection put at the bytes `select` of what was put in, its caret
+    /// at the end, rather than the caret after it.
     fn edit_placing(
         &mut self,
         replica: &Replica,
-        make: impl FnOnce(&Doc, u64, u64) -> Option<(u64, u64, String, usize)>,
+        make: impl FnOnce(&Doc, u64, u64) -> Option<(u64, u64, String, Range<usize>)>,
     ) -> Vec<Out> {
         let Some(id) = self.active() else {
             return Vec::new();
@@ -1685,7 +1755,7 @@ impl Window {
             self.blocked = true;
             return Vec::new();
         };
-        let Some((at, end, insert, caret)) = make(&doc, from, to) else {
+        let Some((at, end, insert, select)) = make(&doc, from, to) else {
             return Vec::new();
         };
         let revision = replica.doc(id).map_or(0, |d| d.head.revision);
@@ -1699,9 +1769,16 @@ impl Window {
         });
         // The caret goes where the edit puts it, after what was put in unless it says.
         if let Some(shown) = self.shown(replica, id)
-            && let Some(caret) = shown.position_of(at + caret as u64)
+            && let Some(caret) = shown.position_of(at + select.end as u64)
         {
             self.panes[self.focus].after_edit(caret);
+            if let Some(anchor) = (select.start != select.end)
+                .then(|| shown.position_of(at + select.start as u64))
+                .flatten()
+            {
+                self.panes[self.focus].place(anchor, false);
+                self.panes[self.focus].place(caret, true);
+            }
         }
         vec![self.send(
             id,

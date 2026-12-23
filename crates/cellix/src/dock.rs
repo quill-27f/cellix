@@ -413,6 +413,8 @@ pub struct Session {
     /// Once a page has painted, quitting the browser should remove its tab.
     browser_painted: bool,
     pub(crate) browser_target: Option<String>,
+    /// The agent that asked for this page, if one did: recovery passes it on, so the person is asked.
+    pub(crate) browser_driver: Option<String>,
     pub(crate) browser_failure: Option<BrowserFailure>,
     pub local_id: usize,
     /// Its identity on the state route (1.30), from the count documents take theirs from.
@@ -827,6 +829,30 @@ impl Session {
         size: (u16, u16),
         cell: CellPixels,
     ) -> io::Result<Self> {
+        Self::start_as(name, false, argv, env, folder, (size, cell))
+    }
+
+    /// Starts the side pane's browser: the one tab that is the browser by how it was started,
+    /// whatever else is called "Browser", as a task the person named so (Codex's r4 look at
+    /// #107, 5).
+    pub fn start_browser(
+        argv: &[String],
+        env: &[String],
+        folder: &Path,
+        size: (u16, u16),
+        cell: CellPixels,
+    ) -> io::Result<Self> {
+        Self::start_as(BROWSER, true, argv, env, folder, (size, cell))
+    }
+
+    fn start_as(
+        name: &str,
+        browser: bool,
+        argv: &[String],
+        env: &[String],
+        folder: &Path,
+        (size, cell): ((u16, u16), CellPixels),
+    ) -> io::Result<Self> {
         let pair = native_pty_system()
             .openpty(pty_size(size, cell))
             .map_err(failed)?;
@@ -835,7 +861,7 @@ impl Session {
         // that left only a Rust assertion on screen. Let env exec the
         // browser in place so the OS diagnostic goes to the pane instead.
         // A path containing '=' would be an assignment to env.
-        let mut command = if cfg!(unix) && name == BROWSER && !program.contains('=') {
+        let mut command = if cfg!(unix) && browser && !program.contains('=') {
             let mut env = CommandBuilder::new("/usr/bin/env");
             env.args(["--", program]);
             env
@@ -851,7 +877,7 @@ impl Session {
                 command.env(key, value);
             }
         }
-        if name == BROWSER {
+        if browser {
             // This is a new terminal. An outer Pixel pane can both steal
             // the browser's output and select a different argument parser.
             command.env_remove("PIXEL_TTY");
@@ -886,6 +912,7 @@ impl Session {
         };
         let mut session = Self::around(name, link, writer, (output, finished), (size, cell));
         session.folder = Some(folder.to_path_buf());
+        session.browser = browser;
         if session.browser {
             session.browser_target = argv.last().cloned();
         }
@@ -955,9 +982,10 @@ impl Session {
         };
         Self {
             shell: name == crate::agents::SHELL.0,
-            browser: name == BROWSER,
+            browser: false,
             browser_painted: false,
             browser_target: None,
+            browser_driver: None,
             browser_failure: None,
             name: name.to_string(),
             local_id: {
@@ -1434,6 +1462,7 @@ impl Session {
             (size, cell),
         );
         session.exited = true;
+        session.browser = true;
         session.browser_target = Some(target.to_owned());
         session.browser_failure = Some(failure);
         session
@@ -3050,6 +3079,15 @@ impl Session {
             Link::Gone => {}
         }
         true
+    }
+
+    /// Waits up to `most` for a stopped program to end, as a discard does before it looks
+    /// again at what the program's folder holds (#194). Whether it ended.
+    pub fn wait_ended(&mut self, most: std::time::Duration) -> bool {
+        if !self.exited && self.finished.recv_timeout(most).is_ok() {
+            self.exited = true;
+        }
+        self.exited
     }
 }
 

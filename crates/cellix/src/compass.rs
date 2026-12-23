@@ -752,6 +752,8 @@ impl Compass {
                 .collect(),
             // Who Give gives to is the window's, which the app adds (`state_givers`).
             give: None,
+            // A window's figures are decoded for its own cell, which its link adds.
+            pictures: Vec::new(),
         }
     }
 

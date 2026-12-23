@@ -433,10 +433,11 @@ impl App {
     }
     pub(super) fn session_menu(&mut self, i: usize, x: u16, y: u16) {
         let g = self.dock.splits.group(&self.dock.sessions[i]);
+        let tab = SessionOf(self.dock.sessions[i].local_id);
         let mut items = vec![
-            MenuItem::new("Open Transcript", MenuAction::Transcript(i))
+            MenuItem::new("Open Transcript", MenuAction::Transcript(tab))
                 .when(self.agent_word(i).is_some()),
-            MenuItem::new("Rename…", MenuAction::RenameSession(i)),
+            MenuItem::new("Rename…", MenuAction::RenameSession(tab)),
         ];
         // An agent on another machine keeps its transcript there: nothing here to open.
         if self.away_at(i).is_some() {
@@ -446,7 +447,7 @@ impl App {
             items.push(
                 MenuItem::new(
                     drop_label(Some(right)),
-                    MenuAction::PlaceSession(i, g, Some(right)),
+                    MenuAction::PlaceSession(tab, g, Some(right)),
                 )
                 .when(self.dock.splits.cuts.len() < 3),
             );
@@ -459,7 +460,7 @@ impl App {
                     .map(|n| {
                         MenuItem::new(
                             format!("Split {}", n + 1),
-                            MenuAction::PlaceSession(i, n, None),
+                            MenuAction::PlaceSession(tab, n, None),
                         )
                     })
                     .collect(),
@@ -476,7 +477,7 @@ impl App {
             items.push(first.after_rule());
             items.extend(machine);
         }
-        let close = MenuItem::new("Close Tab", MenuAction::CloseSession(i));
+        let close = MenuItem::new("Close Tab", MenuAction::CloseSession(tab));
         items.push(if grouped { close.after_rule() } else { close });
         self.show_menu((x, y + 2), items);
     }
@@ -1479,7 +1480,7 @@ impl App {
         }
         if matches!(action, HeaderAction::Changes(_)) {
             self.show_explorer();
-            self.run(Command::ShowSourceControl)
+            self.run_here(Command::ShowSourceControl)
         }
     }
 }
@@ -1532,7 +1533,7 @@ impl App {
             true
         }
     }
-    pub(super) fn save_layout(&mut self, name: &str, start: bool, default: bool) {
+    pub(crate) fn save_layout(&mut self, name: &str, start: bool, default: bool) {
         if name.is_empty()
             || self
                 .layout_names()
@@ -1596,6 +1597,41 @@ impl App {
             page.layout_default = index;
         }
     }
+    /// Asks before deleting the saved layout at `i` of the names Settings lists, naming it:
+    /// a deleted layout can't be had back.
+    pub(super) fn ask_delete_layout(&mut self, i: usize) {
+        let Some(name) = self
+            .layout_names()
+            .get(i)
+            .filter(|_| i >= BUILTINS.len())
+            .cloned()
+        else {
+            return;
+        };
+        self.put_question(Confirm {
+            title: format!("Delete the layout {name}?"),
+            detail: "It's gone from every window, and can't be had back.".to_string(),
+            buttons: vec![
+                ("Delete", Choice::DeleteLayout(name)),
+                ("Cancel", Choice::Cancel),
+            ],
+            selected: 1,
+        });
+    }
+
+    /// Deletes the saved layout called `name`, wherever it now stands in the list, or says it
+    /// has gone already.
+    pub(super) fn delete_layout_named(&mut self, name: &str) {
+        let saved = self.library().saved;
+        match saved.iter().position(|layout| layout.name == name) {
+            Some(at) => {
+                self.manage_layout(at + BUILTINS.len(), true);
+                self.say(format!("Deleted the layout {name}"));
+            }
+            None => self.say(format!("The layout {name} was deleted already")),
+        }
+    }
+
     pub(super) fn manage_layout(&mut self, i: usize, delete: bool) {
         let mut lib = self.library();
         if i >= lib.saved.len() + 3 {

@@ -187,6 +187,9 @@ pub enum Hit {
     Fast(bool),
     /// Harness settings' Time limit, in minutes, or none.
     Limit(Option<u32>),
+    /// The Review's, where the recorded approval can't be matched to its folder: asks, in
+    /// the foot, to set it aside (#163).
+    SetAside,
     Confirm,
     CancelAsk,
 }
@@ -336,6 +339,9 @@ pub enum Ask {
     StartOver,
     /// Take the harness off and work without one.
     Remove,
+    /// Keep aside the recorded approval that can't be matched to this folder (#163), so the
+    /// harness is approved again.
+    SetAside,
     /// Give `work` out: delegated by `leader` for `worker` to pull, by their tabs' names, and
     /// the tabs as the person knows them ("the Project lead tab"), to say: a broker's name,
     /// `harness-lead-ed7a41364c1b`, told them nothing (13 December 2026).
@@ -440,6 +446,18 @@ pub struct Page {
     pub top: u16,
     /// What the last thing done came to, and whether it's a problem.
     pub note: Option<(String, bool)>,
+    /// Why the workspace's recorded approval can't be used, where it can't: shown above the
+    /// note while the page is open, so a refused approval isn't taken for none (#163).
+    pub refused: Option<String>,
+    /// Whether the refusal is one setting the record aside answers: a record that can't be
+    /// matched to its folder (`harness_revisions::unmatched`).
+    pub set_aside: bool,
+    /// When the foot asked to set the approval aside, by the app's clock: its Set aside is
+    /// taken only once it has stood there `DIALOG_ARM`, as other answers that lose something.
+    pub asked_at: Option<std::time::Instant>,
+    /// How many clicks in a row the press now being used is (1 for a key): the second of a
+    /// double click never sets an approval aside, wherever it lands.
+    pub clicks: u8,
     /// The Harness Architect's session while it reads, by its serial.
     pub scanning: Option<u64>,
     /// The agent a scan starts: None where neither Claude Code nor Codex is installed.
@@ -507,6 +525,10 @@ impl Page {
             focus: (!adopt).then_some(Hit::Field(Field::Objective)),
             top: 0,
             note: None,
+            refused: None,
+            set_aside: false,
+            asked_at: None,
+            clicks: 1,
             scanning: None,
             scanner: None,
             seen,
@@ -618,6 +640,12 @@ impl Page {
     pub fn state(&self) -> &'static str {
         match &self.origin {
             Origin::New => "Draft, not saved",
+            // Approved once, by a record that can't be used now (#163).
+            Origin::Saved(saved)
+                if self.proposal.as_ref() == Some(saved) && self.refused.is_some() =>
+            {
+                "Approval can't be used"
+            }
             Origin::Saved(saved) if self.proposal.as_ref() == Some(saved) => {
                 "Draft saved, not approved"
             }
@@ -1517,15 +1545,25 @@ pub fn lay(grid: Option<&mut Grid>, area: Rect, page: &Page, look: &Look) -> Lai
 
 /// The rows the foot takes: its buttons on one row where they fit, on two where they don't.
 fn foot_rows(page: &Page, area: Rect, measure: &dyn Measure) -> u16 {
-    if page.step == Step::Manage {
+    if page.step == Step::Manage || page.ask == Some(Ask::SetAside) {
         // What it asks takes two rows more: the question, and the box for why.
         let width = REVIEW_WIDTH.min(area.w.saturating_sub(4));
         return match &page.ask {
             Some(ask) => {
                 let (question, does, _, _) = ask_words(page, ask);
                 // The box for why; giving work out, how its roles work goes beside the buttons.
-                let why = u16::from(!matches!(ask, Ask::Assign { .. }));
-                FOOT_ROWS + why + wrapped(&question, width - 2) + wrapped(&does, width)
+                let why = u16::from(!matches!(ask, Ask::Assign { .. } | Ask::SetAside));
+                // Counted as `manage_foot` draws them, with the measure: by cells, proportional
+                // words came out a row short and left one empty under the buttons.
+                let lines = |text: &str, width: u16, size: u8| {
+                    let font = Font {
+                        size,
+                        ..Font::default()
+                    };
+                    let width = f32::from(width.max(8));
+                    (crate::threads::wrap_in(text, width, font, measure).len() as u16).max(1)
+                };
+                FOOT_ROWS + why + lines(&question, width - 2, 100) + lines(&does, width, NOTE)
             }
             None => FOOT_ROWS,
         };
@@ -1596,7 +1634,13 @@ fn foot_parts(page: &Page) -> (Vec<FootButton>, Option<bool>, Vec<FootButton>) {
                 right.push(("Scan again", Weight::Quiet, Hit::ScanAgain));
             }
             right.push(("Save draft", Weight::Quiet, Hit::SaveDraft));
-            right.push(("Approve", Weight::Primary, Hit::Approve));
+            // A recorded approval that can't be matched to its folder takes setting aside
+            // before approving again, which would be refused: one press, in Approve's place.
+            if page.set_aside {
+                right.push(("Set aside old approval", Weight::Danger, Hit::SetAside));
+            } else {
+                right.push(("Approve", Weight::Primary, Hit::Approve));
+            }
             (vec![left], Some(page.start_lead), right)
         }
     }
@@ -1605,7 +1649,8 @@ fn foot_parts(page: &Page) -> (Vec<FootButton>, Option<bool>, Vec<FootButton>) {
 fn foot_row(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) {
     pen.rule((pen.area.x + 1, 0), pen.area.right().saturating_sub(1), 0.5);
     let controls = pen.grid.as_deref().map(Grid::painted_so_far);
-    if page.step == Step::Manage {
+    // The Review's question to set an approval aside is asked as Manage's are.
+    if page.step == Step::Manage || page.ask == Some(Ask::SetAside) {
         manage_foot(pen, page, (x, right));
         // Close alone stands midway, as the other feet's buttons do; a question's box and
         // buttons keep their rows, as a box is drawn in its row's cells.
@@ -1699,8 +1744,12 @@ fn steps_tail(pen: &mut Pen, page: &Page, r: u16, (x, right): (u16, u16)) {
             pen.words_right((right, r), state, (quiet, NOTE));
             return;
         }
+        // A refused approval's tag in the error's colour, on the tag's own fill: a red fill
+        // would read as the foot's Set aside, a button.
         let fg = if page.read_only() {
             pen.theme.git_added
+        } else if page.refused.is_some() && state == "Approval can't be used" {
+            pen.theme.error
         } else {
             pen.second()
         };
@@ -1943,15 +1992,45 @@ fn questions_head(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
 /// What the last thing done came to, under what it's about: a problem in the error's colour.
 /// The rows it took.
 fn note(pen: &mut Pen, page: &Page, (x, r): (u16, u16), right: u16) -> u16 {
+    let mut rows = 0;
+    // A recorded approval that can't be used, above what was last done (#163).
+    if let Some(why) = &page.refused {
+        // The name mid-sentence, as the heading has it: a folder's name may start in lower case.
+        let fact = format!("The approval for {} can't be used", page.name);
+        // Where the page offers the press: the fact in the error's colour, then why and the way
+        // on quietly, naming no command and no button's words, true while it asks too.
+        let way = format!(": {}", crate::harness_revisions::SET_ASIDE);
+        match why.strip_suffix(&way).filter(|_| page.set_aside) {
+            Some(reason) => {
+                rows += pen.para((x, r), &format!("{fact}."), (pen.theme.error, NOTE), right);
+                let mut chars = reason.chars();
+                let reason: String = chars
+                    .next()
+                    .map(|c| c.to_uppercase().chain(chars).collect())
+                    .unwrap_or_default();
+                let on =
+                    format!("{reason}. Set it aside at the foot, then approve the harness again.");
+                let quiet = pen.quiet();
+                rows += pen.para((x, r + rows), &on, (quiet, NOTE), right);
+            }
+            None => {
+                let said = format!("{fact}: {why}.");
+                rows += pen.para((x, r), &said, (pen.theme.error, NOTE), right);
+            }
+        }
+    }
     let Some((note, problem)) = &page.note else {
-        return 0;
+        return rows;
     };
+    if rows > 0 {
+        rows += 1;
+    }
     let fg = if *problem {
         pen.theme.error
     } else {
         pen.theme.git_added
     };
-    pen.para((x, r), note, (fg, NOTE), right)
+    rows + pen.para((x, r + rows), note, (fg, NOTE), right)
 }
 
 /// A question in bold, with quiet words at its right end.
@@ -2682,27 +2761,6 @@ fn buttons_right(pen: &mut Pen, (right, r): (u16, u16), buttons: &[(String, Weig
     for (label, weight, hit) in buttons {
         at = pen.button((at, r), label, *weight, hit.clone()) + 2;
     }
-}
-
-/// The rows `text` takes wrapped at `width` cells, word by word: at most what it takes on
-/// pixels, where words are narrower than their cells.
-fn wrapped(text: &str, width: u16) -> u16 {
-    if text.is_empty() {
-        return 0;
-    }
-    let width = usize::from(width.max(1));
-    let mut rows = 1;
-    let mut line = 0;
-    for word in text.split(' ') {
-        let wide = word.chars().count();
-        if line > 0 && line + 1 + wide > width {
-            rows += 1;
-            line = wide;
-        } else {
-            line += if line > 0 { 1 + wide } else { wide };
-        }
-    }
-    rows
 }
 
 /// Manage harness's label column: the Review's where there's room, ten cells (its longest
@@ -3916,6 +3974,12 @@ fn ask_words(page: &Page, ask: &Ask) -> (String, String, &'static str, &'static 
             "Remove harness",
             "we don't need one here",
         ),
+        Ask::SetAside => (
+            format!("Set aside the old approval for {}?", page.name),
+            "The old record is kept with removed harnesses, and nothing in it is trusted. Any agent it gave work to must have stopped. Then approve the harness again.".into(),
+            "Set aside",
+            "",
+        ),
     }
 }
 
@@ -3926,6 +3990,8 @@ fn ask_mark(pen: &Pen, ask: &Ask) -> (Icon, Rgb, &'static str) {
         Ask::Resume => (Icon::Play, pen.theme.git_added, "▶"),
         Ask::StartOver => (Icon::Restart, pen.theme.accent, "↻"),
         Ask::Remove => (Icon::Trash, pen.theme.error, "×"),
+        // As Remove's: the record goes where removed ones are kept.
+        Ask::SetAside => (Icon::Trash, pen.theme.error, "×"),
         Ask::Lead(id) | Ask::Available(id, _) => {
             let (icon, colour) = crate::agents::mark(id, pen.theme);
             (icon, colour, "•")
@@ -3961,7 +4027,7 @@ fn manage_foot(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) {
     let mut r = 1 + pen.para((x + 2, 1), &question, (fg, 100), right);
     r += pen.para((x, r), &does, (quiet, NOTE), right);
     // Taking the harness away is said in the error's colour, as nothing else here is.
-    let weight = if *ask == Ask::Remove {
+    let weight = if matches!(ask, Ask::Remove | Ask::SetAside) {
         Weight::Danger
     } else {
         Weight::Primary
@@ -3970,8 +4036,9 @@ fn manage_foot(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) {
         ("Cancel".to_string(), Weight::Quiet, Hit::CancelAsk),
         (confirm.to_string(), weight, Hit::Confirm),
     ];
-    // Giving work out keeps no reason: the scheduler records who and what.
-    if !matches!(ask, Ask::Assign { .. }) {
+    // Giving work out keeps no reason: the scheduler records who and what; setting an
+    // approval aside keeps why it couldn't be matched.
+    if !matches!(ask, Ask::Assign { .. } | Ask::SetAside) {
         let (value, _) = manage_columns(x, right);
         let value = if value == x { x + 5 } else { value };
         label(pen, (x, r), "Why", false);

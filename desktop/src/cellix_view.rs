@@ -808,9 +808,12 @@ impl CellixView {
                 | ServerMsg::Reply(_)
                 | ServerMsg::Transfer(_)
                 | ServerMsg::Workspace(_)
+                | ServerMsg::NotStopped { .. }
                 // Answers only the Shutdown of `cellix server restart`, which Desktop
                 // runs rather than sends.
                 | ServerMsg::Staying { .. }
+                // Only `cellix server stop` asks to stop whatever runs, so only it is told.
+                | ServerMsg::Ended { .. }
                 | ServerMsg::Unknown => {}
                 // A Ports row's Stop forwarding: this window's tunnel cancels its route.
                 #[cfg(target_os = "macos")]

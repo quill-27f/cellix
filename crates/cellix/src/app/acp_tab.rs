@@ -239,9 +239,10 @@ impl App {
                 };
                 #[cfg(test)]
                 after_read();
-                if text.is_ok() {
+                if let Ok(text) = &text {
                     let bytes = disk.as_deref().ok().map(acp::Bytes::of);
                     self.acp_saw(index, &path, bytes);
+                    self.acp_given(index, &path, acp::Bytes::of(text.as_bytes()));
                 }
                 let read = text.map(
                     |text| serde_json::json!({"content": crate::acp::lines_of(&text, line, limit)}),
@@ -253,7 +254,9 @@ impl App {
                     .acp
                     .as_ref()
                     .map_or(0, |t| t.acp.session.entries.len());
-                if let Some(why) = self.acp_changed_since(index, &path) {
+                let refused = (self.acp_typed_since(index, &path))
+                    .or_else(|| self.acp_changed_since(index, &path));
+                if let Some(why) = refused {
                     if let Some(tab) = self.dock.sessions[index].acp.as_mut() {
                         tab.acp.session.reply(id, Err(why));
                     }
@@ -269,6 +272,7 @@ impl App {
                     Ok(()) => {
                         // As it landed: written byte for byte, no line endings changed.
                         self.acp_saw(index, &path, Some(acp::Bytes::of(content.as_bytes())));
+                        self.acp_given(index, &path, acp::Bytes::of(content.as_bytes()));
                         if let (Some(edit), Some(tab)) =
                             (edit, self.dock.sessions[index].acp.as_mut())
                         {
@@ -296,6 +300,41 @@ impl App {
             tab.on_disk.retain(|(p, _)| !same_file(p, path));
             tab.on_disk.push((path.to_path_buf(), bytes));
         }
+    }
+
+    /// Keeps what the agent in tab `index` was given of `path`, or wrote to it.
+    fn acp_given(&mut self, index: usize, path: &Path, text: acp::Bytes) {
+        if let Some(tab) = self.dock.sessions[index].acp.as_mut() {
+            tab.given.retain(|(p, _)| !same_file(p, path));
+            tab.given.push((path.to_path_buf(), text));
+        }
+    }
+
+    /// Why the agent in tab `index` mayn't write `path`: it's open with unsaved edits the agent
+    /// wasn't given, typed since its read or with no read at all, and the write would leave the
+    /// file and the buffer telling two stories, the person's words in neither (#138). A buffer
+    /// with no unsaved edits follows the file, so only the disk's check below applies to it.
+    fn acp_typed_since(&self, index: usize, path: &Path) -> Option<String> {
+        let open = (self.editors.iter())
+            .find(|e| e.buffer.path().is_some_and(|p| same_file(p, path)))
+            .filter(|e| e.buffer.is_dirty())?;
+        let given = (self.dock.sessions[index].acp.as_ref())
+            .and_then(|tab| tab.given.iter().find(|(p, _)| same_file(p, path)))
+            .map(|(_, given)| *given);
+        if given == Some(acp::Bytes::of(open.buffer.text().as_bytes())) {
+            return None;
+        }
+        let name = path.strip_prefix(self.workspace.root()).unwrap_or(path);
+        Some(match given {
+            Some(_) => format!(
+                "{} was edited in Cellix since you read it: read it again first",
+                name.display()
+            ),
+            None => format!(
+                "{} has unsaved edits in Cellix: read it first",
+                name.display()
+            ),
+        })
     }
 
     /// Why the agent in tab `index` mayn't write `path`: it changed on disk since the agent

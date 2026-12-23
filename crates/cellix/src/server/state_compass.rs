@@ -6,29 +6,83 @@
 //! What Compass holds is read again at most every `LOOK`, and after each press, rather than
 //! on every batch: projects are read off a thread every few seconds, so a window is no later
 //! than that, and a batch isn't held up by copying every project to see whether one changed.
+//!
+//! A research paper's figures (1.40) are this window's alone: asked for with
+//! `Press::Pictures`, each is decoded off the loop for the window's own cell, as the frame
+//! route's page has them decoded for its own, and its bitmap goes before the batch whose
+//! Compass names it in `Shown::pictures`. A window on cells draws none and is sent none.
 
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use cellix_review::compass::Shown;
+use cellix_wire::compass::Pictured;
 use cellix_wire::state::{Change, Object};
+use cellix_wire::{BitmapHead, ServerMsg, ledger};
 
 use crate::App;
+use crate::rendered::Figure;
 
 /// How often what Compass holds is looked at again for a window.
 const LOOK: Duration = Duration::from_millis(250);
 
+/// A figure decoded for a cell, as its thread hands it back.
+type Decoded = ((u32, u32), PathBuf, Option<Figure>);
+
 /// What a state window was sent of Compass.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct CompassLink {
     on: bool,
+    /// Whether the window takes `Press::Pictures` (1.40).
+    pictures: bool,
     sent: Option<Shown>,
     looked: Option<Instant>,
+    /// The projects whose figures the window asked for.
+    asked: Vec<PathBuf>,
+    /// The cell, in device pixels, the figures are decoded for: the window's, where it has
+    /// pixels.
+    cell: Option<(u32, u32)>,
+    /// The figures decoded for that cell, by path: None where one couldn't be.
+    figures: BTreeMap<PathBuf, Option<Figure>>,
+    /// Those being decoded now.
+    decoding: HashSet<PathBuf>,
+    answers: Option<(crate::wake::Sender<Decoded>, Receiver<Decoded>)>,
+    /// The figures' bitmaps the window holds, apart from its programs'.
+    bitmaps: ledger::Sent,
+    /// How many bytes of them it may hold.
+    budget: usize,
+    heads: Vec<BitmapHead>,
+    forget: Vec<u64>,
+}
+
+impl std::fmt::Debug for CompassLink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CompassLink")
+            .field("on", &self.on)
+            .field("asked", &self.asked)
+            .field("cell", &self.cell)
+            .field("figures", &self.figures.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl CompassLink {
-    pub fn new(on: bool) -> Self {
+    /// For a window that reads Compass where `on`, and its figures where `pictures`, over
+    /// `link`: a quarter of what such a window holds of pictures may be figures.
+    pub fn new(on: bool, pictures: bool, link: cellix_wire::Link) -> Self {
+        let remote = link == cellix_wire::Link::Remote;
+        let budget = if remote {
+            ledger::REMOTE_BUDGET
+        } else {
+            ledger::LOCAL_BUDGET
+        } / 4;
         Self {
             on,
+            pictures,
+            bitmaps: ledger::Sent::with_budget(budget, remote),
+            budget,
             ..Self::default()
         }
     }
@@ -42,7 +96,7 @@ impl CompassLink {
         if !self.on {
             return None;
         }
-        let shown = app.state_compass();
+        let shown = self.shown(app);
         self.sent = Some(shown.clone());
         self.looked = Some(now);
         Some(Object::Compass(Box::new(shown)))
@@ -54,7 +108,7 @@ impl CompassLink {
             return None;
         }
         self.looked = Some(now);
-        let shown = app.state_compass();
+        let shown = self.shown(app);
         if self.sent.as_ref() == Some(&shown) {
             return None;
         }
@@ -65,5 +119,134 @@ impl CompassLink {
     /// A press was taken: what it changed goes in the next batch.
     pub fn pressed(&mut self) {
         self.looked = None;
+    }
+
+    /// The window asked for the figures of the project at `root`: each is decoded for its
+    /// cell, where it has pixels, and comes in a batch after.
+    pub fn want_pictures(&mut self, app: &App, root: &Path) -> Result<(), String> {
+        if !self.pictures {
+            return Err("Not something this server does".into());
+        }
+        let paths = app.state_compass_figures(root)?;
+        if !self.asked.iter().any(|r| r == root) {
+            self.asked.push(root.to_path_buf());
+        }
+        self.recell(app);
+        self.decode(paths);
+        Ok(())
+    }
+
+    /// Takes in the figures decoded since it last looked: whether any came, so the window's
+    /// Compass is looked at again at once.
+    pub fn poll(&mut self) -> bool {
+        let Some((_, answers)) = &self.answers else {
+            return false;
+        };
+        let mut came = false;
+        while let Ok((cell, path, figure)) = answers.try_recv() {
+            if Some(cell) != self.cell {
+                continue;
+            }
+            self.decoding.remove(&path);
+            self.figures.insert(path, figure);
+            came = true;
+        }
+        if came {
+            self.looked = None;
+        }
+        came
+    }
+
+    /// The bitmaps to let go of and to send before the next batch, as messages.
+    pub fn take_bitmaps(&mut self) -> Vec<ServerMsg> {
+        let forget = std::mem::take(&mut self.forget);
+        let forget = (!forget.is_empty()).then_some(ServerMsg::ForgetBitmaps(forget));
+        (forget.into_iter())
+            .chain(self.heads.drain(..).map(ServerMsg::Bitmap))
+            .collect()
+    }
+
+    /// What Compass holds, with the figures decoded for this window: those that fit what it
+    /// may hold, their bitmaps named to go before it.
+    fn shown(&mut self, app: &App) -> Shown {
+        let mut shown = app.state_compass();
+        if self.asked.is_empty() {
+            return shown;
+        }
+        if self.recell(app) {
+            let asked = self.asked.clone();
+            for root in asked {
+                if let Ok(paths) = app.state_compass_figures(&root) {
+                    self.decode(paths);
+                }
+            }
+        }
+        let mut room = self.budget;
+        let mut named = Vec::new();
+        for (path, figure) in &self.figures {
+            let Some(figure) = figure else {
+                continue;
+            };
+            let size = figure.bitmap.pixels.len();
+            if size > room {
+                continue;
+            }
+            room -= size;
+            named.push(&figure.bitmap);
+            shown.pictures.push(Pictured {
+                path: path.clone(),
+                bitmap: figure.bitmap.id,
+                width: figure.width,
+                height: figure.height,
+            });
+        }
+        self.heads.extend(self.bitmaps.name(named));
+        self.forget.extend(self.bitmaps.take_forget());
+        shown
+    }
+
+    /// Takes the window's cell as it is now: whether it changed, letting go of what was
+    /// decoded for the one before.
+    fn recell(&mut self, app: &App) -> bool {
+        let measure = app.measure();
+        let cell = measure.cell_pixels().filter(|_| !measure.in_cells());
+        if cell == self.cell {
+            return false;
+        }
+        self.cell = cell;
+        self.figures.clear();
+        self.decoding.clear();
+        true
+    }
+
+    /// Decodes those of `paths` not decoded or being decoded for the cell, on a thread of
+    /// their own, as a PDF's first page may take a while to draw.
+    fn decode(&mut self, paths: Vec<PathBuf>) {
+        let Some(cell) = self.cell else {
+            return;
+        };
+        let paths: Vec<PathBuf> = (paths.into_iter())
+            .filter(|p| !self.figures.contains_key(p) && !self.decoding.contains(p))
+            .collect();
+        if paths.is_empty() {
+            return;
+        }
+        self.decoding.extend(paths.iter().cloned());
+        let (tell, _) = self.answers.get_or_insert_with(crate::wake::channel);
+        let tell = tell.clone();
+        let size = cellix_components::compass::view::FIGURE_SIZE;
+        let spawned = std::thread::Builder::new()
+            .name("compass-figures".into())
+            .spawn(move || {
+                for path in paths {
+                    let figure = crate::rendered::thumbnail(&path, cell, size);
+                    if tell.send((cell, path, figure)).is_err() {
+                        return;
+                    }
+                }
+            });
+        if spawned.is_err() {
+            self.decoding.clear();
+        }
     }
 }

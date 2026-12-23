@@ -2,6 +2,9 @@
 
 #![cfg(unix)]
 
+#[path = "../src/test_program.rs"]
+mod test_program;
+
 use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -465,6 +468,7 @@ fn pty_a_server_with_no_client_and_nothing_running_ends() {
     again.send(&ClientMsg::Shutdown {
         keep_sessions: true,
         end_unheld: false,
+        expect: None,
     });
     again.wait_heard(|m| matches!(m, ServerMsg::Bye { .. }));
     assert_eq!(again.detach(), 0);
@@ -495,6 +499,7 @@ fn pty_an_outdated_server_is_restarted_without_losing_edits() {
     newer.send(&ClientMsg::Shutdown {
         keep_sessions: true,
         end_unheld: false,
+        expect: None,
     });
     first.wait_heard(|m| {
         matches!(
@@ -630,10 +635,11 @@ while IFS= read -r line; do echo "answered-$$-$line"; done"#,
     wait_until("the original agent never answered", || {
         String::from_utf8_lossy(&read().stdout).contains(&expected)
     });
-    again.send(&ClientMsg::Shutdown {
-        keep_sessions: false,
-        end_unheld: false,
-    });
+    // Stopped as a person stops it, by what it was listed as: a stop that names nothing is
+    // refused (Codex's third look at #107, 8).
+    let folder = place.root.display().to_string();
+    let stopped = server(&place, &["stop", &folder, "--yes"]);
+    assert!(stopped.status.success(), "{stopped:?}");
     again.wait_heard(|m| matches!(m, ServerMsg::Bye { .. }));
     assert_eq!(again.detach(), 0);
 }
@@ -746,6 +752,7 @@ fn the_folder_socket_hands_a_view_the_same_workspace_a_passive_window_finds() {
             &ClientMsg::Shutdown {
                 keep_sessions: true,
                 end_unheld: false,
+                expect: None,
             },
             false,
         )
@@ -1422,6 +1429,36 @@ fn server_restart_replaces_a_server_that_doesnt_say_its_process() {
     assert_eq!(again.detach(), 0);
 }
 
+/// `server stop` of a server that can't say what stopping it would end, as one no window has
+/// opened yet, or one in a window's own process: never a dead end. Asked without `--yes` where
+/// no one can answer, it says to add it; with `--yes`, the person's word, it stops it and what
+/// runs in it (claude-1 on batch 13's Linux check).
+#[test]
+fn server_stop_of_a_server_that_cant_count_takes_the_persons_word() {
+    let place = Place::new();
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let folder = folder.display().to_string();
+    let before = [("CELLIX_ROUTE_BEFORE_FACTS_FOR_TEST", "1")];
+    let mut client = Client::attach(&place, &[], &before, cellix_wire::MAJOR);
+    client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    client.send(&ClientMsg::Command(WireCommand::StartAgent("shell".into())));
+    client.wait_for("Terminal");
+    let asked = server(&place, &["stop", "--", &folder]);
+    assert!(!asked.status.success(), "{asked:?}");
+    let said = String::from_utf8_lossy(&asked.stderr);
+    assert!(
+        said.contains("--yes") && !said.contains("Restart it"),
+        "{said}"
+    );
+    let stopped = server(&place, &["stop", "--yes", "--", &folder]);
+    assert!(stopped.status.success(), "{stopped:?}");
+    // What it ended, as the server counted it once told to.
+    let said = String::from_utf8_lossy(&stopped.stdout);
+    assert!(said.contains("ending Terminal"), "{said}");
+    client.wait_heard(|m| matches!(m, ServerMsg::Bye { .. }));
+    assert_eq!(client.detach(), 0);
+}
+
 /// A window of an older Cellix starts that Cellix's server again as it reconnects: with nothing
 /// kept running, whichever got there first chose the version, and Desktop's offer of its newer
 /// Cellix came straight back after its restart (#109 review). With `--start`, this Cellix's
@@ -1807,6 +1844,86 @@ fn server_stop_refuses_while_an_agent_runs_and_ends_both_with_yes() {
     wait_until("the server stayed listed", || server_ls(&place).is_empty());
     let none = server(&place, &["stop", &folder]);
     assert_eq!(none.status.code(), Some(3), "{none:?}");
+}
+
+/// What `cellix server ls` says a stop ends is the server's own count, and a stop given the
+/// token it listed ends nothing that wasn't listed: once an agent starts, the old token stops
+/// nothing, and the new one stops both (Codex on #107, 11 and 12).
+#[test]
+fn server_stop_ends_only_what_was_listed() {
+    let place = Place::new();
+    let folder = dunce::canonicalize(&place.root)
+        .unwrap()
+        .display()
+        .to_string();
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    client.wait_for("notes.txt");
+    let listed = |want: &dyn Fn(&serde_json::Value) -> bool| {
+        let found = std::cell::RefCell::new(None);
+        wait_until("ls never said it", || {
+            *found.borrow_mut() = server_ls(&place).into_iter().find(|s| want(s));
+            found.borrow().is_some()
+        });
+        found.into_inner().unwrap()
+    };
+    let before = listed(&|s| s["running_known"] == true);
+    assert_eq!(before["running"], serde_json::json!([]), "{before}");
+    let helper = start_helper(&mut client, &place, "helper");
+    let after = listed(&|s| s["running"] == serde_json::json!(["helper"]));
+    assert_ne!(before["token"], after["token"]);
+
+    let expect = |row: &serde_json::Value| format!("--expect={}", row["token"].as_str().unwrap());
+    let refused = server(&place, &["stop", &folder, "--yes", &expect(&before)]);
+    let said = String::from_utf8_lossy(&refused.stderr).to_string();
+    assert_eq!(refused.status.code(), Some(6), "{said}");
+    assert!(said.contains("changed since it was listed"), "{said}");
+    assert!(alive(helper), "nothing it didn't list was stopped");
+    assert_eq!(server_ls(&place).len(), 1);
+
+    // The server checks the token itself, whoever asks: a window asking with the old one is
+    // told it stays.
+    let mut asker = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    asker.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    asker.send(&ClientMsg::Shutdown {
+        keep_sessions: false,
+        end_unheld: false,
+        expect: before["token"].as_str().map(String::from),
+    });
+    asker.wait_heard(|m| matches!(m, ServerMsg::NotStopped { changed: true, .. }));
+    assert!(alive(helper));
+    wait_until("the asker stayed counted", || {
+        server_ls(&place)
+            .first()
+            .is_some_and(|s| s["token"] == after["token"])
+    });
+
+    // The helper ended and another of its name started: the same names and counts, but
+    // not what was listed (Codex's recheck of #107, 10).
+    // SAFETY: kill only sends a signal, to the helper this test started.
+    unsafe {
+        libc::kill(helper as i32, libc::SIGKILL);
+    }
+    wait_until("the helper didn't end", || !alive(helper));
+    wait_until("the ended helper stayed listed", || {
+        server_ls(&place)
+            .first()
+            .is_some_and(|s| s["running"] == serde_json::json!([]))
+    });
+    let again = start_helper(&mut client, &place, "helper");
+    let now = listed(&|s| s["running"] == serde_json::json!(["helper"]));
+    assert_ne!(
+        now["token"], after["token"],
+        "another helper is another stop"
+    );
+    let refused = server(&place, &["stop", &folder, "--yes", &expect(&after)]);
+    assert_eq!(refused.status.code(), Some(6), "{refused:?}");
+    assert!(alive(again), "the new helper wasn't listed, so it runs on");
+
+    let stopped = server(&place, &["stop", &folder, "--yes", &expect(&now)]);
+    assert!(stopped.status.success(), "{stopped:?}");
+    wait_until("the agent ran on after stop", || !alive(again));
+    wait_until("the server stayed listed", || server_ls(&place).is_empty());
+    let _ = client.detach();
 }
 
 /// `cellix server restart --all` restarts every folder's server on the machine (#116).
@@ -2395,6 +2512,7 @@ fn a_restart_never_ends_what_cant_move_unasked() {
     older.send(&ClientMsg::Shutdown {
         keep_sessions: true,
         end_unheld: false,
+        expect: None,
     });
     let deadline = Instant::now() + WAIT;
     // Everything it's sent until it's let go: it may close while this waits for a message.
@@ -2477,15 +2595,13 @@ fn press_button(client: &mut Client, label: &str) {
 #[test]
 #[cfg(unix)]
 fn two_callers_for_one_name_through_the_broker_each_get_their_own_answer() {
-    use std::os::unix::fs::PermissionsExt;
     let place = Place::new();
     for who in ["alpha", "beta"] {
         let path = place.root.join(who);
         let script = format!(
             "#!/bin/sh\necho \"{who}-ready $*\"\nwhile IFS= read -r line; do echo \"{who}-got $line\"; done\n"
         );
-        std::fs::write(&path, script).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write_program(&path, script).unwrap();
     }
     let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
     client.wait_for("notes.txt");
@@ -2576,10 +2692,16 @@ done"#;
     let said = read();
     assert!(!said.contains("alpha"), "the first started: {said}");
     client.wait_gone("wants to start");
-    client.send(&ClientMsg::Shutdown {
-        keep_sessions: false,
-        end_unheld: false,
-    });
+    // Stopped as a person stops it, by what it was listed as: a stop that names nothing is
+    // refused (#107).
+    let folder = place.root.display().to_string();
+    let stopped = server(&place, &["stop", &folder, "--yes"]);
+    assert!(stopped.status.success(), "{stopped:?}");
     client.wait_heard(|m| matches!(m, ServerMsg::Bye { .. }));
     assert_eq!(client.detach(), 0);
 }
+
+// Every test build stands in a home of its own (#166).
+#[cfg(test)]
+#[path = "../../test_env.rs"]
+mod test_env;

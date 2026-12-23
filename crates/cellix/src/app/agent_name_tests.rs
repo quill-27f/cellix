@@ -123,12 +123,7 @@ fn news(session: &str, pid: Option<u32>, state: AgentState, detail: &str) -> Req
 fn stand_in(dir: &Path) -> String {
     let fake = dir.join("fake-claude");
     let script = "#!/bin/sh\nprintf '\\033]0;\\342\\234\\263 Claude Code\\007'\nexec sleep 60\n";
-    fs::write(&fake, script).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::test_program::write_program(&fake, script).unwrap();
     fake.display().to_string()
 }
 
@@ -269,11 +264,7 @@ fn an_agent_typed_at_a_shells_prompt_is_named_by_its_conversation() {
     let bin = dir.path().join("bin");
     fs::create_dir_all(&bin).unwrap();
     let claude = bin.join("claude");
-    fs::write(&claude, "#!/bin/sh\nsleep \"$1\"\n").unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::test_program::write_program(&claude, "#!/bin/sh\nsleep \"$1\"\n").unwrap();
     let path = format!(
         "PATH={}:{}",
         bin.display(),
@@ -363,11 +354,7 @@ fn shell_with_claude(dir: &Path) -> ([String; 2], [String; 3]) {
     let bin = dir.join("bin");
     fs::create_dir_all(&bin).unwrap();
     let claude = bin.join("claude");
-    fs::write(&claude, "#!/bin/sh\nsleep \"$1\"\n").unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::test_program::write_program(&claude, "#!/bin/sh\nsleep \"$1\"\n").unwrap();
     let path = format!(
         "PATH={}:{}",
         bin.display(),

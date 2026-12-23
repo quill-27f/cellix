@@ -61,10 +61,8 @@ fn click(app: &mut App, at: (u16, u16)) {
 /// A program that runs `script`, made where `dir` says.
 #[cfg(unix)]
 fn program(dir: &Path, name: &str, script: &str) -> String {
-    use std::os::unix::fs::PermissionsExt;
     let file = dir.join(name);
-    fs::write(&file, script).unwrap();
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_program::write_program(&file, script).unwrap();
     file.display().to_string()
 }
 

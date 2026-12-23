@@ -2,6 +2,11 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.40.0] - Unreleased
+
+### Fixed
+- **Harness approvals last across a restart.** A Mac can give a folder's disk another number when it restarts, and approvals keyed to it were refused. Approval records now also keep the disk's own identity, which lasts. A record approved before this update gains it the first time it's read; one first read after a restart can't be matched, and Cellix says so: `cellix harness set-aside` keeps it aside, then approve the harness again. A 0.39 Cellix refuses a record 0.40 has updated.
+
 ## [0.39.2] - 2026-12-22
 
 Before you update:

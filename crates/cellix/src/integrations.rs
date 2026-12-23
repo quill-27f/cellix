@@ -112,6 +112,8 @@ pub(crate) fn edit_settings<T>(
     path: &Path,
     edit: impl FnOnce(&mut Map<String, Value>) -> io::Result<T>,
 ) -> io::Result<T> {
+    // Claude Code's, Codex's or Gemini's own settings.
+    crate::kept_apart_in_tests(path);
     with_settings_lock(path, || {
         let mut settings = read_settings(path)?;
         let kept = edit(&mut settings)?;
@@ -1132,12 +1134,10 @@ mod tests {
     /// of where it was asked from and how; and it runs what `-c` gives it.
     #[cfg(unix)]
     fn login_shell(dir: &Path, startup: &str) -> std::path::PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let agents = dir.join("nvm/versions/node/v22.3.0/bin");
         fs::create_dir_all(&agents).unwrap();
         let claude = agents.join("claude");
-        fs::write(&claude, "#!/bin/sh\necho stand-in claude\n").unwrap();
-        fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write_program(&claude, "#!/bin/sh\necho stand-in claude\n").unwrap();
         let shell = dir.join("login-shell");
         let script = format!(
             "#!/bin/sh\necho 'Welcome back!'\npwd > '{d}/asked-from'\necho \"$1 $2 $3\" > '{d}/flags'\n\
@@ -1146,8 +1146,7 @@ mod tests {
             d = dir.display(),
             agents = agents.display(),
         );
-        fs::write(&shell, script).unwrap();
-        fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write_program(&shell, script).unwrap();
         shell
     }
 
@@ -1245,9 +1244,7 @@ mod tests {
         assert!(!dirs.iter().any(|d| d.starts_with(dir.join("nvm"))));
         // A shell that ends without printing a PATH is no better.
         let quiet = dir.join("quiet-shell");
-        fs::write(&quiet, "#!/bin/sh\necho 'only noise'\n").unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&quiet, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write_program(&quiet, "#!/bin/sh\necho 'only noise'\n").unwrap();
         let (_, said) =
             shell_path::resolve(Some(thin.as_ref()), Some(&home), &quiet, shell_path::WAIT);
         assert!(said.contains("printed no PATH"), "{said}");

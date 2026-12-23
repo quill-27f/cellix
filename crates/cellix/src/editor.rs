@@ -278,6 +278,9 @@ pub struct Editor {
     pub label: Option<String>,
     /// The file changed on disk under unsaved edits, so saving would erase that change.
     pub conflict: bool,
+    /// The file on disk as the question about that change found it: Overwrite writes over
+    /// that one only (#138).
+    pub asked_about: Option<cellix_core::OnDisk>,
     /// Whether the minimap may show, given the room.
     pub minimap_on: bool,
     /// Whether a page keeps its text to `READING_WIDTH` columns, in the middle of a pane
@@ -649,6 +652,7 @@ impl Editor {
             rendered: is_page,
             label: None,
             conflict: false,
+            asked_about: None,
             minimap_on: true,
             reading_width: true,
             page_line_numbers: false,
@@ -4141,6 +4145,12 @@ impl Editor {
     /// Writes this file, through its notebook if it has one. The project's `.editorconfig`
     /// tidies the lines first, as an edit that can be undone.
     pub fn save(&mut self) -> io::Result<()> {
+        self.tidy()?;
+        self.save_as_is()
+    }
+
+    /// The project's `.editorconfig` tidies the lines, as an edit that can be undone.
+    fn tidy(&mut self) -> io::Result<()> {
         if self.buffer.incomplete() {
             return Err(io::Error::other("The file hasn't finished loading"));
         }
@@ -4148,37 +4158,51 @@ impl Editor {
             let edits = self.rules.edits(&self.buffer.text());
             self.buffer.edit_ranges(&mut self.selections, &edits);
         }
-        self.save_as_is()
+        Ok(())
     }
 
     /// Writes this file as it stands, as saving in a pause while typing does: tidying then
     /// would take away the space just typed.
     pub fn save_as_is(&mut self) -> io::Result<()> {
-        match &self.notebook {
-            Some(notebook) => {
-                let written = notebook.write(&self.buffer.text());
-                self.buffer.save_as(&written)
-            }
-            None => self.buffer.save(),
+        self.write(None)
+    }
+
+    /// Saves this file over the one on disk as it was when `over` was taken, as Overwrite
+    /// answers for the change it asked about (#138), tidied as Save tidies.
+    pub fn save_over(&mut self, over: cellix_core::OnDisk) -> io::Result<()> {
+        self.tidy()?;
+        self.write(Some(over))
+    }
+
+    fn write(&mut self, over: Option<cellix_core::OnDisk>) -> io::Result<()> {
+        let text = match &self.notebook {
+            Some(notebook) => notebook.write(&self.buffer.text()),
+            None => self.buffer.text(),
+        };
+        match over {
+            Some(over) => self.buffer.save_as_over(&text, over),
+            None => self.buffer.save_as(&text),
         }
     }
 
     /// Takes the file back from disk, through its notebook if it has one.
     pub fn reload(&mut self) -> io::Result<()> {
         let notebook = self.notebook.is_some();
-        let read = self
-            .buffer
-            .path()
+        // One read gives the notebook and what the buffer takes the file as.
+        let read = (self.buffer.path())
             .filter(|_| notebook)
-            .map(std::fs::read_to_string);
-        let Some(text) = read else {
+            .map(cellix_core::OnDisk::read);
+        let Some(read) = read else {
             return self.buffer.reload(&mut self.selections);
         };
-        let notebook = Notebook::read(&text?).map_err(io::Error::other)?;
+        let (disk, bytes) = read?;
+        let text =
+            String::from_utf8(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        let notebook = Notebook::read(&text).map_err(io::Error::other)?;
         let page = notebook.page();
         self.notebook = Some(notebook);
         self.forget_page();
-        self.buffer.reload_as(&mut self.selections, page)
+        self.buffer.reload_as(&mut self.selections, page, disk)
     }
 
     /// The cell a source line is in, as its marker's line, what it says of itself and its

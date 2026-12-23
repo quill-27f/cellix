@@ -2367,6 +2367,23 @@ while the buttons stay put), the window starts its 300 ms when it has put that p
 screen where the person sees it (presented, not behind another workspace or tab, not under a
 layer, not minimised) and starts again on a resize or a hide, and before each key or press it
 says how long the placement had stood as it read the input from the system (`ClientMsg::Seen`).
+Time with the terminal behind another window or tab doesn't count, though it goes on presenting
+there: the clock stops when the terminal says it lost focus and starts again at the first
+presenting after it's back, so a key in the read that brings it back answers nothing that loses
+work. A terminal that never reports focus counts as always in front: its time runs while it
+presents, as before. A local workspace, drawn by the window in the same process, goes by the
+same clock, from presenting and not from drawing (`Shown`, which a state window's rows can use
+too; Codex's review of bde23a36, 1 and 4). The time starts not at the presenting itself but at
+the first look for input after it that finds none waiting, the poll after presenting or a read
+that empties what was waiting, so input typed before the dialog showed and read late, as when
+the loop was held up writing a frame, is never counted as having seen it (claude-5 on #138). An
+input is timed by when its read began, the earliest it can have been read, and not when it's
+dispatched (2). While a dialog is timed, a read with a resize anywhere in it, or after which the
+terminal's size is no longer the one drawn, leaves the dialog unseen before anything in it acts,
+so a press the terminal sends before saying it resized answers nothing (3); the terminal is
+asked its size only then, as it's a system call per read. A resize the terminal hasn't said at
+all yet, as over SSH where the window change may follow the bytes, can't be seen: the press
+then lands on the layout Cellix still shows.
 The server takes an answer that loses work only where that placement is the one it shows and
 the time is 300 ms or more, so input held up on its way is never older than what it answers
 (Codex's recheck of 0163907a). A window from before 1.27 keeps the server's clock. A frame
@@ -3087,7 +3104,115 @@ Each program in the side pane runs under a small host of its own: Cellix re-run 
 `cellix session-host`, which owns the PTY and a Unix socket and keeps recent output, in memory
 and in a log beside the socket. So Cellix can quit, or an SSH connection drop, and the next Cellix
 in that folder finds it with what it printed. Quitting offers Keep Running. A dropped connection
-keeps everything, since nobody can be asked. A host serves every Cellix that connects, as two
+keeps everything, since nobody can be asked. Closing or quitting a window lets its workspace go
+on, asking nothing (#107): its server keeps the unsaved edits, writes them with their undo
+beside the folder, and goes by itself once nothing runs in it, and the next window has them
+back with Undo going on past them. Only the last window on a workspace with agents or jobs
+running asks, Stop and Quit or Keep Running, and Stop asks about unsaved files too; with other
+windows on it, a window only lets go. A shell tab in Desktop still asks, as it ends with its
+window. What still runs is on Desktop's page for each machine, as `cellix server ls` lists it:
+each workspace server with its windows, what runs in it, its memory and CPU, Restart and Stop.
+Stop asks once, in its own row, where it would end an agent or close a window.
+
+Unsaved edits a window lets go of are kept only once their write is on disk: written to a
+fresh private file beside `state.json`, synced, renamed over it, the folder synced and the file
+read back, under the folder's lock, in a folder of its own that's never a link. There is one
+writer, `keep`: the tick writes what changed, by a mark that names each editor rather than its
+path; a release (a window letting go, `Shutdown`, Restart, the end of a run) always writes, and
+counts as kept only when what it read back holds every unsaved tab's whole text. A tab still
+loading, or one with no file, can't be, so the window keeps its question and the server stays,
+saying why, and a failed write is tried again each tick: a failure clears the mark, so a tick
+with nothing new writes again rather than take the last failure for kept. Only a process that read the folder's
+kept edits writes them: a `--wait` editor never does, and a `state.json` that can't be read is
+never taken for none. One that's damaged, or was kept for another folder, is moved aside under
+its own name first, and if that fails nothing is written over it, the read and the move under
+the one lock a write takes. Each write carries an id of its own, random, and names its folder
+and the folder's identity on disk as they were when the process opened it, not at write time; a
+write goes only over the copy whose id it last read or wrote, or onto none where it found none,
+under the lock. A copy with no id, as a Cellix before 0.40 writes, is known by its bytes: one
+that came where there was none, or changed since it was read, is another's. Where
+another wrote since, this one's copy is written beside it, `state.ours-*`, and said, so
+neither is lost and a server holding edits can still go. A copy beside is said again each time
+the folder's state is read, until it's moved, since the window that wrote it may go before
+anything is drawn. One
+that failed after its rename keeps its id as pending, so the copy is known as its own next time
+whether or not it could be read back. Whose a copy is is read on its own: one that can't say is
+no one's to open here. The kept state is read only from a plain file; a pipe there is never
+waited on.
+
+The server ends one way, `Core::leave`, whatever asks: a stop, a step down, a signal, its route
+letting go, its folder gone, the last client of a bridge. It ends only once what it holds is
+kept, as this process wrote it now, and nothing of its own would end with sessions kept; it
+says `Bye` only then. Otherwise it stays, says why once, and is asked again a second later; a
+refusal is never turned into an end. A folder gone ends what's idle in it, the server's own
+agents too, and then the server, once its edits are kept. While unsaved edits aren't on disk it counts as running,
+so its route doesn't idle it out. An upgrade's retire asks a server to step down and leaves one
+that stays, or doesn't answer, running; only a broker from before servers, which its peer
+check names, is signalled. One that said it would go is waited for and never signalled, since
+by the time it's slow its process id may be another program's. Once a window has let go, or the workspace's last quit is decided,
+nothing changes it, by keys or the state route alike: only a connection's own upkeep is taken. A window that let go stays let go until it's removed: it no longer counts
+as staying, and what it sends after is dropped. Putting them back reads each file's record on
+its own: a record whose bytes and name disagree, or whose path climbs out of the folder, or a
+file that can't be opened in a tab of its own, gone, a picture, already open, is kept aside,
+written again with the rest and put back when the file opens, whole. A record names the edits'
+base as the file was read or last saved, and a change on disk under them stays a conflict across
+restarts until a reload or save succeeds. Undo is checked both ways from the text before it's
+put back, and one that branched past its save comes back too.
+
+Stop ends only what was shown. The server tells its route what a stop ends, every program in
+its pane by an identity of its own and each window by its own, and `cellix server ls` gives a
+token for that; every stop carries one, the one the CLI's question showed or `--expect`'s, and
+the server checks it against what it holds as it's asked, answering `NotStopped`, staying, when
+it no longer matches or its unsaved edits couldn't be kept. A `Shutdown` that would stop work
+and names no token is refused; only a step down, which ends nothing, needs none. The CLI's
+question names the windows it closes too, and asks for those alone. Each window is told what
+Stop would end and its token (`QuitState.ends`, `stop`); Desktop's question lists it for each
+workspace, and its Stop sends that token back (`StopShown`), ended only if it still names what
+runs and which windows show it. The token is of that server alone, by a value each App
+makes as it starts, and names the windows elsewhere by their broker and ids, not only their
+count, so a server started again with the same jobs, or a window replaced by another, never
+takes a token shown for the one before. A Stop with no token, Desktop's chord included, asks in the
+workspace unless nothing would end. A quit from the system never stops what can't be kept: it
+asks a person and tells the system no. That holds for whatever a workspace names for Stop to
+end, a prompt shell with no host as much as a job; a workspace naming nothing, as a terminal
+beside it, ends unasked, so logout never waits on a dialog. A press in Desktop's question answers the question as it
+was drawn before the press: one changed in the update that takes the press is drawn again and
+the press dropped, so a token never goes for a list the person hadn't seen. A stop with a token is sent only to
+a server whose welcome says it checks one (wire 1.34), and only its `Bye` says it went: one that
+took it and said nothing more is never reported stopped. Never a dead end, though: a server that
+can't count what it would end (one no window has opened yet, one in a window's own process) is
+stopped with whatever runs in it on the person's word, `--yes` or a yes to the CLI's question,
+by a one-time key the CLI leaves in the folder's own cache, which a window or an agent through
+the socket can't name; the server says what it ended before its goodbye (`Ended`, 1.34) and the
+CLI repeats it. A server from before 1.34, which can't check a token, is asked naming none on
+the same word, and without it the CLI says to add `--yes`. A step-down that keeps sessions refuses,
+naming them, while something runs in the server itself, which would end with it; Restart says
+the refusal's reason, and only a server that doesn't answer is ended by force. Desktop offers
+Stop only on a row with a token, and its second press holds only while the token is the same,
+showing everything it ends, wrapped, with the folder whole. A Stop agreed to in a quit's question
+holds for what the question showed when it was drawn, shells at their prompt named with it: a
+Cancel, a failed save, anything started or come since, and Quit asks again. A Stop let go is
+never let go unsaid: the window says why and asks again, a terminal by putting its question
+again, Desktop by its dialog coming back with the reason its server gave (`QuitState.refused`,
+1.34); a plain Cancelled, from a server before that, closes the dialog as before. Only a look
+that tells and differs is a change. A server reads the windows showing it in its own process,
+never over its own socket, which a busy server can't answer in time; a Cellix with no server
+asks the folder's broker, twice within the limit, and a broker there that still doesn't say is
+"can't tell", never "none": the question says so, from the one look it agrees by, and Desktop's
+list names them as unchecked, so a Stop chosen from either was chosen knowing; one that saw
+them and now can't is asked again. A change in what runs is a change whatever couldn't be told.
+A Stop agreed to is looked at once for each step of a quit, and a Keep Running never lapses. A
+server's last look before it stops is at all that was agreed, windows too. A Stop that another
+window came before is told it runs on there, never taken for a close here. The reason is the
+asking window's own, of its last request. A server checks a stop it listed by reading its route
+in its own process too; one that can't tell stays, and says so.
+A server stops what runs for a quit itself, once: after the workspace is on disk, and only if
+what runs is still what ran when the quit was asked. An agent the route joined in between, or
+a write that failed, stops nothing; the quit is let go, the windows are told it was cancelled,
+and it isn't tried again unasked. A server's window whose Quit can't put what it leaves on disk
+stays and says so, stopping nothing; unsaved files are asked about first, as with no server.
+
+A host serves every Cellix that connects, as two
 computers on one machine; all see its output, and the program takes the size of whichever typed
 into it last, as tmux does. The program is told its socket (`CELLIX_HELD`), and an agent's hooks
 leave its own session id beside it.
@@ -3576,7 +3701,8 @@ those. Under an unfinished parent its open children show, and its finished ones 
 chip of their own after them, one level in, closed at first and kept open or closed as the
 list's is while Cellix runs; the parent keeps its count, the chip has no Clear done, and
 `cellix todo list` still lists every child (0.39.2: a long-running parent's ticks hid what was
-left).
+left). A to-do moves under another or to the top with `cellix todo parent N M|none`,
+a `Parent` line in the log that keeps one level and that a Cellix from before moves skips.
 
 The view: what is under way first, then what is to do, and done folded away. A mark is one 16 px
 column where there are pictures and the glyphs ☐ / ◐ / ☑ on cells; the marks start on the
@@ -4083,6 +4209,24 @@ dropped connection or a restart loses no typing; edits made before the file chan
 back marked as a conflict. Answering Don't Save on Quit keeps the tabs but not the edits it
 asked about: an edit made after the answer, in any file, before the workspace has gone, is kept.
 
+Save never writes over a change it hasn't asked about (#138). A buffer keeps the file on disk as
+it last read, wrote or was told of it (`OnDisk`): its modified time, length, inode and change
+time, and a hash of its bytes. Save writes the new text beside the file and, as the last step
+before the rename, looks again: the same stat, or another stat with the same bytes, is the same
+file; anything else, a deletion too, refuses (`ChangedOnDisk`), and the window asks as the disk
+look asks: Cancel, Reload Theirs or Overwrite, and for a deleted file Save Again. Overwrite
+answers for the file as the question found it, so one changed since is asked about again. Save
+on close or quit stops the close or quit and asks; auto save marks the file changed and stops
+saving it, with no question under the typing; a state window's Save is Save. The gap is not
+zero: a write between that last look and the rename is still lost, as no rename can be made
+conditional on what it replaces; it is as short as a look and a rename. That file as last known
+isn't the base kept unsaved edits name (#107): a change seen and let be moves the one, never the
+other, and both come from one read with its stat, by the same hash. Writes that go to the
+file and not through a buffer check against what was shown: Review's Discard and a line's undo
+write only over the file the review showed, Undo Discard only over the file as the discard left
+it, and an ACP agent's edit only over the file as it read it and never over unsaved words in its
+open buffer that it wasn't given; a paper's package line reads and writes the file at once.
+
 One Cellix holds several folders, each a whole app with its own socket, IDE port and sessions.
 A bar on the bottom row, shown even with one folder so opening another is always in reach, is
 the terminal's own colour like the status bar, so the window padding shows no seam. It has a tile
@@ -4296,7 +4440,9 @@ training run shows in a shell. Frames become bitmaps on the `Grid`'s paint list 
 image, so a terminal without pictures falls back to the system browser.
 
 The browser button starts a fresh terminal. It drops a parent pane’s Pixel address
-and requests a separate page through the environment. The browser tab stays
+and requests a separate page through the environment. A tab is the browser only by how it was
+started, never by its name: a task the person called "Browser" is a task, listed by that name
+among what Stop and Quit end, opened beside the browser, and run again in its own tab. The browser tab stays
 open if the launcher is missing, fails to start or reports an error.
 An immediate exit before interaction also stays visible,
 even if the launcher drew a splash and reported success. The card shows the
@@ -4356,14 +4502,21 @@ With `CELLIX_SERVER=inproc` each terminal workspace runs a server in the window'
 process. The two sides exchange encoded messages through a pipe and share the wake
 for each half-second tick. When the workspace bar takes or gives a row, the window
 waits for a frame at the new size before showing the new layout. When a layer covers
-the workspace, the server draws just the status bar on a clear background.
+the workspace, the server draws just the status bar on a clear background. The server goes
+with the window: told to keep its sessions, it may refuse, for a program of its own or a write
+that failed, and still goes, so the window then has it write what it holds and says a failure.
 
 The App tests run on the state route too (#115 step 5). With
 `CELLIX_APP_ROUTE=state`, which `harness/x test-state` and CI's `app-state` job set,
 a test's App is the server's: its draws are what a state client's window draws
 from the server's batches, over an in-memory connection that encodes every message,
 and its keys, pastes and presses reach the App only as that window's actions. The
-same assertions then read what a state window shows. An App held by a `Core` still
+same assertions then read what a state window shows. The window draws into the App's
+rows of the grid it's given and leaves the rest, as the workspaces draw their bar under the
+App. Its window attaches as one of this version (`Link::for_minor`, as
+at a client's hello). A test's `app.run` is done by the window, as a person's command is, and
+fails where the window has no way to do it; a test reads the window's selection and copies.
+Nothing else crosses, since a real state client has no such crossing. An App held by a `Core` still
 draws frames. Until step 6 the tests that fail there are the state route's to-do
 list (`target/test-state/gaps.md`), and the CI job may fail without failing the run.
 
@@ -5726,6 +5879,18 @@ to-do it's given as, and refuses a project it doesn't track, a preview, a recomm
 Brief no longer has, and someone it doesn't know. A window under a server before 1.40 says it
 can't, and "Give to…" stays the words.
 
+From 1.43 (`compass::PICTURES_SINCE`) a research paper's figures come to a state window as
+pictures. As its Research view shows a project whose paper has figures, the window asks once,
+`Press::Pictures(root)`. The server decodes each figure for that window's own cell, off its loop,
+as the frame route's page has them decoded for its own (`rendered::thumbnail`, up to
+`FIGURE_SIZE`), and sends it in `Shown::pictures`: by the path the page draws it by (the root
+joined with the figure's path), the bitmap holding its pixels, and its size in cells. The
+bitmap goes before the batch that names it, through a ledger of the Compass link's own (ids
+are global, so it can't clash with the program link's), and figures may take a quarter of what
+the window may hold of pictures; one past that, or one on a window on cells, isn't sent, and the
+page draws it as on the cell tier, its caption and Open. A window whose cell changes is sent
+them again, decoded for the new one. The server refuses a root that isn't a tracked project's.
+
 ## Crates (proposed)
 
 | Crate | Role |
@@ -5910,6 +6075,34 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   what the same press does in its own window. `opened` counts the times the app opened it at a
   place (Desktop's gear), so the window goes there and keeps its own place otherwise. Open
   Settings is a palette command a state window sends to the shell (`commands::on_window`).
+- A press acts on what was painted (#134). Some Settings presses name a row by its place in a
+  list another window can change: a saved layout's Default, Rename and Delete, Default agent's
+  choice of the person's runners, Your agents' Edit and Remove, Add as for a runner found, and
+  a language server's Install and Copy Command. Since 1.43 the window sends, in `Act.revision`,
+  the revision of that list as it painted it (`Shown::revision`, one per `List`, FNV-1a of the
+  rows' identities, so a change to another list or setting refuses nothing). The server checks
+  it against the list the press acts on, not its page, which can be older: the layout library
+  on disk, the person's runners, the servers the machine has (`App::rows_as_painted`). A
+  mismatch does nothing, takes the lists again so the window draws them, and says so in the
+  row's words ("The layouts changed since they were drawn, so nothing was done. Choose
+  again.": another window, an agent or the app itself, as an install ending, may have changed
+  it, and which can't be told).
+  Neither end sends or takes such a press with a peer from before 1.43, and each says what to
+  do rather than leave a dead button: a newer window on an older workspace, restart the
+  workspace; an older window, update Cellix where it runs. The frame route checks the same way
+  against the lists its page last drew (`SettingsPage::paint_rows`). Shortcuts name a command
+  of the fixed list, which never moves. A layout's Delete, which can't be undone, asks first,
+  naming it, and the answer deletes it by its name (`Choice::DeleteLayout`).
+- What stays open after a press, a menu, a question or a prompt, names what it was opened on by
+  what it is, never by its place in a list that can change meanwhile (frame route, #134): a
+  file's tab by its editor (`menu::TabOf`), a side pane's tab by its session's number
+  (`menu::SessionOf`), a reply by its place, author, time and words (`threads::ReplyOf`),
+  Remove Agent's answer and Rename Layout's new name by the name asked about. Once that's gone
+  it does nothing and says so ("That tab was closed meanwhile, so nothing was done."). A
+  spelling or language-server fix carries the document's revision it was offered at, as its
+  places are that revision's: an edit since, an agent's reloaded, does nothing ("The file
+  changed since the menu opened, so nothing was done. Open the menu again."). A reply being
+  edited that went meanwhile isn't saved, and its words stay in the box.
 - A state window's shortcuts are its view's key bindings (1.38). The server sends them in the
   shell (`Shell::keybindings`, ordered so they encode the same each time): the view's
   `settings.keybindings`, which Desktop's keyboard replaces (`WireCommand::Keyboard`, as on
@@ -6138,6 +6331,24 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   one on a line of its own with the caret in the line between, as the frame route's
   `Editor::newline` does. The edit is one `Action::Edit`, shown at once like any typing; only
   where the caret goes differs. The window doesn't read `.editorconfig`: the level is Tab's.
+- **Brackets and quotes pair as they're typed.** A bracket or quote typed in a pane is
+  closed, wraps a selection (which stays selected inside), and a closing one typed where the
+  same one stands steps over it, sending nothing; Backspace between an empty pair takes both.
+  Beside a word a quote is an apostrophe and a bracket only itself, as `Editor::type_char`
+  has it. A wrap whose selection's middle isn't held types over it, as before pairs, rather
+  than wait for lines it would only put back. In a file a frame opens as a page (prose, a
+  paper, a table: `cellix_core::PAGE_EXTENSIONS`, the list `rendered::Dialect::of` keeps to)
+  each is typed as itself, as `type_char` pairs only off a page: a paper's `\ref{` stays open
+  while its labels are offered and after one is picked. The window goes by the extension
+  alone; a frame also opens a page of definitions, or a large one, as code and pairs there.
+- **Moves by word and to the ends.** Ctrl+Left and Ctrl+Right (Alt on a Mac's keys) go back
+  over what isn't a word and then the word before, or on over what isn't and then the next
+  word, a line's end being no word, so a move goes on across it, as the frame route's
+  `Motion::WordLeft` and `WordRight` do; Ctrl+Home and Ctrl+End go to the document's ends.
+  Shift selects as they go, and the caret is brought into view. The window holds the lines
+  around its view only: Ctrl+End's last line, not held yet, ends where it ends once it comes
+  (`Pane::clamp`, as Select All's), and a word move stops at a line's edge where the line
+  past it isn't held, rather than wait for a line nobody asked for.
 - **Opening what a program's output names (1.33).** A Ctrl or Cmd press on the side pane's
   program opens what its output names there, as a Ctrl+press does on frames, even in a
   program that takes the mouse. The window reads the words (`ProgramPart::named_at`) with
@@ -6530,7 +6741,58 @@ require a new review. Repeating approval of the current revision returns its exi
 
 Each workspace has a private record under `~/.config/cellix/harness-revisions/`, keyed
 by a versioned SHA-256 digest of its canonical path bytes. The record includes the canonical workspace path, device and
-directory inode. Replacing the directory invalidates the association. An update syncs
+directory inode. Replacing the directory invalidates the association.
+
+A Mac gives a volume its device number as it mounts, so a restart can change it, and
+an approval keyed to it was refused after one (#163). The device and inode recorded stay
+as they were, since revision IDs, grant generations and key files hash them. Beside them,
+`folders` maps each recorded device and inode (the workspace's, each bound session's
+checkout, each external grant's) to what lasts across a restart: the volume's UUID
+(`fgetattrlist`), where it's mounted and its filesystem's type (`fstatfs`), the inode and
+the birth time, all read from one open handle so a swap between reads can't mix two
+folders. The mount point is there because the rest can be made: a disk image with the
+volume's UUID and the folder's inode and birth, mounted over a folder above it, would
+otherwise pass, where the real volume's mount can't be mounted over while in use. A birth time the system doesn't give is recorded as
+none, and none matches only none. Once a pair has an entry the entry decides, also where
+the device and inode read now equal the pair, since another volume can be given the old
+number. An entry is only added, under the settings lock after the record's whole check,
+and never replaced, and only as the folder was checked: all of a record from before in the
+update that records its workspace's, when it's next read on a volume that can be
+identified (where it first can't be, that update comes later, and records the checkouts
+there then), changing nothing else (schema 14, which a 0.39 Cellix refuses), and later only a checkout as it's bound or issued. A
+checkout away then, as on a volume not mounted, stays checked by device and inode until it's
+bound again: recorded when it came back, a folder that only happened to match would be
+taken for it for good. No read opens a checkout's path. The volume is read only when a
+record is checked or written, so a workspace with no record never needs it. Where a Mac
+volume gives no UUID, as network and some external ones don't, nothing lasting is
+recorded and the pair decides, as before #163, so a restart that changes its device
+refuses the record; where an entry was recorded and the UUID can't be read now, the
+record is refused, never matched by its device number. Where a record from before a
+restart has no entry, and only the device differs, it can't be told to be this folder's:
+it's refused with that said, and `cellix harness set-aside`, the person's own word at a
+terminal as approval is, keeps it in `removed/` under a name no other kept record has,
+trusting nothing in it, refusing while a program of a binding may still run, so the
+harness is approved again. It says what doesn't match before it asks. The Review offers the same as one press where Approve would be, asked in the foot with its Cancel focused and armed by no letter, taken only from a single click or a key once the question has stood `DIALOG_ARM`, through the same function. A native session's
+program has ended only where its process is gone or another started in its place; a read
+that fails otherwise counts as running, and the boot time, which the clock moves, is no
+rule for it. An external one can't be seen, so only a binding that last changed before the
+machine last started (`kern.boottime` read from the kernel, not a program on PATH) is
+taken as ended. Recorded checkouts compared with each other (one active
+worker per checkout) are taken as one folder where either has no entry and their
+inodes agree, so a conflict is found rather than missed. Socket identities and the live
+locks stay on device and inode: a restart ends what holds them.
+
+Linux keeps `st_dev` as the volume. It lasts across a reboot for a disk's own
+filesystems but not always: btrfs subvolumes, device-mapper and network mounts can be
+numbered again, and an approval there is then refused as after a restart on a Mac
+before #163. That is a known limit.
+
+The rule is one, for every record that names a folder by device and inode:
+`harness_revisions::folders::identify` reads a folder from one handle, and `same_folder`
+says whether it is the one recorded. The approval record and Desktop's kept state (#107)
+both call them, so a restart is judged the same way in each.
+
+An update syncs
 a complete replacement file, renames it and syncs its directory. A revision ID is the
 SHA-256 of the versioned, sorted-key JSON encoding of the workspace identity, parent
 revision and validated proposal. History preserves each approved contract and strategy.

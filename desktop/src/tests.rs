@@ -1866,6 +1866,170 @@ fn registering_a_machine_shows_live_remote_workspaces_without_opening_one() {
     assert!(app.running_entries().is_empty());
 }
 
+/// A machine's page lists the workspace servers still running there, with what each costs
+/// (#107). Stop says first what it would end, where it would end an agent or close a window,
+/// and Cancel takes that back; a server with nothing running stops at once, and Restart
+/// restarts it. Each goes to `cellix server` on the machine.
+#[test]
+#[cfg(unix)]
+fn a_machines_page_lists_its_servers_and_stops_one_only_after_saying_what_ends() {
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    bootstrap::tests::executable(
+        dir.path(),
+        "cellix",
+        &format!(
+            r#"
+            here=${{0%/*}}
+            case "$1" in
+                --version) echo 'cellix {version}' ;;
+                --help) echo 'cellix --desktop-attach TOKEN'; echo 'cellix --desktop-sessions'
+                    echo 'cellix server restart [FOLDER]' ;;
+                --desktop-sessions) printf '[]\n' ;;
+                server)
+                    shift
+                    echo "$*" >> "$here/calls"
+                    notes='{{"folder":"/home/lab/notes","windows":0,"running_known":true,"token":"t-notes","memory_kb":65536,"cpu":0.0}}'
+                    orchard='{{"folder":"/home/lab/orchard","windows":1,"running":["claude-1","watch-the-integration-tests-until-they-pass","rebuild-the-documentation-site-on-every-change"],"running_known":true,"token":"t-orchard","memory_kb":217088,"cpu":3.4}}'
+                    for last; do :; done
+                    case "$1" in
+                        ls) if [ -e "$here/stopped" ]; then echo "[$notes]"; else echo "[$orchard,$notes]"; fi ;;
+                        stop) [ "$last" != /home/lab/orchard ] || touch "$here/stopped" ;;
+                        restart) ;;
+                        *) exit 92 ;;
+                    esac ;;
+                *) exit 92 ;;
+            esac
+        "#,
+            version = env!("CARGO_PKG_VERSION"),
+        ),
+    );
+    let machine = connector_machine(
+        dir.path(),
+        r#"[ "$#" = 1 ] || exit 91
+export PATH="${0%/*}:/usr/bin:/bin"
+exec sh -c "$1""#,
+    );
+    app.edit_machine(None);
+    app.draft.kind = Kind::RemoteCommand;
+    app.draft.name = machine.name.clone();
+    app.draft.host = machine.host.clone();
+    app.save_machine(&ctx).unwrap();
+    let calls = || {
+        std::fs::read_to_string(dir.path().join("calls"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| !line.starts_with("ls "))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    type Words = [(String, egui::Pos2)];
+    let until = |app: &mut Desktop, ready: &dyn Fn(&Words) -> bool| {
+        let start = Instant::now();
+        loop {
+            let words = painted(app, &ctx, vec![]);
+            if ready(&words) {
+                return words;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "{words:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let has = |words: &[(String, egui::Pos2)], word: &str| words.iter().any(|(t, _)| t == word);
+    // Each row's button of that name, top row first.
+    let buttons = |words: &[(String, egui::Pos2)], label: &str| {
+        let mut at: Vec<_> = (words.iter())
+            .filter(|(t, _)| t == label)
+            .map(|(_, p)| *p)
+            .collect();
+        at.sort_by(|a, b| a.y.total_cmp(&b.y));
+        at
+    };
+
+    let words = until(&mut app, &|w| buttons(w, "Stop…").len() == 2);
+    assert!(has(&words, "Running servers"), "{words:?}");
+    assert!(has(&words, "orchard") && has(&words, "notes"), "{words:?}");
+    // Where the line is too long, the folder is cut from its start, so its name stays.
+    assert!(
+        words
+            .iter()
+            .any(|(t, _)| t.contains("orchard  ·  1 window  ·  claude-1")),
+        "{words:?}"
+    );
+    assert!(has(&words, "/home/lab/notes  ·  No windows"), "{words:?}");
+    assert!(
+        has(&words, "212 MB  ·  3% CPU") && has(&words, "64 MB  ·  0% CPU"),
+        "{words:?}"
+    );
+
+    // Stop on a server with an agent running and a window says so first, and Cancel takes
+    // it back without stopping anything.
+    press(&mut app, &ctx, buttons(&words, "Stop…")[0]);
+    let words = until(&mut app, &|w| has(w, "Cancel"));
+    // All of it, with its folder whole, wrapped and never cut (Codex's recheck of #107, 12).
+    let scope = "Stop /home/lab/orchard? This stops all 3 running: claude-1, \
+        watch-the-integration-tests-until-they-pass and \
+        rebuild-the-documentation-site-on-every-change, and closes its window.";
+    assert!(has(&words, scope), "{words:?}");
+    let input = RawInput {
+        screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(1024., 720.))),
+        ..Default::default()
+    };
+    let cut = headless(&ctx, input, |ui| app.draw(ui))
+        .shapes
+        .into_iter()
+        .find_map(|s| match s.shape {
+            Shape::Text(t) if t.galley.text() == scope => Some(t.galley.elided),
+            _ => None,
+        });
+    assert_eq!(cut, Some(false), "shown whole");
+    assert_eq!(buttons(&words, "Stop…").len(), 1, "{words:?}");
+    press(&mut app, &ctx, buttons(&words, "Cancel")[0]);
+    let words = until(&mut app, &|w| buttons(w, "Stop…").len() == 2);
+    assert!(!has(&words, "Cancel"), "{words:?}");
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(calls().is_empty(), "{:?}", calls());
+
+    // Asked again, then Stop: it stops, and its row goes.
+    press(&mut app, &ctx, buttons(&words, "Stop…")[0]);
+    let words = until(&mut app, &|w| has(w, "Cancel"));
+    press(&mut app, &ctx, buttons(&words, "Stop")[0]);
+    let words = until(&mut app, &|w| {
+        !has(w, "orchard") && buttons(w, "Stop…").len() == 1
+    });
+    // Only while it's as it was listed (Codex on #107, 11).
+    assert_eq!(
+        calls(),
+        ["stop --yes --expect=t-orchard --json -- /home/lab/orchard"]
+    );
+
+    // Nothing runs in notes and no window shows it: Stop stops it without asking.
+    press(&mut app, &ctx, buttons(&words, "Stop…")[0]);
+    let start = Instant::now();
+    while calls().len() < 2 {
+        let words = painted(&mut app, &ctx, vec![]);
+        assert!(!has(&words, "Cancel"), "{words:?}");
+        assert!(start.elapsed() < Duration::from_secs(20), "{:?}", calls());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        calls()[1],
+        "stop --yes --expect=t-notes --json -- /home/lab/notes"
+    );
+
+    let words = until(&mut app, &|w| has(w, "Restart"));
+    press(&mut app, &ctx, buttons(&words, "Restart")[0]);
+    let start = Instant::now();
+    while calls().len() < 3 {
+        painted(&mut app, &ctx, vec![]);
+        assert!(start.elapsed() < Duration::from_secs(20), "{:?}", calls());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(calls()[2], "restart --json -- /home/lab/notes");
+}
+
 /// One frame of the window after ticking its workspaces, as eframe's logic
 /// and ui run, with each word painted and where.
 #[cfg(unix)]
@@ -2846,7 +3010,7 @@ fn a_terminal_handoff_opens_the_browser_without_restoring_or_replacing_kept_tabs
         let mut app = Desktop::load_window(
             path.clone(),
             &Context::default(),
-            Some((project.to_str().unwrap(), url)),
+            Some((project.to_str().unwrap(), url, None)),
         )
         .unwrap();
         TEST_CLI.with(|cli| *cli.borrow_mut() = None);
@@ -3009,7 +3173,11 @@ impl Served {
 
     /// Every folder served under `home`, the server running with `home` as its home.
     pub(crate) fn under(cli: &std::path::Path, home: &std::path::Path) -> Served {
-        let mut served = Served::new(cli, &[]).env("HOME", home);
+        // A guest's console keeps its servers' sessions in its own home's cache, not the
+        // test's: a stop looks there, as `cellix server stop` stops only what it lists.
+        let mut served = Served::new(cli, &[])
+            .env("HOME", home)
+            .env("XDG_CACHE_HOME", home.join(".cache"));
         served.under = Some(home.to_owned());
         served
     }
@@ -3388,4 +3556,19 @@ fn the_pointer_is_the_hand_over_what_desktop_draws_to_press() {
         &mut app,
         &["This window", "Dark", "Motion", "Check and install", "Done"],
     );
+}
+
+#[test]
+fn a_page_handed_to_a_new_window_names_the_agent_that_asked_for_it() {
+    let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        crate::browser_args(&args(&["/work", "http://localhost:5173/"])),
+        Some(("/work", "http://localhost:5173/", None))
+    );
+    assert_eq!(
+        crate::browser_args(&args(&["/work", "http://localhost:5173/", "Codex"])),
+        Some(("/work", "http://localhost:5173/", Some("Codex")))
+    );
+    assert_eq!(crate::browser_args(&args(&["/work"])), None);
+    assert_eq!(crate::browser_args(&args(&["/work", "u", ""])), None);
 }

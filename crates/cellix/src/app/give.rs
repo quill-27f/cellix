@@ -152,6 +152,20 @@ impl App {
         if !installed.is_empty() {
             groups.push(("New", installed));
         }
+        // A recorded approval that can't be used is still offered, so choosing it says why
+        // rather than the harness going from the menu unexplained (#163).
+        #[cfg(unix)]
+        if crate::harness_revisions::refusal(self.workspace.root()).is_some() {
+            groups.push((
+                "Harness",
+                vec![GiverRow {
+                    label: "The lead".into(),
+                    icon: (Icon::Harness, theme.text.fg),
+                    note: Some("can't be used"),
+                    to: GiveTo::Lead,
+                }],
+            ));
+        }
         #[cfg(unix)]
         if let Some(roles) = self.harness_roles() {
             let mut rows = vec![GiverRow {
@@ -369,6 +383,11 @@ impl App {
         #[cfg(unix)]
         {
             let root = self.workspace.root().to_path_buf();
+            if let Some(why) = crate::harness_revisions::refusal(&root) {
+                return Err(format!(
+                    "Not given to the harness: this workspace's approval can't be used: {why}."
+                ));
+            }
             let summary = crate::harness_revisions::summary(&root)
                 .ok_or("This workspace has no approved harness to give it to.")?;
             let history =

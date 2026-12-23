@@ -50,8 +50,10 @@ pub const MAJOR: u16 = 1;
 /// The protocol's minor version: an addition bumps it. 1.34 is claude-desk's #107, and 1.37 and
 /// 1.38 claude-panels' (Settings and key bindings in a state window) and claude-gate's, taken
 /// apart from this line of work. 1.40 is Give's menu in a state window's Compass, and where the
-/// status bar's words end over a server; 1.42 the problems' count in a state window's shell (#153).
-pub const MINOR: u16 = 42;
+/// status bar's words end over a server; 1.42 the problems' count in a state window's shell (#153);
+/// 1.43 a press on a Settings row checked against the list as its window painted it (#134), and a
+/// research paper's figures in a state window's Compass.
+pub const MINOR: u16 = 43;
 /// The first minor whose Desktop answers the page audits (failures, layout, axe).
 pub const AUDITS_SINCE: u16 = 36;
 /// The first minor whose window reports its forwards and can be told to stop one (Ports).
@@ -59,6 +61,17 @@ pub const FORWARDS_SINCE: u16 = 24;
 /// The first minor that reads `Key::Number`, a digit pressed with Control (Ctrl+1 to 9 show
 /// a tab). A client sends it to no older peer, which could not decode it.
 pub const NUMBER_KEYS_SINCE: u16 = 28;
+/// The first minor whose server checks a `Shutdown`'s `expect` against what it would end, says
+/// `NotStopped` when it stays, and says `Bye` to whoever asked: a stop that names what it may
+/// end goes to none older (#107).
+pub const STOP_CHECKED_SINCE: u16 = 34;
+/// What begins a `Shutdown`'s `expect` when the person agreed to stop whatever runs, where what
+/// it would end couldn't be listed: `server stop` with `--yes`, or a yes at its question, of a
+/// server with no count. The one-time key `server stop` left in the folder's own cache follows
+/// it, which only this machine's CLI, run as the person, can read: never a window or an agent
+/// through the workspace's socket. The server answers `ServerMsg::Ended` before its goodbye
+/// (1.34; claude-1 on batch 13's Linux check). A token is a hash, never this.
+pub const STOP_WHATEVER: &str = "*";
 /// Keep the work a single wheel message can request within a Desktop scroll.
 pub const MAX_WHEEL_STEPS: u8 = 64;
 /// The first line a client writes on the folder's socket, before the binary protocol.
@@ -306,3 +319,8 @@ pub trait Conn<Out, In> {
 pub type ServerConn = Box<dyn Conn<ServerMsg, ClientMsg>>;
 /// A client's end of its connection to the server.
 pub type ClientConn = Box<dyn Conn<ClientMsg, ServerMsg>>;
+
+// Every test build stands in a home of its own (#166).
+#[cfg(test)]
+#[path = "../../test_env.rs"]
+mod test_env;

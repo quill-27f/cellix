@@ -393,3 +393,8 @@ fn a_failed_pdflatex_export_keeps_the_last_good_pdf() {
         .collect();
     assert!(left.is_empty(), "the build left {left:?}");
 }
+
+// Every test build stands in a home of its own (#166).
+#[cfg(test)]
+#[path = "../../test_env.rs"]
+mod test_env;

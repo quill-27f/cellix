@@ -381,6 +381,34 @@ pub fn own_program_from(running: PathBuf, path: &std::ffi::OsStr) -> std::io::Re
     })
 }
 
+#[cfg(target_os = "macos")]
+fn kern_boottime() -> Option<u64> {
+    let mut boot = libc::timeval {
+        tv_sec: 0,
+        tv_usec: 0,
+    };
+    let mut size = std::mem::size_of::<libc::timeval>();
+    let mut name = [libc::CTL_KERN, libc::KERN_BOOTTIME];
+    // SAFETY: the name has two elements, the buffer is one timeval and size says so.
+    let read = unsafe {
+        libc::sysctl(
+            name.as_mut_ptr(),
+            2,
+            (&raw mut boot).cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    (read == 0 && size == std::mem::size_of::<libc::timeval>() && boot.tv_sec > 0)
+        .then_some(boot.tv_sec as u64)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn kern_boottime() -> Option<u64> {
+    None
+}
+
 /// When this machine last started.
 pub fn booted_at() -> Option<std::time::SystemTime> {
     let seconds: u64 = if cfg!(target_os = "linux") {
@@ -388,14 +416,9 @@ pub fn booted_at() -> Option<std::time::SystemTime> {
         let line = stat.lines().find(|l| l.starts_with("btime "))?;
         line[6..].trim().parse().ok()?
     } else if cfg!(target_os = "macos") {
-        // `{ sec = 1730000000, usec = 0 } Mon Nov  4 …`
-        let output = std::process::Command::new("sysctl")
-            .args(["-n", "kern.boottime"])
-            .output()
-            .ok()?;
-        let text = String::from_utf8_lossy(&output.stdout);
-        let after = text.split("sec = ").nth(1)?;
-        after.split(',').next()?.trim().parse().ok()?
+        // From the kernel itself, not a `sysctl` program found on PATH, which anything
+        // there could stand in for (#163's review).
+        kern_boottime()?
     } else {
         return None;
     };
@@ -406,10 +429,13 @@ pub fn booted_at() -> Option<std::time::SystemTime> {
 pub fn sessions_base() -> PathBuf {
     let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
     let cache = var("XDG_CACHE_HOME").or_else(|| var("HOME").map(|home| home.join(".cache")));
-    cache
+    let base = cache
         .unwrap_or_else(std::env::temp_dir)
         .join("cellix")
-        .join("sessions")
+        .join("sessions");
+    // Where recent.json, ide.json, state.json and every host's socket are kept.
+    crate::kept_apart_in_tests(&base);
+    base
 }
 
 /// Where a project's sessions are kept.

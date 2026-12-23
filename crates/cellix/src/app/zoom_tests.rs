@@ -36,6 +36,8 @@ fn open_in(name: &str, text: &str, pixels: Option<bool>, width: u16) -> (TempDir
     let path = dir.path().join(name);
     fs::write(&path, text).unwrap();
     let mut app = App::new(dir.path().to_path_buf(), (width, 36));
+    // As a window on the folder reads what was kept before it writes.
+    app.restore_state();
     if let Some(line) = pixels {
         app.set_measure(measure(line));
     }
@@ -249,7 +251,7 @@ fn a_tabs_zoom_survives_a_restart() {
     app.run(Command::ZoomIn);
     app.open(&other).unwrap();
     assert_eq!(app.editors[app.active()].zoom_shown(), 100, "its own size");
-    app.keep_state();
+    app.keep_state().unwrap();
     let mut next = App::new(dir.path().to_path_buf(), (120, 36));
     next.set_measure(measure(false));
     next.restore_state();

@@ -18,3 +18,8 @@ pub mod prose;
 pub mod synctex;
 pub mod table;
 pub mod words;
+
+// Every test build stands in a home of its own (#166).
+#[cfg(test)]
+#[path = "../../test_env.rs"]
+mod test_env;

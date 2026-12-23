@@ -23,6 +23,12 @@ pub const DIALOG_GAP: f32 = 24.0;
 /// ui-expert's review of the bar). Each item's chip keeps `LINE_AIR` round its ink, so chips
 /// stand this less twice that apart.
 pub const STATUS_ITEM_GAP: f32 = 40.0;
+/// Where a chip in the window's foot stands in its row, as fractions of it, on a row with
+/// room: the status bar's items at either end and the workspaces' tiles and New Workspace,
+/// one height. Compass's item needs this much so the tail of "you" clears its foot; the
+/// workspaces' tiles were 41 px tall at a quarter of a row's air against the right end's 44
+/// (claude-gate's ui-expert, #159).
+pub const FOOT_CHIP: (f32, f32) = (0.09, 0.91);
 
 /// One anatomy for every tab, a file's and the side pane's, in cells of 17 px, measured to
 /// the ink (0.11.0's final review, P12): from its edge to its mark's box, 15 px, so the mark's
@@ -482,20 +488,34 @@ pub fn clip_middle_as(text: &str, room: f32, font: Font, measure: &dyn Measure) 
 /// The chip behind anything in the status bar that's under the pointer, from and to as
 /// fractions of its row. The branch, the count of problems, the bell and the button that
 /// quits all have this one. On a row with room it's the height of a workspace's chip beside
-/// it, in the row's middle.
-const STATUS_CHIP: (f32, f32) = (0.12, 0.88);
+/// it, in the row's middle: `FOOT_CHIP`, one height across the foot (#159).
+const STATUS_CHIP: (f32, f32) = FOOT_CHIP;
 /// On the terminal's own line it's 8 px under the edge above, so it doesn't sit against the
 /// editor, and 5 px over the bar's foot, where there's no edge.
 const BELL_CHIP: (f32, f32) = (0.23, 0.86);
 
-/// The status bar's chip on rows of this measure, and the Explorer's branch picker's, the same
-/// control (to-do 122).
-pub fn status_chip(measure: &dyn Measure) -> (f32, f32) {
-    if roomy(measure) {
-        STATUS_CHIP
-    } else {
+/// Where the foot is one row, the window's last with nothing under it, every chip in it stands
+/// here instead: `FOOT_CHIP` left 4.5 px between a chip and the window's foot in a 50 px row,
+/// and these leave 6 on both sides, still in the row's middle, and still one height across
+/// that foot (b13's foot fix, after #159).
+pub const ONE_ROW_CHIP: (f32, f32) = (0.12, 0.88);
+
+/// A chip in the foot on rows of this measure: `FOOT_CHIP` where the foot is two rows, the
+/// status bar's and the workspaces' under it, `ONE_ROW_CHIP` where it's one.
+pub fn foot_chip(measure: &dyn Measure, one_row: bool) -> (f32, f32) {
+    if !roomy(measure) {
         BELL_CHIP
+    } else if one_row {
+        ONE_ROW_CHIP
+    } else {
+        STATUS_CHIP
     }
+}
+
+/// The status bar's chip on rows of this measure, and the Explorer's branch picker's, the same
+/// control (to-do 122), in a foot of two rows.
+pub fn status_chip(measure: &dyn Measure) -> (f32, f32) {
+    foot_chip(measure, false)
 }
 /// Keep the same scaled line as other small icons. In a short status chip
 /// leave each edge a sixteenth of that line clear, including on fitted rows.

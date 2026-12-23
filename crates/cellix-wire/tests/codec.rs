@@ -170,10 +170,17 @@ fn client_messages() -> Vec<ClientMsg> {
         ClientMsg::Shutdown {
             keep_sessions: true,
             end_unheld: false,
+            expect: None,
         },
         ClientMsg::Shutdown {
             keep_sessions: true,
             end_unheld: true,
+            expect: None,
+        },
+        ClientMsg::Shutdown {
+            keep_sessions: false,
+            end_unheld: false,
+            expect: Some("00c0ffee".into()),
         },
     ]
 }
@@ -206,6 +213,7 @@ fn summary() -> Summary {
             has_jobs: true,
             dirty: false,
             result: QuitResult::Pending,
+            ..QuitState::default()
         },
         compass: true,
         version: "0.37.0".into(),
@@ -298,6 +306,9 @@ fn server_messages() -> Vec<ServerMsg> {
         },
         ServerMsg::Staying {
             ending: vec!["Claude Code's conversation in api".into()],
+        },
+        ServerMsg::Ended {
+            ended: vec!["Codex".into(), "Terminal".into()],
         },
     ]
 }
@@ -853,3 +864,8 @@ fn a_machine_label_is_one_short_line_never_a_path() {
         assert_eq!(machine_label(bad), None, "{bad:?}");
     }
 }
+
+// Every test build stands in a home of its own (#166).
+#[cfg(test)]
+#[path = "../../test_env.rs"]
+mod test_env;

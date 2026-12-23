@@ -2927,11 +2927,9 @@ const ECHO: &str = "#!/bin/sh\nprintf 'fake agent up\\n'\n\
 /// to a new one of it.
 #[cfg(unix)]
 fn with_agent(app: &mut App, dir: &std::path::Path) {
-    use std::os::unix::fs::PermissionsExt;
     app.agents.pretend_installed(&["claude"]);
     let file = dir.join("echo-agent");
-    fs::write(&file, ECHO).unwrap();
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_program::write_program(&file, ECHO).unwrap();
     app.agent_program = Some(file.display().to_string());
     // Give's words come from the agents, as the app finds them after an event.
     app.handle(mouse(cellix_input::MouseKind::Move, 0, 0));

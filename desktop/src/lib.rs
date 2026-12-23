@@ -531,3 +531,8 @@ fn desktop_migrates_local_keys_once_even_after_appearance_was_imported() {
     std::fs::write(&old, "{}").unwrap();
     assert_eq!(load().keyboard, lib.keyboard);
 }
+
+// Every test build stands in a home of its own (#166).
+#[cfg(test)]
+#[path = "../../crates/test_env.rs"]
+mod test_env;

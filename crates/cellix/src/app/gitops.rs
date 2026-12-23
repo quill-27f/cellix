@@ -50,7 +50,7 @@ impl App {
             Command::CompareWith => self.compare_with_list(),
             Command::ShowHistory => {
                 if !self.rail_on(Command::ShowSourceControl) {
-                    self.run(Command::ShowSourceControl);
+                    self.run_here(Command::ShowSourceControl);
                 }
                 self.source.show_graph();
             }
@@ -526,10 +526,8 @@ impl App {
             return true;
         }
         let root = self.workspace.root().to_path_buf();
-        if self.source.staged().is_empty()
-            && let Err(why) = cellix_review::stage(&root, &self.source.unstaged())
-        {
-            self.say(format!("Git refused: {why}"));
+        // What's committed is what the list showed, as for any commit here (#196).
+        if !self.stage_as_listed(&root) {
             return true;
         }
         let result = match underway.operation {

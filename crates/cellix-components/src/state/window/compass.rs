@@ -47,6 +47,8 @@ pub struct CompassPart {
     rows: u16,
     /// The plan compared from a moment that was asked for, so it's asked once.
     drift: Option<(PathBuf, Since)>,
+    /// The projects whose figures were asked for (1.43), so each is asked once.
+    pictured: Vec<PathBuf>,
     /// Whether the server's view has the page open, as this window last said it or was told:
     /// told before Compass came, the page opens when it does.
     shown: bool,
@@ -461,14 +463,32 @@ impl Window {
     }
 
     /// What the page wants of the server that it hasn't asked: the plan compared from the
-    /// moment it shows, as the frame route asks when its Plan view shows.
+    /// moment it shows, as the frame route asks when its Plan view shows; and a research
+    /// paper's figures, once, as its Research view shows them (1.43).
     pub(super) fn compass_wants(&mut self, replica: &Replica) -> Vec<Out> {
         if self.compass.shown && self.compass.page.is_none() {
             self.show_compass(replica, true);
         }
+        if replica.compass.is_none() {
+            // A server that comes back with Compass is asked again.
+            self.compass.pictured.clear();
+        }
         let (Some(page), Some(compass)) = (&self.compass.page, replica.compass.as_ref()) else {
             return Vec::new();
         };
+        if let Some(root) = page.project.clone().filter(|_| page.view == View::Research) {
+            let figures = (compass.project(&root))
+                .and_then(|p| p.research.as_ref())
+                .is_some_and(|r| r.figures.iter().any(|f| f.path.is_some()));
+            if !figures
+                || replica.minor < cellix_wire::compass::PICTURES_SINCE
+                || self.compass.pictured.contains(&root)
+            {
+                return Vec::new();
+            }
+            self.compass.pictured.push(root.clone());
+            return vec![act(self, Press::Pictures(root))];
+        }
         let Some(root) = page.project.clone().filter(|_| page.view == View::Plan) else {
             return Vec::new();
         };

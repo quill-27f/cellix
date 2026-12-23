@@ -562,3 +562,90 @@ fn a_state_windows_give_goes_where_its_menu_said_and_nowhere_else() {
     );
     assert_eq!(cellix_review::todos::list(&root).len(), 1);
 }
+
+/// A research paper's figures in a state window (1.43): asked for, the server decodes each
+/// for that window's own cell, off its loop, and sends its bitmap before the batch whose
+/// Compass names it, by the path the page draws it by and its size in cells. The window holds
+/// it for its page. A project Compass doesn't track is refused, and a window on cells, which
+/// draws no pictures, is sent none.
+#[test]
+fn a_state_window_is_sent_a_research_papers_figures_decoded_for_its_cell() {
+    let (_dir, mut core) = repository();
+    let root = core.app().workspace.root().to_path_buf();
+    std::fs::create_dir_all(root.join("paper/figs")).unwrap();
+    std::fs::write(
+        root.join("paper/main.tex"),
+        "\\documentclass{article}\n\\begin{document}\n\\section{Results}\n\\begin{figure}\n\
+         \\includegraphics[width=\\linewidth]{figs/loss}\n\\caption{Loss falls with depth}\n\
+         \\end{figure}\n\\end{document}\n",
+    )
+    .unwrap();
+    let (wide, tall) = (320u32, 144u32);
+    image::RgbaImage::from_pixel(wide, tall, image::Rgba([200, 40, 40, 255]))
+        .save(root.join("paper/figs/loss.png"))
+        .unwrap();
+    let cell = (16u16, 36u16);
+    let mut client =
+        StateClient::attach_with_cell(&mut core, (120, 40), cellix_wire::MINOR, Some(cell));
+    let mut cells = StateClient::attach(&mut core, (120, 40));
+    settle(&mut core, &mut [&mut client, &mut cells]);
+    press(&mut client, 100, Press::Track { research: true });
+    let figure = root.join("paper/figs/loss.png");
+    settle_until(&mut core, &mut [&mut client, &mut cells], |c| {
+        held(c[0]).is_some_and(|s| {
+            (s.projects.iter())
+                .filter_map(|p| p.research.as_ref())
+                .any(|r| r.figures.iter().any(|f| f.path.is_some()))
+        })
+    });
+
+    press(&mut client, 101, Press::Pictures(root.clone()));
+    press(&mut cells, 101, Press::Pictures(root.clone()));
+    settle_until(&mut core, &mut [&mut client, &mut cells], |c| {
+        held(c[0]).is_some_and(|s| !s.pictures.is_empty())
+    });
+    let pictures = &held(&client).unwrap().pictures;
+    assert_eq!(pictures.len(), 1, "{pictures:?}");
+    let pictured = &pictures[0];
+    assert_eq!(pictured.path, figure);
+    // Its own size, which fits, in this window's cells.
+    let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+    assert!(
+        near(pictured.width, wide as f32 / f32::from(cell.0))
+            && near(pictured.height, tall as f32 / f32::from(cell.1)),
+        "{pictured:?}"
+    );
+    // Its pixels came before it, under the id it names.
+    let head = (client.said.iter())
+        .find_map(|m| match m {
+            ServerMsg::Bitmap(head) if head.id == pictured.bitmap => Some(head),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("the figure's bitmap: {:?}", client.said.len()));
+    assert_eq!((head.width, head.height), (wide, tall));
+    // And the window holds it for its page, as its replica draws it.
+    let replica = client.state.replica.compass.as_ref().unwrap();
+    let (bitmap, width, _) = replica.pictures.get(&figure).expect("held for the page");
+    assert_eq!((bitmap.id, *width), (pictured.bitmap, pictured.width));
+
+    // The window on cells draws none, so it's sent none.
+    settle(&mut core, &mut [&mut client, &mut cells]);
+    assert!(held(&cells).unwrap().pictures.is_empty());
+    assert!(
+        !cells.said.iter().any(|m| matches!(m, ServerMsg::Bitmap(_))),
+        "no pictures to a window on cells"
+    );
+
+    // A folder Compass doesn't track isn't read.
+    let away = tempfile::tempdir().unwrap();
+    press(&mut client, 102, Press::Pictures(away.path().to_path_buf()));
+    settle_until(&mut core, &mut [&mut client], |c| {
+        c[0].replies.iter().any(|r| r.serial == 102)
+    });
+    let reply = client.replies.iter().find(|r| r.serial == 102).unwrap();
+    assert_eq!(reply.outcome, Outcome::Rejected, "{reply:?}");
+    assert_eq!(
+        reply.correction.as_deref(),
+        Some("That isn't a project Compass tracks here")
+    );
+}

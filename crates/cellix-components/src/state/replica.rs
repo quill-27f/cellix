@@ -1160,7 +1160,7 @@ impl Replica {
         }
         if let Some(shown) = compass {
             match &mut self.compass {
-                Some(held) => held.shown = shown,
+                Some(held) => held.take(shown),
                 None => self.compass = Some(crate::compass::Replica::new(shown)),
             }
             applied.compass = true;

@@ -116,6 +116,65 @@ pub struct ServerFacts {
     pub started: u64,
     pub desktop: usize,
     pub terminal: usize,
+    /// What stopping it ends, by name: every agent and job in its side pane, hosted or its
+    /// own. None from a server before it said, or before it first counted: unknown, never
+    /// none (Codex on #107, 12).
+    #[serde(default)]
+    pub running: Option<Vec<String>>,
+    /// Which windows and which of what runs they are, each by an identity no other has while
+    /// the server runs: one finished and another of the same name started, or one window
+    /// closed and another opened, is another stop set (Codex's recheck of #107, 10). None
+    /// from a server before it said.
+    #[serde(default)]
+    pub members: Option<Vec<String>>,
+}
+
+/// What a server would end if stopped, as it last counted: by name, to be said, and by
+/// identity, to be told apart (`ServerFacts::running`, `members`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StopSet {
+    pub running: Vec<String>,
+    pub members: Vec<String>,
+}
+
+/// What names a server's stop set, for `cellix server ls` and the server itself: the same
+/// server, windows and things running give the same token, and any change another. `running`
+/// is None where only the jobs under a host could be seen, and `members` where the server
+/// didn't say who they are.
+pub fn stop_token(
+    runtime: &str,
+    pid: Option<u32>,
+    windows: Option<usize>,
+    running: Option<&[String]>,
+    members: Option<&[String]>,
+) -> String {
+    let sorted = |list: Option<&[String]>| {
+        list.map(|list| {
+            let mut list = list.to_vec();
+            list.sort();
+            list
+        })
+    };
+    let said =
+        serde_json::json!([runtime, pid, windows, sorted(running), sorted(members)]).to_string();
+    let hash = said.bytes().fold(0xcbf29ce484222325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+    });
+    format!("{hash:016x}")
+}
+
+/// What names the windows a broker counts: the broker, by when it started and its process, and
+/// each window by its id, so the same windows give the same name and a window replaced by
+/// another, or a broker by another, a different one, though the counts stay (Codex's r4 look
+/// at #107, 4).
+fn windows_named(started: u64, ids: impl Iterator<Item = u64>) -> String {
+    let mut ids: Vec<u64> = ids.collect();
+    ids.sort_unstable();
+    let said = serde_json::json!([std::process::id(), started, ids]).to_string();
+    let hash = said.bytes().fold(0xcbf29ce484222325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+    });
+    format!("{hash:016x}")
 }
 
 /// The windows showing a folder, as its broker counts them: Cellix Desktop's and the others,
@@ -150,6 +209,8 @@ pub struct Desk {
     /// Windows attached over the view protocol. The server's own App
     /// stays attached to the broker even when no window is showing it.
     pub showing: Arc<Mutex<Showing>>,
+    /// What the server would end if stopped, as it last counted (`ServerFacts::running`).
+    pub jobs: Arc<Mutex<Option<StopSet>>>,
     /// Set by the server when it ends of its own accord, as on `Shutdown`: the route ends with
     /// it, whoever is attached.
     pub stop: Arc<std::sync::atomic::AtomicBool>,
@@ -226,6 +287,103 @@ impl Windows {
     pub fn any(&self) -> bool {
         self.0.lock().is_ok_and(|state| !state.windows.is_empty())
     }
+
+    /// Which windows show the folder and what names them, as `WINDOWS` answers it, read in
+    /// this process: `views` are the server's own, which it counts. A server asking its own
+    /// socket under load was told nothing, and a Stop with the token it had just shown was
+    /// refused for it (the Keep Running test, #107's merge). None where it can't be told
+    /// (`within`).
+    pub fn showing_named(&self, views: Showing) -> Option<(Showing, String)> {
+        Some(showing_named_in(&*self.within()?, views))
+    }
+
+    /// What `cellix server ls` is told of this server, as `SERVER` answers it, read in this
+    /// process: `views` are the server's own windows, and `set` what stopping it ends, as it last
+    /// counted. A server asking itself over its own socket whether it may end was told nothing
+    /// under load, and a stop it had listed was refused for it (claude-5 on #107's merge). None
+    /// where it can't be told (`within`).
+    pub fn facts(&self, views: Showing, set: Option<StopSet>) -> Option<ServerFacts> {
+        Some(facts_in(&*self.within()?, views, set))
+    }
+
+    /// The route's state, waited for no longer than a look at another's socket is: the route
+    /// holds it while it writes to a window, which a window that doesn't read can hold up, and
+    /// one that can't be had in time can't be told, never waited on (Codex on #107's Stop fix,
+    /// 6). None then, or if it's poisoned.
+    fn within(&self) -> Option<std::sync::MutexGuard<'_, State>> {
+        let by = Instant::now() + LOOK;
+        loop {
+            match self.0.try_lock() {
+                Ok(state) => return Some(state),
+                Err(std::sync::TryLockError::Poisoned(_)) => return None,
+                Err(std::sync::TryLockError::WouldBlock) if Instant::now() >= by => return None,
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    thread::sleep(Duration::from_millis(2));
+                }
+            }
+        }
+    }
+
+    /// Windows with no route behind them and none attached, for a test's server.
+    #[doc(hidden)]
+    pub fn unrouted() -> Windows {
+        Windows(Arc::default())
+    }
+
+    /// Holds the route's state for `hold`, as a write to a window that doesn't read does.
+    #[cfg(test)]
+    fn held_for(&self, hold: Duration) {
+        let _state = self.0.lock();
+        thread::sleep(hold);
+    }
+}
+
+/// How long a look at the windows showing a folder waits, on a socket or in this process.
+const LOOK: Duration = Duration::from_millis(300);
+
+/// What `WINDOWS` answers of `state`, with the server's own `views`.
+fn showing_named_in(state: &State, views: Showing) -> (Showing, String) {
+    let shown = state.windows.iter().filter(|w| !w.passive && !w.own);
+    let (desktop, terminal): (Vec<&Window>, Vec<&Window>) = shown.partition(|w| w.desktop);
+    let named = windows_named(
+        state.started,
+        (desktop.iter().chain(&terminal)).map(|w| w.id),
+    );
+    let showing = Showing {
+        desktop: desktop.len() + views.desktop,
+        terminal: terminal.len() + views.terminal,
+    };
+    (showing, named)
+}
+
+/// What `SERVER` answers of `state`, with the server's own `views` and stop set.
+fn facts_in(state: &State, views: Showing, set: Option<StopSet>) -> ServerFacts {
+    let shown = state.windows.iter().filter(|w| !w.passive && !w.own);
+    let (desktop, terminal): (Vec<&Window>, Vec<&Window>) = shown.partition(|w| w.desktop);
+    let members = set.as_ref().map(|set| {
+        let windows = (desktop.iter().chain(&terminal)).map(|w| format!("w{}", w.id));
+        (set.members.iter().cloned()).chain(windows).collect()
+    });
+    ServerFacts {
+        pid: std::process::id(),
+        version: env!("CARGO_PKG_VERSION").into(),
+        started: state.started,
+        desktop: desktop.len() + views.desktop,
+        terminal: terminal.len() + views.terminal,
+        running: set.map(|set| set.running),
+        members,
+    }
+}
+
+/// What a look at the windows showing a folder found (`showing_looked`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Looked {
+    /// The broker said, and what names them where it does: one before 0.40 doesn't.
+    Said(Showing, Option<String>),
+    /// Nothing listens there: no window shows it but those of this process.
+    Nobody,
+    /// Something listens and didn't say in time, or said what can't be read.
+    CantTell,
 }
 
 /// The broker's answer to an attach.
@@ -600,33 +758,24 @@ fn request(
     // A test's server from before 0.39, which didn't know this request and passed it on as
     // any other: what it said wasn't its facts.
     if line == SERVER && std::env::var_os("CELLIX_ROUTE_BEFORE_FACTS_FOR_TEST").is_none() {
+        let set =
+            (desk.as_ref()).and_then(|desk| desk.jobs.lock().ok().and_then(|jobs| jobs.clone()));
         let views = views();
-        let facts = state.lock().map(|state| {
-            let shown = state.windows.iter().filter(|w| !w.passive && !w.own);
-            let (desktop, terminal): (Vec<&Window>, Vec<&Window>) = shown.partition(|w| w.desktop);
-            ServerFacts {
-                pid: std::process::id(),
-                version: env!("CARGO_PKG_VERSION").into(),
-                started: state.started,
-                desktop: desktop.len() + views.desktop,
-                terminal: terminal.len() + views.terminal,
-            }
-        });
-        let facts = facts.map_err(|_| io::Error::other("poisoned"))?;
+        let facts = (state.lock())
+            .map(|state| facts_in(&state, views, set))
+            .map_err(|_| io::Error::other("poisoned"))?;
         return writeln!(out, "{}", serde_json::to_string(&facts)?);
     }
     if line == WINDOWS {
-        let showing = state.lock().map(|state| {
-            let shown = state.windows.iter().filter(|w| !w.passive && !w.own);
-            let (desktop, terminal): (Vec<&Window>, Vec<&Window>) = shown.partition(|w| w.desktop);
-            let views = views();
-            Showing {
-                desktop: desktop.len() + views.desktop,
-                terminal: terminal.len() + views.terminal,
-            }
-        });
-        let showing = showing.map_err(|_| io::Error::other("poisoned"))?;
-        return writeln!(out, "{}", serde_json::to_string(&showing)?);
+        let views = views();
+        let (showing, named) = (state.lock())
+            .map(|state| showing_named_in(&state, views))
+            .map_err(|_| io::Error::other("poisoned"))?;
+        // The counts, and beside them what names the windows, which `Showing` alone, as an
+        // older Cellix reads it, passes over.
+        let mut said = serde_json::to_value(showing)?;
+        said["windows"] = named.into();
+        return writeln!(out, "{said}");
     }
     match desk.as_ref().and_then(|desk| (desk.own)(line, peer)) {
         Some(Own::Answer(answered)) => {
@@ -1076,9 +1225,11 @@ fn outdated(pid: i32) -> bool {
 
 /// Ends an outdated broker, so one from the program installed now takes the folder: the
 /// sessions it watched run on in their hosts, and the new one watches them. Says whether it
-/// ended one. A server is asked to step down first, so it writes its workspace's state and
-/// tells its clients; one that doesn't take that, as a broker from before servers, is signalled,
-/// and a server's signal writes the state too.
+/// ended one. A server is asked to step down, so it writes its workspace's state and tells its
+/// clients; one that stays, because what it holds isn't on disk or work of its own would end,
+/// or that doesn't answer, is left running, and the window attaches to it. Only a broker from
+/// before servers, which can't be asked and holds nothing, is signalled (Codex's third look at
+/// #107, 1); a server that stepped down is waited for, never signalled, however long it takes.
 #[cfg(unix)]
 fn retire(pid: Option<i32>, root: &Path) -> bool {
     // Never this process: a server's own App attaches to the route it holds.
@@ -1087,11 +1238,19 @@ fn retire(pid: Option<i32>, root: &Path) -> bool {
         return false;
     };
     let asked = STEP_DOWN.get().is_some_and(|step_down| step_down(root));
-    if !asked {
+    let legacy = || {
+        std::os::unix::net::UnixStream::connect(crate::socket_path(root))
+            .ok()
+            .and_then(|stream| legacy_broker_pid(&stream))
+            == Some(pid)
+    };
+    match retire_how(asked, !asked && legacy()) {
+        Retire::Leave => return false,
         // SAFETY: kill only sends a signal.
-        unsafe {
+        Retire::Signal => unsafe {
             libc::kill(pid, libc::SIGTERM);
-        }
+        },
+        Retire::Gone => {}
     }
     // Gone once it has ended: a zombie waiting to be reaped, or no process at all. Linux stops
     // naming its program part-way through its exit, before it's a zombie its parent can reap,
@@ -1100,18 +1259,34 @@ fn retire(pid: Option<i32>, root: &Path) -> bool {
     while !ended(pid) && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(20));
     }
-    // Asked, and still there: it's ended as a broker is.
-    if asked && !ended(pid) {
-        // SAFETY: kill only sends a signal.
-        unsafe {
-            libc::kill(pid, libc::SIGTERM);
-        }
-        let deadline = Instant::now() + START_TIME;
-        while !ended(pid) && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(20));
-        }
-    }
+    // One that said it would go and is slow to is never signalled: by now its process id may
+    // name another program, and the window started next waits for the folder's route as it
+    // would for any server starting (Codex's r4 look at #107, hardening).
     true
+}
+
+/// What `retire` does with an outdated process, by whether it stepped down when asked and
+/// whether it's known to be a broker from before servers.
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Retire {
+    /// It went, as asked.
+    Gone,
+    /// A broker from before servers, which can't be asked: a signal ends it.
+    Signal,
+    /// A server that stayed, or didn't say: left as it is.
+    Leave,
+}
+
+#[cfg(unix)]
+fn retire_how(stepped_down: bool, legacy: bool) -> Retire {
+    if stepped_down {
+        Retire::Gone
+    } else if legacy {
+        Retire::Signal
+    } else {
+        Retire::Leave
+    }
 }
 
 /// Whether process `pid` has ended: `/proc` has it as a zombie (Z) or dead (X), or not at all.
@@ -1374,13 +1549,54 @@ fn line_by(
 /// no broker answers in a moment, or one from before it counted them.
 #[cfg(unix)]
 pub fn showing(root: &Path) -> Option<Showing> {
-    let wait = Duration::from_millis(300);
+    showing_named(root).map(|(showing, _)| showing)
+}
+
+/// `showing`, and what names the windows it counts (`windows_named`), where the broker says:
+/// a broker before 0.40 doesn't.
+#[cfg(unix)]
+pub fn showing_named(root: &Path) -> Option<(Showing, Option<String>)> {
+    match look_once(root) {
+        Looked::Said(showing, named) => Some((showing, named)),
+        Looked::Nobody | Looked::CantTell => None,
+    }
+}
+
+/// `showing_named`, telling nothing there from a broker that didn't say: one that didn't is
+/// asked once more, each look given 300 ms, and is `CantTell` if it still doesn't.
+#[cfg(unix)]
+pub fn showing_looked(root: &Path) -> Looked {
+    match look_once(root) {
+        Looked::CantTell => look_once(root),
+        looked => looked,
+    }
+}
+
+#[cfg(unix)]
+fn look_once(root: &Path) -> Looked {
+    let wait = LOOK;
     let deadline = Instant::now() + wait;
-    let mut stream = connect_within(&crate::socket_path(root), wait).ok()?;
-    stream.set_write_timeout(Some(wait)).ok()?;
-    writeln!(stream, "{WINDOWS}").ok()?;
-    let line = line_by(&mut stream, deadline, 16 * 1024)?;
-    serde_json::from_str(line.trim()).ok()
+    let mut stream = match connect_within(&crate::socket_path(root), wait) {
+        Ok(stream) => stream,
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::NotFound | ErrorKind::ConnectionRefused
+            ) =>
+        {
+            return Looked::Nobody;
+        }
+        Err(_) => return Looked::CantTell,
+    };
+    let said = (|| {
+        stream.set_write_timeout(Some(wait)).ok()?;
+        writeln!(stream, "{WINDOWS}").ok()?;
+        let line = line_by(&mut stream, deadline, 16 * 1024)?;
+        let said: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
+        let named = said["windows"].as_str().map(String::from);
+        Some(Looked::Said(serde_json::from_value(said).ok()?, named))
+    })();
+    said.unwrap_or(Looked::CantTell)
 }
 
 /// Discover a live broker without taking focus, retiring it or starting a replacement.
@@ -1517,6 +1733,124 @@ mod tests {
             began.elapsed() < Duration::from_secs(3),
             "{:?}",
             began.elapsed()
+        );
+    }
+
+    /// A server reads the windows showing its folder in its own process, and what it reads is
+    /// what its route answers over the socket: a server asking its own socket under load was
+    /// told nothing, and a Stop with the token it had just shown was let go for it (the Keep
+    /// Running test, #107's merge). A window that goes is gone from both.
+    #[test]
+    fn a_server_reads_its_windows_as_its_route_answers_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let (bound, ready) = channel();
+        let served = root.clone();
+        let route = thread::spawn(move || {
+            serve(
+                &served,
+                || false,
+                None,
+                move |windows| {
+                    let _ = bound.send(windows);
+                },
+            )
+        });
+        let windows = ready.recv_timeout(Duration::from_secs(10)).unwrap();
+        let path = crate::socket_path(&root);
+        let window = |desktop: bool| Attach {
+            protocol: PROTOCOL,
+            version: env!("CARGO_PKG_VERSION").into(),
+            passive: false,
+            always: false,
+            pane: false,
+            desktop,
+        };
+        let desktop = greet(&path, &window(true), None).unwrap();
+        let terminal = greet(&path, &window(false), None).unwrap();
+        let views = Showing {
+            desktop: 1,
+            terminal: 0,
+        };
+        let here = windows.showing_named(views).unwrap();
+        assert_eq!(
+            here.0,
+            Showing {
+                desktop: 2,
+                terminal: 1
+            }
+        );
+        let asked = showing_named(&root).unwrap();
+        assert_eq!(
+            asked.0.desktop, 1,
+            "the socket counts no views of a route with no desk"
+        );
+        assert_eq!(asked.0.terminal, 1);
+        let none = Showing {
+            desktop: 0,
+            terminal: 0,
+        };
+        assert_eq!(
+            windows.showing_named(none),
+            Some((asked.0, asked.1.clone().unwrap())),
+            "read here, as the route answers it"
+        );
+        drop(terminal);
+        let gone = Instant::now() + Duration::from_secs(5);
+        while windows.showing_named(none).unwrap().0.terminal != 0 && Instant::now() < gone {
+            thread::sleep(Duration::from_millis(20));
+        }
+        let left = windows.showing_named(none).unwrap();
+        assert_eq!(left.0.terminal, 0, "the window that went is gone");
+        assert_ne!(left.1, asked.1.unwrap(), "and named otherwise");
+        // Held, as a write to a window that doesn't read holds it, the route's state is waited
+        // for only as long as a look is: then it can't be told, never hung on.
+        let holder = windows.clone();
+        let held = thread::spawn(move || holder.held_for(Duration::from_secs(3)));
+        thread::sleep(Duration::from_millis(100));
+        let began = Instant::now();
+        assert_eq!(
+            windows.showing_named(none),
+            None,
+            "can't be told while it's held"
+        );
+        assert_eq!(windows.facts(none, None), None);
+        assert!(
+            began.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            began.elapsed()
+        );
+        held.join().unwrap();
+        drop(desktop);
+        // With no window left and nothing busy, the route lets the folder go.
+        let over = Instant::now() + Duration::from_secs(10);
+        while !route.is_finished() && Instant::now() < over {
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// The same windows of the same broker are named the same; one replaced at the same
+    /// count, or another broker's, is named otherwise (Codex's r4 look at #107, 4).
+    #[test]
+    fn windows_are_named_by_who_they_are_not_how_many() {
+        let named = |started, ids: &[u64]| windows_named(started, ids.iter().copied());
+        assert_eq!(named(7, &[1, 2]), named(7, &[2, 1]));
+        assert_ne!(named(7, &[1, 2]), named(7, &[1, 3]), "a window replaced");
+        assert_ne!(named(7, &[1]), named(8, &[1]), "another broker");
+    }
+
+    /// An outdated process asked to step down is signalled only when it's known to be a broker
+    /// from before servers: a server that refused, or didn't answer, is left running, so its
+    /// refusal (unkept edits, work of its own) is never turned into a signal (Codex's third
+    /// look at #107, 1).
+    #[test]
+    fn a_server_that_stays_is_never_signalled_away() {
+        assert_eq!(retire_how(true, false), Retire::Gone);
+        assert_eq!(retire_how(false, true), Retire::Signal);
+        assert_eq!(
+            retire_how(false, false),
+            Retire::Leave,
+            "a server that stayed"
         );
     }
 }

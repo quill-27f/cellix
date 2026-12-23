@@ -18,6 +18,15 @@ fn desktop_page(target: &str) -> bool {
 }
 
 impl App {
+    /// Who asked for the failed page, if an agent did.
+    pub(super) fn failed_browser_driver(&self) -> Option<String> {
+        self.dock
+            .sessions
+            .iter()
+            .find(|s| s.browser_failure.is_some())
+            .and_then(|s| s.browser_driver.clone())
+    }
+
     pub(super) fn failed_browser_target(&self) -> Option<String> {
         self.dock
             .sessions
@@ -28,7 +37,8 @@ impl App {
 
     pub(super) fn keep_browser_failure(&mut self, target: &str, failure: BrowserFailure) {
         let size = self.session_size().unwrap_or((80, 24));
-        let session = Session::failed_browser(target, failure, size, self.cell_size());
+        let mut session = Session::failed_browser(target, failure, size, self.cell_size());
+        session.browser_driver = self.page_asker.clone();
         let index = self.dock.sessions.len();
         self.dock.sessions.push(session);
         self.dock.open = true;
@@ -122,13 +132,14 @@ impl App {
         let Some(target) = self.failed_browser_target() else {
             return;
         };
+        let asker = self.failed_browser_driver();
         match action {
             Action::Retry
                 if super::Feature::BrowserPane.support(self.client()) != super::Support::Shared =>
             {
-                self.open_page(target)
+                self.asked_by(asker, |app| app.open_page(target))
             }
-            Action::Retry => self.launch_browser_tab(&target),
+            Action::Retry => self.asked_by(asker, |app| app.launch_browser_tab(&target)),
             Action::Install => self.install_browser(),
             Action::Cancel => self.cancel_browser_install(),
             Action::Desktop => {
@@ -137,7 +148,9 @@ impl App {
                 }
                 let address = target;
                 if let Some(view) = self.desktop_for_browser() {
-                    self.with_view(view, |app| app.view.page_request = Some((address, None)));
+                    self.with_view(view, |app| {
+                        app.view.page_request = Some((address, asker));
+                    });
                     self.say("Page sent to this workspace in Cellix Desktop");
                 } else {
                     #[cfg(target_os = "macos")]
@@ -152,6 +165,7 @@ impl App {
                                 .args(["-n", "-b", "com.quill27f.cellix", "--args", "--browser"])
                                 .arg(folder)
                                 .arg(address)
+                                .args(asker)
                                 .stdin(Stdio::null())
                                 .stdout(Stdio::null())
                                 .stderr(Stdio::null())

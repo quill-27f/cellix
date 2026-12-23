@@ -134,7 +134,7 @@ impl App {
             }
             return self.in_front(None, |app| {
                 if app.can_run(command) {
-                    app.run(command);
+                    app.run_here(command);
                     Ok(())
                 } else {
                     Err(format!("{title} can't run here now"))

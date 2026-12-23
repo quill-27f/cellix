@@ -41,6 +41,11 @@ fn tab(id: ObjectId, label: &str, dirty: bool) -> Tab {
 
 /// A window of 40 × 8 cells holding all of `text` as document A, beside an unwatched B.
 fn fixture(text: &str) -> Fixture {
+    fixture_named(text, "a.txt")
+}
+
+/// As `fixture`, with document A at `path`.
+fn fixture_named(text: &str, path: &str) -> Fixture {
     let mut replica = Replica::new(&Start {
         version: VERSION,
         epoch: 2,
@@ -54,7 +59,7 @@ fn fixture(text: &str) -> Fixture {
             objects: vec![
                 Object::Shell(Shell {
                     revision: 1,
-                    tabs: vec![tab(A, "a.txt", false), tab(B, "b.txt", false)],
+                    tabs: vec![tab(A, path, false), tab(B, "b.txt", false)],
                     active: Some(A),
                     ..Shell::default()
                 }),
@@ -4249,6 +4254,121 @@ fn a_projects_file_pressed_in_compass_is_opened_by_the_server() {
     );
 }
 
+/// A research paper's figures in a state window (1.43): the Research view asks the server
+/// for the project's figures once, decoded for this window, and draws each the server sends
+/// as the bitmap it names, at its size in cells, where there are pixels; on cells, or before
+/// it comes, the figure's caption and its Open. A server before 1.43 isn't asked.
+#[test]
+fn a_research_papers_figures_are_asked_for_once_and_drawn_as_the_server_sent_them() {
+    use cellix_render::Paint;
+    use cellix_wire::compass::{Kind, PaperFigure, Pictured, Press, Research};
+    use cellix_wire::state::COMPASS;
+
+    let mut f = fixture("alpha\nbeta\n");
+    let out = f.window.resize(&mut f.replica, (120, 70));
+    f.take(out);
+    let (mut shown, root) = crate::compass::tests::shown();
+    shown.projects[0].kind = Kind::Research;
+    shown.projects[0].research = Some(Research {
+        paper: Some("paper/main.tex".into()),
+        figures: vec![PaperFigure {
+            named: "loss".into(),
+            path: Some("paper/loss.png".into()),
+            caption: "Loss falls with depth".into(),
+            file: "paper/main.tex".into(),
+            line: 40,
+        }],
+        ..Research::default()
+    });
+    f.batch(0, vec![Change::Compass(Box::new(shown.clone()))]);
+    let foot = 69;
+    let open_research = |f: &mut Fixture| {
+        let button = at_words(f, foot, "Compass").expect("the button");
+        f.press(button, foot);
+        let y = (2..foot)
+            .find(|y| f.row(*y).trim_start().starts_with("sync"))
+            .unwrap_or_else(|| panic!("a row for sync: {}", f.grid.text()));
+        let x = at_words(f, y, "sync").unwrap();
+        f.press(x + 1, y);
+        let tabs = (2..foot)
+            .find(|y| f.row(*y).contains("Brief") && f.row(*y).contains("Research"))
+            .unwrap_or_else(|| panic!("the views: {}", f.grid.text()));
+        let x = at_words(f, tabs, "Research").unwrap();
+        f.press(x + 1, tabs);
+    };
+    let asked = |f: &Fixture| -> Vec<Press> {
+        (f.acts().into_iter())
+            .filter(|a| a.target == COMPASS)
+            .filter_map(|a| match &a.action {
+                Action::Compass(press @ Press::Pictures(_)) => Some(press.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let images = |f: &mut Fixture| -> Vec<(u64, cellix_render::Bounds)> {
+        f.window.draw(&f.replica, &mut f.grid, &Pictures);
+        (f.grid.paint.iter())
+            .filter_map(|p| match p {
+                Paint::Image { bitmap, bounds, .. } => Some((bitmap.id, *bounds)),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // Before 1.43 it isn't asked, and the figure is its caption and Open.
+    f.replica.minor = 39;
+    open_research(&mut f);
+    assert!(asked(&f).is_empty(), "{:?}", asked(&f));
+    assert!(
+        f.grid.text().contains("Loss falls with depth"),
+        "{}",
+        f.grid.text()
+    );
+    f.key(Key::Esc, false);
+
+    f.sent.clear();
+    f.replica.minor = cellix_wire::compass::PICTURES_SINCE;
+    open_research(&mut f);
+    assert_eq!(asked(&f), [Press::Pictures(root.clone())]);
+    // Once: Compass coming again, or the page drawn again, doesn't ask again.
+    f.batch(0, vec![Change::Compass(Box::new(shown.clone()))]);
+    f.draw();
+    assert_eq!(asked(&f), [Press::Pictures(root.clone())]);
+    assert!(images(&mut f).is_empty(), "nothing to draw until it comes");
+
+    shown.pictures = vec![Pictured {
+        path: root.join("paper/loss.png"),
+        bitmap: 0x5eed,
+        width: 30.0,
+        height: 6.0,
+    }];
+    f.batch(0, vec![Change::Compass(Box::new(shown))]);
+    let drawn = images(&mut f);
+    assert_eq!(drawn.len(), 1, "{drawn:?}");
+    let (id, bounds) = drawn[0];
+    assert_eq!(id, 0x5eed);
+    let size = cellix_render::Bounds::cells(0.0, 0.0, 30.0, 6.0);
+    assert_eq!(
+        (bounds.w, bounds.h),
+        (size.w, size.h),
+        "30 by 6 cells: {bounds:?}"
+    );
+    // On cells it stays its caption and Open.
+    f.draw();
+    assert!(
+        f.grid.text().contains("Loss falls with depth"),
+        "{}",
+        f.grid.text()
+    );
+    assert!(
+        f.grid
+            .paint
+            .iter()
+            .all(|p| !matches!(p, Paint::Image { .. }))
+    );
+    assert_eq!(asked(&f), [Press::Pictures(root)]);
+}
+
 /// A secondary press on a web address in a program's output opens the frame route's menu under
 /// the pointer, with Open Link and Copy Link, as on frames; on what looks like a file, Open
 /// File and Copy Path. Open Link asks the server to open it, as a Ctrl+press does, and Copy
@@ -4548,4 +4668,114 @@ fn enter_keeps_the_indent_and_opens_a_block_between_brackets() {
         (f.shown(2), f.shown(3), f.shown(4)),
         ("fn a() {".to_string(), "    x".to_string(), "}".to_string())
     );
+}
+
+/// A bracket or quote typed is closed, a selection typed over is wrapped and stays selected
+/// inside, a closing one typed where it already stands is stepped over, Backspace takes an
+/// empty pair together, and beside a word a bracket is only itself, as a frame's editor types
+/// them (`Editor::type_char`, #134).
+#[test]
+fn brackets_and_quotes_close_wrap_and_step_over_as_typed() {
+    let mut f = fixture("word\n\n");
+    let (x, y) = (0..f.grid.height())
+        .find_map(|y| f.row(y).find("word").map(|x| (x as u16, y)))
+        .expect("the line drawn");
+    let selected = |f: &Fixture| f.window.panes[f.window.focus].selection();
+    f.press(x + 1, y);
+    f.press(x + 1, y);
+    f.key(Key::Char('"'), false);
+    assert_eq!(f.shown(0), "\"word\"");
+    assert_eq!(selected(&f), Some(((0, 1), (0, 5))), "still the word");
+    assert_eq!(edits(&f)[0], (A, 0, 4, "\"word\"".to_string()));
+
+    f.press(x, y + 1);
+    f.key(Key::Char('('), false);
+    assert_eq!(f.shown(1), "()");
+    let sent = edits(&f).len();
+    f.key(Key::Char(')'), false);
+    assert_eq!(edits(&f).len(), sent, "stepped over, nothing typed");
+    f.key(Key::Char('x'), false);
+    assert_eq!(f.shown(1), "()x");
+    f.key(Key::Left, false);
+    f.key(Key::Left, false);
+    f.key(Key::Backspace, false);
+    assert_eq!(f.shown(1), "x", "the empty pair goes together");
+
+    // Before a word, a bracket waits to be closed by hand.
+    f.key(Key::Char('['), false);
+    assert_eq!(f.shown(1), "[x");
+
+    // In a file a frame opens as a page, prose or a paper, each is typed as itself.
+    for path in ["notes.md", "paper.tex"] {
+        let mut f = fixture_named("see \n", path);
+        f.key(Key::End, false);
+        f.key(Key::Char('('), false);
+        f.key(Key::Char('"'), false);
+        assert_eq!(f.shown(0), "see (\"", "{path}");
+    }
+}
+
+/// Ctrl+Left and Ctrl+Right go a word at a time, across a line's end, as the frame editor's
+/// do (`Motion::WordLeft`, `WordRight`); Ctrl+Home and Ctrl+End go to the document's ends and
+/// bring them into view; with Shift each selects as it goes (#134's gaps, no wire).
+#[test]
+fn ctrl_arrows_go_by_word_and_ctrl_home_and_end_to_the_ends() {
+    let text: String = std::iter::once("one two_three, four\n".to_string())
+        .chain((1..20).map(|n| format!("line {n}\n")))
+        .collect();
+    let mut f = fixture(&text);
+    let caret = |f: &Fixture| f.window.panes[f.window.focus].view().caret;
+    let mut went = Vec::new();
+    for _ in 0..4 {
+        f.key(Key::Right, true);
+        went.push(caret(&f));
+    }
+    assert_eq!(went, [(0, 3), (0, 13), (0, 19), (1, 4)]);
+    f.key(Key::Left, true);
+    assert_eq!(caret(&f), (1, 0));
+    f.key(Key::Left, true);
+    assert_eq!(caret(&f), (0, 15), "back over the line's end to four");
+
+    // The window holds the lines in view: the end's come when asked for, as the view moves
+    // to them, and the caret is at the end of the last line once it's here.
+    let serve = |f: &mut Fixture| {
+        let watch = (f.sent.iter().rev())
+            .find_map(|m| match m {
+                ClientMsg::Watch(w) if w.id == A => Some(w.clone()),
+                _ => None,
+            })
+            .expect("a watch");
+        let answer = (watch.need.iter())
+            .map(|r| chunk_of(A, watch.generation, &text, r.start, r.end))
+            .collect();
+        f.batch(0, answer);
+        f.draw();
+    };
+    f.key(Key::End, true);
+    serve(&mut f);
+    assert_eq!(caret(&f), (20, 0), "after the last line's end");
+    let rows: Vec<String> = (0..6).map(|n| f.shown(n)).collect();
+    assert!(
+        rows.iter().any(|r| r == "line 19"),
+        "scrolled to it: {rows:?}"
+    );
+    f.key(Key::Home, true);
+    serve(&mut f);
+    assert_eq!(caret(&f), (0, 0));
+    assert_eq!(f.shown(0), "one two_three, four");
+
+    let ctrl_shift = Mods {
+        ctrl: true,
+        shift: true,
+        ..Mods::default()
+    };
+    for _ in 0..2 {
+        f.input(Input::Key {
+            key: Key::Right,
+            mods: ctrl_shift,
+            repeat: false,
+        });
+    }
+    let selected = f.window.panes[f.window.focus].selection();
+    assert_eq!(selected, Some(((0, 0), (0, 13))));
 }

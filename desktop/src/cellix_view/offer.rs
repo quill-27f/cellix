@@ -23,10 +23,6 @@ const STATUS_FONT: Font = Font {
     italic: false,
     size: 90,
 };
-/// A status item's chip, its top and foot in the row: on rows of Cellix's own, and on a
-/// terminal's line (the app's `STATUS_CHIP` and `BELL_CHIP`).
-const STATUS_CHIP: (f32, f32) = (0.12, 0.88);
-const BELL_CHIP: (f32, f32) = (0.23, 0.86);
 /// The most blank columns between two of the bar's items at its right end: past that, what's
 /// to the left is the bar's own words.
 const ITEM_GAP: u16 = 3;
@@ -270,11 +266,9 @@ pub(crate) fn draw(
     let first = grid.painted_so_far();
     let pressed = if *press { PRESS } else { "" };
     let wide = measure.width(said, STATUS_FONT) + measure.width(pressed, STATUS_FONT);
-    let (top, bottom) = if cellix_components::measures::roomy(measure) {
-        STATUS_CHIP
-    } else {
-        BELL_CHIP
-    };
+    // A status item's chip, as the app's are (`measures::status_chip`): one height across the
+    // foot where a row has room (#159), and the terminal's line's own.
+    let (top, bottom) = cellix_components::measures::status_chip(measure);
     // Its air either side, as #116's chip keeps, from where the words start as painted.
     let left = *start - 0.6;
     let right = (*start + wide + 0.7).min(end as f32 - 0.4);

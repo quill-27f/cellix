@@ -12,6 +12,17 @@ static RUNNING: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
 /// Set once the helpers were ended: the process is going, and starts no more.
 static ENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// For a test only: run as soon as a git has been reaped, before anything else is done with
+/// it, so a test can end the helpers in that moment rather than hope to meet it (#187).
+#[doc(hidden)]
+pub static AFTER_REAP: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+fn after_reap() {
+    if let Some(hook) = AFTER_REAP.get() {
+        hook();
+    }
+}
+
 fn running() -> std::sync::MutexGuard<'static, Vec<u32>> {
     RUNNING
         .lock()
@@ -91,34 +102,95 @@ pub(crate) fn git_within(
     let (out, status) = match most {
         None => {
             let out = read();
-            (Some(out), child.wait().ok())
+            (Some(out), reap(&mut child, group, None))
         }
         Some(most) => {
             let reading = std::thread::spawn(read);
-            let deadline = std::time::Instant::now() + most;
-            let status = loop {
-                match child.try_wait() {
-                    Ok(Some(status)) => break Some(status),
-                    Ok(None) if std::time::Instant::now() < deadline => {
-                        std::thread::sleep(std::time::Duration::from_millis(10));
-                    }
-                    _ => {
-                        // Too long: it and what it started end, unread.
-                        end_group(group);
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        break None;
-                    }
-                }
-            };
+            let status = reap(&mut child, group, Some(most));
             (reading.join().ok(), status)
         }
     };
-    running().retain(|running| *running != group);
     let out = out?;
     status
         .filter(std::process::ExitStatus::success)
         .map(|_| String::from_utf8_lossy(&out).into_owned())
+}
+
+/// Waits for the git `child`, whose group is `group`, to end, for at most `most` if given:
+/// then it and what it started are ended, and it gives no status. It's reaped only under the
+/// lock `end_helpers` signals under, and leaves the list in the same hold: until it's reaped
+/// its number, and its group's, can't be another's, and once it is, nothing signals them. It
+/// was reaped first and taken off after, and helpers ended between signalled a number that
+/// might have been another program's by then (#187; as `hold/host.rs` keeps its program).
+fn reap(
+    child: &mut std::process::Child,
+    group: u32,
+    most: Option<std::time::Duration>,
+) -> Option<std::process::ExitStatus> {
+    let deadline = most.map(|most| std::time::Instant::now() + most);
+    let mut told = true;
+    let mut late = false;
+    loop {
+        if told && !late {
+            // Told it has ended, or when to look again, without reaping it.
+            match ended_unreaped(child.id(), deadline) {
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => told = false,
+                Ok(()) => {}
+            }
+        }
+        {
+            let mut running = running();
+            match child.try_wait() {
+                Ok(None) => {}
+                ended => {
+                    after_reap();
+                    running.retain(|running| *running != group);
+                    return ended.ok().flatten().filter(|_| !late);
+                }
+            }
+            if !late && deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
+                // Too long: it and what it started end, unread; it's reaped as it goes.
+                end_group(group);
+                let _ = child.kill();
+                late = true;
+                continue;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// Waits for this process's own child `pid` to end, leaving it to be reaped; until
+/// `deadline`, if given, when it says nothing has ended yet only by returning. Where that
+/// can't be waited for without reaping, it returns at once, and is asked again in a moment.
+#[cfg(unix)]
+fn ended_unreaped(pid: u32, deadline: Option<std::time::Instant>) -> std::io::Result<()> {
+    if deadline.is_some() {
+        // A wait that can't be cut short: the caller looks every few milliseconds instead.
+        return Ok(());
+    }
+    // SAFETY: a zeroed siginfo_t is valid for waitid to fill.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    // SAFETY: waits on this process's own child, leaving it to be reaped.
+    let waited = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            pid as libc::id_t,
+            &mut info,
+            libc::WEXITED | libc::WNOWAIT,
+        )
+    };
+    if waited == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(not(unix))]
+fn ended_unreaped(_pid: u32, _deadline: Option<std::time::Instant>) -> std::io::Result<()> {
+    Ok(())
 }
 
 /// Paths relative to `root`. Empty outside a repository.
@@ -547,6 +619,90 @@ pub fn remove_worktree(root: &Path, path: &Path, force: bool) -> Result<(), Stri
     }
     args.push(&target);
     run_git(root, &args, &[])
+}
+
+/// What's staged, by a name for what git's index holds: the same name while nothing staged
+/// changes, so what Review showed can be told from what's staged now. None where git can't
+/// say, as with conflicts not yet resolved.
+pub fn staged_tree(root: &Path) -> Option<String> {
+    staged_tree_or_why(root).ok()
+}
+
+/// What's staged, as `staged_tree`, or why git can't commit it, in words to say: "Can't
+/// commit while cart.rs has conflicts: resolve them first" (#196). Read from `git ls-files
+/// --stage`, which only reads: `git write-tree` takes the index's lock, so a status run beside
+/// it, as Cellix's own reads are, made it fail and read as a change.
+pub fn staged_tree_or_why(root: &Path) -> Result<String, String> {
+    use std::hash::{Hash, Hasher};
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["ls-files", "--stage", "-z"])
+        .output()
+        .map_err(|e| format!("Can't commit: {e}"))?;
+    if !output.status.success() {
+        let error = String::from_utf8_lossy(&output.stderr);
+        let first = error
+            .lines()
+            .next()
+            .unwrap_or("git can't say what's staged");
+        return Err(format!("Can't commit: {first}"));
+    }
+    let listing = String::from_utf8_lossy(&output.stdout);
+    // "<mode> <object> <stage>\t<path>": a conflicted file is there once for each side git
+    // holds of it, at a stage other than 0.
+    let mut unmerged: Vec<&str> = Vec::new();
+    for entry in listing.split('\0') {
+        let Some((info, path)) = entry.split_once('\t') else {
+            continue;
+        };
+        if info.split(' ').nth(2).is_some_and(|stage| stage != "0") && !unmerged.contains(&path) {
+            unmerged.push(path);
+        }
+    }
+    match unmerged.as_slice() {
+        [] => {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            output.stdout.hash(&mut hasher);
+            Ok(format!("{:016x}", hasher.finish()))
+        }
+        [one] => Err(format!(
+            "Can't commit while {one} has conflicts: resolve them first"
+        )),
+        [first, ..] => Err(format!(
+            "Can't commit while {first} and {} more have conflicts: resolve them first",
+            unmerged.len() - 1
+        )),
+    }
+}
+
+/// Each file's content as git would stage it now, by its object name; None where it's gone
+/// (#196).
+pub fn contents(root: &Path, paths: &[PathBuf]) -> Vec<Option<String>> {
+    paths
+        .iter()
+        .map(|path| {
+            if std::fs::symlink_metadata(root.join(path)).is_err() {
+                return None;
+            }
+            let path = path.to_string_lossy();
+            git(root, &["hash-object", "--", &path]).map(|out| out.trim().to_string())
+        })
+        .collect()
+}
+
+/// Each file's content as staged, by its object name; None where it isn't in the index
+/// (#196).
+pub fn staged_contents(root: &Path, paths: &[PathBuf]) -> Vec<Option<String>> {
+    paths
+        .iter()
+        .map(|path| {
+            let path = path.to_string_lossy();
+            let out = git(root, &["ls-files", "-s", "--", &path])?;
+            // "100644 <object> 0\tpath"
+            out.split_whitespace().nth(1).map(str::to_string)
+        })
+        .collect()
 }
 
 /// How many files are staged.

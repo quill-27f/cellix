@@ -16,7 +16,9 @@ use crate::dock::Front;
 fn project() -> (TempDir, App) {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("alpha.txt"), "first line\n").unwrap();
-    let app = App::new(dir.path().to_path_buf(), (131, 30));
+    let mut app = App::new(dir.path().to_path_buf(), (131, 30));
+    // As a window on the folder reads what was kept before it writes.
+    app.restore_state();
     (dir, app)
 }
 
@@ -42,12 +44,7 @@ fn mouse(kind: MouseKind, x: u16, y: u16) -> Event {
 fn stand_in(dir: &Path, title: &str) -> String {
     let fake = dir.join("fake-agent");
     let script = format!("#!/bin/sh\nprintf '\\033]0;{title}\\007'\nexec sleep 30\n");
-    fs::write(&fake, script).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::test_program::write_program(&fake, script).unwrap();
     fake.display().to_string()
 }
 
@@ -212,7 +209,7 @@ fn a_tabs_name_is_kept_for_the_next_run() {
     app.rejoin_sessions();
     assert_eq!(app.dock.sessions.len(), 1);
     app.dock.sessions[0].renamed = Some("refunds".into());
-    app.keep_state();
+    app.keep_state().unwrap();
     let mut next = App::new(dir.path().to_path_buf(), (130, 30));
     next.restore_state();
     next.rejoin_sessions();
@@ -868,4 +865,60 @@ fn ctrl_and_a_number_walks_the_side_panes_tabs_when_it_has_focus() {
     press(&mut app, 8);
     assert_eq!(app.dock.every_tab().iter().position(|t| t.2), Some(last));
     assert_eq!(app.active(), 0, "the file's tabs were not walked");
+}
+
+/// A tab's menu, and the Rename it asks with, act on the tab it was opened on when another
+/// tab before it closes meanwhile: an agent that ended, or one closed from another window.
+#[test]
+#[cfg(unix)]
+fn a_tabs_menu_and_its_rename_keep_to_their_tab_when_one_before_it_closes() {
+    let (dir, mut app) = project();
+    for title in ["⠙ one", "⠙ two", "⠙ three"] {
+        start(dir.path(), &mut app, title);
+    }
+    let area = app.dock_area().unwrap();
+    // Two's tab, wherever the tabs' room has put it: their words may be cut short.
+    let open_menu = |app: &mut App| {
+        let two = (app.dock.sessions.iter())
+            .position(|s| s.label() == "two")
+            .unwrap();
+        let title = app.title_of(area);
+        let x = (title.x..title.right())
+            .find(|x| app.dock.hit(title, *x) == Some(crate::dock::TabHit::Tab(two)))
+            .expect("two's tab");
+        app.handle(mouse(MouseKind::Right, x, area.y));
+    };
+    let press = |app: &mut App, words: &str| {
+        let grid = screen(app);
+        let y = (0..grid.height())
+            .find(|y| grid.row_text(*y).contains(words))
+            .unwrap_or_else(|| panic!("no {words}: {}", grid.text()));
+        let row = grid.row_text(y);
+        let x = row[..row.find(words).unwrap()].chars().count() as u16;
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+    };
+
+    open_menu(&mut app);
+    press(&mut app, "Rename…");
+    assert!(app.dock.close(0), "one closes while the name is typed");
+    for _ in 0.."two".len() {
+        app.handle(Event::Key(KeyEvent::plain(Key::Backspace)));
+    }
+    for c in "billing".chars() {
+        app.handle(Event::Key(KeyEvent::plain(Key::Char(c))));
+    }
+    app.handle(Event::Key(KeyEvent::plain(Key::Enter)));
+    let labels: Vec<String> = app.dock.sessions.iter().map(|s| s.label()).collect();
+    assert_eq!(labels, ["billing", "three"]);
+
+    start(dir.path(), &mut app, "⠙ two");
+    // billing, three, two: two's menu, then billing closes from elsewhere.
+    open_menu(&mut app);
+    assert!(app.dock.close(0));
+    press(&mut app, "Close Tab");
+    // It's working, so it asks first; Stop closes two.
+    assert!(app.asking.is_some(), "{}", screen(&app).text());
+    app.press_button("Stop");
+    let labels: Vec<String> = app.dock.sessions.iter().map(|s| s.label()).collect();
+    assert_eq!(labels, ["three"]);
 }

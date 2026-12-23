@@ -647,6 +647,7 @@ Usage: cellix todo add <text> [--parent N] [--owner NAME] [--source S] [--active
        cellix todo describe <N|id|text> [description…]   no words prints it; \"\" clears it
        cellix todo show <N|id|text> [--json]
        cellix todo owner <N|id|text> <name|you>    who answers for it
+       cellix todo parent <N|id|text> <M|none>     moves it under M, or to the top
        cellix todo rm <N|id|text>
        cellix todo list [--json]
 A to-do is named by its number (12 or #12), its id, or its words exactly.
@@ -947,6 +948,23 @@ fn todo(args: &[&str]) -> ExitCode {
                 return ExitCode::FAILURE;
             }
         },
+        ["parent", key, target] => {
+            let Some(id) = found(key) else {
+                eprintln!("cellix todo: no to-do matches {key:?}");
+                return ExitCode::FAILURE;
+            };
+            let parent = match *target {
+                "none" | "top" => None,
+                key => match todos::find(&items, key) {
+                    Some(item) => Some(item.id.clone()),
+                    None => {
+                        eprintln!("cellix todo: no to-do matches {key:?}");
+                        return ExitCode::FAILURE;
+                    }
+                },
+            };
+            todos::reparent(&root, &id, parent.as_deref())
+        }
         ["rm", key] => match found(key) {
             Some(id) => todos::remove(&root, &id),
             None => {
@@ -1717,6 +1735,9 @@ fn main() -> ExitCode {
         // SAFETY: the first thing main does, before any other thread exists.
         unsafe { std::env::set_var("HOME", profile) };
     }
+    // The input trace's file, taken before any other thread exists: what this starts doesn't
+    // inherit it, but its server.
+    cellix::input_trace::take();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     // A server whose program an upgrade took away is asked to step down, so it writes its
@@ -1983,3 +2004,8 @@ fn main() -> ExitCode {
         }
     }
 }
+
+// Every test build stands in a home of its own (#166).
+#[cfg(test)]
+#[path = "../../test_env.rs"]
+mod test_env;

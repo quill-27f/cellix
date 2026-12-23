@@ -74,12 +74,7 @@ fn stand_in(dir: &Path, program: &str, lines: &[&str]) {
         out = out.display(),
     );
     let path = bin.join(program);
-    fs::write(&path, script).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::test_program::write_program(&path, script).unwrap();
 }
 
 /// What the stand-in for `program` was given on its `run`th run: its arguments and its input.

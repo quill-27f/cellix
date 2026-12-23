@@ -1156,7 +1156,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_run_is_read_only_told_it_is_a_side_question_and_streams_back() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let program = dir.path().join("claude");
         let record = dir.path().join("record");
@@ -1172,8 +1171,7 @@ mod tests {
             r = record.display(),
             o = out.display()
         );
-        std::fs::write(&program, script).unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write_program(&program, script).unwrap();
         let question = Question {
             cli: Cli::Claude,
             root: dir.path().to_path_buf(),

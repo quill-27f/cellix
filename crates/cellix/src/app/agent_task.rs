@@ -452,7 +452,7 @@ impl App {
                             editor.go_to_line(line, area);
                         }
                         if !self.dock.showing(Front::Comments) {
-                            self.run(Command::ShowComments);
+                            self.run_here(Command::ShowComments);
                         }
                     }
                     Err(e) => self.say(format!("Could not open {file}: {e}")),
@@ -468,9 +468,9 @@ impl App {
                     None => self.say(format!("Can't find {agent}'s transcript for this task")),
                 }
             }
-            Hit::Approve => self.run(Command::ApprovePlan),
-            Hit::SendBack => self.run(Command::SendBackPlan),
-            Hit::ComparePlan => self.run(Command::ComparePlanVersions),
+            Hit::Approve => self.run_here(Command::ApprovePlan),
+            Hit::SendBack => self.run_here(Command::SendBackPlan),
+            Hit::ComparePlan => self.run_here(Command::ComparePlanVersions),
             Hit::OpenPlan => {
                 let path = page
                     .task()

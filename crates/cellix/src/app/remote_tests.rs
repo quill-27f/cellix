@@ -93,6 +93,8 @@ fn project() -> (TempDir, App) {
     app.side_path = Some(bin.into_os_string());
     let env = HashMap::from([("HOME".to_string(), home.display().to_string())]);
     app.remote.env = Some(env);
+    // As a window on the folder reads what was kept before it writes.
+    app.restore_state();
     (dir, app)
 }
 
@@ -116,12 +118,7 @@ fn stand_in_for(dir: &Path, program: &str) {
          while IFS= read -r line; do printf '%s\\n' \"$line\"; done < '{rec}.out.'$n\n",
         rec = record.display(),
     );
-    fs::write(&record, script).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&record, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::test_program::write_program(&record, script).unwrap();
 }
 
 /// What the stand-in prints on its `run`th run.
@@ -453,7 +450,7 @@ fn a_remote_doc_is_read_through_its_mcp_server_and_opens_as_a_page() {
     );
 
     // The next run restores it as the tab it was, from the session, title and strip and all.
-    app.keep_state();
+    app.keep_state().unwrap();
     let mut again = App::new(dir.path().to_path_buf(), (210, 46));
     again.restore_state();
     let grid = screen(&again);
@@ -1127,7 +1124,7 @@ fn validate_on_a_draft_is_kept_through_sync_and_reopening_till_dismissed() {
         runs(dir.path()) == 4 && app.remote.reading.is_none()
     });
     assert!(screen(&app).text().contains("Holds up"));
-    app.keep_state();
+    app.keep_state().unwrap();
     let mut again = App::new(dir.path().to_path_buf(), (210, 46));
     again.restore_state();
     again.dock.open = true;
@@ -1285,12 +1282,7 @@ fn holding_stand_in(dir: &Path, answer: &str) {
         go = dir.join("go").display(),
         out = out.display(),
     );
-    fs::write(&record, script).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&record, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::test_program::write_program(&record, script).unwrap();
 }
 
 /// How many runs the holding stand-in has had: a folder each, made whole or not at all, as
@@ -1651,16 +1643,7 @@ fn validate_all_takes_only_the_kind_the_pill_lists() {
 fn the_default_agent_row_offers_a_runner_and_keeps_its_name() {
     let (dir, mut app) = project();
     let script = "#!/bin/sh\nexec sleep 30\n";
-    fs::write(dir.path().join("bin/claude-ds"), script).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(
-            dir.path().join("bin/claude-ds"),
-            fs::Permissions::from_mode(0o755),
-        )
-        .unwrap();
-    }
+    crate::test_program::write_program(&dir.path().join("bin/claude-ds"), script).unwrap();
     app.settings.agents.push(crate::settings::CustomAgent {
         name: "Claude (DeepSeek)".to_string(),
         command: "claude-ds".to_string(),
@@ -1694,20 +1677,11 @@ fn the_default_agent_row_offers_a_runner_and_keeps_its_name() {
 fn the_your_agents_card_lists_adds_edits_and_removes_runners() {
     let (dir, mut app) = project();
     for name in ["claude-ds", "codex-fast"] {
-        fs::write(
-            dir.path().join(format!("bin/{name}")),
+        crate::test_program::write_program(
+            &dir.path().join(format!("bin/{name}")),
             "#!/bin/sh\nexec sleep 30\n",
         )
         .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(
-                dir.path().join(format!("bin/{name}")),
-                fs::Permissions::from_mode(0o755),
-            )
-            .unwrap();
-        }
     }
     app.settings.agents.push(crate::settings::CustomAgent {
         name: "Claude (DeepSeek)".to_string(),
@@ -1856,20 +1830,11 @@ fn the_add_agent_forms_raised_add_answers_where_it_is_painted() {
 #[test]
 fn the_add_agent_dialog_lists_what_a_runner_works_like_and_picks_by_a_press() {
     let (dir, mut app) = project();
-    fs::write(
-        dir.path().join("bin/claude-ds"),
+    crate::test_program::write_program(
+        &dir.path().join("bin/claude-ds"),
         "#!/bin/sh\nexec sleep 30\n",
     )
     .unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(
-            dir.path().join("bin/claude-ds"),
-            fs::Permissions::from_mode(0o755),
-        )
-        .unwrap();
-    }
     app.settings.agents.push(crate::settings::CustomAgent {
         name: "Claude Code (DeepSeek)".to_string(),
         command: "claude-ds".to_string(),
@@ -2170,7 +2135,7 @@ fn a_closed_remote_tab_stays_closed_after_a_restart() {
         "the other doc and the local file stay"
     );
 
-    app.keep_state();
+    app.keep_state().unwrap();
     drop(app);
     let mut again = App::new(root.clone(), (210, 46));
     again.side_path = Some(root.join("bin").into_os_string());
@@ -2238,7 +2203,7 @@ fn a_closed_remote_tab_stays_closed_after_a_restart() {
         again.run(Command::CloseTab);
     }
     assert!(again.editors.is_empty(), "no tabs at all");
-    again.keep_state();
+    again.keep_state().unwrap();
     drop(again);
     let mut third = App::new(root.clone(), (210, 46));
     third.restore_state();
@@ -2265,12 +2230,7 @@ fn provider_project(state: serde_json::Value) -> (TempDir, App) {
         1,
     );
     let bin = dir.path().join("bin").join("claude");
-    fs::write(&bin, script).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::test_program::write_program(&bin, script).unwrap();
     let folder = dir.path().join(".shared-doc");
     fs::create_dir_all(folder.join("prompts")).unwrap();
     fs::write(folder.join("state.json"), state.to_string()).unwrap();

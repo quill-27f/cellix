@@ -6,6 +6,7 @@ mod leaf_completion;
 pub mod manage;
 
 pub mod external;
+pub(crate) mod folders;
 pub mod outcomes;
 pub mod pace;
 pub mod problems;
@@ -38,18 +39,36 @@ struct Workspace {
 
 impl Workspace {
     fn open(root: &Path) -> io::Result<Self> {
+        let (workspace, _) = Self::read(root, folders::seen)?;
+        Ok(workspace)
+    }
+
+    /// The workspace at `root`, and what one open handle on it says of it: its device and
+    /// inode now, and what lasts of it across a restart (#163), for checking a record.
+    fn seen(root: &Path) -> io::Result<(Self, folders::Seen)> {
+        Self::read(root, folders::identified)
+    }
+
+    fn read(
+        root: &Path,
+        read: fn(&File) -> io::Result<folders::Seen>,
+    ) -> io::Result<(Self, folders::Seen)> {
         let path = dunce::canonicalize(root)?;
-        let metadata = fs::metadata(&path)?;
-        if !metadata.is_dir() {
-            return Err(io::Error::other("expected a workspace directory"));
-        }
-        Ok(Self {
-            path,
-            device: metadata.dev(),
-            inode: metadata.ino(),
-        })
+        let seen = read(&File::open(&path)?)?;
+        Ok((
+            Self {
+                path,
+                device: seen.device,
+                inode: seen.inode,
+            },
+            seen,
+        ))
     }
 }
+
+/// What a person does about an approval record that can't be matched to its folder.
+pub(crate) const SET_ASIDE: &str = "`cellix harness set-aside` keeps the old record aside, then approve the \
+                         harness again";
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -110,6 +129,10 @@ pub struct History {
     /// How the person wants work paced: fast or thorough, and a time limit (schema 13).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pace: Option<pace::Pace>,
+    /// What lasts across a restart of each folder recorded by its device and inode, which a
+    /// Mac's restart changes (#163, schema 14): `folders`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    folders: BTreeMap<String, folders::Lasting>,
 }
 
 fn invalid(message: impl Into<String>) -> io::Error {
@@ -230,6 +253,7 @@ fn empty(workspace: Workspace) -> History {
         lead_starts: BTreeMap::new(),
         problems: Vec::new(),
         pace: None,
+        folders: BTreeMap::new(),
     }
 }
 
@@ -270,11 +294,52 @@ impl History {
             .ok_or_else(|| invalid("unknown approved revision"))
     }
 
+    /// The workspace's record, checked whole. One made before #163, whose folders have no
+    /// lasting identity recorded, gains it here, once, as a separate update that changes
+    /// nothing else; should that fail, the record as read stands.
     pub fn read(root: &Path) -> io::Result<Self> {
-        let workspace = Workspace::open(root)?;
+        let (history, existed) = Self::load(root)?;
+        // Not inside an update, which holds the lock and records them itself; and not where
+        // the workspace's volume can't be identified, where an update would record nothing.
+        if existed
+            && !history.workspace_recorded()
+            && !UPDATING.get()
+            && File::open(&history.workspace.path)
+                .and_then(|dir| folders::identified(&dir))
+                .is_ok_and(|seen| seen.lasting.is_some())
+        {
+            let _ = update(root, |_| Ok(false));
+        }
+        Ok(history)
+    }
+
+    /// The record checked whole, and whether there was one.
+    fn load(root: &Path) -> io::Result<(Self, bool)> {
+        let (history, existed, mismatch) = Self::load_unmatched(root)?;
+        match mismatch {
+            Some(mismatch) => Err(mismatch.error("approval record", SET_ASIDE)),
+            None => Ok((history, existed)),
+        }
+    }
+
+    /// The record checked whole but for whether it's this folder's, with why it isn't.
+    /// Trusting one that isn't is never right: only `set_aside` reads it so, to keep it aside.
+    fn load_unmatched(root: &Path) -> io::Result<(Self, bool, Option<folders::Mismatch>)> {
+        // What lasts of the folder is read only once there's a record to check it against,
+        // from the same handle, so a workspace with no record never needs its volume read.
+        let path = dunce::canonicalize(root)?;
+        let dir = File::open(&path)?;
+        let now = folders::seen(&dir)?;
+        let workspace = Workspace {
+            path,
+            device: now.device,
+            inode: now.inode,
+        };
         let file = match record_file(&workspace, false).and_then(|path| no_follow(&path)) {
             Ok(file) => file,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(empty(workspace)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                return Ok((empty(workspace), false, None));
+            }
             Err(e) => return Err(e),
         };
         let meta = file.metadata()?;
@@ -285,7 +350,8 @@ impl History {
             ));
         }
         let history: Self = serde_json::from_slice(&bounded(file, MAX_RECORD)?)?;
-        if !matches!(history.schema_version, 1..=13)
+        if !matches!(history.schema_version, 1..=14)
+            || history.schema_version < 14 && !history.folders.is_empty()
             || history.schema_version < 13
                 && (!history.problems.is_empty() || history.pace.is_some())
             || history.schema_version < 10 && !history.worker_grants.is_empty()
@@ -296,12 +362,17 @@ impl History {
             || history.schema_version < 4 && !history.outcomes.is_empty()
             || history.schema_version < 6
                 && (!history.bindings.is_empty() || !history.run_control.is_empty())
-            || history.workspace != workspace
+            || history.workspace.path != workspace.path
+            || !history.folders_well_formed()
         {
             return Err(invalid(
                 "approval record does not match this workspace or schema",
             ));
         }
+        let seen = folders::identified(&dir)?;
+        let mismatch = history
+            .is_folder((history.workspace.device, history.workspace.inode), &seen)
+            .err();
         let mut previous = None;
         let mut seen = BTreeMap::new();
         let mut previous_contract = None;
@@ -316,8 +387,10 @@ impl History {
             seen.insert(revision.id.as_str(), &revision.proposal.strategy);
             previous_contract = Some(&revision.proposal.contract);
             harness::parse(&serde_json::to_vec(&revision.proposal)?).map_err(invalid)?;
+            // As the record names the workspace: its device then, which a restart may have
+            // changed since, is what each revision's ID was made with.
             if revision_id(
-                &workspace,
+                &history.workspace,
                 previous,
                 &revision.proposal,
                 revision.strategy_from.as_deref(),
@@ -346,7 +419,87 @@ impl History {
         run_control::validate(&history)?;
         problems::validate(&history)?;
         lead_start::validate(&history)?;
-        Ok(history)
+        Ok((history, true, mismatch))
+    }
+
+    /// Records what lasts of the folders the record names that are, now, the folders
+    /// recorded. Only under the settings lock, after the record's whole check, and only as the
+    /// folder was checked in this update: every one where this update records the workspace's
+    /// own (a record from before #163, all of it checked as it's read), and otherwise only
+    /// the checkouts this update's edit bound or issued, which are not among `before`. A
+    /// checkout away then, as on a volume not mounted, is checked by device and inode, as
+    /// before #163, until it's bound again: recorded later, a folder that only happened to
+    /// match would be taken for it for good. Says whether it added any.
+    fn record_folders(&mut self, before: &BTreeSet<(u64, u64)>) -> bool {
+        let mut added = false;
+        let mut all = false;
+        for (path, pair) in self.unrecorded() {
+            let workspace = pair == (self.workspace.device, self.workspace.inode);
+            if self.folders.len() >= folders::MOST || !(workspace || all || !before.contains(&pair))
+            {
+                continue;
+            }
+            if let Ok(seen) = folders::identify(&path) {
+                let recorded = self.record_folder(pair, &seen);
+                all |= workspace && recorded;
+                added |= recorded;
+            }
+        }
+        if added {
+            self.schema_version = self.schema_version.max(14);
+        }
+        added
+    }
+
+    /// The folders the record names that are checked again, and have no entry: the
+    /// workspace, the checkouts of bindings not released, and those of grants not revoked.
+    /// A released binding's or revoked grant's checkout is never checked again.
+    fn unrecorded(&self) -> Vec<(PathBuf, (u64, u64))> {
+        let mut named: Vec<(PathBuf, (u64, u64))> = vec![(
+            self.workspace.path.clone(),
+            (self.workspace.device, self.workspace.inode),
+        )];
+        for binding in self
+            .bindings
+            .values()
+            .flatten()
+            .filter(|b| b.state != scheduler::State::Released)
+        {
+            for session in [&binding.leader, &binding.worker] {
+                let (path, pair) = session.worktree_pair();
+                named.push((path.to_owned(), pair));
+            }
+        }
+        for grant in self
+            .worker_grants
+            .values()
+            .filter(|g| g.revoked_at.is_none())
+        {
+            let (path, pair) = grant.scope.checkout();
+            named.push((path.to_owned(), pair));
+        }
+        named.retain(|(_, pair)| !self.has_folder(*pair));
+        named.dedup();
+        named
+    }
+}
+
+thread_local! {
+    /// Whether this thread is inside `update`, holding the record's lock.
+    static UPDATING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+struct Updating(bool);
+
+impl Updating {
+    fn enter() -> Self {
+        Self(UPDATING.replace(true))
+    }
+}
+
+impl Drop for Updating {
+    fn drop(&mut self) {
+        UPDATING.set(self.0);
     }
 }
 
@@ -354,11 +507,20 @@ fn update(root: &Path, edit: impl FnOnce(&mut History) -> io::Result<bool>) -> i
     let workspace = Workspace::open(root)?;
     let path = record_file(&workspace, true)?;
     crate::integrations::with_settings_lock(&path, || {
-        let mut record = History::read(root)?;
-        if record.workspace != workspace {
+        let _updating = Updating::enter();
+        let (mut record, existed) = History::load(root)?;
+        if record.workspace.path != workspace.path {
             return Err(invalid("workspace changed during update"));
         }
-        if !edit(&mut record)? {
+        let before: BTreeSet<(u64, u64)> = record
+            .unrecorded()
+            .into_iter()
+            .map(|(_, pair)| pair)
+            .collect();
+        let edited = edit(&mut record)?;
+        // A workspace with no record yet gains one only with an edit.
+        let recorded = (existed || edited) && record.record_folders(&before);
+        if !edited && !recorded {
             return Ok(());
         }
         let bytes = serde_json::to_vec(&record)?;
@@ -390,34 +552,136 @@ pub fn remove(root: &Path, head: &str, reason: &str) -> io::Result<PathBuf> {
     let workspace = Workspace::open(root)?;
     let path = record_file(&workspace, false)?;
     crate::integrations::with_settings_lock(&path, || {
-        let record = History::read(root)?;
-        if record.workspace != workspace {
+        let (record, _) = History::load(root)?;
+        if record.workspace.path != workspace.path {
             return Err(invalid("workspace changed during removal"));
         }
         if record.head() != Some(head) {
             return Err(invalid("the approved revision changed; read it again"));
         }
-        let folder = path.parent().unwrap().join("removed");
-        owned_directory(&folder, true)?;
-        let at = cellix_review::todos::now();
-        let stem = path.file_stem().unwrap().to_string_lossy();
-        let kept = folder.join(format!("{stem}-{at}.json"));
-        let bytes = serde_json::to_vec(&Removed {
-            removed_at_unix_ms: at,
-            reason,
-            record: &record,
-        })?;
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&kept)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        File::open(&folder)?.sync_all()?;
-        fs::remove_file(&path)?;
-        File::open(path.parent().unwrap())?.sync_all()?;
-        Ok(kept)
+        keep_aside(&path, reason, &record)
+    })
+}
+
+/// Keeps `record`, the one at `path`, in `removed/` beside it, under a name no other kept
+/// record has, then takes it from `path`. Under the record's lock.
+fn keep_aside(path: &Path, reason: &str, record: &History) -> io::Result<PathBuf> {
+    keep_aside_at(path, reason, record, cellix_review::todos::now())
+}
+
+fn keep_aside_at(path: &Path, reason: &str, record: &History, at: u64) -> io::Result<PathBuf> {
+    let folder = path.parent().unwrap().join("removed");
+    owned_directory(&folder, true)?;
+    let stem = path.file_stem().unwrap().to_string_lossy();
+    let bytes = serde_json::to_vec(&Removed {
+        removed_at_unix_ms: at,
+        reason,
+        record,
+    })?;
+    // Two kept in one millisecond, or a clock set back, take the next free name.
+    let (kept, mut file) = (0..1000)
+        .find_map(|n| {
+            let kept = match n {
+                0 => folder.join(format!("{stem}-{at}.json")),
+                n => folder.join(format!("{stem}-{at}-{n}.json")),
+            };
+            match OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&kept)
+            {
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => None,
+                opened => Some(opened.map(|file| (kept, file))),
+            }
+        })
+        .unwrap_or_else(|| Err(invalid("too many records kept aside at once")))?;
+    file.write_all(&bytes)?;
+    file.sync_all()?;
+    File::open(&folder)?.sync_all()?;
+    fs::remove_file(path)?;
+    File::open(path.parent().unwrap())?.sync_all()?;
+    Ok(kept)
+}
+
+/// Makes the workspace's record one from before #163, read as after a restart gave its folder's
+/// volume another device number, in this thread: refused, as such a record is.
+#[cfg(test)]
+pub(crate) fn as_after_a_restart(root: &Path) {
+    let path = record_file(&Workspace::open(root).unwrap(), false).unwrap();
+    let mut record: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    record.as_object_mut().unwrap().remove("folders");
+    record["schema_version"] = 13.into();
+    fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+    folders::tests::restart(7);
+}
+
+#[cfg(test)]
+pub(crate) fn as_before_a_restart() {
+    folders::tests::no_restart();
+}
+
+/// Why the workspace's approval record, where it has one, can't be used: so a surface tells a
+/// refused approval from one never made, which reads as no record at all (#163). None where
+/// there is none, or it reads.
+pub fn refusal(root: &Path) -> Option<String> {
+    let why = History::read(root).err()?.to_string();
+    Some(match why.strip_prefix("approval record: ") {
+        Some(rest) => rest.to_string(),
+        None => why,
+    })
+}
+
+/// Why the workspace's approval record can't be matched to its folder, in the words its
+/// refusal has, or None where it matches. Set-aside asks only after this, and checks again.
+pub fn unmatched(root: &Path) -> io::Result<Option<String>> {
+    let (_, existed, mismatch) = History::load_unmatched(root)?;
+    if !existed {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "this workspace has no approval record",
+        ));
+    }
+    Ok(mismatch.map(|m| m.error("approval record", SET_ASIDE).to_string()))
+}
+
+/// Keeps aside the workspace's approval record that can't be matched to its folder, as after
+/// a restart changed the folder's disk identity (#163), so the harness can be approved again.
+/// It trusts nothing in the record and authorizes nothing: the workspace is then as one never
+/// approved. Only the person, at a terminal or with a press, does it, by the rule `approve`
+/// has. Refuses a record that matches the folder (`remove` takes that), and one with a worker
+/// that may still be running. Gives where the record is kept.
+pub fn set_aside(root: &Path) -> io::Result<PathBuf> {
+    let workspace = Workspace::open(root)?;
+    let path = record_file(&workspace, false)?;
+    crate::integrations::with_settings_lock(&path, || {
+        let _updating = Updating::enter();
+        let (record, existed, mismatch) = History::load_unmatched(root)?;
+        if !existed || record.workspace.path != workspace.path {
+            return Err(invalid("workspace changed while setting its record aside"));
+        }
+        let Some(mismatch) = mismatch else {
+            return Err(invalid(
+                "the approval record matches this folder: nothing needs setting aside",
+            ));
+        };
+        let booted = crate::hold::booted_at();
+        if let Some(task) = record.bindings.iter().find_map(|(task, attempts)| {
+            attempts
+                .last()
+                .filter(|binding| binding.may_be_running(booted))
+                .map(|_| task)
+        }) {
+            return Err(invalid(format!(
+                "task {task}'s worker may still be running: end it, then set the record aside"
+            )));
+        }
+        let reason = match mismatch {
+            folders::Mismatch::DiskIdentity => "set aside: the folder's disk identity changed",
+            folders::Mismatch::Replaced => "set aside: the folder isn't the one approved",
+            folders::Mismatch::Unidentified => "set aside: the folder's volume can't be identified",
+        };
+        keep_aside(&path, reason, &record)
     })
 }
 
@@ -620,14 +884,16 @@ fn local_file(root: &Path, leaf: &std::ffi::CStr) -> io::Result<File> {
     open(&folder, leaf, 0)
 }
 
-fn open_work_log(root: &Path, expected: Option<&Workspace>) -> io::Result<File> {
+fn open_work_log(root: &Path, expected: Option<&History>) -> io::Result<File> {
     use std::os::fd::{AsRawFd, FromRawFd};
     let project = File::open(root)?;
-    let dir = project.metadata()?;
-    if expected
-        .is_some_and(|workspace| workspace.device != dir.dev() || workspace.inode != dir.ino())
-    {
-        return Err(invalid("workspace changed before To-do completion"));
+    if let Some(history) = expected {
+        let seen = folders::identified(&project)?;
+        history
+            .is_folder((history.workspace.device, history.workspace.inode), &seen)
+            .map_err(|mismatch| {
+                mismatch.error("the workspace changed before To-do completion", SET_ASIDE)
+            })?;
     }
     // SAFETY: only static, single-component names are opened; successful descriptors
     // are owned by one File. Pin the directory descriptor before opening the log.

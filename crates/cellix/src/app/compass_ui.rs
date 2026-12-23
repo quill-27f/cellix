@@ -2369,7 +2369,8 @@ impl App {
         let (name, needs) = self.compass_words();
         // The height of every item's chip: a count ending in “you” needs it to clear the
         // chip's foot on a roomy graphical row.
-        let (top, bottom) = super::status_end::item_chip(self.view.measure.as_ref());
+        let (top, bottom) =
+            super::status_end::item_chip(self.view.measure.as_ref(), self.one_row_foot());
         // Where the bar's items are placed, its mark and words from the chip's start.
         let placed = self.end_items().and_then(|e| e.compass);
         let from = match (placed, self.compass_chip(0.0)) {

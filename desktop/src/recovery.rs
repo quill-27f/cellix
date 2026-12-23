@@ -249,6 +249,10 @@ thread_local! {
     /// What a test says the login shell said: a test never asks the person's own.
     pub static TEST_SHELL_PATH: std::cell::RefCell<Option<ShellPath>> =
         const { std::cell::RefCell::new(None) };
+    /// The PATH a test says Desktop started with, in place of the one its runner gave it,
+    /// which may hold anything (#186).
+    pub static TEST_INHERITED_PATH: std::cell::RefCell<Option<std::ffi::OsString>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Ask once without making the first window wait on a slow startup file.
@@ -362,11 +366,17 @@ fn local_command(executable: &std::path::Path) -> Command {
         let Some(shell) = SHELL_PATH.get() else {
             return Command::new(executable);
         };
+        #[cfg(test)]
+        let inherited = TEST_INHERITED_PATH
+            .with(|said| said.borrow().clone())
+            .or_else(|| std::env::var_os("PATH"));
+        #[cfg(not(test))]
+        let inherited = std::env::var_os("PATH");
         let mut command = Command::new(executable);
         command.env(
             "PATH",
             local_path(
-                std::env::var_os("PATH").as_deref(),
+                inherited.as_deref(),
                 shell.path.as_deref(),
                 std::env::var_os("HOME").map(PathBuf::from).as_deref(),
             ),
@@ -1630,8 +1640,11 @@ mod tests {
             std::fs::write(path, text).unwrap();
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
         };
-        // A name no machine has: a PATH the tests inherit comes first, and one with a real
-        // `claude` in ~/.local/bin found that instead (22 December 2026).
+        // Started from the Dock, with launchd's PATH: not the runner's own, whose folders
+        // beyond the system's come first, and with a real `claude` in ~/.local/bin found that
+        // instead (22 December 2026, #186). And a name no machine has, in case.
+        const LAUNCHD: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+        TEST_INHERITED_PATH.with(|said| *said.borrow_mut() = Some(LAUNCHD.into()));
         write(
             &agents.join("cellix-test-claude"),
             "#!/bin/sh\necho stand-in\n",
@@ -1650,7 +1663,7 @@ mod tests {
         let client = dir.join("cellix");
         write(
             &client,
-            "#!/bin/sh\ncommand -v cellix-test-claude > \"$3/found\"\nprintf %s \"$CELLIX_SHELL_PATH\" > \"$3/said\"\n",
+            "#!/bin/sh\ncommand -v cellix-test-claude > \"$3/found\"\nprintf %s \"$CELLIX_SHELL_PATH\" > \"$3/said\"\nprintf %s \"$PATH\" > \"$3/path\"\n",
         );
         let local = Profile::Local {
             executable: client,
@@ -1662,7 +1675,7 @@ mod tests {
             let _ = std::fs::remove_file(project.join("found"));
             let status = local.command(None, false).unwrap().status().unwrap();
             let read = |name: &str| std::fs::read_to_string(project.join(name)).unwrap_or_default();
-            (status, read("found"), read("said"))
+            (status, read("found"), read("said"), read("path"))
         };
 
         let asked = ShellPath::ask(&shell, Some(&home), crate::shell_path::WAIT);
@@ -1674,13 +1687,18 @@ mod tests {
             home.display().to_string(),
             "asked from the home folder, not a project"
         );
-        let (status, found, said) = run(asked);
+        let (status, found, said, path) = run(asked);
         assert!(status.success());
         assert_eq!(
             found.trim(),
             agents.join("cellix-test-claude").display().to_string()
         );
         assert_eq!(said, "read");
+        // launchd's folders are all the system's, so the shell's come first.
+        assert!(
+            path.starts_with(&format!("{}:", agents.display())),
+            "{path}"
+        );
 
         // A failed probe must still let the client start a tool installed by fnm.
         let fnm =
@@ -1703,9 +1721,17 @@ mod tests {
         let asked = ShellPath::ask(&hung, Some(&home), Duration::from_millis(500));
         assert!(began.elapsed() < Duration::from_secs(4));
         assert!(asked.path.is_none());
-        let (status, found, said) = run(asked);
+        let (status, found, said, path) = run(asked);
         assert!(status.success());
-        assert_ne!(found.trim(), agents.join("claude").display().to_string());
+        // With no shell's, what Desktop started with, then the guesses.
+        assert!(
+            path == LAUNCHD || path.starts_with(&format!("{LAUNCHD}:")),
+            "{path}"
+        );
+        assert_ne!(
+            found.trim(),
+            agents.join("cellix-test-claude").display().to_string()
+        );
         assert!(
             said.starts_with("failed: ") && said.contains("didn't answer"),
             "{said}"

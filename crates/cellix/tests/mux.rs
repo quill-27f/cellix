@@ -177,3 +177,8 @@ fn tmux_survives_a_second_window_and_coming_back() {
     tmux.run(&["send-keys", "-t", "0", "y"]);
     tmux.wait("0", "yhello from a file");
 }
+
+// Every test build stands in a home of its own (#166).
+#[cfg(test)]
+#[path = "../../test_env.rs"]
+mod test_env;

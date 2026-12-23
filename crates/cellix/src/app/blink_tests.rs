@@ -244,12 +244,7 @@ fn printing(dir: &Path, text: &str) -> String {
     let script = format!(
         "#!/bin/sh\nprintf '\\033]0;✳ pricing page\\007'\nprintf '{text}'\nexec sleep 30\n"
     );
-    fs::write(&fake, script).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::test_program::write_program(&fake, script).unwrap();
     fake.display().to_string()
 }
 

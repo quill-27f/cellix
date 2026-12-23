@@ -46,6 +46,9 @@ pub struct Dialog<'a> {
     pub title: &'a str,
     /// Its detail, a row each, as `lines` breaks it.
     pub lines: &'a [String],
+    /// How many of its first lines name who asks, as a site's origin: drawn in the words'
+    /// colour, where the rest are the dialog's grey (#162).
+    pub origin: usize,
     /// The first is what Enter does until the selection moves.
     pub buttons: &'a [Button<'a>],
     pub selected: usize,
@@ -82,11 +85,38 @@ pub fn foot(measure: &dyn Measure) -> u16 {
     }
 }
 
-/// A dialog's detail in the rows it takes in a dialog `width` columns wide.
+/// A dialog's detail in the rows it takes in a dialog `width` columns wide. A line break in
+/// it starts a row, and two together leave an empty row between, as before a list. A part
+/// that starts with two spaces is a list's item: it keeps its spaces and its row, cut short
+/// where it's too long (#194). Other parts wrap, never leaving a word alone on their last row.
 pub fn lines(measure: &dyn Measure, detail: &str, width: u16) -> Vec<String> {
     let room = f32::from(width.saturating_sub(4));
     let font = Font::default();
-    measures::wrap_words(detail, room, &|line: &str| measure.width(line, font))
+    let wide = |line: &str| measure.width(line, font);
+    let mut lines = Vec::new();
+    for part in detail.split('\n') {
+        if part.starts_with("  ") {
+            lines.push(measures::elide(part, room, measure));
+            continue;
+        }
+        if part.is_empty() {
+            lines.push(String::new());
+            continue;
+        }
+        let mut wrapped = measures::wrap_words(part, room, &wide);
+        // A word alone on the last row takes the one before it along, where that fits.
+        if let [.., before, last] = wrapped.as_mut_slice()
+            && !last.contains(' ')
+            && before.matches(' ').count() >= 2
+            && let Some((kept, moved)) = before.rsplit_once(' ')
+            && wide(&format!("{moved} {last}")) <= room
+        {
+            *last = format!("{moved} {last}");
+            *before = kept.to_string();
+        }
+        lines.extend(wrapped);
+    }
+    lines
 }
 
 /// The row of a dialog's buttons, from its top: the row after its words, as a card's are,
@@ -186,10 +216,31 @@ pub fn picked(shown: &[usize], dialog: &Dialog) -> Option<usize> {
         .or(dialog.safe.filter(|i| shown.contains(i)))
 }
 
-/// How far a dialog's buttons are painted up their row, in rows, which a pointer's place is
-/// taken against.
-fn raise(measure: &dyn Measure) -> f32 {
-    measures::dialog_lifts(DialogLast::Words, measure).1
+/// How far a dialog's first row of buttons comes down toward its second, in rows: half a row
+/// where a row has room, so half a row stands between them, not a whole one (#162). Its words
+/// and its last row stay where every dialog has them, so its frame keeps the air a dialog has
+/// over its title and under its buttons, and its words stand further from its buttons than
+/// the rows do from each other. None with one row of buttons, or on the terminal's line, where
+/// rows are whole.
+fn closer(measure: &dyn Measure, dialog: &Dialog) -> f32 {
+    if dialog.under > 0 && measures::roomy(measure) && !measure.in_cells() {
+        0.5
+    } else {
+        0.0
+    }
+}
+
+/// How far a button on `row` is painted up its row, in rows, which a pointer's place is taken
+/// against: the dialog's raise, less what brings a first row of two toward the second.
+pub fn button_raise(measure: &dyn Measure, screen: Rect, dialog: &Dialog, row: u16) -> f32 {
+    let raise = measures::dialog_lifts(DialogLast::Words, measure).1;
+    let area = area(measure, screen, dialog.lines.len(), dialog.under);
+    let first = area.y + button_row(measure, dialog.lines.len());
+    if row > first {
+        raise
+    } else {
+        raise - closer(measure, dialog)
+    }
 }
 
 /// The button a press at `at` (columns and rows, with their fractions) lands on.
@@ -199,10 +250,12 @@ pub fn pressed(
     dialog: &Dialog,
     (x, y): (f32, f32),
 ) -> Option<usize> {
-    let at = (x, y + raise(measure));
     let width = |cells: &String| cells.chars().count() as u16;
     (buttons(measure, screen, dialog).iter())
-        .find(|(_, c, x, y)| cellix_render::on_large_button((*x, *y), width(c), at))
+        .find(|(_, c, bx, by)| {
+            let at = (x, y + button_raise(measure, screen, dialog, *by));
+            cellix_render::on_large_button((*bx, *by), width(c), at)
+        })
         .map(|(i, ..)| *i)
 }
 
@@ -237,19 +290,22 @@ pub fn draw(
     let right = area.right().saturating_sub(1);
     grid.label(area.x + 2, area.y + 1, dialog.title, strong, right);
     for (i, line) in dialog.lines.iter().enumerate() {
-        grid.label(area.x + 2, area.y + 2 + i as u16, line, dim, right);
+        let style = if i < dialog.origin { base } else { dim };
+        grid.label(area.x + 2, area.y + 2 + i as u16, line, style, right);
     }
     grid.lift_since(words, lift);
     let buttons_from = grid.painted_so_far();
     let placed = buttons(measure, screen, dialog);
     let shown: Vec<usize> = placed.iter().map(|(i, ..)| *i).collect();
     let pick = picked(&shown, dialog);
+    let mut rows_raised = Vec::new();
     for (i, cells, x, y) in &placed {
         let i = *i;
         let on = Some(i) == pick;
         let width = cells.chars().count() as u16;
+        let raised = button_raise(measure, screen, dialog, *y);
         let hovered = pointer.is_some_and(|(px, py)| {
-            cellix_render::on_large_button((*x, *y), width, (px, py + raise))
+            cellix_render::on_large_button((*x, *y), width, (px, py + raised))
         });
         // A quiet button stands a step further off what's behind it when pointed at, as
         // every one that isn't the main one does.
@@ -276,7 +332,15 @@ pub fn draw(
             bg: fill,
             ..base
         };
+        let from = grid.painted_so_far();
         grid.large_button(*x, *y, cells, dialog.buttons[i].label, fill, style);
+        rows_raised.push((from, grid.painted_so_far(), raised - raise));
+    }
+    // A row's own share of the raise, past the one every button takes below.
+    for (from, to, more) in rows_raised {
+        for paint in &mut grid.paint[from..to] {
+            paint.lift(cellix_render::units(more));
+        }
     }
     // Words with tails, as Keep Running's and Stop and Quit's: the chips and their hit boxes
     // stay in place, and the words' shared baseline is raised by the same fraction of a line
@@ -307,6 +371,7 @@ mod tests {
         Dialog {
             title: "Save changes to notes.txt?",
             lines: &[],
+            origin: 0,
             buttons,
             selected: 0,
             under,

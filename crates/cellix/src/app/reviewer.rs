@@ -392,12 +392,7 @@ mod tests {
             "#!/bin/sh\nprintf '%s\\n' started \"$@\" > '{0}.part'\nmv '{0}.part' '{0}'\nsleep 9\n",
             heard.display()
         );
-        fs::write(&fake, script).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        crate::test_program::write_program(&fake, script).unwrap();
         let mut app = App::new(dir.path().to_path_buf(), (150, 40));
         app.agents.pretend_installed(&["codex", "gemini"]);
         app.agent_program = Some(fake.display().to_string());

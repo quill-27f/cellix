@@ -317,6 +317,35 @@ fn an_acp_agent_writes_a_crlf_file_twice_in_a_row() {
     );
 }
 
+/// Words the person typed into the open file after the agent read it are never lost under
+/// its write: the write is refused, the buffer keeps them, and the file on disk stays.
+#[test]
+#[cfg(unix)]
+fn an_acp_write_never_erases_words_typed_since_the_agent_read_the_file() {
+    let (dir, mut app) = project();
+    let notes = dir.path().join("notes.txt");
+    app.open(&notes).unwrap();
+    start(&mut app);
+    send(&mut app, "please edit the notes");
+    let grid = until_shown(&mut app, "Fake ACP wants to edit notes.txt");
+    let editor = (app.editors.iter_mut())
+        .find(|e| e.buffer.path() == Some(notes.as_path()))
+        .expect("notes.txt open");
+    editor.set_all_text("remember the milk and bread\n");
+    let (x, y) = place_of(&grid, "Allow");
+    press(&mut app, x + 1, y);
+    until_shown(&mut app, "Done.");
+    for _ in 0..5 {
+        app.poll();
+        app.handle(Event::Tick);
+    }
+    let editor = (app.editors.iter())
+        .find(|e| e.buffer.path() == Some(notes.as_path()))
+        .expect("notes.txt still open");
+    assert_eq!(editor.buffer.text(), "remember the milk and bread\n");
+    assert_eq!(fs::read_to_string(&notes).unwrap(), "remember the milk\n");
+}
+
 /// An ACP agent's permission isn't answered from its Notifications row in 0.39.2
 /// (`above::LISTS_ANSWER`): an Answer naming it, as a window of before would send, leaves the
 /// file; the row's Open shows the tab, whose card answers it.

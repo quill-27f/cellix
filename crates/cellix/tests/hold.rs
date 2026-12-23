@@ -2,6 +2,9 @@
 //! Windows has no host yet.
 #![cfg(unix)]
 
+#[path = "../src/test_program.rs"]
+mod test_program;
+
 use std::io::Write;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, channel};
@@ -847,10 +850,8 @@ fn a_late_watcher_and_a_socket_probe_cannot_consume_the_final_line() {
 
 /// A program that runs `body` as a shell script, in `dir`.
 fn script(dir: &Path, name: &str, body: &str) -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let path = dir.join(name);
-    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_program::write_program(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
     path
 }
 
@@ -2178,3 +2179,8 @@ fn nothing_goes_through_a_link_anywhere_below_the_cache() {
         "another's host was told something"
     );
 }
+
+// Every test build stands in a home of its own (#166).
+#[cfg(test)]
+#[path = "../../test_env.rs"]
+mod test_env;

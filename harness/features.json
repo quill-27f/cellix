@@ -13153,6 +13153,35 @@
     "passes": true
   },
   {
+    "id": "browser-handoff-keeps-who-asked",
+    "milestone": 17,
+    "title": "An agent's page that failed in the terminal browser still asks the person when its card sends it to Desktop, or retries it",
+    "test": "an_agents_failed_page_sent_to_desktop_from_its_card_still_asks",
+    "passes": true
+  },
+  {
+    "id": "browser-retry-keeps-who-asked",
+    "milestone": 17,
+    "title": "Retry on an agent's failed page keeps the agent that asked; the person's own page has none",
+    "test": "retrying_an_agents_failed_page_keeps_who_asked",
+    "passes": true
+  },
+  {
+    "id": "browser-own-failed-page-has-no-asker",
+    "milestone": 17,
+    "title": "A page the person opened has no asker after it fails, so nothing asks",
+    "test": "a_page_the_person_opened_has_no_asker_after_it_fails",
+    "passes": true
+  },
+  {
+    "id": "desktop-browser-window-names-the-asker",
+    "milestone": 17,
+    "title": "Desktop's --browser window takes the agent that asked for the page",
+    "test": "a_page_handed_to_a_new_window_names_the_agent_that_asked_for_it",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
     "id": "desktop-browser-handoff",
     "milestone": 16,
     "title": "Open the terminal’s page in a new Mac window and preserve the main window’s saved tabs",
@@ -15767,6 +15796,27 @@
     "passes": true
   },
   {
+    "id": "research-figures-in-a-state-window",
+    "milestone": 17,
+    "title": "A state window's Compass asks once for a research paper's figures as its Research view shows them (1.43), and draws each the server sends as the bitmap it names at its size in cells; on cells, or before it comes, the caption and Open",
+    "test": "a_research_papers_figures_are_asked_for_once_and_drawn_as_the_server_sent_them",
+    "passes": true
+  },
+  {
+    "id": "research-figures-decoded-for-a-state-windows-cell",
+    "milestone": 17,
+    "title": "The server decodes a research paper's figures for the asking state window's own cell, off its loop, and sends each bitmap before the batch whose Compass names it (1.43); a project it doesn't track is refused and a window on cells is sent none",
+    "test": "a_state_window_is_sent_a_research_papers_figures_decoded_for_its_cell",
+    "passes": true
+  },
+  {
+    "id": "branch-shown-alike-in-explorer-and-source-control",
+    "milestone": 17,
+    "title": "Source Control's heading shows the branch as the Explorer's does: the mark, the name and the chevron the same distance after its title, painted and on cells, and a press on it opens the branch list (to-do 155)",
+    "test": "the_branch_shows_the_same_in_the_explorers_and_source_controls_headings",
+    "passes": true
+  },
+  {
     "id": "state-pane-current-line",
     "milestone": 17,
     "title": "A state window's editor marks the caret's line on the current-line ground and emphasises its number, while it has the keyboard",
@@ -16952,6 +17002,1059 @@
     "milestone": 17,
     "title": "A command with a tab inside shows it as a mark and its card takes Allow (0.39.2)",
     "test": "a_command_with_a_tab_inside_shows_it_and_takes_allow",
+    "passes": true
+  },
+  {
+    "id": "state-brackets-close",
+    "milestone": 17,
+    "title": "In a state window a typed bracket or quote is closed, wraps a selection, steps over a closing one already there, and Backspace takes an empty pair, as on frames (#134)",
+    "test": "brackets_and_quotes_close_wrap_and_step_over_as_typed",
+    "passes": true
+  },
+  {
+    "id": "state-harness-keeps-rows-under-the-app",
+    "milestone": 17,
+    "title": "On the App suite's state route the window draws into the App's rows of a taller grid and leaves the rest, as the workspaces draw their bar under the App (#134)",
+    "test": "an_app_on_the_state_route_draws_only_its_own_rows_of_a_taller_grid",
+    "passes": true
+  },
+  {
+    "id": "state-harness-runs-through-the-window",
+    "milestone": 17,
+    "title": "On the App suite's state route a test's app.run is done by the window as a person's command is, failing where the window can't; the test reads the window's selection and copies (#134)",
+    "test": "an_app_tests_command_takes_the_windows_own_path_on_the_state_route",
+    "passes": true
+  },
+  {
+    "id": "state-harness-attaches-current",
+    "milestone": 17,
+    "title": "The App suite's state route attaches its window as one of this version, with every minor's surfaces, through the same Link::for_minor the server uses at a client's hello (#134)",
+    "test": "the_app_suites_state_route_attaches_as_a_window_of_this_version",
+    "passes": true
+  },
+  {
+    "id": "settings-rows-as-painted-state",
+    "milestone": 17,
+    "title": "A Settings press naming a row by place in a state window acts only on the row painted there, checked by the server against the live list (wire 1.43, #134)",
+    "test": "a_layouts_delete_in_a_state_window_acts_on_the_layout_it_painted",
+    "passes": true
+  },
+  {
+    "id": "settings-rows-older-window",
+    "milestone": 17,
+    "title": "A state window before 1.43 has its Settings presses that name a row by place refused, and the rest taken (#134)",
+    "test": "a_window_before_checked_rows_has_its_row_presses_refused",
+    "passes": true
+  },
+  {
+    "id": "settings-rows-as-painted-frames",
+    "milestone": 17,
+    "title": "On the frame route a layout's Delete acts on the layout its page drew there, not the one that has moved into its place (#134)",
+    "test": "a_layouts_delete_acts_on_the_layout_painted_there",
+    "passes": true
+  },
+  {
+    "id": "settings-default-agent-as-painted",
+    "milestone": 17,
+    "title": "Default agent's pick of the person's runners acts on the runner painted there (#134)",
+    "test": "a_default_agent_pick_acts_on_the_runner_painted_there",
+    "passes": true
+  },
+  {
+    "id": "settings-install-as-painted",
+    "milestone": 17,
+    "title": "A language server's Install acts only while the machine still lacks it, as painted (#134)",
+    "test": "install_acts_on_the_server_as_painted",
+    "passes": true
+  },
+  {
+    "id": "settings-rows-older-workspace",
+    "milestone": 17,
+    "title": "A state window of 1.43 on an older workspace sends no Settings press that names a row by place and says to restart the workspace (#134)",
+    "test": "a_window_on_an_older_workspace_sends_no_row_press_and_says_what_to_do",
+    "passes": true
+  },
+  {
+    "id": "settings-layout-delete-asks",
+    "milestone": 17,
+    "title": "A saved layout's Delete asks first, naming it, and deletes it by name; Cancel keeps it (#134)",
+    "test": "layout_settings_rename_delete_and_start_new_workspaces",
+    "passes": true
+  },
+  {
+    "id": "fix-acts-on-the-file-as-offered",
+    "milestone": 17,
+    "title": "A spelling fix from a word's menu does nothing once the file changed since the menu opened, and says so (#134)",
+    "test": "a_spelling_fix_does_nothing_once_the_file_changed_under_its_menu",
+    "passes": true
+  },
+  {
+    "id": "quick-fix-acts-on-the-file-as-asked",
+    "milestone": 17,
+    "title": "A language server's fix does nothing once the file changed since the fixes were asked for, and says so (#134)",
+    "test": "a_quick_fix_does_nothing_once_the_file_changed_since_it_was_asked_for",
+    "passes": true
+  },
+  {
+    "id": "tab-menu-keeps-its-tab",
+    "milestone": 17,
+    "title": "A file tab's Close and Close Others act on the tab the menu was opened on after another window closed one before it (#134)",
+    "test": "a_tabs_menu_closes_the_tab_it_was_opened_on_after_another_closes",
+    "passes": true
+  },
+  {
+    "id": "pane-tab-menu-keeps-its-tab",
+    "milestone": 17,
+    "title": "A side pane tab's menu and its Rename act on the tab they were opened on after a tab before it closed (#134)",
+    "test": "a_tabs_menu_and_its_rename_keep_to_their_tab_when_one_before_it_closes",
+    "passes": true
+  },
+  {
+    "id": "reply-edit-delete-keep-their-reply",
+    "milestone": 17,
+    "title": "A reply's Delete question and its Edit save act on that reply after one before it went (#134)",
+    "test": "a_replys_delete_and_edit_keep_to_their_reply_when_one_before_it_goes",
+    "passes": true
+  },
+  {
+    "id": "remove-agent-by-name",
+    "milestone": 17,
+    "title": "Remove on one of your agents removes the agent its question named, after another was removed meanwhile (#134)",
+    "test": "remove_agent_removes_the_agent_it_asked_about",
+    "passes": true
+  },
+  {
+    "id": "layout-rename-by-name",
+    "milestone": 17,
+    "title": "A saved layout's Rename names the layout it asked for, after another window deleted one before it (#134)",
+    "test": "a_layouts_rename_names_the_layout_it_asked_for",
+    "passes": true
+  },
+  {
+    "id": "state-word-and-end-moves",
+    "milestone": 17,
+    "title": "Ctrl+Left and Right go by word and Ctrl+Home and End to the ends in a state window, Shift selecting (#134)",
+    "test": "ctrl_arrows_go_by_word_and_ctrl_home_and_end_to_the_ends",
+    "passes": true
+  },
+  {
+    "id": "test-builds-stand-in-a-home",
+    "milestone": 17,
+    "title": "Every test build stands in a home, cache and data folder of its own, so no test reaches the person's own Cellix or plugins (#166)",
+    "test": "every_test_build_stands_in_a_home_of_its_own",
+    "passes": true
+  },
+  {
+    "id": "stand-in-programs-never-busy",
+    "milestone": 17,
+    "title": "A stand-in program a test writes or copies and then runs is never \"Text file busy\" on Linux: no handle to it is ever open for writing in the test process (0.40, #160)",
+    "test": "a_program_written_here_starts_while_other_threads_start_theirs",
+    "passes": true
+  },
+  {
+    "id": "foot-chips-one-height",
+    "milestone": 17,
+    "title": "Every chip in the window's foot is one height where a row has room: the workspaces' tiles and New Workspace as tall as the status bar's items at its right end, 44 px on Desktop's rows in a foot of two rows, and (0.12, 0.88) of the row in a foot of one, the window's last, so no chip stands within 6 px of its foot (0.40, #159)",
+    "test": "every_chip_in_the_foot_is_one_height",
+    "passes": true
+  },
+  {
+    "id": "site-question-origin-apart-rows-close",
+    "milestone": 17,
+    "title": "A site's question sets its origin apart, in the words' colour with a row of space under it, and its two rows of buttons stand half a row apart where a row has room (0.40, #162)",
+    "test": "a_sites_question_sets_its_origin_apart_and_keeps_its_button_rows_close",
+    "passes": true
+  },
+  {
+    "id": "harness-approval-lasts-across-restart",
+    "milestone": 22,
+    "title": "A harness approval lasts across a Mac restart that gives its folder's disk another number (#163)",
+    "test": "an_approval_lasts_across_a_restart_that_changes_the_device",
+    "passes": true
+  },
+  {
+    "id": "harness-approval-from-before-restart-refused",
+    "milestone": 22,
+    "title": "An approval recorded before #163, read after a restart, is refused with the way out: set it aside, then approve again (#163)",
+    "test": "a_record_from_before_a_restart_is_refused_with_the_way_out",
+    "passes": true
+  },
+  {
+    "id": "harness-replaced-folder-refused",
+    "milestone": 22,
+    "title": "A folder replaced since its approval, or another disk's, is refused even where its device and inode match (#163)",
+    "test": "a_replaced_folder_is_refused",
+    "passes": true
+  },
+  {
+    "id": "harness-one-folder-rule",
+    "milestone": 22,
+    "title": "One rule tells a folder from another for every record that names one by device and inode (#163, for #107)",
+    "test": "one_rule_serves_every_record_that_names_a_folder",
+    "passes": true
+  },
+  {
+    "id": "input-trace-shows-where-a-key-went",
+    "milestone": 17,
+    "title": "A headless PTY script that fails shows where its input went, hop by hop, from Cellix's own input trace",
+    "test": "a_failing_headless_script_shows_where_its_input_went",
+    "passes": true
+  },
+  {
+    "id": "input-trace-never-records-typing",
+    "milestone": 17,
+    "title": "The input trace never records what was typed or pasted, only kinds, lengths and named keys",
+    "test": "the_trace_says_no_typed_or_pasted_words",
+    "passes": true
+  },
+  {
+    "id": "input-trace-file-private",
+    "milestone": 17,
+    "title": "The input trace's file is the person's alone and never written through a link",
+    "test": "the_trace_file_is_private_and_never_a_link",
+    "passes": true
+  },
+  {
+    "id": "input-trace-names-kinds-without-formatting",
+    "milestone": 17,
+    "title": "The input trace names a message's kind without formatting what it carries",
+    "test": "a_message_s_kind_is_named_without_formatting_what_it_carries",
+    "passes": true
+  },
+  {
+    "id": "input-trace-never-waits-on-a-pipe",
+    "milestone": 17,
+    "title": "The input trace refuses a pipe at once rather than wait on it, and makes a file already there the person's alone",
+    "test": "the_trace_never_waits_on_a_pipe_and_keeps_an_old_file_private",
+    "passes": true
+  },
+  {
+    "id": "input-trace-stays-out-of-shells",
+    "milestone": 17,
+    "title": "A shell Cellix starts doesn't see the input trace's variable, and the server it starts still traces",
+    "test": "a_shell_cellix_starts_never_writes_into_its_trace",
+    "passes": true
+  },
+  {
+    "id": "commit-takes-what-review-showed",
+    "milestone": 17,
+    "title": "Commit in Review commits what it showed as staged, or nothing and keeps the message (0.40, #193)",
+    "test": "commit_takes_what_review_showed_staged_or_nothing",
+    "passes": true
+  },
+  {
+    "id": "commit-asks-nothing-once-staged-changed",
+    "milestone": 17,
+    "title": "Commit asks nothing when what's staged changed since Review showed it (0.40, #193)",
+    "test": "commit_asks_nothing_when_what_is_staged_changed_since_it_was_shown",
+    "passes": true
+  },
+  {
+    "id": "harness-refused-approval-told",
+    "milestone": 22,
+    "title": "The harness page and Give tell an approval that can't be used from none, and say why (#163)",
+    "test": "a_refused_approval_is_told_from_none_on_the_page_and_in_give",
+    "passes": true
+  },
+  {
+    "id": "reaped-git-never-signalled",
+    "milestone": 17,
+    "title": "A git cellix-review has reaped leaves the list its helpers are ended from in the same hold, so ending them never signals a number that may be another's (#187)",
+    "test": "helpers_ended_as_a_git_is_reaped_never_signal_its_number",
+    "passes": true
+  },
+  {
+    "id": "last-window-lets-the-workspace-go",
+    "milestone": 17,
+    "title": "Quitting the last window on a workspace with nothing running asks nothing and lets it go on: the server keeps the unsaved edits, and a server started after has them back with Undo going on past them",
+    "test": "the_last_window_lets_the_workspace_go_with_its_edits_and_their_undo",
+    "passes": true
+  },
+  {
+    "id": "kept-edits-keep-their-undo",
+    "milestone": 17,
+    "title": "A file's undo and redo are kept beside its unsaved text and put back over the file read from disk, only where every step still fits it",
+    "test": "history_kept_as_json_undoes_past_where_a_restored_buffer_starts",
+    "passes": true
+  },
+  {
+    "id": "pty-last-window-quit-keeps-undo",
+    "milestone": 17,
+    "title": "The real binary: Ctrl+Q in the last terminal window asks nothing, the idle server ends by itself, and the next window has the edit back with Undo past where it was saved",
+    "test": "pty_quitting_the_last_window_keeps_unsaved_edits_and_undo_without_asking",
+    "passes": true
+  },
+  {
+    "id": "desktop-close-asks-only-where-something-ends",
+    "milestone": 17,
+    "title": "Desktop asks before closing only where something would end: a shell, or the last window on a workspace with agents or jobs running; a workspace with other windows or nothing running closes quietly",
+    "test": "closing_asks_only_where_something_would_end",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-machine-servers",
+    "milestone": 17,
+    "title": "A machine's page lists its running workspace servers with windows, agents, memory and CPU, with Restart, and Stop that says first what it would end, which Cancel takes back",
+    "test": "a_machines_page_lists_its_servers_and_stops_one_only_after_saying_what_ends",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-server-listing-reads-past-an-install",
+    "milestone": 17,
+    "title": "The servers listing reads past what an install printed and takes a listing from an older server that leaves facts out",
+    "test": "a_listing_reads_past_an_install_and_tolerates_an_older_server",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-remote-server-command-quoted",
+    "milestone": 17,
+    "title": "Desktop's cellix server command for another machine quotes the folder and refuses a CLI from before cellix server",
+    "test": "a_remote_server_command_quotes_the_folder_and_refuses_an_old_cli",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "unsaved-edits-kept-only-once-on-disk",
+    "milestone": 17,
+    "title": "Unsaved edits whose write fails keep the server and the quit's question, and are written once the disk takes them",
+    "test": "edits_that_couldnt_be_written_keep_the_server_and_the_question",
+    "passes": true
+  },
+  {
+    "id": "two-quits-at-once-keep-the-edits",
+    "milestone": 17,
+    "title": "Two windows quitting at once leave the last to keep the edits on disk",
+    "test": "two_windows_quitting_at_once_keep_the_edits_on_disk",
+    "passes": true
+  },
+  {
+    "id": "two-quits-at-once-with-a-job-ask",
+    "milestone": 17,
+    "title": "Two windows quitting at once while a job runs leave the last to ask about it",
+    "test": "two_windows_quitting_at_once_with_a_job_leave_the_last_to_ask",
+    "passes": true
+  },
+  {
+    "id": "kept-edits-belong-to-their-editor",
+    "milestone": 17,
+    "title": "Edits in a file closed without saving and opened again are kept, not the ones thrown away",
+    "test": "an_edit_in_a_file_opened_again_is_kept_not_the_one_thrown_away",
+    "passes": true
+  },
+  {
+    "id": "old-server-never-writes-over-newer",
+    "milestone": 17,
+    "title": "A server that let its folder go never writes its tabs and edits over a newer server's",
+    "test": "an_old_server_never_writes_over_a_newer_ones_edits",
+    "passes": true
+  },
+  {
+    "id": "kept-write-never-follows-a-link",
+    "milestone": 17,
+    "title": "Keeping the edits never writes through a link left beside state.json",
+    "test": "a_write_never_follows_a_link_left_beside_it",
+    "passes": true
+  },
+  {
+    "id": "kept-conflict-survives-restarts",
+    "milestone": 17,
+    "title": "A change on disk under kept edits stays a conflict across restarts, and Save asks first",
+    "test": "a_change_on_disk_under_kept_edits_stays_a_conflict_across_restarts",
+    "passes": true
+  },
+  {
+    "id": "kept-edits-of-a-gone-file-wait",
+    "milestone": 17,
+    "title": "Edits to a file moved away are kept aside until it's back, and the tab in front stays",
+    "test": "edits_to_a_file_moved_away_are_kept_until_it_comes_back",
+    "passes": true
+  },
+  {
+    "id": "kept-record-never-in-another-tab",
+    "milestone": 17,
+    "title": "A kept file that opens no tab of its own never puts its edits in another",
+    "test": "a_kept_record_that_opens_no_tab_of_its_own_never_lands_in_another",
+    "passes": true
+  },
+  {
+    "id": "one-bad-history-spares-the-rest",
+    "milestone": 17,
+    "title": "One file's unreadable Undo leaves its text and every other file's edits and Undo",
+    "test": "one_unreadable_history_never_takes_the_other_files_edits",
+    "passes": true
+  },
+  {
+    "id": "unreadable-state-copied-first",
+    "milestone": 17,
+    "title": "A state.json that can't be read is copied aside before anything is written over it",
+    "test": "a_kept_state_that_cant_be_read_is_copied_before_its_written_over",
+    "passes": true
+  },
+  {
+    "id": "kept-history-checked-both-ways",
+    "milestone": 17,
+    "title": "A kept Undo with a step out of place is refused, whichever way it goes, without a panic",
+    "test": "a_kept_history_with_a_step_out_of_place_is_refused_whichever_way_it_goes",
+    "passes": true
+  },
+  {
+    "id": "kept-branched-history-comes-back",
+    "milestone": 17,
+    "title": "A kept Undo that branched past its save comes back",
+    "test": "a_history_that_branched_past_its_save_comes_back",
+    "passes": true
+  },
+  {
+    "id": "server-stop-ends-only-what-was-listed",
+    "milestone": 17,
+    "title": "cellix server ls lists what stop ends from the server, and stop --expect ends nothing that wasn't listed, checked by the server itself",
+    "test": "server_stop_ends_only_what_was_listed",
+    "passes": true
+  },
+  {
+    "id": "desktop-stop-holds-while-as-shown",
+    "milestone": 17,
+    "title": "Desktop's Stop waiting for its second press holds only while its server is as shown",
+    "test": "a_stop_waiting_to_be_confirmed_holds_only_while_its_server_is_as_shown",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "quit-stop-cleared-by-cancel",
+    "milestone": 17,
+    "title": "A Stop chosen in a quit and then cancelled is asked about again at the next quit",
+    "test": "a_stop_then_cancelled_is_asked_again_at_the_next_quit",
+    "passes": true
+  },
+  {
+    "id": "quit-stop-checked-at-save",
+    "milestone": 17,
+    "title": "A job or window come while the save question was open is asked about before Save quits",
+    "test": "what_changed_while_the_save_question_was_open_is_asked_about",
+    "passes": true
+  },
+  {
+    "id": "release-writes-again",
+    "milestone": 17,
+    "title": "A window letting go, or a server asked to end, writes the edits again whatever a tick wrote before",
+    "test": "letting_go_writes_the_edits_again_whatever_was_written_before",
+    "passes": true
+  },
+  {
+    "id": "loading-tab-keeps-question",
+    "milestone": 17,
+    "title": "A tab still loading can't be kept whole: the window keeps its question and the server stays",
+    "test": "a_file_still_loading_keeps_the_question",
+    "passes": true
+  },
+  {
+    "id": "let-go-latched",
+    "milestone": 17,
+    "title": "A window that let go stays let go until it's gone, and what it sends after changes nothing",
+    "test": "a_window_let_go_stays_let_go_until_its_gone",
+    "passes": true
+  },
+  {
+    "id": "step-down-keeps-own-work",
+    "milestone": 17,
+    "title": "A step-down that keeps sessions refuses, naming them, while work runs in the server itself",
+    "test": "a_step_down_never_ends_work_that_runs_in_the_server_itself",
+    "passes": true
+  },
+  {
+    "id": "wait-editor-never-writes-state",
+    "milestone": 17,
+    "title": "An editor for another program never writes the folder's kept edits",
+    "test": "an_editor_for_another_program_never_writes_the_folders_kept_edits",
+    "passes": true
+  },
+  {
+    "id": "unreadable-state-never-overwritten",
+    "milestone": 17,
+    "title": "Kept edits that can't be read are never written over, and edits made meanwhile aren't said to be kept",
+    "test": "a_kept_state_that_cant_be_read_is_never_written_over",
+    "passes": true
+  },
+  {
+    "id": "state-told-apart-by-writer",
+    "milestone": 17,
+    "title": "Copies of the kept edits are told apart by which wrote them, so one started from nothing never has its copy written over by another",
+    "test": "kept_states_are_told_apart_by_who_wrote_them",
+    "passes": true
+  },
+  {
+    "id": "post-rename-failure-carries-on",
+    "milestone": 17,
+    "title": "A write that failed after its rename is carried on from, not taken for another server's",
+    "test": "a_write_that_failed_after_its_rename_is_carried_on_from",
+    "passes": true
+  },
+  {
+    "id": "kept-edits-own-folder-and-file",
+    "milestone": 17,
+    "title": "Kept edits are put back only in their own folder and the file their record names",
+    "test": "kept_edits_are_put_back_only_in_their_own_folder_and_file",
+    "passes": true
+  },
+  {
+    "id": "state-never-through-links",
+    "milestone": 17,
+    "title": "Kept edits are never read or written through a linked folder or file",
+    "test": "a_linked_folder_or_file_is_never_read_or_written_through",
+    "passes": true
+  },
+  {
+    "id": "failed-reload-keeps-conflict",
+    "milestone": 17,
+    "title": "A Reload that fails leaves the conflict, so Save still asks",
+    "test": "a_failed_reload_leaves_the_conflict",
+    "passes": true
+  },
+  {
+    "id": "stop-consent-as-drawn",
+    "milestone": 17,
+    "title": "A Stop agreed to covers what the question showed when it was drawn",
+    "test": "a_stop_agreed_to_covers_only_what_the_question_showed",
+    "passes": true
+  },
+  {
+    "id": "stop-checked-and-said",
+    "milestone": 17,
+    "title": "A stop naming what it ends goes only to a server that checks it, and only a goodbye counts as stopped",
+    "test": "a_stop_goes_only_where_its_checked_and_only_a_goodbye_is_gone",
+    "passes": true
+  },
+  {
+    "id": "refusing-server-not-forced",
+    "milestone": 17,
+    "title": "A server that answers and says why it stays is never ended by force",
+    "test": "a_server_that_answers_and_stays_is_not_ended",
+    "passes": true
+  },
+  {
+    "id": "desktop-shows-refusal",
+    "milestone": 17,
+    "title": "Desktop shows why a restart or stop didn't happen, in the server's own words",
+    "test": "a_refusal_is_said_in_the_servers_own_words",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "server-never-ends-unkept",
+    "milestone": 17,
+    "title": "The server never ends while unsaved edits can't be put on disk, whether its route lets go, its folder goes or it's signalled, and ends once they are",
+    "test": "a_server_never_ends_with_edits_it_couldnt_keep",
+    "passes": true
+  },
+  {
+    "id": "retire-leaves-refusing-server",
+    "milestone": 17,
+    "title": "An outdated process that refused to step down, or didn't answer, is left running; only a broker from before servers is signalled",
+    "test": "a_server_that_stays_is_never_signalled_away",
+    "passes": true
+  },
+  {
+    "id": "failed-write-retried",
+    "milestone": 17,
+    "title": "A failed write of the kept edits is tried again by every tick until one is on disk, and they aren't said to be kept before",
+    "test": "a_failed_write_is_tried_again_until_one_is_on_disk",
+    "passes": true
+  },
+  {
+    "id": "unconfirmed-write-known-again",
+    "milestone": 17,
+    "title": "A write that couldn't be read back after its rename is known for this one's own the next time",
+    "test": "a_write_unconfirmed_after_its_rename_is_known_again_as_its_own",
+    "passes": true
+  },
+  {
+    "id": "kept-edits-own-folder-identity",
+    "milestone": 17,
+    "title": "Kept edits go back only to the folder they were made in, by its identity when it was opened, never to one put in its place or named by a damaged copy",
+    "test": "kept_edits_go_back_only_to_the_folder_they_were_made_in",
+    "passes": true
+  },
+  {
+    "id": "desktop-stop-shown",
+    "milestone": 17,
+    "title": "A Stop chosen in Desktop ends only what its dialog showed: a job or window come since makes it refused, and one that names nothing asks",
+    "test": "a_stop_from_desktop_ends_only_what_it_showed",
+    "passes": true
+  },
+  {
+    "id": "desktop-press-answers-drawn-list",
+    "milestone": 17,
+    "title": "A Stop or Keep Running pressed in Desktop's close question answers the list it was pressed on: one that changed in the update taking the press is drawn and asked again, never stopped by that press",
+    "test": "a_press_answers_only_the_list_already_drawn",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "task-called-browser-is-a-task",
+    "milestone": 17,
+    "title": "A task called \"Browser\" opens beside the side pane's browser, keeps its name where the pane's programs are listed for Stop and Quit, and running either again replaces only itself: only how a tab was started makes it the browser",
+    "test": "a_task_called_browser_opens_beside_the_browser_and_keeps_its_name",
+    "passes": true
+  },
+  {
+    "id": "desktop-system-quit-asks-for-named-unkept",
+    "milestone": 17,
+    "title": "A quit from the system asks a person, and tells the system no, where a workspace would stop what it named without keeping it, as a prompt shell with no host; a workspace naming nothing ends unasked",
+    "test": "a_system_quit_asks_before_stopping_an_unhosted_shell_it_named",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "older-cellix-copy-never-written-over",
+    "milestone": 17,
+    "title": "A kept state.json with no id, as an older Cellix writes, is never written over unread: one written where there was none, or changed since it was read, stays and this one's edits go beside it; one unchanged since it was read is written over",
+    "test": "a_copy_an_older_cellix_wrote_is_never_written_over_unread",
+    "passes": true
+  },
+  {
+    "id": "kept-beside-said-when-folder-opens",
+    "milestone": 17,
+    "title": "Tabs and edits kept beside another Cellix's copy (state.ours-*.json) are said each time the folder opens, until they're moved, so a window that went before drawing doesn't leave them unknown",
+    "test": "edits_kept_beside_another_copy_are_said_when_the_folder_opens",
+    "passes": true
+  },
+  {
+    "id": "inproc-server-writes-when-its-terminal-goes",
+    "milestone": 17,
+    "title": "A terminal whose workspace's server runs in it (CELLIX_SERVER=inproc) has that server write its unsaved edits as it goes, even where the server refused to end for a program of its own, and says a write that failed",
+    "test": "an_in_process_server_writes_its_edits_when_its_terminal_goes",
+    "passes": true
+  },
+  {
+    "id": "desktop-question-names-what-ends",
+    "milestone": 17,
+    "title": "Desktop's Stop and Quit names every program it ends and carries their token; a system quit asks rather than stop what can't be kept",
+    "test": "desktop_stops_only_what_its_question_named",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "stop-dropped-when-changed",
+    "milestone": 17,
+    "title": "A Stop agreed to is dropped, never carried out, when what runs changed since, even with nothing busy",
+    "test": "a_stop_agreed_to_is_dropped_when_what_runs_changed_though_nothing_is_busy",
+    "passes": true
+  },
+  {
+    "id": "stop-must-name-what-ends",
+    "milestone": 17,
+    "title": "A stop that doesn't name what it ends ends nothing: the server says so and stays",
+    "test": "a_stop_that_names_nothing_ends_nothing",
+    "passes": true
+  },
+  {
+    "id": "served-quit-unkept-stops-nothing",
+    "milestone": 17,
+    "title": "A server's window whose quit can't put what it leaves on disk stops nothing and stays, saying so",
+    "test": "a_served_quit_whose_write_fails_stops_nothing",
+    "passes": true
+  },
+  {
+    "id": "stop-spares-what-came-after",
+    "milestone": 17,
+    "title": "A Stop never stops what came after it was agreed, such as an agent the route joined",
+    "test": "a_stop_never_stops_what_came_after_it_was_agreed",
+    "passes": true
+  },
+  {
+    "id": "stop-unkept-stops-nothing",
+    "milestone": 17,
+    "title": "A Stop whose workspace can't be written stops nothing and is let go, not tried again unasked",
+    "test": "a_stop_that_cant_keep_the_workspace_stops_nothing_and_is_let_go",
+    "passes": true
+  },
+  {
+    "id": "cli-stop-question-windows",
+    "milestone": 17,
+    "title": "The CLI's question before a stop names the windows it closes, and is asked for a server with windows alone",
+    "test": "the_stop_question_names_the_windows_too",
+    "passes": true
+  },
+  {
+    "id": "no-edit-after-quit",
+    "milestone": 17,
+    "title": "An edit sent after a window's quit, by the state route as by keys, is never made",
+    "test": "an_edit_sent_after_a_quit_is_never_made",
+    "passes": true
+  },
+  {
+    "id": "kept-state-pipe-never-waited",
+    "milestone": 17,
+    "title": "A pipe or device in place of the kept state is never waited on or read as it",
+    "test": "a_pipe_in_place_of_the_kept_state_is_never_waited_on",
+    "passes": true
+  },
+  {
+    "id": "stop-token-names-server-and-windows",
+    "milestone": 17,
+    "title": "A Stop's token names its server and the windows elsewhere by who they are: a server started again with the same jobs and counts, or a window replaced at the same count, gives another token",
+    "test": "a_stop_token_never_stands_for_another_server_or_window",
+    "passes": true
+  },
+  {
+    "id": "broker-names-windows-by-id",
+    "milestone": 17,
+    "title": "A broker names the windows it counts by its own start and their ids, the same windows the same name, one replaced or another broker's another",
+    "test": "windows_are_named_by_who_they_are_not_how_many",
+    "passes": true
+  },
+  {
+    "id": "stop-unknown-windows-asks-again",
+    "milestone": 17,
+    "title": "A Stop whose windows elsewhere can't be told, as a broker there that doesn't answer in time twice, is never quit for nor let go unsaid: the question comes back saying the other windows couldn't be checked, and chosen again, knowing, it stops",
+    "test": "a_stop_whose_windows_cant_be_told_is_asked_again_saying_so",
+    "passes": true
+  },
+  {
+    "id": "stop-changed-windows-asks-again",
+    "milestone": 17,
+    "title": "A Stop whose windows changed since it was shown is asked again saying so: a terminal's question comes back, and Desktop's quit's answer carries why for its dialog",
+    "test": "a_stop_whose_windows_changed_is_asked_again_saying_so",
+    "passes": true
+  },
+  {
+    "id": "stop-lapse-asks-again",
+    "milestone": 17,
+    "title": "A Stop agreed to that lapses while the save question is open, as a window came or the windows can't be told, is asked again saying why, never quit for nor said only in the status line",
+    "test": "a_stop_that_lapses_is_asked_again_saying_why",
+    "passes": true
+  },
+  {
+    "id": "desktop-stop-let-go-asks-again",
+    "milestone": 17,
+    "title": "A Stop its server let go brings Desktop's close question back with the reason, asked whatever runs; a plain Cancelled from a server before 1.34 closes the question as before",
+    "test": "a_stop_its_server_let_go_asks_again_saying_why",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "route-windows-read-in-process",
+    "milestone": 17,
+    "title": "A server reads the windows showing its workspace in its own process, the same as its route answers over the socket, never asking its own socket",
+    "test": "a_server_reads_its_windows_as_its_route_answers_them",
+    "passes": true
+  },
+  {
+    "id": "stop-whatever-runs-by-the-persons-word",
+    "milestone": 17,
+    "title": "A server that can't count what a stop would end is stopped with whatever runs on the person's word, only by the key this machine's CLI leaves, and says what it ended; a window's guess is refused",
+    "test": "a_stop_agreed_to_whatever_runs_ends_a_server_that_cant_count",
+    "passes": true
+  },
+  {
+    "id": "server-stop-never-a-dead-end",
+    "milestone": 17,
+    "title": "cellix server stop of a server that can't say what it would end asks for --yes, never says to restart it, and with --yes stops it and names what it ended",
+    "test": "server_stop_of_a_server_that_cant_count_takes_the_persons_word",
+    "passes": true
+  },
+  {
+    "id": "server-checks-stop-in-process",
+    "milestone": 17,
+    "title": "A server checks a stop against what it would end by reading its route in its own process, never its own socket; one that can't tell stays and says so, never ending on a guess",
+    "test": "a_server_checks_a_stop_in_its_own_process_and_stays_when_it_cant_tell",
+    "passes": true
+  },
+  {
+    "id": "stop-question-says-unknown-windows",
+    "milestone": 17,
+    "title": "The first Quit with a job running, while the windows elsewhere can't be told, says so in its question from the one look it agrees by; a window come before the answer is asked about again",
+    "test": "a_quit_whose_windows_cant_be_told_says_so_from_its_one_look",
+    "passes": true
+  },
+  {
+    "id": "stop-change-seen-is-a-change",
+    "milestone": 17,
+    "title": "A change in what runs is said as a change though the windows elsewhere can't be told",
+    "test": "a_change_in_what_runs_is_said_as_one_whatever_couldnt_be_told",
+    "passes": true
+  },
+  {
+    "id": "keep-running-holds-through-save",
+    "milestone": 17,
+    "title": "A Keep Running agreed to holds through the save question whatever came since: it ends nothing, so it never asks again",
+    "test": "a_keep_running_holds_through_the_save_question",
+    "passes": true
+  },
+  {
+    "id": "desktop-stop-own-reason",
+    "milestone": 17,
+    "title": "Each Desktop Stop is told its own reason, never an earlier one's, and one taken while something is open in the workspace says so",
+    "test": "each_desktop_stop_is_told_its_own_reason",
+    "passes": true
+  },
+  {
+    "id": "stop-final-look-whole-scope",
+    "milestone": 17,
+    "title": "The last look before a Stop stops is at all it agreed to: a window come while the workspace was written leaves what runs running, and Desktop is told why",
+    "test": "a_stop_never_ends_work_a_window_came_to_show_while_it_was_written",
+    "passes": true
+  },
+  {
+    "id": "stop-with-joined-window-told",
+    "milestone": 17,
+    "title": "A Stop from Desktop that another window came to show the workspace before stops nothing and is told it runs on there, each Stop answered",
+    "test": "a_stop_another_window_came_before_is_told_it_runs_on",
+    "passes": true
+  },
+  {
+    "id": "refused-stop-held-for-older-cellix",
+    "milestone": 17,
+    "title": "A 0.39 Cellix refused a stop, or one of another major kept waiting, has its connection held open until it gives up or leaves, so it never takes the refusal for the server gone; a 0.38 one is let go at once",
+    "test": "a_refused_stop_never_reads_as_gone_to_an_older_cellix",
+    "passes": true
+  },
+  {
+    "id": "held-connection-goes-with-asker",
+    "milestone": 17,
+    "title": "A connection held for an older Cellix goes as soon as its asker leaves, over a real socket too",
+    "test": "a_held_connection_goes_when_its_asker_leaves",
+    "passes": true
+  },
+  {
+    "id": "todo-moves-under-another-or-top",
+    "milestone": 17,
+    "title": "A to-do moves under another or to the top, keeping one level: a move under a sub-task, of a parent under another or under itself is refused when written and passed over when read (0.40)",
+    "test": "a_to_do_moves_under_another_and_back_keeping_one_level",
+    "passes": true
+  },
+  {
+    "id": "todo-parent-cli",
+    "milestone": 17,
+    "title": "cellix todo parent N M|none moves a to-do under M or to the top, and refuses two levels, saying why (0.40)",
+    "test": "todo_parent_moves_a_to_do_under_another_or_to_the_top",
+    "passes": true
+  },
+  {
+    "id": "harness-set-aside-one-press",
+    "milestone": 22,
+    "title": "A refused approval is set aside from the Review with one press, then approved again (#163)",
+    "test": "a_refused_approval_is_set_aside_with_one_press_and_approved_again",
+    "passes": true
+  },
+  {
+    "id": "harness-set-aside-no-double-click",
+    "milestone": 22,
+    "title": "A double click never sets an approval aside: the second click lands where the question's Set aside appears (#163)",
+    "test": "a_double_click_never_sets_an_approval_aside",
+    "passes": true
+  },
+  {
+    "id": "harness-set-aside-armed",
+    "milestone": 22,
+    "title": "Set aside waits until its question has stood 300 ms, as other answers that lose something do (#163)",
+    "test": "set_aside_waits_until_its_question_has_stood",
+    "passes": true
+  },
+  {
+    "id": "harness-set-aside-not-by-reason-box",
+    "milestone": 22,
+    "title": "Enter in the box for why never sets an approval aside (#163)",
+    "test": "enter_in_the_box_for_why_never_sets_an_approval_aside",
+    "passes": true
+  },
+  {
+    "id": "discard-names-what-git-doesnt-keep",
+    "milestone": 17,
+    "title": "Discard names what git doesn't keep in an agent's worktree, and counts its commits and uncommitted changes (0.40, #194)",
+    "test": "a_discard_names_what_git_doesnt_keep",
+    "passes": true
+  },
+  {
+    "id": "discard-takes-nothing-new-since-asked",
+    "milestone": 17,
+    "title": "A commit, an edited file or a new file after Discard's question stops the discard and is said (0.40, #194)",
+    "test": "a_discard_takes_nothing_that_came_after_its_question",
+    "passes": true
+  },
+  {
+    "id": "discard-takes-nothing-written-as-stopped",
+    "milestone": 17,
+    "title": "What an agent writes as Discard stops it stops the discard and is said (0.40, #194)",
+    "test": "a_discard_takes_nothing_its_agent_wrote_as_it_stopped",
+    "passes": true
+  },
+  {
+    "id": "remove-worktree-names-what-git-doesnt-keep",
+    "milestone": 17,
+    "title": "Remove Worktree names what git doesn't keep there and takes nothing that came since its question (0.40, #194)",
+    "test": "removing_a_worktree_names_what_git_doesnt_keep_and_takes_nothing_new",
+    "passes": true
+  },
+  {
+    "id": "commit-all-takes-files-as-listed",
+    "milestone": 17,
+    "title": "Source Control's Commit All stages each file as it was listed, or commits nothing and keeps the message (0.40, #196)",
+    "test": "commit_all_takes_each_file_as_listed_or_nothing",
+    "passes": true
+  },
+  {
+    "id": "source-commit-takes-nothing-staged-since",
+    "milestone": 17,
+    "title": "Source Control's Commit commits nothing staged since it listed what's staged (0.40, #196)",
+    "test": "commit_takes_nothing_staged_since_source_control_listed_it",
+    "passes": true
+  },
+  {
+    "id": "commit-says-why-mid-merge",
+    "milestone": 17,
+    "title": "Mid-merge with conflicts Review's Commit says git's reason, as Source Control's does; an intent-to-add file doesn't stop it (0.40, #196)",
+    "test": "commit_says_why_while_a_merge_has_conflicts",
+    "passes": true
+  },
+  {
+    "id": "save-refuses-a-change-since-the-last-look",
+    "milestone": 17,
+    "title": "Save never writes over a change made on disk since the last look at the file: it checks the file as it writes and asks (#138)",
+    "test": "saving_never_erases_a_change_made_since_the_last_look",
+    "passes": true
+  },
+  {
+    "id": "save-sees-a-change-that-kept-its-time",
+    "milestone": 17,
+    "title": "Save sees a change that kept the file's length and modified time, by its inode and change time, and asks (#138)",
+    "test": "saving_never_erases_a_change_that_kept_its_time_and_length",
+    "passes": true
+  },
+  {
+    "id": "save-same-bytes-written-again",
+    "milestone": 17,
+    "title": "The same words written again are no change: Save writes over them without asking (#138)",
+    "test": "the_same_words_written_again_are_saved_over_without_asking",
+    "passes": true
+  },
+  {
+    "id": "overwrite-only-the-change-asked-about",
+    "milestone": 17,
+    "title": "Overwrite saves only over the file as its question found it; a change since is asked about again (#138)",
+    "test": "overwrite_covers_only_the_change_it_was_asked_about",
+    "passes": true
+  },
+  {
+    "id": "quit-save-stops-on-a-change-on-disk",
+    "milestone": 17,
+    "title": "Quitting with Save stops and asks when a file changed on disk since the last look (#138)",
+    "test": "quitting_with_save_never_erases_a_change_made_since_the_last_look",
+    "passes": true
+  },
+  {
+    "id": "save-asks-before-writing-a-deleted-file-back",
+    "milestone": 17,
+    "title": "Save asks before writing back a file deleted outside (#138)",
+    "test": "a_file_deleted_outside_is_not_saved_back_without_asking",
+    "passes": true
+  },
+  {
+    "id": "state-save-refuses-a-change-on-disk",
+    "milestone": 17,
+    "title": "A state window's Save never writes over a change made on disk since the last look (#138)",
+    "test": "a_state_windows_save_never_erases_a_change_made_since_the_last_look",
+    "passes": true
+  },
+  {
+    "id": "auto-save-never-erases-an-outside-change",
+    "milestone": 17,
+    "title": "Auto save never writes over a change made outside, marks it and asks nothing under the typing (#138)",
+    "test": "auto_save_never_erases_a_change_that_kept_its_time_and_length",
+    "passes": true
+  },
+  {
+    "id": "dialog-time-stops-while-hidden",
+    "milestone": 17,
+    "title": "A dialog's 300 ms doesn't run while the terminal is behind another window or tab: a key in the read that brings it back answers nothing that loses work (#138)",
+    "test": "a_dialogs_time_stops_while_the_terminal_is_hidden",
+    "passes": true
+  },
+  {
+    "id": "dialog-local-times-from-presenting",
+    "milestone": 17,
+    "title": "A local workspace's dialog is timed from when the window presented it, not when it was drawn (#138)",
+    "test": "a_local_workspaces_dialog_times_from_when_it_was_presented",
+    "passes": true
+  },
+  {
+    "id": "dialog-time-holds-back-only-losing-answers",
+    "milestone": 17,
+    "title": "The dialog's time holds back only an answer that loses work: a letter typed as the terminal comes back reaches the file at once, and Escape answers at once (#138)",
+    "test": "only_an_answer_that_loses_work_waits_for_the_dialogs_time",
+    "passes": true
+  },
+  {
+    "id": "dialog-answer-timed-by-read",
+    "milestone": 17,
+    "title": "An answer goes by how long its dialog had stood when its key was read from the system, not when it was sent (#138)",
+    "test": "an_answer_goes_by_when_its_key_was_read_not_sent",
+    "passes": true
+  },
+  {
+    "id": "dialog-time-starts-after-a-quiet-look",
+    "milestone": 17,
+    "title": "A dialog's time starts once a look after it was presented finds no input waiting, so a key typed before it showed never counts (#138)",
+    "test": "a_dialogs_time_starts_once_no_input_waits_after_it_was_presented",
+    "passes": true
+  },
+  {
+    "id": "dialog-behind-takes-no-typed-answer",
+    "milestone": 17,
+    "title": "A dialog behind another window takes no typed answer until it's back in front; a press brings it there, and so does typing where the terminal never says it came back (#138)",
+    "test": "a_dialog_behind_another_window_takes_no_typed_answer_until_its_back_in_front",
+    "passes": true
+  },
+  {
+    "id": "dialog-unseen-under-a-press-before-its-resize",
+    "milestone": 17,
+    "title": "While a dialog is timed, a resize anywhere in a read, or a changed size, leaves it unseen before the read acts; the size is asked only then (#138)",
+    "test": "a_dialog_is_unseen_under_a_press_read_before_its_resize",
+    "passes": true
+  },
+  {
+    "id": "dialog-resize-and-enter-together-binary",
+    "milestone": 17,
+    "title": "In the binary, a resize and Enter read together answer nothing that loses work; Enter once the dialog has stood again answers (#138)",
+    "test": "a_resize_and_its_enter_together_answer_nothing_that_loses_work",
+    "passes": true
+  },
+  {
+    "id": "quit-save-stopped-by-disk-quits-nothing",
+    "milestone": 17,
+    "title": "Save All on a quit, stopped by a file changed on disk, quits nothing: the agreed stop is undone, and answering the question doesn't quit by itself (#138 with #107)",
+    "test": "a_quits_save_all_stopped_by_a_change_on_disk_quits_nothing_after",
+    "passes": true
+  },
+  {
+    "id": "acp-write-never-over-typed-words",
+    "milestone": 17,
+    "title": "An ACP agent's write never erases words typed in the open file since the agent read it (#138)",
+    "test": "an_acp_write_never_erases_words_typed_since_the_agent_read_the_file",
+    "passes": true
+  },
+  {
+    "id": "discard-never-over-a-change-since-shown",
+    "milestone": 17,
+    "title": "Review's Discard never erases a change made on disk since the review showed the file (#138)",
+    "test": "discard_never_erases_a_change_made_since_the_review_was_shown",
+    "passes": true
+  },
+  {
+    "id": "line-undo-never-over-a-change-since-shown",
+    "milestone": 17,
+    "title": "Undoing one line of a change never erases a change made on disk since the review showed the file (#138)",
+    "test": "undoing_a_line_never_erases_a_change_made_since_the_review_was_shown",
+    "passes": true
+  },
+  {
+    "id": "undo-discard-never-over-a-change-since",
+    "milestone": 17,
+    "title": "Undo after Discard puts nothing back over a change made since (#138)",
+    "test": "undoing_a_discard_never_erases_a_change_made_since",
     "passes": true
   }
 ]

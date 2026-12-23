@@ -24,7 +24,9 @@ fn cli(home: &Path, name: &str, script: Option<&str>) -> PathBuf {
         home,
         name,
         &format!(
-            "export HOME='{h}' XDG_CACHE_HOME='{h}' CELLIX_APART=session\n{run}",
+            // The cache apart from the stand-in `cellix` beside it, which as its `cellix`
+            // folder made every server say its kept tabs can't be read.
+            "export HOME='{h}' XDG_CACHE_HOME='{h}/cache' CELLIX_APART=session\n{run}",
             h = home.display()
         ),
     );
@@ -42,7 +44,7 @@ fn far_machine(home: &Path) {
         "ssh",
         r#"
 export HOME="$(dirname "$0")/.." PATH="$PATH:/usr/bin:/bin"
-export TMPDIR="$HOME" XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME" CELLIX_APART=session
+export TMPDIR="$HOME" XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/cache" CELLIX_APART=session
 # A server started while this is here says it's an older Cellix (#109).
 [ -e "$HOME/pose-old" ] && export CELLIX_VERSION_FOR_TEST=0.38.0
 cd "$HOME" || exit 1
@@ -97,7 +99,7 @@ fn workspace(home: &Path, folder: &Path, remote: bool, env: &[(&str, &str)]) -> 
     };
     command
         .env("HOME", home)
-        .env("XDG_CACHE_HOME", home)
+        .env("XDG_CACHE_HOME", home.join("cache"))
         .env("CELLIX_APART", "session")
         .envs(env.iter().copied());
     term.act(Some(Action::Launch {
@@ -648,7 +650,7 @@ fn offer_and_restart(remote: bool, back: bool) {
             .args(["server", "restart", "--start"])
             .arg(&folder)
             .env("HOME", &home)
-            .env("XDG_CACHE_HOME", &home)
+            .env("XDG_CACHE_HOME", home.join("cache"))
             .env("CELLIX_APART", "session")
             .env("CELLIX_VERSION_FOR_TEST", "0.38.0")
             .stdin(std::process::Stdio::null())

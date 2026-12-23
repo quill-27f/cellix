@@ -464,7 +464,13 @@ impl App {
         } else {
             editor.save_as_is()
         };
-        if saved.is_err() {
+        if let Err(e) = saved {
+            // Changed outside since the last look: marked, as a look marks it, and left for
+            // the person's Save to ask about, never asked under their typing (#138).
+            if cellix_core::ChangedOnDisk::of(&e).is_some() {
+                editor.buffer.acknowledge_disk();
+                editor.conflict = true;
+            }
             return;
         }
         editor.recount();
@@ -605,6 +611,34 @@ mod tests {
         app.handle(Event::Tick);
         assert_eq!(fs::read_to_string(&a).unwrap(), "new one\n");
         assert!(!app.editors[app.active()].buffer.is_dirty());
+    }
+
+    /// Auto save never writes over a change made outside, even one that kept the file's length
+    /// and modified time, and raises no question under someone's typing: the file is marked
+    /// changed on disk and isn't auto saved again until that's settled (claude-5 on #138, d).
+    #[test]
+    fn auto_save_never_erases_a_change_that_kept_its_time_and_length() {
+        let (dir, mut app) = project(r#"{"auto_save": "after_delay", "auto_save_delay": 50}"#);
+        app.clock = crate::clock::Clock::stopped();
+        let a = dir.path().join("a.txt");
+        app.open(&a).unwrap();
+        typed(&mut app, "new ");
+        std::thread::sleep(Duration::from_millis(20));
+        let modified = fs::metadata(&a).unwrap().modified().unwrap();
+        fs::write(&a, "ONE\n").unwrap();
+        (fs::File::options().write(true).open(&a).unwrap())
+            .set_modified(modified)
+            .unwrap();
+        app.handle(Event::Tick);
+        app.clock.advance(Duration::from_millis(120));
+        app.handle(Event::Tick);
+        assert_eq!(fs::read_to_string(&a).unwrap(), "ONE\n");
+        assert!(app.asking.is_none(), "no question under the typing");
+        assert!(app.editors[app.active()].conflict, "marked");
+        typed(&mut app, "more ");
+        app.clock.advance(Duration::from_millis(120));
+        app.handle(Event::Tick);
+        assert_eq!(fs::read_to_string(&a).unwrap(), "ONE\n", "not again");
     }
 
     #[test]

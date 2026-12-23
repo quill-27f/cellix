@@ -65,7 +65,8 @@ impl App {
             (middle - side, middle + side)
         });
         let middle = (left + right) / 2.0;
-        let (top, bottom) = super::status_end::item_chip(self.view.measure.as_ref());
+        let (top, bottom) =
+            super::status_end::item_chip(self.view.measure.as_ref(), self.one_row_foot());
         let level = y as f32 + (top + bottom) / 2.0;
         let chip = Bounds::cells(left, y as f32 + top, right - left, bottom - top);
         if let Some(fill) = self.status_fill(hovered, showing) {

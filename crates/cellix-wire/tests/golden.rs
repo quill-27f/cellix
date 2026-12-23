@@ -128,6 +128,16 @@ fn golden_bytes() -> Vec<u8> {
             kind: ClientKind::Desktop,
             machine: Some("studio".into()),
         }],
+        // What Stop ends and its token, and why the last Stop was let go (1.34, #107).
+        quit: cellix_wire::QuitState {
+            has_jobs: true,
+            ends: vec!["Claude Code".into()],
+            stop: Some("5f0c2a1b9e7d4c3a".into()),
+            refused: Some(
+                "What Stop would end changed since it was shown: nothing was stopped".into(),
+            ),
+            ..cellix_wire::QuitState::default()
+        },
         ..Summary::default()
     });
     cellix_wire::write(&mut out, &summary, false).unwrap();
@@ -272,6 +282,7 @@ fn restart_refused() -> Vec<Either> {
         Either::Client(ClientMsg::Shutdown {
             keep_sessions: true,
             end_unheld: false,
+            expect: None,
         }),
         Either::Server(ServerMsg::Staying {
             ending: vec![
@@ -282,6 +293,7 @@ fn restart_refused() -> Vec<Either> {
         Either::Client(ClientMsg::Shutdown {
             keep_sessions: true,
             end_unheld: true,
+            expect: None,
         }),
     ]
 }
@@ -965,10 +977,11 @@ fn golden_compass() -> Vec<Either> {
 }
 
 /// Give's menu (1.40): who the server offers a recommendation to, as Compass is sent, and a
-/// recommendation given to a new agent and to a tab from its menu.
+/// recommendation given to a new agent and to a tab from its menu. And a research project's
+/// figures asked for, and one as the window is sent it.
 fn golden_give() -> Vec<Either> {
     use cellix_render::Icon;
-    use cellix_wire::compass::{BriefPress, GiveTo, Giver, Givers, Press, Shown};
+    use cellix_wire::compass::{BriefPress, GiveTo, Giver, Givers, Pictured, Press, Shown};
     use cellix_wire::state::{Act, Action, COMPASS, Change, Delta};
     let act = |serial, press| {
         Either::Client(ClientMsg::Act(Act {
@@ -1026,9 +1039,23 @@ fn golden_give() -> Vec<Either> {
                 ),
             ],
         }),
+        // A research paper's figure, decoded for this window (1.43).
+        pictures: vec![Pictured {
+            path: "/work/atlas/paper/loss.png".into(),
+            bitmap: 0x5eed,
+            width: 40.5,
+            height: 12.0,
+        }],
         ..Shown::default()
     };
     vec![
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 0,
+            target: COMPASS,
+            revision: 0,
+            action: Action::Compass(Press::Pictures("/work/atlas".into())),
+        })),
         Either::Server(ServerMsg::Delta(Delta {
             epoch: 9,
             base: 14,
@@ -1368,10 +1395,12 @@ fn golden_problems() -> Vec<Either> {
 }
 
 /// Settings in a state window (1.37): the page the server sends, whole as it changed, a
-/// press on it that changes a setting, another with a word, its close, and that it went.
+/// press on it that changes a setting, another with a word, one on a row by its place with the
+/// revision of the list as it was painted (1.43), its close, and that it went.
 fn golden_settings() -> Vec<Either> {
     use cellix_wire::settings::{
-        CustomAgent, EditorView, Found, Plan, Press, Preview, Section, Shortcut, Shown, Values,
+        CustomAgent, EditorView, Found, List, Plan, Press, Preview, Section, Shortcut, Shown,
+        Values,
     };
     use cellix_wire::state::{Act, Action, Change, Delta, SETTINGS};
     let act = |serial, action| {
@@ -1463,12 +1492,21 @@ fn golden_settings() -> Vec<Either> {
         section: Some(Section::Appearance),
         scope: Some(cellix_wire::SettingsScope::Window),
     };
+    // A row named by its place goes with the revision of its list as painted (1.43).
+    let painted = shown.revision(List::Layouts);
     vec![
         delta(16, 5, Change::Settings(Box::new(shown))),
         act(6, Action::Settings(Press::Minimap)),
         act(7, Action::Settings(Press::Theme("light".into()))),
-        act(8, Action::Close),
-        delta(17, 8, Change::Gone(SETTINGS)),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 8,
+            target: SETTINGS,
+            revision: painted,
+            action: Action::Settings(Press::LayoutDefault(0)),
+        })),
+        act(9, Action::Close),
+        delta(17, 9, Change::Gone(SETTINGS)),
     ]
 }
 
@@ -1628,6 +1666,7 @@ fn the_encoding_of_the_golden_grid_is_unchanged() {
     replay(include_bytes!("golden/wire-1.31.bin"), true);
     replay(include_bytes!("golden/wire-1.32.bin"), true);
     replay(include_bytes!("golden/wire-1.33.bin"), true);
+    replay(include_bytes!("golden/wire-1.34.bin"), true);
     replay(include_bytes!("golden/wire-1.35.bin"), true);
     replay(include_bytes!("golden/wire-1.36.bin"), true);
     replay(include_bytes!("golden/wire-1.37.bin"), true);
@@ -2054,6 +2093,7 @@ fn a_shutdown_from_before_1_29_never_asks_to_end_what_cant_move() {
         ClientMsg::Shutdown {
             keep_sessions: true,
             end_unheld: false,
+            expect: None,
         }
     );
 
@@ -2074,3 +2114,8 @@ fn a_shutdown_from_before_1_29_never_asks_to_end_what_cant_move() {
         ServerBefore::Unknown
     );
 }
+
+// Every test build stands in a home of its own (#166).
+#[cfg(test)]
+#[path = "../../test_env.rs"]
+mod test_env;

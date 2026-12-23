@@ -653,6 +653,9 @@ pub struct SettingsPage {
     pub found: Found,
     /// What the last action did.
     pub note: String,
+    /// The revision of each list a press names by place, as last drawn (`paint_rows`): a press
+    /// acts only on the row that was painted (#134).
+    painted: std::cell::Cell<Option<[u64; 4]>>,
     /// The first language server in view.
     pub top: usize,
     /// An install under way, which says how it went.
@@ -693,8 +696,32 @@ struct FilterShown {
 }
 
 impl SettingsPage {
+    /// Notes the lists as just drawn, with `custom` the names Default offered.
+    pub fn paint_rows(&self, custom: &[&str]) {
+        use cellix_wire::settings as wire;
+        self.painted.set(Some([
+            wire::rows(self.layouts.iter().map(String::as_str)),
+            wire::agents(&self.agents, custom.iter().copied()),
+            wire::rows(self.runners.iter().flat_map(|(c, l)| [c.as_str(), *l])),
+            wire::servers(&self.found.servers),
+        ]));
+    }
+
+    /// The revision of `list` as last drawn, if it has been.
+    pub fn painted(&self, list: cellix_wire::settings::List) -> Option<u64> {
+        use cellix_wire::settings::List;
+        let at = match list {
+            List::Layouts => 0,
+            List::Agents => 1,
+            List::Found => 2,
+            List::Servers => 3,
+        };
+        self.painted.get().map(|painted| painted[at])
+    }
+
     pub fn new(found: Found) -> Self {
         Self {
+            painted: std::cell::Cell::new(None),
             desktop: false,
             client: Client::Pixel,
             custom_agents: Vec::new(),

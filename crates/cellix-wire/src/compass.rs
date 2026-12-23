@@ -1321,10 +1321,30 @@ pub struct Shown {
     /// (1.40, `GIVE_SINCE`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub give: Option<Givers>,
+    /// The figures of the research papers this window asked for with `Press::Pictures`, as
+    /// its server decoded them for this window's cell, each a bitmap sent before the batch
+    /// that names it (1.43, `PICTURES_SINCE`). One that isn't here is drawn as on the cell
+    /// tier: its caption and a way to open it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<Pictured>,
 }
 
 /// The first minor whose server sends `Shown::give` and takes `BriefPress::GiveTo`.
 pub const GIVE_SINCE: u16 = 40;
+
+/// The first minor whose server takes `Press::Pictures` and sends `Shown::pictures`.
+pub const PICTURES_SINCE: u16 = 43;
+
+/// A paper's figure, as a window draws it: by the path the page names it by (the project's
+/// root joined with the figure's path), the bitmap that holds its pixels, and its size in
+/// cells (1.43).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Pictured {
+    pub path: PathBuf,
+    pub bitmap: u64,
+    pub width: f32,
+    pub height: f32,
+}
 
 /// Who Give gives to here: its words' one press, and its ▾'s menu, in headed groups (open
 /// tabs, new agents, the harness), as the server's own window offers them (1.40).
@@ -1427,6 +1447,9 @@ pub enum Press {
         line: Option<u32>,
         evidence: bool,
     },
+    /// The figures of the research project at `root`, decoded for this window's cell, to
+    /// come in `Shown::pictures` (1.43, `PICTURES_SINCE`): asked once as its page shows them.
+    Pictures(PathBuf),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }

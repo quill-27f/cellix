@@ -178,7 +178,8 @@ fn a_reply_is_deleted_and_the_agent_is_told_what_it_hasnt_had() {
         thread.message()
     );
     // Deleted, it's gone from what the agent is told, and nothing waits for it.
-    app.choose(Choice::DeleteReply(id, 1));
+    let second = crate::threads::ReplyOf::of(&app.threads[0].replies, 1).unwrap();
+    app.choose(Choice::DeleteReply(id, second));
     let thread = &saved(&dir)[0];
     assert!(!thread.message().contains("Linux"), "{}", thread.message());
     assert!(!thread.waiting());
@@ -186,4 +187,47 @@ fn a_reply_is_deleted_and_the_agent_is_told_what_it_hasnt_had() {
     let markdown = super::report::markdown(&app.threads).expect("the review");
     assert!(markdown.contains("And after a deploy"), "{markdown}");
     assert!(!markdown.contains("Linux"), "{markdown}");
+}
+
+/// Delete asks first, and Edit keeps the reply's words open while they're changed: meanwhile
+/// another window, or an agent, may take away a reply before it. The answer and the save go to
+/// the reply they were opened on, not the one that has its place now (#134).
+#[test]
+fn a_replys_delete_and_edit_keep_to_their_reply_when_one_before_it_goes() {
+    let (dir, mut app) = project();
+    let id = with_replies(&mut app);
+    app.thread_hit(ThreadHit::Reply(id));
+    typed(&mut app, "Also on Linux?");
+    key(&mut app, Key::Enter);
+    let texts = |dir: &TempDir| -> Vec<String> {
+        saved(dir)[0]
+            .replies
+            .iter()
+            .map(|r| r.text.clone())
+            .collect()
+    };
+    let gone_elsewhere = |app: &mut App, n: usize| {
+        let thread = app.threads.iter_mut().find(|t| t.id == id).unwrap();
+        thread.replies.remove(n);
+        app.save_threads();
+    };
+
+    // Editing the third, the first goes: the save changes the third.
+    app.thread_hit(ThreadHit::EditReply(id, 2));
+    gone_elsewhere(&mut app, 0);
+    typed(&mut app, " And macOS?");
+    key(&mut app, Key::Enter);
+    assert_eq!(
+        texts(&dir),
+        [
+            format!("{ADDRESSED} it stays warm now"),
+            "Also on Linux? And macOS?".to_string()
+        ]
+    );
+
+    // Asked to delete the second, the first goes: the answer deletes the second.
+    app.thread_hit(ThreadHit::DeleteReply(id, 1));
+    gone_elsewhere(&mut app, 0);
+    app.press_button("Delete");
+    assert!(texts(&dir).is_empty(), "{:?}", texts(&dir));
 }
