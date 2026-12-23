@@ -1,6 +1,7 @@
 """A profile's deps/ builds of a crate that a newer build of it replaced, for the guard's prune.
 
     prune_deps.py <profile>/deps <minutes>
+    prune_deps.py <profile>/examples <minutes> --newest
 
 Cargo on the Mac keeps every build of a unit in deps/, each file named for the unit's hash:
 a test binary cellix-<hash> beside its .d, .dSYM and .rcgu.o files, a library's
@@ -18,6 +19,10 @@ with other features, still in use. A read that isn't a build's (a backup, say) o
 longer. A set with no newer sibling stays however old, or every dependency would be built again
 after a prune. Only entries directly in deps/, never through a link, and never a link itself.
 Prints how many entries it removed.
+
+With --newest, as the guard prunes examples/ at every job (#140), a set nothing has used for
+<minutes> goes when a set of the same name was used since it, however long ago: every tour built
+the console example again, and one worktree kept 865 builds of it, 3.8 GB, on 2026-12-23.
 """
 import os
 import re
@@ -58,7 +63,7 @@ def sets(deps):
             for h, (names, newest, paths) in found.items() if len(names) == 1}
 
 
-def prune(deps, minutes):
+def prune(deps, minutes, newest_only=False):
     try:
         info = os.lstat(deps)
     except OSError:
@@ -71,10 +76,11 @@ def prune(deps, minutes):
         by_crate.setdefault(name, []).append((newest, paths))
     removed = 0
     for units in by_crate.values():
-        if not any(newest >= since for newest, _ in units):
+        latest = max(newest for newest, _ in units)
+        if not newest_only and latest < since:
             continue
         for newest, paths in units:
-            if newest >= since:
+            if newest >= since or newest >= latest:
                 continue
             for path in paths:
                 try:
@@ -89,4 +95,4 @@ def prune(deps, minutes):
 
 
 if __name__ == "__main__":
-    print(prune(sys.argv[1], int(sys.argv[2])))
+    print(prune(sys.argv[1], int(sys.argv[2]), "--newest" in sys.argv[3:]))

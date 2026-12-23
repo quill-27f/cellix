@@ -33,6 +33,19 @@ pub const COMPASS: ObjectId = 3;
 /// The Settings page's identity (1.37): one a window, while it's open there, and its presses
 /// are acts on it.
 pub const SETTINGS: ObjectId = 4;
+
+/// Reserved for the review's page (0.41): nothing uses it yet.
+pub const REVIEW: ObjectId = 5;
+
+/// Reserved for the comments' page (0.41): nothing uses it yet.
+pub const COMMENTS: ObjectId = 6;
+
+/// The first a document or a tree's folder is numbered from: those below it are the fixed
+/// ones above, and the room left for more.
+pub const FIRST_DOCUMENT: ObjectId = 16;
+
+/// Every fixed identity, which a test keeps distinct and below `FIRST_DOCUMENT`.
+pub const FIXED: [ObjectId; 6] = [SHELL, TREE, COMPASS, SETTINGS, REVIEW, COMMENTS];
 /// The first minor whose shell carries the view's key bindings.
 pub const BINDINGS_MINOR: u16 = 38;
 /// The first minor whose shell counts the workspace's problems.

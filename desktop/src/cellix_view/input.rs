@@ -622,11 +622,15 @@ mod tests {
             ]))
             .unwrap();
         fake::until(&mut view, &ctx, |v, _| !v.stale());
-        let next = || {
+        // What it said of being covered (#185) is not this test's.
+        let next = || loop {
             let cellix_wire::Incoming::Msg(bytes) = cellix_wire::read(&mut &server).unwrap() else {
                 panic!("expected message")
             };
-            cellix_wire::decode::<ClientMsg>(&bytes).unwrap()
+            match cellix_wire::decode::<ClientMsg>(&bytes).unwrap() {
+                ClientMsg::Covered(_) => {}
+                msg => break msg,
+            }
         };
         assert!(matches!(next(), ClientMsg::Hello(_)));
         assert_eq!(next(), ClientMsg::Ack { seq: 1 });

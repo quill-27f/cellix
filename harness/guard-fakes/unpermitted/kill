@@ -1,0 +1,10 @@
+#!/bin/sh
+# The guard's look at whether a job's process group can be signalled (`kill -0 -- -PGID`), as
+# the system answers it when every process left in the group runs as another user, as a setuid
+# program that took on its owner's user does: the group is there, and none of it may be
+# signalled. Any other call goes to the real kill.
+if [ "$1" = -0 ] && [ "$2" = -- ]; then
+  echo "kill: ($3) - Operation not permitted" >&2
+  exit 1
+fi
+exec /bin/kill "$@"

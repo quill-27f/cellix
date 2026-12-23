@@ -149,6 +149,13 @@ pub(crate) struct Start {
     /// Variables it's started with besides Cellix's own, as `team::started_with` allows.
     #[serde(default)]
     pub(crate) env: Vec<String>,
+    /// The approved harness's role it starts as: a label, never a right (#198).
+    #[serde(default)]
+    pub(crate) role: Option<String>,
+    /// Said with the answer to the run: an agent that started one with no role, where the
+    /// harness has roles, is told which and how to say it.
+    #[serde(default)]
+    pub(crate) note: Option<String>,
 }
 
 impl Start {
@@ -264,6 +271,8 @@ pub(crate) enum Step {
         name: String,
         kind: String,
         task: Option<String>,
+        /// Said with its answer (`Start::note`).
+        note: Option<String>,
     },
     /// A message waiting for the person to stop typing, and then for its Enter.
     Message {
@@ -337,6 +346,9 @@ pub(crate) struct Team {
     /// agents' hooks said, and the cards the broker asks the person through it. It answers no
     /// calls, types nothing in and ends nobody.
     pub(crate) remote: bool,
+    /// The sessions, by `local_id`, given a tab of their own once their starter was gone,
+    /// so one sent to the background after stays there (#199).
+    pub(crate) orphans: HashSet<usize>,
 }
 
 impl Default for Team {
@@ -361,6 +373,7 @@ impl Default for Team {
             wanted: std::cell::RefCell::new(None),
             effects: Vec::new(),
             remote: false,
+            orphans: HashSet::new(),
         }
     }
 }
@@ -457,6 +470,9 @@ impl Team {
                 if start.task_arg {
                     let mut out = json!({"name": start.name, "kind": start.kind, "started": true});
                     out["task_sent"] = json!(true);
+                    if let Some(note) = &start.note {
+                        out["note"] = json!(note);
+                    }
                     answer(&pending.reply, Answer::ok(out));
                     return;
                 }
@@ -464,6 +480,7 @@ impl Team {
                     name: start.name.clone(),
                     kind: start.kind.clone(),
                     task: start.task.clone(),
+                    note: start.note.clone(),
                 };
                 if !self.progress(sessions, &mut pending) {
                     self.pending.push(pending);
@@ -651,6 +668,84 @@ fn answer(reply: &Sender<String>, answer: Answer) {
     let _ = reply.send(answer.line());
 }
 
+/// Says which of the approved harness's roles `name` is, or that it's none, for this Cellix
+/// and the next: beside its host's socket, apart from its notes. Anyone here may: the role is
+/// a label for Manage harness and Give, and nothing an agent may do follows from it (#198).
+pub(crate) fn set_role(
+    sessions: &mut [Session],
+    root: &Path,
+    name: &str,
+    role: Option<String>,
+) -> Answer {
+    let Some(index) = member_index(sessions, name) else {
+        if terminal_index(sessions, name).is_some() {
+            return not_yours(name);
+        }
+        return not_found(name);
+    };
+    if let Some(role) = &role {
+        #[cfg(unix)]
+        let checked = match crate::harness_revisions::roles::session_roles(root) {
+            Some(roles) => roles.check(role),
+            None => Err(no_harness(role, Some(name))),
+        };
+        #[cfg(not(unix))]
+        let checked = Err::<(), _>(no_harness(role, Some(name)));
+        if let Err(e) = checked {
+            return Answer::fail(code::USAGE, e);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = root;
+    if let Some(socket) = sessions[index].socket()
+        && let Err(e) = crate::hold::set_role(socket, role.as_deref())
+    {
+        return Answer::fail(code::FAILED, format!("{name}'s role couldn't be kept: {e}"));
+    }
+    if let Some(member) = &mut sessions[index].member {
+        member.role = role.clone();
+    }
+    Answer::ok(json!({"name": name, "role": role}))
+}
+
+/// Each member's role as its host keeps it (`hold::set_role`), read again. A link is kept only
+/// beside the agent's host by whoever made it: the folder's broker, for every agent's `cellix
+/// agent role`, or a window, for Link an agent… and the roles Team opens. Without this, a window
+/// showed a link the broker made only once it joined the tab again, as after a restart, and a
+/// page open all the while said nobody was the role (#198). True when one changed.
+pub(crate) fn reread_roles(sessions: &mut [Session]) -> bool {
+    let mut changed = false;
+    for session in sessions.iter_mut().filter(|s| !s.exited) {
+        let Some(kept) = session.socket().and_then(crate::hold::role_kept) else {
+            continue;
+        };
+        if let Some(member) = &mut session.member
+            && member.role != kept
+        {
+            member.role = kept;
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Why `--role`, or `cellix agent role` for `name`, names nothing where no harness is approved
+/// yet, and how to link it once one is: a lead asked to start the whole harness may ask before
+/// the person approves it (#198).
+fn no_harness(role: &str, name: Option<&str>) -> String {
+    let said = format!("this workspace has no harness approved yet, so no role {role}");
+    match name {
+        Some(name) => format!(
+            "{said}: once it's approved, link it with `cellix agent role {name} {role}`, or the \
+             person can, with Link an agent… on Manage harness"
+        ),
+        None => format!(
+            "{said}: start it without --role, and once it's approved, link it with `cellix \
+             agent role NAME {role}`"
+        ),
+    }
+}
+
 /// The person's own terminals in the side pane, by the names agents read them by: "terminal",
 /// then "terminal-2" and on, in the order of their tabs, a name a member has passed over. An
 /// agent can list them and read what they show, as the person sees it; it can't type in one,
@@ -753,9 +848,12 @@ fn name_part(program: &str) -> String {
 }
 impl Team {
     /// A name for a new member of `base`'s kind no session here has, nor any that closed.
-    fn free_name(&self, sessions: &[Session], base: &str) -> String {
-        let taken =
-            |name: &str| member_index(sessions, name).is_some() || self.gone.contains_key(name);
+    pub(crate) fn free_name(&self, sessions: &[Session], base: &str) -> String {
+        let taken = |name: &str| {
+            member_index(sessions, name).is_some()
+                || self.gone.contains_key(name)
+                || awaited_parent(sessions, name)
+        };
         (1..)
             .map(|n| format!("{base}-{n}"))
             .find(|name| !taken(name))
@@ -782,8 +880,13 @@ impl Team {
             agent => agent.to_string(),
         };
         // A name asked for, as the reviewer's, when it's free; numbered after it when not.
-        let free =
-            |name: &str| member_index(sessions, name).is_none() && !self.gone.contains_key(name);
+        // One a running agent's parent may still have is taken too, as by any other way of
+        // naming (Codex's 0efc280e review, 3).
+        let free = |name: &str| {
+            member_index(sessions, name).is_none()
+                && !self.gone.contains_key(name)
+                && !awaited_parent(sessions, name)
+        };
         let name = match self.wanted.take() {
             Some(wanted) if free(&wanted) => wanted,
             Some(wanted) => self.free_name(sessions, &wanted),
@@ -795,6 +898,9 @@ impl Team {
             parent: None,
             outlive: false,
             away: None,
+            role: None,
+            parent_key: None,
+            formerly: Vec::new(),
         })
     }
 
@@ -947,6 +1053,7 @@ impl Team {
         };
         match call {
             Call::Ls => answer(&reply, Answer::ok(self.team_list(sessions))),
+            Call::Role { name, role } => answer(&reply, set_role(sessions, root, &name, role)),
             Call::Read { name, lines } => {
                 let read = self.team_read(sessions, &name, lines, &caller);
                 answer(&reply, read);
@@ -1055,6 +1162,7 @@ impl Team {
                 task_arg,
                 outlive_parent,
                 env,
+                role,
             } => {
                 let planned = self.plan_start(
                     sessions,
@@ -1065,6 +1173,7 @@ impl Team {
                     task,
                     task_arg,
                     outlive_parent,
+                    role,
                     &from,
                 );
                 let mut start = match planned {
@@ -1160,7 +1269,7 @@ impl Team {
 
     /// Checks a run and works out what it starts, without starting anything.
     #[allow(clippy::too_many_arguments)]
-    fn plan_start(
+    pub(crate) fn plan_start(
         &self,
         sessions: &[Session],
         root: &Path,
@@ -1170,6 +1279,7 @@ impl Team {
         task: Option<String>,
         task_arg: bool,
         outlive: bool,
+        role: Option<String>,
         from: &Caller,
     ) -> Result<Start, Answer> {
         let Ok(folder) = dunce::canonicalize(cwd)
@@ -1182,9 +1292,33 @@ impl Team {
             return Err(Answer::fail(code::USAGE, "run needs a program"));
         };
         let kind = team::kind_of(first).to_string();
+        // A role named is one of the approved harness's, and never its lead: the role is a
+        // label for Manage harness and Give, so naming the lead's would give nothing but a
+        // second agent shown as the lead (#198).
+        #[cfg(unix)]
+        let roles = crate::harness_revisions::roles::session_roles(root);
+        #[cfg(unix)]
+        if let Some(role) = &role {
+            let checked = match &roles {
+                Some(roles) => roles.check(role),
+                None => Err(no_harness(role, None)),
+            };
+            checked.map_err(|e| Answer::fail(code::USAGE, e))?;
+        }
+        #[cfg(not(unix))]
+        if let Some(role) = &role {
+            return Err(Answer::fail(code::USAGE, no_harness(role, None)));
+        }
         let name = match name {
             Some(name) if member_index(sessions, &name).is_some() => {
                 let error = format!("an agent here is already called {name}: give another --name");
+                return Err(Answer::fail(code::USAGE, error));
+            }
+            Some(name) if awaited_parent(sessions, &name) => {
+                let error = format!(
+                    "{name} started agents here that still run, and may still run itself: give \
+                     another --name"
+                );
                 return Err(Answer::fail(code::USAGE, error));
             }
             Some(name) => name,
@@ -1213,6 +1347,30 @@ impl Team {
             Some(sender) if task_arg => team::tagged(sender, &text),
             _ => text,
         });
+        // A role's agent with no task of its own is given its role's words, as Team's Open
+        // gives them.
+        #[cfg(unix)]
+        let task = match (&role, task) {
+            (Some(stem), None) if kind != "command" => {
+                crate::harness_revisions::roles::role_words(root, stem)
+            }
+            (_, task) => task,
+        };
+        // An agent that starts another with no role, where the harness has roles, is told
+        // them on this same call, so it can say which this is (#198).
+        #[cfg(not(unix))]
+        let note = None;
+        #[cfg(unix)]
+        let note = (roles.as_ref())
+            .filter(|r| role.is_none() && from.agent && kind != "command" && !r.roles.is_empty())
+            .map(|r| {
+                format!(
+                    "This workspace's harness has roles: {}. If {name} is one of them, say \
+                     which with `cellix agent role {name} ROLE`, so Manage harness and Give \
+                     show it as that role; start a role with --role ROLE.",
+                    r.listed()
+                )
+            });
         Ok(Start {
             name,
             kind,
@@ -1226,6 +1384,8 @@ impl Team {
             outlive,
             place,
             env: Vec::new(),
+            role,
+            note,
         })
     }
 
@@ -1259,7 +1419,12 @@ impl Team {
                 answer(&pending.reply, Answer::fail(code::FAILED, error));
                 None
             }
-            Step::Ready { name, kind, task } => self.ready(sessions, pending, name, kind, task),
+            Step::Ready {
+                name,
+                kind,
+                task,
+                note,
+            } => self.ready(sessions, pending, name, kind, task, note),
             Step::Message {
                 name,
                 text,
@@ -1401,6 +1566,7 @@ impl Team {
         name: String,
         kind: String,
         task: Option<String>,
+        note: Option<String>,
     ) -> Option<Step> {
         let Some(index) = member_index(sessions, &name) else {
             let error = format!("{name} closed as it started");
@@ -1412,7 +1578,10 @@ impl Team {
             Some(member) => member.kind.clone(),
             None => kind,
         };
-        let started = json!({"name": name, "kind": kind, "started": true});
+        let mut started = json!({"name": name, "kind": kind, "started": true});
+        if let Some(note) = &note {
+            started["note"] = json!(note);
+        }
         let not_sent = || {
             let mut out = started.clone();
             out["task_sent"] = json!(false);
@@ -1451,7 +1620,12 @@ impl Team {
         };
         if !ready {
             if Instant::now() < pending.until {
-                return Some(Step::Ready { name, kind, task });
+                return Some(Step::Ready {
+                    name,
+                    kind,
+                    task,
+                    note,
+                });
             }
             let display = crate::agents::display_name(&kind);
             let note = format!(
@@ -1524,12 +1698,11 @@ impl Team {
 
     /// The caller's children: each one's name and what it's doing.
     pub(crate) fn children_of(&self, sessions: &[Session], parent: &str) -> Vec<(String, Doing)> {
-        let mine = sessions.iter().enumerate().filter(|(_, s)| {
-            s.member
-                .as_ref()
-                .is_some_and(|m| m.parent.as_deref() == Some(parent))
-        });
-        mine.filter_map(|(i, s)| Some((s.called()?.to_string(), self.doing(sessions, i))))
+        let Some(parent) = member_index(sessions, parent) else {
+            return Vec::new();
+        };
+        let mine = (0..sessions.len()).filter(|i| parent_index(sessions, *i) == Some(parent));
+        mine.filter_map(|i| Some((sessions[i].called()?.to_string(), self.doing(sessions, i))))
             .collect()
     }
 
@@ -1567,7 +1740,7 @@ impl Team {
     }
 
     /// `cellix agent ls`: every agent here, with what it's doing.
-    fn team_list(&self, sessions: &[Session]) -> Value {
+    pub(crate) fn team_list(&self, sessions: &[Session]) -> Value {
         let list = sessions.iter().enumerate().filter_map(|(index, session)| {
             let member = session.member.as_ref()?;
             let doing = self.doing(sessions, index);
@@ -1576,7 +1749,10 @@ impl Team {
                 "kind": member.kind,
                 "state": doing.word(),
                 "detail": doing.detail(),
-                "parent": member.parent,
+                // The agent it stands under now, by the name it goes by now (#199).
+                "parent": parent_index(sessions, index).and_then(|i| sessions[i].called()),
+                // The harness role it is, as Manage harness shows it: a label (#198).
+                "role": member.role,
             }))
         });
         // The person's terminals, to read: running what's in front of the shell, or idle at
@@ -1660,21 +1836,16 @@ impl Team {
     pub(crate) fn team_soon(&self, sessions: &[Session]) -> bool {
         let prompted =
             |s: &crate::dock::Session| s.prompted.is_some_and(|at| at.elapsed() < TAKING);
-        let members = sessions.iter().filter_map(|s| s.member.as_ref());
-        let gone = self.gone.values().map(|g| &g.member);
         // News for a parent that's still here to be told it.
-        let untold = members.chain(gone).any(|member| {
-            let Some(parent) = &member.parent else {
-                return false;
-            };
-            let here = member_index(sessions, parent).is_some_and(|i| !sessions[i].exited);
-            let told = self.told.get(&(parent.clone(), member.name.clone()));
-            let told = told.copied().unwrap_or(0);
-            here && self
-                .alerts
-                .get(&member.name)
-                .is_some_and(|(count, _)| *count > told)
-        });
+        let untold = parents(sessions, &self.gone)
+            .into_iter()
+            .any(|(member, parent)| {
+                let told = self.told.get(&(parent.clone(), member.name.clone()));
+                let told = told.copied().unwrap_or(0);
+                self.alerts
+                    .get(&member.name)
+                    .is_some_and(|(count, _)| *count > told)
+            });
         // A card waits on a press, which wakes the loop: only a call still waiting on one is
         // timed, as the broker that holds it times it.
         let timed = !self.remote && self.asking.iter().any(|p| !p.late);
@@ -1703,6 +1874,7 @@ impl Team {
                 self.on_turn.remove(&gone.member.name);
                 self.gone.insert(gone.member.name.clone(), gone);
             }
+            self.mark_orphans(sessions);
             return false;
         }
         for gone in gone {
@@ -1796,12 +1968,8 @@ impl Team {
     fn tell_parents(&mut self, sessions: &[Session]) {
         let mut news: std::collections::BTreeMap<String, Vec<(String, u64, String)>> =
             std::collections::BTreeMap::new();
-        let members = sessions.iter().filter_map(|s| s.member.as_ref());
-        let gone = self.gone.values().map(|g| &g.member);
-        for member in members.chain(gone) {
-            let Some(parent) = &member.parent else {
-                continue;
-            };
+        for (member, parent) in parents(sessions, &self.gone) {
+            let parent = &parent;
             let Some((count, text)) = self.alerts.get(&member.name) else {
                 continue;
             };
@@ -1860,23 +2028,74 @@ impl Team {
         }
     }
 
-    /// Ends the children of a parent that has ended or closed, but those started to outlive
-    /// it, which go on as agents of their own.
+    /// How the agent that started `sessions[index]` stands, where one did: its own session
+    /// here, by what named it as the child started, never another given its name;
+    /// else its record as it went, by the same (Codex's 0efc280e review, 3). It's ended only
+    /// once seen to end, or once the person's close of it reached it (`Gone::ended`). Not seen
+    /// to end, and not running here, it can't be reached: its viewer dropped, its notes
+    /// unread, or no host of it here at all, as one whose folder was taken away (#132). That
+    /// proves nothing, however long, and the child runs on for the person to stop (#137, A1).
+    fn parent_stands(&self, sessions: &[Session], index: usize) -> Option<Stands> {
+        let member = sessions[index].member.as_ref()?;
+        let parent = member.parent.clone()?;
+        // The agent it stands under now (`parent_for`): the live one kept as what its start
+        // said, or one resumed from that, or, kept as nothing, by its name.
+        let live = parent_for(sessions, member, Some(index));
+        // A child started before parents were kept (0.39) is never ended by one: its name
+        // finds it a tab to stand under, and only the person's Stop ends it (claude-1's ruling
+        // on Codex's 7a1f2d18 review, 4).
+        let Some(key) = member.parent_key.as_deref() else {
+            return Some(Stands {
+                parent,
+                here: live,
+                ended: false,
+                reached: live.is_some(),
+            });
+        };
+        // Else by what it was kept as, across every session and every record of one gone,
+        // whatever each is called now; one gone is found by what it was resumed from too.
+        let ended_here =
+            |i: &usize| *i != index && sessions[*i].exited && sessions[*i].tab_key() == key;
+        let here = live.or_else(|| (0..sessions.len()).find(ended_here));
+        let gone = self
+            .gone
+            .values()
+            .find(|g| g.key.as_deref() == Some(key) || g.member.formerly.iter().any(|k| k == key));
+        let (ended, reached) = match here {
+            Some(i) if sessions[i].seen_to_end() => (true, true),
+            Some(i) => (false, !sessions[i].exited),
+            None if gone.is_some_and(|g| g.ended) => (true, true),
+            None => (false, false),
+        };
+        Some(Stands {
+            parent,
+            here,
+            ended,
+            reached,
+        })
+    }
+
+    /// Ends the children of a parent known to have ended or closed, but those started to
+    /// outlive it, which go on as agents of their own. A parent not seen to end, as one whose
+    /// host's connection only went, or one never joined as its notes couldn't be read, may
+    /// still run: its children run on, its own still, with a tab of their own while it has
+    /// none to show them under (9502151b review, 4), each said so on its row (#137, A2).
     fn end_orphans(&mut self, sessions: &mut [Session]) {
         for index in 0..sessions.len() {
-            let session = &sessions[index];
-            let Some(parent) = session.member.as_ref().and_then(|m| m.parent.clone()) else {
+            let Some(stands) = self.parent_stands(sessions, index) else {
                 continue;
             };
-            let alive = member_index(sessions, &parent).is_some_and(|i| !sessions[i].exited);
-            if alive {
+            let parent = stands.parent;
+            sessions[index].parent_unreached = !stands.ended && !stands.reached;
+            if !stands.ended {
+                self.tab_orphan(&mut sessions[index], stands.here.is_none());
                 continue;
             }
             let session = &mut sessions[index];
-            // On its own now, it has a tab of its own.
-            if let Some(member) = session.member.as_mut().filter(|m| m.outlive) {
-                member.parent = None;
-                session.tabbed = true;
+            // On its own now, it has a tab of its own. What it was started by is kept, never
+            // changed while it runs, so its starter brought back has it under it again (#199).
+            if session.member.as_ref().is_some_and(|m| m.outlive) {
+                self.tab_orphan(session, true);
             // Left by an earlier Cellix, it runs on, and that's said (`Session::runs_on`).
             } else if !session.exited && session.stop() {
                 let name = session.called().unwrap_or_default().to_string();
@@ -1884,11 +2103,150 @@ impl Team {
             }
         }
     }
+
+    /// An agent the person closed while it ran, now seen to have ended (`Dock::close`): its
+    /// record says so, if it's still the one of that session, and what it started ends with
+    /// it at the next look.
+    pub(crate) fn ended_after_close(&mut self, name: &str, key: Option<&str>) {
+        if let Some(gone) = self.gone.get_mut(name)
+            && gone.key.as_deref() == key
+        {
+            gone.ended = true;
+        }
+    }
+
+    /// Gives `session` a tab of its own as it's left with no parent to show it under, once:
+    /// sent to the background after, it stays there, until a parent has it again (#199).
+    fn tab_orphan(&mut self, session: &mut Session, orphan: bool) {
+        if !orphan {
+            self.orphans.remove(&session.local_id);
+        } else if self.orphans.insert(session.local_id) {
+            session.tabbed = true;
+        }
+    }
+
+    /// What a window whose workspace's broker runs the team shows of an agent whose parent
+    /// it can't show, by the broker's own rule, ending nothing: a tab of its own, and whether
+    /// it's kept for a parent that can't be reached. Before, only the broker's list said so
+    /// (Codex's 0efc280e review, 9).
+    pub(crate) fn mark_orphans(&mut self, sessions: &mut [Session]) {
+        for index in 0..sessions.len() {
+            let Some(stands) = self.parent_stands(sessions, index) else {
+                continue;
+            };
+            sessions[index].parent_unreached = !stands.ended && !stands.reached;
+            self.tab_orphan(&mut sessions[index], stands.here.is_none());
+        }
+    }
 }
 
-/// The session other agents call `name`.
+/// How an agent's parent stands (`Team::parent_stands`).
+struct Stands {
+    parent: String,
+    /// Its own session here.
+    here: Option<usize>,
+    ended: bool,
+    /// Running here, so its own end will be seen.
+    reached: bool,
+}
+
+/// Whether `name` is the parent of an agent running here, though no session here is called
+/// it: one whose end isn't proven, as its notes couldn't be read, may still run, and its name
+/// stays its own. Another given it was taken for that parent, and its end ended what that
+/// parent started (Codex's 68ef337a review, 6).
+fn awaited_parent(sessions: &[Session], name: &str) -> bool {
+    member_index(sessions, name).is_none()
+        && sessions
+            .iter()
+            .any(|s| !s.exited && s.member.as_ref().and_then(|m| m.parent.as_deref()) == Some(name))
+}
+
+/// The running agent that started `member`, as an index into `sessions` (#199). While the
+/// session its start was kept by (`Member::parent_key`, the starter's `tab_key`) runs, that
+/// session is the parent, whatever it's called or which conversation it holds now. Once it's
+/// gone, the parent is the running agent resumed from it, the one resumed first where two
+/// were. A member kept by nothing, started before keys were (0.39), goes by its parent's
+/// name, and only to an agent that started before it did, so one that took a gone agent's
+/// name doesn't take its helpers. `own` is the member's own session, where it has one here.
+pub(crate) fn parent_for(
+    sessions: &[Session],
+    member: &crate::hold::Member,
+    own: Option<usize>,
+) -> Option<usize> {
+    let live = |i: &usize| Some(*i) != own && !sessions[*i].exited;
+    if let Some(job) = &member.parent_key {
+        let running = (0..sessions.len())
+            .filter(live)
+            .find(|i| sessions[*i].tab_key() == *job);
+        if running.is_some() {
+            return running;
+        }
+        let resumed =
+            |i: &usize| (sessions[*i].member.as_ref()).is_some_and(|m| m.formerly.contains(job));
+        let mut from = (0..sessions.len()).filter(live).filter(resumed);
+        let first = from.next()?;
+        return Some(from.fold(first, |a, b| {
+            if started_before(&sessions[b], &sessions[a]) {
+                b
+            } else {
+                a
+            }
+        }));
+    }
+    let name = member.parent.as_deref()?;
+    let parent = (0..sessions.len())
+        .filter(live)
+        .find(|i| sessions[*i].called() == Some(name))?;
+    match own {
+        Some(own) => started_before(&sessions[parent], &sessions[own]).then_some(parent),
+        None => Some(parent),
+    }
+}
+
+/// The running agent that started the session at `index` (`parent_for`).
+pub(crate) fn parent_index(sessions: &[Session], index: usize) -> Option<usize> {
+    parent_for(sessions, sessions[index].member.as_ref()?, Some(index))
+}
+
+/// Whether `a` started before `b`: by when their hosts began, where both are held, as that
+/// outlasts a restart; else by when each started or was joined here.
+fn started_before(a: &Session, b: &Session) -> bool {
+    let began = |s: &Session| {
+        let notes = s.socket()?.with_extension("json");
+        std::fs::symlink_metadata(notes).ok()?.created().ok()
+    };
+    match (began(a), began(b)) {
+        (Some(a), Some(b)) => a < b,
+        _ => a.born < b.born,
+    }
+}
+
+/// Each member here and each that has ended, with the running agent it stands under, by
+/// that agent's name now: who is told of it (`parent_for`).
+fn parents<'a>(
+    sessions: &'a [Session],
+    gone: &'a HashMap<String, Gone>,
+) -> Vec<(&'a crate::hold::Member, String)> {
+    let here = sessions.iter().enumerate();
+    let here = here.filter_map(|(i, s)| Some((s.member.as_ref()?, Some(i))));
+    let ended = gone.values().map(|g| (&g.member, None));
+    here.chain(ended)
+        .filter_map(|(member, own)| {
+            let parent = parent_for(sessions, member, own)?;
+            Some((member, sessions[parent].called()?.to_string()))
+        })
+        .collect()
+}
+
+/// The session other agents call `name`: the running one, where one that has ended goes by
+/// it too (#199).
 pub(crate) fn member_index(sessions: &[Session], name: &str) -> Option<usize> {
-    sessions.iter().position(|s| s.called() == Some(name))
+    let mut named = sessions
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.called() == Some(name));
+    let mut all = named.clone();
+    (named.find(|(_, s)| !s.exited).or_else(|| all.next())).map(|(i, _)| i)
 }
 
 /// The session a call came from, by where it's held or else by its name.

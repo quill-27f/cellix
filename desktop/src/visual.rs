@@ -33,10 +33,14 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         // The person's long folder, for the Explorer's header (to-do 122).
         .join(if scene.starts_with("tree-header") {
             "MusicAIPDomainIntelligenceDocs"
+        } else if scene == "conversation-ask-api" {
+            // One of two checkouts named api, deep enough that its folder wraps on the card
+            // (claude-1 on #185).
+            "northwind-orchards/checkouts/winter-release-2026/one/api"
         } else {
             "orchard"
         });
-    std::fs::create_dir(&dir)?;
+    std::fs::create_dir_all(&dir)?;
     if scene == "compass" {
         let config = home.join(".config/cellix");
         std::fs::create_dir_all(&config)?;
@@ -52,7 +56,54 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             "title":"Group the harvest by orchard block.","why":"Pickers work one block at a time."});
         std::fs::write(dir.join(".cellix/compass.jsonl"), format!("{note}\n"))?;
     }
-    let conversation = matches!(scene, "conversation" | "conversation-ask");
+    // A research project whose paper has a figure, for its figures in Compass's Research view.
+    if scene == "compass-research" {
+        let config = home.join(".config/cellix");
+        std::fs::create_dir_all(&config)?;
+        std::fs::write(
+            config.join("settings.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "compass":{"tracked":[{"folder":dir,"kind":"research"}]}
+            }))?,
+        )?;
+        std::fs::create_dir_all(dir.join("paper/figs"))?;
+        std::fs::write(
+            dir.join("paper/main.tex"),
+            "\\documentclass{article}\n\\begin{document}\n\\section{Results}\n\
+             \\begin{figure}\n\\includegraphics[width=\\linewidth]{figs/loss}\n\
+             \\caption{Loss falls with depth}\n\\end{figure}\n\\end{document}\n",
+        )?;
+        // A falling line on white, so the picture reads as a chart.
+        let (wide, tall) = (320u32, 160u32);
+        let mut pixels = vec![255u8; (wide * tall * 4) as usize];
+        for x in 0..wide {
+            let y = 20 + (x * (tall - 40)) / wide;
+            for dy in 0..3 {
+                let at = (((y + dy) * wide + x) * 4) as usize;
+                pixels[at..at + 4].copy_from_slice(&[40, 90, 200, 255]);
+            }
+        }
+        let mut bytes = Vec::new();
+        let mut encoder = ::png::Encoder::new(&mut bytes, wide, tall);
+        encoder.set_color(::png::ColorType::Rgba);
+        encoder.set_depth(::png::BitDepth::Eight);
+        let mut writer = encoder.write_header().map_err(std::io::Error::other)?;
+        writer
+            .write_image_data(&pixels)
+            .map_err(std::io::Error::other)?;
+        writer.finish().map_err(std::io::Error::other)?;
+        std::fs::write(dir.join("paper/figs/loss.png"), bytes)?;
+    }
+    let conversation = matches!(
+        scene,
+        "conversation" | "conversation-ask" | "conversation-ask-api"
+    );
+    if scene == "conversation-ask-api" {
+        let plan = serde_json::json!({"call": {"kind": "execute", "title": "Deploy the harvest API",
+            "rawInput": {"command": "make deploy"}, "locations": []}});
+        // SAFETY: set before Desktop starts a thread or a server, which take it in.
+        unsafe { std::env::set_var("FAKE_ACP_PLAN", plan.to_string()) };
+    }
     let fake = std::env::current_dir()?.join("crates/cellix/tests/fixtures/fake_acp.py");
     let adapter = format!("python3 -I {}", fake.display());
     if conversation {
@@ -61,7 +112,10 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         std::fs::write(
             config.join("settings.json"),
             serde_json::to_vec(
-                &serde_json::json!({"agents":[{"name":"Orchard","command":adapter,"like":"acp"}]}),
+                // Python's language server turned down, so where pyright isn't installed (the
+                // Linux container) its offer doesn't stand over the agent's composer.
+                &serde_json::json!({"agents":[{"name":"Orchard","command":adapter,"like":"acp"}],
+                    "declined_languages":["Python"]}),
             )?,
         )?;
         std::fs::write(dir.join("notes.txt"), "Pick the Gala apples first.\n")?;
@@ -226,7 +280,7 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
                 Theme::Dark
             };
             app.appearance(ctx);
-            app.alerts.preview(&app.library.bookmarks);
+            app.alerts.preview(&app.library.bookmarks, true);
         }
         "search" => app.page = Page::Search,
         "settings" | "settings-notifications" => app.page = Page::Settings,
@@ -323,7 +377,7 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         // A machine reached through a connector that never answers, or that
         // fails at once: a workspace opened, one reopened after Keep Running,
         // and one saved, while the machine is being reached.
-        "connecting" | "reconnecting" | "connect-failed" => {
+        "connecting" | "reconnecting" | "connect-failed" | "long-wait" => {
             use std::os::unix::fs::PermissionsExt;
             let connector = dir.join("connector");
             std::fs::write(
@@ -352,6 +406,13 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             app.library.bookmarks.push(at("notes"));
             app.open(at("workplace"), None);
             app.open(at("garden"), Some("c".repeat(32)));
+            if scene == "long-wait" {
+                // Past 20 s with no answer: the pane says whom it waits for, with Cancel.
+                for tab in &mut app.tabs {
+                    tab.client
+                        .pretend_waited(std::time::Duration::from_secs(24));
+                }
+            }
             app.browse_machine(machine.clone(), ctx);
             for _ in 0..100 {
                 if scene != "connect-failed"
@@ -414,9 +475,12 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         | "browser-elements"
         | "browser-network"
         | "conversation"
+        | "wants"
+        | "wants-light"
         | "restart-dark"
         | "restart-light"
         | "conversation-ask"
+        | "conversation-ask-api"
         | "native-dialog"
         | "workspace-appearance"
         | "scope-machine"
@@ -437,7 +501,11 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         | "ports-light"
         | "shell"
         | "compass"
+        | "compass-research"
         | "split"
+        | "split-menu"
+        | "split-menu-on"
+        | "split-chooser"
         | "focus"
         | "dock"
         | "details"
@@ -501,7 +569,9 @@ if __name__ == "__main__":
                     .status()?;
                 assert!(made.success());
             }
-            let profile = if scene != "shell" {
+            // The sidebar's scenes stand on a shell's workspace, which starts no server.
+            let shell = matches!(scene, "shell" | "wants" | "wants-light");
+            let profile = if !shell {
                 Profile::Local {
                     executable: std::env::current_dir()?.join("target/debug/cellix"),
                     directory: dir.clone(),
@@ -538,7 +608,7 @@ if __name__ == "__main__":
                 if let Some(action) = action {
                     assert!(view.send(&ClientMsg::Command(action)));
                 }
-                if scene != "compass" {
+                if !scene.starts_with("compass") {
                     settle(ctx, &mut client);
                 }
                 if scene.starts_with("scope-") {
@@ -605,7 +675,7 @@ if __name__ == "__main__":
                 settle(ctx, &mut client);
                 client.send(b"List Agents\r".to_vec());
                 settle(ctx, &mut client);
-            } else if scene != "shell" {
+            } else if !shell {
                 client.send(vec![16]);
                 std::thread::sleep(std::time::Duration::from_millis(180));
                 client.send(b"harvest.py".to_vec());
@@ -663,8 +733,16 @@ if __name__ == "__main__":
                 view.browser.request(url.into(), Some("Claude Code".into()));
                 view.browser.sample(scene);
             }
-            if conversation {
-                show_conversation(ctx, &mut client, adapter, scene == "conversation");
+            // The card asking to run a command is pictured at the window's own size, laid out
+            // first once its tab is in, below.
+            if conversation && scene != "conversation-ask-api" {
+                show_conversation(
+                    ctx,
+                    &mut client,
+                    adapter.clone(),
+                    scene == "conversation",
+                    false,
+                );
             }
             if scene.starts_with("native-") {
                 use cellix_render::RegionKind;
@@ -783,7 +861,7 @@ if __name__ == "__main__":
                     std::thread::sleep(std::time::Duration::from_millis(15));
                 }
             }
-            if scene == "shell" {
+            if shell {
                 settle(ctx, &mut client);
             }
             app.library.bookmarks[0] = entry.clone();
@@ -796,6 +874,19 @@ if __name__ == "__main__":
                 disconnected: false,
             });
             app.select(0);
+            if scene == "conversation-ask-api" {
+                // Before the window's first frame the server draws for the size Desktop says
+                // when it knows none, 100 by 32, and the card's Allow stood there and was gone
+                // at the window's real size, a foot pane of 83 by 18: the picture passed with
+                // Deny alone (claude-gate, claude-1). Laid out first, as a person sees it.
+                lay_out_window(ctx, &mut app);
+                show_conversation(ctx, &mut app.tabs[0].client, adapter, false, true);
+            }
+            if scene.starts_with("wants") {
+                // What each workspace wants, under its name and tinted while it waits (#171):
+                // two asks in this one, a failed run and a finished turn not yet seen.
+                app.alerts.preview(&app.library.bookmarks, false);
+            }
             if notices {
                 app.tabs[0].client.show_notices();
             }
@@ -911,6 +1002,21 @@ if __name__ == "__main__":
                     }
                     app.compass_target = Some((tab.entry.clone(), None));
                 }
+                // A research paper's figures in Compass's Research view, as the state window
+                // is sent them decoded for its cell (wire 1.43).
+                "compass-research" => {
+                    app.page = Page::Compass;
+                    app.tabs[0].client.set_compass(true);
+                    // The steps run before the window's first frame, which is what lays its
+                    // view out: without that the server drew for the size Desktop says when
+                    // it knows none, 100 by 32, and the picture showed those rows at the
+                    // window's Airy height, cut at Table 1 with the figures under it. The
+                    // window is laid out first, as it is before anything a person sees.
+                    lay_out_window(ctx, &mut app);
+                    let tab = &mut app.tabs[0];
+                    research_figures(ctx, &mut tab.client);
+                    app.compass_target = Some((tab.entry.clone(), None));
+                }
                 "focus" => app.focus = true,
                 #[cfg(target_os = "macos")]
                 "saving-browser" | "unsaved-browser-light" => {
@@ -972,7 +1078,7 @@ if __name__ == "__main__":
                     app.tabs[0].entry = saved.clone();
                     app.browse_machine(saved, ctx);
                 }
-                "dock" | "split" | "exit" => {
+                "dock" | "split" | "exit" | "split-menu" | "split-menu-on" | "split-chooser" => {
                     let mut shell = Terminal::new(
                         Profile::Shell {
                             executable: "/bin/sh".into(),
@@ -986,7 +1092,7 @@ if __name__ == "__main__":
                     }
                     shell.send(b"PS1='orchard $ '; clear\rpython3 harvest.py\r".to_vec());
                     settle(ctx, &mut shell);
-                    if scene != "split" {
+                    if !scene.starts_with("split") {
                         app.tabs[0].in_shell = true;
                         app.tabs[0].shell_focus = true;
                         app.tabs[0].shell = Some(shell);
@@ -1023,7 +1129,20 @@ if __name__ == "__main__":
                             disconnected: false,
                         });
                         app.library.sidebar_hidden = true;
-                        app.toggle_split();
+                        match scene {
+                            // The menu of a window with two workspaces and no split, open.
+                            "split-menu" => app.show_split_menu(ctx, None),
+                            // With the split on, the menu that changes it, and its chooser.
+                            "split-menu-on" => {
+                                app.toggle_split();
+                                app.show_split_menu(ctx, None);
+                            }
+                            "split-chooser" => {
+                                app.toggle_split();
+                                app.show_split_menu(ctx, Some(1));
+                            }
+                            _ => app.toggle_split(),
+                        }
                     }
                 }
                 _ => {}
@@ -1272,7 +1391,15 @@ pub(crate) fn capture(ctx: &Context, what: &str) {
     });
 }
 
-fn show_conversation(ctx: &Context, client: &mut Terminal, adapter: String, allow: bool) {
+/// `read_command`: the card asks to run a command, which the picture shows, read through to
+/// a lit Allow, or fails: it can't pass on a card that hides what it asks (claude-1).
+fn show_conversation(
+    ctx: &Context,
+    client: &mut Terminal,
+    adapter: String,
+    allow: bool,
+    read_command: bool,
+) {
     use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind, WireCommand};
     let send = |client: &mut Terminal, msg| assert!(client.visual_view().unwrap().send(&msg));
     let wait = |client: &mut Terminal, words: &str| {
@@ -1311,8 +1438,12 @@ fn show_conversation(ctx: &Context, client: &mut Terminal, adapter: String, allo
     };
     send(client, ClientMsg::Command(WireCommand::StartAgent(adapter)));
     wait(client, "Enter to send");
-    click(client, "+ File");
-    wait(client, "harvest.py ×");
+    // At the window's own size the box has no row for + File; the command's card doesn't need
+    // the file, as the stand-in asks it whatever it's sent.
+    if !read_command {
+        click(client, "+ File");
+        wait(client, "harvest.py ×");
+    }
     send(
         client,
         ClientMsg::Input(Input::Text("Please edit the harvest notes.".into())),
@@ -1326,6 +1457,43 @@ fn show_conversation(ctx: &Context, client: &mut Terminal, adapter: String, allo
         }),
     );
     wait(client, "Always Allow");
+    if read_command {
+        wait(client, "make deploy");
+        // Lit: Always Allow drawn as Deny is, not dimmed while rows are unread.
+        let lit = |client: &mut Terminal| {
+            let grid = client.visual_view().unwrap().grid().unwrap();
+            (0..grid.height()).rev().find_map(|y| {
+                let line = grid.row_text(y);
+                let deny = line.rfind("Deny")?;
+                let always = line.rfind("Always Allow")?;
+                let x = |at: usize| line[..at].chars().count() as u16;
+                Some(grid.cell(x(deny), y).style.fg == grid.cell(x(always), y).style.fg)
+            }) == Some(true)
+        };
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(12);
+        while !lit(client) {
+            assert!(
+                std::time::Instant::now() < end,
+                "Allow never lit: {}",
+                client.visual_view().unwrap().grid().unwrap().text()
+            );
+            // A row stands its time before it's read; then the next page of the well.
+            for _ in 0..30 {
+                client.tick(ctx);
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            if !lit(client) {
+                send(
+                    client,
+                    ClientMsg::Input(Input::Key {
+                        key: Key::PageDown,
+                        mods: Mods::default(),
+                        repeat: false,
+                    }),
+                );
+            }
+        }
+    }
     if allow {
         click(client, "Allow");
         wait(client, "Discard");
@@ -1416,6 +1584,153 @@ pub(super) fn rest_pointer(ctx: &Context, app: &mut Desktop, raw: &mut egui::Raw
         capture(ctx, "Pointer");
     }
     ctx.request_repaint();
+}
+
+/// Opens the project's page from All projects, then its Research view, and waits for the
+/// paper's figure to be drawn as a picture, with its caption: the scene fails rather than
+/// picture the figures' captions alone.
+fn research_figures(ctx: &Context, client: &mut Terminal) {
+    use cellix_render::Paint;
+    use cellix_wire::{ClientMsg, Input, Mods, MouseKind};
+    let wait = |client: &mut Terminal, what: &str, done: &dyn Fn(&cellix_render::Grid) -> bool| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            client.tick(ctx);
+            let grid = client.visual_view().and_then(|v| v.grid());
+            if grid.is_some_and(done) {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < until,
+                "{what} never showed: {:?}",
+                grid.map(|g| g.text())
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    // The row of views, Brief to Research, and Research's place on it.
+    let views = |grid: &cellix_render::Grid| {
+        (0..grid.height()).find_map(|y| {
+            let row = grid.row_text(y);
+            let at = row.find("Research")?;
+            row.contains("Brief")
+                .then(|| (row[..at].chars().count() as f32 + 2.0, f32::from(y) + 0.5))
+        })
+    };
+    let press = |client: &mut Terminal, (x, y): (f32, f32)| {
+        let view = client.visual_view().unwrap();
+        for kind in [MouseKind::Left, MouseKind::Up] {
+            assert!(view.send(&ClientMsg::Input(Input::Mouse {
+                steps: 1,
+                kind,
+                x,
+                y,
+                mods: Mods::default(),
+            })));
+        }
+    };
+    // Compass opens on All projects: the project's row, under WHERE EACH ONE IS, opens its
+    // page, which has the views.
+    let project = |grid: &cellix_render::Grid| {
+        let heading =
+            (0..grid.height()).find(|&y| grid.row_text(y).contains("WHERE EACH ONE IS"))?;
+        (heading + 2..grid.height()).find_map(|y| {
+            let row = grid.row_text(y);
+            let at = row.find("orchard")?;
+            Some((row[..at].chars().count() as f32 + 2.0, f32::from(y) + 0.5))
+        })
+    };
+    wait(client, "Compass", &|grid| {
+        views(grid).is_some() || project(grid).is_some()
+    });
+    let grid = client.visual_view().and_then(|v| v.grid()).unwrap();
+    if views(grid).is_none() {
+        let at = project(grid).unwrap();
+        press(client, at);
+    }
+    wait(client, "Compass's views", &|grid| views(grid).is_some());
+    let grid = client.visual_view().and_then(|v| v.grid()).unwrap();
+    let at = views(grid).unwrap();
+    press(client, at);
+    wait(client, "the Research view", &|grid| {
+        grid.text().contains("Scoreboard")
+    });
+    // The figures come after the scoreboard, the suggestions and the table: the page is
+    // scrolled to its end, until a wheel moves the caption no more, so the picture shows
+    // what's at its foot, the figure over its caption. Where the page fits, that's at once.
+    let caption = |grid: &cellix_render::Grid| {
+        (0..grid.height()).find(|&y| grid.row_text(y).contains("Loss falls with depth"))
+    };
+    let mut before = None;
+    for _ in 0..40 {
+        let grid = client.visual_view().and_then(|v| v.grid()).unwrap();
+        let (height, width) = (grid.height(), grid.width());
+        let now = caption(grid);
+        let layout = client.visual_view().and_then(|v| v.layout());
+        eprintln!(
+            "compass-research: {width}x{height} cells, the caption on row {now:?}, the view's \
+             layout {layout:?}"
+        );
+        if now.is_some() && now == before {
+            break;
+        }
+        before = now;
+        let view = client.visual_view().unwrap();
+        assert!(view.send(&ClientMsg::Input(Input::Mouse {
+            steps: 3,
+            kind: MouseKind::ScrollDown,
+            x: f32::from(width) * 0.6,
+            y: f32::from(height) * 0.6,
+            mods: Mods::default(),
+        })));
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(400);
+        while std::time::Instant::now() < until {
+            client.tick(ctx);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+    wait(client, "the figure at the page's foot", &|grid| {
+        caption(grid).is_some() && grid.paint.iter().any(|p| matches!(p, Paint::Image { .. }))
+    });
+    settle(ctx, client);
+}
+
+/// Lays the window out as its first frame does, in a scratch context, until the first tab's
+/// grid is the size its view asks for: for a scene whose steps run before that frame.
+fn lay_out_window(ctx: &Context, app: &mut Desktop) {
+    let scratch = Context::default();
+    style::install(&scratch);
+    app.appearance(&scratch);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let mut output = scratch.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1024., 640.),
+                )),
+                ..Default::default()
+            },
+            |ui| app.draw(ui),
+        );
+        output.textures_delta.clear();
+        let client = &mut app.tabs[0].client;
+        client.tick(ctx);
+        let view = client.visual_view().unwrap();
+        let fits = (view.layout()).is_some_and(|layout| {
+            view.grid()
+                .is_some_and(|g| (g.width(), g.height()) == (layout.cols, layout.rows))
+        });
+        if fits {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "the window's view never had its size: {:?}",
+            view.layout()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
 
 /// Drags the sidebar's edge to `columns`, as a person does, and waits for the header to draw.

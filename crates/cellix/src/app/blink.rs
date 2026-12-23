@@ -75,6 +75,16 @@ impl App {
     /// terminal tells one.
     pub fn set_window_focused(&mut self, focused: bool) {
         self.view.blink.focused = focused;
+        // Drawn here, the window behind another shows nothing anyone reads (#185); back, the
+        // workspace on screen is seen again. A server's window says so to the server, which
+        // goes by the frames it then sees.
+        if !self.shown_on_ack {
+            if !focused {
+                self.rows_unseen();
+            } else if self.view.in_front {
+                self.rows_seen_again();
+            }
+        }
         if focused {
             self.restart_blink();
         }

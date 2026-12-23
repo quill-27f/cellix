@@ -92,6 +92,7 @@ impl App {
                 continue;
             }
             self.inbox.note(Waiting {
+                occurrence: 0,
                 kind: Waits::Clash,
                 key: clash.key(),
                 title: clash.title(),

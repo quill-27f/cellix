@@ -5,6 +5,9 @@
 //! giving it a folder of links to everything else on PATH.
 #![cfg(unix)]
 
+#[path = "support/signal.rs"]
+mod signal;
+
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -99,7 +102,7 @@ impl Screen {
 
 impl Drop for Screen {
     fn drop(&mut self) {
-        let _ = self.child.kill();
+        signal::end_child(&mut *self.child);
     }
 }
 

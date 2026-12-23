@@ -95,6 +95,9 @@ fn golden_bytes() -> Vec<u8> {
             regions: true,
             browser: true,
             acks_shown: true,
+            list_answers: false,
+            // Says when it's covered, and is until it says it isn't (1.44).
+            covers: true,
             ..Caps::default()
         },
     });
@@ -121,6 +124,11 @@ fn golden_bytes() -> Vec<u8> {
             folder: "/home/me/api".into(),
             place: "api".into(),
             here: true,
+            // Left out at 0, so these bytes are as before (1.34).
+            occurrence: 0,
+            words: Vec::new(),
+            allow_once: false,
+            reject_once: false,
         }],
         // Another window on the workspace (1.25, #108).
         others: vec![cellix_wire::Elsewhere {
@@ -244,6 +252,10 @@ fn golden_bytes() -> Vec<u8> {
         ms: 320,
     };
     cellix_wire::write(&mut out, &seen, false).unwrap();
+    // The window seen, then covered again (1.44).
+    for covered in [false, true] {
+        cellix_wire::write(&mut out, &ClientMsg::Covered(covered), false).unwrap();
+    }
     for msg in golden_state()
         .into_iter()
         .chain(golden_tree())

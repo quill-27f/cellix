@@ -116,6 +116,15 @@ pub enum Call {
         /// never sets them.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         env: Vec<String>,
+        /// The approved harness's role it starts as, by its file's name: a label Manage
+        /// harness and Give know it by, never a right. An older Cellix ignores it (#198).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        role: Option<String>,
+    },
+    /// Says which of the approved harness's roles an agent here is, or that it's none.
+    Role {
+        name: String,
+        role: Option<String>,
     },
     Send {
         name: String,
@@ -246,9 +255,12 @@ fn untagged(text: &str) -> String {
 const USAGE: &str = "\
 Usage: cellix agent <command>
 
-  run [--name N] [--cwd D] [--outlive-parent] <claude|codex|gemini> [task]
+  run [--name N] [--cwd D] [--outlive-parent] [--role R] <claude|codex|gemini> [task]
   run [--name N] [--cwd D] [--task T] <command> [args]
-                  Starts it in the side pane, waits until it's ready and types the task in
+                  Starts it in the side pane, waits until it's ready and types the task in;
+                  --role starts it as the harness's role R, with R's words if no task
+  role <name> <role>|--none
+                  Says which of the harness's roles it is, as Manage harness shows it
   send <name> <text> [--wait] [--force] [--timeout S]
                   Types a message in and submits it; - reads the text from stdin
   read <name> [--lines N]
@@ -336,8 +348,9 @@ pub fn parse(args: &[&str], cwd: &Path, stdin: impl FnOnce() -> String) -> Resul
     };
     match command {
         "run" => {
-            let (found, words) = flags(rest, &["--name", "--cwd", "--task"])?;
+            let (found, words) = flags(rest, &["--name", "--cwd", "--task", "--role"])?;
             let mut name = None;
+            let mut role = None;
             let mut folder = cwd.to_path_buf();
             let mut task = None;
             let mut outlive_parent = false;
@@ -354,6 +367,7 @@ pub fn parse(args: &[&str], cwd: &Path, stdin: impl FnOnce() -> String) -> Resul
                     }
                     ("--cwd", Some(value)) => folder = cwd.join(value),
                     ("--task", Some(value)) => task = Some(value.to_string()),
+                    ("--role", Some(value)) => role = Some(value.to_string()),
                     ("--outlive-parent", None) => outlive_parent = true,
                     (other, _) => return Err(format!("{other} isn't an option of run")),
                 }
@@ -379,8 +393,20 @@ pub fn parse(args: &[&str], cwd: &Path, stdin: impl FnOnce() -> String) -> Resul
                 task_arg: false,
                 outlive_parent,
                 env: Vec::new(),
+                role,
             })
         }
+        "role" => match rest {
+            [name, "--none"] => Ok(Call::Role {
+                name: name.to_string(),
+                role: None,
+            }),
+            [name, role] if !role.starts_with("--") => Ok(Call::Role {
+                name: name.to_string(),
+                role: Some(role.to_string()),
+            }),
+            _ => Err("role needs a name, then the role, or --none".into()),
+        },
         "send" => {
             let (found, words) = trailing(rest, &["--wait", "--force"], &["--timeout"])?;
             let Some((&name, text)) = words.split_first() else {
@@ -492,6 +518,7 @@ mod tests {
                 task_arg: false,
                 outlive_parent: false,
                 env: Vec::new(),
+                role: None,
             }
         );
         let call = read(&["run", "--cwd", "app", "--task", "go", "cargo", "test"]).unwrap();
@@ -505,6 +532,7 @@ mod tests {
                 task_arg: false,
                 outlive_parent: false,
                 env: Vec::new(),
+                role: None,
             }
         );
         assert!(read(&["run", "--name", "Bad Name", "claude"]).is_err());

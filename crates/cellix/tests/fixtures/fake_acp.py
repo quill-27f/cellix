@@ -106,15 +106,47 @@ def turn(message, cwd):
         {"content": "Read the notes", "priority": "high", "status": "completed"},
         {"content": "Answer", "priority": "medium", "status": "in_progress"}]})
     if "edit" in text:
+        # A plan the test leaves in the folder: fields that make the call another kind of
+        # request, and updates to send while it waits on the person, once the test writes
+        # fake_acp_go; then it says "Updates sent." (#172).
+        # Or given whole in FAKE_ACP_PLAN, as the tour gives it: a file in the project shows in
+        # the pictures' Explorer.
+        planned = os.path.join(cwd, "fake_acp_plan.json")
+        plan = {}
+        if os.environ.get("FAKE_ACP_PLAN"):
+            plan = json.loads(os.environ["FAKE_ACP_PLAN"])
+        elif os.path.exists(planned):
+            with open(planned) as f:
+                plan = json.load(f)
         call = {"toolCallId": "edit-1", "title": "Edit " + named, "kind": "edit",
                 "status": "pending", "locations": [{"path": notes}]}
+        call.update(plan.get("call", {}))
         update(session, dict(call, sessionUpdate="tool_call"))
-        answer = ask("session/request_permission", {
+        asked = {
             "sessionId": session, "toolCall": call,
             "options": [
                 {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
                 {"optionId": "always", "name": "Always allow", "kind": "allow_always"},
-                {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]})
+                {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]}
+        later = plan.get("later", [])
+        if later:
+            with lock:
+                next_id[0] += 1
+                mine = next_id[0]
+            send({"id": mine, "method": "session/request_permission", "params": asked})
+            go = os.path.join(cwd, "fake_acp_go")
+            while not os.path.exists(go):
+                time.sleep(0.02)
+            for change in later:
+                update(session, dict(change, sessionUpdate="tool_call_update",
+                                     toolCallId="edit-1"))
+            say(session, " Updates sent.")
+            with answered:
+                while mine not in answers:
+                    answered.wait(30)
+                answer = answers.pop(mine)
+        else:
+            answer = ask("session/request_permission", asked)
         outcome = answer.get("result", {}).get("outcome", {})
         if outcome.get("outcome") == "cancelled":
             send({"id": message["id"], "result": {"stopReason": "cancelled"}})

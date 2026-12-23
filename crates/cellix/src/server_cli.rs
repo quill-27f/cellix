@@ -100,12 +100,7 @@ pub fn servers() -> Vec<Server> {
             // which leave out what runs in its pane alone.
             let said = facts.as_ref().and_then(|f| f.running.clone());
             let running_known = said.is_some();
-            let running = said.unwrap_or_else(|| {
-                crate::hold::left_running(&crate::hold::folder_of(&folder))
-                    .into_iter()
-                    .map(|(name, _)| name)
-                    .collect()
-            });
+            let running = said.unwrap_or_else(|| running_in(&folder));
             let pid = facts.as_ref().map(|f| f.pid);
             let (memory_kb, cpu) = pid.and_then(usage).unzip();
             let now = std::time::SystemTime::now()
@@ -176,11 +171,17 @@ pub fn command(args: &[&str]) -> ExitCode {
     #[cfg(unix)]
     match args {
         ["ls"] => {
-            show(&servers(), false);
+            print!("{}", ls_text());
             ExitCode::from(code::DONE)
         }
         ["ls", "--json"] => {
-            show(&servers(), true);
+            let servers = servers();
+            show(&servers, true);
+            // Said beside the list, never as `cellix server: `, which Desktop reads for the
+            // reason a command failed (desktop/src/servers.rs, `reason`).
+            for line in unseen(&servers) {
+                eprintln!("cellix server ls: not listed: {line}");
+            }
             ExitCode::from(code::DONE)
         }
         ["restart", rest @ ..] => {
@@ -239,15 +240,116 @@ pub fn command(args: &[&str]) -> ExitCode {
     }
 }
 
+/// What `cellix server ls` says, whole: the servers that answer, then what runs with no server
+/// to answer for it and what couldn't be seen, so it never says nothing runs where something
+/// does (#132).
+#[cfg(unix)]
+fn ls_text() -> String {
+    let servers = servers();
+    let unseen = unseen(&servers);
+    let mut text = match (servers.is_empty(), unseen.is_empty()) {
+        (true, false) => {
+            "No workspace server answered on this machine. Found without one:\n".into()
+        }
+        (false, false) => table(&servers) + "\nFound without a server listed above:\n",
+        _ => table(&servers),
+    };
+    for line in unseen {
+        text += &format!("  {line}\n");
+    }
+    text
+}
+
+/// What `server ls` found beside the servers that answered: each sessions folder with no
+/// listed server where something runs, didn't answer, or couldn't be read, and a server's
+/// socket that didn't answer. Looked at only: nothing there is changed.
+#[cfg(unix)]
+fn unseen(servers: &[Server]) -> Vec<String> {
+    let folders = match crate::hold::sessions_folders() {
+        Ok(folders) => folders,
+        Err(e) => {
+            return vec![format!(
+                "{} couldn't be read ({e}), so what runs there can't be told",
+                crate::hold::sessions_base().display()
+            )];
+        }
+    };
+    let mut said = Vec::new();
+    for (folder, project) in folders {
+        if (project.as_ref()).is_some_and(|p| servers.iter().any(|s| s.folder == *p)) {
+            continue;
+        }
+        let mut parts = Vec::new();
+        let socket = project.as_deref().map(cellix_agent::socket_path);
+        if socket.is_some_and(|socket| std::fs::symlink_metadata(socket).is_ok()) {
+            parts.push(format!(
+                "its server's socket is there but didn't answer within {} s",
+                PROBE.as_secs()
+            ));
+        }
+        let place = project.as_deref().unwrap_or(&folder);
+        if let Some(else_) = elsewhere(&crate::hold::look_running(&folder), &[]) {
+            parts.push(else_);
+        }
+        if !parts.is_empty() {
+            said.push(format!("{}: {}", place.display(), parts.join("; ")));
+        }
+    }
+    said
+}
+
+/// What a folder's look found besides `said`, which was named already: what runs there, left
+/// running; what didn't answer, left as it is; and whether it couldn't all be seen. None where
+/// it was seen whole, with nothing else.
+#[cfg(unix)]
+fn elsewhere(look: &crate::hold::Look, said: &[String]) -> Option<String> {
+    let mut named = said.to_vec();
+    let others: Vec<String> = (look.running.iter())
+        .filter_map(|(name, _)| match named.iter().position(|n| n == name) {
+            Some(at) => {
+                named.remove(at);
+                None
+            }
+            None => Some(name.clone()),
+        })
+        .collect();
+    let mut parts = Vec::new();
+    match others.as_slice() {
+        [] => {}
+        [one] => parts.push(format!("{one} runs there, left running")),
+        more => parts.push(format!("{} run there, left running", and_list(more))),
+    }
+    match look.silent.len() {
+        0 => {}
+        1 => parts
+            .push("1 more didn't answer (busy, or left by one that ended), left as it is".into()),
+        n => parts.push(format!(
+            "{n} more didn't answer (busy, or left by one that ended), left as they are"
+        )),
+    }
+    if !look.whole {
+        parts.push(
+            "its sessions folder couldn't be read whole, so what else runs there can't be told"
+                .into(),
+        );
+    }
+    (!parts.is_empty()).then(|| parts.join("; "))
+}
+
 #[cfg(unix)]
 fn show(servers: &[Server], json: bool) {
     if json {
         println!("{}", serde_json::to_string(servers).unwrap_or_default());
         return;
     }
+    print!("{}", table(servers));
+}
+
+/// The servers as `server ls` lists them, a line each under a heading.
+#[cfg(unix)]
+fn table(servers: &[Server]) -> String {
     if servers.is_empty() {
-        println!("No workspace server runs on this machine.");
-        return;
+        return "No workspace server runs on this machine.\n".to_string();
     }
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let unknown = || "?".to_string();
@@ -300,12 +402,13 @@ fn show(servers: &[Server], json: bool) {
             .zip(&widths)
             .map(|(c, w)| format!("{c:<w$}"))
             .collect();
-        println!("{}", parts.join("  ").trim_end());
+        format!("{}\n", parts.join("  ").trim_end())
     };
-    line(&head.map(String::from));
+    let mut text = line(&head.map(String::from));
     for row in &rows {
-        line(row);
+        text += &line(row);
     }
+    text
 }
 
 /// The folders asked for, as each server knows its folder, and the flags among `allowed`.
@@ -360,7 +463,8 @@ fn each(
     mut act: impl FnMut(&Path) -> Result<String, (u8, String)>,
 ) -> ExitCode {
     if folders.is_empty() && !json {
-        println!("No workspace server runs on this machine.");
+        // As `server ls` says it: what runs with no server is named, never "nothing" (#132).
+        print!("{}", ls_text());
         return ExitCode::from(code::DONE);
     }
     let mut first = code::DONE;
@@ -394,9 +498,11 @@ fn running_here(folder: &Path) -> Result<(), (u8, String)> {
 
 #[cfg(unix)]
 fn not_running(folder: &Path) -> (u8, String) {
+    let look = crate::hold::look_running(&crate::hold::folder_of(folder));
+    let more = elsewhere(&look, &[]).map_or_else(String::new, |more| format!("; {more}"));
     (
         code::NOT_RUNNING,
-        format!("no workspace server runs for {}", folder.display()),
+        format!("no workspace server runs for {}{more}", folder.display()),
     )
 }
 
@@ -404,7 +510,8 @@ fn not_running(folder: &Path) -> (u8, String) {
 /// server is ended.
 #[cfg(unix)]
 fn running_in(folder: &Path) -> Vec<String> {
-    crate::hold::left_running(&crate::hold::folder_of(folder))
+    crate::hold::look_running(&crate::hold::folder_of(folder))
+        .running
         .into_iter()
         .map(|(name, _)| name)
         .collect()
@@ -761,7 +868,7 @@ fn restart(
     // With agents or jobs running, the new server is started for them, and they keep it. With
     // none, its windows start it as they reconnect: one started here would end as this left,
     // just as a window reached it, and a terminal takes that goodbye as a stop.
-    let keeps = !crate::hold::left_running(&crate::hold::folder_of(folder)).is_empty();
+    let keeps = !running_in(folder).is_empty();
     // Started here, the new server is this Cellix's, and is said as it answers.
     let new = (start && !keeps)
         .then(|| started_after(folder, before.as_ref().map(|b| b.pid)))
@@ -897,7 +1004,8 @@ fn stop(folder: &Path, yes: bool, expect: Option<&str>) -> Result<String, (u8, S
     running_here(folder)?;
     // What an earlier Cellix left runs on, whatever is stopped, and is said to after
     // (972979ce review, 1).
-    let (_, earlier) = sorted(crate::hold::left_running(&crate::hold::folder_of(folder)));
+    let look = crate::hold::look_running(&crate::hold::folder_of(folder));
+    let (_, earlier) = sorted(look.running);
     // As it is now, the moment before it's stopped: what it would end, by the server's count,
     // and the token that names it, which the question and the stop both stand for (Codex's
     // recheck of #107, 11).
@@ -1008,19 +1116,34 @@ fn finish(
     ending: crate::server::Ending,
     earlier: &[String],
 ) -> Result<String, (u8, String)> {
+    // What's in its folder once it's stopped, besides what it ended and what's said to run
+    // on: one its server didn't hold runs on, and is named, never "nothing" (#132).
+    let left = |ended: &[String]| {
+        let look = crate::hold::look_running(&crate::hold::folder_of(folder));
+        let said: Vec<String> = ended.iter().chain(earlier).cloned().collect();
+        elsewhere(&look, &said)
+    };
     match ending {
-        crate::server::Ending::Gone => {
-            Ok(format!("Stopped {}{}", folder.display(), runs_on(earlier)))
-        }
-        crate::server::Ending::Ended(ended) => Ok(format!(
+        crate::server::Ending::Gone => Ok(format!(
             "Stopped {}{}{}",
             folder.display(),
-            match ended.as_slice() {
-                [] => ", with nothing running in it".to_string(),
-                ended => format!(", ending {}", and_list(ended)),
-            },
-            runs_on(earlier)
+            runs_on(earlier),
+            left(&[]).map_or_else(String::new, |left| format!("; {left}"))
         )),
+        crate::server::Ending::Ended(ended) => {
+            let left = left(&ended);
+            Ok(format!(
+                "Stopped {}{}{}{}",
+                folder.display(),
+                match (ended.as_slice(), &left) {
+                    ([], None) => ", with nothing running in it".to_string(),
+                    ([], Some(_)) => ", ending nothing its server held".to_string(),
+                    (ended, _) => format!(", ending {}", and_list(ended)),
+                },
+                runs_on(earlier),
+                left.map_or_else(String::new, |left| format!("; {left}"))
+            ))
+        }
         crate::server::Ending::NotTaken => Err((
             code::FAILED,
             format!("the server for {} didn't stop", folder.display()),
@@ -1148,5 +1271,84 @@ mod tests {
             "{asked}"
         );
         assert_eq!(stop_ends(&server(&[], 0)), None, "nothing ends");
+    }
+
+    /// A project marked as a workspace, with a host in its sessions folder that answers as one
+    /// running `name`, and no server: what's left when its server went, or never came (#132).
+    #[cfg(unix)]
+    fn left_without_a_server(
+        name: &str,
+    ) -> (tempfile::TempDir, PathBuf, std::os::unix::net::UnixListener) {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dunce::canonicalize(dir.path()).unwrap();
+        crate::hold::mark_project(&project);
+        let folder = crate::hold::folder_of(&project);
+        let notes = format!(
+            r#"{{"name":"{name}","argv":["sh"],"env":[],"folder":"/","size":[80,24],"pixels":[0,0],"member":null,"id":"0123456789abcdef0123456789abcdef"}}"#
+        );
+        std::fs::write(folder.join("1-1.json"), notes).unwrap();
+        let host = std::os::unix::net::UnixListener::bind(folder.join("1-1.sock")).unwrap();
+        (dir, project, host)
+    }
+
+    /// `server ls`, `stop` and `restart` look at a sessions folder and change nothing there: an
+    /// entry whose host doesn't answer is left as it is, never taken away nor put aside, as
+    /// it may be a host that's only busy (#132; orphans review, 1).
+    #[test]
+    #[cfg(unix)]
+    fn the_server_commands_only_read_the_sessions_folder() {
+        let (_dir, project, _host) = left_without_a_server("Codex");
+        let folder = crate::hold::folder_of(&project);
+        // Where a socket was: not one now, and no lock beside it.
+        std::fs::write(folder.join("9-9.sock"), "").unwrap();
+        std::fs::write(folder.join("9-9.json"), "{}").unwrap();
+        let running = running_in(&project);
+        assert!(running.contains(&"Codex".to_string()), "{running:?}");
+        assert!(
+            folder.join("9-9.sock").exists() && folder.join("9-9.json").exists(),
+            "a look took an entry away"
+        );
+        assert!(
+            !folder.join("stopped").join("9-9.json").exists(),
+            "a look put an entry aside"
+        );
+    }
+
+    /// Where no server answers but a session runs, `server ls` says so, by its folder and what
+    /// runs, never that nothing runs (#132).
+    #[test]
+    #[cfg(unix)]
+    fn server_ls_names_what_runs_with_no_server() {
+        let (_dir, project, _host) = left_without_a_server("Claude Code");
+        let said = ls_text();
+        assert!(
+            said.contains("Claude Code") && said.contains(&project.display().to_string()),
+            "{said}"
+        );
+        assert!(!said.contains("No workspace server runs"), "{said}");
+    }
+
+    /// `server stop` of a folder whose server is gone names what still runs there, left
+    /// running, rather than only that no server runs for it (#132).
+    #[test]
+    #[cfg(unix)]
+    fn server_stop_with_no_server_names_what_runs_on() {
+        let (_dir, project, _host) = left_without_a_server("Gemini");
+        let Err((code, said)) = stop(&project, true, None) else {
+            panic!("a folder with no server stopped");
+        };
+        assert_eq!(code, code::NOT_RUNNING);
+        assert!(said.contains("Gemini"), "{said}");
+    }
+
+    /// A stop never says nothing ran where its folder still has a session it didn't end: one
+    /// its server didn't hold runs on, and is named (#132).
+    #[test]
+    #[cfg(unix)]
+    fn a_stop_names_what_still_runs_in_its_folder() {
+        let (_dir, project, _host) = left_without_a_server("Codex");
+        let said = finish(&project, crate::server::Ending::Ended(Vec::new()), &[]).unwrap();
+        assert!(!said.contains("nothing running"), "{said}");
+        assert!(said.contains("Codex"), "{said}");
     }
 }

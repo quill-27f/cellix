@@ -25,6 +25,7 @@ pub(crate) fn hello(minor: u16, state: u16, size: (u16, u16)) -> ClientMsg {
             state,
             // It acknowledges a frame as it takes it, which for a test is as it shows it.
             acks_shown: true,
+            list_answers: false,
             ..Caps::default()
         },
     })
@@ -669,6 +670,9 @@ impl Route {
     /// the App, as the workspaces draw their bar under it. The window makes its grid its own
     /// size, so a taller one lost its last rows (#134).
     fn draw(&mut self, app: &App, grid: &mut Grid) {
+        // Its foot has what the App's would, as a terminal client tells its window (#153).
+        self.client.window.foot = app.foot_facts();
+        self.client.window.chrome.room = app.view.status_room.get();
         if (grid.width(), grid.height()) == app.size() {
             self.client.draw(grid, app.measure().as_ref());
             return;
@@ -786,8 +790,10 @@ mod route_tests {
         let mut app = App::new(root.clone(), (100, 30));
         app.route.set(false);
         app.open(&root.join("notes.txt")).unwrap();
-        // Only the App's own frame has the bar's Quit and the Explorer's row for the file.
-        let frame_only = |screen: &str| screen.contains("Quit") && screen.contains("▪ notes.txt");
+        // Only the App's own frame has the file's details on the bar (#195) beside the
+        // Explorer's row for the file. Quit was the mark until a state window's foot had it
+        // too (#153).
+        let frame_only = |screen: &str| screen.contains("UTF-8") && screen.contains("▪ notes.txt");
         let frame = screen(&app);
         assert!(frame_only(&frame), "{frame}");
 

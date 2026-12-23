@@ -275,21 +275,27 @@ pub fn launch_after(root: &Path, mut waiting: impl FnMut()) -> io::Result<()> {
     // as when this waited only 5 s and a start on a busy machine took longer, leaves the folder
     // to whichever window reconnects first (#109, verify57).
     let began = Instant::now();
+    let deadline = began + IN_LINE_MOST;
+    let marker = cellix_agent::socket_path(root).with_extension("after");
     let mut said = false;
     loop {
-        if cellix_agent::route::waiting(root) {
-            return Ok(());
-        }
-        if started.running() == Some(false) {
-            return Err(io::Error::other("ended as it started"));
-        }
-        if began.elapsed() >= IN_LINE_MOST {
-            // Not left to take the folder once it's ready, after the restart has failed.
-            started.end();
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                format!("wasn't ready within {} s", IN_LINE_MOST.as_secs()),
-            ));
+        let (in_line_now, running) = (cellix_agent::route::waiting(root), started.running());
+        match in_line(Instant::now(), deadline, in_line_now, running) {
+            InLine::Ready => return Ok(()),
+            InLine::Ended => return Err(io::Error::other("ended as it started")),
+            InLine::TooLate => {
+                // Not left to take the folder once it's ready, after the restart has failed.
+                let late = format!("wasn't ready within {} s", IN_LINE_MOST.as_secs());
+                let ended =
+                    ended_for_certain(|| started.end(), || started.running(), &marker, ENDING_MOST);
+                let why = if ended {
+                    late
+                } else {
+                    format!("{late}, and couldn't be ended: {}", still_runs(&started))
+                };
+                return Err(io::Error::new(io::ErrorKind::TimedOut, why));
+            }
+            InLine::Waiting => {}
         }
         if !said && began.elapsed() >= IN_LINE_SAID {
             said = true;
@@ -298,6 +304,78 @@ pub fn launch_after(root: &Path, mut waiting: impl FnMut()) -> io::Result<()> {
         std::thread::sleep(Duration::from_millis(10));
     }
 }
+
+/// What `launch_after` makes of one look at the server it started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InLine {
+    /// In line for the folder in time.
+    Ready,
+    /// It ended before it was in line.
+    Ended,
+    /// Not in line by the deadline.
+    TooLate,
+    /// Not yet.
+    Waiting,
+}
+
+/// One look at the server `launch_after` started: `now` is when the look was over, taken
+/// after the rest, `marker` whether its in-line file was there, `running` whether it runs
+/// (None while that can't be told). The time goes first: a look that comes late, as when this
+/// process got no time for a while, takes nothing it finds then as in time. An in-line file
+/// left by one that has ended is no one in line (claude-1's Linux check of 9c25d688).
+fn in_line(now: Instant, deadline: Instant, marker: bool, running: Option<bool>) -> InLine {
+    if now >= deadline {
+        return InLine::TooLate;
+    }
+    if running == Some(false) {
+        return InLine::Ended;
+    }
+    if marker {
+        InLine::Ready
+    } else {
+        InLine::Waiting
+    }
+}
+
+/// Ends the server `launch_after` started once it's too late, before the old one is told
+/// anything, one that got in line meanwhile too: asked to end (`end`), then seen gone
+/// (`running` false) within `most`, when the in-line file it may have left goes with it. One
+/// still running then, or that can't be told, isn't taken for ended: false, and its file is
+/// left, as it's still in line.
+fn ended_for_certain(
+    end: impl Fn(),
+    running: impl Fn() -> Option<bool>,
+    marker: &Path,
+    most: Duration,
+) -> bool {
+    end();
+    let until = Instant::now() + most;
+    loop {
+        if running() == Some(false) {
+            let _ = std::fs::remove_file(marker);
+            return true;
+        }
+        if Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// What still runs of a started server that wasn't ended, and how the person ends it.
+fn still_runs(started: &crate::apart::Started) -> String {
+    match started {
+        crate::apart::Started::Process(pid) => {
+            format!("process {pid} still runs; `kill {pid}` ends it")
+        }
+        crate::apart::Started::Job { label, .. } => {
+            format!("its job {label} still runs; `launchctl remove {label}` ends it")
+        }
+    }
+}
+
+/// How long `launch_after` waits to see a server it ended gone.
+const ENDING_MOST: Duration = Duration::from_secs(10);
 
 /// How long `launch_after` waits for the server it started to be in line for the folder: a
 /// first start after an update, or a start beside other work, takes longer than the 5 s it
@@ -779,9 +857,84 @@ impl io::Read for Until {
 
 #[cfg(test)]
 mod tests {
-    use super::{device, folder_gone};
+    use super::{InLine, device, ended_for_certain, folder_gone, in_line};
     use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
+
+    /// A restart's look at the server it started goes by the time first: one that comes late,
+    /// as when the restart got no time for a while, takes nothing it finds then as in time,
+    /// and the server is ended. Its in-line file left by one that has ended is no one in line
+    /// (claude-1's linux-check of 9c25d688: a restart said "Restarted" where its server was in
+    /// line only after 45 s).
+    #[test]
+    fn a_restarts_server_in_line_only_after_its_time_is_too_late() {
+        use std::time::Instant;
+        let began = Instant::now();
+        let deadline = began + Duration::from_secs(30);
+        let (early, at, late) = (
+            began + Duration::from_secs(29),
+            deadline,
+            began + Duration::from_secs(46),
+        );
+        let cases = [
+            (early, false, Some(true), InLine::Waiting),
+            (early, false, None, InLine::Waiting),
+            (early, true, Some(true), InLine::Ready),
+            (early, true, None, InLine::Ready),
+            (early, false, Some(false), InLine::Ended),
+            (early, true, Some(false), InLine::Ended),
+            (at, false, Some(true), InLine::TooLate),
+            (at, true, Some(true), InLine::TooLate),
+            (late, true, Some(true), InLine::TooLate),
+            (late, true, None, InLine::TooLate),
+            (late, false, Some(false), InLine::TooLate),
+        ];
+        let wrong: Vec<String> = cases
+            .into_iter()
+            .filter_map(|(now, marker, running, meant)| {
+                let got = in_line(now, deadline, marker, running);
+                (got != meant).then(|| {
+                    format!(
+                        "{:?} after the start, in line {marker}, running {running:?}: \
+                         {got:?}, not {meant:?}",
+                        now - began
+                    )
+                })
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// Too late, the server a restart started is ended for certain before the old one is told
+    /// anything: it's seen gone, with any in-line file it left; one that still runs is said,
+    /// so the old one keeps the folder and nothing is in line behind it unsaid.
+    #[test]
+    fn a_restarts_server_too_late_is_seen_ended_or_said() {
+        use std::cell::Cell;
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("s.after");
+        // Ends a few looks after it's asked to.
+        std::fs::write(&marker, "1").unwrap();
+        let (asked, looks) = (Cell::new(false), Cell::new(0));
+        let running = || {
+            if asked.get() {
+                looks.set(looks.get() + 1);
+            }
+            Some(looks.get() < 3)
+        };
+        let ended = ended_for_certain(|| asked.set(true), running, &marker, Duration::from_secs(5));
+        assert!(ended && asked.get());
+        assert!(looks.get() >= 3, "seen gone, not taken for gone");
+        assert!(!marker.exists(), "its in-line file goes with it");
+        // Never ends: not taken for ended, and its file stays, as it's still in line.
+        std::fs::write(&marker, "1").unwrap();
+        let ended = ended_for_certain(|| {}, || Some(true), &marker, Duration::from_millis(200));
+        assert!(!ended);
+        assert!(marker.exists());
+        // Can't be told: not taken for ended either.
+        let ended = ended_for_certain(|| {}, || None, &marker, Duration::from_millis(200));
+        assert!(!ended);
+    }
 
     /// A stop that names what it may end goes only to a server that checks it, read from its
     /// welcome first; and one that took the stop and said nothing more is never taken for

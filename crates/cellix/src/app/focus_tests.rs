@@ -230,6 +230,9 @@ fn a_helper_in_peek_has_the_keys_while_it_is_open() {
         parent: None,
         outlive: false,
         away: None,
+        role: None,
+        parent_key: None,
+        formerly: Vec::new(),
     });
     app.dock.sessions[helper].tabbed = false;
     app.dock.active = Some(lead);

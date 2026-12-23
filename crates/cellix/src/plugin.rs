@@ -400,7 +400,7 @@ mod tests {
         }
         let guide = agent_guide();
         assert!(guide.starts_with("# Working with other agents"), "{guide}");
-        for command in ["run", "send", "read", "wait", "ls", "stop"] {
+        for command in ["run", "send", "read", "wait", "ls", "stop", "role"] {
             assert!(
                 guide.contains(&format!("cellix agent {command}")),
                 "{command}"

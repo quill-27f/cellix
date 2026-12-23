@@ -842,6 +842,8 @@ impl Link {
         }
         self.through = act.serial;
         let id = act.target;
+        // The person's own act in this window: a question it puts stands in front of one up.
+        let bidden = app.bid(true);
         let result = match act.action.clone() {
             Action::Edit { at, remove, insert } => {
                 match rebase(app, origins, self.key, &act, at, remove) {
@@ -1050,6 +1052,7 @@ impl Link {
                 Err((Outcome::Rejected, "Not something this server does".into()))
             }
         };
+        app.bid(bidden);
         if let Err((outcome, why)) = result {
             let revision = app.state_buffer(id).map_or(0, Buffer::revision);
             self.replies.push(Reply {

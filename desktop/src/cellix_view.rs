@@ -114,6 +114,16 @@ fn lay_out(outer: Rect, scale: f32, base: egui::Vec2, settings: &Settings) -> La
     }
 }
 
+/// Desktop's own modal, question or page is over its windows' views this frame (`draw` says).
+pub(crate) fn desktop_covers(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("desktop-covers")))
+        .unwrap_or(false)
+}
+
+pub(crate) fn set_desktop_covers(ctx: &Context, over: bool) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("desktop-covers"), over));
+}
+
 pub struct CellixView {
     link: Option<Link>,
     /// This window, the same through its reconnects, so the server never counts it twice
@@ -142,6 +152,14 @@ pub struct CellixView {
     seen_dialog: Option<(u64, Instant)>,
     /// Painted at some time: a view that never was is a test's, or not yet shown.
     ever_painted: bool,
+    /// Something of Desktop's own is over this view's next paint (the holder says: the find
+    /// bar, a drag's ghost). `show` takes it.
+    desktop_over: bool,
+    /// The last paint proved the person could see the grid: nothing over it, enabled, a whole
+    /// rect, the grid at the layout's size and inside what's clipped, not dimmed (#185).
+    seen_paint: bool,
+    /// What `ClientMsg::Covered` last said to this link; none yet.
+    sent_covered: Option<bool>,
     /// This update is the first it's painted in since it was behind: with a dialog up, its
     /// input, sent before anyone saw it, is dropped.
     came_back: bool,
@@ -233,6 +251,9 @@ impl CellixView {
             frame_dialog: None,
             seen_dialog: None,
             ever_painted: false,
+            desktop_over: false,
+            seen_paint: false,
+            sent_covered: None,
             came_back: false,
             held: ledger::Held::new(),
             paint: GridPaint::new(CellPixels::new(16, 36, 36)),
@@ -552,6 +573,7 @@ impl CellixView {
         self.came_back = false;
         self.frame_dialog = None;
         self.seen_dialog = None;
+        self.sent_covered = None;
         self.welcome = None;
         self.shortcut_actions = false;
         self.recording_shortcut = false;
@@ -583,6 +605,10 @@ impl CellixView {
                 files: true,
                 state: self.state_offer(),
                 acks_shown: true,
+                // Says when the person can't see it (#185), and stands covered until it says not.
+                covers: true,
+                // Its Notifications page stays Go to Tab in 0.40 (#172).
+                list_answers: false,
             },
         });
         self.sent = Some(self.display());
@@ -611,7 +637,7 @@ impl CellixView {
     }
 
     /// The wake a link's reader thread calls.
-    pub fn waker(&self) -> impl Fn() + Send + 'static {
+    pub fn waker(&self) -> impl Fn() + Send + Sync + 'static {
         let wake = self.wake.clone();
         move || {
             if let Some(ctx) = wake.get() {
@@ -624,6 +650,47 @@ impl CellixView {
         StreamOptions {
             deflate: self.remote,
             armor,
+        }
+    }
+
+    /// Whether the person can't see this view: not painted since the last poll (behind, hidden,
+    /// minimised), or painted with something over it or its grid not whole on the screen, or
+    /// in a window without the focus, where another app may lie over it and egui can't know.
+    /// Where it errs, it errs covered (#185).
+    pub fn covered(&self, ctx: &Context, painted: bool) -> bool {
+        !painted
+            || !self.seen_paint
+            || !ctx.input(|i| i.focused)
+            || ctx.input(|i| i.viewport().minimized == Some(true))
+    }
+
+    /// The server hasn't been told what the last paint proved (it is painted, so the answer
+    /// is `covered` of it): the next update says so.
+    fn covered_unsaid(&self, ctx: &Context) -> bool {
+        (self.welcome.as_ref()).is_some_and(|w| w.minor >= cellix_wire::COVERED_SINCE)
+            && self.sent_covered != Some(self.covered(ctx, true))
+    }
+
+    /// Something of Desktop's own is over what the next `show` paints.
+    pub fn cover(&mut self, over: bool) {
+        self.desktop_over |= over;
+    }
+
+    fn say_covered(&mut self, ctx: &Context, painted: bool) {
+        if let Some(minor) = self.welcome.as_ref().map(|w| w.minor) {
+            self.say_covered_to(ctx, painted, minor);
+        }
+    }
+
+    /// Says `Covered` when it changed, to a server that reads it.
+    fn say_covered_to(&mut self, ctx: &Context, painted: bool, minor: u16) {
+        if minor < cellix_wire::COVERED_SINCE {
+            return;
+        }
+        let covered = self.covered(ctx, painted);
+        if self.sent_covered != Some(covered) {
+            self.sent_covered = Some(covered);
+            self.send(&ClientMsg::Covered(covered));
         }
     }
 
@@ -684,6 +751,9 @@ impl CellixView {
 
     /// Takes in what the link brought, and says what the holder must act on.
     pub fn poll(&mut self, ctx: &Context) -> Vec<Heard> {
+        // Whether the person could see the frame painted in the last update, said ahead of
+        // the acknowledgement that goes with it.
+        self.say_covered(ctx, self.painted);
         // The frame painted in the last update, its input gone now.
         if let Some(seq) = self.shown_ack.take() {
             self.send(&ClientMsg::Ack { seq });
@@ -696,6 +766,8 @@ impl CellixView {
             };
             match msg {
                 ServerMsg::Welcome(welcome) => {
+                    // The first word after it: whether this window can be seen.
+                    self.say_covered_to(ctx, self.painted, welcome.minor);
                     #[cfg(target_os = "macos")]
                     self.browser.bind_project(&welcome.folder);
                     // A replacement connection has a fresh view. Keep the
@@ -808,6 +880,8 @@ impl CellixView {
                 | ServerMsg::Reply(_)
                 | ServerMsg::Transfer(_)
                 | ServerMsg::Workspace(_)
+                // It answers nothing from its Notifications in 0.40 (#172).
+                | ServerMsg::ListAnswered { .. }
                 | ServerMsg::NotStopped { .. }
                 // Answers only the Shutdown of `cellix server restart`, which Desktop
                 // runs rather than sends.
@@ -826,10 +900,11 @@ impl CellixView {
         self.draw_state();
         // The last frame taken is acknowledged once it's painted (`show`), where this view is
         // on the screen, and at once where it isn't: the server sends the next as it is then.
+        self.say_covered(ctx, self.painted);
         let shown = std::mem::take(&mut self.painted);
         self.came_back = !shown && self.ever_painted;
         // Not painted since the last poll: behind, or minimised. Nothing of it is seen.
-        if !shown {
+        if !shown || self.covered(ctx, shown) {
             self.seen_dialog = None;
             self.state_unseen();
         }
@@ -1007,6 +1082,13 @@ impl CellixView {
 
     pub fn show(&mut self, ui: &mut Ui, outer: Rect, base: egui::Vec2) {
         let layout = self.arrange(ui, outer, base);
+        // Over it: Desktop's own modal or question, an open popup, a drag's ghost or the
+        // find bar, or its ui disabled.
+        let over = std::mem::take(&mut self.desktop_over)
+            || !ui.is_enabled()
+            || egui::Popup::is_any_open(ui.ctx())
+            || desktop_covers(ui.ctx());
+        self.seen_paint = false;
         let painter = ui.painter_at(outer);
         painter.rect_filled(outer, 0., ui.visuals().panel_fill);
         self.draw_state();
@@ -1077,6 +1159,30 @@ impl CellixView {
             shown.as_ref().unwrap_or(grid),
             layout.under,
         );
+        // The person can see it only if the grid painted is the layout's whole size and lies
+        // inside what is clipped, to a pixel's rounding.
+        let whole = outer.width() > 0.
+            && outer.height() > 0.
+            && (grid.width(), grid.height()) == (layout.cols, layout.rows)
+            && ui
+                .clip_rect()
+                .intersect(outer)
+                .expand(1.)
+                .contains_rect(drawn);
+        // A tooltip isn't a popup to egui, nor is another floating area: a hover tip of
+        // Desktop's lying over the grid covers what it lies over, and one beside it doesn't.
+        let lies_over = ui.ctx().memory(|m| {
+            m.areas().visible_layer_ids().iter().any(|layer| {
+                layer.order >= egui::Order::Tooltip
+                    && m.area_rect(layer.id).is_some_and(|r| r.intersects(drawn))
+            })
+        });
+        self.seen_paint = whole && !over && !lies_over && !self.stale;
+        // What this paint proved differs from what the server was told: the next update says
+        // so, and it must come with nothing else to start it (a dialog closed, the window back).
+        if self.covered_unsaid(ui.ctx()) {
+            ui.ctx().request_repaint();
+        }
         if self.stale {
             // The last frame, while the link is made again: dimmed, taking nothing.
             let wash = ui.visuals().panel_fill.gamma_multiply(0.45);
@@ -1099,7 +1205,10 @@ impl CellixView {
         self.painted = true;
         self.ever_painted = true;
         // The dialog painted here stands seen from its first paint; dimmed, nothing does.
-        self.seen_dialog = match (self.frame_dialog.filter(|_| !self.stale), self.seen_dialog) {
+        self.seen_dialog = match (
+            self.frame_dialog.filter(|_| !self.stale && self.seen_paint),
+            self.seen_dialog,
+        ) {
             (Some(dialog), Some((seen, since))) if seen == dialog => Some((seen, since)),
             (Some(dialog), _) => Some((dialog, Instant::now())),
             (None, _) => None,
@@ -1392,7 +1501,7 @@ mod tests {
         let words = loop {
             let heard = std::fs::read(dir.path().join("heard")).unwrap_or_default();
             let words = fake::heard(&heard);
-            if words.len() >= 4 || Instant::now() > deadline {
+            if words.len() >= 5 || Instant::now() > deadline {
                 break words;
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -1404,8 +1513,10 @@ mod tests {
         assert_eq!(hello.runtime, None);
         assert_eq!(hello.display.tier, Tier::Desktop);
         assert_eq!(hello.display.theme.as_deref(), Some("dark"));
-        assert_eq!(words[1], ClientMsg::Ack { seq: 1 });
-        let Some(ClientMsg::Resize(display)) = words.get(3) else {
+        // Not painted: covered, said ahead of the acknowledgement (#185).
+        assert_eq!(words[1], ClientMsg::Covered(true));
+        assert_eq!(words[2], ClientMsg::Ack { seq: 1 });
+        let Some(ClientMsg::Resize(display)) = words.get(4) else {
             panic!("the covered view did not resize: {words:?}")
         };
         assert_eq!(display.theme.as_deref(), Some("light"));
@@ -1470,6 +1581,7 @@ mod tests {
             cellix_wire::decode::<ClientMsg>(&bytes).unwrap()
         };
         assert!(matches!(read(), ClientMsg::Hello(_)));
+        assert_eq!(read(), ClientMsg::Covered(true));
         assert_eq!(read(), ClientMsg::Redraw);
         next.write_all(&fake::bytes(&[fake::frame(&page, 3)]))
             .unwrap();
@@ -1599,6 +1711,418 @@ mod tests {
         view.poll(&ctx);
         frame(&mut server, &mut view, 3, false);
         assert_eq!(acks(&said(&server, Duration::from_secs(5))), [3]);
+    }
+
+    /// What #185's `Covered` tests share: a view over a socket pair, a server's Welcome of
+    /// `minor` and a first frame, and an outer rectangle the grid fits exactly.
+    #[cfg(unix)]
+    struct Rig {
+        ctx: Context,
+        view: CellixView,
+        server: std::os::unix::net::UnixStream,
+        outer: Rect,
+    }
+
+    /// A pane that holds a grid of `want` columns and rows whole: the first, growing from the
+    /// grid's own size, whose layout comes to them.
+    #[cfg(unix)]
+    fn pane_for(view: &CellixView, want: (u16, u16)) -> Rect {
+        let probe = Rect::from_min_size(Pos2::ZERO, vec2(1600., 1200.));
+        let cell = lay_out(probe, 1., vec2(8., 18.), &view.settings).cell;
+        (0..400)
+            .map(|extra| {
+                let size = vec2(
+                    f32::from(want.0) * cell.width as f32 + 2. * GAP + extra as f32,
+                    f32::from(want.1) * cell.row as f32 + FOOT + extra as f32,
+                );
+                Rect::from_min_size(Pos2::ZERO, size)
+            })
+            .find(|r| {
+                let l = lay_out(*r, 1., vec2(8., 18.), &view.settings);
+                (l.cols, l.rows) == want
+            })
+            .expect("a pane that fits the grid")
+    }
+
+    #[cfg(unix)]
+    fn rig(minor: u16) -> Rig {
+        use crate::wire_link::Link;
+        use std::{io::Write, os::unix::net::UnixStream};
+        let ctx = Context::default();
+        let mut view = CellixView::new(None, false);
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let link = Link::over(
+            client.try_clone().unwrap(),
+            client,
+            1,
+            view.options(false),
+            view.waker(),
+        );
+        view.connect(link, None);
+        let grid = fake::grid("code");
+        server
+            .write_all(&fake::bytes(&[
+                fake::welcome_at(&"a".repeat(32), minor),
+                fake::frame(&grid, 1),
+            ]))
+            .unwrap();
+        fake::until(&mut view, &ctx, |v, _| !v.stale());
+        let outer = pane_for(&view, (grid.width(), grid.height()));
+        Rig {
+            ctx,
+            view,
+            server,
+            outer,
+        }
+    }
+
+    #[cfg(unix)]
+    impl Rig {
+        /// An update paints this view as the holder does: `how` runs inside the ui.
+        fn paint(&mut self, how: impl FnOnce(&mut CellixView, &mut egui::Ui, Rect)) {
+            let outer = self.outer;
+            let view = &mut self.view;
+            let mut how = Some(how);
+            let mut out = self.ctx.run_ui(Default::default(), |ui| {
+                if let Some(how) = how.take() {
+                    how(view, ui, outer);
+                }
+            });
+            out.textures_delta.clear();
+        }
+
+        /// A pass with the pointer at `at`, over a title with a long path in its hover tip;
+        /// none: the pointer away.
+        fn hover_tip(&mut self, at: Option<Pos2>) {
+            for _ in 0..4 {
+                let events = vec![match at {
+                    Some(at) => egui::Event::PointerMoved(at),
+                    None => egui::Event::PointerGone,
+                }];
+                let mut out = self.ctx.run_ui(
+                    egui::RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        if let Some(at) = at {
+                            let title = Rect::from_center_size(at, vec2(60., 20.));
+                            ui.interact(title, egui::Id::unique("title"), egui::Sense::hover())
+                                .on_hover_text("Test guest › maven › /home/maven/dev/a/long/path");
+                        }
+                    },
+                );
+                out.textures_delta.clear();
+            }
+        }
+
+        fn plain(&mut self) {
+            self.paint(|view, ui, outer| view.show(ui, outer, vec2(8., 18.)));
+        }
+
+        /// What the view said since, as `covered true`, `covered false` and `ack n`.
+        fn said(&mut self) -> Vec<String> {
+            self.server
+                .set_read_timeout(Some(Duration::from_millis(150)))
+                .unwrap();
+            let mut words = Vec::new();
+            while let Ok(cellix_wire::Incoming::Msg(bytes)) = cellix_wire::read(&mut &self.server) {
+                match cellix_wire::decode::<ClientMsg>(&bytes).unwrap() {
+                    ClientMsg::Covered(c) => words.push(format!("covered {c}")),
+                    ClientMsg::Ack { seq } => words.push(format!("ack {seq}")),
+                    _ => {}
+                }
+            }
+            words
+        }
+
+        /// The next update starts: the view is polled once.
+        fn poll(&mut self) -> Vec<String> {
+            self.view.poll(&self.ctx);
+            self.said()
+        }
+    }
+
+    /// A view not painted since the last poll (behind another tab, hidden, minimised) is covered,
+    /// and says so ahead of the acknowledgement that goes with its frame. Nothing before it said
+    /// the other, so the first word after Welcome is this (#185).
+    #[cfg(unix)]
+    #[test]
+    fn a_view_not_painted_says_covered_before_it_acknowledges() {
+        let mut rig = rig(cellix_wire::COVERED_SINCE);
+        assert_eq!(rig.said(), ["covered true", "ack 1"]);
+    }
+
+    /// Painted plain, in a focused window, it says it's seen, ahead of the acknowledgement of the
+    /// frame; and what it said stays said while nothing changes.
+    #[cfg(unix)]
+    #[test]
+    fn a_view_painted_plain_says_uncovered_before_its_ack_and_only_when_it_changes() {
+        let mut rig = rig(cellix_wire::COVERED_SINCE);
+        rig.said();
+        rig.plain();
+        assert_eq!(rig.poll(), ["covered false"]);
+        // A second plain update says nothing more.
+        rig.plain();
+        assert_eq!(rig.poll(), Vec::<String>::new());
+    }
+
+    /// The order is Covered, then the Ack of a frame the update painted.
+    #[cfg(unix)]
+    #[test]
+    fn covered_goes_ahead_of_the_ack_of_the_frame_painted() {
+        use std::io::Write;
+        let mut rig = rig(cellix_wire::COVERED_SINCE);
+        rig.said();
+        rig.plain();
+        rig.poll();
+        rig.server
+            .write_all(&fake::bytes(&[fake::frame(&fake::grid("code"), 2)]))
+            .unwrap();
+        // Frame 2 comes in an update that paints the view: its ack waits for its own paint.
+        rig.plain();
+        while rig.view.mirror.seq() != 2 {
+            rig.view.poll(&rig.ctx);
+            rig.plain();
+        }
+        rig.said();
+        // Under Desktop's own modal now: said covered, before frame 2's ack.
+        rig.paint(|view, ui, outer| {
+            view.cover(true);
+            view.show(ui, outer, vec2(8., 18.));
+        });
+        assert_eq!(rig.poll(), ["covered true", "ack 2"]);
+    }
+
+    /// Each case of something over a painted view covers it, and it's uncovered again on a plain
+    /// paint with no new frame between: the server starts its time again at the uncover.
+    #[cfg(unix)]
+    #[test]
+    fn what_lies_over_a_painted_view_covers_it_and_going_away_uncovers_it() {
+        let mut rig = rig(cellix_wire::COVERED_SINCE);
+        rig.said();
+        rig.plain();
+        assert_eq!(rig.poll(), ["covered false"]);
+        // A modal or question of Desktop's, as `draw` says it.
+        set_desktop_covers(&rig.ctx, true);
+        rig.plain();
+        assert_eq!(rig.poll(), ["covered true"], "a modal of Desktop's");
+        set_desktop_covers(&rig.ctx, false);
+        rig.plain();
+        assert_eq!(
+            rig.poll(),
+            ["covered false"],
+            "the modal gone, no frame between"
+        );
+        // The folder picker and a question disable the ui under them.
+        rig.paint(|view, ui, outer| {
+            ui.disable();
+            view.show(ui, outer, vec2(8., 18.));
+        });
+        assert_eq!(rig.poll(), ["covered true"], "a disabled ui");
+        rig.plain();
+        assert_eq!(rig.poll(), ["covered false"]);
+        // An open popup or menu, the drawer included.
+        rig.paint(|view, ui, outer| {
+            egui::Popup::open_id(ui.ctx(), egui::Id::unique("a-menu"));
+            view.show(ui, outer, vec2(8., 18.));
+        });
+        assert_eq!(rig.poll(), ["covered true"], "a popup");
+        rig.paint(|view, ui, outer| {
+            egui::Popup::close_id(ui.ctx(), egui::Id::unique("a-menu"));
+            view.show(ui, outer, vec2(8., 18.));
+        });
+        assert_eq!(rig.poll(), ["covered false"]);
+        // The find bar or a drag's ghost, which the holder says.
+        rig.paint(|view, ui, outer| {
+            view.cover(true);
+            view.show(ui, outer, vec2(8., 18.));
+        });
+        assert_eq!(rig.poll(), ["covered true"], "the find bar or a drag");
+        // Then not painted at all: a background tab, then back.
+        rig.plain();
+        assert_eq!(rig.poll(), ["covered false"]);
+        assert_eq!(
+            rig.poll(),
+            ["covered true"],
+            "not painted since the last poll"
+        );
+        rig.plain();
+        assert_eq!(rig.poll(), ["covered false"], "and back, with no new frame");
+    }
+
+    /// Codex's list: a window without the focus is covered (another app may lie over it and
+    /// egui can't know), a pane with no width shows nothing, a grid not at the layout's size
+    /// (a Resize in flight) or outside the clip is not wholly seen.
+    #[cfg(unix)]
+    #[test]
+    fn a_view_seen_only_in_part_or_in_a_window_without_focus_is_covered() {
+        let mut rig = rig(cellix_wire::COVERED_SINCE);
+        rig.said();
+        rig.plain();
+        assert_eq!(rig.poll(), ["covered false"]);
+        // No focus.
+        let outer = rig.outer;
+        let view = &mut rig.view;
+        let mut out = rig.ctx.run_ui(
+            egui::RawInput {
+                focused: false,
+                ..Default::default()
+            },
+            |ui| view.show(ui, outer, vec2(8., 18.)),
+        );
+        out.textures_delta.clear();
+        assert_eq!(rig.poll(), ["covered true"], "no focus");
+        rig.plain();
+        assert_eq!(rig.poll(), ["covered false"]);
+        // A pane with no width, as the browser's whole width leaves a session.
+        rig.paint(|view, ui, outer| {
+            let narrow = Rect::from_min_size(outer.min, vec2(0., outer.height()));
+            view.show(ui, narrow, vec2(8., 18.));
+        });
+        assert_eq!(rig.poll(), ["covered true"], "a zero-width pane");
+        rig.plain();
+        assert_eq!(rig.poll(), ["covered false"]);
+        // The grid at one size and the layout at another: a Resize in flight.
+        rig.paint(|view, ui, outer| {
+            let wider = Rect::from_min_size(outer.min, outer.size() + vec2(400., 0.));
+            view.show(ui, outer.union(wider), vec2(8., 18.));
+        });
+        assert_eq!(
+            rig.poll(),
+            ["covered true"],
+            "the old grid under a new layout"
+        );
+        rig.plain();
+        assert_eq!(rig.poll(), ["covered false"]);
+        // Clipped: the pane's children clip, and half of the grid lies outside.
+        rig.paint(|view, ui, outer| {
+            let mut half = outer;
+            half.max.x = outer.center().x;
+            ui.set_clip_rect(half);
+            view.show(ui, outer, vec2(8., 18.));
+        });
+        assert_eq!(rig.poll(), ["covered true"], "half of it clipped");
+        rig.plain();
+        assert_eq!(rig.poll(), ["covered false"]);
+    }
+
+    /// A dialog closing, or the window coming back, may be all that happens: the paint that
+    /// proves it asks for the update that says so, and that update sends Covered(false).
+    #[cfg(unix)]
+    #[test]
+    fn a_paint_that_changes_what_is_seen_asks_for_the_update_that_says_it() {
+        let mut rig = rig(cellix_wire::COVERED_SINCE);
+        rig.said();
+        rig.plain();
+        rig.poll();
+        rig.plain();
+        // Nothing to say: nothing is asked for.
+        assert!(!rig.view.covered_unsaid(&rig.ctx));
+        assert_eq!(rig.poll(), Vec::<String>::new());
+        // Under a modal: seen only in part. The update that says so is asked for, and it does.
+        set_desktop_covers(&rig.ctx, true);
+        rig.plain();
+        assert!(
+            rig.view.covered_unsaid(&rig.ctx),
+            "covered, and nobody has said"
+        );
+        assert_eq!(rig.poll(), ["covered true"]);
+        assert!(!rig.view.covered_unsaid(&rig.ctx));
+        // The modal goes; one paint, no input, no new frame: the next update is asked for.
+        set_desktop_covers(&rig.ctx, false);
+        rig.plain();
+        assert!(
+            rig.view.covered_unsaid(&rig.ctx),
+            "seen again, and nobody has said"
+        );
+        assert_eq!(rig.poll(), ["covered false"]);
+        // A hidden tab, or a page, coming back into view with no new server frame: it was not
+        // painted for an update, and said so; its first paint back asks for the update that
+        // says it's seen, and that update sends Covered(false) by itself.
+        rig.plain();
+        assert_eq!(rig.poll(), Vec::<String>::new());
+        assert_eq!(rig.poll(), ["covered true"], "behind");
+        rig.plain();
+        assert!(
+            rig.view.covered_unsaid(&rig.ctx),
+            "back in view, and nobody has said"
+        );
+        assert_eq!(rig.poll(), ["covered false"]);
+    }
+
+    /// Desktop's hover tip (the workspace title's, with its path) is an egui tooltip, not a
+    /// popup, and the popup list stays empty: one lying over the grid covers it, so a card under
+    /// it isn't read; the pointer away, it's seen again. One beside the grid covers nothing.
+    #[cfg(unix)]
+    #[test]
+    fn a_hover_tip_lying_over_the_grid_covers_it_and_one_beside_it_does_not() {
+        let mut rig = rig(cellix_wire::COVERED_SINCE);
+        rig.ctx.all_styles_mut(|s| {
+            s.interaction.tooltip_delay = 0.;
+            s.interaction.show_tooltips_only_when_still = false;
+        });
+        rig.said();
+        rig.plain();
+        assert_eq!(rig.poll(), ["covered false"]);
+        // A real on_hover_text over the middle of the grid.
+        rig.hover_tip(Some(rig.outer.center()));
+        assert!(!egui::Popup::is_any_open(&rig.ctx), "no popup is open");
+        rig.plain();
+        assert_eq!(rig.poll(), ["covered true"], "a tip over the grid");
+        // The pointer away: the tip is gone, the view seen again, with no new frame.
+        rig.hover_tip(None);
+        rig.plain();
+        assert_eq!(rig.poll(), ["covered false"], "the tip gone");
+        // A tip beside the grid, clear of it.
+        rig.hover_tip(Some(rig.outer.right_top() + vec2(200., 10.)));
+        rig.plain();
+        assert_eq!(rig.poll(), Vec::<String>::new(), "a tip beside the grid");
+    }
+
+    /// In a split each side decides for itself: one painted plain, the other behind.
+    #[cfg(unix)]
+    #[test]
+    fn in_a_split_each_view_says_its_own_covered() {
+        let mut left = rig(cellix_wire::COVERED_SINCE);
+        let mut right = rig(cellix_wire::COVERED_SINCE);
+        left.said();
+        right.said();
+        left.plain();
+        // The right one isn't painted (the other tab of the split is in front).
+        assert_eq!(left.poll(), ["covered false"]);
+        assert_eq!(right.poll(), Vec::<String>::new());
+        assert!(right.view.covered(&right.ctx, false));
+    }
+
+    /// To a server older than 1.44 it says nothing: that would be an unknown message.
+    #[cfg(unix)]
+    #[test]
+    fn an_older_server_is_sent_no_covered() {
+        let mut rig = rig(cellix_wire::COVERED_SINCE - 1);
+        rig.plain();
+        rig.view.poll(&rig.ctx);
+        rig.plain();
+        let said = rig.said();
+        assert!(!said.iter().any(|w| w.starts_with("covered")), "{said:?}");
+    }
+
+    /// The dialog's time under `Seen` runs only while the view is uncovered.
+    #[cfg(unix)]
+    #[test]
+    fn a_dialogs_seen_time_stops_while_the_view_is_covered() {
+        let mut rig = rig(cellix_wire::COVERED_SINCE);
+        rig.view.frame_dialog = Some(7);
+        rig.plain();
+        assert!(rig.view.seen_dialog.is_some());
+        rig.paint(|view, ui, outer| {
+            view.cover(true);
+            view.show(ui, outer, vec2(8., 18.));
+        });
+        assert!(
+            rig.view.seen_dialog.is_none(),
+            "covered, nothing stands seen"
+        );
     }
 
     /// Input that came in the update a frame was painted in was decided under the picture
@@ -1752,7 +2276,9 @@ mod tests {
             view.waker(),
         );
         view.connect(link, None);
-        let outer = Rect::from_min_size(Pos2::ZERO, vec2(800., 600.));
+        // A pane that holds the grid whole: the dialog is seen only on a paint that proves it.
+        let code = fake::grid("code");
+        let outer = pane_for(&view, (code.width(), code.height()));
         let paint = |view: &mut CellixView| {
             let mut out = ctx.run_ui(Default::default(), |ui| view.show(ui, outer, vec2(8., 18.)));
             out.textures_delta.clear();

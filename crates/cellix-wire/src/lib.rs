@@ -35,13 +35,13 @@ pub use frames::{BitmapHead, CellRun, Frame, GridMeta, PaintEdit, ScrollHint};
 pub use history::{Decoder, Encoder};
 pub use msg::{
     BarPlace, ByeReason, Caps, Chrome, ClientKind, ClientMsg, Display, DisplayChange, Dropped,
-    FileItem, Forward, Hello, Input, Key, Keyboard, Link, Mods, MouseKind, NotifyKind, Paste,
-    Picture, Pointer, RefuseReason, Refused, ServerMsg, SettingsScope, StatusItems, Tier,
+    FileItem, Forward, Hello, Input, Key, Keyboard, Link, ListOutcome, Mods, MouseKind, NotifyKind,
+    Paste, Picture, Pointer, RefuseReason, Refused, ServerMsg, SettingsScope, StatusItems, Tier,
     ViewFacts, Welcome, WireCommand, WorkspaceAsk, key_event,
 };
 pub use summary::{
     AboveTab, AgentRow, Elsewhere, InboxItem, InboxKind, InboxTarget, QuitResult, QuitState,
-    StatusRoom, Summary, TileState, Urgency,
+    StatusRoom, Summary, TileState, Urgency, shown,
 };
 
 /// The protocol's major version: a change or removal in anything sent bumps it, and peers of
@@ -52,8 +52,9 @@ pub const MAJOR: u16 = 1;
 /// apart from this line of work. 1.40 is Give's menu in a state window's Compass, and where the
 /// status bar's words end over a server; 1.42 the problems' count in a state window's shell (#153);
 /// 1.43 a press on a Settings row checked against the list as its window painted it (#134), and a
-/// research paper's figures in a state window's Compass.
-pub const MINOR: u16 = 43;
+/// research paper's figures in a state window's Compass; 1.44 a window that says when it's
+/// covered (#185).
+pub const MINOR: u16 = 44;
 /// The first minor whose Desktop answers the page audits (failures, layout, axe).
 pub const AUDITS_SINCE: u16 = 36;
 /// The first minor whose window reports its forwards and can be told to stop one (Ports).
@@ -65,6 +66,12 @@ pub const NUMBER_KEYS_SINCE: u16 = 28;
 /// `NotStopped` when it stays, and says `Bye` to whoever asked: a stop that names what it may
 /// end goes to none older (#107).
 pub const STOP_CHECKED_SINCE: u16 = 34;
+/// The first minor whose window answers a request from its Notifications, and whose server
+/// sends a request's words to it (#172).
+pub const LIST_ANSWERS_SINCE: u16 = 43;
+/// The first minor whose server reads `ClientMsg::Covered` (#185): a window sends it to no
+/// older peer, which would take it for an unknown message anyway.
+pub const COVERED_SINCE: u16 = 44;
 /// What begins a `Shutdown`'s `expect` when the person agreed to stop whatever runs, where what
 /// it would end couldn't be listed: `server stop` with `--yes`, or a yes at its question, of a
 /// server with no count. The one-time key `server stop` left in the folder's own cache follows

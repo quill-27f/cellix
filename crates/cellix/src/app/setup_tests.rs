@@ -2078,6 +2078,7 @@ fn manage_keeps_the_pending_start_and_offers_the_matching_recovery_action() {
 /// folder's disk number, says so on the setup page with the way out, where a harness never
 /// approved says nothing of the kind; and Give still offers the harness, saying why it can't
 /// take the work rather than leaving it off the menu (#163).
+#[cfg(unix)]
 #[test]
 fn a_refused_approval_is_told_from_none_on_the_page_and_in_give() {
     let _home = Home::new();
@@ -2159,6 +2160,7 @@ fn a_refused_approval_is_told_from_none_on_the_page_and_in_give() {
 /// one press, in Approve's place, which asks in the foot first: Enter there cancels, as its
 /// Cancel has the keyboard, and no letter arms it. Set aside, the record is kept with the
 /// others removed, and the harness is approved again (#163).
+#[cfg(unix)]
 #[test]
 fn a_refused_approval_is_set_aside_with_one_press_and_approved_again() {
     let _home = Home::new();
@@ -2231,6 +2233,7 @@ fn a_refused_approval_is_set_aside_with_one_press_and_approved_again() {
 
 /// A workspace whose recorded approval is one from before #163, read as after a restart: the
 /// Review opened on it, with Set aside old approval in Approve's place.
+#[cfg(unix)]
 fn refused_review() -> (Home, TempDir, PathBuf, App) {
     let home = Home::new();
     let (dir, root) = project();
@@ -2253,6 +2256,7 @@ fn refused_review() -> (Home, TempDir, PathBuf, App) {
 /// A double click on Set aside old approval asks with its first click, and its second, which
 /// lands on Set aside, doesn't set the approval aside: it's said, and the question stays for
 /// a press of its own (claude-review's review of the press).
+#[cfg(unix)]
 #[test]
 fn a_double_click_never_sets_an_approval_aside() {
     let (_home, _dir, root, mut app) = refused_review();
@@ -2289,6 +2293,7 @@ fn a_double_click_never_sets_an_approval_aside() {
 
 /// Set aside, pressed before the question has stood there `DIALOG_ARM`, isn't taken, as other
 /// answers that lose something aren't; pressed after, it is.
+#[cfg(unix)]
 #[test]
 fn set_aside_waits_until_its_question_has_stood() {
     let (_home, _dir, root, mut app) = refused_review();
@@ -2310,6 +2315,7 @@ fn set_aside_waits_until_its_question_has_stood() {
 
 /// Enter in the box for why, which answers Manage's questions, never sets an approval aside,
 /// wherever the keyboard was left.
+#[cfg(unix)]
 #[test]
 fn enter_in_the_box_for_why_never_sets_an_approval_aside() {
     let (_home, _dir, root, mut app) = refused_review();

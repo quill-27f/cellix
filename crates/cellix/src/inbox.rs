@@ -114,6 +114,26 @@ pub struct Waiting {
     pub detail: String,
     pub since: Instant,
     pub target: Target,
+    /// Which time it was noted, no two the same: a turn that finishes again in the same words
+    /// is another, and a press on the row the window showed for the first lets go of that one
+    /// alone (codex-106's review of 0.39.2, 8). The inbox gives it as it notes the item; 0 is
+    /// one not yet noted.
+    pub occurrence: u64,
+}
+
+/// A new occurrence: counted up from when this process began, so one from an earlier server
+/// on the folder never names one of this one's. Never 0.
+pub fn occurrence() -> u64 {
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: OnceLock<AtomicU64> = OnceLock::new();
+    let next = NEXT.get_or_init(|| {
+        let began = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(1, |d| u64::try_from(d.as_micros()).unwrap_or(u64::MAX >> 1));
+        AtomicU64::new(began.max(1))
+    });
+    next.fetch_add(1, Ordering::Relaxed)
 }
 
 /// A workspace's list, newest last, and what's new since the notifier last looked.
@@ -136,7 +156,12 @@ impl Inbox {
     }
 
     /// Adds `item`, in place of anything with its key, as news to tell.
-    pub fn note(&mut self, item: Waiting) {
+    /// An item that comes with an occurrence keeps it: its owner gave it, for a request whose
+    /// every change it counts itself (#172).
+    pub fn note(&mut self, mut item: Waiting) {
+        if item.occurrence == 0 {
+            item.occurrence = occurrence();
+        }
         self.items.retain(|w| w.key != item.key);
         self.fresh.retain(|w| w.key != item.key);
         self.fresh.push(item.clone());
@@ -152,12 +177,34 @@ impl Inbox {
             .find(|row| row.key == item.key || Some(row.key.as_str()) == tab)
         {
             item.since = prior.since;
+            // The same question asked again is the one shown; said otherwise, it's another.
+            let same =
+                (prior.kind, &prior.title, &prior.detail) == (item.kind, &item.title, &item.detail);
+            // An owner that counts its request's changes itself gives the occurrence, which
+            // stands whatever the words (#172).
+            item.occurrence = if item.occurrence != 0 {
+                item.occurrence
+            } else if same && prior.occurrence != 0 {
+                prior.occurrence
+            } else {
+                occurrence()
+            };
             if let Some(queued) = self.fresh.iter_mut().find(|row| row.key == prior.key) {
                 *queued = item.clone();
             }
             *prior = item;
         } else {
             self.note(item);
+        }
+    }
+
+    /// Gives what waits under `key` the occurrence `to`, as its owner renews it when the request
+    /// changes in what an answer would allow, while its row reads the same (#172).
+    pub fn renew(&mut self, key: &str, to: u64) {
+        for item in (self.items.iter_mut()).chain(self.fresh.iter_mut()) {
+            if item.key == key {
+                item.occurrence = to;
+            }
         }
     }
 
@@ -171,6 +218,36 @@ impl Inbox {
     pub fn clear_finished(&mut self) {
         self.items.retain(|w| w.kind.needs_you());
         self.fresh.retain(|w| w.kind.needs_you());
+    }
+
+    /// Lets go of what's under `key` at the person's word, only while it's the `occurrence`
+    /// the window showed. Says whether it was.
+    pub fn dismiss_shown(&mut self, key: &str, occurrence: u64) -> bool {
+        let shown = self
+            .items
+            .iter()
+            .any(|w| w.key == key && w.occurrence == occurrence);
+        if shown {
+            self.dismiss(key);
+        }
+        shown
+    }
+
+    /// Clear finished, of what the window showed: lets go of each of `shown` that's still the
+    /// occurrence shown and news, and says how many news items it left, come since or unshown.
+    pub fn clear_shown(&mut self, shown: &[(String, u64)]) -> usize {
+        let cleared = |w: &Waiting| {
+            !w.kind.needs_you()
+                && (shown.iter())
+                    .any(|(key, occurrence)| *key == w.key && *occurrence == w.occurrence)
+        };
+        let gone: Vec<String> = (self.items.iter())
+            .filter(|w| cleared(w))
+            .map(|w| w.key.clone())
+            .collect();
+        self.items.retain(|w| !gone.contains(&w.key));
+        self.fresh.retain(|w| !gone.contains(&w.key));
+        self.items.iter().filter(|w| !w.kind.needs_you()).count()
     }
 
     pub fn drop_kind(&mut self, kind: Kind) {
@@ -280,7 +357,46 @@ pub struct Listed {
     /// another, which Allow and Deny on its row answer. What an agent asks in its own dialog
     /// is answered there, and its row goes to its tab.
     pub answerable: bool,
+    /// The request, where its row may answer it from a list (#172): empty, it answers nothing.
+    pub asked: Asked,
     pub item: Waiting,
+}
+
+/// A request as a row answers it (#172): its words as its card shows them, and what it offers.
+/// No words, and Allow isn't taken from a list; nothing offered, and no button is drawn.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Asked {
+    pub words: Vec<String>,
+    pub allow_once: bool,
+    pub reject_once: bool,
+}
+
+impl Asked {
+    /// Whether a row may answer it at all.
+    pub fn answers(&self) -> bool {
+        self.allow_once || self.reject_once
+    }
+
+    /// What a row was drawn from, as both ends make it (`cellix_wire::InboxItem::shown`).
+    pub fn shown(&self) -> u64 {
+        cellix_wire::shown(&self.words, self.allow_once, self.reject_once)
+    }
+}
+
+/// The most a request's words may be and still be sent to a list: past this its row offers
+/// Go to Tab and, where offered, Deny (#172).
+pub const ASKED_LINES: usize = 16;
+pub const ASKED_BYTES: usize = 2048;
+
+/// A request's words for a list, as given a line each: none where a line holds a line break,
+/// past `ASKED_LINES` or past `ASKED_BYTES` (codex-106 on 6aaa16f3, 5).
+pub fn asked_lines(lines: Vec<String>) -> Vec<String> {
+    let bytes: usize = lines.iter().map(String::len).sum();
+    let broken = lines.iter().any(|line| line.contains(['\n', '\r']));
+    if broken || lines.len() > ASKED_LINES || bytes > ASKED_BYTES {
+        return Vec::new();
+    }
+    lines
 }
 
 /// The colour the bell takes for what's listed: the attention colour as soon as anything
@@ -307,7 +423,11 @@ pub fn count(rows: &[Listed]) -> usize {
 }
 
 /// What the person is told when what a row opens has gone: answered, or no longer asked.
-pub const GONE: &str = "That has gone: answered or no longer asked";
+pub const GONE: &str = "That request is gone: it was answered or withdrawn.";
+
+/// What the person is told when the agent's tab a row opens has closed since: the side pane
+/// lists the agents instead.
+pub const TAB_GONE: &str = "Its agent's tab has closed since: the agents are listed instead";
 
 /// Between a row's key and the request it stands for, in the key a row carries (0.39.2).
 pub const REQUEST: char = '\u{1f}';
@@ -343,6 +463,7 @@ mod tests {
 
     fn item(key: &str) -> Waiting {
         Waiting {
+            occurrence: 0,
             kind: Kind::Finished,
             key: key.to_string(),
             title: format!("{key} finished"),

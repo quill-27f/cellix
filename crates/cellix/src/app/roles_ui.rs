@@ -400,6 +400,58 @@ mod tests {
         );
     }
 
+    /// New Role… asks where the role is kept in a menu that hangs from its row: it covers the
+    /// words of the rows it stands on whole or clears them by 8 px. At the tour's size it opened
+    /// 12 px right of the list's text column, so the W of WORKTREES and the m of main stuck out
+    /// at its left and "8 changed" touched its right (0.39's 14-agents-new-role, #157).
+    #[test]
+    fn the_menu_new_role_opens_covers_or_clears_the_words_it_stands_on() {
+        let (_dir, _home, mut app) = project();
+        app.set_measure(std::rc::Rc::new(
+            cellix_render::FontMeasure::new(17, 50).with_type_row(36),
+        ));
+        app.handle(Event::Resize(136, 46));
+        // The tour's list has WORKTREES under the roles, main with 8 changes.
+        app.agents.worktrees = vec![cellix_review::Worktree {
+            path: PathBuf::from("/work"),
+            branch: "main".to_string(),
+            changes: 8,
+        }];
+        let grid = screen(&app);
+        let (x, y) = in_pane(&app, &grid, crate::agents::NEW_ROLE);
+        click(&mut app, x, y, MouseKind::Left);
+        assert!(
+            matches!(app.view.overlay, Overlay::Menu(_)),
+            "the menu is open"
+        );
+        let grid = screen(&app);
+        let hazards = crate::app::spacing_tests::layer_hazards(&app, &grid);
+        assert!(hazards.is_empty(), "{hazards:#?}");
+        // Moved along, it still opens under the row's mark it hangs from, and the same open
+        // twice is the same place twice.
+        let Overlay::Menu(menu) = &app.view.overlay else {
+            panic!("the menu is open")
+        };
+        let first = menu.area();
+        assert!(
+            (first.x..first.right()).contains(&x),
+            "the menu stands at {first:?}, the press was at column {x}"
+        );
+        assert!(first.y > y, "it hangs under the row it opened from");
+        app.handle(Event::Key(cellix_input::KeyEvent::plain(
+            cellix_input::Key::Esc,
+        )));
+        assert!(
+            !matches!(app.view.overlay, Overlay::Menu(_)),
+            "Escape puts it away"
+        );
+        click(&mut app, x, y, MouseKind::Left);
+        let Overlay::Menu(again) = &app.view.overlay else {
+            panic!("it opens again")
+        };
+        assert_eq!(again.area(), first, "the same open is the same place");
+    }
+
     /// New Role… asks where the role is kept, writes a template there under a name no role
     /// has, and opens it to edit; the list then has it, saying where it lives. A second goes
     /// beside it as New role 2, the first left as it was.

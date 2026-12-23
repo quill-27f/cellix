@@ -86,16 +86,18 @@ fn the_agents_list_puts_who_needs_you_first() {
     );
     assert!(needs < done && done < working && working < idle, "{text}");
     // What it's asking is on the row under its own; its chip says it needs you.
-    assert!(lines[needs + 1].contains("✦ Gemini CLI") && lines[needs + 1].contains("needs you"));
+    // Each by the name other agents reach it by, its tab saying no more than its program
+    // (#199).
+    assert!(lines[needs + 1].contains("✦ gemini-1") && lines[needs + 1].contains("needs you"));
     assert!(lines[needs + 2].contains("Allow Bash?"), "{text}");
     assert!(lines[needs + 1].contains("<1m"), "how long since: {text}");
-    assert!(lines[done + 1].contains("⬡ Codex") && lines[done + 1].contains('●'));
-    assert!(lines[working + 1].contains("✻ Claude Code"));
+    assert!(lines[done + 1].contains("⬡ codex-1") && lines[done + 1].contains('●'));
+    assert!(lines[working + 1].contains("✻ claude-1"));
     assert!(
         lines[working + 1].contains(cellix_render::spinner::FRAMES[2]),
         "turning: {text}"
     );
-    assert!(lines[idle + 1].contains("Codex") && !lines[idle + 1].contains('●'));
+    assert!(lines[idle + 1].contains("⬡ codex-2") && !lines[idle + 1].contains('●'));
     // A section with nobody in it isn't there.
     app.serve(event("c", "Gemini", AgentState::Working, "Working"));
     let text = screen(&app).text();
@@ -106,10 +108,10 @@ fn the_agents_list_puts_who_needs_you_first() {
     // Done stays done until the agent is looked at: a press on its row brings its tab forward.
     let grid = screen(&app);
     let y = (0..grid.height())
-        .find(|y| grid.row_text(*y).contains("⬡ Codex") && grid.row_text(*y).contains('●'));
+        .find(|y| grid.row_text(*y).contains("⬡ codex-1") && grid.row_text(*y).contains('●'));
     let y = y.expect("the done row");
     let row = grid.row_text(y);
-    let x = row[..row.find("Codex").unwrap()].chars().count() as u16;
+    let x = row[..row.find("codex-1").unwrap()].chars().count() as u16;
     app.handle(mouse(MouseKind::Left, x, y));
     assert_eq!(app.dock.active, Some(1), "its tab, in front");
     app.run(cellix_input::Command::ListAgents);
@@ -321,6 +323,7 @@ fn a_helper_stands_under_the_agent_that_started_it() {
         parent: parent.map(str::to_string),
         usage: None,
         warn: false,
+        title: String::new(),
     };
     let rows = vec![
         row("idle", Urgency::Idle, None),
@@ -388,7 +391,7 @@ fn the_needs_you_chip_has_room_for_its_words_tails() {
     app.run(cellix_input::Command::ListAgents);
     let grid = screen(&app);
     let y = (0..grid.height())
-        .find(|y| grid.row_text(*y).contains("needs you") && grid.row_text(*y).contains("Gemini"))
+        .find(|y| grid.row_text(*y).contains("needs you") && grid.row_text(*y).contains("gemini-1"))
         .expect("the row that needs you");
     let (top, bottom) = (i32::from(y) * UNIT, i32::from(y + 1) * UNIT);
     let attention = app.theme().attention;
@@ -705,10 +708,10 @@ fn a_rows_band_has_the_same_air_either_side_of_what_it_holds() {
     app.run(cellix_input::Command::ListAgents);
     let grid = screen(&app);
     let y = (1..grid.height())
-        .find(|y| grid.row_text(*y).contains("Gemini") && grid.row_text(*y).contains('●'))
+        .find(|y| grid.row_text(*y).contains("gemini-1") && grid.row_text(*y).contains('●'))
         .unwrap_or_else(|| panic!("the done row: {}", grid.text()));
     let row = grid.row_text(y);
-    let x = row[..row.find("Gemini").unwrap()].chars().count() as u16;
+    let x = row[..row.find("gemini-1").unwrap()].chars().count() as u16;
     app.handle(mouse(MouseKind::Move, x, y));
     let grid = screen(&app);
     let rows = super::strip_tests::picture(&grid, y);
@@ -822,4 +825,110 @@ fn an_agent_needs_you_until_the_one_that_asked_goes_on() {
     assert!(!shows(&app, "NEEDS YOU"), "{}", screen(&app).text());
     app.serve(event(AgentState::Working, "Working", Some("a3")));
     assert!(shows(&app, "WORKING"));
+}
+
+/// Stop… asks with what the agent is doing, as its row says it: one idle between turns was said
+/// to be working, as its program runs; one working, or waiting on the person, says so (ui-expert's
+/// review of #199).
+#[test]
+fn stop_asks_with_what_the_agent_is_doing() {
+    let (_dir, mut app) = project();
+    app.tab_for("Codex", "d");
+    let event = |state: AgentState, detail: &str| {
+        Request::Agent(AgentEvent {
+            session: "d".into(),
+            agent: "Codex".into(),
+            state,
+            detail: detail.into(),
+            folder: "/w".into(),
+            pid: None,
+            transcript: String::new(),
+            name: String::new(),
+            prompt: String::new(),
+            by: None,
+        })
+    };
+    for (state, detail, said) in [
+        (AgentState::Idle, "Ready", "It's idle."),
+        (AgentState::Working, "Working", "It's working."),
+        (AgentState::NeedsYou, "Allow Bash?", "It's waiting on you."),
+    ] {
+        app.serve(event(state, detail));
+        app.run(cellix_input::Command::ListAgents);
+        let grid = screen(&app);
+        let y = (0..grid.height())
+            .find(|y| grid.row_text(*y).contains("codex-1"))
+            .unwrap_or_else(|| panic!("its row: {}", grid.text()));
+        let row = grid.row_text(y);
+        let x = row[..row.find("codex-1").unwrap()].chars().count() as u16;
+        app.handle(mouse(MouseKind::Right, x, y));
+        let grid = screen(&app);
+        let (y, row) = (0..grid.height())
+            .map(|y| (y, grid.row_text(y)))
+            .find(|(_, row)| row.contains("Stop…"))
+            .unwrap_or_else(|| panic!("Stop…: {}", grid.text()));
+        let x = row[..row.find("Stop…").unwrap()].chars().count() as u16;
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        app.handle(mouse(MouseKind::Up, x + 1, y));
+        let text = screen(&app).text();
+        assert!(
+            text.contains("Stop codex-1?") && text.contains(said),
+            "{detail}: {said}\n{text}"
+        );
+        app.handle(Event::Key(cellix_input::KeyEvent::plain(
+            cellix_input::Key::Esc,
+        )));
+        app.run(cellix_input::Command::ListAgents);
+    }
+}
+
+/// Peek says what the agent is doing as its row says it: an agent sent to the background
+/// opens in peek, whose header said "starting", turning, beside its row's IDLE (#199).
+#[test]
+fn peek_says_what_its_row_says() {
+    let (_dir, mut app) = project();
+    app.tab_for("Codex", "d");
+    app.serve(Request::Agent(AgentEvent {
+        session: "d".into(),
+        agent: "Codex".into(),
+        state: AgentState::Idle,
+        detail: "Ready".into(),
+        folder: "/w".into(),
+        pid: None,
+        transcript: String::new(),
+        name: String::new(),
+        prompt: String::new(),
+        by: None,
+    }));
+    let index = (app.dock.sessions.iter())
+        .position(|s| s.called() == Some("codex-1"))
+        .expect("codex-1");
+    // With no other tab, the list shows in its place.
+    app.send_to_background(index);
+    assert!(
+        screen(&app).text().contains("IDLE"),
+        "{}",
+        screen(&app).text()
+    );
+    app.open_agent_at(index);
+    assert_eq!(app.peek.as_deref(), Some("codex-1"));
+    let grid = screen(&app);
+    let at = (0..grid.height())
+        .find(|&y| {
+            let row = grid.row_text(y);
+            row.contains("codex-1") && row.contains("Open in Tab")
+        })
+        .unwrap_or_else(|| panic!("peek's header: {}", grid.text()));
+    let header = grid.row_text(at);
+    assert!(
+        header.contains("idle") && !header.contains("starting"),
+        "{header}"
+    );
+    // A row of room under the header's line before the agent's screen: its cursor, a cell
+    // tall, stood 2 px under the line (#199's tour).
+    let (_, cursor) = grid.cursor.expect("the agent's cursor");
+    assert!(
+        cursor >= at + 2,
+        "cursor on row {cursor}, the header on {at}"
+    );
 }

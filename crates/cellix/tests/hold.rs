@@ -2,6 +2,9 @@
 //! Windows has no host yet.
 #![cfg(unix)]
 
+#[cfg(unix)]
+#[path = "support/signal.rs"]
+mod signal;
 #[path = "../src/test_program.rs"]
 mod test_program;
 
@@ -162,6 +165,14 @@ fn a_host_runs_on_when_its_socket_is_gone() {
 }
 
 /// Whether process `pid` is there.
+/// Whether process `pid` runs a command holding `words`.
+fn runs_script(pid: i32, words: &str) -> bool {
+    std::process::Command::new("ps")
+        .args(["-ww", "-o", "command=", "-p", &pid.to_string()])
+        .output()
+        .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains(words))
+}
+
 fn running(pid: i32) -> bool {
     // SAFETY: signal 0 only asks whether the process is there.
     unsafe { libc::kill(pid, 0) == 0 }
@@ -353,10 +364,13 @@ fn a_host_that_dies_with_the_machine_leaves_what_resumes_it() {
         .expect("the host's process");
     let program = std::fs::read_to_string(socket.with_extension("pid")).unwrap();
     let program: i32 = program.trim().parse().unwrap();
-    for pid in [host as i32, program] {
-        // SAFETY: the host this test started, found from its socket, and the program it runs.
-        unsafe { libc::kill(pid, libc::SIGKILL) };
-    }
+    // Kept while they're surely the test's own (the host answers on its socket, and the
+    // program it runs said its number there), then killed only while each is still the one
+    // kept: neither is the test's child, to be asked with try_wait.
+    let host = signal::Kept::new(host, env!("CARGO_BIN_EXE_cellix"));
+    let program_kept = signal::Kept::new(program as u32, "sleep 60");
+    let went = signal::Kept::signal_all(&[&host, &program_kept], libc::SIGKILL);
+    assert!(went[0], "{host:?} ended before the kill");
     let deadline = Instant::now() + Duration::from_secs(5);
     while std::os::unix::net::UnixStream::connect(&socket).is_ok() || running(program) {
         assert!(Instant::now() < deadline, "the host should have died");
@@ -380,6 +394,153 @@ fn a_host_that_dies_with_the_machine_leaves_what_resumes_it() {
     assert_eq!(hold::stopped(&folder).len(), 1);
     stopped.forget();
     assert!(hold::stopped(&folder).is_empty());
+}
+
+/// A dead host whose record can't be put aside yet keeps its socket and lock, so the next look
+/// tries again: taken away, the notes left beside them were in neither list, and the agent was
+/// never offered back (Codex's 68ef337a review, 9). Nor is any of it taken away when only a
+/// part can't go (Codex's 0efc280e review, 8).
+#[test]
+fn a_dead_hosts_record_that_couldnt_be_put_aside_is_tried_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("held");
+    let script = r#"printf '{"agent":"Claude Code","session":"abc-123"}' > "${CELLIX_HELD%.sock}.agent"; echo noted; sleep 60"#;
+    let held = start(&folder, &job("Claude Code", script, dir.path()));
+    let (seen, _) = attach(&held);
+    read_until(&seen, "noted");
+    let socket = held.socket.clone();
+    drop(seen);
+    drop(held);
+    let host = cellix_agent::route::socket_peer(&socket, Duration::from_secs(5))
+        .unwrap()
+        .expect("the host's process");
+    let program = std::fs::read_to_string(socket.with_extension("pid")).unwrap();
+    let program: i32 = program.trim().parse().unwrap();
+    // The host, its socket's peer just now, while it holds the program; the program by the
+    // number its host wrote, only while that number still runs this test's script, never
+    // another's by then (codex-106 on 98f324ef). Each is kept with when it started and what
+    // it runs, and signalled only while still that one.
+    assert!(
+        runs_script(program, "abc-123"),
+        "the program's number isn't this test's script"
+    );
+    let program_kept = signal::Kept::new(program as u32, "abc-123");
+    let host_kept = signal::Kept::new(host, env!("CARGO_BIN_EXE_cellix"));
+    // Together, or the host, seeing its program end while `ps` answers, tidies up first.
+    signal::Kept::signal_all(&[&program_kept, &host_kept], libc::SIGKILL);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while std::os::unix::net::UnixStream::connect(&socket).is_ok() || running(program) {
+        assert!(Instant::now() < deadline, "the host should have died");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // Where its record goes can't be used: nothing is put aside, nor taken away.
+    let aside = folder.join("stopped");
+    std::fs::write(&aside, "in the way").unwrap();
+    assert!(hold::stopped(&folder).is_empty());
+    assert!(
+        socket.with_extension("json").is_file(),
+        "its notes were taken away"
+    );
+    std::fs::remove_file(&aside).unwrap();
+
+    // Only where its agent's word goes is in the way: nothing goes, nor is taken away, and
+    // its notes are still beside the rest for the next look. Before, they went first, the
+    // agent's word stayed, and the next look took it away as a dead host's with no notes
+    // (Codex's 0efc280e review, 8).
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir(&aside).unwrap();
+        std::fs::set_permissions(&aside, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let blocked = aside
+        .join(socket.file_name().unwrap())
+        .with_extension("agent");
+    std::fs::create_dir_all(blocked.join("in the way")).unwrap();
+    for _ in 0..2 {
+        let listed = hold::stopped(&folder);
+        assert!(
+            listed.is_empty(),
+            "it was offered with a part missing: {listed:?}"
+        );
+        assert!(
+            socket.with_extension("json").is_file(),
+            "its notes went without the rest"
+        );
+        assert!(
+            socket.with_extension("agent").is_file(),
+            "its agent's word was taken away"
+        );
+    }
+    std::fs::remove_dir_all(&blocked).unwrap();
+    let stopped = hold::stopped(&folder);
+    assert_eq!(stopped.len(), 1, "it was never offered back: {stopped:?}");
+    assert_eq!(
+        stopped[0].agent.as_ref().map(|a| a.session.as_str()),
+        Some("abc-123")
+    );
+    stopped[0].forget();
+}
+
+/// A move's word that its agent may still run here outlasts its host's own end: only Cellix
+/// seeing that end settles it, and a host can't tell that its program went with it. The
+/// record is listed as it stands, as moving and may still run here (Codex's 4c03eaff review,
+/// 2).
+#[test]
+fn a_moves_mark_outlasts_its_hosts_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("held");
+    let held = start(
+        &folder,
+        &job("Job", "echo ready; read line; exit 0", dir.path()),
+    );
+    let (seen, over) = attach(&held);
+    read_until(&seen, "ready");
+    let socket = held.socket.clone();
+    hold::keep_to_move(&socket, "Build box").unwrap();
+    let mark = folder
+        .join("stopped")
+        .join(socket.file_name().unwrap())
+        .with_extension("unsure");
+    assert!(mark.is_file(), "its move wasn't marked");
+    held.keys().unwrap().write_all(b"\n").unwrap();
+    over.recv_timeout(Duration::from_secs(5)).unwrap();
+    drop(seen);
+    drop(held);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while socket.exists() {
+        assert!(Instant::now() < deadline, "its host never ended");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(mark.is_file(), "its host's end took the mark");
+    let stopped = hold::stopped(&folder);
+    assert_eq!(stopped.len(), 1, "what resumes it went");
+    assert_eq!(stopped[0].moving.as_deref(), Some("Build box"));
+    assert!(stopped[0].unsure);
+    stopped[0].forget();
+}
+
+/// A record kept to resume that can't be read now is left as it is, never taken away as
+/// though it said nothing, and is counted as unread for the window to say (Codex's d5cca529
+/// review, 3).
+#[test]
+fn a_stopped_record_that_cant_be_read_is_left_as_it_is() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("held");
+    let aside = folder.join("stopped");
+    std::fs::create_dir_all(&aside).unwrap();
+    for at in [&folder, &aside] {
+        std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let record = aside.join("1-1.json");
+    std::fs::write(&record, "{}").unwrap();
+    std::fs::set_permissions(&record, std::fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(hold::stopped(&folder).is_empty());
+    assert!(record.exists(), "taken away though it couldn't be read");
+    assert_eq!(hold::unread_stopped(&folder), 1);
+    std::fs::set_permissions(&record, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(hold::unread_stopped(&folder), 0);
 }
 
 #[test]
@@ -2177,6 +2338,112 @@ fn nothing_goes_through_a_link_anywhere_below_the_cache() {
     assert!(
         heard.lock().unwrap().is_empty(),
         "another's host was told something"
+    );
+}
+
+/// The rest of the store's callers keep the same rule: what lists the projects with something
+/// running or open (`projects_with_activity`, and the servers `cellix server stop --all` asks,
+/// `sessions_answering`, by the same walk), marks a workspace open or forgets that, and a
+/// folder made for a project's sessions. Each went through a link at the cache's `cellix`:
+/// another cache's projects were listed, and its marks written and taken away (9502151b
+/// review, store gaps). Run in a child of its own, as the cache is the process's.
+#[test]
+fn nothing_is_listed_marked_or_made_through_a_link_below_the_cache() {
+    const CHILD: &str = "CELLIX_TEST_LINKED_MARKS";
+    let Some(cache) = std::env::var_os(CHILD) else {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        std::fs::create_dir(&cache).unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "nothing_is_listed_marked_or_made_through_a_link_below_the_cache",
+                "--nocapture",
+            ])
+            .env(CHILD, &cache)
+            .env("XDG_CACHE_HOME", &cache)
+            .status()
+            .unwrap();
+        assert!(status.success(), "the store was used through a link");
+        return;
+    };
+    use std::os::unix::fs::PermissionsExt;
+    let cache = Path::new(&cache);
+    let dir = cache.parent().unwrap();
+    let project = dir.join("project");
+    let unmade = dir.join("unmade");
+    for at in [&project, &unmade] {
+        std::fs::create_dir(at).unwrap();
+    }
+    let folder = hold::folder_of(&project);
+    // Another cache's folder for the same project, marked as its.
+    let other = dir.join("other");
+    let sessions = other.join("cellix/sessions");
+    let theirs = sessions.join(folder.file_name().unwrap());
+    std::fs::create_dir_all(&theirs).unwrap();
+    for at in [&other.join("cellix"), &sessions, &theirs] {
+        std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    std::fs::write(theirs.join("project"), project.to_str().unwrap()).unwrap();
+    std::os::unix::fs::symlink(other.join("cellix"), cache.join("cellix")).unwrap();
+
+    hold::remember_open(&project);
+    assert!(
+        !theirs.join("open").exists(),
+        "marked another's workspace open through a link"
+    );
+    std::fs::write(theirs.join("open"), "").unwrap();
+    assert!(
+        hold::projects_with_activity().is_empty(),
+        "listed another's project through a link"
+    );
+    hold::forget_open(&project);
+    assert!(
+        theirs.join("open").exists(),
+        "took another's mark away through a link"
+    );
+    hold::remember_open(&unmade);
+    let made = sessions.join(hold::folder_of(&unmade).file_name().unwrap());
+    assert!(!made.exists(), "made a folder through a link");
+}
+
+/// The store is made where the cache isn't there yet, as on a new account without
+/// `~/.cache`, whose home is a link, as `/home/me` to another disk often is. What's above the
+/// cache is the person's, and isn't held to the store's rule, which starts at the cache:
+/// refused, nothing could be kept at all. A home whose folder above is root's, as `/home` is,
+/// was refused the same way. Run in a child of its own, as the cache is the process's.
+#[test]
+fn the_store_is_made_where_the_cache_isnt_there_yet() {
+    const CHILD: &str = "CELLIX_TEST_UNMADE_CACHE";
+    let Some(cache) = std::env::var_os(CHILD) else {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("real-home")).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("real-home"), dir.path().join("home")).unwrap();
+        let cache = dir.path().join("home/.cache");
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "the_store_is_made_where_the_cache_isnt_there_yet",
+                "--nocapture",
+            ])
+            .env(CHILD, &cache)
+            .env("XDG_CACHE_HOME", &cache)
+            .status()
+            .unwrap();
+        assert!(status.success(), "the store wasn't made");
+        return;
+    };
+    let cache = Path::new(&cache);
+    let dir = cache.parent().unwrap().parent().unwrap();
+    let project = dir.join("project");
+    std::fs::create_dir(&project).unwrap();
+    assert!(!cache.exists());
+    hold::remember_open(&project);
+    let folder = hold::folder_of(&project);
+    assert!(folder.starts_with(cache), "{}", folder.display());
+    assert!(
+        folder.join("open").is_file(),
+        "a workspace couldn't be marked open where the cache wasn't there yet"
     );
 }
 

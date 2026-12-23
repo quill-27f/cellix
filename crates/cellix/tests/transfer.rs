@@ -3,6 +3,10 @@
 //! own, built only from the packets that crossed the tty. The remote file and that local folder
 //! are separate: a copy here would prove nothing, so the bytes are taken from the packets.
 
+#[cfg(unix)]
+#[path = "support/signal.rs"]
+mod signal;
+
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -368,7 +372,7 @@ fn the_real_binary_saves_a_file_to_its_terminal_in_packets() {
         "more than one packet: {:?}",
         seen.name
     );
-    let _ = child.kill();
+    signal::end_child(&mut *child);
 }
 
 /// The terminal's person can refuse: nothing is sent and the app says so.
@@ -395,7 +399,7 @@ fn a_denied_save_sends_no_file_and_says_so() {
             .any(|packet| fields(packet)["ac"] == "data"),
         "no data went"
     );
-    let _ = child.kill();
+    signal::end_child(&mut *child);
 }
 
 /// Esc stops a transfer: the terminal is told to cancel, and it writes nothing.
@@ -414,7 +418,7 @@ fn a_cancelled_save_writes_nothing() {
         seen.lock().unwrap().written.is_none(),
         "nothing was written"
     );
-    let _ = child.kill();
+    signal::end_child(&mut *child);
 }
 
 /// Receive Files through the real binary: the terminal's own file is listed, its packets are

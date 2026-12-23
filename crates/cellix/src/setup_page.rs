@@ -177,6 +177,10 @@ pub enum Hit {
     StartIn(String),
     /// Team's: a role that isn't open, opened in its agent.
     OpenRole(String),
+    /// Team's, on a role nobody is: the menu of agents here that could be it (#198).
+    LinkRole(String),
+    /// Team's, on a role one agent is: that agent no longer that role; it runs on (#198).
+    UnlinkRole(String),
     /// Harness settings, folded or unfolded.
     Settings,
     /// Assign's question: run the work as subagents or as a team.
@@ -321,6 +325,14 @@ pub struct TeamRole {
     pub running: bool,
     /// What its tab is doing, while it's open: "free", "working" or "needs you".
     pub word: &'static str,
+    /// Every agent here that is this role, by its name, oldest first, when there's more than
+    /// one: Give picks the last (#198).
+    pub open: Vec<String>,
+    /// The one agent that is this role, by its tab's name, as the person knows it (#198).
+    pub called: Option<String>,
+    /// An agent here other than the lead could be linked to it, which Link an agent… offers
+    /// while nobody is this role (#198).
+    pub linkable: bool,
     /// One of the approved harness's own roles, which open once the lead has started.
     pub harness: bool,
     /// What the agent it opens in is told first: the role's file.
@@ -1999,7 +2011,7 @@ fn note(pen: &mut Pen, page: &Page, (x, r): (u16, u16), right: u16) -> u16 {
         let fact = format!("The approval for {} can't be used", page.name);
         // Where the page offers the press: the fact in the error's colour, then why and the way
         // on quietly, naming no command and no button's words, true while it asks too.
-        let way = format!(": {}", crate::harness_revisions::SET_ASIDE);
+        let way = format!(": {}", crate::harness_setup::SET_ASIDE);
         match why.strip_suffix(&way).filter(|_| page.set_aside) {
             Some(reason) => {
                 rows += pen.para((x, r), &format!("{fact}."), (pen.theme.error, NOTE), right);
@@ -3313,7 +3325,9 @@ fn team_rows(
                 "needs you" => pen.theme.attention,
                 _ => quiet,
             };
-            (Some((role.word, colour)), None)
+            // One open shows its tab, or the helper, whoever started it (#198).
+            let open = (!role.lead).then(|| "Open".to_string());
+            (Some((role.word, colour)), open)
         } else if role.lead {
             match state.tag {
                 "Lead failed" => (Some(("failed", pen.theme.error)), None),
@@ -3325,7 +3339,8 @@ fn team_rows(
         } else {
             (None, role.agent.map(|id| format!("Open in {}", agent(id))))
         };
-        let stop = if let Some(label) = &button {
+        let mut stop = right;
+        if let Some(label) = &button {
             let wide = pen.button_width(label);
             pen.button(
                 (right.saturating_sub(wide), r),
@@ -3333,13 +3348,30 @@ fn team_rows(
                 Weight::Quiet,
                 Hit::OpenRole(role.stem.clone()),
             );
-            right.saturating_sub(wide + 2)
-        } else if let Some((words, colour)) = status {
-            pen.words_right((right, r), words, (colour, NOTE));
-            right.saturating_sub(words.chars().count() as u16 + 2)
+            stop = right.saturating_sub(wide + 2);
+        }
+        // Beside Open, the quiet way to name which agent is this role, or that it isn't: an
+        // agent started without saying, or one the person wants as it (#198).
+        let link = if role.lead {
+            None
+        } else if role.running && role.open.is_empty() {
+            Some(("Unlink", Hit::UnlinkRole(role.stem.clone())))
+        } else if !role.running && role.linkable && role.harness {
+            Some(("Link an agent…", Hit::LinkRole(role.stem.clone())))
         } else {
-            right
+            None
         };
+        // A quiet button with its own ground, as Open in is: a press, never a status's grey
+        // (the ui-expert's review of #198).
+        if let Some((label, hit)) = link {
+            let wide = pen.button_width(label);
+            pen.button((stop.saturating_sub(wide), r), label, Weight::Quiet, hit);
+            stop = stop.saturating_sub(wide + 2);
+        }
+        if let Some((words, colour)) = status {
+            pen.words_right((stop, r), words, (colour, NOTE));
+            stop = stop.saturating_sub(words.chars().count() as u16 + 2);
+        }
         // Its mark: the agent's, open; an empty box, not.
         let (mark, colour) = role.agent.map_or((Icon::Program, quiet), |id| {
             crate::agents::mark(id, pen.theme)
@@ -3361,9 +3393,16 @@ fn team_rows(
             names_end.saturating_sub(1),
         );
         // Its agent, or why it isn't open.
-        let said = if role.running || role.lead {
-            role.agent
-                .map_or("no agent installed".to_string(), |id| agent(id).to_string())
+        let said = if let Some(picked) = role.open.last() {
+            // Two agents are this role: Give picks the newest.
+            format!("{} agents · Give picks {picked}", role.open.len())
+        } else if role.running || role.lead {
+            match &role.called {
+                // Which agent it is, by its tab's name: its mark says which program, and
+                // both took more than the row has beside Unlink and Open.
+                Some(called) if !role.lead => called.clone(),
+                _ => role.agent.map_or("no agent installed", agent).to_string(),
+            }
         } else if role.harness && !state.lead_open {
             "opens once the lead starts".to_string()
         } else if role.agent.is_none() {

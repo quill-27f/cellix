@@ -7,6 +7,7 @@ mod chrome;
 mod closing;
 mod credentials;
 mod discovery;
+mod door;
 mod files;
 mod folders;
 mod graphics;
@@ -20,6 +21,7 @@ pub mod recovery;
 mod remote_sessions;
 mod restart;
 mod servers;
+mod split_menu;
 #[cfg(any(test, target_os = "macos"))]
 mod store;
 // The CLI's own: how the person's login shell is asked for its PATH, shared by its path.
@@ -368,6 +370,10 @@ enum Page {
 struct Desktop {
     mark: egui::TextureHandle,
     split: Option<[usize; 2]>,
+    /// The pair last split, kept by what each side opens so a closed tab can't shift it.
+    last_split: Option<[Bookmark; 2]>,
+    /// The side of the split whose workspace the menu is changing.
+    split_side: Option<usize>,
     divider: f32,
     updates: update::Updater,
     alerts: alerts::Center,
@@ -441,6 +447,8 @@ impl Desktop {
         let mut app = Self {
             mark,
             split: None,
+            last_split: None,
+            split_side: None,
             divider: 0.5,
             updates: update::Updater::new(),
             alerts: Default::default(),
@@ -661,6 +669,13 @@ impl Desktop {
     }
 
     fn select(&mut self, index: usize) {
+        // A Go to Tab held for a workspace that was away goes no further once the person is
+        // in another tab: nothing opens under them later.
+        for (at, tab) in self.tabs.iter_mut().enumerate() {
+            if at != index {
+                tab.client.drop_going();
+            }
+        }
         if let Some(pair) = &mut self.split
             && !pair.contains(&index)
         {
@@ -739,16 +754,32 @@ impl Desktop {
                 return;
             }
         };
-        if let Some(i) = self
-            .tabs
-            .iter()
-            .position(|t| !t.client.picker() && t.entry.same_target(&entry))
-        {
-            self.select(i);
-        } else {
-            let client = self.connect(&entry, command, None);
-            self.open_client(entry, client);
-        }
+        // Every press opens another: Terminal, Terminal 2, the lowest number free.
+        let mut entry = entry;
+        entry.name = self.free_terminal_name(&entry);
+        let client = self.connect(&entry, command, None);
+        self.open_client(entry, client);
+    }
+
+    /// "Terminal", or "Terminal 2", "Terminal 3": the lowest not taken on this machine.
+    fn free_terminal_name(&self, entry: &Bookmark) -> String {
+        let taken = |name: &str| {
+            self.tabs.iter().any(|t| {
+                t.entry.is_terminal()
+                    && t.entry.machine_key() == entry.machine_key()
+                    && t.entry.name == name
+            })
+        };
+        (1..)
+            .map(|n| {
+                if n == 1 {
+                    "Terminal".to_owned()
+                } else {
+                    format!("Terminal {n}")
+                }
+            })
+            .find(|name| !taken(name))
+            .unwrap()
     }
 
     fn open_client(&mut self, b: Bookmark, client: Terminal) {
@@ -1064,6 +1095,16 @@ impl Desktop {
                 std::mem::take(&mut input.pointer)
             })
         });
+        // Every one of these stands over a workspace's view: its Allow card isn't read under it.
+        cellix_view::set_desktop_covers(
+            ui.ctx(),
+            modal
+                || removing
+                || restart
+                || self.saving_browser()
+                || !self.hung.is_empty()
+                || self.picker.is_some(),
+        );
         if matches!(previous.0, Page::Close | Page::Diagnostics)
             && !modal
             && let Some(tab) = self.tabs.get_mut(self.current)

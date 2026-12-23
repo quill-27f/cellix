@@ -24,6 +24,9 @@ pub struct Outside {
     pub files: Option<usize>,
     /// When the newest file in it last changed, to tell a folder written to since.
     pub newest: Option<SystemTime>,
+    /// A new file too large for Review, which a commit of everything takes in; else what git
+    /// ignores (#203).
+    pub too_large: bool,
 }
 
 /// What a worktree holds that would go with it.
@@ -45,6 +48,17 @@ pub struct Unkept {
 /// Reads what `worktree` holds that would go with it, counting the commits `base` doesn't
 /// have where its branch goes too. None where git can't say: then nothing should go.
 pub fn read(worktree: &Path, base: Option<&str>) -> Option<Unkept> {
+    read_with(worktree, base, true)
+}
+
+/// The new files in `worktree` too large for Review alone, which a commit of all its changes
+/// would take in, as a Merge names them; what git ignores isn't read, as no commit takes it
+/// (#203). None where git can't say.
+pub fn too_large(worktree: &Path) -> Option<Unkept> {
+    read_with(worktree, None, false).map(|read| read.only_too_large())
+}
+
+fn read_with(worktree: &Path, base: Option<&str>, ignored: bool) -> Option<Unkept> {
     let tree = crate::history::snapshot_tree(worktree)?;
     let head =
         git(worktree, &["rev-parse", "--verify", "-q", "HEAD"]).map(|h| h.trim().to_string());
@@ -72,33 +86,37 @@ pub fn read(worktree: &Path, base: Option<&str>) -> Option<Unkept> {
         let too_big = code == "?? "
             && fs::symlink_metadata(worktree.join(name)).is_ok_and(|m| m.len() > LARGEST_UNTRACKED);
         if too_big {
-            outside.push(name.to_string());
+            outside.push((name.to_string(), true));
         } else {
             changed += 1;
         }
     }
     // Ignored files, an ignored folder as one.
-    let ignored = git(
-        worktree,
-        &[
-            "ls-files",
-            "-z",
-            "--others",
-            "--ignored",
-            "--exclude-standard",
-            "--directory",
-        ],
-    )?;
+    let ignored = if !ignored {
+        String::new()
+    } else {
+        git(
+            worktree,
+            &[
+                "ls-files",
+                "-z",
+                "--others",
+                "--ignored",
+                "--exclude-standard",
+                "--directory",
+            ],
+        )?
+    };
     outside.extend(
         ignored
             .split('\0')
             .filter(|n| !n.is_empty())
-            .map(str::to_string),
+            .map(|n| (n.to_string(), false)),
     );
     let until = Instant::now() + READ_FOR;
     let mut partial = false;
     let mut outside: Vec<Outside> = (outside.into_iter())
-        .map(|name| {
+        .map(|(name, too_large)| {
             let read = measure(&worktree.join(&name), until);
             partial |= read.is_none();
             let (bytes, files, newest) = match read {
@@ -110,6 +128,7 @@ pub fn read(worktree: &Path, base: Option<&str>) -> Option<Unkept> {
                 bytes,
                 files,
                 newest,
+                too_large,
             }
         })
         .collect();
@@ -162,6 +181,19 @@ fn measure(path: &Path, until: Instant) -> Option<(u64, usize, Option<SystemTime
 }
 
 impl Unkept {
+    /// The new files too large for Review alone, as a Merge names them: a commit of all the
+    /// worktree's changes would take them into the project's history unseen (#203).
+    pub fn only_too_large(&self) -> Unkept {
+        Unkept {
+            outside: (self.outside.iter())
+                .filter(|o| o.too_large)
+                .cloned()
+                .collect(),
+            partial: false,
+            ..self.clone()
+        }
+    }
+
     /// Whether nothing would go but the folder and its branch.
     pub fn is_empty(&self) -> bool {
         self.commits == 0 && self.changed == 0 && self.outside.is_empty()
@@ -283,6 +315,7 @@ mod tests {
             bytes,
             files: bytes.map(|_| 1),
             newest: None,
+            too_large: false,
         };
         let mut outside = vec![
             of(".env", Some(6)),
@@ -343,6 +376,19 @@ mod tests {
             "largest first"
         );
         assert_eq!(read.outside_lines(1), ["big.bin  10 MB", "and 2 more"]);
+        let large = super::too_large(root).expect("read");
+        assert_eq!(
+            large.outside,
+            read.only_too_large().outside,
+            "one listing, without what git ignores"
+        );
+        assert_eq!(
+            (large.outside.iter())
+                .map(|o| o.name.as_str())
+                .collect::<Vec<_>>(),
+            ["big.bin"],
+            "new and too large for Review; what git ignores isn't"
+        );
         assert_eq!(read.moved(&super::read(root, Some("main")).unwrap()), None);
         fs::write(root.join("runs/out9.csv"), "late\n").unwrap();
         assert_eq!(

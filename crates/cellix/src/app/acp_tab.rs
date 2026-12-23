@@ -90,11 +90,19 @@ struct Places {
     talk: Rect,
     /// The card asking the person, when one does.
     card: Option<Rect>,
+    /// The rows a card may take, over the line saying what's going on.
+    card_rows: u16,
     /// The line saying what's going on.
     status: u16,
     context: Option<u16>,
     /// The box to write in: its rows.
     field: Rect,
+    /// Whether the box, and the line of its actions, are drawn: a card short of room takes
+    /// their rows, as the box can't be used while it asks.
+    composer: bool,
+    /// An ask whose card hasn't room even for its edges, its heading and its buttons: the
+    /// line saying what's going on says how to give it room, and a press there does.
+    unfit: bool,
 }
 
 impl App {
@@ -183,6 +191,22 @@ impl App {
             return false;
         };
         let name = session.name.clone();
+        // The ask its row stands for: a change in what an answer would allow renews the row's
+        // occurrence here, once, whatever the row's words, so nothing shown before answers it
+        // (#172; codex-106).
+        let ask = (tab.acp.session.ask.as_ref()).map(|ask| (ask.request(), ask.changed()));
+        if tab.listed.as_ref().map(|(ask, _)| ask) != ask.as_ref() {
+            let key = format!("ask:{}", session_id(session));
+            let occurrence = crate::inbox::occurrence();
+            if let Some(tab) = self.dock.sessions[index].acp.as_mut() {
+                tab.listed = ask.map(|ask| (ask, occurrence));
+            }
+            self.inbox.renew(&key, occurrence);
+        }
+        let session = &self.dock.sessions[index];
+        let Some(tab) = session.acp.as_ref() else {
+            return false;
+        };
         let (state, detail) = acp_state(&name, tab);
         let said = (state, detail.clone());
         if tab.said.as_ref() == Some(&said) {
@@ -411,6 +435,20 @@ impl App {
         sent
     }
 
+    /// The bar's column, the well's first row and how many rows it shows, for agent tab
+    /// `index`'s card.
+    #[cfg(test)]
+    pub(crate) fn acp_well_for_test(&self, index: usize) -> Option<(u16, u16, usize)> {
+        let tab = self.dock.sessions.get(index)?.acp.as_deref()?;
+        let screen = self.dock_screen()?;
+        let places = self.acp_places(screen, tab);
+        let card = places.card?;
+        let laid = self.acp_asking_laid(tab, card.w, places.card_rows)?;
+        let y = laid.well_y(card);
+        let well = well_rect(card, y, &laid);
+        Some((well.right().saturating_sub(1), y, laid.shown))
+    }
+
     /// The key its ask waits under in Notifications, of the ACP agent in tab `index`, and
     /// whether it asks now.
     #[cfg(test)]
@@ -447,17 +485,31 @@ impl App {
         let field = Rect::new(screen.x + SIDE, field_y, width, shown);
         let context = (screen.h >= 12 && width >= 12).then(|| field_y.saturating_sub(2));
         let status = context.unwrap_or(field_y).saturating_sub(2);
-        let card = self
-            .acp_card_height(tab, screen.w.saturating_sub(2))
-            .map(|height| {
-                let y = status.saturating_sub(height);
-                Rect::new(
-                    screen.x + 1,
-                    y.max(screen.y),
-                    screen.w.saturating_sub(2),
-                    height,
-                )
-            });
+        // A card asking takes the row the conversation keeps clear at the top, and short of
+        // room for all it asks, the box's rows and its actions' too: the box can't be used
+        // while it asks, and a card that can't show what it asks can't let it be allowed
+        // (claude-1, from claude-state's picture of Desktop's pane at the foot).
+        let asking = tab.acp.session.ask.is_some();
+        let top = if asking { screen.y } else { screen.y + 1 };
+        let card_w = screen.w.saturating_sub(2);
+        let short = asking && self.acp_card_short(tab, card_w, status.saturating_sub(top));
+        let (status, context, composer) = if short {
+            (screen.bottom().saturating_sub(2), None, false)
+        } else {
+            (status, context, true)
+        };
+        let card_rows = status.saturating_sub(top);
+        let height = self.acp_card_height(tab, card_w, card_rows);
+        let unfit = asking && height.is_some_and(|height| height > card_rows);
+        let card = height.filter(|_| !unfit).map(|height| {
+            let y = status.saturating_sub(height);
+            Rect::new(
+                screen.x + 1,
+                y.max(screen.y),
+                screen.w.saturating_sub(2),
+                height,
+            )
+        });
         let talk_end = card.map_or(status.saturating_sub(1), |card| card.y.saturating_sub(1));
         let talk = Rect::new(
             screen.x + SIDE,
@@ -468,10 +520,25 @@ impl App {
         Places {
             talk,
             card,
+            card_rows,
             status,
             context,
             field,
+            composer,
+            unfit,
         }
+    }
+
+    /// Whether the card asking, in `rows` at `width`, leaves out any of what it would show
+    /// with room: a row of its well, its words, or the gap over its buttons.
+    fn acp_card_short(&self, tab: &acp::Tab, width: u16, rows: u16) -> bool {
+        let laid = |rows| {
+            self.acp_asking_laid(tab, width, rows)
+                .map(|laid| laid.height())
+        };
+        laid(rows)
+            .zip(laid(u16::MAX / 2))
+            .is_some_and(|(there, room)| there < room)
     }
 
     /// The box's rows as what's written wraps in it, as byte ranges.
@@ -488,7 +555,7 @@ impl App {
             let title = wants_to(&name, &ask.title);
             let detail = match ask.kind.as_str() {
                 "edit" | "delete" | "move" => "File changes appear in Review.",
-                "execute" => "It runs a command here, as you.",
+                "execute" => "It runs a command as you.",
                 "fetch" => "It reads from the network.",
                 _ => "It goes on once you answer.",
             };
@@ -507,15 +574,193 @@ impl App {
 
     /// The card's height, a card asking the person, as the consent card is laid out: its
     /// edges, its title, its words, the gap and its buttons.
-    fn acp_card_height(&self, tab: &acp::Tab, width: u16) -> Option<u16> {
+    fn acp_card_height(&self, tab: &acp::Tab, width: u16, rows: u16) -> Option<u16> {
+        if let Some(laid) = self.acp_asking_laid(tab, width, rows) {
+            return Some(laid.height());
+        }
         let (_, words) = self.acp_card_words(tab, width)?;
         Some(words.len() as u16 + 4 + self.card_gap())
+    }
+
+    /// A card asking to run something, or to fetch or use a tool, laid out in the `rows` it
+    /// may take at `width`: its heading by kind, the agent's own words as its claim, the folder
+    /// it runs in, and in a well what will run, in as many rows as it takes, never cut. Up to
+    /// six rows show whole; more show five and a count, or, opened, eight that scroll. Where
+    /// the pane is short the well shrinks and scrolls, and the buttons stay. An edit, a
+    /// deletion or a move is drawn as before: its diff is in Review (#185).
+    /// What the card for `ask` shows in its well, with where it runs: two checkouts of one
+    /// name look alike everywhere else (codex-106; claude-1's ruling).
+    fn will_run_of(&self, tab: &acp::Tab, ask: &acp::Ask) -> WillRun {
+        // The machine is named unless Cellix knows the server, the window and its terminal are
+        // all on this one: a terminal over SSH with the App held here has files_remote false
+        // (codex-106 on c1ce3700; claude-1: fail safe).
+        let here = !self.view.over_ssh && !self.view.files_remote && !self.view.link_unknown;
+        let machine = (!here).then(super::card_machine);
+        let place = Place {
+            workspace: self.workspace.root(),
+            agent: &tab.acp.session.root,
+            machine: machine.as_ref().and_then(Option::as_deref),
+            unnamed: matches!(machine, Some(None)),
+        };
+        let diffs = tab.card.of == ask.card_request() && tab.card.diffs;
+        will_run(ask, &place, diffs)
+    }
+
+    /// What a card with no room for a row of what it asks says: how to give it room.
+    fn cramped_words(&self, ask: &acp::Ask) -> &'static str {
+        let maxed = self.view.maximized == Some(super::Maximized::Pane);
+        match (ask.kind == "execute", maxed) {
+            (true, false) => "Make this pane taller to read the command",
+            (true, true) => "Make the window taller to read the command",
+            (false, false) => "Make this pane taller to read what it asks",
+            (false, true) => "Make the window taller to read what it asks",
+        }
+    }
+
+    fn acp_asking_laid(&self, tab: &acp::Tab, width: u16, rows: u16) -> Option<AskLaid> {
+        let ask = tab.acp.session.ask.as_ref()?;
+        let name = self.acp_agent_name(tab);
+        let room = f32::from(width.saturating_sub(4));
+        let mut run = self.will_run_of(tab, ask);
+        let mut says = (run.says.as_deref()).map_or_else(Vec::new, |says| {
+            let said = format!("It says: {}", super::team::card_visible(says));
+            self.wrap(&said, room)
+        });
+        // A claim longer than two rows, or with a word wider than its row, is read in the well,
+        // which wraps it as it wraps the command: never cut (codex-106 on fb4f7872, 3).
+        let font = Font::default();
+        // Wider in cells than the font draws it, it would be clipped where it's labelled
+        // (codex-106 on 01e0bb8b, 2).
+        let overwide = (says.iter()).any(|line| {
+            let wide = self.view.measure.width(line, font);
+            wide.max(super::team::grid_cells(line)) > room
+        });
+        if (says.len() > 2 || overwide)
+            && let Some(claim) = run.says.take()
+        {
+            says.clear();
+            run.lines.insert(0, format!("It says: {claim}"));
+            run.keyed.iter_mut().for_each(|line| *line += 1);
+            run.keyed.insert(0, 0);
+            run.marks.iter_mut().for_each(|(line, _)| *line += 1);
+        }
+        let lines: Vec<&str> = run.lines.iter().map(String::as_str).collect();
+        let drawn = cellix_components::whole::shown_wrapped(
+            &lines,
+            f32::from(well_text_room(width)),
+            None,
+            &*self.view.measure,
+            MONO,
+        );
+        let unshown = !drawn.whole && !drawn.lines.is_empty();
+        let well = drawn.lines;
+        let keys = row_keys(&well, &run.lines, &run.keyed);
+        let marks = row_marks(&well, &run.marks);
+        // The rows Allow waits for, and the compact card's change, by the row each starts on.
+        let starts: Vec<usize> = (well.iter().enumerate())
+            .filter(|(_, row)| !row.continues)
+            .map(|(n, _)| n)
+            .collect();
+        let required = (run.required)
+            .and_then(|lines| starts.get(lines).copied())
+            .unwrap_or(well.len());
+        // A link only where a press has diffs to show: "the change isn't given" is plain words.
+        let change = (run.compact == Some(true))
+            .then(|| run.required.and_then(|lines| lines.checked_sub(1)))
+            .flatten()
+            .and_then(|line| starts.get(line).copied());
+        let detail = match (ask.kind.as_str(), run.compact) {
+            (_, Some(true)) => "Press the change to see it here. It's in Review too.",
+            (_, Some(false)) => "File changes appear in Review.",
+            ("execute", _) => "It runs a command as you.",
+            ("fetch", _) => "It reads from the network.",
+            _ => "It goes on once you answer.",
+        };
+        let mut detail = self.wrap(detail, room);
+        let what = if ask.kind == "execute" { "run" } else { "do" };
+        let mut vague = Vec::new();
+        if run.vague {
+            vague.extend(self.wrap(
+                &format!("{name} didn't say exactly what it will {what}"),
+                room,
+            ));
+        }
+        // Where the machine must be named and can't be, nothing may be allowed (claude-1).
+        let unnamed = run.unnamed;
+        if unnamed {
+            vague.extend(self.wrap("Cellix can't tell which machine this is", room));
+        }
+        // What can't be drawn as it is can't be allowed (claude-dstate's read-back).
+        if unshown {
+            vague.extend(self.wrap("Part of it can't be shown as it is", room));
+        }
+        // Short of room, the line saying what a command does goes first, then the agent's own
+        // words for it, then the gap over the buttons: what will run comes before what it's
+        // called, and the well's ground keeps it apart from the buttons.
+        let fixed = |says: &[String], detail: &[String], gap: u16| {
+            let words = says.len() + detail.len() + vague.len();
+            let words = u16::try_from(words).unwrap_or(u16::MAX);
+            usize::from(rows.saturating_sub(gap.saturating_add(4).saturating_add(words)))
+        };
+        let lines = well.len().max(1);
+        let mut gap = self.card_gap();
+        if fixed(&says, &detail, gap) < lines.min(2) {
+            detail.clear();
+        }
+        if fixed(&says, &detail, gap) == 0 {
+            says.clear();
+        }
+        if fixed(&says, &detail, gap) == 0 {
+            gap = 0;
+        }
+        let inner = fixed(&says, &detail, gap);
+        let request = ask.card_request();
+        let view = (tab.card.of == request).then_some(&tab.card);
+        let open = view.is_some_and(|v| v.open);
+        let total = well.len();
+        let (shown, more) = if total == 0 {
+            (0, false)
+        } else if total <= WELL_WHOLE && inner >= total {
+            (total, false)
+        } else if total > WELL_WHOLE && inner >= 2 {
+            // Under its rows, "… N more rows" and Show all, or opened, the count and Show less.
+            let most = if open { WELL_OPEN } else { WELL_SHORT };
+            ((inner - 1).min(most).min(total), true)
+        } else {
+            let most = if open { WELL_OPEN } else { WELL_WHOLE };
+            (inner.min(most).min(total), false)
+        };
+        let top = if more && !open {
+            0
+        } else {
+            view.map_or(0, |v| v.top).min(total - shown)
+        };
+        Some(AskLaid {
+            heading: asked_heading(&name, ask),
+            says,
+            well,
+            keys,
+            marks,
+            unshown,
+            top,
+            shown,
+            more,
+            open,
+            detail,
+            vague,
+            gap,
+            request,
+            required,
+            change,
+            unnamed,
+            cramped: shown == 0 && total > 0 && !unshown && !unnamed,
+        })
     }
 
     /// The card's buttons' labels, each for exactly what the agent offers: Deny, or Always
     /// Deny where it offers only that; Always Allow; and Allow. Or the agent's ways to sign in,
     /// at most three.
-    fn acp_card_labels(tab: &acp::Tab) -> Vec<String> {
+    fn acp_card_labels(tab: &acp::Tab, allow: bool) -> Vec<String> {
         if let Some(ask) = &tab.acp.session.ask {
             let mut labels = Vec::new();
             if ask.offers(Answer::Deny) {
@@ -523,10 +768,11 @@ impl App {
             } else if ask.offers(Answer::AlwaysDeny) {
                 labels.push(ALWAYS_DENY.to_string());
             }
-            if ask.offers(Answer::AlwaysAllow) {
+            // A card with no room for one row of what it asks offers Deny alone (#185).
+            if allow && ask.offers(Answer::AlwaysAllow) {
                 labels.push(ALWAYS_ALLOW.to_string());
             }
-            if ask.offers(Answer::Allow) {
+            if allow && ask.offers(Answer::Allow) {
                 labels.push(ALLOW.to_string());
             }
             return labels;
@@ -535,6 +781,28 @@ impl App {
             return ways.iter().take(3).map(|way| way.name.clone()).collect();
         }
         Vec::new()
+    }
+
+    /// The ACP ask under inbox `key`, as a row may answer it from a list (#172): the words it
+    /// asks with, and what it offers once. Words only where they are the request word for
+    /// word: a command to run, as the agent gave it (`listed_command`). Any other request, a
+    /// diff, a path, other arguments or a title alone, has none, and takes Deny and Go to Tab
+    /// from a list, never Allow (codex-106 on 6aaa16f3, 3; claude-1).
+    pub(super) fn acp_list_asked(&self, key: &str) -> Option<crate::inbox::Asked> {
+        let index = self.acp_asking(key)?;
+        let tab = self.dock.sessions[index].acp.as_ref()?;
+        let ask = tab.acp.session.ask.as_ref()?;
+        // As its card says it, from the same words (claude-1; claude-desk's #185): the heading,
+        // then the command.
+        let words = listed_command(ask).map_or_else(Vec::new, |command| {
+            let heading = asked_heading(&self.acp_agent_name(tab), ask);
+            crate::inbox::asked_lines(vec![heading, command])
+        });
+        Some(crate::inbox::Asked {
+            words,
+            allow_once: ask.offers(Answer::Allow),
+            reject_once: ask.offers(Answer::Deny),
+        })
     }
 
     /// What the tab calls its agent: the name it was added under.
@@ -709,35 +977,34 @@ impl App {
         let places = self.acp_places(screen, tab);
         let first = grid.painted_so_far();
         self.draw_acp_talk(grid, places.talk, tab);
+        // The card as drawn, recorded once the pane is done with its cells (`record_card`).
+        let mut drawn_card = None;
         if let Some(card) = places.card {
-            let words_whole = self.draw_acp_card(grid, card, tab);
-            // Which request it asks, for its buttons to answer that one or none (0.39.2).
-            if let Some(ask) = &tab.acp.session.ask {
-                let what = format!("{}\u{1f}{}", session_id(session), ask.request());
-                let labels = Self::acp_card_labels(tab);
-                let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
-                let shown = (self.card_buttons_right(card, &refs).into_iter())
-                    .zip(&labels)
-                    .map(|((cells, x), label)| (answer_of(label), x, cells))
-                    .collect();
-                let y = card.bottom().saturating_sub(2);
-                let nudge = self.card_button_nudge();
+            let laid = self.acp_asking_laid(tab, card.w, places.card_rows);
+            // Rows read since the last frame are read before this one says what's left.
+            {
                 let draws = self.view.draws.borrow();
-                (self.view.ask_shown.borrow_mut()).drew(
-                    &draws,
-                    grid,
-                    (card, &what, words_whole),
-                    (y, nudge, shown),
-                );
+                let look = (self.clock.now(), self.dialog_arm);
+                // Mid-draw: this draw's own rows aren't in yet, and take none away.
+                let drawing = draws.number();
+                self.view
+                    .ask_shown
+                    .borrow_mut()
+                    .commit(&draws, look, drawing);
             }
+            let id = session_id(session);
+            let (words_whole, reading) = self.draw_acp_card(grid, card, (tab, &id), laid.as_ref());
+            drawn_card = Some((card, laid, words_whole, reading));
         }
-        self.draw_acp_status(grid, screen, places.status, tab);
+        self.draw_acp_status(grid, screen, (places.status, places.unfit), tab);
         if let Some(y) = places.context {
             let labels = self.acp_context_labels(tab, places.field.w);
             self.draw_acp_actions(grid, places.field, y, &labels);
         }
         let keys = self.has_keys(Some(index));
-        self.draw_acp_box(grid, places.field, tab, keys);
+        if places.composer {
+            self.draw_acp_box(grid, places.field, tab, keys);
+        }
         if self.view.direct_desktop {
             // At a 50 px row the native controls left 11 px over their
             // labels and 6 below descenders. Centre the ink in the button.
@@ -758,6 +1025,48 @@ impl App {
                 ..style
             });
         }
+        if let Some(drawn) = drawn_card {
+            self.record_card(grid, session, tab, drawn);
+        }
+    }
+
+    /// Records the card asking as this draw leaves it, once the pane is done with its cells:
+    /// taken before a Desktop window's own fill was set over the pane, no cell of it stood as
+    /// drawn, so not a row was ever read and no Allow answered (claude-desk's find for 0.40).
+    /// What's drawn over it later in the draw is found by `CardShown::check`.
+    fn record_card(
+        &self,
+        grid: &mut Grid,
+        session: &Session,
+        tab: &acp::Tab,
+        (card, laid, words_whole, reading): (
+            Rect,
+            Option<AskLaid>,
+            bool,
+            Option<super::team::Reading>,
+        ),
+    ) {
+        // Which request it asks, for its buttons to answer that one or none (0.39.2).
+        let Some(ask) = &tab.acp.session.ask else {
+            return;
+        };
+        let what = format!("{}\u{1f}{}", session_id(session), ask.card_request());
+        let labels = Self::acp_card_labels(tab, laid.as_ref().is_none_or(AskLaid::allows));
+        let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let shown = (self.card_buttons_right(card, &refs).into_iter())
+            .zip(&labels)
+            .map(|((cells, x), label)| (answer_of(label), x, cells))
+            .collect();
+        let y = card.bottom().saturating_sub(2);
+        let nudge = self.card_button_nudge();
+        let draws = self.view.draws.borrow();
+        (self.view.ask_shown.borrow_mut()).drew(
+            &draws,
+            grid,
+            (card, &what, words_whole),
+            (y, nudge, shown),
+            reading,
+        );
     }
 
     fn draw_acp_talk(&self, grid: &mut Grid, talk: Rect, tab: &acp::Tab) {
@@ -951,7 +1260,13 @@ impl App {
 
     /// The line over the box: what's going on, and Stop while a turn runs, or Start Again
     /// once the agent has ended.
-    fn draw_acp_status(&self, grid: &mut Grid, screen: Rect, y: u16, tab: &acp::Tab) {
+    fn draw_acp_status(
+        &self,
+        grid: &mut Grid,
+        screen: Rect,
+        (y, unfit): (u16, bool),
+        tab: &acp::Tab,
+    ) {
         let theme = &self.view.theme;
         let base = theme.sidebar;
         let dim = Style {
@@ -1022,6 +1337,16 @@ impl App {
                 break;
             }
             words = longer;
+        }
+        // A card with no room even for its buttons gives way to how to give it room: a press
+        // there makes the pane taller (claude-1).
+        if unfit && let Some(ask) = &session.ask {
+            let link = Style {
+                fg: theme.accent,
+                ..base
+            };
+            grid.label(at, y, self.cramped_words(ask), link, end);
+            return;
         }
         // What it's doing in the words' colour, the keys after it quietly.
         let (state, hints) = words.split_once(" · ").unwrap_or((words.as_str(), ""));
@@ -1135,7 +1460,546 @@ impl App {
     /// buttons, as the consent card stands.
     /// Draws the card asking the person, and says whether all it asks stood in the grid,
     /// whole or marked where it's cut, read back from its cells (claude-1's rule for 0.39.2).
-    fn draw_acp_card(&self, grid: &mut Grid, area: Rect, tab: &acp::Tab) -> bool {
+    fn draw_acp_card(
+        &self,
+        grid: &mut Grid,
+        area: Rect,
+        (tab, session): (&acp::Tab, &str),
+        laid: Option<&AskLaid>,
+    ) -> (bool, Option<super::team::Reading>) {
+        if let Some(laid) = laid {
+            return self.draw_acp_asking(grid, area, (tab, session), laid);
+        }
+        (self.draw_acp_card_words(grid, area, tab), None)
+    }
+
+    /// The card asking to run something (`acp_asking_laid`): what it says stood whole, and
+    /// the rows of its well this frame had in view, whole, for its reading (#185).
+    fn draw_acp_asking(
+        &self,
+        grid: &mut Grid,
+        area: Rect,
+        (tab, session): (&acp::Tab, &str),
+        laid: &AskLaid,
+    ) -> (bool, Option<super::team::Reading>) {
+        let theme = &self.view.theme;
+        let lead = self.card_lead(area);
+        let last = measures::DialogLast::Words;
+        self.draw_card_led(grid, area, (lead, last, 0.0));
+        let from = grid.painted_so_far();
+        let base = Style {
+            fg: theme.text.fg,
+            bg: theme.popup,
+            ..theme.bar
+        };
+        let strong = Style { bold: true, ..base };
+        let dim = Style {
+            fg: theme.popup_dim,
+            ..base
+        };
+        let measure = &*self.view.measure;
+        let bold = Font {
+            bold: true,
+            ..Font::default()
+        };
+        let right = area.right().saturating_sub(2);
+        let x = area.x + 2;
+        let mut y = area.y + 1;
+        let room = right.saturating_sub(x);
+        let heading = super::team::card_words(&laid.heading, room, measure, bold);
+        grid.label(x, y, &heading, strong, right);
+        let mut whole = heading == laid.heading && super::team::stands_in(grid, (x, y), &heading);
+        y += 1;
+        for line in &laid.says {
+            grid.label(x, y, line, dim, right);
+            whole &= super::team::stands_in(grid, (x, y), line);
+            y += 1;
+        }
+        let labels = Self::acp_card_labels(tab, laid.allows());
+        let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let placed = self.card_buttons_right(area, &labels);
+        let buttons_y = area.bottom().saturating_sub(2);
+        // What's left to read: said beside the buttons where it fits, else in place of the
+        // line saying what a command does, else under the opened well's rows, until it's all
+        // read.
+        // Read by the rows themselves: laid out again by a font, a zoom or a width, they're
+        // other rows, and read again (claude-1, codex-106 on fb4f7872, 1).
+        let key = format!(
+            "{session}\u{1f}{}\u{1f}{:x}",
+            laid.request,
+            laid.rows_hash()
+        );
+        let total = laid.required;
+        let unread = if laid.shown > 0 {
+            (self.view.ask_shown.borrow()).unread(&key, total)
+        } else {
+            Vec::new()
+        };
+        let left = unread.len();
+        // Where it offers no Allow, nothing waits on reading, so nothing says it does.
+        let said = unread.first().filter(|_| laid.allows()).map(|first| {
+            let rows = if left == 1 { "row" } else { "rows" };
+            if tab.card.refused && tab.card.of == laid.request {
+                let warn = Style {
+                    fg: theme.warning(),
+                    ..base
+                };
+                (
+                    format!("Read {left} more {rows} to allow, from row {}", first + 1),
+                    warn,
+                )
+            } else {
+                (format!("Read {left} more {rows} to allow"), dim)
+            }
+        });
+        let end = placed.first().map_or(right, |(_, at)| at.saturating_sub(2));
+        let beside = said.as_ref().is_some_and(|(said, _)| {
+            super::team::card_words(said, end.saturating_sub(x), measure, Font::default()) == *said
+        });
+        let in_place = said.as_ref().filter(|_| !beside && !laid.detail.is_empty());
+        let in_foot = (said.as_ref())
+            .filter(|_| !beside && in_place.is_none() && laid.more && laid.open)
+            .map(|(said, style)| (said.as_str(), *style));
+        let mut reading = None;
+        if laid.shown > 0 {
+            let rows = self.draw_acp_well(grid, area, y, laid, in_foot);
+            reading = Some(super::team::Reading {
+                key,
+                rows,
+                total,
+                lit: left == 0,
+            });
+            y += laid.shown as u16 + u16::from(laid.more);
+        }
+        for (n, line) in laid.detail.iter().enumerate() {
+            match in_place {
+                Some((said, style)) if n == 0 => grid.label(x, y, said, *style, right),
+                Some(_) => x,
+                None => {
+                    let end = grid.label(x, y, line, dim, right);
+                    whole &= super::team::stands_in(grid, (x, y), line);
+                    end
+                }
+            };
+            y += 1;
+        }
+        for line in &laid.vague {
+            grid.label(x, y, line, dim, right);
+            whole &= super::team::stands_in(grid, (x, y), line);
+            y += 1;
+        }
+        grid.lift_since(from, self.card_lift(last, lead));
+        // Allow and Always Allow wait, with the dimmed words of buttons that can't act yet,
+        // while rows are unread; Deny keeps its own (claude-1).
+        let waiting: Vec<usize> = (labels.iter().enumerate())
+            .filter(|(_, l)| left > 0 && matches!(**l, ALLOW | ALWAYS_ALLOW))
+            .map(|(i, _)| i)
+            .collect();
+        // The main button is one that allows: Deny alone is never filled (claude-1).
+        let allows_last = labels
+            .last()
+            .is_some_and(|l| matches!(*l, ALLOW | ALWAYS_ALLOW));
+        let filled = (left == 0 && allows_last).then_some(labels.len().saturating_sub(1));
+        let buttons = (&labels[..], filled);
+        self.draw_card_buttons_waiting(grid, (buttons_y, 0.0), &placed, buttons, &waiting);
+        if beside && let Some((said, style)) = &said {
+            grid.label(x, buttons_y, said, *style, end);
+        }
+        // With no room for a row of what it asks, the card says why and how to get it, never
+        // an empty band: a press makes the pane taller (claude-1).
+        if laid.cramped
+            && let Some(ask) = &tab.acp.session.ask
+        {
+            let link = Style {
+                fg: theme.accent,
+                ..base
+            };
+            let words = self.cramped_words(ask);
+            let fits =
+                super::team::card_words(words, end.saturating_sub(x), measure, Font::default());
+            grid.label(x, buttons_y, &fits, link, end);
+            whole &= fits == words;
+        }
+        (whole, reading)
+    }
+
+    /// The well of what will run, from row `y`: its rows in view in the code font, a row that
+    /// goes on from the one before marked ↪, what stands for a hidden character in the warning
+    /// colour, "… N more rows" and Show all under them where it's shut, and a bar where it
+    /// scrolls. Says which rows stood in the grid whole.
+    fn draw_acp_well(
+        &self,
+        grid: &mut Grid,
+        area: Rect,
+        y: u16,
+        laid: &AskLaid,
+        unread: Option<(&str, Style)>,
+    ) -> Vec<usize> {
+        use cellix_components::whole::SpanKind;
+        let theme = &self.view.theme;
+        let well = well_rect(area, y, laid);
+        let painted = !self.view.measure.in_cells();
+        let ground = Style {
+            fg: theme.text.fg,
+            bg: theme.well,
+            painted,
+            ..theme.bar
+        };
+        grid.fill(well, ground);
+        if painted {
+            let lead = self.card_lead(area);
+            let inset = measures::columns(Self::card_room(), &*self.view.measure).unwrap_or(2.0);
+            let left = f32::from(area.x) + lead + inset;
+            let bounds = Bounds::cells(
+                left,
+                f32::from(well.y),
+                f32::from(area.right()) - inset - left,
+                f32::from(well.h),
+            );
+            grid.panel(bounds, 6, Some(theme.well), None);
+        }
+        let text_x = well.x + 3;
+        let text_right = well.right().saturating_sub(2);
+        let mut rows = Vec::new();
+        for (i, line) in laid.well.iter().enumerate().skip(laid.top).take(laid.shown) {
+            let row = y + (i - laid.top) as u16;
+            if line.continues {
+                let mark = Style {
+                    fg: theme.popup_dim,
+                    ..ground
+                };
+                grid.put_str(well.x + 1, row, WRAP_MARK, mark, text_x);
+                self.well_text(
+                    grid,
+                    (f32::from(well.x + 1), row),
+                    WRAP_MARK,
+                    theme.popup_dim,
+                    text_x,
+                );
+            } else if let Some(end) = laid.marks.get(i).copied().flatten() {
+                // How a diff's line ends, beside it where its words can't be.
+                let fg = theme.warning();
+                grid.put_str(well.x + 1, row, end, Style { fg, ..ground }, text_x);
+                self.well_text(grid, (f32::from(well.x + 1), row), end, fg, text_x);
+            }
+            let mut at = text_x;
+            let mut before = String::new();
+            // A field's name dimmed, its value and the command's rows as they are.
+            let mut key = laid.keys.get(i).copied().unwrap_or(0);
+            for span in &line.spans {
+                let fg = match span.kind {
+                    // The change's size, which opens the diffs: a link.
+                    SpanKind::Text if laid.change == Some(i) => theme.accent,
+                    SpanKind::Text => theme.text.fg,
+                    _ => theme.warning(),
+                };
+                let cut = key.min(span.text.len());
+                key -= cut;
+                let named = matches!(span.kind, SpanKind::Text) && span.text.is_char_boundary(cut);
+                let (name, rest) = if named {
+                    span.text.split_at(cut)
+                } else {
+                    ("", span.text.as_str())
+                };
+                for (text, fg) in [(name, theme.popup_dim), (rest, fg)] {
+                    if text.is_empty() {
+                        continue;
+                    }
+                    at = grid.put_str(at, row, text, Style { fg, ..ground }, text_right);
+                    let from = f32::from(text_x) + self.view.measure.width(&before, MONO);
+                    self.well_text(grid, (from, row), text, fg, text_right);
+                    before.push_str(text);
+                }
+            }
+            if !line.cut && super::team::stands_in(grid, (text_x, row), &line.text()) {
+                rows.push(i);
+            }
+        }
+        let past = laid.well.len().saturating_sub(laid.top + laid.shown);
+        if laid.more {
+            let row = y + laid.shown as u16;
+            let total = laid.well.len();
+            let (words, toggle) = if laid.open {
+                let words = unread.map_or_else(|| format!("{total} rows"), |(u, _)| u.to_string());
+                (words, SHOW_LESS)
+            } else {
+                let rows = if past == 1 { "row" } else { "rows" };
+                (format!("… {past} more {rows}"), SHOW_ALL)
+            };
+            let quiet = Style {
+                fg: (unread.filter(|_| laid.open)).map_or(theme.popup_dim, |(_, style)| style.fg),
+                bg: theme.well,
+                ..theme.bar
+            };
+            // The toggle at the well's right, where it stands open or shut (claude-1).
+            let font = self.view.measure.width(toggle, Font::default());
+            let wide = font.max(super::team::grid_cells(toggle)).ceil() as u16;
+            let toggle_x = text_right.saturating_sub(wide).max(text_x);
+            grid.label(text_x, row, &words, quiet, toggle_x.saturating_sub(2));
+            let link = Style {
+                fg: theme.accent,
+                bg: theme.well,
+                ..theme.bar
+            };
+            grid.label(toggle_x, row, toggle, link, text_right);
+        }
+        if (laid.open || !laid.more) && laid.shown < laid.well.len() {
+            // The bar: where the rows in view stand among them all.
+            let track = laid.shown as f32;
+            let total = laid.well.len() as f32;
+            let thumb = (track * track / total).max(1.0);
+            let start = (track - thumb) * laid.top as f32 / (total - track).max(1.0);
+            let column = well.right().saturating_sub(1);
+            if painted {
+                let bounds =
+                    Bounds::cells(f32::from(column) + 0.35, f32::from(y) + start, 0.3, thumb);
+                grid.panel(bounds, 2, Some(theme.scrollbar), None);
+            } else {
+                let style = Style {
+                    fg: theme.scrollbar,
+                    bg: theme.well,
+                    ..theme.bar
+                };
+                let from = start.round() as u16;
+                for row in from..(from + thumb.round().max(1.0) as u16).min(laid.shown as u16) {
+                    grid.put_str(column, y + row, "▐", style, column + 1);
+                }
+            }
+        }
+        rows
+    }
+
+    /// Paints `text` in the code font over its cells, where the tier paints words.
+    fn well_text(&self, grid: &mut Grid, (x, y): (f32, u16), text: &str, fg: Rgb, right: u16) {
+        if self.view.measure.in_cells() {
+            return;
+        }
+        grid.text_run((x, f32::from(y)), f32::from(right), text, (fg, false), MONO);
+    }
+
+    /// A press, a drag or the wheel on the card's well, its Show all or its Show less: says
+    /// whether it took it. The wheel scrolls the well three rows a turn, opening it; a press on
+    /// its bar, or a drag along it, scrolls it there (#185).
+    fn acp_well_mouse(&mut self, index: usize, screen: Rect, mouse: MouseEvent) -> bool {
+        let Some(tab) = self.dock.sessions.get(index).and_then(|s| s.acp.as_deref()) else {
+            return false;
+        };
+        let places = self.acp_places(screen, tab);
+        let Some(card) = places.card.filter(|card| card.contains(mouse.x, mouse.y)) else {
+            return false;
+        };
+        let Some(laid) = self.acp_asking_laid(tab, card.w, places.card_rows) else {
+            return false;
+        };
+        let total = laid.well.len();
+        let y = laid.well_y(card);
+        let well = well_rect(card, y, &laid);
+        let on_well = laid.shown > 0 && well.contains(mouse.x, mouse.y);
+        let request = laid.request.clone();
+        let wheel = matches!(mouse.kind, MouseKind::ScrollUp | MouseKind::ScrollDown);
+        if wheel && on_well && (laid.more || laid.shown < total) {
+            let down = mouse.kind == MouseKind::ScrollDown;
+            self.change_card_view(index, &request, |view| view.open = true);
+            let Some(tab) = self.dock.sessions.get(index).and_then(|s| s.acp.as_deref()) else {
+                return true;
+            };
+            let shown = self
+                .acp_asking_laid(tab, card.w, places.card_rows)
+                .map_or(laid.shown, |laid| laid.shown);
+            let most = total.saturating_sub(shown);
+            // Never past a row: a well of one or two rows steps by what it shows.
+            let step = WHEEL_ROWS.min(shown).max(1);
+            self.change_card_view(index, &request, |view| {
+                view.top = if down {
+                    (view.top + step).min(most)
+                } else {
+                    view.top.saturating_sub(step)
+                };
+            });
+            return true;
+        }
+        if wheel {
+            return false;
+        }
+        let press = mouse.kind == MouseKind::Left;
+        // The words saying there's no room for what it asks make the pane taller.
+        if press && laid.cramped && mouse.y == card.bottom().saturating_sub(2) {
+            let labels = Self::acp_card_labels(tab, laid.allows());
+            let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+            let placed = self.card_buttons_right(card, &labels);
+            let end = placed
+                .first()
+                .map_or(card.right(), |(_, at)| at.saturating_sub(2));
+            if mouse.x >= card.x + 2 && mouse.x < end {
+                if self.view.maximized != Some(super::Maximized::Pane) {
+                    self.toggle_maximized(super::Maximized::Pane);
+                }
+                return true;
+            }
+        }
+        // The compact card's change: its diffs shown, or put away.
+        if press
+            && let Some(change) = laid.change
+            && (laid.top..laid.top + laid.shown).contains(&change)
+            && mouse.y == y + (change - laid.top) as u16
+            && well.contains(mouse.x, mouse.y)
+        {
+            // Shown, the well opens at the change, so the diffs stand under it rather than
+            // under "… N more rows"; put away, it shuts.
+            self.change_card_view(index, &request, |view| {
+                view.diffs = !view.diffs;
+                view.open = view.diffs;
+                view.top = if view.diffs { change } else { 0 };
+            });
+            return true;
+        }
+        // Show all, or Show less, on the row under the well's rows.
+        let foot = y + laid.shown as u16;
+        if press && laid.more && mouse.y == foot && well.contains(mouse.x, mouse.y) {
+            let open = !laid.open;
+            self.change_card_view(index, &request, |view| {
+                view.open = open;
+                view.top = 0;
+            });
+            return true;
+        }
+        // The bar, pressed or dragged along.
+        let column = well.right().saturating_sub(1);
+        let scrolls = (laid.open || !laid.more) && laid.shown > 0 && laid.shown < total;
+        let on_bar = mouse.x == column && (y..y + laid.shown as u16).contains(&mouse.y);
+        // A drag begun on it goes on past its ends, in its column of the card, and stops there;
+        // one begun elsewhere, a selection, crosses it as it would anything (claude-1 on #185).
+        let pressed = on_bar && mouse.kind == MouseKind::Left;
+        let dragged = mouse.x == column
+            && mouse.kind == MouseKind::Drag
+            && self.view.drag == super::Drag::WellBar;
+        if scrolls && (pressed || dragged) {
+            if pressed {
+                self.view.drag = super::Drag::WellBar;
+            }
+            // By where the pointer is, not its row: a well of one row runs from its first row
+            // to its last down that one row, and a taller one from its first row's middle to
+            // its last's (claude-1 on #185: in one row, a press by rows only gave the first).
+            let along = mouse.fine_y - f32::from(y);
+            let part = if laid.shown > 1 {
+                (along - 0.5) / (laid.shown - 1) as f32
+            } else {
+                (along - 0.25) / 0.5
+            };
+            let most = total - laid.shown;
+            let top = ((part.clamp(0.0, 1.0) * most as f32).round() as usize).min(most);
+            self.change_card_view(index, &request, |view| view.top = top);
+            return true;
+        }
+        false
+    }
+
+    /// Page Up and Page Down on a card whose well holds more than it shows: they scroll the
+    /// well, a page less a row at a time, opening it, so every row is reached from the keys as
+    /// from the wheel. Says whether it took the key; elsewhere they scroll the conversation.
+    /// The width of the card the active agent's tab shows, for a test that lays out as it does.
+    #[cfg(test)]
+    pub(super) fn acp_card_width(&self) -> Option<u16> {
+        let tab = self.dock.sessions.get(self.dock.active?)?.acp.as_deref()?;
+        self.acp_places(self.dock_screen()?, tab)
+            .card
+            .map(|card| card.w)
+    }
+
+    /// What the active agent's card shows in its well, line by line, before it's wrapped.
+    #[cfg(test)]
+    pub(super) fn acp_card_lines(&self) -> Vec<String> {
+        let Some(tab) = (self.dock.active)
+            .and_then(|index| self.dock.sessions.get(index))
+            .and_then(|session| session.acp.as_deref())
+        else {
+            return Vec::new();
+        };
+        (tab.acp.session.ask.as_ref()).map_or_else(Vec::new, |ask| self.will_run_of(tab, ask).lines)
+    }
+
+    pub(super) fn acp_well_key(&mut self, key: cellix_input::KeyEvent) -> bool {
+        use cellix_input::Key;
+        let down = match key.key {
+            Key::PageDown => true,
+            Key::PageUp => false,
+            _ => return false,
+        };
+        let Some(index) = self.dock.active else {
+            return false;
+        };
+        let Some(tab) = self.dock.sessions.get(index).and_then(|s| s.acp.as_deref()) else {
+            return false;
+        };
+        let screen = self.dock_screen().unwrap_or_default();
+        let places = self.acp_places(screen, tab);
+        let Some(card) = places.card else {
+            return false;
+        };
+        let Some(laid) = self.acp_asking_laid(tab, card.w, places.card_rows) else {
+            return false;
+        };
+        let total = laid.well.len();
+        if laid.shown == 0 || (laid.shown >= total && !laid.more) {
+            return false;
+        }
+        let request = laid.request.clone();
+        // Shut, it opens where it stands: its first page holds the rows "… N more" hid, which a
+        // page on from there would pass unseen.
+        let shut = laid.more && !laid.open;
+        self.change_card_view(index, &request, |view| {
+            if shut {
+                view.top = 0;
+            }
+            view.open = true;
+        });
+        if shut && down {
+            return true;
+        }
+        let Some(tab) = self.dock.sessions.get(index).and_then(|s| s.acp.as_deref()) else {
+            return true;
+        };
+        let shown = (self.acp_asking_laid(tab, card.w, places.card_rows))
+            .map_or(laid.shown, |laid| laid.shown)
+            .max(1);
+        let most = total.saturating_sub(shown);
+        let step = shown.saturating_sub(1).max(1);
+        self.change_card_view(index, &request, |view| {
+            view.top = if down {
+                (view.top + step).min(most)
+            } else {
+                view.top.saturating_sub(step)
+            };
+        });
+        true
+    }
+
+    /// Changes how tab `index`'s card shows `request`, starting it over for another.
+    fn change_card_view(
+        &mut self,
+        index: usize,
+        request: &str,
+        change: impl FnOnce(&mut acp::CardView),
+    ) {
+        let Some(tab) = self
+            .dock
+            .sessions
+            .get_mut(index)
+            .and_then(|s| s.acp.as_mut())
+        else {
+            return;
+        };
+        if tab.card.of != request {
+            tab.card = acp::CardView {
+                of: request.to_string(),
+                ..acp::CardView::default()
+            };
+        }
+        change(&mut tab.card);
+    }
+
+    /// The card asking the person, as before #185: a title and words under it.
+    fn draw_acp_card_words(&self, grid: &mut Grid, area: Rect, tab: &acp::Tab) -> bool {
         let Some((asked, words)) = self.acp_card_words(tab, area.w) else {
             return false;
         };
@@ -1178,7 +2042,7 @@ impl App {
             words_whole &= super::team::stands_in(grid, (area.x + 2, y), &line);
         }
         grid.lift_since(from, self.card_lift(last, lead));
-        let labels = Self::acp_card_labels(tab);
+        let labels = Self::acp_card_labels(tab, true);
         let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
         let placed = self.card_buttons_right(area, &labels);
         let y = area.bottom().saturating_sub(2);
@@ -1317,6 +2181,10 @@ impl App {
 
     /// A press in ACP tab `index`, whose body is `screen`. Says whether it took it.
     pub(super) fn acp_mouse(&mut self, index: usize, screen: Rect, mouse: MouseEvent) -> bool {
+        // The card's own: its well scrolls, opens and shuts, and its bar drags (#185).
+        if self.acp_well_mouse(index, screen, mouse) {
+            return true;
+        }
         let Some(tab) = self.dock.sessions.get(index).and_then(|s| s.acp.as_deref()) else {
             return false;
         };
@@ -1343,7 +2211,8 @@ impl App {
         self.dock.focused = true;
         // The card's buttons.
         if let Some(card) = places.card {
-            let labels = Self::acp_card_labels(tab);
+            let laid = self.acp_asking_laid(tab, card.w, places.card_rows);
+            let labels = Self::acp_card_labels(tab, laid.as_ref().is_none_or(AskLaid::allows));
             let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
             let y = card.bottom().saturating_sub(2);
             let nudge = self.card_button_nudge();
@@ -1364,7 +2233,7 @@ impl App {
                 let asks = format!(
                     "{}\u{1f}{}",
                     session_id(&self.dock.sessions[index]),
-                    ask.request()
+                    ask.card_request()
                 );
                 let look = (self.clock.now(), self.dialog_arm);
                 // Allow and Always Allow grant: only on a card shown whole (claude-1's rule).
@@ -1378,6 +2247,23 @@ impl App {
                 );
                 use super::team::CardPress;
                 match pressed {
+                    // Rows unread: nothing is allowed, and the well opens at the first of them.
+                    CardPress::Unread { first, left } => {
+                        let request = ask.card_request();
+                        if let Some(tab) = self.dock.sessions[index].acp.as_mut() {
+                            let diffs = tab.card.of == request && tab.card.diffs;
+                            tab.card = acp::CardView {
+                                of: request,
+                                open: true,
+                                top: first,
+                                refused: true,
+                                diffs,
+                            };
+                        }
+                        let rows = if left == 1 { "row" } else { "rows" };
+                        self.say(format!("Read the {left} {rows} left before allowing"));
+                    }
+                    CardPress::Ready => self.say(super::team::CARD_READY),
                     CardPress::Act(answer) => self.answer_acp(index, answer),
                     CardPress::Changed(shown) if shown || hit.is_some() => {
                         self.say(super::team::CARD_CHANGED);
@@ -1412,6 +2298,22 @@ impl App {
                 self.change_acp_context(index, n);
             }
             return true;
+        }
+        // Where its card has no room, the status line's words make the pane taller.
+        if places.unfit && mouse.y == places.status && mouse.kind == MouseKind::Left {
+            let label = acp_status_button(tab);
+            let width = label.map_or(0, |label| {
+                measures::button_cells(label, &*self.view.measure)
+                    .chars()
+                    .count() as u16
+            });
+            let bx = screen.right().saturating_sub(SIDE).saturating_sub(width);
+            if mouse.x < bx.saturating_sub(1) {
+                if self.view.maximized != Some(super::Maximized::Pane) {
+                    self.toggle_maximized(super::Maximized::Pane);
+                }
+                return true;
+            }
         }
         // The status line's button.
         if mouse.y == places.status
@@ -1583,6 +2485,48 @@ fn acp_status_button(tab: &acp::Tab) -> Option<&'static str> {
     }
 }
 
+/// What an agent's ask asks, by its kind, as its card's heading and its row's first line say
+/// it (claude-desk's #185, from the canvas).
+pub(crate) fn asked_heading(name: &str, ask: &acp::Ask) -> String {
+    let what = match ask.kind.as_str() {
+        "execute" => "run a command",
+        "edit" => "edit a file",
+        "delete" => "delete a file",
+        "move" => "move a file",
+        "read" => "read a file",
+        "fetch" => "fetch from the network",
+        "search" => "search",
+        _ => "use a tool",
+    };
+    format!("{name} asks to {what}")
+}
+
+/// The command an ask runs, where that's all it asks: an `execute` whose raw input is the
+/// command, as a string, with at most the agent's description of it beside it, and nothing
+/// else of what an answer would allow (no paths, no diff). Kept as the agent gave it: what a
+/// row shows under its heading and what its Allow grants.
+pub(crate) fn listed_command(ask: &acp::Ask) -> Option<String> {
+    if ask.kind != "execute" {
+        return None;
+    }
+    let empty = |key| {
+        ask.field(key)
+            .is_none_or(|v| v.is_null() || v == &serde_json::json!([]))
+    };
+    if !empty("locations") || !empty("content") {
+        return None;
+    }
+    let input = ask.field("rawInput")?.as_object()?;
+    if input
+        .keys()
+        .any(|key| key != "command" && key != "description")
+    {
+        return None;
+    }
+    let command = input.get("command")?.as_str()?;
+    (!command.trim().is_empty()).then(|| command.to_string())
+}
+
 /// The card's title for what the agent asks: "Codex wants to edit README.md" where its tool
 /// call's title starts with a word in capitals ("Edit README.md"), else with a colon before
 /// what it said, as a command is.
@@ -1604,5 +2548,588 @@ fn answer_of(label: &str) -> Answer {
         ALWAYS_ALLOW => Answer::AlwaysAllow,
         ALWAYS_DENY => Answer::AlwaysDeny,
         _ => Answer::Deny,
+    }
+}
+
+/// The most rows of what will run a card shows whole, the rows it shows shut when there are
+/// more, and the most it shows opened, scrolling (claude-1's numbers for #185).
+const WELL_WHOLE: usize = 6;
+const WELL_SHORT: usize = 5;
+const WELL_OPEN: usize = 8;
+const SHOW_ALL: &str = "Show all";
+const SHOW_LESS: &str = "Show less";
+/// Marks a row of the well that goes on from the one before.
+const WRAP_MARK: &str = "↪";
+const MONO: Font = Font {
+    mono: true,
+    bold: false,
+    italic: false,
+    size: 100,
+};
+
+/// The cells of a well's rows of text at a card `width` wide: two in from the card's edges,
+/// one more for the mark of a row going on and a space, and two for the bar and air.
+fn well_text_room(width: u16) -> u16 {
+    width.saturating_sub(4 + 3 + 2)
+}
+
+/// The well's place in a card at `area`, its first row `y`.
+fn well_rect(area: Rect, y: u16, laid: &AskLaid) -> Rect {
+    Rect::new(
+        area.x + 2,
+        y,
+        area.w.saturating_sub(4),
+        laid.shown as u16 + u16::from(laid.more),
+    )
+}
+
+/// A card asking to run something, laid out (`App::acp_asking_laid`).
+struct AskLaid {
+    heading: String,
+    says: Vec<String>,
+    /// Some of what will run doesn't read back as itself: nothing may allow it.
+    unshown: bool,
+    /// Every row of what will run.
+    well: Vec<cellix_components::whole::DrawnLine>,
+    /// Each row's dimmed name, in bytes: a field's first row's "name:", else none.
+    keys: Vec<usize>,
+    /// Each row's mark in the gutter for how its line ends, on a diff's lines.
+    marks: Vec<Option<&'static str>>,
+    top: usize,
+    shown: usize,
+    /// A row under its rows: shut, "… N more rows" and Show all; opened, the count and Show
+    /// less.
+    more: bool,
+    open: bool,
+    /// What a command does, dropped first where the pane is short.
+    detail: Vec<String>,
+    /// That it didn't say exactly what will run.
+    vague: Vec<String>,
+    /// The gap over the buttons, gone where the pane is short.
+    gap: u16,
+    request: String,
+    /// Of the well's rows, how many Allow waits for: an edit's diffs, shown on a press, come
+    /// after and needn't be read (claude-1 on #185).
+    required: usize,
+    /// The compact card's row with the change's size, which a press opens and shuts.
+    change: Option<usize>,
+    /// The machine must be named and has no usable name.
+    unnamed: bool,
+    /// Not a row of its well has room: it says so, and a press makes the pane taller.
+    cramped: bool,
+}
+
+impl AskLaid {
+    fn height(&self) -> u16 {
+        let well = if self.shown > 0 {
+            self.shown as u16 + u16::from(self.more)
+        } else {
+            0
+        };
+        let words = self.says.len() + self.detail.len() + self.vague.len();
+        let words = u16::try_from(words).unwrap_or(u16::MAX);
+        (self.gap.saturating_add(4).saturating_add(words)).saturating_add(well)
+    }
+
+    /// Whether it may offer Allow: it has room for a row of what it asks, or asks nothing.
+    fn allows(&self) -> bool {
+        !self.unshown && !self.unnamed && (self.shown > 0 || self.well.is_empty())
+    }
+
+    /// Its well's rows as laid out, their words and marks in order, as one number.
+    fn rows_hash(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        for (line, mark) in self.well.iter().zip(&self.marks).take(self.required) {
+            line.text().hash(&mut hash);
+            line.continues.hash(&mut hash);
+            mark.hash(&mut hash);
+        }
+        hash.finish()
+    }
+
+    /// The first row of its well in a card at `card`.
+    fn well_y(&self, card: Rect) -> u16 {
+        card.y + 2 + u16::try_from(self.says.len()).unwrap_or(u16::MAX)
+    }
+}
+
+/// What a card asking to run something shows in its well: everything the call carries that
+/// could change what runs, never a field left out (#185; codex-106 and claude-1).
+pub(crate) struct WillRun {
+    /// The command with its arguments, or the address, first; then the working folder where it
+    /// isn't the workspace's; then every other raw field as "name: value", nested values as
+    /// JSON; then the places it names, and each diff whole.
+    pub(crate) lines: Vec<String>,
+    /// Which of `lines` are a field's "name: value", whose name is drawn dimmed.
+    pub(crate) keyed: Vec<usize>,
+    /// Which of `lines` end otherwise than in LF, and the mark the gutter shows for it.
+    pub(crate) marks: Vec<(usize, &'static str)>,
+    /// The agent's own words for it, where they aren't what will run: its claim.
+    pub(crate) says: Option<String>,
+    /// Asked with nothing raw of what it will do: its title stands in the well where nothing
+    /// else does, and the card says it didn't say exactly.
+    pub(crate) vague: bool,
+    /// Of `lines`, how many Allow waits for: an edit's diffs, after them, needn't be read.
+    pub(crate) required: Option<usize>,
+    /// The compact card of an edit, a deletion or a move, and whether its diffs are given.
+    pub(crate) compact: Option<bool>,
+    /// The machine must be named and has no usable name: nothing may be allowed.
+    pub(crate) unnamed: bool,
+}
+
+/// What `ask` will run, as its card shows it. An `execute`'s description is its words for the
+/// command, not what runs, and stays out, as a row of the list leaves it (`listed_command`):
+/// the two show the same.
+/// Where an asked call runs: the workspace's folder, the folder the agent works in, and the
+/// machine's name where the window is on another.
+pub(crate) struct Place<'a> {
+    pub(crate) workspace: &'a Path,
+    pub(crate) agent: &'a Path,
+    pub(crate) machine: Option<&'a str>,
+    /// It must be named, and has no usable name: nothing may be allowed.
+    pub(crate) unnamed: bool,
+}
+
+pub(crate) fn will_run(ask: &acp::Ask, place: &Place, diffs: bool) -> WillRun {
+    use serde_json::Value;
+    if let Some(compact) = compact(ask, place, diffs) {
+        return compact;
+    }
+    let title = ask.title.trim().to_string();
+    let main = match ask.kind.as_str() {
+        "execute" => Some("command"),
+        "fetch" => Some("url"),
+        _ => None,
+    };
+    let raw = ask.field("rawInput").filter(|value| !value.is_null());
+    let mut lines = Vec::new();
+    let mut keyed = Vec::new();
+    let mut marks = Vec::new();
+    let mut given = false;
+    // The command's own rows, which Cellix's rows of where it runs follow.
+    let mut ran = 0;
+    let mut runs_in: Option<&str> = None;
+    match raw {
+        Some(Value::Object(raw)) => {
+            let mut used: Vec<&str> = Vec::new();
+            if let Some(key) = main
+                && let Some(value) = raw.get(key)
+            {
+                used.push(key);
+                let mut line = match value {
+                    Value::Array(words) => (words.iter())
+                        .map(|word| shell_word(&value_words(word)))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    other => value_words(other),
+                };
+                if key == "command"
+                    && let Some(args) = raw.get("args")
+                {
+                    used.push("args");
+                    match args {
+                        Value::Array(args) => {
+                            for arg in args {
+                                line.push(' ');
+                                line.push_str(&shell_word(&value_words(arg)));
+                            }
+                        }
+                        // A string, as a shell would read it after the command.
+                        other => {
+                            line.push(' ');
+                            line.push_str(&value_words(other));
+                        }
+                    }
+                }
+                given = !line.trim().is_empty();
+                lines.extend(line.split('\n').map(String::from));
+                ran = lines.len();
+            }
+            if let Some(cwd) = raw.get("cwd") {
+                used.push("cwd");
+                match cwd.as_str() {
+                    Some(cwd) => runs_in = Some(cwd),
+                    None => field(&mut lines, &mut keyed, format!("cwd: {cwd}")),
+                }
+            }
+            if ask.kind == "execute" && raw.contains_key("description") {
+                used.push("description");
+            }
+            for (key, value) in raw {
+                if !used.contains(&key.as_str()) {
+                    field(
+                        &mut lines,
+                        &mut keyed,
+                        format!("{key}: {}", value_words(value)),
+                    );
+                }
+            }
+        }
+        Some(other) => {
+            field(&mut lines, &mut keyed, format!("rawInput: {other}"));
+            ran = lines.len();
+        }
+        None => {}
+    }
+    // A place or a diff of a shape not known stands as its JSON, never left out.
+    match ask.field("locations") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(places)) => {
+            for place in places {
+                let known = place.as_object().is_some_and(|place| {
+                    place.keys().all(|key| key == "path" || key == "line")
+                        && place.get("path").is_some_and(Value::is_string)
+                        && place.get("line").is_none_or(Value::is_u64)
+                });
+                let path = place.get("path").and_then(Value::as_str);
+                match (known, path, place.get("line").and_then(Value::as_u64)) {
+                    (true, Some(path), Some(line)) => {
+                        field(&mut lines, &mut keyed, format!("location: {path}:{line}"));
+                    }
+                    (true, Some(path), None) => {
+                        field(&mut lines, &mut keyed, format!("location: {path}"))
+                    }
+                    _ => field(&mut lines, &mut keyed, format!("location: {place}")),
+                }
+            }
+        }
+        Some(other) => field(&mut lines, &mut keyed, format!("locations: {other}")),
+    }
+    // ACP sends content as a list; acp.rs keeps all but text on how it's going, in the shape
+    // it came. A diff stands as one, alone or listed; anything else as its JSON, never left
+    // off, as Allow would allow it (codex-106; claude-1 on #185).
+    let items: Vec<&Value> = match ask.field("content") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) => items.iter().collect(),
+        Some(item) => vec![item],
+    };
+    for item in items {
+        if item.get("type").and_then(Value::as_str) != Some("diff") {
+            field(&mut lines, &mut keyed, format!("content: {item}"));
+            continue;
+        }
+        match Diff::of(item) {
+            Some(diff) => diff.push(&mut lines, &mut keyed, &mut marks),
+            None => field(&mut lines, &mut keyed, format!("diff: {item}")),
+        }
+    }
+    let vague = match main {
+        Some(_) => !given,
+        None => raw.is_none(),
+    };
+    let says = if lines.is_empty() {
+        lines.push(title.clone());
+        ran = 1;
+        None
+    } else {
+        let whole = lines.join("\n");
+        (!title.is_empty() && title != whole.trim()).then_some(title)
+    };
+    // Where it runs, as Cellix says it, after the command: the workspace's folder always, with
+    // the machine where the window is on another, and the folder the command runs in where
+    // that isn't it. Rows like the rest, read before Allow lights (claude-1 after codex-106's
+    // check of two checkouts named alike).
+    let where_rows = where_rows(place, runs_in);
+    let count = where_rows.len();
+    keyed
+        .iter_mut()
+        .filter(|line| **line >= ran)
+        .for_each(|line| *line += count);
+    marks
+        .iter_mut()
+        .filter(|(line, _)| *line >= ran)
+        .for_each(|(line, _)| *line += count);
+    for (n, row) in where_rows.into_iter().enumerate() {
+        lines.insert(ran + n, row);
+        keyed.push(ran + n);
+    }
+    WillRun {
+        lines,
+        keyed,
+        marks,
+        says,
+        vague,
+        required: None,
+        compact: None,
+        unnamed: place.unnamed,
+    }
+}
+
+/// Where a call runs, as Cellix says it: the workspace's folder always, with the machine's name
+/// by the rule, and the folder it runs in, `runs_in` or the agent's, where that isn't it. One
+/// place for every kind of card, so none goes without (claude-1 on #185).
+fn where_rows(place: &Place, runs_in: Option<&str>) -> Vec<String> {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let home = home.as_deref();
+    let mut rows = vec![match place.machine {
+        Some(machine) => format!(
+            "workspace: {} on {machine}",
+            place_words(place.workspace, home)
+        ),
+        None => format!("workspace: {}", place_words(place.workspace, home)),
+    }];
+    let runs = runs_in.map_or(place.agent, Path::new);
+    if runs != place.workspace {
+        rows.push(format!("folder: {}", place_words(runs, home)));
+    }
+    rows
+}
+
+/// A diff as ACP gives it: a path, the text before where there was one, and after, as rows.
+struct Diff {
+    path: String,
+    old: Vec<(String, Option<&'static str>)>,
+    new: Vec<(String, Option<&'static str>)>,
+}
+
+impl Diff {
+    /// The diff `item` is, in the shape known here, or none.
+    fn of(item: &serde_json::Value) -> Option<Self> {
+        use serde_json::Value;
+        let text = |key| item.get(key).filter(|v| !v.is_null()).map(Value::as_str);
+        let known = item.get("type").and_then(Value::as_str) == Some("diff")
+            && item.as_object().is_some_and(|item| {
+                (item.keys()).all(|k| matches!(k.as_str(), "type" | "path" | "oldText" | "newText"))
+            })
+            && item.get("path").is_some_and(Value::is_string)
+            && text("oldText").is_none_or(|old| old.is_some())
+            && text("newText").is_some_and(|new| new.is_some());
+        known.then(|| Self {
+            path: item.get("path").map_or_else(String::new, value_words),
+            old: diff_rows(text("oldText").flatten(), '-'),
+            new: diff_rows(text("newText").flatten(), '+'),
+        })
+    }
+
+    /// Its file and counts, with the marks it uses named, then its rows, each line's ending
+    /// marked in the gutter.
+    fn push(
+        self,
+        lines: &mut Vec<String>,
+        keyed: &mut Vec<usize>,
+        marks: &mut Vec<(usize, &'static str)>,
+    ) {
+        let mut legend = String::new();
+        for (mark, words) in [(CRLF_MARK, "CRLF"), (NO_END_MARK, "no line end")] {
+            if (self.old.iter().chain(&self.new)).any(|(_, end)| *end == Some(mark)) {
+                legend.push_str(&format!(" · {mark} {words}"));
+            }
+        }
+        let (path, plus, minus) = (&self.path, self.new.len(), self.old.len());
+        field(
+            lines,
+            keyed,
+            format!("diff: {path} (+{plus} −{minus}){legend}"),
+        );
+        for (row, end) in self.old.into_iter().chain(self.new) {
+            if let Some(end) = end {
+                marks.push((lines.len(), end));
+            }
+            lines.push(row);
+        }
+    }
+}
+
+/// An edit, a deletion or a move whose call holds nothing but the places it names and their
+/// diffs, as its compact card shows it: each file whole, where it is, and the size of the
+/// change, from the call, never the agent's title. Its diffs follow when opened by a press on
+/// the change, rows Allow doesn't wait for, as Review has them too: reading every diff before
+/// each edit would wear people down to Always Allow (claude-1 on #185). The kind is the agent's
+/// own word: a call holding anything else, a command under an "edit" or a field this doesn't
+/// show, goes through the well like the rest.
+fn compact(ask: &acp::Ask, place: &Place, diffs_shown: bool) -> Option<WillRun> {
+    use serde_json::Value;
+    if !matches!(ask.kind.as_str(), "edit" | "delete" | "move")
+        || ask.field("rawInput").is_some_and(|raw| !raw.is_null())
+    {
+        return None;
+    }
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let home = home.as_deref();
+    let mut seen: Vec<&str> = Vec::new();
+    let mut lines = Vec::new();
+    match ask.field("locations") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(places)) => {
+            for at in places {
+                let known = (at.as_object())
+                    .is_some_and(|at| at.keys().all(|key| key == "path" || key == "line"));
+                let path = at.get("path").and_then(Value::as_str).filter(|_| known)?;
+                let said = place_words(Path::new(path), home);
+                lines.push(match at.get("line") {
+                    None => format!("file: {said}"),
+                    Some(line) => format!("file: {said}:{}", line.as_u64()?),
+                });
+                seen.push(path);
+            }
+        }
+        Some(_) => return None,
+    }
+    let items: Vec<&Value> = match ask.field("content") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) => items.iter().collect(),
+        Some(item) => vec![item],
+    };
+    let mut diffs = Vec::new();
+    for item in items {
+        let diff = Diff::of(item)?;
+        let path = item.get("path").and_then(Value::as_str)?;
+        if !seen.contains(&path) {
+            lines.push(format!("file: {}", place_words(Path::new(path), home)));
+            seen.push(path);
+        }
+        diffs.push(diff);
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    let mut keyed: Vec<usize> = (0..lines.len()).collect();
+    for row in where_rows(place, None) {
+        field(&mut lines, &mut keyed, row);
+    }
+    let given = !diffs.is_empty();
+    let (plus, minus) = (diffs.iter()).fold((0, 0), |(plus, minus), diff| {
+        (plus + diff.new.len(), minus + diff.old.len())
+    });
+    let change = if given {
+        format!("change: +{plus} −{minus}")
+    } else {
+        "change: the change isn't given".to_string()
+    };
+    field(&mut lines, &mut keyed, change);
+    let required = lines.len();
+    let mut marks = Vec::new();
+    if diffs_shown {
+        for diff in diffs {
+            diff.push(&mut lines, &mut keyed, &mut marks);
+        }
+    }
+    Some(WillRun {
+        lines,
+        keyed,
+        marks,
+        says: None,
+        vague: false,
+        required: Some(required),
+        compact: Some(given),
+        unnamed: place.unnamed,
+    })
+}
+
+/// The gutter's mark for a diff's line that ends in CRLF.
+const CRLF_MARK: &str = "␍";
+/// The gutter's mark for a diff's last line with no line end after it.
+const NO_END_MARK: &str = "∅";
+
+/// A diff's side as rows, each marked with `sign`, and the mark for how each line ends where it
+/// isn't LF: CRLF, or none after the last line. The marks stand in the gutter, where a file's
+/// words never can, so nothing in a file looks like one (codex-106 on 01e0bb8b; claude-1). A CR
+/// is part of the line ending only before an LF; a bare one at the end is the line's own.
+fn diff_rows(text: Option<&str>, sign: char) -> Vec<(String, Option<&'static str>)> {
+    let Some(text) = text.filter(|text| !text.is_empty()) else {
+        return Vec::new();
+    };
+    let ends = text.ends_with('\n');
+    let mut parts: Vec<&str> = text.split('\n').collect();
+    if ends {
+        parts.pop();
+    }
+    let last = parts.len() - 1;
+    (parts.iter().enumerate())
+        .map(|(n, part)| {
+            let ended = n < last || ends;
+            match part.strip_suffix('\r').filter(|_| ended) {
+                Some(line) => (format!("{sign} {line}"), Some(CRLF_MARK)),
+                None if !ended => (format!("{sign} {part}"), Some(NO_END_MARK)),
+                None => (format!("{sign} {part}"), None),
+            }
+        })
+        .collect()
+}
+
+/// Pushes a "name: value" row: a field's, whose name is drawn dimmed. The command's own rows
+/// never are, so one that reads "folder: /tmp" can't pass for a field (claude-1 on #185).
+fn field(lines: &mut Vec<String>, keyed: &mut Vec<usize>, line: String) {
+    keyed.push(lines.len());
+    lines.push(line);
+}
+
+/// Each drawn row's dimmed name, in bytes: a field's first row has its "name:", any other
+/// row none. A line's first row is the one not marked `continues`.
+fn row_keys(
+    rows: &[cellix_components::whole::DrawnLine],
+    lines: &[String],
+    keyed: &[usize],
+) -> Vec<usize> {
+    let mut line = None;
+    (rows.iter())
+        .map(|row| {
+            if row.continues {
+                return 0;
+            }
+            let at = line.map_or(0, |at| at + 1);
+            line = Some(at);
+            match lines.get(at) {
+                // Up to the colon: the split before the space is a grapheme's edge even where
+                // the value starts with a combining mark (codex-106 on 01e0bb8b, 3).
+                Some(text) if keyed.contains(&at) => text.find(": ").map_or(0, |end| end + 1),
+                _ => 0,
+            }
+        })
+        .collect()
+}
+
+/// Each drawn row's mark in the gutter: a line's first row has its line's, any other none.
+fn row_marks(
+    rows: &[cellix_components::whole::DrawnLine],
+    marks: &[(usize, &'static str)],
+) -> Vec<Option<&'static str>> {
+    let mut line = None;
+    (rows.iter())
+        .map(|row| {
+            if row.continues {
+                return None;
+            }
+            let at = line.map_or(0, |at| at + 1);
+            line = Some(at);
+            (marks.iter())
+                .find(|(of, _)| *of == at)
+                .map(|(_, mark)| *mark)
+        })
+        .collect()
+}
+
+/// A folder as a shell would need it, whole, but the home folder said as "~": nothing else
+/// is shortened, and the well wraps it, never cuts it.
+fn place_words(path: &Path, home: Option<&Path>) -> String {
+    if let Some(home) = home.filter(|home| home.parent().is_some())
+        && let Ok(rest) = path.strip_prefix(home)
+    {
+        let rest = rest.to_string_lossy();
+        return if rest.is_empty() {
+            "~".to_string()
+        } else {
+            format!("~/{}", shell_word(&rest))
+        };
+    }
+    shell_word(&path.to_string_lossy())
+}
+
+/// A value's words: a string as it is, anything else as JSON.
+fn value_words(value: &serde_json::Value) -> String {
+    value
+        .as_str()
+        .map_or_else(|| value.to_string(), String::from)
+}
+
+/// A word as a shell needs it written to stand for itself.
+fn shell_word(word: &str) -> String {
+    let plain = !word.is_empty()
+        && (word.chars()).all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c));
+    if plain {
+        word.to_string()
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
     }
 }

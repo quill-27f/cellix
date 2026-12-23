@@ -18,7 +18,9 @@
 //! and `CELLIX_DOWN=<n>` then presses Down that many times. `CELLIX_OPEN=<file>,<file>` opens
 //! those files before the view is set up, the last in front. `CELLIX_GRID_OUT=<file>` also
 //! writes the grid drawn, its parts as the wire carries them, deflated: Desktop's own drawing
-//! is held against the picture made from it (`desktop/src/grid_paint.rs`).
+//! is held against the picture made from it (`desktop/src/grid_paint.rs`). `CELLIX_KEPT=<file>`
+//! puts that file beside the folder's sessions as its kept state, named `CELLIX_KEPT_AS` or
+//! `state.json`, and reads it as a window opening the folder does.
 
 use std::fs::File;
 use std::io::BufWriter;
@@ -101,6 +103,13 @@ fn main() {
     if std::env::var("CELLIX_TIER").as_deref() != Ok("cells") {
         let measure = FontMeasure::new(CELL.0, row()).with_type_row(CELL.1);
         app.set_measure(std::rc::Rc::new(measure));
+    }
+    if let Some(kept) = std::env::var_os("CELLIX_KEPT") {
+        let folder = cellix::hold::folder_of(&root);
+        std::fs::create_dir_all(&folder).unwrap();
+        let name = std::env::var("CELLIX_KEPT_AS").unwrap_or_else(|_| "state.json".into());
+        std::fs::copy(kept, folder.join(name)).unwrap();
+        app.restore_state();
     }
     if std::env::var_os("CELLIX_PANE").is_some() {
         app.view.in_pane = true;

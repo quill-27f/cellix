@@ -13,12 +13,17 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(unix)]
 mod host;
+#[cfg(all(test, unix))]
+pub(crate) use host::launched_for_test;
 pub use host::{
-    Held, Keys, bring_back, keep_to_resume, launched, left_running, serve, start, start_within,
-    stopped,
+    Held, Keys, Moving, bring_back, claim_move, keep_to_move, keep_to_resume, keep_unsure,
+    launched, left_running, mark_moving, seen_ended, serve, start, start_within, stopped,
+    unmark_moving, unread_stopped,
 };
 #[cfg(unix)]
-pub use host::{UNREAD, left_by_earlier, said_earlier, start_named, start_named_within};
+pub use host::{
+    Look, UNREAD, left_by_earlier, look_running, said_earlier, start_named, start_named_within,
+};
 
 /// The name of a running program, as the system has it (`cargo`, `node`, `vim`), for a tab
 /// to be called while it's in front of a shell. Linux and macOS say; elsewhere it's not known.
@@ -233,6 +238,30 @@ const STOPPED: &str = "stopped";
 /// machine or its host going.
 #[cfg(unix)]
 const QUIT: &str = "quit";
+/// Beside a stopped record, the machine a move took it to whose answer never came: it may be
+/// running there (9502151b review, 5).
+const MOVING: &str = "moving";
+
+/// Beside a record a move kept aside, that its host was told to end and wasn't seen to: it may
+/// still run here. Only its end seen here takes this away (`host::seen_ended`); nothing Cellix
+/// looks at settles it, and it's resumed only as the person says, on its card (#137).
+const UNSURE: &str = "unsure";
+
+/// A stopped record taken to be resumed: renamed so, once, so that no other window takes it
+/// too (`Stopped::recheck`).
+const CLAIMED: &str = "claimed";
+
+/// A small file's bytes, at most `most`: never through a link, and never waiting, as on a
+/// FIFO there (Codex's 7a1f2d18 review, 5).
+pub(crate) fn read_small(path: &Path, most: u64) -> std::io::Result<Vec<u8>> {
+    #[cfg(unix)]
+    return host::read_plain(path, most);
+    #[cfg(not(unix))]
+    {
+        let _ = most;
+        std::fs::read(path)
+    }
+}
 
 /// A session whose host died without finishing, as when the machine restarted.
 #[derive(Clone, Debug)]
@@ -249,6 +278,15 @@ pub struct Stopped {
     /// Whether it was stopped by Stop and Quit, kept to be resumed, rather than by the machine
     /// or its host going.
     pub by_quit: bool,
+    /// The machine a move took it to, whose answer never came: it may be running there, and
+    /// it's resumed here only as the person says (9502151b review, 5).
+    pub moving: Option<String>,
+    /// Its host was told to end as it moved, and wasn't seen to: it may still run here. No
+    /// look at its host settles that, only its end seen (`UNSURE`); it's resumed only as the
+    /// person says (Codex's 4c03eaff review, 2).
+    pub unsure: bool,
+    /// When it was last known to run here, for its card to say.
+    pub last_seen: Option<std::time::SystemTime>,
     /// Its job on disk, which names the rest.
     notes: PathBuf,
 }
@@ -260,6 +298,11 @@ impl Stopped {
         Some(self.notes.file_stem()?.to_string_lossy().into_owned())
     }
 
+    /// What it was among the agents here, with the role linked to it since (`member_of`).
+    pub fn member(&self) -> Option<Member> {
+        member_of(&self.notes, &self.job)
+    }
+
     /// Whether the machine has started since it stopped, so the restart is what stopped it.
     pub fn by_restart(&self) -> bool {
         matches!((self.ended, booted_at()), (Some(ended), Some(booted)) if ended <= booted)
@@ -269,14 +312,91 @@ impl Stopped {
     /// so it's offered to resume from here on as if the agent's hooks had said.
     pub fn remember_agent(&mut self, word: cellix_agent::hook::Resumable) {
         if let Ok(json) = serde_json::to_vec(&word) {
+            // Never through a link, nor held up by a FIFO there (Codex's d5cca529 review, 4).
+            #[cfg(unix)]
+            let _ = host::write_plain(&self.notes.with_extension("agent"), &json);
+            #[cfg(not(unix))]
             let _ = std::fs::write(self.notes.with_extension("agent"), json);
         }
         self.agent = Some(word);
     }
 
+    /// Says, beside it, that it may be running on `machine`, as a move there whose answer
+    /// never came.
+    pub fn may_run_on(&mut self, machine: &str) {
+        // Never through a link, nor held up by a FIFO (Codex's 68ef337a review, 3).
+        #[cfg(unix)]
+        let _ = host::write_plain(&self.notes.with_extension(MOVING), machine.as_bytes());
+        #[cfg(not(unix))]
+        let _ = std::fs::write(self.notes.with_extension(MOVING), machine);
+        self.moving = Some(machine.to_string());
+    }
+
+    /// Looks again at its marks as it's about to be resumed: they must be as it holds them,
+    /// which is what the question that asked the person said, or it isn't resumed, and it
+    /// takes what they are now (Codex's 0efc280e review, 5; 4c03eaff review, 6). Then it's
+    /// taken, once.
+    pub fn recheck(&mut self) -> Result<(), String> {
+        self.look_again()?;
+        // Taken once: another window that resumed or closed it took it first (Codex's
+        // 7a1f2d18 review, 6).
+        let name = &self.job.name;
+        match std::fs::rename(&self.notes, self.notes.with_extension(CLAIMED)) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                Err(format!("{name} was resumed or closed in another window"))
+            }
+            Err(e) => Err(format!("Cellix couldn't take {name}'s record: {e}")),
+        }
+    }
+
+    /// Whether its marks on disk are still as it holds them: where they aren't, says how, and
+    /// takes them as they are now. A mark that can't be looked at is there.
+    pub fn look_again(&mut self) -> Result<(), String> {
+        let name = self.job.name.clone();
+        let there = |path: &Path| {
+            !matches!(
+                std::fs::symlink_metadata(path),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound
+            )
+        };
+        let unsure_mark = self.notes.with_extension(UNSURE);
+        let unsure = there(&unsure_mark);
+        let mark = self.notes.with_extension(MOVING);
+        let moving = there(&mark).then(|| {
+            read_small(&mark, 1024)
+                .ok()
+                .map(|m| String::from_utf8_lossy(&m).trim().to_string())
+                .filter(|m| !m.is_empty())
+                .unwrap_or_else(|| "another machine".to_string())
+        });
+        if unsure != self.unsure || moving != self.moving {
+            let said = match (&moving, unsure) {
+                (_, true) if !self.unsure => {
+                    format!("{name} may still be running here: look for it first")
+                }
+                (Some(machine), _) if self.moving.as_ref() != Some(machine) => {
+                    format!("{name} may be running on {machine}: look there first")
+                }
+                _ => format!("{name} changed since its card was drawn: it says how it stands now"),
+            };
+            if unsure && !self.unsure {
+                self.last_seen = std::fs::symlink_metadata(&unsure_mark)
+                    .and_then(|m| m.modified())
+                    .ok();
+            }
+            self.unsure = unsure;
+            self.moving = moving;
+            return Err(said);
+        }
+        Ok(())
+    }
+
     /// Forgets it, once it has been resumed, started fresh or closed.
     pub fn forget(&self) {
-        for extension in ["json", "log", "agent", "pid", "quit", "test"] {
+        for extension in [
+            "json", "log", "agent", "pid", "quit", MOVING, UNSURE, CLAIMED, "test", ROLE,
+        ] {
             let _ = std::fs::remove_file(self.notes.with_extension(extension));
         }
     }
@@ -311,6 +431,94 @@ pub struct Member {
     /// Where it really runs, when that's another machine: this tab only shows it, over SSH.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub away: Option<Away>,
+    /// The harness role it was started as (`cellix agent run --role`), by its file's name: a
+    /// label the harness page and Give find it by, whoever started it, and never a right.
+    /// One linked to it since is kept beside its socket (`role_of`) (#198).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// What named its parent's session (`Session::tab_key`) as it started this: so that only
+    /// that session's end, never another's given its name, ends this (Codex's 0efc280e
+    /// review, 3). None from before, and one of those is never ended by a parent: nothing
+    /// says which session that was (Codex's 7a1f2d18 review, 4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_key: Option<String>,
+    /// The hosts this one was resumed from, the latest first, at most `FORMERLY`: a helper
+    /// whose starter's job is gone stands under the live one that holds it here (#199).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub formerly: Vec<String>,
+}
+
+/// How many earlier hosts a resumed one remembers.
+pub const FORMERLY: usize = 8;
+
+/// Beside a host's socket, the harness role it was linked to after it started, or an empty
+/// file where it was unlinked from the one it started as. Written apart from its notes, which
+/// are written in place and hold its token: a reader never sees half of them.
+pub const ROLE: &str = "role";
+
+/// Whether `role` can name a harness role: its file's name, as a role's stem is.
+pub fn is_role(role: &str) -> bool {
+    (1..=64).contains(&role.len())
+        && role.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && role
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// The harness role the host at `socket`, running `job`, goes by: one linked to it since it
+/// started, else the one it started as. A label, never a right (#198).
+pub fn role_of(socket: &Path, job: &Job) -> Option<String> {
+    match linked_role(socket) {
+        Some(linked) => linked,
+        None => job.member.as_ref()?.role.clone().filter(|r| is_role(r)),
+    }
+}
+
+/// The role kept beside the host at `socket` since it started, by a link or an unlink: none
+/// where nothing was kept, `Some(None)` where it was unlinked. What a Cellix that already shows
+/// the agent reads again, since a link another made is kept only there (#198).
+pub fn role_kept(socket: &Path) -> Option<Option<String>> {
+    linked_role(socket)
+}
+
+/// What's kept beside `socket` of a role linked after it started: none where nothing is,
+/// `Some(None)` where it was unlinked or what's there isn't a role.
+fn linked_role(socket: &Path) -> Option<Option<String>> {
+    let path = socket.with_extension(ROLE);
+    #[cfg(unix)]
+    let bytes = host::read_plain(&path, 256).ok()?;
+    #[cfg(not(unix))]
+    let bytes = std::fs::read(&path).ok()?;
+    let said = String::from_utf8(bytes).ok().map(|s| s.trim().to_string());
+    Some(said.filter(|s| is_role(s)))
+}
+
+/// The member record of the host at `socket`, running `job`, with the role it goes by now: how
+/// a Cellix that joins it knows it again, by name, parent and role.
+pub fn member_of(socket: &Path, job: &Job) -> Option<Member> {
+    let mut member = job.member.clone()?;
+    member.role = role_of(socket, job);
+    Some(member)
+}
+
+/// Links the host at `socket` to the harness role `role`, or unlinks it with `None`, for this
+/// Cellix and any after it: written whole beside the socket, then renamed into place.
+pub fn set_role(socket: &Path, role: Option<&str>) -> std::io::Result<()> {
+    if let Some(role) = role
+        && !is_role(role)
+    {
+        let said = format!("{role} can't name a role");
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, said));
+    }
+    let path = socket.with_extension(ROLE);
+    let part = socket.with_extension(format!("{ROLE}-{}", std::process::id()));
+    #[cfg(unix)]
+    host::write_plain(&part, role.unwrap_or("").as_bytes())?;
+    #[cfg(not(unix))]
+    std::fs::write(&part, role.unwrap_or(""))?;
+    std::fs::rename(&part, &path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&part);
+    })
 }
 
 /// An agent running on another of the person's machines, which a tab here shows over SSH: the
@@ -482,15 +690,73 @@ const PROJECT: &str = "project";
 /// however the Cellix that had it open came to an end.
 const OPEN: &str = "open";
 
-/// Notes that a project is an open workspace, so the next Cellix opens it.
+/// Notes that a project is an open workspace, so the next Cellix opens it: only in a folder
+/// that's this user's own all the way down, never through a link (9502151b review, store
+/// gaps).
 pub fn remember_open(project: &Path) {
     mark_project(project);
-    let _ = std::fs::write(folder_of(project).join(OPEN), "");
+    let folder = folder_of(project);
+    #[cfg(unix)]
+    if host::ensure_private(&folder).is_ok() {
+        let _ = host::write_plain(&folder.join(OPEN), b"");
+    }
+    #[cfg(not(unix))]
+    let _ = std::fs::write(folder.join(OPEN), "");
 }
 
-/// Forgets that, once its workspace is closed on purpose.
+/// Forgets that, once its workspace is closed on purpose: only where `remember_open` notes it.
 pub fn forget_open(project: &Path) {
-    let _ = std::fs::remove_file(folder_of(project).join(OPEN));
+    let folder = folder_of(project);
+    if own_folder(&folder) {
+        let _ = std::fs::remove_file(folder.join(OPEN));
+    }
+}
+
+/// Whether `folder` is this user's own all the way from the cache (`host::own_store`): the
+/// rule every look at the store keeps. Without hosts, there's no such store to check.
+fn own_folder(folder: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        host::own_store(folder)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = folder;
+        true
+    }
+}
+
+/// Each project folder in the store, with the project its mark names: only folders that are
+/// this user's own all the way from the cache, and named for the project they mark. A link
+/// anywhere on the way, at `cellix` as at a project's folder, leads to another's store, whose
+/// projects were listed and whose servers `cellix server stop --all` asked (9502151b review,
+/// store gaps).
+fn marked_projects() -> Vec<(PathBuf, String)> {
+    let base = sessions_base();
+    if !own_folder(&base) {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(&base).into_iter().flatten().flatten() {
+        let folder = entry.path();
+        if !own_folder(&folder) {
+            continue;
+        }
+        let marker = folder.join(PROJECT);
+        if !marker
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.len() <= 16384)
+        {
+            continue;
+        }
+        let Ok(named) = std::fs::read_to_string(marker) else {
+            continue;
+        };
+        if folder_of(Path::new(&named)) == folder {
+            found.push((folder, named));
+        }
+    }
+    found
 }
 
 /// What's running for a project, or stopped without finishing and waiting to be resumed, and
@@ -521,8 +787,9 @@ pub fn activity(project: &Path) -> Activity {
     let folder = folder_of(project);
     // A tab that only showed an agent on another machine didn't stop what it showed.
     let away = |s: &Stopped| s.job.member.as_ref().is_some_and(|m| m.away.is_some());
+    // Nor did one that may have started on another machine as it moved there.
     let stopped = (stopped(&folder).into_iter())
-        .filter(|s| !away(s))
+        .filter(|s| !away(s) && s.moving.is_none() && !s.unsure)
         .map(|s| s.job.name)
         .collect();
     let running = left_running(&folder)
@@ -544,6 +811,34 @@ pub fn desktop_sessions() -> std::io::Result<Vec<(String, String)>> {
     sessions_answering(std::time::Duration::from_millis(250))
 }
 
+/// Every project's sessions folder, with the project its marker names where it can be read:
+/// what `cellix server ls` looks through for what runs with no server to answer for it. An
+/// error where the folder holding them can't be listed, which is never taken for none.
+#[cfg(unix)]
+pub fn sessions_folders() -> std::io::Result<Vec<(PathBuf, Option<PathBuf>)>> {
+    let base = sessions_base();
+    let entries = match std::fs::read_dir(&base) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        other => other?,
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let folder = entry.path();
+        let project = host::read_plain(&folder.join(PROJECT), 16384)
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .map(PathBuf::from)
+            .filter(|project| project.is_absolute() && folder_of(project) == folder);
+        found.push((folder, project));
+    }
+    found.sort();
+    Ok(found)
+}
+
 /// `desktop_sessions`, giving each server `wait` to answer.
 #[cfg(unix)]
 pub fn sessions_answering(wait: std::time::Duration) -> std::io::Result<Vec<(String, String)>> {
@@ -555,24 +850,10 @@ pub fn sessions_answering(wait: std::time::Duration) -> std::io::Result<Vec<(Str
         Ok(_) => {}
     }
     let mut found = Vec::new();
-    for entry in std::fs::read_dir(base)?.flatten() {
-        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
-            continue;
-        }
-        let marker = entry.path().join(PROJECT);
-        if !marker
-            .symlink_metadata()
-            .is_ok_and(|m| m.is_file() && m.len() <= 16384)
-        {
-            continue;
-        }
-        let Ok(path) = std::fs::read_to_string(marker) else {
-            continue;
-        };
+    for (_, path) in marked_projects() {
         let project = Path::new(&path);
         if project.is_absolute()
             && !path.chars().any(char::is_control)
-            && folder_of(project) == entry.path()
             && project.is_dir()
             && project
                 .canonicalize()
@@ -590,17 +871,10 @@ pub fn sessions_answering(wait: std::time::Duration) -> std::io::Result<Vec<(Str
 /// or open as a workspace, by their folders, sorted.
 pub fn projects_with_activity() -> Vec<(PathBuf, Activity)> {
     let mut found = Vec::new();
-    for entry in std::fs::read_dir(sessions_base())
-        .into_iter()
-        .flatten()
-        .flatten()
-    {
-        let Ok(named) = std::fs::read_to_string(entry.path().join(PROJECT)) else {
-            continue;
-        };
+    // A folder whose name isn't this project's hash is someone else's, or stale.
+    for (_, named) in marked_projects() {
         let project = PathBuf::from(named);
-        // A folder whose name isn't this project's hash is someone else's, or stale.
-        if folder_of(&project) != entry.path() || !project.is_dir() {
+        if !project.is_dir() {
             continue;
         }
         let activity = activity(&project);
@@ -653,9 +927,37 @@ mod host {
         Vec::new()
     }
 
-    pub fn keep_to_resume(_socket: &Path) {}
+    pub fn keep_to_resume(_socket: &Path) -> Result<(), String> {
+        Err("sessions that outlive Cellix need Unix".into())
+    }
 
     pub fn bring_back(_socket: &Path) {}
+
+    /// Never made: nothing moves without a host.
+    #[derive(Debug)]
+    pub enum Moving {}
+
+    pub fn claim_move(_socket: &Path) -> Option<Moving> {
+        None
+    }
+
+    pub fn mark_moving(_socket: &Path, _machine: &str) -> io::Result<()> {
+        Err(unsupported())
+    }
+
+    pub fn unmark_moving(_socket: &Path) {}
+
+    pub fn keep_unsure(_socket: &Path) {}
+
+    pub fn unread_stopped(_folder: &Path) -> usize {
+        0
+    }
+
+    pub fn keep_to_move(_socket: &Path, _machine: &str) -> Result<(), String> {
+        Err("sessions that outlive Cellix need Unix".into())
+    }
+
+    pub fn seen_ended(_socket: &Path) {}
 
     pub fn serve(_socket: &Path) -> io::Result<()> {
         Err(unsupported())

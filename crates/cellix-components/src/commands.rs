@@ -76,7 +76,7 @@ pub fn command_alias(command: Command) -> Option<&'static str> {
 
 /// Every command the palette can list, as its category and its name. The list is shown by
 /// title, so a category's commands stand together.
-pub const COMMANDS: [(&str, Command); 191] = [
+pub const COMMANDS: [(&str, Command); 192] = [
     ("File: Save", Command::Save),
     ("Edit: Undo", Command::Undo),
     ("Edit: Redo", Command::Redo),
@@ -249,6 +249,7 @@ pub const COMMANDS: [(&str, Command); 191] = [
         Command::OpenWorkspace,
     ),
     ("File: Open Recent…", Command::OpenRecent),
+    ("File: Put Back Kept Edits…", Command::PutBackKeptEdits),
     (RUN_PROJECT_COMMAND, Command::RunTask),
     ("Tasks: Run Build Task", Command::RunBuildTask),
     ("Tasks: Rerun Last Task", Command::RerunLastTask),
@@ -319,7 +320,7 @@ pub const COMMANDS: [(&str, Command); 191] = [
 /// Each palette command's name on the state route (#115): given once and kept, whatever its
 /// title becomes, so a window and a server of other versions agree on what it names. A new
 /// command takes a new id, and an id is never given to another command.
-pub const IDS: [(&str, Command); 191] = [
+pub const IDS: [(&str, Command); 192] = [
     ("save", Command::Save),
     ("undo", Command::Undo),
     ("redo", Command::Redo),
@@ -432,6 +433,7 @@ pub const IDS: [(&str, Command); 191] = [
     ("interrupt_kernel", Command::InterruptKernel),
     ("restart_kernel", Command::RestartKernel),
     ("restart_workspace_server", Command::RestartServer),
+    ("put_back_kept_edits", Command::PutBackKeptEdits),
     ("show_guide", Command::ShowGuide),
     ("import_vs_code", Command::ImportVsCode),
     ("try_review", Command::TryReview),

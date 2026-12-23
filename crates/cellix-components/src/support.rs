@@ -183,6 +183,7 @@ impl Client {
             | C::CloseDock
             | C::TogglePanel
             | C::RestartServer
+            | C::PutBackKeptEdits
             | C::ShowOutline
             | C::ShowSourceControl
             | C::ShowAgentContext

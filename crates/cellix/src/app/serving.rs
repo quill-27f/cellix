@@ -144,6 +144,36 @@ impl App {
         self.dock.stop_all();
     }
 
+    /// Ends what runs in this process itself, an ACP agent's conversation or a terminal no
+    /// host holds, as the server ends by a signal: each is said, with the time, in
+    /// `server.log` and for the next open (`say_ran_on`), as its text isn't kept. What runs
+    /// in a host of its own runs on.
+    pub(crate) fn end_unhosted_said(&mut self) {
+        let at = time_of_day();
+        let root = self.workspace.root().to_path_buf();
+        let mut said = Vec::new();
+        for session in &mut self.dock.sessions {
+            if session.exited || session.browser || session.can_outlive() {
+                continue;
+            }
+            let what = session.in_words(&root);
+            // One an earlier Cellix left running runs on through a Stop, but not through
+            // this: it runs in this process, and ends with it whatever is said, so it's ended
+            // here rather than left as the process goes (claude-desk's review of 88b97a58, 1).
+            session.agreed = true;
+            if !session.stop() {
+                continue;
+            }
+            said.push(match &at {
+                Some(at) => format!("{what} ended at {at} {SERVER_STOPPED}. {NOT_KEPT}."),
+                None => format!("{what} ended {SERVER_STOPPED}. {NOT_KEPT}."),
+            });
+        }
+        if !said.is_empty() {
+            self.note_ran_on(&said);
+        }
+    }
+
     /// What the side pane holds once the workspace's folder was deleted or moved away, by
     /// name: every session whose program still runs, a browser's too. None is ended: Cellix
     /// never ends a session by itself, as four rounds of review found every sign that one was
@@ -187,6 +217,73 @@ impl App {
             self.workspace.root().display(),
             kept.join(", ")
         ));
+    }
+
+    /// Says what ran on as Cellix quit, as Stop and Quit couldn't keep what resumes it, in
+    /// `server.log`, and for the next open to say (`say_ran_on`): the window is going, so it
+    /// wouldn't be seen here (Codex's 0efc280e review, 7).
+    pub(crate) fn note_ran_on(&self, said: &[String]) {
+        let folder = crate::hold::folder_of(self.workspace.root());
+        let mut open = std::fs::OpenOptions::new();
+        open.create(true).append(true);
+        // Never through a link, nor waiting on a FIFO there.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::custom_flags(
+            &mut open,
+            libc::O_NOFOLLOW | libc::O_NONBLOCK,
+        );
+        if let Ok(mut file) = open.open(folder.join(RAN_ON))
+            && file.metadata().is_ok_and(|m| m.is_file())
+        {
+            for line in said {
+                let _ = std::io::Write::write_all(&mut file, format!("{line}\n").as_bytes());
+            }
+        }
+        for line in said {
+            self.log_and_say(line.clone());
+        }
+    }
+
+    /// What ran on as Cellix last quit (`note_ran_on`), said as the workspace opens again,
+    /// once: the file goes as it's read. What ended with the server is a row each in
+    /// Notifications, dismissed as a finished turn is, and the status line says only how
+    /// many: one sentence each there pushed the file's own words off a narrow bar, and was
+    /// cut short at the second (ui-expert, 0.40). The rest is said there as before.
+    pub(crate) fn say_ran_on(&mut self, folder: &std::path::Path) {
+        let file = folder.join(RAN_ON);
+        let Ok(said) = crate::hold::read_small(&file, 1 << 16) else {
+            return;
+        };
+        let said = String::from_utf8_lossy(&said);
+        let _ = std::fs::remove_file(&file);
+        let lines: Vec<&str> = said.lines().filter(|l| !l.trim().is_empty()).collect();
+        // A 0.39 server said it "was stopped", so its lines are listed too.
+        let (ended, rest): (Vec<&str>, Vec<&str>) = lines
+            .iter()
+            .partition(|l| l.contains(SERVER_STOPPED) || l.contains("server was stopped"));
+        for line in &ended {
+            let (title, detail) = match line.split_once(". ") {
+                Some((title, detail)) => (title, detail.trim_end_matches('.')),
+                None => (line.trim_end_matches('.'), ""),
+            };
+            self.inbox.note(crate::inbox::Waiting {
+                kind: crate::inbox::Kind::Finished,
+                key: format!("ended:{}", crate::inbox::occurrence()),
+                title: title.to_string(),
+                detail: detail.to_string(),
+                since: std::time::Instant::now(),
+                // Its tab is gone: a press lists the agents, which can start another.
+                target: crate::inbox::Target::Session(String::new()),
+                occurrence: 0,
+            });
+        }
+        let mut words: Vec<String> = rest.iter().map(|l| l.to_string()).collect();
+        if !ended.is_empty() {
+            words.push(ended_pointer(&ended));
+        }
+        if !words.is_empty() {
+            self.say(words.join("; "));
+        }
     }
 
     /// Says `text` in the windows, and in `server.log` beside the folder's sessions.
@@ -277,5 +374,76 @@ impl App {
             }
         }
         self.paste_copied_files(paths);
+    }
+}
+
+/// Beside the folder's sessions, what ran on as Cellix last quit (`App::note_ran_on`).
+const RAN_ON: &str = "ran-on";
+
+/// Why what ran in the server's own process ended, as each line about it says.
+const SERVER_STOPPED: &str = "when Cellix's server stopped";
+
+/// What that leaves: an ACP conversation's text, or a terminal's no host held, isn't kept.
+const NOT_KEPT: &str = "Its text wasn't kept";
+
+/// The status line's word on what ended with the server, its rows being in Notifications:
+/// how many, and when, where every one says the same time. "2 agent conversations ended at
+/// 09:41" fits beside a narrow window's line and column.
+fn ended_pointer(ended: &[&str]) -> String {
+    let count = ended.len();
+    let conversations = ended.iter().all(|l| l.contains("'s conversation ended"));
+    let noun = match (conversations, count) {
+        (true, 1) => "agent conversation",
+        (true, _) => "agent conversations",
+        (false, 1) => "session",
+        (false, _) => "sessions",
+    };
+    let times: Vec<&str> = (ended.iter())
+        .filter_map(|l| {
+            l.split_once(" ended at ")
+                .and_then(|(_, rest)| rest.get(..5))
+        })
+        .collect();
+    let at = match times.first() {
+        Some(first) if times.len() == count && times.iter().all(|t| t == first) => {
+            format!(" at {first}")
+        }
+        _ => String::new(),
+    };
+    format!("{count} {noun} ended{at}")
+}
+
+/// The time of day here now, as a clock shows it, "07:12".
+fn time_of_day() -> Option<String> {
+    clock_at(std::time::SystemTime::now()).map(|(clock, _)| clock)
+}
+
+/// The time of day `at` was here, as a clock shows it, "07:12", and whether that was today.
+pub(super) fn clock_at(at: std::time::SystemTime) -> Option<(String, bool)> {
+    #[cfg(unix)]
+    {
+        // The zone is read first: POSIX doesn't promise `localtime_r` does (claude-desk's
+        // review of 88b97a58, 4).
+        unsafe extern "C" {
+            fn tzset();
+        }
+        // SAFETY: `tzset` only reads the environment's TZ into the C library's zone.
+        unsafe { tzset() };
+        let local = |secs: libc::time_t| {
+            // SAFETY: `localtime_r` writes only into `parts`, which lives for the call.
+            let mut parts: libc::tm = unsafe { std::mem::zeroed() };
+            (!unsafe { libc::localtime_r(&secs, &mut parts) }.is_null()).then_some(parts)
+        };
+        let secs = at.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+        let parts = local(libc::time_t::try_from(secs).ok()?)?;
+        // SAFETY: `time` with no place to write only returns the time.
+        let today = local(unsafe { libc::time(std::ptr::null_mut()) })?;
+        let same = (parts.tm_year, parts.tm_yday) == (today.tm_year, today.tm_yday);
+        Some((format!("{:02}:{:02}", parts.tm_hour, parts.tm_min), same))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = at;
+        None
     }
 }

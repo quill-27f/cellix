@@ -9,7 +9,11 @@ use serde::Deserialize;
 use std::time::{Duration, Instant};
 
 const HISTORY: usize = 64;
+/// The button of a row that still waits, which opens its workspace at the tab it waits in.
+pub(crate) const GO_TO_TAB: &str = "Go to Tab";
 const GAP: Duration = Duration::from_secs(5);
+/// How long a workspace is in front before its finished news counts as seen (#171).
+const SEEN: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Item {
@@ -22,6 +26,15 @@ pub struct Item {
     /// does not grant permission to put it on the lock screen.
     #[serde(default)]
     pub announce: Option<bool>,
+    /// What waits, by the key its workspace's inbox has it under: from a summary over the
+    /// wire, never from a terminal's report, which leaves keys out. Go to Tab sends it back
+    /// to that workspace's own server; it's never drawn or said.
+    #[serde(skip)]
+    pub key: Option<String>,
+    /// The agent that asks, by its tab's name: from a summary, as `key` is, and only for an
+    /// ask. A workspace's line in the sidebar names it (#171).
+    #[serde(skip)]
+    pub who: Option<String>,
 }
 
 struct Row {
@@ -130,13 +143,17 @@ pub(super) struct Center {
     #[cfg(all(feature = "visual", unix))]
     preview: bool,
     sources: Vec<Source>,
+    /// The workspace in front, and since when.
+    front: Option<(Bookmark, Instant)>,
     last_sent: Option<Instant>,
     worker: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Center {
     #[cfg(all(feature = "visual", unix))]
-    pub(super) fn preview(&mut self, entries: &[Bookmark]) {
+    /// `done_seen` marks the finished turn read, as the Notifications page shows one; the
+    /// sidebar's scenes leave it new, so each of the three rows says what it wants (#171).
+    pub(super) fn preview(&mut self, entries: &[Bookmark], done_seen: bool) {
         self.preview = true;
         // One of each that a notification wants of the person (#127): leave to give and a
         // question to answer, in this Mac's workspace; a failed run; a finished turn.
@@ -172,11 +189,17 @@ impl Center {
                     kind: (*kind).into(),
                     needs: *needs,
                     age: *age,
+                    key: None,
+                    // The agent an ask names first, as a hook's detail has it.
+                    who: (text.split_once(" asks").map(|(who, _)| who.to_owned()))
+                        .filter(|_| *needs),
                 })
                 .collect();
             self.sync(&entries[at], &items, Some(Instant::now()), true);
         }
-        self.sources[2].rows[0].mark_read();
+        if done_seen {
+            self.sources[2].rows[0].mark_read();
+        }
     }
 
     fn sync(&mut self, entry: &Bookmark, items: &[Item], at: Option<Instant>, live: bool) {
@@ -194,6 +217,57 @@ impl Center {
             };
             source.sync(items, at, live);
             self.sources.push(source);
+        }
+    }
+
+    /// The line under a workspace's name in the sidebar (#171), from the rows its
+    /// Notifications show and in the words `want::line` gives them: one list, so the row, the
+    /// bell and the page say the same. None while it isn't live, where the row says why.
+    pub(super) fn line(&self, entry: &Bookmark) -> Option<cellix_components::want::Line> {
+        use cellix_components::want::{Waiting, line};
+        let source = (self.sources.iter()).find(|s| s.live && s.entry.same_target(entry))?;
+        let now = Instant::now();
+        let rows: Vec<(&Row, String)> = (source.rows.iter())
+            .filter(|r| !r.dismissed)
+            .map(|r| (r, title(&r.item.title)))
+            .collect();
+        let waiting: Vec<Waiting> = (rows.iter())
+            .map(|(r, title)| Waiting {
+                kind: &r.item.kind,
+                title,
+                who: r.item.who.as_deref(),
+                age: r.age(now),
+                current: r.current,
+                seen: r.read,
+            })
+            .collect();
+        line(&waiting)
+    }
+
+    /// Notes the workspace in front: once it has been for `SEEN`, its finished news is seen,
+    /// and goes from its line and the bell's count together (#171). What still needs the
+    /// person stays unread until it's read or answered.
+    fn in_front(&mut self, front: Option<&Bookmark>, now: Instant) {
+        let Some(front) = front else {
+            self.front = None;
+            return;
+        };
+        let since = match &self.front {
+            Some((entry, since)) if entry.same_target(front) => *since,
+            _ => {
+                self.front = Some((front.clone(), now));
+                now
+            }
+        };
+        if now.saturating_duration_since(since) < SEEN {
+            return;
+        }
+        use cellix_components::want::Want;
+        let done = |row: &Row| Want::of_kind(&row.item.kind) == Want::Done;
+        for source in (self.sources.iter_mut()).filter(|s| s.live && s.entry.same_target(front)) {
+            for row in (source.rows.iter_mut()).filter(|r| !r.read && done(r)) {
+                row.mark_read();
+            }
         }
     }
 
@@ -382,7 +456,7 @@ fn want_pill(ui: &mut Ui, kind: &str) -> egui::Response {
 
 /// A kind's shape, so the four differ without colour: a ring round a dot, a question mark, a
 /// cross, a tick.
-fn shape(
+pub(crate) fn shape(
     p: &egui::Painter,
     at: egui::Pos2,
     r: f32,
@@ -466,7 +540,12 @@ impl Desktop {
                 );
             }
         }
-        let enabled = self.library.notify && !ctx.input(|i| i.focused);
+        let focused = ctx.input(|i| i.focused);
+        let front = (focused && self.page == crate::Page::Session)
+            .then(|| self.tabs.get(self.current).map(|t| &t.entry))
+            .flatten();
+        self.alerts.in_front(front, Instant::now());
+        let enabled = self.library.notify && !focused;
         if let Some(body) = self.alerts.due(Instant::now(), enabled) {
             // Notification services can block or be unavailable. Never block
             // the terminal pump, and keep at most one outstanding OS call.
@@ -602,7 +681,12 @@ impl Desktop {
                 ui.add_space(2.);
             }
             ui.push_id(
-                (entry.machine_key(), &entry.directory, row.item.id.clone()),
+                (
+                    entry.machine_key(),
+                    &entry.directory,
+                    &entry.name,
+                    row.item.id.clone(),
+                ),
                 |ui| {
                     let unread = !row.read && group < 2;
                     // A card that needs the person wears amber; news keeps the accent.
@@ -673,13 +757,20 @@ impl Desktop {
                                 ui.spacing_mut().interact_size.y = CARD_BUTTON_H;
                                 ui.spacing_mut().button_padding = vec2(12., 3.);
                                 let pill = CARD_BUTTON_H / 2.;
-                                let open =
-                                    Button::new(RichText::new("Open workspace").color(accent))
-                                        .fill(accent.gamma_multiply(0.12))
-                                        .corner_radius(pill);
+                                // What still waits, by its key, opens where it waits, as Go to
+                                // Tab does in the terminal; the rest opens its workspace.
+                                let key = row.item.key.clone().filter(|_| row.current);
+                                let word = if key.is_some() {
+                                    GO_TO_TAB
+                                } else {
+                                    "Open workspace"
+                                };
+                                let open = Button::new(RichText::new(word).color(accent))
+                                    .fill(accent.gamma_multiply(0.12))
+                                    .corner_radius(pill);
                                 if ui.add(open).clicked() {
                                     row.mark_read();
-                                    jump = Some(entry.clone());
+                                    jump = Some((entry.clone(), key));
                                 }
                                 if !row.read
                                     && ui
@@ -696,11 +787,15 @@ impl Desktop {
                 },
             );
         }
-        if let Some(entry) = jump
+        if let Some((entry, key)) = jump
             && let Some(index) = self.tabs.iter().position(|t| t.entry.same_target(&entry))
         {
             self.tabs[index].in_shell = false;
             self.select(index);
+            match key {
+                Some(key) => self.tabs[index].client.go_to_tab(key),
+                None => self.tabs[index].client.drop_going(),
+            }
         }
     }
 }
@@ -754,6 +849,8 @@ mod tests {
             title: "Confidential project".into(),
             kind: if needs { "Plan" } else { "TestFailed" }.into(),
             age: 0,
+            key: None,
+            who: None,
         }
     }
 
@@ -1108,5 +1205,442 @@ mod tests {
         assert_eq!(app.space, "Research");
         assert!(!app.tabs[1].in_shell);
         assert_eq!(app.alert_count(), 0);
+    }
+
+    /// A workspace's window with its server played by the test: linked again, it says who
+    /// it is, draws, and sends what waits under `keys`; it returns once the window has it.
+    #[cfg(unix)]
+    fn serve(
+        term: &mut crate::terminal::Terminal,
+        ctx: &Context,
+        keys: &[&str],
+    ) -> std::os::unix::net::UnixStream {
+        use cellix_wire::InboxKind;
+        let inbox = (keys.iter())
+            .map(|key| {
+                waits(
+                    InboxKind::Permission,
+                    key,
+                    "Claude asks to run a command",
+                    "",
+                    2,
+                )
+            })
+            .collect();
+        serve_items(term, ctx, inbox)
+    }
+
+    /// What waits in a workspace, as its server's summary says it.
+    #[cfg(unix)]
+    fn waits(
+        kind: cellix_wire::InboxKind,
+        key: &str,
+        title: &str,
+        detail: &str,
+        ago: u64,
+    ) -> cellix_wire::InboxItem {
+        cellix_wire::InboxItem {
+            kind,
+            key: key.into(),
+            title: title.into(),
+            detail: detail.into(),
+            ago_ms: ago * 1000,
+            target: cellix_wire::InboxTarget::Unknown,
+            answerable: false,
+            folder: String::new(),
+            place: String::new(),
+            here: true,
+            occurrence: 0,
+            words: Vec::new(),
+            allow_once: false,
+            reject_once: false,
+        }
+    }
+
+    /// `serve`, with `inbox` as what waits.
+    #[cfg(unix)]
+    fn serve_items(
+        term: &mut crate::terminal::Terminal,
+        ctx: &Context,
+        inbox: Vec<cellix_wire::InboxItem>,
+    ) -> std::os::unix::net::UnixStream {
+        use crate::cellix_view::fake;
+        use cellix_wire::{ServerMsg, Summary};
+        use std::io::Write;
+        let mut server = term.fake_link();
+        let before = term.alerts_at();
+        let said = [
+            fake::welcome(&"a".repeat(32)),
+            fake::frame(&fake::grid("code"), 1),
+            ServerMsg::Summary(Summary {
+                inbox,
+                ..Summary::default()
+            }),
+        ];
+        server.write_all(&fake::bytes(&said)).unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        while !(term.live() && term.alerts_at() != before) {
+            term.tick(ctx);
+            assert!(
+                Instant::now() < until,
+                "never back: {:?}",
+                term.connection_state()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        server
+    }
+
+    /// Every command the window sent its server, read until it's quiet.
+    #[cfg(unix)]
+    fn commands(server: &mut std::os::unix::net::UnixStream) -> Vec<cellix_wire::WireCommand> {
+        let mut out = Vec::new();
+        while let Ok(cellix_wire::Incoming::Msg(bytes)) = cellix_wire::read(server) {
+            if let Ok(cellix_wire::ClientMsg::Command(command)) = cellix_wire::decode(&bytes) {
+                out.push(command);
+            }
+        }
+        out
+    }
+
+    /// Presses the button that says `label` on the card of the workspace `named`, as the
+    /// pointer does: the first such button under its name.
+    #[cfg(unix)]
+    fn press(app: &mut Desktop, ctx: &Context, (named, label): (&str, &str)) {
+        let rows = paint(app, ctx, vec![]);
+        let Some(&(_, card)) = rows.iter().find(|(s, _)| s == named) else {
+            panic!("no card of {named} in {rows:?}")
+        };
+        let below = (rows.iter()).filter(|(s, at)| s == label && at.y > card.y);
+        let Some(&(_, pos)) = below.min_by(|a, b| a.1.y.total_cmp(&b.1.y)) else {
+            panic!("no {label} under {named} in {rows:?}")
+        };
+        for pressed in [true, false] {
+            let at = |pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            paint(app, ctx, vec![Event::PointerMoved(pos), at(pressed)]);
+        }
+    }
+
+    /// A row of what still waits, from a workspace's server, opens where it waits: Go to Tab
+    /// brings its workspace forward and asks that workspace's own server, by the row's key, to
+    /// open the tab it waits in, as Go to Tab does in the terminal. A row pressed while its
+    /// workspace is away, as when the Mac slept, goes there once it's back, if it still
+    /// waits; answered meanwhile, the workspace opens and says it has gone. A terminal's
+    /// report has no keys, so its rows keep Open workspace (claude-1, batch 14).
+    #[test]
+    #[cfg(unix)]
+    fn go_to_tab_opens_where_a_row_waits_once_its_workspace_is_back() {
+        use cellix_wire::WireCommand;
+        let ctx = Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = Desktop::load(dir.path().join("settings.json"), &ctx).unwrap();
+        // Nothing is said to the system's notifications from a test.
+        app.library.notify = false;
+        let tab = |name: &str| {
+            let folder = dir.path().join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            crate::Tab {
+                entry: Bookmark {
+                    name: name.into(),
+                    directory: folder.display().to_string(),
+                    kind: Kind::Local,
+                    space: app.space.clone(),
+                    ..Default::default()
+                },
+                client: crate::terminal::Terminal::fake_wire(&folder),
+                shell: None,
+                in_shell: false,
+                shell_focus: false,
+                disconnected: false,
+            }
+        };
+        let (orchard, docs) = (tab("orchard"), tab("docs"));
+        app.tabs.extend([orchard, docs]);
+        let ask = "start:claude#1";
+        let mut server = serve(&mut app.tabs[0].client, &ctx, &[ask]);
+        let show = |app: &mut Desktop| {
+            app.select(1);
+            app.page = crate::Page::Notifications;
+            app.notify(&ctx);
+            let rows = paint(app, &ctx, vec![]);
+            rows.into_iter().map(|w| w.0).collect::<Vec<String>>()
+        };
+        let words = show(&mut app);
+        assert!(
+            words.iter().any(|w| w == GO_TO_TAB) && !words.iter().any(|w| w == "Open workspace"),
+            "{words:?}"
+        );
+        // Live: its workspace comes forward, and its server is asked at once.
+        press(&mut app, &ctx, ("orchard", GO_TO_TAB));
+        assert_eq!((app.current, app.page == crate::Page::Session), (0, true));
+        assert_eq!(commands(&mut server), [WireCommand::Attend(ask.into())]);
+        // Away, as when the Mac slept: the row is last known, and still goes there.
+        app.tabs[0].client.fake_away();
+        let words = show(&mut app);
+        assert!(
+            words.iter().any(|w| w == "Offline · last known"),
+            "{words:?}"
+        );
+        press(&mut app, &ctx, ("orchard", GO_TO_TAB));
+        assert_eq!(app.current, 0);
+        assert_eq!(app.tabs[0].client.going_and_said(), (Some(ask), None));
+        assert!(
+            commands(&mut server).is_empty(),
+            "nothing goes while it's away"
+        );
+        let mut back = serve(&mut app.tabs[0].client, &ctx, &[ask]);
+        assert_eq!(commands(&mut back), [WireCommand::Attend(ask.into())]);
+        assert_eq!(app.tabs[0].client.going_and_said(), (None, None));
+        // Answered while it was away: it opens, says so, and asks its server nothing.
+        app.tabs[0].client.fake_away();
+        show(&mut app);
+        press(&mut app, &ctx, ("orchard", GO_TO_TAB));
+        let mut later = serve(&mut app.tabs[0].client, &ctx, &[]);
+        assert_eq!(app.current, 0);
+        assert!(commands(&mut later).is_empty());
+        let gone = "That request is gone: it was answered or withdrawn.";
+        assert_eq!(app.tabs[0].client.going_and_said(), (None, Some(gone)));
+        // The person goes to another tab while it's away: it's let go, so the tab they're in
+        // stays theirs when it's back.
+        app.tabs[0].client.fake_away();
+        let mut again = serve(&mut app.tabs[0].client, &ctx, &[ask]);
+        app.tabs[0].client.fake_away();
+        show(&mut app);
+        press(&mut app, &ctx, ("orchard", GO_TO_TAB));
+        app.select(1);
+        assert_eq!(app.tabs[0].client.going_and_said().0, None);
+        let mut quiet = serve(&mut app.tabs[0].client, &ctx, &[ask]);
+        assert!(commands(&mut quiet).is_empty() && commands(&mut again).is_empty());
+        // Or presses another workspace's row: that one opens, and the first is let go.
+        let theirs = "start:codex#1";
+        let mut docs = serve(&mut app.tabs[1].client, &ctx, &[theirs]);
+        app.tabs[0].client.fake_away();
+        show(&mut app);
+        press(&mut app, &ctx, ("orchard", GO_TO_TAB));
+        press(&mut app, &ctx, ("docs", GO_TO_TAB));
+        assert_eq!(app.current, 1);
+        assert_eq!(commands(&mut docs), [WireCommand::Attend(theirs.into())]);
+        assert_eq!(app.tabs[0].client.going_and_said().0, None);
+        let mut last = serve(&mut app.tabs[0].client, &ctx, &[ask]);
+        assert!(
+            commands(&mut last).is_empty(),
+            "nothing jumps under them later"
+        );
+    }
+
+    /// Two workspaces on this Mac, each with its server played by the test.
+    #[cfg(unix)]
+    fn two_workspaces(dir: &std::path::Path, ctx: &Context) -> Desktop {
+        let mut app = Desktop::load(dir.join("settings.json"), ctx).unwrap();
+        // Nothing is said to the system's notifications from a test.
+        app.library.notify = false;
+        for name in ["orchard", "docs"] {
+            let folder = dir.join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            app.tabs.push(crate::Tab {
+                entry: Bookmark {
+                    name: name.into(),
+                    directory: folder.display().to_string(),
+                    kind: Kind::Local,
+                    space: app.space.clone(),
+                    ..Default::default()
+                },
+                client: crate::terminal::Terminal::fake_wire(&folder),
+                shell: None,
+                in_shell: false,
+                shell_focus: false,
+                disconnected: false,
+            });
+        }
+        app
+    }
+
+    /// The words under each workspace's name in the sidebar, by its name.
+    #[cfg(unix)]
+    type Lines = Vec<(String, String)>;
+    /// The rectangles painted over the sidebar, with their fills.
+    #[cfg(unix)]
+    type Tints = Vec<(Rect, egui::Color32)>;
+
+    /// The sidebar as it's drawn: the words under each workspace's name, by its name, and
+    /// the tints over its rows, by the colour of what they're for.
+    #[cfg(unix)]
+    fn sidebar(app: &mut Desktop, ctx: &Context) -> (Lines, Tints) {
+        app.notify(ctx);
+        let words = crate::tests::painted(app, ctx, vec![]);
+        let side: Vec<&(String, Pos2)> = words.iter().filter(|(_, at)| at.x < 263.).collect();
+        let lines: Lines = (app.tabs.iter())
+            .map(|tab| {
+                let name = &tab.entry.name;
+                let Some(&&(_, at)) = side.iter().find(|(t, _)| t == name) else {
+                    panic!("no row for {name} in {side:?}")
+                };
+                // The line 18 points under the name, not its mark's question mark.
+                let under = (side.iter())
+                    .find(|(t, w)| t.chars().count() > 1 && w.y > at.y + 10. && w.y < at.y + 26.)
+                    .map_or_else(String::new, |w| w.0.clone());
+                (name.clone(), under)
+            })
+            .collect();
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1024., 720.))),
+            ..Default::default()
+        };
+        let mut tints = Vec::new();
+        let mut cut = Vec::new();
+        fn flat(shape: Shape, into: &mut Vec<(Rect, egui::Color32)>, cut: &mut Vec<String>) {
+            match shape {
+                Shape::Vec(inner) => inner.into_iter().for_each(|s| flat(s, into, cut)),
+                Shape::Rect(r) if r.rect.left() < 263. => into.push((r.rect, r.fill)),
+                Shape::Text(t) if t.pos.x < 263. && t.galley.elided => {
+                    cut.push(t.galley.text().to_owned());
+                }
+                _ => {}
+            }
+        }
+        for clipped in crate::tests::headless(ctx, input, |ui| app.draw(ui)).shapes {
+            flat(clipped.shape, &mut tints, &mut cut);
+        }
+        // A line is never drawn cut where its short words fit whole: cut, a finished turn
+        // lost its age (the tour's review).
+        for (name, under) in &lines {
+            assert!(!cut.contains(under), "{name}'s line {under:?} is cut");
+        }
+        (lines, tints)
+    }
+
+    /// A workspace's row in the sidebar says what it wants, from the rows its Notifications
+    /// show and in the words `want::line` gives every surface: what asks, the oldest agent
+    /// named and the row tinted amber; a run that failed, tinted red; a finished turn, calm,
+    /// until its workspace has been in front for two seconds, when its line and the bell's
+    /// count drop it together while its Notifications row stays, as read; and nothing once all
+    /// of it is answered (#171, the person's pick A).
+    #[test]
+    #[cfg(unix)]
+    fn a_workspaces_row_says_what_it_wants_as_its_notifications_count_it() {
+        use cellix_wire::InboxKind;
+        let ctx = Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = two_workspaces(dir.path(), &ctx);
+        let theme = cellix_components::theme::Theme::named(Some("dark"));
+        let rgb =
+            |cellix_render::Rgb(r, g, b): cellix_render::Rgb| egui::Color32::from_rgb(r, g, b);
+        let amber = rgb(theme.approval).gamma_multiply(0.2);
+        let red = rgb(theme.deleted()).gamma_multiply(0.2);
+        let tinted =
+            |tints: &[(Rect, egui::Color32)], tone| tints.iter().filter(|t| t.1 == tone).count();
+        let _orchard = serve_items(
+            &mut app.tabs[0].client,
+            &ctx,
+            vec![
+                waits(
+                    InboxKind::Permission,
+                    "ask:1",
+                    "Claude asks to run cargo publish",
+                    "Claude 2",
+                    30,
+                ),
+                waits(
+                    InboxKind::Question,
+                    "ask:2",
+                    "Codex asks: keep the old schema?",
+                    "Codex",
+                    90,
+                ),
+            ],
+        );
+        let _docs = serve_items(
+            &mut app.tabs[1].client,
+            &ctx,
+            vec![waits(
+                InboxKind::Finished,
+                "done:1",
+                "Claude 1 finished its turn",
+                "",
+                240,
+            )],
+        );
+        // Nothing's in front: the Notifications page is.
+        app.page = crate::Page::Notifications;
+        let (lines, tints) = sidebar(&mut app, &ctx);
+        let line = |lines: &[(String, String)], name: &str| {
+            lines.iter().find(|l| l.0 == name).unwrap().1.clone()
+        };
+        let orchard = line(&lines, "orchard");
+        assert!(
+            ["Codex and 1 more need you", "Codex + 1 need you"].contains(&orchard.as_str()),
+            "{lines:?}"
+        );
+        let docs = line(&lines, "docs");
+        assert!(
+            ["Claude 1 finished its turn · 4 min ago", "Done 4m ago"].contains(&docs.as_str()),
+            "{lines:?}"
+        );
+        assert_eq!(
+            (tinted(&tints, amber), tinted(&tints, red)),
+            (1, 0),
+            "{tints:?}"
+        );
+        assert_eq!(app.alert_count(), 3, "the bell counts what the rows say");
+        // docs comes to the front: two seconds later its finished turn is seen, and goes from
+        // its line and the bell together.
+        app.select(1);
+        app.page = crate::Page::Session;
+        sidebar(&mut app, &ctx);
+        assert_eq!(app.alert_count(), 3, "not seen at once");
+        std::thread::sleep(Duration::from_millis(2100));
+        let (lines, _) = sidebar(&mut app, &ctx);
+        assert!(!line(&lines, "docs").contains("finished"), "{lines:?}");
+        assert_eq!(app.alert_count(), 2);
+        // Desktop knows only that the workspace was in front, not that the agent's tab was:
+        // the finished turn stays on the Notifications page, no longer counted as new, until
+        // the person clears or opens it (claude-1).
+        let page: Vec<String> = paint(&mut app, &ctx, vec![])
+            .into_iter()
+            .map(|w| w.0)
+            .collect();
+        assert!(
+            page.iter().any(|w| w == "Claude 1 finished its turn")
+                && page.iter().any(|w| w == "2 unread"),
+            "{page:?}"
+        );
+        // In orchard the asks are answered, and a run fails: red, and said.
+        app.tabs[0].client.fake_away();
+        let _orchard = serve_items(
+            &mut app.tabs[0].client,
+            &ctx,
+            vec![waits(
+                InboxKind::TestFailed,
+                "tests",
+                "1 of 14 tests failed · refunds::rejects_twice",
+                "",
+                20,
+            )],
+        );
+        let (lines, tints) = sidebar(&mut app, &ctx);
+        let orchard = line(&lines, "orchard");
+        // Where the whole line doesn't fit, it gives up its clauses from the right before it
+        // says only "Failed" (the tour's review).
+        assert!(orchard.starts_with("1 of 14 tests failed"), "{lines:?}");
+        assert_eq!(
+            (tinted(&tints, amber), tinted(&tints, red)),
+            (0, 1),
+            "{tints:?}"
+        );
+        // It passes: the row says what it said before, untinted.
+        app.tabs[0].client.fake_away();
+        let _orchard = serve_items(&mut app.tabs[0].client, &ctx, vec![]);
+        let (lines, tints) = sidebar(&mut app, &ctx);
+        assert!(!line(&lines, "orchard").contains("failed"), "{lines:?}");
+        assert_eq!(
+            (tinted(&tints, amber), tinted(&tints, red)),
+            (0, 0),
+            "{tints:?}"
+        );
     }
 }

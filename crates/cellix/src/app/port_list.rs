@@ -144,8 +144,8 @@ impl App {
         })
     }
 
-    /// The row at `y` and where its buttons stand: none where something stands over the list.
-    #[cfg(test)]
+    /// The row at `y` and where its places that take a press stand: none where something
+    /// stands over the list. The stop square's tip asks it too.
     pub(super) fn port_buttons_at(
         &self,
         y: u16,
@@ -157,6 +157,16 @@ impl App {
         let view = self.ports_view(&rows)?;
         let (row, buttons) = view.buttons_at(y, &*self.view.measure)?;
         Some((row.clone(), buttons))
+    }
+
+    /// The stop square under the pointer, if it's over one. It says no words on its row, so
+    /// its tip says what it does.
+    pub(super) fn port_stop_at(&self, x: u16, y: u16) -> Option<Rect> {
+        let (_, places) = self.port_buttons_at(y)?;
+        let stop = PortAction::Stop;
+        (places.0.into_iter())
+            .find(|(action, place)| *action == stop && place.contains(x, y))
+            .map(|(_, place)| place)
     }
 
     pub(super) fn draw_ports(&self, grid: &mut Grid, screen: Rect) {

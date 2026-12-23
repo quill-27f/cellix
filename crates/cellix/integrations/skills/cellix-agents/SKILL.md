@@ -28,6 +28,12 @@ cellix agent run --name review codex "Review src/x.rs only. Read-only; start no 
   read. Parts that split cleanly and can run at once, a long search that would crowd your
   context, or a check by someone who didn't write the change are worth it; small, obvious work
   is cheaper done yourself.
+- Where the workspace has an approved harness, start one of its roles with `--role NAME`
+  (`cellix agent run --role reviewer codex`): it gets the role's words when you give no task,
+  and Manage harness and Give show it as that role. `run` without `--role` says in `note`
+  which roles there are; say which one an agent is afterwards with
+  `cellix agent role NAME ROLE`, or `--none`. A role is only a label: it gives no agent
+  anything it couldn't do without one.
 
 ## Wait and read
 

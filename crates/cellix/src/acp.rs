@@ -182,12 +182,68 @@ pub struct Ask {
     /// The options it offers: id, the agent's name for it, and its kind (allow_once,
     /// allow_always, reject_once, reject_always).
     options: Vec<(String, String, String)>,
+    /// What an answer to it would allow, as the tool call last said it (`asked_fields`).
+    fields: Vec<(&'static str, Value)>,
+    /// How many times the tool call has changed what an answer would allow since it asked, so
+    /// a row shown before answers nothing after (#172). A status or a progress line isn't one.
+    changed: u64,
 }
 
 impl Ask {
     /// Which ask this is, as Cellix numbered it when it came, for what a press on it names.
     pub fn request(&self) -> String {
         self.occurrence.to_string()
+    }
+
+    /// Which ask this is, as its card names it to what a press on it names: the request, and
+    /// each change to what an answer would allow since, so a card drawn before an update
+    /// answers nothing after it (codex-106 on 6aaa16f3, 2; claude-1).
+    pub fn card_request(&self) -> String {
+        format!("{}.{}", self.occurrence, self.changed)
+    }
+
+    /// How many times what an answer would allow has changed since it asked (#172).
+    pub fn changed(&self) -> u64 {
+        self.changed
+    }
+
+    /// Takes in a `tool_call_update` for its tool call: what changes what an answer would
+    /// allow counts as a change, each update once, even where a later one puts it back.
+    fn take_update(&mut self, update: &Value) {
+        let mut changed = false;
+        for (key, value) in asked_fields(update) {
+            match self.fields.iter_mut().find(|(k, _)| *k == key) {
+                Some((_, old)) if *old == value => {}
+                Some((_, old)) => {
+                    *old = value;
+                    changed = true;
+                }
+                // No diff before and none now is no change.
+                None if key == "content" && value == json!([]) => {}
+                None => {
+                    self.fields.push((key, value));
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.changed += 1;
+            // What it's shown by follows what it asks now: a call turned into another
+            // kind or title is drawn, checked and answered as that (codex-106 on 6aaa16f3, 2).
+            if let Some(title) = self.field("title").and_then(Value::as_str) {
+                self.title = title.to_string();
+            }
+            if let Some(kind) = self.field("kind").and_then(Value::as_str) {
+                self.kind = kind.to_string();
+            }
+        }
+    }
+
+    /// What the request says under `key` (`asked_fields`), as it stands.
+    pub fn field(&self, key: &str) -> Option<&Value> {
+        (self.fields.iter())
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v)
     }
 
     /// Whether the agent offers what `answer` means.
@@ -264,6 +320,9 @@ pub struct Session {
     pub entries: Vec<Entry>,
     /// The permission waiting on the person, if any.
     pub ask: Option<Ask>,
+    /// What each tool call has said of what an answer would allow (`asked_fields`), as it
+    /// stands, by its id: an ask about one starts from it (#172; codex-106 on 6aaa16f3, 2).
+    tool_fields: HashMap<String, Vec<(&'static str, Value)>>,
     /// The agent's own name for itself, from `initialize`.
     pub agent_title: Option<String>,
     /// The folder the session works in.
@@ -293,6 +352,7 @@ impl Session {
             phase: Phase::Starting,
             entries: Vec::new(),
             ask: None,
+            tool_fields: HashMap::new(),
             agent_title: None,
             root,
             session_id: None,
@@ -658,6 +718,14 @@ impl Session {
                 self.news.push(News::Asking(title.clone()));
                 let tool = call_id.map(str::to_string);
                 static ASKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+                // One request: the tool call as announced and updated, what the ask says over
+                // it, and the title and kind it's shown by.
+                let mut fields = (call_id.and_then(|id| self.tool_fields.get(id)))
+                    .cloned()
+                    .unwrap_or_default();
+                merge_fields(&mut fields, &call);
+                set_field(&mut fields, "title", json!(title));
+                set_field(&mut fields, "kind", json!(kind));
                 self.ask = Some(Ask {
                     id,
                     occurrence: ASKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
@@ -665,6 +733,8 @@ impl Session {
                     kind,
                     tool,
                     options,
+                    fields,
+                    changed: 0,
                 });
             }
             "fs/read_text_file" => match params.get("path").and_then(Value::as_str) {
@@ -756,6 +826,12 @@ impl Session {
                         output: String::new(),
                         terminals: Vec::new(),
                     }));
+                }
+                merge_fields(self.tool_fields.entry(id.to_string()).or_default(), update);
+                if let Some(ask) = self.ask.as_mut()
+                    && ask.tool.as_deref() == Some(id)
+                {
+                    ask.take_update(update);
                 }
                 if let Some(tool) = self.tool_mut(id) {
                     merge_tool(tool, update);
@@ -875,6 +951,54 @@ fn content_words(content: &Value) -> String {
             .unwrap_or("")
             .to_string(),
         _ => String::new(),
+    }
+}
+
+/// What a tool call says that an answer to its permission would allow: its title, kind, raw
+/// input, locations and diffs. Its status, and text or a terminal's output in its content, are
+/// how it's going, not what it would do (claude-1, #172). Content in any other shape, a diff
+/// not in a list or an item of a type not known here, is kept as it came: what a row can't
+/// show, so it takes no Allow (codex-106 on 155d8805).
+fn asked_fields(call: &Value) -> Vec<(&'static str, Value)> {
+    ["title", "kind", "rawInput", "locations", "content"]
+        .into_iter()
+        .filter_map(|key| {
+            let value = call.get(key)?;
+            let value = match value.as_array() {
+                Some(items) if key == "content" => Value::Array(
+                    items
+                        .iter()
+                        .filter(|item| !progress(item))
+                        .cloned()
+                        .collect(),
+                ),
+                _ => value.clone(),
+            };
+            Some((key, value))
+        })
+        .collect()
+}
+
+/// A piece of a tool call's content that says how it's going: its text, or a terminal's
+/// output.
+fn progress(item: &Value) -> bool {
+    matches!(
+        item.get("type").and_then(Value::as_str),
+        Some("content" | "terminal")
+    )
+}
+
+/// Takes what `update` says of what an answer would allow into `fields`.
+fn merge_fields(fields: &mut Vec<(&'static str, Value)>, update: &Value) {
+    for (key, value) in asked_fields(update) {
+        set_field(fields, key, value);
+    }
+}
+
+fn set_field(fields: &mut Vec<(&'static str, Value)>, key: &'static str, value: Value) {
+    match fields.iter_mut().find(|(k, _)| *k == key) {
+        Some((_, old)) => *old = value,
+        None => fields.push((key, value)),
     }
 }
 
@@ -1519,6 +1643,24 @@ pub struct Tab {
     pub ended: Option<String>,
     /// What the rest of Cellix was last told the agent is doing, so it's told only changes.
     pub said: Option<(cellix_agent::AgentState, String)>,
+    /// The ask its row shows, as Cellix numbered it and the changes counted on it, and the
+    /// inbox occurrence that stands for it: renewed at each change, once (#172).
+    pub listed: Option<((String, u64), u64)>,
+    /// How its card shows a request longer than it holds (#185).
+    pub card: CardView,
+}
+
+/// How a card shows a request longer than it holds: opened to scroll, and from which row, for
+/// the request it names (`Ask::card_request`); another request starts it over (#185).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CardView {
+    pub of: String,
+    pub open: bool,
+    pub top: usize,
+    /// Allow was pressed with rows unread: the count says from where.
+    pub refused: bool,
+    /// An edit's diffs shown under its compact card's rows, on a press on its change.
+    pub diffs: bool,
 }
 
 impl Tab {
@@ -1535,6 +1677,8 @@ impl Tab {
             asked: None,
             ended: None,
             said: None,
+            listed: None,
+            card: CardView::default(),
         }
     }
 

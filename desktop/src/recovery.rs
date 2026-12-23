@@ -600,7 +600,7 @@ fn valid(token: &str) -> bool {
 enum Greeting {
     Ready(String),
     Progress(&'static str),
-    Share(String, bool),
+    Share(String, bool, bool),
     Console,
     Picker,
     Folder(String),
@@ -695,12 +695,16 @@ impl Handshake {
                             if let Some(bytes) = text
                                 .strip_prefix(b"share;")
                                 .or_else(|| text.strip_prefix(b"grid;"))
+                                .or_else(|| text.strip_prefix(b"grid2;"))
                                 && let Ok(token) = std::str::from_utf8(bytes)
                                 && valid(token)
                             {
+                                // `grid2;` is a helper that also carries ports to the guest's
+                                // own loopback (#179); an older one still draws the workspace.
                                 return Some(Ok(Greeting::Share(
                                     token.to_owned(),
-                                    text.starts_with(b"grid;"),
+                                    text.starts_with(b"grid"),
+                                    text.starts_with(b"grid2;"),
                                 )));
                             }
                             if let Some(bytes) = text.strip_prefix(b"ready;")
@@ -744,6 +748,9 @@ impl Drop for Slot {
     }
 }
 
+/// How long a connection being made goes without a word before it says what it waits for.
+pub const LONG_WAIT: Duration = Duration::from_secs(20);
+
 pub struct Recovery {
     pub(super) profile: Profile,
     state: State,
@@ -751,9 +758,18 @@ pub struct Recovery {
     identity: Option<String>,
     handshake: Handshake,
     pub(super) sharing: bool,
+    /// Another workspace was on this console before this one came: it did not launch the
+    /// console, so what its helper said is not known here (`sharing` is also true for the one
+    /// that launched it, once it runs over the helper).
+    pub(super) sibling: bool,
     pub(super) occupied: bool,
     pub(super) share_ready: bool,
     pub(super) share_direct: bool,
+    /// The helper said it carries ports (`grid2;`): the browser may forward through the console.
+    pub(super) share_ports: bool,
+    /// This connection typed the console's launch line, and a helper greeted (`Some`) or didn't.
+    console_launched: bool,
+    helper_greeted: bool,
     pub(super) challenge: Option<String>,
     busy_match: usize,
     pub(super) selected_folder: Option<String>,
@@ -762,6 +778,9 @@ pub struct Recovery {
     brokerless: bool,
     retried_identity: bool,
     pub(super) setup: Option<&'static str>,
+    /// When the state last changed, for a wait that lasts (`long_wait`).
+    since: Instant,
+    long_after: Duration,
     /// Connections speak the protocol (`cellix attach --stdio`), for Desktop to draw the
     /// grid itself, where the profile can.
     pub(super) wire: bool,
@@ -824,9 +843,13 @@ impl Recovery {
             identity,
             handshake: Handshake::default(),
             sharing: false,
+            sibling: false,
             occupied: false,
             share_ready: false,
+            console_launched: false,
+            helper_greeted: false,
             share_direct: false,
+            share_ports: false,
             challenge: None,
             busy_match: 0,
             selected_folder: None,
@@ -835,6 +858,8 @@ impl Recovery {
             brokerless: false,
             retried_identity: false,
             setup: None,
+            since: Instant::now(),
+            long_after: LONG_WAIT,
             wire: false,
             legacy: false,
             online: true,
@@ -870,6 +895,41 @@ impl Recovery {
             Profile::Ssh { directory, .. } => Some(directory.clone()),
             _ => None,
         }
+    }
+
+    /// How long the state has lasted.
+    pub fn waited(&self) -> Duration {
+        self.since.elapsed()
+    }
+
+    /// Where a connection being made has gone past `LONG_WAIT`, a line saying whom it waits
+    /// for, with the seconds counted in tens so it doesn't change every frame. Beside it the
+    /// pane offers Cancel; the connection goes on trying and opens when the answer comes.
+    pub fn long_wait(&self, waited: Duration) -> Option<String> {
+        if waited < self.long_after || !matches!(self.state, State::Connecting | State::Reattaching)
+        {
+            return None;
+        }
+        let whom = match &self.profile {
+            Profile::Vitrine { machine, .. } => format!("Cellix on {machine}"),
+            _ => "The other end".to_owned(),
+        };
+        Some(format!(
+            "{whom} hasn't answered for {} s. It may still be starting.",
+            waited.as_secs() / 10 * 10
+        ))
+    }
+
+    /// A connection that has been waiting for `waited` already (scenes).
+    #[cfg(all(feature = "visual", unix))]
+    pub(super) fn pretend_waited(&mut self, waited: Duration) {
+        self.since = Instant::now() - waited;
+    }
+
+    /// A shorter wait than `LONG_WAIT` for a test to see it (tests).
+    #[cfg(all(test, feature = "cli-smoke"))]
+    pub(super) fn long_after(&mut self, after: Duration) {
+        self.long_after = after;
     }
 
     pub fn label(&self) -> String {
@@ -961,6 +1021,9 @@ impl Recovery {
     }
 
     fn transition(&mut self, state: State) {
+        if self.state != state {
+            self.since = Instant::now();
+        }
         self.state = state;
         self.record(state.label());
     }
@@ -1175,6 +1238,8 @@ impl Recovery {
         self.busy_match = 0;
         self.occupied = false;
         self.share_ready = false;
+        self.console_launched = false;
+        self.helper_greeted = false;
         self.setup = None;
         self.challenge = None;
         if !self.sharing
@@ -1211,6 +1276,51 @@ impl Recovery {
         self.generation
     }
 
+    /// Why a Vitrine workspace that is up can't open pages in Desktop's browser, when Desktop
+    /// itself knows (#179). A console whose launch line found no python3 runs one Cellix on the
+    /// terminal with no helper under it, and a helper that doesn't carry ports can't forward.
+    /// A workspace rejoined without a launch says nothing: it isn't known.
+    pub fn pages_blocked(&self) -> Option<String> {
+        let Profile::Vitrine { machine, .. } = &self.profile else {
+            return None;
+        };
+        if !self.console_launched || self.identity.is_none() || self.sibling {
+            return None;
+        }
+        if !self.helper_greeted {
+            return Some(format!(
+                "{machine} has no python3, so its console can't carry pages for Desktop's browser. Install python3 there and reconnect."
+            ));
+        }
+        (!self.share_ports).then(|| {
+            format!(
+                "Cellix on {machine} is older than the console needs to carry pages for Desktop's browser. Update it there and reconnect."
+            )
+        })
+    }
+
+    /// A console whose launch line ran and whose workspace came up with no helper under it, as
+    /// a guest with no python3 does (tests).
+    #[cfg(test)]
+    pub(super) fn console_came_up_without_a_helper(&mut self, identity: &str) {
+        self.console_launched = true;
+        self.helper_greeted = false;
+        self.identity = Some(identity.into());
+    }
+
+    /// The flags a console launch passes through, for a test that sat too long.
+    #[cfg(all(test, feature = "cli-smoke"))]
+    pub(super) fn stall_words(&self) -> String {
+        format!(
+            "launch line sent={} helper greeted={} carries ports={} identity={} sharing={}",
+            self.console_launched,
+            self.helper_greeted,
+            self.share_ports,
+            self.identity.is_some(),
+            self.sharing,
+        )
+    }
+
     pub fn console_launch(&mut self) -> Option<Vec<u8>> {
         let Profile::Vitrine {
             theme, directory, ..
@@ -1226,6 +1336,7 @@ impl Recovery {
             bootstrap::console_line(theme, directory, self.picker(), challenge)?.into_bytes();
         line.push(b'\r');
         self.handshake = Handshake::default();
+        self.console_launched = true;
         self.transition(State::Connecting);
         self.setup = Some(STARTING);
         self.record(STARTING);
@@ -1303,12 +1414,14 @@ impl Recovery {
                 self.deadline = Some(Instant::now() + Duration::from_secs(150));
                 return None;
             }
-            Ok(Greeting::Share(token, direct))
+            Ok(Greeting::Share(token, direct, ports))
                 if self.state == State::Connecting && self.challenge.as_ref() == Some(&token) =>
             {
                 self.challenge = None;
+                self.helper_greeted = true;
                 self.share_ready = true;
                 self.share_direct = direct;
+                self.share_ports = ports;
                 return None;
             }
             Ok(Greeting::Picker) if self.picker() && self.state == State::Connecting => {
@@ -1577,6 +1690,32 @@ impl Recovery {
 mod tests {
     use super::*;
     const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn a_connection_that_goes_20_seconds_without_an_answer_says_what_it_waits_for() {
+        let mut r = Recovery::new(
+            Profile::Vitrine {
+                picker: false,
+                machine: "Linux".into(),
+                keepalive: 15,
+                directory: "~".into(),
+                theme: "dark".into(),
+            },
+            None,
+        );
+        let (g, _) = launch(r.connect());
+        assert_eq!(r.state(), State::Connecting);
+        assert!(r.long_wait(Duration::from_secs(19)).is_none(), "not yet");
+        let said = r.long_wait(Duration::from_secs(27)).expect("said");
+        assert_eq!(
+            said,
+            "Cellix on Linux hasn't answered for 20 s. It may still be starting."
+        );
+        // Connected, it says nothing.
+        r.received(g, &osc("console"));
+        r.state = State::Connected;
+        assert!(r.long_wait(Duration::from_secs(300)).is_none());
+    }
 
     #[cfg(target_os = "macos")]
     #[test]
@@ -2047,6 +2186,80 @@ mod tests {
             r.received(next, &[byte]);
         }
         assert!(r.share_ready && !r.input_enabled() && r.identity().is_none());
+    }
+
+    #[test]
+    fn desktop_says_why_a_console_cannot_carry_pages_when_it_knows() {
+        let fresh = || {
+            Recovery::new(
+                Profile::Vitrine {
+                    picker: false,
+                    machine: "Linux".into(),
+                    keepalive: 15,
+                    directory: "~".into(),
+                    theme: "dark".into(),
+                },
+                None,
+            )
+        };
+        let mut r = fresh();
+        let (g, _) = launch(r.connect());
+        r.received(g, &osc("console"));
+        // Nothing launched, nothing known.
+        assert_eq!(r.pages_blocked(), None);
+        r.console_launch().unwrap();
+        // The launch line found no python3: Cellix came up on the terminal with no helper.
+        r.received(g, &osc("ready;0123456789abcdef0123456789abcdef"));
+        let said = r.pages_blocked().expect("no python3 is said");
+        assert!(said.contains("Linux") && said.contains("python3"), "{said}");
+        // A helper that carries ports says nothing; an older one says so.
+        for (word, blocked) in [("grid2", false), ("grid", true)] {
+            let mut r = fresh();
+            let (g, _) = launch(r.connect());
+            r.received(g, &osc("console"));
+            r.console_launch().unwrap();
+            r.received(
+                g,
+                &osc(&format!("{word};{}", r.challenge.as_deref().unwrap())),
+            );
+            r.identity = Some("0123456789abcdef0123456789abcdef".into());
+            // The workspace that launched the console runs over its helper as soon as it is
+            // greeted, as the terminal sets here: that is not a sibling's ignorance.
+            r.sharing = true;
+            assert_eq!(r.pages_blocked().is_some(), blocked, "{word}");
+            // One that joined a console another launched cannot know, and says nothing.
+            r.sibling = true;
+            assert_eq!(r.pages_blocked(), None, "{word} as a sibling");
+        }
+    }
+
+    #[test]
+    fn a_helper_that_says_grid2_carries_ports_and_an_older_one_still_draws_the_workspace() {
+        for (word, direct, ports) in [
+            ("share", false, false),
+            ("grid", true, false),
+            ("grid2", true, true),
+        ] {
+            let mut r = Recovery::new(
+                Profile::Vitrine {
+                    picker: false,
+                    machine: "Linux".into(),
+                    keepalive: 15,
+                    directory: "~".into(),
+                    theme: "dark".into(),
+                },
+                None,
+            );
+            let (g, _) = launch(r.connect());
+            r.received(g, &osc("console"));
+            r.console_launch().unwrap();
+            r.received(
+                g,
+                &osc(&format!("{word};{}", r.challenge.as_deref().unwrap())),
+            );
+            assert!(r.share_ready, "{word}");
+            assert_eq!((r.share_direct, r.share_ports), (direct, ports), "{word}");
+        }
     }
 
     #[test]

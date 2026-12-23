@@ -52,7 +52,12 @@ impl Session {
         }
         let job = crate::hold::job_beside(socket)
             .ok_or_else(|| invalid("session worktree unavailable"))?;
-        if job.member.as_ref() != Some(member) {
+        // Its role is a label, linked or not, never what makes it this worker (#198).
+        let unlabelled = |m: &crate::hold::Member| crate::hold::Member {
+            role: None,
+            ..m.clone()
+        };
+        if job.member.as_ref().map(unlabelled) != Some(unlabelled(member)) {
             return Err(invalid("native session membership changed"));
         }
         let pid = session

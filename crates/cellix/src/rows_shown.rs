@@ -24,6 +24,11 @@
 //! takes it. A window slow to acknowledge, or hidden, goes on reading the rows of the last
 //! frame it acknowledged; the server sends it no more than three frames meanwhile, and none of
 //! those is ever dropped here before it's shown.
+//!
+//! A window that can't be seen, covered by something of its own, behind another tab, hidden,
+//! minimised or unfocused, gives no row its time (`Draws::cover`, #185): every row starts its
+//! time again once the window is seen (`Draws::uncover`), so no button's time crosses a cover.
+//! What a surface took as read before keeps that of its own (a card's rows read).
 
 #![allow(
     dead_code,
@@ -47,7 +52,15 @@ pub(crate) struct Draws {
     /// Draws a server made a frame from, and draws it made none from (`made`).
     framed: VecDeque<u64>,
     unframed: VecDeque<u64>,
+    /// The spells the window couldn't be seen, oldest first, as (from, until): until is None
+    /// while it still can't (#185).
+    covered: VecDeque<(Instant, Option<Instant>)>,
+    /// The end of the newest spell no longer kept: no row's time starts before it.
+    floor: Option<Instant>,
 }
+
+/// How far off a row's time stands while its window can't be seen: it never stands by then.
+const UNSEEN: Duration = Duration::from_secs(10 * 365 * 24 * 60 * 60);
 
 impl Draws {
     /// A draw starts: its number. A window that shows what it draws (`on_ack` false) shows it
@@ -117,6 +130,51 @@ impl Draws {
         self.framed.contains(&number)
     }
 
+    /// The window can't be seen from `now`, covered, behind, hidden or unfocused (#185): no
+    /// row's time runs until it's seen again, and every row's starts again then. At once,
+    /// with or without a frame after it.
+    pub(crate) fn cover(&mut self, now: Instant) {
+        if self.is_covered() {
+            return;
+        }
+        self.covered.push_back((now, None));
+        while self.covered.len() > KEPT {
+            // Only the newest can still be open, so one forgotten has ended: nothing starts
+            // before that end, as nothing shown before it could (codex-106).
+            if let Some((_, Some(until))) = self.covered.pop_front() {
+                self.floor = Some(self.floor.map_or(until, |floor| floor.max(until)));
+            }
+        }
+    }
+
+    /// The window is seen again from `now`: the times its cover stopped start now.
+    pub(crate) fn uncover(&mut self, now: Instant) {
+        if let Some((_, until @ None)) = self.covered.back_mut() {
+            *until = Some(now);
+        }
+    }
+
+    /// Whether the window can't be seen now.
+    pub(crate) fn is_covered(&self) -> bool {
+        self.covered
+            .back()
+            .is_some_and(|(_, until)| until.is_none())
+    }
+
+    /// Since when a row the window has shown from `since` has stood where the person could
+    /// see it: from the end of the last cover after it was shown, and, while the window is
+    /// covered, never (claude-1, codex-106: no button's time crosses a cover).
+    pub(crate) fn seen_since(&self, since: Instant) -> Instant {
+        let mut since = self.floor.map_or(since, |floor| since.max(floor));
+        for (from, until) in &self.covered {
+            if until.is_some_and(|until| until <= since) {
+                continue;
+            }
+            since = until.unwrap_or(*from + UNSEEN);
+        }
+        since
+    }
+
     fn unframed(&self, number: u64) -> bool {
         self.unframed.contains(&number)
     }
@@ -137,7 +195,14 @@ pub(crate) struct RowsShown<K, B = ()> {
     shown: Vec<(Row<K, B>, Instant)>,
     /// The draw `shown` is from.
     shown_draw: u64,
+    /// For each row shown, the identities it showed before its own, newest first, each with
+    /// since when, for as long as the row stayed on the window: what a press may still count a
+    /// button's time from, where only another part of its row changed (claude-1).
+    earlier: Vec<(u16, Vec<(K, Instant)>)>,
 }
+
+/// How many identities a row remembers having shown before its own.
+const EARLIER_KEPT: usize = 8;
 
 impl<K, B> Default for RowsShown<K, B> {
     fn default() -> Self {
@@ -145,6 +210,7 @@ impl<K, B> Default for RowsShown<K, B> {
             drawn: Vec::new(),
             shown: Vec::new(),
             shown_draw: 0,
+            earlier: Vec::new(),
         }
     }
 }
@@ -196,21 +262,42 @@ impl<K: PartialEq + Clone, B: Copy> RowsShown<K, B> {
             let (number, rows) = self.drawn.remove(0);
             // A frame shown between without this surface took its rows away, whether or not
             // anything looked in the meantime.
-            let shown = if draws.shown_between(self.shown_draw, number) {
-                Vec::new()
+            let (shown, earlier) = if draws.shown_between(self.shown_draw, number) {
+                (Vec::new(), Vec::new())
             } else {
-                std::mem::take(&mut self.shown)
+                (
+                    std::mem::take(&mut self.shown),
+                    std::mem::take(&mut self.earlier),
+                )
             };
+            let before = |y: u16| {
+                (earlier.iter())
+                    .find(|(was_y, _)| *was_y == y)
+                    .map_or_else(Vec::new, |(_, list)| list.clone())
+            };
+            let mut kept = Vec::new();
             self.shown = rows
                 .into_iter()
                 .map(|(y, key, buttons)| {
-                    let since = shown
-                        .iter()
-                        .find(|((was_y, was, _), _)| *was_y == y && *was == key)
-                        .map_or(at, |(_, since)| *since);
+                    let same =
+                        (shown.iter()).find(|((was_y, was, _), _)| *was_y == y && *was == key);
+                    let other =
+                        (shown.iter()).find(|((was_y, was, _), _)| *was_y == y && *was != key);
+                    let (since, list) = match (same, other) {
+                        (Some((_, since)), _) => (*since, before(y)),
+                        (None, Some(((_, was, _), since))) => {
+                            let mut list = vec![(was.clone(), *since)];
+                            list.extend(before(y));
+                            list.truncate(EARLIER_KEPT);
+                            (at, list)
+                        }
+                        (None, None) => (at, Vec::new()),
+                    };
+                    kept.push((y, list));
                     ((y, key, buttons), since)
                 })
                 .collect();
+            self.earlier = kept;
             self.shown_draw = number;
         }
         // A draw shown since without this surface in it took its rows away: every draw still
@@ -218,6 +305,7 @@ impl<K: PartialEq + Clone, B: Copy> RowsShown<K, B> {
         let last = draws.last_shown_before(drawing);
         if last > self.shown_draw {
             self.shown.clear();
+            self.earlier.clear();
             self.shown_draw = last;
         }
     }
@@ -228,7 +316,7 @@ impl<K: PartialEq + Clone, B: Copy> RowsShown<K, B> {
         self.shown
             .iter()
             .find(|((row, ..), _)| *row == y)
-            .map(|((_, key, _), since)| (key, *since))
+            .map(|((_, key, _), since)| (key, draws.seen_since(*since)))
     }
 
     /// The button the window showed under column `x` of row `y`: which, the row's identity,
@@ -239,15 +327,34 @@ impl<K: PartialEq + Clone, B: Copy> RowsShown<K, B> {
         let (button, ..) = buttons
             .iter()
             .find(|(_, from, to)| (*from..*to).contains(&x))?;
-        Some((key, *button, *since))
+        Some((key, *button, draws.seen_since(*since)))
+    }
+
+    /// The identities row `y` showed before the one it shows, newest first, each with since
+    /// when, for as long as it stayed on the window.
+    pub(crate) fn before(&mut self, draws: &Draws, y: u16) -> Vec<(&K, Instant)> {
+        self.settle(draws, u64::MAX);
+        (self.earlier.iter())
+            .find(|(row, _)| *row == y)
+            .map_or_else(Vec::new, |(_, list)| {
+                list.iter()
+                    .map(|(k, t)| (k, draws.seen_since(*t)))
+                    .collect()
+            })
     }
 
     /// Every row the window shows, as (y, identity, since when).
-    #[cfg(test)]
     pub(crate) fn rows(&mut self, draws: &Draws) -> Vec<(u16, &K, Instant)> {
-        self.settle(draws, u64::MAX);
+        self.rows_before(draws, u64::MAX)
+    }
+
+    /// The same, asked while draw `drawing` is being drawn: it took no rows away, as its own
+    /// aren't in yet (#185's reading, which asks mid-draw).
+    pub(crate) fn rows_before(&mut self, draws: &Draws, drawing: u64) -> Vec<(u16, &K, Instant)> {
+        self.settle(draws, drawing);
         let rows = self.shown.iter();
-        rows.map(|((y, key, _), since)| (*y, key, *since)).collect()
+        rows.map(|((y, key, _), since)| (*y, key, draws.seen_since(*since)))
+            .collect()
     }
 }
 
@@ -262,6 +369,66 @@ mod tests {
     use super::*;
 
     const ARM: Duration = Duration::from_millis(300);
+
+    /// A row seen 100 ms, then covered 10 s: shown again it hasn't stood, and starts its time
+    /// then, as does one that had stood before the cover, and one that came while covered;
+    /// while covered, none stands (#185, codex-106).
+    #[test]
+    fn a_cover_restarts_every_row_s_time() {
+        let start = Instant::now();
+        let mut draws = Draws::default();
+        let mut rows: RowsShown<&str> = RowsShown::default();
+        draws.begin(false, start);
+        rows.drew(&draws, vec![(3, "stood")]);
+        let seen = start + ARM;
+        draws.begin(false, seen);
+        rows.drew(&draws, vec![(3, "stood"), (5, "glanced")]);
+        let covered = seen + Duration::from_millis(100);
+        assert!(stood(start, covered, ARM), "it had stood");
+        draws.cover(covered);
+        let late = covered + Duration::from_secs(10);
+        draws.begin(false, late);
+        rows.drew(&draws, vec![(3, "stood"), (5, "glanced"), (7, "came")]);
+        for y in [3, 5, 7] {
+            let (_, since) = rows.at(&draws, y).unwrap();
+            assert!(
+                !stood(since, late + ARM * 100, ARM),
+                "row {y} while covered"
+            );
+        }
+        let back = late + Duration::from_secs(1);
+        draws.uncover(back);
+        for y in [3, 5, 7] {
+            assert_eq!(rows.at(&draws, y).map(|(_, s)| s), Some(back), "row {y}");
+        }
+        assert!(!stood(back, back, ARM) && stood(back, back + ARM, ARM));
+        assert!(!draws.is_covered());
+    }
+
+    /// A row first shown under a long cover, then 70 short ones with a glimpse under its time
+    /// between each: more than the covers kept, and still it has stood only from the last
+    /// (codex-106).
+    #[test]
+    fn a_row_never_gets_a_start_from_before_a_forgotten_cover() {
+        let start = Instant::now();
+        let mut draws = Draws::default();
+        let mut rows: RowsShown<&str> = RowsShown::default();
+        draws.cover(start);
+        draws.begin(false, start);
+        rows.drew(&draws, vec![(3, "row")]);
+        let mut at = start + Duration::from_secs(10);
+        draws.uncover(at);
+        for _ in 0..70 {
+            at += ARM / 2;
+            draws.cover(at);
+            at += Duration::from_millis(10);
+            draws.uncover(at);
+            draws.begin(false, at);
+            rows.drew(&draws, vec![(3, "row")]);
+        }
+        assert_eq!(rows.at(&draws, 3).map(|(_, s)| s), Some(at));
+        assert!(!stood(at, at + ARM / 2, ARM));
+    }
 
     /// A window this process draws shows each draw at once; a row keeps its time while its
     /// identity stays, and starts again when another moves under it.

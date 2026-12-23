@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use cellix_input::{Key as InputKey, KeyEvent};
-use cellix_render::{Bounds, Font, Grid, Icon, Measure, Rect, Rgb, Style};
+use cellix_render::{Bounds, Grid, Icon, Measure, Rect};
 use cellix_wire::compass::{Press, Since};
 use cellix_wire::state::{Action, COMPASS};
 use cellix_wire::{ClientMsg, Input, MouseKind, WireCommand};
@@ -18,18 +18,8 @@ use super::{Hit, Layout, Out, Window};
 use crate::compass::view::{self, Around, Hit as Pressed, Page, Side, View};
 use crate::compass::{Source, press};
 use crate::look::Look;
-use crate::measures::{status_chip, status_icon};
 use crate::tabs;
 
-/// The width from which the button says its name beside its mark, as the frame route's does.
-const WORDS_FROM: u16 = 100;
-/// The status row's words' size, as the frame route sets its items.
-const STATUS_FONT: Font = Font {
-    mono: false,
-    bold: false,
-    italic: false,
-    size: 90,
-};
 /// Rows the wheel moves the page a step.
 const WHEEL_ROWS: u16 = 3;
 
@@ -82,19 +72,6 @@ fn within(rect: Rect, area: Rect) -> Option<Rect> {
     (x < right && y < bottom).then(|| Rect::new(x, y, right - x, bottom - y))
 }
 
-/// What the status row's button says after its mark: its name where there's room, and how
-/// many things need the person.
-fn button_words(compass: &dyn Source, width: u16) -> (Option<&'static str>, Option<String>) {
-    let wide = width >= WORDS_FROM;
-    let n = compass.needs_count();
-    let needs = (n > 0).then(|| match (wide, n) {
-        (false, n) => n.to_string(),
-        (true, 1) => "1 needs you".to_string(),
-        (true, n) => format!("{n} need you"),
-    });
-    (wide.then_some("Compass"), needs)
-}
-
 /// A press's message for the server's Compass.
 pub(super) fn act(window: &mut Window, press: Press) -> Out {
     window.serial += 1;
@@ -137,94 +114,6 @@ impl Window {
         vec![Out::Send(ClientMsg::Command(WireCommand::ShowCompass(
             false,
         )))]
-    }
-
-    /// The columns the status row's button takes at its right end, before the workspace
-    /// chips: none where the server doesn't send Compass.
-    pub(super) fn compass_button_width(&self, replica: &Replica, measure: &dyn Measure) -> u16 {
-        let Some(compass) = replica.compass.as_ref() else {
-            return 0;
-        };
-        let span = |words: &str| measure.width(words, STATUS_FONT).ceil() as u16;
-        let (name, needs) = button_words(compass, self.size.0);
-        let mut width = 2 + 1;
-        if let Some(name) = name {
-            width += span(name) + 1;
-        }
-        if let Some(needs) = &needs {
-            width += 2 + span(needs) + 1;
-        }
-        width
-    }
-
-    /// Draws the status row's button ending at `end`, `width` wide, lit while the page shows
-    /// or the pointer is over it, as the frame route's Compass item is.
-    pub(super) fn draw_compass_button(
-        &mut self,
-        look: Look,
-        replica: &Replica,
-        (end, width, y): (u16, u16, u16),
-        grid: &mut Grid,
-    ) {
-        let Some(compass) = replica.compass.as_ref() else {
-            return;
-        };
-        let theme = look.theme;
-        let at = end.saturating_sub(width);
-        let bar = theme.status;
-        let hovered = (self.hover).is_some_and(|h| h.1 == y && h.0 >= at && h.0 < end);
-        let showing = self.compass.is_open();
-        let (name, needs) = button_words(compass, self.size.0);
-        let (top, bottom) = if needs.is_some() && crate::measures::roomy(look.measure) {
-            (0.09, 0.91)
-        } else {
-            status_chip(look.measure)
-        };
-        let chip = Bounds::cells(
-            f32::from(at) + 0.4,
-            f32::from(y) + top,
-            f32::from(width) - 0.8,
-            bottom - top,
-        );
-        let fill: Option<Rgb> = if showing {
-            Some(theme.tint)
-        } else if hovered {
-            Some(theme.row_hover)
-        } else {
-            None
-        };
-        if let Some(fill) = fill {
-            grid.panel(chip, 22, Some(fill), None);
-        }
-        let color = if hovered || showing {
-            theme.text.fg
-        } else {
-            bar.fg
-        };
-        let style = Style { fg: color, ..bar };
-        let icon = status_icon(look.measure);
-        let middle = f32::from(at) + 1.0 + 0.6;
-        let level = f32::from(y) + (top + bottom) / 2.0;
-        grid.glyph(f32::from(at) + 1.0, y, Icon::Compass, color, "◈", bar);
-        if let Some(cellix_render::Paint::Icon { bounds, .. }) = grid.paint.last_mut() {
-            *bounds = Bounds::cells(middle - icon, level - icon / 2.0, icon * 2.0, icon);
-        }
-        let (mut x, mut cell) = (f32::from(at + 3), at + 3);
-        if let Some(name) = name {
-            cell = grid.label_at(x, cell, y, name, style, end, STATUS_FONT.size) + 1;
-            x += look.measure.width(name, STATUS_FONT) + 0.7;
-        }
-        if let Some(needs) = needs {
-            let spin = crate::measures::WAIT_SPIN;
-            grid.dot_in((x - 0.3, cell), y, spin, theme.attention, bar);
-            let said = Style {
-                fg: theme.attention,
-                ..bar
-            };
-            grid.label_at(x + 1.2, cell + 2, y, &needs, said, end, STATUS_FONT.size);
-        }
-        self.hits
-            .push((Rect::new(at, y, end - at, 1), Hit::CompassButton));
     }
 
     /// The page's area: where the panes are, side by side.

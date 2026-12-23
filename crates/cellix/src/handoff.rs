@@ -243,6 +243,23 @@ pub struct Carried {
     pub len: u64,
 }
 
+/// Why what was sent to another machine didn't start there, as far as can be told.
+#[derive(Debug)]
+pub enum Unsent {
+    /// Nothing started: the far side said so, or nothing reached it.
+    Refused(String),
+    /// Its answer never came: it may have started there all the same (9502151b review, 5).
+    Lost(String),
+}
+
+impl std::fmt::Display for Unsent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Refused(why) | Self::Lost(why) => f.write_str(why),
+        }
+    }
+}
+
 /// What the other side says came of it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -263,12 +280,34 @@ pub struct Answer {
     pub reference: String,
     /// The conversation that came, for the agent to be started on here.
     pub resume: String,
+    /// Nothing is known to have started, though its program may have run, as where its host
+    /// didn't answer in time: the side that sent it takes that as an answer that never came,
+    /// never as a refusal (Codex's 68ef337a review, 3). An older Cellix never says it.
+    pub may_run: bool,
+    /// Nothing was started: what it says is a refusal for sure. A Cellix from before this
+    /// never says it, though one from before `may_run` could start an agent and still answer
+    /// that it didn't, so what it refuses is taken as an answer that never came (Codex's
+    /// 0efc280e review, 6). That costs only a look there before resuming here.
+    pub none_started: bool,
 }
 
 impl Answer {
+    /// What's said where `name` couldn't start here, with `error`: whether its program may
+    /// have run all the same (`hold::launched`) too.
+    pub(crate) fn not_started(name: &str, error: &io::Error) -> Self {
+        let may_run = crate::hold::launched(error);
+        Self {
+            may_run,
+            none_started: !may_run,
+            ..Self::failed(format!("{name} couldn't start here: {error}."))
+        }
+    }
+
+    /// A refusal, where nothing was started.
     fn failed(error: impl Into<String>) -> Self {
         Self {
             error: error.into(),
+            none_started: true,
             ..Self::default()
         }
     }
@@ -681,7 +720,7 @@ pub fn receive_with(header: Header, input: &mut impl Read, folder: Option<&Path>
             notes,
             ..Answer::default()
         },
-        Err(e) => Answer::failed(format!("{} couldn't start here: {e}.", header.name)),
+        Err(e) => Answer::not_started(&header.name, &e),
     }
 }
 
@@ -746,6 +785,9 @@ fn start_here(
             parent: None,
             outlive: false,
             away: None,
+            role: None,
+            parent_key: None,
+            formerly: Vec::new(),
         }),
     };
     let sessions = crate::hold::folder_of(root);
@@ -829,13 +871,22 @@ impl Link {
         args: &[&str],
         feed: impl FnOnce(&mut dyn Write) -> io::Result<()> + Send + 'static,
     ) -> Result<Answer, String> {
+        self.asked(args, feed).map_err(|unsent| unsent.to_string())
+    }
+
+    /// `ask`, telling a far side that said nothing started from one whose answer never came.
+    fn asked(
+        &self,
+        args: &[&str],
+        feed: impl FnOnce(&mut dyn Write) -> io::Result<()> + Send + 'static,
+    ) -> Result<Answer, Unsent> {
         let mut child = self
             .batch(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| format!("Couldn't run ssh: {e}"))?;
+            .map_err(|e| Unsent::Refused(format!("Couldn't run ssh: {e}")))?;
         let mut stdin = child.stdin.take();
         // Fed apart, so a far side that answers early, as it does when the folder isn't there,
         // is read while what it no longer wants is still being written.
@@ -846,7 +897,7 @@ impl Link {
         });
         let output = child
             .wait_with_output()
-            .map_err(|e| format!("ssh failed: {e}"))?;
+            .map_err(|e| Unsent::Lost(format!("ssh failed: {e}")))?;
         let _ = writer.join();
         let stdout = String::from_utf8_lossy(&output.stdout);
         let answer = stdout
@@ -855,20 +906,20 @@ impl Link {
             .find_map(|line| line.strip_prefix(MARK))
             .and_then(|json| serde_json::from_str::<Answer>(json).ok());
         match answer {
-            Some(answer) if answer.ok => Ok(answer),
-            Some(answer) => Err(format!("On {}: {}", self.machine.name, answer.error)),
-            None => Err(self.failure(
+            Some(answer) => judged(&self.machine.name, answer),
+            // What was sent may have started something there all the same.
+            None => Err(Unsent::Lost(self.failure(
                 output.status.code(),
                 &String::from_utf8_lossy(&output.stderr),
-            )),
+            ))),
         }
     }
 
     /// Sends `header` and the files after it, and gives what came of it there.
-    pub fn send(&self, header: &Header, files: &[PathBuf]) -> Result<Answer, String> {
-        let line = serde_json::to_string(header).map_err(|e| e.to_string())?;
+    pub fn send(&self, header: &Header, files: &[PathBuf]) -> Result<Answer, Unsent> {
+        let line = serde_json::to_string(header).map_err(|e| Unsent::Refused(e.to_string()))?;
         let files = files.to_vec();
-        self.ask(&["handoff", "receive"], move |stdin| {
+        self.asked(&["handoff", "receive"], move |stdin| {
             stdin.write_all(line.as_bytes())?;
             stdin.write_all(b"\n")?;
             for file in files {
@@ -1116,6 +1167,8 @@ pub fn take_here(socket: &Path, out: &mut impl Write) -> io::Result<()> {
     let fail = |out: &mut dyn Write, why: String| -> io::Result<()> {
         writeln!(out, "{}", Answer::failed(why).line())
     };
+    // Read on the person's own machine, where "here" is theirs: this one goes by its name.
+    let here = crate::app::machine_name();
     let Some(job) = crate::hold::job_beside(socket) else {
         return fail(out, "That agent isn't running here any more.".into());
     };
@@ -1148,8 +1201,21 @@ pub fn take_here(socket: &Path, out: &mut impl Write) -> io::Result<()> {
         .filter(|p| p.is_file())
         .or_else(|| crate::transcript::find(&job.name, &session));
     let base = agent_home(&program, &home).unwrap_or_default();
-    // It stops first, so what it last said is in the transcript that goes, and only once it's
-    // seen to end, by the connection it was told on closing: one that couldn't be reached was
+    // One take of it at a time, from this machine or another, held until its conversation has
+    // gone: two each stopped it, and each sent it (Codex's 68ef337a review, 4).
+    #[cfg(unix)]
+    let Some(_taking) = crate::hold::claim_move(socket) else {
+        return fail(
+            out,
+            format!(
+                "{} is already moving, so it stays on {here} and didn't move again.",
+                job.name
+            ),
+        );
+    };
+    // It stops first, so what it last said is in the transcript that goes, and only once its
+    // host says it ended, on the connection it was told on: one that only lets that go, as a
+    // host does a viewer it drops, may still run (9502151b review, 3). One that couldn't be reached was
     // never told, and ran on here while it started again there (972979ce review, 4). What an
     // earlier Cellix left running stops only as the person closes its tab here.
     #[cfg(unix)]
@@ -1161,8 +1227,8 @@ pub fn take_here(socket: &Path, out: &mut impl Write) -> io::Result<()> {
                 return fail(
                     out,
                     format!(
-                        "Cellix couldn't reach {name}'s host here ({e}), so it goes on here and \
-                         didn't move."
+                        "Cellix couldn't reach {name}'s host on {here} ({e}), so it goes on \
+                         there and didn't move."
                     ),
                 );
             }
@@ -1171,8 +1237,8 @@ pub fn take_here(socket: &Path, out: &mut impl Write) -> io::Result<()> {
             return fail(
                 out,
                 format!(
-                    "{name} was left running by an earlier Cellix, so only closing its tab here \
-                     stops it, and it can't move."
+                    "{name} was left running by an earlier Cellix, so only closing its tab on \
+                     {here} stops it, and it can't move."
                 ),
             );
         }
@@ -1183,7 +1249,7 @@ pub fn take_here(socket: &Path, out: &mut impl Write) -> io::Result<()> {
         }) {
             return fail(
                 out,
-                format!("Cellix couldn't hear {name}'s host here ({e}), so it didn't move."),
+                format!("Cellix couldn't hear {name}'s host on {here} ({e}), so it didn't move."),
             );
         }
         held.kill();
@@ -1193,7 +1259,19 @@ pub fn take_here(socket: &Path, out: &mut impl Write) -> io::Result<()> {
         {
             return fail(
                 out,
-                format!("{name} didn't end here when told to, so it goes on here and didn't move."),
+                format!(
+                    "{name} didn't end on {here} when told to, so it may still run there, or \
+                     end a moment later, and didn't move."
+                ),
+            );
+        }
+        if !held.program_ended() {
+            return fail(
+                out,
+                format!(
+                    "{name}'s host on {here} let Cellix go without saying it ended, so it may \
+                     still run there and didn't move."
+                ),
             );
         }
     }
@@ -1364,6 +1442,19 @@ pub fn header(root: &Path, home: Option<&Path>, program: &str, size: (u16, u16))
     }
 }
 
+/// What the answer from `machine` comes to: started, refused, or, where it doesn't say for sure
+/// that nothing started there, as an answer that never came (Codex's 0efc280e review, 6).
+fn judged(machine: &str, answer: Answer) -> Result<Answer, Unsent> {
+    let said = format!("On {machine}: {}", answer.error);
+    if answer.ok {
+        Ok(answer)
+    } else if answer.none_started && !answer.may_run {
+        Err(Unsent::Refused(said))
+    } else {
+        Err(Unsent::Lost(said))
+    }
+}
+
 /// What a tab here keeps of an agent started there, from the answer that said it started.
 pub fn away_of(link: &Link, program: &str, answer: &Answer) -> crate::hold::Away {
     crate::hold::Away {
@@ -1408,6 +1499,42 @@ pub fn plan_author(root: &Path) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    /// A start whose host failed once its program may have run says so, as its own: the side
+    /// that sent it then never takes it as refused (Codex's 68ef337a review, 3), nor an answer
+    /// that doesn't say for sure that nothing started (Codex's 0efc280e review, 6).
+    #[test]
+    #[cfg(unix)]
+    fn a_start_that_may_have_run_answers_so() {
+        let may = super::Answer::not_started(
+            "Codex",
+            &crate::hold::launched_for_test("its host didn't start in 20 s"),
+        );
+        assert!(!may.ok && may.may_run, "{may:?}");
+        assert!(
+            may.error.starts_with("Codex couldn't start here"),
+            "{may:?}"
+        );
+        let not = super::Answer::not_started("Codex", &std::io::Error::other("no such program"));
+        assert!(!not.ok && !not.may_run, "{not:?}");
+        // What the sender makes of each, and of a refusal from a Cellix from before either
+        // word, which could start an agent and still answer that it didn't: that's taken as an
+        // answer that never came, never as a refusal (Codex's 0efc280e review, 6).
+        use super::{Answer, Unsent};
+        let lost = |result: Result<Answer, Unsent>| matches!(result, Err(Unsent::Lost(_)));
+        let refused = |result: Result<Answer, Unsent>| matches!(result, Err(Unsent::Refused(_)));
+        assert!(lost(super::judged("Build box", may)));
+        assert!(refused(super::judged("Build box", not)));
+        let older: Answer =
+            serde_json::from_str(r#"{"ok":false,"error":"Codex couldn't start here: timed out."}"#)
+                .unwrap();
+        assert!(
+            lost(super::judged("Build box", older)),
+            "an older Cellix's refusal was taken as sure"
+        );
+        let started: Answer = serde_json::from_str(r#"{"ok":true,"socket":"/s"}"#).unwrap();
+        assert!(super::judged("Build box", started).is_ok());
+    }
+
     /// The far side of Move to This Machine sends the conversation only once its agent is seen
     /// to end there: one whose host couldn't be reached went on all the same, and ran on there
     /// while it started again here (972979ce review, 4).
@@ -1434,6 +1561,70 @@ mod tests {
         assert!(
             said.contains("\"ok\":false") && said.contains("didn't move"),
             "its conversation went though it ran on here: {said}"
+        );
+
+        // A host that ends as it's told, saying its program ended where `said`, or only lets
+        // this connection go, as a host that dropped its viewer (9502151b review, 3).
+        let host = |said: bool| {
+            use std::io::{Read, Write};
+            let _ = std::fs::remove_file(folder.join("1-1.sock"));
+            let listener = std::os::unix::net::UnixListener::bind(folder.join("1-1.sock")).unwrap();
+            std::thread::spawn(move || {
+                for mut stream in listener.incoming().flatten() {
+                    std::thread::spawn(move || {
+                        let token = b"0123456789abcdef0123456789abcdef";
+                        let mut frame = vec![b'n', 0, 0, 0, token.len() as u8];
+                        frame.extend(token);
+                        let _ = stream.write_all(&frame);
+                        let (mut heard, mut buffer) = (Vec::<u8>::new(), [0; 256]);
+                        while let Ok(read) = stream.read(&mut buffer) {
+                            if read == 0 {
+                                return;
+                            }
+                            heard.extend(&buffer[..read]);
+                            if heard.windows(5).any(|f| f == b"k\0\0\0\0") {
+                                if said {
+                                    let _ = stream.write_all(&[b'x', 0, 0, 0, 0]);
+                                }
+                                return;
+                            }
+                        }
+                    });
+                }
+            });
+        };
+        host(false);
+        let mut out = Vec::new();
+        super::take_here(&folder.join("1-1.sock"), &mut out).unwrap();
+        let said = String::from_utf8_lossy(&out);
+        assert!(
+            said.contains("\"ok\":false") && said.contains("may still run"),
+            "its conversation went though only its connection went: {said}"
+        );
+        host(true);
+        // Another take of it under way: this one stops nothing and sends nothing. Both
+        // stopped it before, and both sent its conversation (Codex's 68ef337a review, 4).
+        let first = crate::hold::claim_move(&folder.join("1-1.sock")).expect("the first take");
+        let mut out = Vec::new();
+        super::take_here(&folder.join("1-1.sock"), &mut out).unwrap();
+        let said = String::from_utf8_lossy(&out);
+        assert!(
+            said.contains("\"ok\":false") && said.contains("already moving"),
+            "two takes of one agent went on at once: {said}"
+        );
+        // Read on the person's own machine, its words name this one, not "here" (#137, B).
+        let here = crate::app::machine_name();
+        assert!(
+            said.contains(&format!("stays on {here}")),
+            "the words don't say which machine: {said}"
+        );
+        drop(first);
+        let mut out = Vec::new();
+        super::take_here(&folder.join("1-1.sock"), &mut out).unwrap();
+        let said = String::from_utf8_lossy(&out);
+        assert!(
+            !said.contains("\"ok\":false"),
+            "it didn't go though its end was said: {said}"
         );
     }
 

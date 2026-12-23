@@ -82,7 +82,16 @@ fails on one that isn't.
 packaged Desktop through what a person checked by hand: Force Quit and Cmd+Q with an agent
 running, the terminal-browser socket with two windows, Desktop's Keep Running and reopening,
 and a divider drag. It opens windows, so it runs only when asked, needs the screen unlocked,
-and writes `target/hand/report.txt`. `harness/x scenes` pictures Desktop's own surfaces.
+and writes `target/hand/report.txt`. `harness/x scenes` pictures Desktop's own surfaces, each
+in a window of its own, so it needs the person's yes. `harness/x scenes-linux SCENE...` takes
+them in the Linux container on a virtual screen instead, with no window here and no yes: the
+index's tree, or `CELLIX_SCENES_TREE`'s, as `target/desktop-scenes/desktop-<scene>-linux.png`,
+then the air check. Compare them with Linux pictures only: Desktop draws its own window buttons there.
+`harness/x windows-check [revision]` compiles the workspace and Desktop, tests included, for
+Windows in the Linux container, since this Mac can't, and Windows breaks otherwise show only on
+GitHub after a push. Run it on the final tree and on the release's. It compiles only and runs
+nothing, and it builds for `x86_64-pc-windows-gnu`, not msvc as CI and the release do: a green
+there is no more than that.
 
 **The air rule is measured.** The tour, and `harness/x scenes`, end with `harness/x air`, which
 finds words and icons closer than 8 px to a line or edge and fails on any that is new or

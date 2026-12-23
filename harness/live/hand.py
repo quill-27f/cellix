@@ -19,6 +19,9 @@ lands in them, so this runs only when asked (`harness/x hand`), through the guar
                           and Cmd+click open the file it names, a right press gives the menu; in
                           Desktop's shell panel Cmd+click opens a path:line at its line
 
+    desktop-loading-line    a page whose server stalls half way: the address field's loading line
+                          stays inside its straight part, with a picture (0.39.2); and a
+                          new empty tab shows Reload, no line
     desktop-extension-link  the browser's Extensions panel beside a workspace: a click in "Paste an
                           extension link", typing, Cmd+V and Enter land in the box, and after
                           Escape a typed letter reaches the workspace's file (0.39.2)
@@ -32,12 +35,12 @@ macOS lets a process drive another app only if the person trusts it (Accessibili
 Recording for pictures). When this one isn't trusted it runs itself again in a Ghostty window
 of its own, which is, where the person has given Ghostty those rights, and reports from there.
 """
-import json, os, random, shutil, signal, socket, subprocess, sys, tempfile, time
+import json, os, random, re, shutil, signal, socket, subprocess, sys, tempfile, time
 
 here = os.path.dirname(os.path.abspath(__file__))
 GHOSTTY = "/Applications/Ghostty.app"
 CHECKS = ["ghostty-force-quit", "ghostty-quit", "browser-socket", "desktop-keep-running", "desktop-drag",
-          "desktop-pointer", "desktop-extension-link"]
+          "desktop-pointer", "desktop-loading-line", "desktop-extension-link"]
 
 
 def usage():
@@ -75,7 +78,22 @@ if not os.path.exists(DRIVE) or os.path.getmtime(DRIVE) < os.path.getmtime(sourc
         sys.exit(3)
 
 
+# A check that types or presses sets this to the app's pid: every key, typed word, click and drag
+# then first makes sure that app is in front, and the check stops, rather than send it to
+# another app, when it isn't.
+holding = None
+
+
 def drive(*words, check=True):
+    if holding and words and words[0] in ("key", "type", "click", "drag", "press", "move"):
+        ahead = subprocess.run([DRIVE, "frontmost"], capture_output=True, text=True).stdout.strip()
+        if ahead != str(holding):
+            subprocess.run([DRIVE, "front", str(holding)], capture_output=True, text=True)
+            time.sleep(0.4)
+            ahead = subprocess.run([DRIVE, "frontmost"], capture_output=True, text=True).stdout.strip()
+        if ahead != str(holding):
+            raise Failure(f"stopped before `{words[0]}`: another app (pid {ahead}) is in front of "
+                          f"the one under test (pid {holding}), so nothing was sent")
     done = subprocess.run([DRIVE, *map(str, words)], capture_output=True, text=True, timeout=60)
     if check and done.returncode:
         raise Failure(f"drive {' '.join(map(str, words))}: {done.stderr.strip()}")
@@ -100,7 +118,7 @@ def alive(pid):
 
 
 ax, post, capture = (w == "true" for w in drive("trusted").split())
-if not (ax and post) and not inside:
+if not (ax and post) and not inside and "--trial" not in flags:
     # Run again where macOS trusts the hands: a Ghostty window, which hands its rights on.
     report = f"{out}/report.txt"
     if os.path.exists(report):
@@ -584,7 +602,77 @@ def desktop_pointer():
         s.close()
 
 
+def desktop_loading_line():
+    global holding
+    need_hands()
+    if not capture:
+        raise NotRun("needs Screen Recording for the terminal this runs in, to picture the page")
+    import socket as sk, threading
+    server = sk.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(4)
+    port = server.getsockname()[1]
+    stop = threading.Event()
+
+    def serve():
+        # A page that never finishes: the headers and the first words, then silence.
+        server.settimeout(0.5)
+        while not stop.is_set():
+            try:
+                conn, _ = server.accept()
+            except OSError:
+                continue
+            try:
+                conn.recv(4096)
+                body = b"<title>Half loaded</title><h1>Half loaded</h1>" + b"<p>words</p>" * 40
+                conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nTransfer-Encoding: chunked\r\n\r\n"
+                             + b"%x\r\n" % len(body) + body + b"\r\n")
+                stop.wait(40)
+            except OSError:
+                pass
+            finally:
+                conn.close()
+
+    threading.Thread(target=serve, daemon=True).start()
+    s = Scratch("desktop-loading-line")
+    bundled = cellix if os.path.isfile(desktop_app) else f"{desktop_app}/Contents/MacOS/cellix"
+    try:
+        desktop_config(s, ["Loading check"])
+        pid = s.desktop()
+        drive("window", pid)
+        holding = pid
+        for said in range(60):
+            found = [l for l in drive("read", pid).splitlines() if "Loading check" in l]
+            if found:
+                box, words = found[0].split("|", 1)
+                x, y, w, h = map(float, box.split())
+                drive("front", pid)
+                drive("click", x + w * (words.index("Loading check") + 6) / len(words), y + h / 2)
+                break
+            time.sleep(0.5)
+        else:
+            raise Failure("no row for the workspace")
+        s.window_up(binary=bundled)
+        drive("key", pid, "cmd+shift+b")
+        time.sleep(2.0)
+        s.shot(pid, "empty-tab")
+        drive("type", pid, f"http://127.0.0.1:{port}/")
+        drive("key", pid, "return")
+        time.sleep(3.0)
+        s.shot(pid, "half-loaded")
+        ask_quit(pid, "Stop and Quit")
+        drive("press", pid, "Stop and Quit")
+        return f"pictures empty-tab and half-loaded in {out}; look at the address field's foot"
+    finally:
+        holding = None
+        stop.set()
+        server.close()
+        s.close()
+
+
 def desktop_extension_link():
+    global holding
+    clip = None
     need_hands()
     if not capture:
         raise NotRun("needs Screen Recording for the terminal this runs in, to read Cellix's words")
@@ -594,6 +682,9 @@ def desktop_extension_link():
         desktop_config(s, ["Link check"])
         pid = s.desktop()
         drive("window", pid)
+        holding = pid
+        # The person's clipboard comes back whatever happens: this check pastes.
+        clip = subprocess.run(["pbpaste"], capture_output=True).stdout
 
         def word(text):
             for said in drive("read", pid).splitlines():
@@ -648,6 +739,9 @@ def desktop_extension_link():
         drive("press", pid, "Stop and Quit")
         return "the link box took a click, typing, a paste and Enter; after Escape a letter reached the file"
     finally:
+        holding = None
+        if clip is not None:
+            subprocess.run(["pbcopy"], input=clip)
         s.close()
 
 
@@ -658,8 +752,58 @@ RUN = {
     "desktop-keep-running": desktop_keep_running,
     "desktop-drag": desktop_drag,
     "desktop-pointer": desktop_pointer,
+    "desktop-loading-line": desktop_loading_line,
     "desktop-extension-link": desktop_extension_link,
 }
+
+def trial():
+    """--trial: everything a check uses, proved without a window, a key or a click: each key it
+    will send is one drive knows, the helpers exist, a scratch home and a local server come up
+    and go down, and the Desktop and Cellix to be run are there."""
+    problems = []
+    source = open(__file__).read()
+    keys = sorted(set(re.findall(r'drive\("key", pid, "([^"]+)"\)', source)))
+    for k in keys:
+        done = subprocess.run([DRIVE, "keycheck", k], capture_output=True, text=True)
+        log(f"trial: key {k}: {'ok' if done.returncode == 0 else done.stderr.strip()}")
+        if done.returncode:
+            problems.append(f"key {k}: {done.stderr.strip()}")
+    for tool in ("pbcopy", "pbpaste", "osascript", "pgrep"):
+        if not shutil.which(tool):
+            problems.append(f"no {tool}")
+    for path in (cellix, desktop_app if os.path.isfile(desktop_app) else f"{desktop_app}/Contents/MacOS/cellix"):
+        if not os.path.exists(path):
+            problems.append(f"missing {path}")
+    for what in ("frontmost", "trusted", "locked"):
+        done = subprocess.run([DRIVE, what], capture_output=True, text=True)
+        log(f"trial: drive {what}: {done.stdout.strip() or done.stderr.strip()}")
+        if done.returncode:
+            problems.append(f"drive {what} failed")
+    s = Scratch("trial")
+    try:
+        config = desktop_config(s, ["Trial check"])
+        json.load(open(config))
+        import socket as sk
+        server = sk.socket()
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        client = sk.create_connection(server.getsockname(), timeout=2)
+        client.close()
+        server.close()
+    except Exception as e:
+        problems.append(f"scratch or server: {type(e).__name__}: {e}")
+    finally:
+        s.close()
+    if os.path.exists(s.root):
+        problems.append(f"the scratch folder {s.root} wasn't removed")
+    log("trial: " + ("no problems" if not problems else "; ".join(problems)))
+    with open(f"{out}/report.txt", "w") as f:
+        f.write("trial: " + ("ok" if not problems else "FAILED " + "; ".join(problems)) + "\n")
+    return 1 if problems else 0
+
+
+if "--trial" in flags:
+    sys.exit(trial())
 
 lines = []
 log(f"hand: {cellix} ({subprocess.run([cellix, '--version'], capture_output=True, text=True).stdout.strip()}), "

@@ -123,6 +123,9 @@ pub enum Action {
     RemoveTodo(String),
     /// Gives a to-do, or a recommendation that becomes one, to an agent: Give's ▾.
     Give(crate::give::Giving, crate::give::GiveTo),
+    /// Makes the agent in the side pane's tab with this serial the harness's role with this
+    /// file name: Link an agent…'s menu on Manage harness (#198).
+    LinkRole(String, u64),
     /// Says who answers for the to-do in the dialog under the menu: you, or an agent's tab.
     TodoOwner(String),
     /// Opens the transcript of the agent in a tab of the side pane.
@@ -131,6 +134,14 @@ pub enum Action {
     CloseSession(SessionOf),
     /// Asks for a name for a tab of the side pane.
     RenameSession(SessionOf),
+    /// Opens an agent where it can be read and typed to, as a press on its row does.
+    OpenAgent(SessionOf),
+    /// Gives an agent a tab of its own and brings it to the front.
+    OpenAgentInTab(SessionOf),
+    /// Takes an agent's tab away while it runs on: its row in Agents brings it back.
+    SendToBackground(SessionOf),
+    /// Asks before stopping an agent.
+    StopSession(SessionOf),
     PlaceSession(SessionOf, usize, Option<bool>),
     /// Brings a tab of the side pane to the front, from the list of every tab.
     PaneTab(crate::dock::PaneTab),

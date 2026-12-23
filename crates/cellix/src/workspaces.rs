@@ -162,6 +162,15 @@ struct Span {
     end: f32,
 }
 
+/// An Allow or Deny as the layer drew it, for its clock (#172).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct AnswerButton {
+    row: crate::above::Row,
+    answer: crate::above::Answering,
+    rect: Rect,
+    link: u64,
+}
+
 pub struct Workspaces {
     pub list: Vec<Workspace>,
     pub active: usize,
@@ -205,6 +214,16 @@ pub struct Workspaces {
     /// the row the person saw there (`crate::rows_shown`, claude-5 for 0.39.2).
     layer_draws: std::cell::RefCell<crate::rows_shown::Draws>,
     layer_rows: std::cell::RefCell<crate::rows_shown::RowsShown<crate::above::Line>>,
+    /// Each Allow and Deny the layer last drew.
+    answer_drawn: std::cell::RefCell<Vec<AnswerButton>>,
+    /// What came of the last row's answer pressed here, where it didn't answer, shown in the
+    /// layer while it's up, whichever workspace answered (codex-106 on 6aaa16f3, 6 and 7).
+    answer_note: Option<&'static str>,
+    /// Each Allow and Deny presented, and since when it stood seen, as a dialog's time is
+    /// kept (`Shown`, #138): known by its row and what it was drawn from, where it stood and
+    /// the link its workspace is on, so one that came, moved or changed starts again (#172;
+    /// codex-106).
+    answer_buttons: Vec<(AnswerButton, crate::shown::Shown<()>)>,
 }
 
 /// How often a workspace whose folder another Cellix took looks to take it back.
@@ -221,7 +240,7 @@ enum LayoutRow {
     Agents,
     Group(usize),
     /// An agent of a workspace, and how deep it stands: a helper one under its agent.
-    Agent(usize, crate::agents::Row, u8),
+    Agent(usize, Box<crate::agents::Row>, u8),
 }
 
 impl LayoutRow {
@@ -269,12 +288,20 @@ impl Workspaces {
             layer: None,
             layer_draws: std::cell::RefCell::default(),
             layer_rows: std::cell::RefCell::default(),
+            answer_drawn: std::cell::RefCell::default(),
+            answer_note: None,
+            answer_buttons: Vec::new(),
         }
     }
 
     /// The terminal said Cellix came to the front, or went behind another window.
     pub fn set_focused(&mut self, focused: bool) {
         self.focused = focused;
+        // Behind another window, no row of any workspace or the layer stands its time, from
+        // now (#185); back, the one seen does from the frame that shows it.
+        if !focused {
+            self.show_seen(false);
+        }
         // Behind another window, a caret stays shown and nothing wakes for its blink; and
         // what the screen shows isn't seen, however long it stands there: a dialog's time
         // starts again once it's back in front (Codex's review of bde23a36, 1).
@@ -284,9 +311,39 @@ impl Workspaces {
                 workspace.space.unseen();
             }
         }
+        if !focused {
+            self.answer_buttons.clear();
+        }
         // Back in front, what wasn't told yet can be seen.
         if focused {
             self.notifier.clear();
+        }
+    }
+
+    /// Gives rows their time only where the person can see them: the workspace in front, under
+    /// no layer or chooser, or the layer itself when it's up, with the terminal in front; every
+    /// other's can't be seen from now (#185, codex-106 3). A cover counts at once; `uncover`
+    /// shows the one seen again, as a frame of it is presented after a real return (`used`,
+    /// codex-106 4).
+    fn show_seen(&mut self, uncover: bool) {
+        let shown = self.focused && !self.choosing;
+        let front = (shown && self.layer.is_none()).then_some(self.active);
+        let now = self.press_clock().0;
+        if shown && self.layer.is_some() {
+            if uncover {
+                self.layer_draws.borrow_mut().uncover(now);
+            }
+        } else {
+            self.layer_draws.borrow_mut().cover(now);
+        }
+        for (index, workspace) in self.list.iter_mut().enumerate() {
+            if Some(index) == front {
+                if uncover {
+                    workspace.space.rows_seen();
+                }
+            } else {
+                workspace.space.rows_unseen();
+            }
         }
     }
 
@@ -447,6 +504,8 @@ impl Workspaces {
     /// frame): none where a layer covers it, whose frames show nothing till it's put away and
     /// the workspace written again (Codex's final recheck, 4).
     pub fn presented_frame(&mut self) -> Option<(usize, u64)> {
+        self.present_answer_buttons();
+        self.show_seen(true);
         // A dialog stands seen only on the workspace the screen shows, uncovered, with the
         // terminal in front: the others' time starts again once they're shown (Codex's
         // recheck of 0163907a; review of bde23a36, 1).
@@ -472,12 +531,15 @@ impl Workspaces {
         for workspace in &mut self.list {
             workspace.space.reading(at);
         }
+        for (_, shown) in &mut self.answer_buttons {
+            shown.reading(at);
+        }
     }
 
     /// Whether a dialog of any workspace is timed now: only then does the loop ask the
     /// terminal its size before input acts (claude-5 on #138, g).
     pub fn timing(&self) -> bool {
-        self.list.iter().any(|w| w.space.timing())
+        self.list.iter().any(|w| w.space.timing()) || !self.answer_buttons.is_empty()
     }
 
     /// A look for input after the last presentation found none waiting: what that
@@ -488,6 +550,30 @@ impl Workspaces {
         for workspace in &mut self.list {
             workspace.space.quiet(now);
         }
+        // The press clock, as the press reads it.
+        let now = self.press_clock().0;
+        for (_, shown) in &mut self.answer_buttons {
+            shown.quiet(now);
+        }
+    }
+
+    /// The screen just written shows what the layer last drew: the Allow and Deny it drew
+    /// stand presented, those that stood the same keeping their time; behind another window,
+    /// or with nothing of the layer in view, none stands.
+    fn present_answer_buttons(&mut self) {
+        let drawn = self.answer_drawn.borrow().clone();
+        if self.layer.is_none() || self.choosing || !self.focused {
+            self.answer_buttons.clear();
+            return;
+        }
+        let mut was = std::mem::take(&mut self.answer_buttons);
+        for button in drawn {
+            let mut shown = (was.iter().position(|(b, _)| *b == button))
+                .map(|at| was.swap_remove(at).1)
+                .unwrap_or_default();
+            shown.presented(Some(()));
+            self.answer_buttons.push((button, shown));
+        }
     }
 
     /// The terminal said it changed size in a read the loop hadn't sized for: what each
@@ -497,6 +583,7 @@ impl Workspaces {
         for workspace in &mut self.list {
             workspace.space.unseen();
         }
+        self.answer_buttons.clear();
     }
 
     /// Acknowledges a frame `presented_frame` gave.
@@ -833,6 +920,18 @@ impl Workspaces {
         }
         changed |= self.notify();
         changed |= self.layer.is_some() && self.read_machine(false);
+        // What came of a row's answer sent from here, from whichever workspace heard: shown
+        // while the layer that pressed it is up, and gone with it.
+        let notes: Vec<_> = (self.list.iter_mut())
+            .flat_map(|workspace| workspace.space.take_answer_notes())
+            .collect();
+        for words in notes {
+            self.note_answer(words);
+            changed = true;
+        }
+        if self.layer.is_none() {
+            self.answer_note = None;
+        }
         let count = self.list.len();
         let active = self.active;
         self.settle();
@@ -978,16 +1077,9 @@ impl Workspaces {
                     self.list[index].space.attend(&key);
                 }
             }
-            Some(WorkspaceRequest::Dismiss(root, key)) => {
-                if let Some(index) = self.find(&root) {
-                    self.list[index].space.dismiss(&key);
-                }
-            }
-            Some(WorkspaceRequest::ClearFinished) => {
-                for workspace in &mut self.list {
-                    workspace.space.clear_finished();
-                }
-            }
+            // Named by key alone, which can't say which of two under one key was shown: nothing
+            // is done. No version sends these (#107, 8).
+            Some(WorkspaceRequest::Dismiss(..) | WorkspaceRequest::ClearFinished) => {}
             Some(WorkspaceRequest::Above(tab)) => self.above(tab),
             None => {}
         }
@@ -1365,7 +1457,7 @@ impl Workspaces {
             // By what needs the person, each agent's helpers right under it: sorted on their
             // own, they stood apart from the agent that started them (to-do #128).
             let ordered = crate::agents::ordered(&agents);
-            let ordered = ordered.into_iter().map(|(a, depth)| (a.clone(), depth));
+            let ordered = (ordered.into_iter()).map(|(a, depth)| (Box::new(a.clone()), depth));
             rows.extend(ordered.map(|(a, depth)| LayoutRow::Agent(i, a, depth)));
         }
         rows
@@ -1714,10 +1806,13 @@ impl Workspaces {
                     self.measure().as_ref(),
                 )
             };
+            // Behind a layer, another workspace's name steps back to the quiet words'
+            // colour, never under 4.5 to 1: halfway to the ground it was 2 to 1 in the light
+            // theme (#197).
             let bright = if active {
                 theme.text.fg
             } else if dimmed {
-                crate::theme::mix(base.fg, base.bg, 0.5)
+                crate::theme::readable(theme.gutter.fg, base.bg, 4.5)
             } else {
                 base.fg
             };
@@ -1732,11 +1827,10 @@ impl Workspaces {
                     || x + self.room(WORD_GAP) + self.text_width(&word) <= f32::from(right))
             {
                 x += self.room(WORD_GAP);
-                let color = if dimmed {
-                    crate::theme::mix(color, base.bg, 0.5)
-                } else {
-                    color
-                };
+                // What a workspace is doing keeps its colour behind a layer too, held to 4.5
+                // to 1: "needs you", halfway to the ground, was the hardest thing in the foot to
+                // read and the one a person has to notice (#197).
+                let color = crate::theme::readable(color, base.bg, 4.5);
                 let said = Style {
                     fg: ink.unwrap_or(color),
                     ..base
@@ -1876,7 +1970,15 @@ impl Workspaces {
         } else {
             mark + (self.room(MARK) - wide) / 2.0
         };
+        let from = grid.painted_so_far();
         grid.label_at(at, mark as u16, y, "+", plus, right, 120);
+        // Alone, it's raised onto the chip's middle (`measures::lone_plus_lift`).
+        if !self.new_label_fits(start) {
+            grid.lift_since(
+                from,
+                crate::measures::lone_plus_lift(self.measure().as_ref()),
+            );
+        }
         let text = Style {
             fg: theme.text.fg,
             ..base
@@ -2196,9 +2298,8 @@ impl Workspaces {
                 grid,
                 cell,
                 on_it || leaving,
-                (theme, measure.as_ref()),
+                (theme, measure.as_ref(), true),
                 None,
-                true,
             );
         }
         // What the pointer is on says what it does, where the keys are named otherwise.
@@ -2565,6 +2666,7 @@ impl Workspaces {
                     place: place.clone(),
                     here: index == self.active,
                     answerable: workspace.space.answerable(&item.key),
+                    asked: workspace.space.asked(&item.key),
                     item: crate::inbox::Waiting {
                         key: workspace.space.listed_key(&item.key),
                         ..item.clone()
@@ -2601,6 +2703,7 @@ impl Workspaces {
             back: &back,
             untracked: &untracked,
             now: Instant::now(),
+            said: self.answer_note,
         };
         let measure = app.measure();
         let look = (app.theme(), measure.as_ref());
@@ -2611,6 +2714,36 @@ impl Workspaces {
         let laid = self.lay_out_layer(Some(grid));
         let draws = self.layer_draws.borrow();
         self.layer_rows.borrow_mut().drew(&draws, laid.lines());
+        // Timed from their presenting, not from here (`present_answer_buttons`).
+        *self.answer_drawn.borrow_mut() = (laid.spots.iter())
+            .filter_map(|(rect, hit)| self.answer_button(*rect, hit))
+            .collect();
+    }
+
+    /// The Allow or Deny at `rect`, as the layer's button clock names it.
+    fn answer_button(&self, rect: Rect, hit: &LayerHit) -> Option<AnswerButton> {
+        let LayerHit::Answer(row, answer) = hit else {
+            return None;
+        };
+        let link = self.find(&row.root).map(|at| self.list[at].space.link())?;
+        Some(AnswerButton {
+            row: row.clone(),
+            answer: *answer,
+            rect,
+            link,
+        })
+    }
+
+    /// How long the Allow or Deny at `rect` had stood seen as it's drawn now, when the press
+    /// was read: none where it hadn't (`Shown::seen`).
+    fn answer_stood(&self, rect: Rect, hit: &LayerHit) -> u64 {
+        let Some(button) = self.answer_button(rect, hit) else {
+            return 0;
+        };
+        (self.answer_buttons.iter())
+            .find(|(b, _)| *b == button)
+            .and_then(|(_, shown)| shown.seen(self.press_clock().0))
+            .map_or(0, |((), ms)| u64::from(ms))
     }
 
     /// The time, and how long a row must stand before a press on it that approves, removes or
@@ -2678,6 +2811,16 @@ impl Workspaces {
                     .rev()
                     .find(|(rect, _)| rect.contains(mouse.x, mouse.y))
                     .map(|(_, hit)| hit.clone());
+                // With the list of workspaces open, a press anywhere else only shuts it: first,
+                // before anything on a row under it acts (codex-106 on 6aaa16f3, 4).
+                if self.layer.as_ref().is_some_and(|l| l.choosing)
+                    && !matches!(hit, Some(LayerHit::Place(_) | LayerHit::Chooser))
+                {
+                    if let Some(layer) = &mut self.layer {
+                        layer.choosing = false;
+                    }
+                    return;
+                }
                 // A press on a row acts on the row the window showed there, unchanged, and one
                 // that approves, removes or stops only once it has stood there long enough to
                 // be read (claude-5, for 0.39.2).
@@ -2695,26 +2838,28 @@ impl Workspaces {
                     match crate::above::pressed(&laid, shown, at, (now, arm, hit.armed())) {
                         crate::above::Pressed::Act => {}
                         crate::above::Pressed::Changed => {
-                            self.space().say(crate::above::CHANGED);
+                            self.say_pressed(crate::above::CHANGED);
                             return;
                         }
                         crate::above::Pressed::JustMoved => {
-                            self.space().say(crate::above::JUST_MOVED);
+                            self.say_pressed(crate::above::JUST_MOVED);
                             return;
                         }
                     }
                 }
-                let choosing = self.layer.as_ref().is_some_and(|l| l.choosing);
-                match hit {
-                    // With the list of workspaces open, a press anywhere else shuts it.
-                    Some(hit @ (LayerHit::Place(_) | LayerHit::Chooser)) => self.use_layer_hit(hit),
-                    _ if choosing => {
-                        if let Some(layer) = &mut self.layer {
-                            layer.choosing = false;
-                        }
-                    }
-                    Some(hit) => self.use_layer_hit(hit),
-                    None => {}
+                // Allow or Deny: its workspace checks it against what's asked there now, with
+                // how long the button stood, and the layer stays (#172).
+                if let Some((rect, LayerHit::Answer(named, answer))) = (laid.spots.iter())
+                    .rev()
+                    .find(|(rect, _)| rect.contains(mouse.x, mouse.y))
+                    .cloned()
+                {
+                    let ms = self.answer_stood(rect, &LayerHit::Answer(named.clone(), answer));
+                    self.answer_row(&named, answer, ms);
+                    return;
+                }
+                if let Some(hit) = hit {
+                    self.use_layer_hit(hit);
                 }
             }
             _ => {}
@@ -2833,9 +2978,21 @@ impl Workspaces {
                     layer.tops[2] = 0;
                 }
             }
+            // Of what the window showed, in each workspace, and nothing come since: it says how
+            // many it left (#107, 8).
             LayerHit::ClearFinished => {
+                let shown = self.notes_shown();
+                let mut left = 0;
                 for workspace in &mut self.list {
-                    workspace.space.clear_finished();
+                    let root = workspace.space.root().to_path_buf();
+                    let here: Vec<(String, u64)> = (shown.iter())
+                        .filter(|row| row.root == root)
+                        .map(|row| (row.key.clone(), row.occurrence))
+                        .collect();
+                    left += workspace.space.clear_shown(&here);
+                }
+                if let Some(said) = crate::above::cleared(left) {
+                    self.space().say(said);
                 }
             }
             LayerHit::Attend(named) => {
@@ -2856,22 +3013,16 @@ impl Workspaces {
                     self.list[at].space.attend(&row.item.key);
                 }
             }
-            // Allow or Deny on Cellix's own question, answered where it's listed: the layer
-            // stays, and the row goes as the card does.
-            LayerHit::Answer(named, allow) => {
-                let Some(row) = self.row_named(&named) else {
-                    return;
-                };
-                if let Some(at) = self.find(&row.root) {
-                    self.list[at].space.answer_from_list(&row.item.key, allow);
-                }
-            }
+            // Pressed by `answer_row`, with how long it stood.
+            LayerHit::Answer(..) => {}
             LayerHit::Dismiss(named) => {
                 let Some(row) = self.row_named(&named) else {
                     return;
                 };
-                if let Some(at) = self.find(&row.root) {
-                    self.list[at].space.dismiss(&row.item.key);
+                if let Some(at) = self.find(&row.root)
+                    && !self.list[at].space.dismiss(&row.item.key, named.occurrence)
+                {
+                    self.space().say(crate::above::CHANGED);
                 }
             }
             LayerHit::Settings => {
@@ -2883,6 +3034,53 @@ impl Workspaces {
                 self.space_mut().run(Command::ListAgents);
             }
         }
+    }
+
+    /// Sends Allow or Deny on the row `named` to its workspace, with what the row was drawn
+    /// from and how long the button stood (#172).
+    fn answer_row(&mut self, named: &crate::above::Row, answer: crate::above::Answering, ms: u64) {
+        let Some(row) = self.row_named(named) else {
+            return;
+        };
+        if let Some(at) = self.find(&row.root) {
+            let space = &mut self.list[at].space;
+            if let Some(words) = space.answer_shown(&row.item.key, named.occurrence, answer, ms) {
+                self.note_answer(words);
+            }
+        }
+    }
+
+    /// Says what came of a press on a row that didn't act, where it was pressed: a
+    /// notification's in Notifications' title, a workspace card's on the bar, as before, so
+    /// no tab shows another's refusal (codex-106 on a2c1443f, 4).
+    fn say_pressed(&mut self, words: &'static str) {
+        if (self.layer.as_ref()).is_some_and(|layer| layer.tab == Tab::Notifications) {
+            self.note_answer(words);
+        } else {
+            self.space().say(words);
+        }
+    }
+
+    /// Says what came of a row's answer in the layer: the latest, but an answer that couldn't
+    /// be confirmed stays said over any that came after, till the layer shuts, so the person
+    /// goes to see (codex-106 on e5e830bc, 3).
+    fn note_answer(&mut self, words: &'static str) {
+        if self.answer_note != Some(crate::above::ANSWER_UNCONFIRMED) {
+            self.answer_note = Some(words);
+        }
+    }
+
+    /// The notifications the layer shows now, as the window drew them.
+    fn notes_shown(&self) -> Vec<crate::above::Row> {
+        let draws = self.layer_draws.borrow();
+        let mut shown = self.layer_rows.borrow_mut();
+        (shown.rows(&draws).into_iter())
+            .flat_map(|(_, line, _)| line.iter())
+            .filter_map(|(.., named, _)| match named {
+                crate::above::Named::Note(row) => Some(row.clone()),
+                crate::above::Named::Card(_) => None,
+            })
+            .collect()
     }
 
     /// The notification a press names, as the person saw it, or None, said: a row come or
@@ -2988,6 +3186,85 @@ mod tests {
             fs::write(root.join("notes.txt"), "some notes\n").unwrap();
         }
         (dir, first, second)
+    }
+
+    /// Whether workspace `index`'s rows can't be seen, as its draws say.
+    fn covered(spaces: &Workspaces, index: usize) -> bool {
+        let app = spaces.list[index].space.as_local().expect("local");
+        app.view.draws.borrow().is_covered()
+    }
+
+    /// The screen drawn and presented, as the terminal does.
+    fn presented(spaces: &mut Workspaces) {
+        screen(spaces);
+        if let Some(frame) = spaces.presented_frame() {
+            spaces.acknowledge(frame);
+        }
+    }
+
+    /// Only the workspace the person sees gives its rows time: the one in front, under no
+    /// layer or chooser, with the terminal in front. The other, the one under the layer, and
+    /// both while Cellix is behind another window can't be seen, from then; the one seen again
+    /// gives them time from the frame that shows it (#185, codex-106 3).
+    #[test]
+    fn only_the_workspace_the_person_sees_gives_its_rows_time() {
+        let (_dir, first, second) = projects();
+        let mut spaces = spaces();
+        spaces.open(first);
+        spaces.open(second);
+        spaces.switch(0);
+        presented(&mut spaces);
+        assert_eq!((covered(&spaces, 0), covered(&spaces, 1)), (false, true));
+        spaces.switch(1);
+        presented(&mut spaces);
+        assert_eq!((covered(&spaces, 0), covered(&spaces, 1)), (true, false));
+        spaces.show_tab(Tab::Notifications);
+        presented(&mut spaces);
+        assert_eq!((covered(&spaces, 0), covered(&spaces, 1)), (true, true));
+        spaces.layer = None;
+        presented(&mut spaces);
+        assert_eq!((covered(&spaces, 0), covered(&spaces, 1)), (true, false));
+        spaces.set_focused(false);
+        assert!(covered(&spaces, 1), "behind: at once, before any frame");
+        spaces.came_back();
+        presented(&mut spaces);
+        assert_eq!((covered(&spaces, 0), covered(&spaces, 1)), (true, false));
+    }
+
+    /// Only a real return, as the terminal's read says one (`used`), shows the workspace again:
+    /// not the wheel over it, a mouse button let go, nor a key where the terminal says when it
+    /// comes back (#185, codex-106 4).
+    #[test]
+    fn only_a_real_return_shows_the_workspace_again() {
+        let (_dir, first, _) = projects();
+        let mut spaces = spaces();
+        spaces.open(first);
+        spaces.came_back();
+        presented(&mut spaces);
+        assert!(!covered(&spaces, 0));
+        spaces.set_focused(false);
+        assert!(covered(&spaces, 0));
+        for kind in [MouseKind::ScrollDown, MouseKind::Up] {
+            spaces.handle(Event::Mouse(MouseEvent {
+                kind,
+                x: 30,
+                y: 5,
+                fine_x: 30.5,
+                fine_y: 5.5,
+                mods: Mods::default(),
+            }));
+            presented(&mut spaces);
+            assert!(covered(&spaces, 0), "{kind:?} isn't a return");
+        }
+        spaces.used(false);
+        presented(&mut spaces);
+        assert!(
+            covered(&spaces, 0),
+            "a key isn't, where the terminal says when it's back"
+        );
+        spaces.used(true);
+        presented(&mut spaces);
+        assert!(!covered(&spaces, 0), "a press is");
     }
 
     fn spaces() -> Workspaces {
@@ -3964,6 +4241,49 @@ mod tests {
         }
     }
 
+    /// The "+" alone in New Workspace's chip is raised a twelfth of its line onto the chip's
+    /// middle, about 3 px at Desktop's size: it stood 16 px under the chip's top and 10 over
+    /// its foot. Beside its words it stays level with their small letters (#190).
+    #[test]
+    fn a_plus_alone_stands_in_its_chips_middle() {
+        use cellix_render::{FontMeasure, Paint, UNIT, units};
+        let (_dir, first, second) = projects();
+        let mut spaces = spaces();
+        spaces.open(first);
+        spaces.open(second);
+        let tall: Rc<dyn Measure> = Rc::new(FontMeasure::new(17, 54).with_type_row(36));
+        let lift = crate::measures::lone_plus_lift(tall.as_ref());
+        assert!(
+            (lift * 54.0 - 3.0).abs() < 0.5,
+            "about 3 px: {}",
+            lift * 54.0
+        );
+        // The plus against a workspace's name on the same row, in units.
+        let plus_under_name = |spaces: &mut Workspaces, width: u16| {
+            spaces.handle(Event::Resize(width, 30));
+            for workspace in &mut spaces.list {
+                workspace.space.set_measure(tall.clone());
+            }
+            spaces.handle(Event::Tick);
+            let grid = screen(spaces);
+            let y_of = |words: &str| {
+                (grid.paint.iter())
+                    .find_map(|p| match p {
+                        Paint::Text { text, y, .. } if text == words && *y > 27 * UNIT => Some(*y),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("{words} at {width}: {}", grid.text()))
+            };
+            let alone = !grid.row_text(29).contains("New Workspace");
+            (y_of("+") - y_of("infra"), alone)
+        };
+        let (beside, alone) = plus_under_name(&mut spaces, 100);
+        assert!(!alone, "with its words at 100 columns");
+        let (by_itself, alone) = plus_under_name(&mut spaces, 170);
+        assert!(alone, "alone at 170 columns");
+        assert_eq!(by_itself, beside - units(lift), "raised by the lift alone");
+    }
+
     #[test]
     fn the_bar_shows_every_workspace_and_a_click_switches() {
         let (_dir, first, second) = projects();
@@ -4150,6 +4470,54 @@ mod tests {
         let mut spaces = Workspaces::new((100, 30), machine.to_string(), start);
         spaces.open(first);
         bar(&spaces)
+    }
+
+    /// Behind a layer, another workspace's name and what it's doing still stand 4.5 to 1 off
+    /// the foot, "needs you" most of all, in both themes: halfway to the ground they were 2
+    /// to 1 in the light one (#197).
+    #[test]
+    fn a_workspace_behind_a_layer_is_still_read() {
+        use cellix_render::Paint;
+        for light in [true, false] {
+            let (_dir, first, second) = projects();
+            let mut spaces = spaces();
+            spaces.open(first);
+            spaces.open(second);
+            spaces.list[1].space.tab_for("Claude Code", "s1");
+            spaces.list[1]
+                .space
+                .serve(event(AgentState::NeedsYou, "Allow sqlx migrate run?"));
+            let measure: Rc<dyn Measure> =
+                Rc::new(cellix_render::FontMeasure::new(17, 54).with_type_row(36));
+            for workspace in &mut spaces.list {
+                workspace.space.set_measure(measure.clone());
+                workspace.space.follow_terminal_theme(Some(light));
+            }
+            spaces.handle(Event::Resize(150, 30));
+            spaces.show_tab(Tab::Workspaces);
+            assert!(spaces.layer.is_some(), "the layer is up");
+            let theme = *spaces.theme();
+            let ground = theme.workspaces.bg;
+            let grid = screen(&spaces);
+            let foot = grid.height() - 1;
+            let colour = |words: &str| {
+                (grid.paint_on_row(foot))
+                    .find_map(|p| match p {
+                        Paint::Text { text, color, .. } if text == words => Some(*color),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("{words} in the foot: {}", grid.text()))
+            };
+            for words in ["infra", "needs you"] {
+                let ratio = crate::theme::contrast(colour(words), ground);
+                assert!(ratio >= 4.5, "light {light}: {words} at {ratio:.2} to 1");
+            }
+            assert_eq!(
+                colour("needs you"),
+                crate::theme::readable(theme.attention, ground, 4.5),
+                "light {light}: in the attention colour"
+            );
+        }
     }
 
     #[test]
@@ -5668,6 +6036,7 @@ mod tests {
     /// A notification for the layer, `seconds` old, in the workspace in front.
     fn noted(spaces: &mut Workspaces, key: &str, title: &str, seconds: u64) {
         spaces.app_mut().inbox.note(crate::inbox::Waiting {
+            occurrence: 0,
             kind: crate::inbox::Kind::Finished,
             key: key.to_string(),
             title: title.to_string(),
@@ -5768,6 +6137,98 @@ mod tests {
             spaces.find(&gamma).is_some(),
             "and not the one that moved under it"
         );
+    }
+
+    /// A card's Stop acts on what Stop would end there as the card was drawn, each session by
+    /// its own identity, jobs and helpers too, not the agents' names its lines show: a job
+    /// started there since takes no Stop, nothing asked, and says so; drawn again, it does
+    /// (claude-5's 9, #107).
+    #[cfg(unix)]
+    #[test]
+    fn a_cards_stop_takes_nothing_started_there_since_the_card_was_drawn() {
+        let (_dir, mut spaces, [_, beta, _]) = three_open();
+        let argv = ["sh", "-c", "sleep 30"].map(String::from);
+        let at = spaces.find(&beta).unwrap();
+        spaces.list[at]
+            .space
+            .start_session("first", &argv, &[], &beta);
+        let front = spaces.active;
+        let beta_stop = stops(&spaces)[1];
+        // A job comes in beta after the frame the person saw. It's no agent, so the card's
+        // lines are as they were.
+        spaces.list[at]
+            .space
+            .start_session("second", &argv, &[], &beta);
+        click(&mut spaces, MouseKind::Left, beta_stop);
+        click(&mut spaces, MouseKind::Up, beta_stop);
+        assert!(
+            !spaces.list[at].space.asking(),
+            "nothing asked for a card that wasn't drawn"
+        );
+        assert_eq!(spaces.active, front, "the layer stays where it was");
+        assert_eq!(spaces.app().message_for_test(), crate::above::CHANGED);
+        // Drawn again, its Stop asks, naming both.
+        screen(&spaces);
+        click(&mut spaces, MouseKind::Left, beta_stop);
+        click(&mut spaces, MouseKind::Up, beta_stop);
+        assert!(spaces.list[at].space.asking(), "asked");
+        let text = screen(&spaces).text();
+        assert!(text.contains("first and second"), "{text}");
+        for workspace in &mut spaces.list {
+            workspace.space.stop_sessions();
+        }
+    }
+
+    /// A card's Stop asks about what the card showed, and the question is bound to it: a job
+    /// another window starts while it's up isn't stopped by the person's Stop and Quit, which
+    /// stops nothing and asks again, naming it (claude-5's 9, #107).
+    #[cfg(unix)]
+    #[test]
+    fn a_cards_stop_question_stops_nothing_started_while_it_was_up() {
+        let (_dir, mut spaces, [_, beta, _]) = three_open();
+        let argv = ["sh", "-c", "sleep 30"].map(String::from);
+        let at = spaces.find(&beta).unwrap();
+        spaces.list[at]
+            .space
+            .start_session("first", &argv, &[], &beta);
+        let beta_stop = stops(&spaces)[1];
+        click(&mut spaces, MouseKind::Left, beta_stop);
+        click(&mut spaces, MouseKind::Up, beta_stop);
+        assert!(spaces.list[at].space.asking(), "asked about the job");
+        assert_eq!(spaces.active, at, "in beta, with its question");
+        // Another window on beta starts a job while the question is up.
+        spaces.list[at]
+            .space
+            .start_session("second", &argv, &[], &beta);
+        let press = button(&screen(&spaces), "Stop and Quit");
+        click(&mut spaces, MouseKind::Left, press);
+        click(&mut spaces, MouseKind::Up, press);
+        assert!(spaces.find(&beta).is_some(), "beta stays open");
+        assert_eq!(
+            spaces.list[at].space.stop_set(),
+            ["first", "second"],
+            "nothing stopped"
+        );
+        assert!(spaces.list[at].space.asking(), "asked again");
+        let text = screen(&spaces).text();
+        assert!(
+            text.contains("first and second"),
+            "naming what came: {text}"
+        );
+        for workspace in &mut spaces.list {
+            workspace.space.stop_sessions();
+        }
+    }
+
+    /// Where `words` are first drawn on `grid`.
+    fn button(grid: &Grid, words: &str) -> (u16, u16) {
+        (0..grid.height())
+            .find_map(|y| {
+                let row = grid.row_text(y);
+                let at = row.find(words)?;
+                Some((row[..at].chars().count() as u16 + 1, y))
+            })
+            .unwrap_or_else(|| panic!("no {words:?}:\n{}", grid.text()))
     }
 
     /// A card's Stop under a card that came there 100 ms before the press doesn't take it; once
@@ -5875,13 +6336,14 @@ mod tests {
     /// On the terminal layer's Notifications, an ACP agent's permission offers no Allow or Deny
     /// in 0.39.2, hovered or not: its button opens the tab, where its card is (claude-5, for
     /// 0.39.2).
-    #[test]
-    #[cfg(unix)]
-    fn an_acp_row_on_the_layer_offers_open_not_allow() {
+    /// Starts the stand-in ACP agent in a workspace, with `plan` left for it (`fake_acp.py`),
+    /// and waits for it to ask.
+    fn acp_asking(plan: &str) -> (tempfile::TempDir, Workspaces, usize) {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("api");
         fs::create_dir(&root).unwrap();
         fs::write(root.join("notes.txt"), "remember the milk\n").unwrap();
+        fs::write(root.join("fake_acp_plan.json"), plan).unwrap();
         let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_acp.py");
         let mut spaces = spaces();
         spaces.open(root);
@@ -5899,6 +6361,133 @@ mod tests {
             spaces.app_mut().poll();
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
+        (dir, spaces, index)
+    }
+
+    /// A real terminal over a server, as it goes now (#185, codex-106 and claude-1 on
+    /// a4eb92de): the ask's card shown and stood, the layer up and put away, Cellix behind
+    /// another window, and back with a press but no word that it came back. That press grants
+    /// nothing; the screen it brings back is still, and once Allow has stood its time there,
+    /// with nothing else pressed, it answers.
+    #[test]
+    #[cfg(unix)]
+    fn over_a_server_allow_answers_after_a_lost_return_once_it_has_stood() {
+        use std::cell::RefCell;
+        use std::time::Duration;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap().join("api");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("notes.txt"), "remember the milk\n").unwrap();
+        fs::write(root.join("fake_acp_plan.json"), COMMAND_PLAN).unwrap();
+        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_acp.py");
+        type Held = (Rc<RefCell<crate::server::Core>>, crate::clock::Clock);
+        let held: Rc<RefCell<Vec<Held>>> = Rc::default();
+        let kept = held.clone();
+        let start: Starter = Box::new(move |root, size| {
+            let mut app = App::new(root, size);
+            let clock = app.stop_clock();
+            app.arm_dialogs();
+            let core = Rc::new(RefCell::new(crate::server::Core::new(app, None)));
+            kept.borrow_mut().push((core.clone(), clock));
+            let display = cellix_wire::Display {
+                cols: size.0,
+                rows: size.1,
+                ..cellix_wire::Display::default()
+            };
+            let remote = crate::client::Remote::in_process(core, &display)
+                .expect("the server in this process takes its window");
+            Workspace {
+                space: Space::Remote(Box::new(remote)),
+                server: None,
+            }
+        });
+        let mut spaces = Workspaces::new((131, 34), "dev-box".to_string(), start);
+        spaces.open(root.clone());
+        let (core, clock) = held.borrow()[0].clone();
+        // Draws and presents for `ms`, as the terminal does, with nothing pressed.
+        let settle = |spaces: &mut Workspaces, ms: u64| {
+            let until = Instant::now() + Duration::from_millis(ms);
+            loop {
+                core.borrow_mut().app_mut().poll();
+                spaces.poll();
+                let mut grid = Grid::new(131, 34, spaces.space().background());
+                spaces.draw(&mut grid);
+                spaces.presented();
+                std::thread::sleep(Duration::from_millis(10));
+                if Instant::now() >= until {
+                    break;
+                }
+            }
+        };
+        // The screen's words, drawn on the server's own background.
+        let drawn = |spaces: &Workspaces| {
+            let mut grid = Grid::new(131, 34, spaces.space().background());
+            spaces.draw(&mut grid);
+            grid.text()
+        };
+        settle(&mut spaces, 100);
+        (core.borrow_mut().app_mut()).start_acp("Fake ACP", &format!("python3 -I {fake}"));
+        let index = core.borrow().app().tabs_for_test() - 1;
+        let asking =
+            |core: &Rc<RefCell<crate::server::Core>>| core.borrow().app().acp_ask_for_test(index).1;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut prompted = false;
+        let allow = loop {
+            assert!(Instant::now() < deadline, "no Allow:\n{}", drawn(&spaces));
+            if !prompted {
+                prompted = (core.borrow_mut().app_mut())
+                    .acp_prompt_for_test(index, "please edit the notes");
+            }
+            settle(&mut spaces, 20);
+            let text = drawn(&spaces);
+            let found = (text.lines().enumerate()).find_map(|(y, row)| {
+                let x = row[..row.find("[Allow]")?].chars().count();
+                Some((x as u16 + 2, y as u16))
+            });
+            if let (true, Some(found)) = (asking(&core), found) {
+                break found;
+            }
+        };
+        let notes = || fs::read_to_string(root.join("notes.txt")).unwrap();
+        // Stood its time in front; then the layer up and put away.
+        clock.advance(crate::app::DIALOG_ARM * 3);
+        settle(&mut spaces, 700);
+        spaces.show_tab(Tab::Notifications);
+        settle(&mut spaces, 200);
+        spaces.layer = None;
+        settle(&mut spaces, 200);
+        // Behind another window a while; back with a press, its FocusIn lost, read as a return
+        // as the terminal reads it.
+        spaces.set_focused(false);
+        settle(&mut spaces, 100);
+        clock.advance(Duration::from_secs(1));
+        settle(&mut spaces, 100);
+        spaces.used(true);
+        click(&mut spaces, MouseKind::Left, allow);
+        click(&mut spaces, MouseKind::Up, allow);
+        settle(&mut spaces, 300);
+        assert!(asking(&core), "the returning press took nothing");
+        assert_eq!(notes(), "remember the milk\n");
+        // A still screen: Allow stands its time, and lights, with nothing pressed.
+        clock.advance(crate::app::DIALOG_ARM * 2);
+        settle(&mut spaces, 1200);
+        // Lit, Allow stands its own time before it's taken (`RowsShown::before`).
+        clock.advance(crate::app::DIALOG_ARM);
+        click(&mut spaces, MouseKind::Left, allow);
+        click(&mut spaces, MouseKind::Up, allow);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while notes() == "remember the milk\n" {
+            assert!(
+                Instant::now() < deadline,
+                "Allow, stood after the return, answered nothing:\n{}",
+                drawn(&spaces)
+            );
+            settle(&mut spaces, 20);
+        }
+    }
+
+    /// The ask's row on the layer, hovered: where it is, and its Allow and Deny, if drawn.
+    fn hovered_ask(spaces: &mut Workspaces, index: usize) -> (Rect, Option<Rect>, Option<Rect>) {
         spaces.show_tab(Tab::Notifications);
         let shown = (spaces.app()).listed_key(&spaces.app().acp_ask_for_test(index).0);
         let laid = spaces.lay_out_layer(None);
@@ -5907,15 +6496,674 @@ mod tests {
             _ => None,
         });
         let row = row.unwrap_or_else(|| panic!("its row isn't listed"));
-        click(&mut spaces, MouseKind::Move, (row.x + 2, row.y));
-        let grid = screen(&spaces);
+        click(spaces, MouseKind::Move, (row.x + 2, row.y));
         let laid = spaces.lay_out_layer(None);
-        let answers = (laid.spots.iter()).any(|(_, hit)| matches!(hit, LayerHit::Answer(..)));
-        assert!(!answers, "no Allow or Deny:\n{}", grid.text());
+        let button = |allow: bool| {
+            laid.spots.iter().find_map(|(rect, hit)| match hit {
+                LayerHit::Answer(_, answer) if answer.allow == allow => Some(*rect),
+                _ => None,
+            })
+        };
+        (row, button(true), button(false))
+    }
+
+    /// A row's band under the pointer stands on the row's own two rows, its top a little under
+    /// the row's, so the heading over a group's first row keeps its air. It reached 0.12 of a
+    /// row above them and ended 0.08 short, and the tour's heading stood 7 px from it, its "you
+    /// are here" pill touching it; on the rows' own top, the pill stood 6 px off. It starts 2 to
+    /// 3.5 px lower at the tour's 56 px rows, for the 8 the person's rule wants, its foot on the
+    /// next row's top (#172's scenes, ui-expert, claude-1, 2026-12-23).
+    #[test]
+    #[cfg(unix)]
+    fn a_pointed_rows_band_stands_on_its_own_two_rows() {
+        use cellix_render::{FontMeasure, Paint, UNIT};
+        let (_dir, mut spaces, index) = acp_asking(COMMAND_PLAN);
+        spaces
+            .app_mut()
+            .set_measure(Rc::new(FontMeasure::new(17, 36)));
+        let (row, _, _) = hovered_ask(&mut spaces, index);
+        let grid = screen(&spaces);
+        let hover = spaces.theme().row_hover;
+        let band = grid.paint.iter().find_map(|p| match p {
+            Paint::Panel {
+                bounds,
+                fill: Some(fill),
+                ..
+            } if *fill == hover => Some(*bounds),
+            _ => None,
+        });
+        let band = band.unwrap_or_else(|| panic!("no band:\n{}", grid.text()));
+        let top = i32::from(row.y) * UNIT;
+        let under = (band.y - top) as f32 / UNIT as f32 * 56.0;
+        assert!(
+            (2.0..=3.5).contains(&under),
+            "{under} px under its row's top at 56 px rows"
+        );
+        assert_eq!(
+            band.y + band.h,
+            top + 2 * UNIT,
+            "its foot on the next row's top"
+        );
+    }
+
+    /// The stand-in's plan for a command it asks to run (`fake_acp.py`).
+    const COMMAND_PLAN: &str = r#"{"call": {"kind": "execute", "title": "Run the cleanup",
+        "rawInput": {"command": "make clean"}, "locations": []}}"#;
+
+    /// A command opening with a combining mark, which a grid drops where nothing stands before
+    /// it, is drawn on its row with the mark as its escape, so what Allow grants is what the
+    /// row shows (codex-106 on e5e830bc, 1).
+    #[test]
+    #[cfg(unix)]
+    fn a_mark_the_grid_would_drop_is_shown_as_its_escape_on_the_row() {
+        // The on state, which 0.40 ships off (`ROW_ALLOWS`).
+        let _on = crate::app::RowAllows::set(true);
+        let plan = r#"{"call": {"kind": "execute", "title": "Run the cleanup",
+            "rawInput": {"command": "\u0301make clean"}, "locations": []}}"#;
+        let (_dir, mut spaces, index) = acp_asking(plan);
+        let (row, allow, _) = hovered_ask(&mut spaces, index);
+        let grid = screen(&spaces);
+        assert!(
+            grid.row_text(row.y + 1).contains("<U+0301>make clean"),
+            "the mark as its escape:\n{}",
+            grid.text()
+        );
+        assert!(allow.is_some(), "seen, so allowed:\n{}", grid.text());
+    }
+
+    /// With the row's Allow switched off, as a release may ship it, a command's row offers
+    /// Deny and Go to Tab and names no request, and its owner refuses an Allow sent anyway
+    /// (claude-1). On, the same row offers Allow (`an_acp_command_row_on_the_layer_answers_once_its_button_has_stood`).
+    #[test]
+    #[cfg(unix)]
+    fn a_rows_allow_switched_off_leaves_deny_and_go_to_tab() {
+        let _off = crate::app::RowAllows::set(false);
+        let (_dir, mut spaces, index) = acp_asking(COMMAND_PLAN);
+        let (row, allow, deny) = hovered_ask(&mut spaces, index);
+        let grid = screen(&spaces);
+        assert!(allow.is_none(), "no Allow:\n{}", grid.text());
+        assert!(deny.is_some(), "Deny:\n{}", grid.text());
         assert!(
             grid.row_text(row.y).contains("Go to Tab"),
             "{}",
             grid.text()
         );
+        assert!(
+            !grid.text().contains("make clean"),
+            "names no request:\n{}",
+            grid.text()
+        );
+    }
+
+    /// A window with the row's Allow switched off, under a server of the same minor with it on
+    /// that sent the command and offered Allow: the row draws neither, and its Deny answers
+    /// what the row was drawn from, as sent (claude-1; codex-106 on a2c1443f, 1). On, the same
+    /// row draws both.
+    #[test]
+    fn a_window_switched_off_draws_no_request_and_no_allow_from_a_server_with_it_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let app: Space = App::new(dir.path().to_path_buf(), (150, 30)).into();
+        let asked = crate::inbox::Asked {
+            words: vec!["Fake ACP asks to run a command".into(), "make clean".into()],
+            allow_once: true,
+            reject_once: true,
+        };
+        let rows = [Listed {
+            root: dir.path().to_path_buf(),
+            place: "api".into(),
+            here: true,
+            answerable: false,
+            asked: asked.clone(),
+            item: crate::inbox::Waiting {
+                occurrence: 3,
+                kind: crate::inbox::Kind::Permission,
+                key: "ask:a".into(),
+                title: "Fake ACP asks".into(),
+                detail: String::new(),
+                since: Instant::now(),
+                target: crate::inbox::Target::Session("Fake ACP".into()),
+            },
+        }];
+        let shown = Shown {
+            desktop: false,
+            cards: &[],
+            rows: &rows,
+            compass: app.compass(),
+            here: app.root(),
+            back: "api",
+            untracked: &[],
+            now: Instant::now(),
+            said: None,
+        };
+        let measure = app.measure();
+        let look = (app.theme(), measure.as_ref());
+        let area = Rect::new(0, 0, 150, 30);
+        let drawn = |on: bool| {
+            let _switch = crate::app::RowAllows::set(on);
+            let mut layer = Layer::new(Tab::Notifications);
+            let laid = crate::above::draw(None, area, (&layer, &shown), look);
+            let row = laid.spots.iter().find_map(|(rect, hit)| match hit {
+                LayerHit::Attend(_) => Some(*rect),
+                _ => None,
+            });
+            let row = row.expect("its row");
+            layer.hover = Some((row.x + 2, row.y));
+            let mut grid = Grid::new(150, 30, Style::default());
+            let laid = crate::above::draw(Some(&mut grid), area, (&layer, &shown), look);
+            let answers: Vec<_> = (laid.spots.into_iter())
+                .filter_map(|(_, hit)| match hit {
+                    LayerHit::Answer(_, answer) => Some(answer),
+                    _ => None,
+                })
+                .collect();
+            (grid.text(), answers)
+        };
+        let (text, answers) = drawn(true);
+        assert!(text.contains("make clean"), "on:\n{text}");
+        assert!(answers.iter().any(|a| a.allow), "on: Allow\n{text}");
+        let (text, answers) = drawn(false);
+        assert!(!text.contains("make clean"), "off:\n{text}");
+        assert!(!answers.iter().any(|a| a.allow), "off: no Allow\n{text}");
+        let deny = answers.iter().find(|a| !a.allow).expect("off: Deny");
+        assert_eq!(deny.shown, asked.shown(), "what the server sent");
+    }
+
+    /// While a list may not Allow, as 0.40 ships it, a row that asks says where Allow is, on
+    /// its second line, and its badge says ASKS, not APPROVE: nothing on the list approves
+    /// (claude-1 on ui-expert's review of #172's scenes). A row that asks nothing here keeps
+    /// what it had, and so does every row with Allow on.
+    #[test]
+    fn a_row_that_asks_says_where_its_allow_is_while_the_list_has_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let app: Space = App::new(dir.path().to_path_buf(), (150, 30)).into();
+        let waiting = |kind, key: &str, title: &str| crate::inbox::Waiting {
+            occurrence: 3,
+            kind,
+            key: key.into(),
+            title: title.into(),
+            detail: String::new(),
+            since: Instant::now(),
+            target: crate::inbox::Target::Session(title.into()),
+        };
+        let listed = |asked, item| Listed {
+            root: dir.path().to_path_buf(),
+            place: "api".into(),
+            here: true,
+            answerable: false,
+            asked,
+            item,
+        };
+        let asked = crate::inbox::Asked {
+            words: vec!["Fake ACP asks to run a command".into(), "make clean".into()],
+            allow_once: true,
+            reject_once: true,
+        };
+        let rows = [
+            listed(
+                asked,
+                waiting(crate::inbox::Kind::Permission, "ask:a", "Fake ACP asks"),
+            ),
+            listed(
+                Default::default(),
+                waiting(
+                    crate::inbox::Kind::Permission,
+                    "hook:b",
+                    "Claude Code wants Bash",
+                ),
+            ),
+            listed(
+                Default::default(),
+                waiting(crate::inbox::Kind::Finished, "done:c", "Codex finished"),
+            ),
+        ];
+        let shown = Shown {
+            desktop: false,
+            cards: &[],
+            rows: &rows,
+            compass: app.compass(),
+            here: app.root(),
+            back: "api",
+            untracked: &[],
+            now: Instant::now(),
+            said: None,
+        };
+        let measure = app.measure();
+        let look = (app.theme(), measure.as_ref());
+        let area = Rect::new(0, 0, 150, 30);
+        let drawn = |on: bool| -> Vec<String> {
+            let _switch = crate::app::RowAllows::set(on);
+            let layer = Layer::new(Tab::Notifications);
+            let mut grid = Grid::new(150, 30, Style::default());
+            crate::above::draw(Some(&mut grid), area, (&layer, &shown), look);
+            grid.text().lines().map(str::to_string).collect()
+        };
+        let under = |lines: &[String], title: &str| -> (String, String) {
+            let at = (lines.iter().position(|line| line.contains(title)))
+                .unwrap_or_else(|| panic!("no {title}:\n{}", lines.join("\n")));
+            (lines[at].clone(), lines[at + 1].clone())
+        };
+        const NOTE: &str = "Allow it on its card";
+        let lines = drawn(false);
+        let all = lines.join("\n");
+        let (row, second) = under(&lines, "Fake ACP asks");
+        assert!(
+            row.contains("ASKS") && !row.contains("APPROVE"),
+            "off:\n{all}"
+        );
+        assert!(second.contains(NOTE), "off, its second line:\n{all}");
+        let (row, second) = under(&lines, "Claude Code wants Bash");
+        assert!(row.contains("ASKS"), "off, nothing approves here:\n{all}");
+        assert!(!second.contains(NOTE), "off, it asks nothing here:\n{all}");
+        let (row, second) = under(&lines, "Codex finished");
+        assert!(
+            row.contains("DONE") && !second.contains(NOTE),
+            "off:\n{all}"
+        );
+        assert_eq!(all.matches(NOTE).count(), 1, "off:\n{all}");
+        let lines = drawn(true);
+        let all = lines.join("\n");
+        let (row, second) = under(&lines, "Fake ACP asks");
+        assert!(
+            row.contains("APPROVE") && !row.contains("ASKS"),
+            "on:\n{all}"
+        );
+        assert!(second.contains("make clean"), "on, the command:\n{all}");
+        assert!(!all.contains(NOTE) && !all.contains("ASKS"), "on:\n{all}");
+    }
+
+    /// A row's second line reads on the band under the pointer, in both themes: where the dim
+    /// words are, "Allow it on its card" or a detail, at 4.5 to 1 at least. Light, the quiet
+    /// words' grey stood 4.15 to 1 on the band (ui-expert on #172's retaken scenes).
+    #[test]
+    fn a_rows_second_line_reads_on_the_band_under_the_pointer() {
+        use cellix_components::theme::{Theme, contrast};
+        use cellix_render::{FontMeasure, Paint};
+        let dir = tempfile::tempdir().unwrap();
+        let app: Space = App::new(dir.path().to_path_buf(), (150, 30)).into();
+        let waiting = |kind, key: &str, title: &str, detail: &str| crate::inbox::Waiting {
+            occurrence: 3,
+            kind,
+            key: key.into(),
+            title: title.into(),
+            detail: detail.into(),
+            since: Instant::now(),
+            target: crate::inbox::Target::Session(title.into()),
+        };
+        let listed = |asked, item| Listed {
+            root: dir.path().to_path_buf(),
+            place: "api".into(),
+            here: true,
+            answerable: false,
+            asked,
+            item,
+        };
+        let asked = crate::inbox::Asked {
+            words: vec!["Fake ACP asks to run a command".into(), "make clean".into()],
+            allow_once: true,
+            reject_once: true,
+        };
+        let rows = [
+            listed(
+                asked,
+                waiting(crate::inbox::Kind::Permission, "ask:a", "Fake ACP asks", ""),
+            ),
+            listed(
+                Default::default(),
+                waiting(
+                    crate::inbox::Kind::Finished,
+                    "done:c",
+                    "Turn finished",
+                    "Codex, in src/lib.rs",
+                ),
+            ),
+        ];
+        let shown = Shown {
+            desktop: false,
+            cards: &[],
+            rows: &rows,
+            compass: app.compass(),
+            here: app.root(),
+            back: "api",
+            untracked: &[],
+            now: Instant::now(),
+            said: None,
+        };
+        let measure = FontMeasure::new(17, 36);
+        let area = Rect::new(0, 0, 150, 30);
+        for name in ["light", "dark"] {
+            let theme = Theme::named(Some(name));
+            let look = (&theme, &measure as &dyn Measure);
+            for (title, second) in [
+                ("Fake ACP asks", "Allow it on its card"),
+                ("Turn finished", "Codex, in src/lib.rs"),
+            ] {
+                let mut layer = Layer::new(Tab::Notifications);
+                let mut grid = Grid::new(150, 30, Style::default());
+                crate::above::draw(Some(&mut grid), area, (&layer, &shown), look);
+                let at = (0..30).find(|y| grid.row_text(*y).contains(title));
+                let y = at.unwrap_or_else(|| panic!("no {title}:\n{}", grid.text()));
+                layer.hover = Some((10, y));
+                let mut grid = Grid::new(150, 30, Style::default());
+                crate::above::draw(Some(&mut grid), area, (&layer, &shown), look);
+                let colour = grid.paint.iter().find_map(|p| match p {
+                    Paint::Text { text, color, .. } if text == second => Some(*color),
+                    _ => None,
+                });
+                let colour = colour.unwrap_or_else(|| panic!("{name}: no {second:?} painted"));
+                let ratio = contrast(colour, theme.row_hover);
+                assert!(
+                    ratio >= 4.5,
+                    "{name}: {second:?} at {ratio:.2} to 1 on the band"
+                );
+            }
+        }
+    }
+
+    /// Forty columns, a finished turn, and an answer that couldn't be confirmed: the warning
+    /// keeps the title's room, before Clear finished and the title itself, and no row moves
+    /// for it (codex-106 on a2c1443f, 3).
+    #[test]
+    fn a_narrow_layer_keeps_the_warning_before_its_title_and_buttons() {
+        let dir = tempfile::tempdir().unwrap();
+        let app: Space = App::new(dir.path().to_path_buf(), (40, 30)).into();
+        let rows = [Listed {
+            root: dir.path().to_path_buf(),
+            place: "api".into(),
+            here: true,
+            answerable: false,
+            asked: crate::inbox::Asked::default(),
+            item: crate::inbox::Waiting {
+                occurrence: 3,
+                kind: crate::inbox::Kind::Finished,
+                key: "done:a".into(),
+                title: "Claude Code finished".into(),
+                detail: String::new(),
+                since: Instant::now(),
+                target: crate::inbox::Target::Session("Claude Code".into()),
+            },
+        }];
+        let measure = app.measure();
+        let look = (app.theme(), measure.as_ref());
+        let layer = Layer::new(Tab::Notifications);
+        let area = Rect::new(0, 0, 40, 30);
+        let drawn = |said| {
+            let shown = Shown {
+                desktop: false,
+                cards: &[],
+                rows: &rows,
+                compass: app.compass(),
+                here: app.root(),
+                back: "api",
+                untracked: &[],
+                now: Instant::now(),
+                said,
+            };
+            let mut grid = Grid::new(40, 30, Style::default());
+            let laid = crate::above::draw(Some(&mut grid), area, (&layer, &shown), look);
+            let rows: Vec<Rect> = (laid.spots.into_iter())
+                .filter_map(|(rect, hit)| matches!(hit, LayerHit::Attend(_)).then_some(rect))
+                .collect();
+            (grid.text(), rows)
+        };
+        let (before, rows_before) = drawn(None);
+        assert!(before.contains("Clear finished"), "{before}");
+        let (text, rows_after) = drawn(Some(crate::above::ANSWER_UNCONFIRMED));
+        assert!(
+            text.contains("Unconfirmed: see its tab"),
+            "the warning:\n{text}"
+        );
+        assert_eq!(rows_after, rows_before, "no row moves");
+    }
+
+    /// A row's Allow stands only with both its lines in view: in a window cut short under its
+    /// first, the request isn't on the screen, so it isn't whole (codex-106 on 6aaa16f3, 1).
+    #[test]
+    #[cfg(unix)]
+    fn a_rows_allow_needs_both_its_lines_in_view() {
+        // The on state, which 0.40 ships off (`ROW_ALLOWS`).
+        let _on = crate::app::RowAllows::set(true);
+        let (_dir, mut spaces, index) = acp_asking(COMMAND_PLAN);
+        let (_, allow, _) = hovered_ask(&mut spaces, index);
+        assert!(
+            allow.is_some(),
+            "Allow, with room:\n{}",
+            screen(&spaces).text()
+        );
+        let cut = (6..30).rev().find_map(|height| {
+            spaces.handle(Event::Resize(100, height));
+            let (row, allow, deny) = hovered_ask(&mut spaces, index);
+            let grid = screen(&spaces);
+            let first = grid.row_text(row.y).contains("Go to Tab");
+            let second = grid.row_text(row.y + 1).contains("make clean");
+            (first && !second).then_some((allow, deny, grid))
+        });
+        let (allow, deny, grid) = cut.unwrap_or_else(|| panic!("no height cuts the row"));
+        assert!(allow.is_none(), "no Allow:\n{}", grid.text());
+        assert!(deny.is_some(), "Deny still:\n{}", grid.text());
+    }
+
+    /// While Notifications' own list of workspaces is open over the rows, no row answers, and
+    /// a press anywhere but on it only shuts it; shut, the buttons stand their time again
+    /// (codex-106 on 6aaa16f3, 4).
+    #[test]
+    #[cfg(unix)]
+    fn a_rows_buttons_stand_down_while_the_list_of_workspaces_is_open() {
+        // The on state, which 0.40 ships off (`ROW_ALLOWS`).
+        let _on = crate::app::RowAllows::set(true);
+        let (_dir, mut spaces, index) = acp_asking(COMMAND_PLAN);
+        let clock = spaces.app_mut().stop_clock();
+        spaces.app_mut().arm_dialogs();
+        let (_, allow, _) = hovered_ask(&mut spaces, index);
+        let allow = allow.unwrap_or_else(|| panic!("Allow:\n{}", screen(&spaces).text()));
+        screen(&spaces);
+        spaces.presented();
+        clock.advance(std::time::Duration::from_secs(1));
+        spaces.layer.as_mut().unwrap().choosing = true;
+        screen(&spaces);
+        spaces.presented();
+        let laid = spaces.lay_out_layer(None);
+        let answers = |laid: &crate::above::Laid| {
+            (laid.spots.iter()).any(|(_, hit)| matches!(hit, LayerHit::Answer(..)))
+        };
+        assert!(!answers(&laid), "no Allow or Deny under the list");
+        click(&mut spaces, MouseKind::Move, (allow.x + 1, allow.y));
+        click(&mut spaces, MouseKind::Left, (allow.x + 1, allow.y));
+        spaces.app_mut().poll();
+        assert!(
+            !spaces.layer.as_ref().unwrap().choosing,
+            "the press shut it"
+        );
+        assert!(
+            spaces.app().acp_ask_for_test(index).1,
+            "and answered nothing"
+        );
+        screen(&spaces);
+        spaces.presented();
+        click(&mut spaces, MouseKind::Left, (allow.x + 1, allow.y));
+        spaces.app_mut().poll();
+        assert!(
+            spaces.app().acp_ask_for_test(index).1,
+            "its time starts again"
+        );
+        assert_eq!(spaces.answer_note, Some(crate::above::JUST_MOVED));
+    }
+
+    /// A row of a workspace behind the one in front, answered from the layer too soon: what
+    /// came of it shows in the layer the person pressed in, not on the bar of the workspace
+    /// that answered, which isn't on the screen (codex-106 on 6aaa16f3, 6).
+    #[test]
+    #[cfg(unix)]
+    fn what_came_of_an_answer_shows_where_it_was_pressed() {
+        // The on state, which 0.40 ships off (`ROW_ALLOWS`).
+        let _on = crate::app::RowAllows::set(true);
+        let (dir, mut spaces, _index) = acp_asking(COMMAND_PLAN);
+        let api = spaces.space().root().to_path_buf();
+        let web = dir.path().join("web");
+        fs::create_dir(&web).unwrap();
+        let at = spaces.open(web);
+        spaces.switch(at);
+        assert_ne!(spaces.space().root(), api, "another workspace in front");
+        let clock = spaces.app_mut().stop_clock();
+        spaces.app_mut().arm_dialogs();
+        spaces.show_tab(Tab::Notifications);
+        // The row stands, read; then the pointer comes to it, and its buttons are new.
+        screen(&spaces);
+        spaces.presented();
+        clock.advance(std::time::Duration::from_secs(1));
+        let laid = spaces.lay_out_layer(None);
+        let row = laid.spots.iter().find_map(|(rect, hit)| match hit {
+            LayerHit::Attend(row) if row.root == api => Some(*rect),
+            _ => None,
+        });
+        let row = row.unwrap_or_else(|| panic!("api's row:\n{}", screen(&spaces).text()));
+        click(&mut spaces, MouseKind::Move, (row.x + 2, row.y));
+        let laid = spaces.lay_out_layer(None);
+        let allow = laid.spots.iter().find_map(|(rect, hit)| match hit {
+            LayerHit::Answer(_, answer) if answer.allow => Some(*rect),
+            _ => None,
+        });
+        let allow = allow.unwrap_or_else(|| panic!("Allow:\n{}", screen(&spaces).text()));
+        screen(&spaces);
+        spaces.presented();
+        click(&mut spaces, MouseKind::Left, (allow.x + 1, allow.y));
+        spaces.poll();
+        // api answered, too soon for its button: said here, in the layer pressed in.
+        assert_eq!(spaces.answer_note, Some(crate::above::JUST_MOVED));
+        let grid = screen(&spaces);
+        let text = grid.text();
+        assert!(
+            (text.lines().nth(2)).is_some_and(|l| l.contains("Nothing was done")),
+            "on Notifications' title row:\n{}",
+            grid.text()
+        );
+        let at = spaces.find(&api).unwrap();
+        let answered = spaces.list[at].space.as_local().unwrap();
+        assert_ne!(answered.message_for_test(), crate::above::JUST_MOVED);
+    }
+
+    /// Scrolled down so Notifications' title is gone, a row pressed too soon still says what
+    /// came of it, on the layer's own row under the tabs; and an answer that couldn't be
+    /// confirmed stays said over a refusal after it (codex-106 on e5e830bc, 3).
+    #[test]
+    #[cfg(unix)]
+    fn what_came_of_an_answer_stands_where_nothing_scrolls() {
+        // The on state, which 0.40 ships off (`ROW_ALLOWS`).
+        let _on = crate::app::RowAllows::set(true);
+        let (_dir, mut spaces, index) = acp_asking(COMMAND_PLAN);
+        let clock = spaces.app_mut().stop_clock();
+        spaces.app_mut().arm_dialogs();
+        spaces.show_tab(Tab::Notifications);
+        spaces.layer.as_mut().unwrap().scroll(2, (100, 10));
+        let grid = screen(&spaces);
+        assert!(
+            !grid.text().contains("[All 1]") && grid.text().contains("what needs you first"),
+            "scrolled under the title, which stays:\n{}",
+            grid.text()
+        );
+        spaces.presented();
+        clock.advance(std::time::Duration::from_secs(1));
+        let (row, allow, _) = hovered_ask(&mut spaces, index);
+        let allow = allow.unwrap_or_else(|| panic!("Allow:\n{}", screen(&spaces).text()));
+        screen(&spaces);
+        spaces.presented();
+        click(&mut spaces, MouseKind::Left, (allow.x + 1, allow.y));
+        spaces.poll();
+        let grid = screen(&spaces);
+        let said = (0..grid.height()).find(|&y| (grid.row_text(y)).contains("Nothing was done"));
+        let said = said.unwrap_or_else(|| panic!("said in the title:\n{}", grid.text()));
+        assert!(
+            !grid.text().contains("[All 1]"),
+            "still scrolled:\n{}",
+            grid.text()
+        );
+        assert!(
+            said < row.y,
+            "above the rows, where nothing scrolls:\n{}",
+            grid.text()
+        );
+        spaces.note_answer(crate::above::ANSWER_UNCONFIRMED);
+        spaces.note_answer(crate::above::CHANGED);
+        assert_eq!(spaces.answer_note, Some(crate::above::ANSWER_UNCONFIRMED));
+        spaces.layer = None;
+        spaces.poll();
+        assert_eq!(spaces.answer_note, None, "gone with the layer");
+    }
+
+    /// An ACP agent's edit asks to change a file by a diff, which no row shows: its row on the
+    /// layer offers Deny and Go to Tab, never Allow (#172; it offered Go to Tab alone in 0.39.2).
+    #[test]
+    #[cfg(unix)]
+    fn an_acp_edit_row_on_the_layer_offers_deny_and_open_not_allow() {
+        let (_dir, mut spaces, index) = acp_asking("{}");
+        let (row, allow, deny) = hovered_ask(&mut spaces, index);
+        let grid = screen(&spaces);
+        assert!(allow.is_none(), "no Allow:\n{}", grid.text());
+        assert!(deny.is_some(), "Deny:\n{}", grid.text());
+        assert!(
+            grid.row_text(row.y).contains("Go to Tab"),
+            "{}",
+            grid.text()
+        );
+    }
+
+    /// An ACP agent's command, asked on its row (#172): the request on its second line, and
+    /// under the pointer Allow and Deny beside Go to Tab; a press on Allow is taken only once
+    /// that button has stood 300 ms in front, however long the row had.
+    #[test]
+    #[cfg(unix)]
+    fn an_acp_command_row_on_the_layer_answers_once_its_button_has_stood() {
+        // The on state, which 0.40 ships off (`ROW_ALLOWS`).
+        let _on = crate::app::RowAllows::set(true);
+        let (_dir, mut spaces, index) = acp_asking(COMMAND_PLAN);
+        let clock = spaces.app_mut().stop_clock();
+        spaces.app_mut().arm_dialogs();
+        spaces.show_tab(Tab::Notifications);
+        screen(&spaces);
+        // The row stands a second before the pointer comes to it.
+        clock.advance(std::time::Duration::from_secs(1));
+        screen(&spaces);
+        let (row, allow, deny) = hovered_ask(&mut spaces, index);
+        let grid = screen(&spaces);
+        // Presented with input still waiting: it isn't seen yet, however long it stands.
+        if let Some(frame) = spaces.presented_frame() {
+            spaces.acknowledge(frame);
+        }
+        clock.advance(std::time::Duration::from_secs(1));
+        let line = grid.row_text(row.y);
+        assert!(
+            line.contains("Go to Tab") && deny.is_some(),
+            "{}",
+            grid.text()
+        );
+        assert!(
+            grid.row_text(row.y + 1).contains("make clean"),
+            "the request, on its second line:\n{}",
+            grid.text()
+        );
+        let allow = allow.unwrap_or_else(|| panic!("Allow:\n{}", grid.text()));
+        click(&mut spaces, MouseKind::Left, (allow.x + 1, allow.y));
+        spaces.app_mut().poll();
+        assert!(
+            spaces.app().acp_ask_for_test(index).1,
+            "not seen: it still asks"
+        );
+        // A look finds no input waiting: seen from now.
+        spaces.no_input_waiting();
+        clock.advance(std::time::Duration::from_millis(299));
+        click(&mut spaces, MouseKind::Left, (allow.x + 1, allow.y));
+        spaces.app_mut().poll();
+        assert!(
+            spaces.app().acp_ask_for_test(index).1,
+            "too soon: it still asks"
+        );
+        assert_eq!(spaces.answer_note, Some(crate::above::JUST_MOVED));
+        clock.advance(std::time::Duration::from_millis(1));
+        click(&mut spaces, MouseKind::Left, (allow.x + 1, allow.y));
+        let deadline = Instant::now() + std::time::Duration::from_secs(30);
+        while spaces.app().acp_ask_for_test(index).1 {
+            assert!(Instant::now() < deadline, "Allow answered nothing");
+            spaces.app_mut().poll();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 }

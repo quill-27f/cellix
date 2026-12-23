@@ -338,6 +338,10 @@ pub struct Row {
     /// What `detail` says is a warning, as where it meets another agent: said in the
     /// warning colour, not the quiet one.
     pub warn: bool,
+    /// What its tab is called, its conversation's title or the name the person gave it,
+    /// said quietly after `name`, which is the one other agents reach it by (#199). Empty
+    /// where that's the name itself.
+    pub title: String,
 }
 
 /// What hooks say that's no more than the state a row's mark already shows.
@@ -1986,31 +1990,50 @@ fn draw_row(
     let stop = (cells.floor() as u16).max(side + 3);
     let text = crate::context::elide(&row.name, f32::from(stop - side - 2), measure);
     let after = grid.label(side + 2, y, &text, name, stop);
-    // A helper says it is one, quietly, after its name, where there's room: under its agent
-    // "helper", and in a section of its own who started it, as peek's header says.
+    // After its name, quietly: what its tab is called, its conversation's title or the
+    // name the person gave it, cut to the room there is and gone first in a narrow pane,
+    // so the name stays whole (#199). A helper with no such title says it is one, under its
+    // agent "helper", and in a section of its own who started it, as peek's header says.
     let said = match from {
+        _ if !row.title.is_empty() => row.title.clone(),
         Some(parent) => format!("from {parent}"),
-        None => HELPER.to_string(),
+        None if depth > 0 => HELPER.to_string(),
+        None => return,
     };
-    if (depth > 0 || from.is_some()) && text == row.name {
-        let font = Font {
-            size: DETAIL_SIZE,
-            ..Font::default()
-        };
-        let named = (side + 2) as f32
-            + measure.width(
-                &text,
-                Font {
-                    bold: name.bold,
-                    ..Font::default()
-                },
-            );
-        let x = named + HELPER_GAP;
-        if x + measure.width(&said, font) < f32::from(stop) {
-            grid.label_at(x, after + 1, y, &said, dim, stop, DETAIL_SIZE);
-        }
+    if text != row.name {
+        return;
     }
+    let font = Font {
+        size: DETAIL_SIZE,
+        ..Font::default()
+    };
+    let bold = Font {
+        bold: name.bold,
+        ..Font::default()
+    };
+    let x = (side + 2) as f32 + measure.width(&text, bold) + HELPER_GAP;
+    let room = f32::from(stop) - x;
+    // As `elide_in` cuts, to the room or less: on cells a title cut to fit fills the room
+    // exactly, and taking only what's narrower than it dropped every cut title there.
+    let fits = |words: &str| measure.width(words, font) <= room;
+    let shown = if fits(&said) {
+        said
+    } else if row.title.is_empty() {
+        return;
+    } else {
+        // Cut where it's said in the smaller letters, and only where enough stays to read.
+        let cut = cellix_components::measures::elide_in(&said, room, font, measure);
+        if cut.chars().count() < TITLE_LEAST || !fits(&cut) {
+            return;
+        }
+        cut
+    };
+    grid.label_at(x, after + 1, y, &shown, dim, stop, DETAIL_SIZE);
 }
+
+/// The fewest letters of an agent's title its row shows, its "…" among them: fewer read as
+/// nothing, and it gives way whole (#199).
+const TITLE_LEAST: usize = 6;
 
 /// The line bent round from an agent's mark to its helper's on row `y`, as the side pane's
 /// list draws it: down from under the mark's middle at `from` to the row's middle, then across
@@ -2241,6 +2264,7 @@ p3\nccodex\nfcwd\nn/work/project/sub\n";
                 parent: None,
                 usage: None,
                 warn: false,
+                title: String::new(),
             })
             .collect();
         let found = (0..area.h)
@@ -2285,6 +2309,7 @@ p3\nccodex\nfcwd\nn/work/project/sub\n";
             parent: parent.map(str::to_string),
             usage: None,
             warn: false,
+            title: String::new(),
         };
         let rows = vec![
             row("lead", Urgency::Working, None),

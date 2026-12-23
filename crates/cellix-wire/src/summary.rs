@@ -114,6 +114,50 @@ pub struct InboxItem {
     pub place: String,
     /// Whether it's the workspace the list is shown in.
     pub here: bool,
+    /// Which time it was noted, no two the same, for a press to name what the window showed
+    /// (`WireCommand::DismissShown`, 1.34). 0, and left out, from a server before.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub occurrence: u64,
+    /// The request as its card shows it, a line each, for a row that answers it (#172, 1.43):
+    /// sent only to a window that answers from its list (`Caps::list_answers`), and none for a
+    /// request its card shows more of than words, or one too long to send. Empty otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<String>,
+    /// The request offers Allow once, as its card does: never Always in its place.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub allow_once: bool,
+    /// The request offers Deny once.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub reject_once: bool,
+}
+
+impl InboxItem {
+    /// What a row answering this request was drawn from, as both ends make it: its words and
+    /// what it offers, each field length-prefixed so no two requests trade characters between
+    /// fields (#172). A window sends it back with its answer, and the workspace makes it again
+    /// from the request as it stands, so an answer to words that have changed is refused.
+    pub fn shown(&self) -> u64 {
+        shown(&self.words, self.allow_once, self.reject_once)
+    }
+}
+
+/// `InboxItem::shown`, from the request's parts.
+pub fn shown(words: &[String], allow_once: bool, reject_once: bool) -> u64 {
+    // FNV-1a, 64 bits: stable across builds and machines, as `DefaultHasher` isn't.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut eat = |bytes: &[u8]| {
+        for &b in bytes {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    eat(&(words.len() as u64).to_le_bytes());
+    for line in words {
+        eat(&(line.len() as u64).to_le_bytes());
+        eat(line.as_bytes());
+    }
+    eat(&[u8::from(allow_once), u8::from(reject_once)]);
+    hash
 }
 
 /// The tabs of the layer above the workspaces.
@@ -230,4 +274,12 @@ impl Summary {
             }
         }
     }
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }

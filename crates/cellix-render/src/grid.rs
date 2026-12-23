@@ -269,9 +269,49 @@ pub struct Grid {
     blinking: Vec<(u16, u16, Cell, Cell)>,
     /// What the blink took away, while it's in its hidden half.
     blinked: Option<Blinked>,
+    /// Places in `paint` that something drawn asked to know what's painted after
+    /// (`mark_paint`), kept in step as paint is put in under or taken away before them.
+    marks: PaintMarks,
 }
 
+/// Places in a grid's paint (`Grid::mark_paint`): a draw's bookkeeping, not what it shows,
+/// so two grids alike are alike whatever marks they hold.
+#[derive(Clone, Debug, Default)]
+struct PaintMarks(Vec<usize>);
+
+impl PartialEq for PaintMarks {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for PaintMarks {}
+
 impl Grid {
+    /// Marks where the paint ends now: `paint_since` gives what's painted after it, in front
+    /// of all painted so far, however paint is put in under it or taken away before it since.
+    pub fn mark_paint(&mut self) -> usize {
+        self.marks.0.push(self.paint.len());
+        self.marks.0.len() - 1
+    }
+
+    /// Moves each mark to where the paint before it went (`before`, as `remap_regions` takes it).
+    pub(crate) fn remap_marks(&mut self, before: &[usize]) {
+        if before.is_empty() {
+            return;
+        }
+        for mark in &mut self.marks.0 {
+            *mark = before[(*mark).min(before.len() - 1)];
+        }
+    }
+
+    /// What's been painted since mark `mark` (`mark_paint`): all of it for a mark this grid
+    /// doesn't hold, which can't say where it stood.
+    pub fn paint_since(&self, mark: usize) -> &[Paint] {
+        let at = self.marks.0.get(mark).copied().unwrap_or(0);
+        &self.paint[at.min(self.paint.len())..]
+    }
+
     /// Choose how to draw the controls in this surface. Only the resulting
     /// cells travel in a frame. A surface can contain another surface.
     pub fn with_cells(&mut self, cells: bool, draw: impl FnOnce(&mut Self)) {
@@ -456,6 +496,7 @@ impl Grid {
             term_cursors: parts.term_cursors,
             blinking: parts.blinking,
             blinked: parts.blinked,
+            marks: PaintMarks::default(),
         }
     }
 
@@ -488,6 +529,7 @@ impl Grid {
             term_cursors: Vec::new(),
             blinking: Vec::new(),
             blinked: None,
+            marks: PaintMarks::default(),
         }
     }
 
@@ -653,12 +695,24 @@ impl Grid {
         let (top, bottom) = (i32::from(area.y) * UNIT, i32::from(area.bottom()) * UNIT);
         let inside = |x, y| (top..bottom).contains(&y) && (left..right).contains(&x);
         let mut before = Vec::new();
-        if !self.regions.is_empty() {
+        if !self.regions.is_empty() || !self.marks.0.is_empty() {
             before.reserve(self.paint.len() + 1);
             before.push(0usize);
         }
         self.paint.retain(|paint| {
-            let keep = !inside(paint.reach().0, paint.top());
+            // Words by where they're set from: their right end for words set to the right.
+            // How far such words reach left is only guessed, and generously, so a count at a
+            // row's end under a card was guessed to start left of it, kept, and showed
+            // through the card (#199's peek over the Agents list).
+            let from = match paint {
+                Paint::Text {
+                    x,
+                    align_right: true,
+                    ..
+                } => x.saturating_sub(1),
+                _ => paint.reach().0,
+            };
+            let keep = !inside(from, paint.top());
             if let Some(&count) = before.last() {
                 before.push(count + usize::from(keep));
             }
@@ -742,6 +796,12 @@ impl Grid {
     pub fn insert_paint(&mut self, index: usize, paint: Paint) {
         let index = index.min(self.paint.len());
         self.paint.insert(index, paint);
+        // Put in under what was there at a mark: it stands under that, not after it.
+        for mark in &mut self.marks.0 {
+            if index < *mark {
+                *mark += 1;
+            }
+        }
         for region in &mut self.regions {
             if index <= region.paint.0 as usize {
                 region.paint.0 += 1;
@@ -1240,6 +1300,276 @@ impl Grid {
         self.tag_since(self.paint.len() - 1, RegionKind::Card, bounds, key(bounds));
     }
 
+    /// What the floating layers on this grid (panels with a shadow: menus and tips) do badly to
+    /// the words they stand over and beside, in pixels: words left showing as a shard, less than
+    /// `SHARD` px of them beside the layer's edge with the rest under it, and words standing
+    /// within `AIR` px of an edge without being under it, which touch it. A layer covers words
+    /// whole or clears them; this is how a placement is told it does neither. Only words painted
+    /// before the layer count, and only on the pixel tiers, where a layer's edge isn't a column's.
+    pub fn layer_hazards(&self, measure: &dyn crate::measure::Measure) -> Vec<String> {
+        /// The most of a word that beside a layer's edge reads as a shard, in pixels.
+        const SHARD: f32 = 24.0;
+        /// The air a layer leaves words beside it, in pixels.
+        const AIR: f32 = 8.0;
+        let Some((cell, _)) = measure.cell_pixels() else {
+            return Vec::new();
+        };
+        let to_px = |units: f32| units * cell as f32 / UNIT as f32;
+        let mut told = Vec::new();
+        for (over, layer) in self.paint.iter().enumerate().filter_map(|(at, p)| match p {
+            Paint::Panel {
+                bounds,
+                shadow: true,
+                ..
+            } => Some((at, *bounds)),
+            _ => None,
+        }) {
+            let (left, right) = (to_px(layer.x as f32), to_px((layer.x + layer.w) as f32));
+            for paint in &self.paint[..over] {
+                let Paint::Text {
+                    x,
+                    y,
+                    text,
+                    font,
+                    align_right,
+                    centred,
+                    ..
+                } = paint
+                else {
+                    continue;
+                };
+                if *y >= layer.y + layer.h || y + UNIT <= layer.y {
+                    continue;
+                }
+                // The measure speaks in columns.
+                let wide = measure.width(text, *font) * cell as f32;
+                let start = match (align_right, centred) {
+                    (true, _) => to_px(*x as f32) - wide,
+                    (_, true) => to_px(*x as f32) - wide / 2.0,
+                    _ => to_px(*x as f32),
+                };
+                let end = start + wide;
+                let words: String = text.chars().take(24).collect();
+                if start < left - 0.5 && end > left + 0.5 && left - start < SHARD {
+                    told.push(format!(
+                        "{words:?} is cut by a layer's left edge, {:.0} px of it showing",
+                        left - start
+                    ));
+                } else if end > right + 0.5 && start < right - 0.5 && end - right < SHARD {
+                    told.push(format!(
+                        "{words:?} is cut by a layer's right edge, {:.0} px of it showing",
+                        end - right
+                    ));
+                } else if start >= right - 0.5 && start - right < AIR {
+                    told.push(format!(
+                        "{words:?} stands {:.0} px from a layer's right edge",
+                        start - right
+                    ));
+                } else if end <= left + 0.5 && left - end < AIR && end > start {
+                    told.push(format!(
+                        "{words:?} ends {:.0} px from a layer's left edge",
+                        left - end
+                    ));
+                }
+            }
+        }
+        told
+    }
+
+    /// The words and icons painted before paint `upto` that a layer standing at `layer` (in
+    /// paint units) would leave cut by its foot, or touching it: ink that starts over the foot
+    /// or less than 8 px under it, goes on past it, and is under the layer's width. The lowest
+    /// bottom of them, in paint units: a layer's foot that reaches there takes them in whole.
+    /// Pixel tiers only. Words' ink is taken as the middle of their row, three tenths of its
+    /// height either side, and an icon's is its box.
+    pub fn foot_ink(
+        &self,
+        measure: &dyn crate::measure::Measure,
+        layer: Bounds,
+        upto: usize,
+    ) -> Option<i32> {
+        /// The air a layer leaves what stands under it, in pixels.
+        const AIR: f32 = 8.0;
+        let (cell_w, cell_h) = measure.cell_pixels()?;
+        let (cell_w, cell_h) = (cell_w as f32, cell_h as f32);
+        let across = |units: f32| units * cell_w / UNIT as f32;
+        let down = |units: f32| units * cell_h / UNIT as f32;
+        let (left, right) = (across(layer.x as f32), across((layer.x + layer.w) as f32));
+        let (top, foot) = (down(layer.y as f32), down((layer.y + layer.h) as f32));
+        let mut lowest: Option<f32> = None;
+        for paint in &self.paint[..upto.min(self.paint.len())] {
+            let (x0, x1, ink_top, ink_foot) = match paint {
+                Paint::Text {
+                    x,
+                    y,
+                    text,
+                    font,
+                    align_right,
+                    centred,
+                    ..
+                } => {
+                    let wide = measure.width(text, *font) * cell_w;
+                    let start = match (align_right, centred) {
+                        (true, _) => across(*x as f32) - wide,
+                        (_, true) => across(*x as f32) - wide / 2.0,
+                        _ => across(*x as f32),
+                    };
+                    let middle = down(*y as f32) + cell_h / 2.0;
+                    (
+                        start,
+                        start + wide,
+                        middle - cell_h * 0.3,
+                        middle + cell_h * 0.3,
+                    )
+                }
+                Paint::Icon { bounds, .. } => (
+                    across(bounds.x as f32),
+                    across((bounds.x + bounds.w) as f32),
+                    down(bounds.y as f32),
+                    down((bounds.y + bounds.h) as f32),
+                ),
+                _ => continue,
+            };
+            let beside = x0 < right - 0.5 && x1 > left + 0.5;
+            // Starting at or after the layer's top, so what's in the layer's own rows from
+            // above isn't counted: a layer is told what it leaves cut or touching below.
+            if beside && ink_top >= top && ink_top < foot + AIR && ink_foot > foot + 0.5 {
+                lowest = Some(lowest.map_or(ink_foot, |l: f32| l.max(ink_foot)));
+            }
+        }
+        lowest.map(|px| (px * UNIT as f32 / cell_h).ceil() as i32)
+    }
+
+    /// How many short runs of words (a word or a heading, not a line of text running on under
+    /// whatever covers it) painted before paint `upto` a layer standing at `layer`, in paint
+    /// units, would cut through with its left or right edge, however much of them showed, or
+    /// leave touching it: less than 8 px from an edge, outside it. A layer covers a name whole
+    /// or clears it; a placement is tried until this is none. Pixel tiers only.
+    pub fn words_hurt(
+        &self,
+        measure: &dyn crate::measure::Measure,
+        layer: Bounds,
+        upto: usize,
+    ) -> usize {
+        /// The longest run that counts as a name, in pixels.
+        const NAME: f32 = 200.0;
+        /// The air a layer leaves words beside it, in pixels.
+        const AIR: f32 = 8.0;
+        let Some((cell_w, cell_h)) = measure.cell_pixels() else {
+            return 0;
+        };
+        let (cell_w, cell_h) = (cell_w as f32, cell_h as f32);
+        let across = |units: f32| units * cell_w / UNIT as f32;
+        let down = |units: f32| units * cell_h / UNIT as f32;
+        let (left, right) = (across(layer.x as f32), across((layer.x + layer.w) as f32));
+        let (top, foot) = (down(layer.y as f32), down((layer.y + layer.h) as f32));
+        let mut hurt = 0;
+        for paint in &self.paint[..upto.min(self.paint.len())] {
+            let Paint::Text {
+                x,
+                y,
+                text,
+                font,
+                align_right,
+                centred,
+                ..
+            } = paint
+            else {
+                continue;
+            };
+            let wide = measure.width(text, *font) * cell_w;
+            let start = match (align_right, centred) {
+                (true, _) => across(*x as f32) - wide,
+                (_, true) => across(*x as f32) - wide / 2.0,
+                _ => across(*x as f32),
+            };
+            let end = start + wide;
+            let middle = down(*y as f32) + cell_h / 2.0;
+            let rows = middle + cell_h * 0.3 > top && middle - cell_h * 0.3 < foot;
+            if !rows || wide > NAME || end <= start {
+                continue;
+            }
+            let cut = (start < left - 0.5 && end > left + 0.5)
+                || (start < right - 0.5 && end > right + 0.5);
+            let touches = (start >= right - 0.5 && start - right < AIR)
+                || (end <= left + 0.5 && left - end < AIR);
+            if cut || touches {
+                hurt += 1;
+            }
+        }
+        hurt
+    }
+
+    /// Where, in pixels from the left, the short runs of words a layer at `layer` would cut
+    /// through or leave touching (`words_hurt`) begin and end, all together: what a box has to
+    /// reach over to take them in whole.
+    pub fn names_span(
+        &self,
+        measure: &dyn crate::measure::Measure,
+        layer: Bounds,
+        upto: usize,
+    ) -> Option<(f32, f32)> {
+        const NAME: f32 = 200.0;
+        const AIR: f32 = 8.0;
+        let (cell_w, cell_h) = measure.cell_pixels()?;
+        let (cell_w, cell_h) = (cell_w as f32, cell_h as f32);
+        let across = |units: f32| units * cell_w / UNIT as f32;
+        let down = |units: f32| units * cell_h / UNIT as f32;
+        let (left, right) = (across(layer.x as f32), across((layer.x + layer.w) as f32));
+        let (top, foot) = (down(layer.y as f32), down((layer.y + layer.h) as f32));
+        let mut span: Option<(f32, f32)> = None;
+        for paint in &self.paint[..upto.min(self.paint.len())] {
+            let Paint::Text {
+                x,
+                y,
+                text,
+                font,
+                align_right,
+                centred,
+                ..
+            } = paint
+            else {
+                continue;
+            };
+            let wide = measure.width(text, *font) * cell_w;
+            let start = match (align_right, centred) {
+                (true, _) => across(*x as f32) - wide,
+                (_, true) => across(*x as f32) - wide / 2.0,
+                _ => across(*x as f32),
+            };
+            let end = start + wide;
+            let middle = down(*y as f32) + cell_h / 2.0;
+            let rows = middle + cell_h * 0.3 > top && middle - cell_h * 0.3 < foot;
+            if !rows || wide > NAME || end <= start {
+                continue;
+            }
+            let cut = (start < left - 0.5 && end > left + 0.5)
+                || (start < right - 0.5 && end > right + 0.5);
+            let touches = (start >= right - 0.5 && start - right < AIR)
+                || (end <= left + 0.5 && left - end < AIR);
+            if cut || touches {
+                span = Some(span.map_or((start, end), |(a, b)| (a.min(start), b.max(end))));
+            }
+        }
+        span
+    }
+
+    /// A line round something, standing at its own height however much shorter than its row
+    /// (`raster::inset`), where a plain panel is stood at a control's (`raster::stood`): a
+    /// ring 2 px round a chip came out as tall as the chip, and showed at its sides alone.
+    pub fn ring(&mut self, bounds: Bounds, radius: u8, color: Rgb) {
+        self.paint.push(Paint::Panel {
+            bounds,
+            radius,
+            fill: None,
+            border: Some(color),
+            shadow: false,
+            dashed: false,
+            inset: true,
+        });
+        self.tag_since(self.paint.len() - 1, RegionKind::Panel, bounds, key(bounds));
+    }
+
     /// A panel floating above the page drawn exactly over `bounds`, however much shorter than
     /// its row: `popup`'s is stood as a control is on a taller row (`raster::stood`), grown or
     /// shrunk about its middle, and a tip's box sized for its words' ink mustn't be.
@@ -1612,6 +1942,93 @@ pub fn on_large_button((x, y): (u16, u16), width: u16, at: (f32, f32)) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// What's cleared from under a card takes words set to the right by their right end: a
+    /// count at a row's end under peek's card, "7 changed", was guessed to start left of the
+    /// card, kept, and showed through it (#199). Words ending left of the card stay.
+    #[test]
+    fn clearing_takes_words_set_right_by_where_they_end() {
+        let style = Style::default();
+        let mut grid = Grid::new(40, 5, style);
+        grid.label_right_at(38.0, 38, 2, "7 changed", style, 100);
+        grid.label_right_at(20.0, 20, 2, "kept", style, 100);
+        let words = |grid: &Grid| {
+            (grid.paint.iter())
+                .filter_map(|paint| match paint {
+                    Paint::Text { text, .. } => Some(text.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(words(&grid), ["7 changed", "kept"]);
+        // A card from column 30 to the row's end, over the count's whole length.
+        grid.clear_paint_in(Rect::new(30, 0, 10, 5));
+        assert_eq!(words(&grid), ["kept"]);
+    }
+
+    /// A mark says what's painted after it however paint is put in under it, taken away
+    /// before it or scrolled since, and two grids alike are alike whatever marks they hold
+    /// (#185: what covers a card after it's drawn).
+    #[test]
+    fn a_mark_gives_what_is_painted_after_it() {
+        let style = Style::default();
+        let mut grid = Grid::new(10, 8, style);
+        let fill = |shade: u8| Some(Rgb(shade, shade, shade));
+        let panel = |grid: &mut Grid, y: f32, shade: u8| {
+            grid.panel(Bounds::cells(0.0, y, 10.0, 1.0), 0, fill(shade), None);
+        };
+        panel(&mut grid, 0.0, 1);
+        panel(&mut grid, 6.0, 2);
+        let mark = grid.mark_paint();
+        let alike = grid.clone();
+        panel(&mut grid, 3.0, 3);
+        let shades = |grid: &Grid| {
+            (grid.paint_since(mark).iter())
+                .filter_map(|paint| match paint {
+                    Paint::Panel {
+                        fill: Some(Rgb(shade, ..)),
+                        ..
+                    } => Some(*shade),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shades(&grid), [3]);
+        // Put in under what the mark follows: not after it.
+        grid.insert_paint(
+            0,
+            Paint::Hairline {
+                bounds: Bounds::cells(0.0, 4.0, 10.0, 0.0),
+                color: Rgb(9, 9, 9),
+            },
+        );
+        assert_eq!(shades(&grid), [3]);
+        // Put in at the mark: after what it follows.
+        grid.insert_paint(
+            3,
+            Paint::Panel {
+                bounds: Bounds::cells(0.0, 2.0, 10.0, 1.0),
+                radius: 0,
+                fill: fill(4),
+                border: None,
+                shadow: false,
+                dashed: false,
+                inset: false,
+            },
+        );
+        assert_eq!(shades(&grid), [4, 3]);
+        // Taken away before it, on the first row.
+        grid.clear_paint_in(Rect::new(0, 0, 10, 1));
+        assert_eq!(shades(&grid), [4, 3]);
+        // Scrolled: the row on the sixth goes off the area.
+        grid.scroll_paint(Rect::new(0, 5, 10, 3), 3);
+        assert_eq!(shades(&grid), [4, 3]);
+        // A mark it doesn't hold gives all of it.
+        assert_eq!(grid.paint_since(99).len(), grid.paint.len());
+        let mut marked = alike.clone();
+        marked.mark_paint();
+        assert_eq!(marked, alike);
+    }
+
     /// Paint kept to a band of rows shows on those rows only, and paint put in under it
     /// later doesn't move which paint that is.
     #[test]

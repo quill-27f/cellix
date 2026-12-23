@@ -33,13 +33,16 @@ Whose a process is decides only whether it fails the job:
   look found unsure stays so while the same process runs, though a later look can't tell.
 - `unowned`: built here and started during the job, but nothing ties it to the job, as a program
   a person started by hand from the worktree. Said, and doesn't fail the job.
+- `unread`: nothing of it could be read, neither its program nor its folder, and it's outside the
+  job's group with no parent proven the job's: nothing ties it to the job, as another session's
+  process caught starting. Said, and doesn't fail the job.
 
 What's running is looked at again until it has all ended, or for G seconds, as a server whose
 folder was removed ends by itself; what the last look finds is said. macOS keeps other
 processes' environments to themselves, even a child's, so a mark set in the job's environment
 can't be read back.
 
-Prints a line for each: `left`, `unsure` or `unowned`, its pid, when it started, its folder, the
+Prints a line for each: `left`, `unsure`, `unread` or `unowned`, its pid, when it started, its folder, the
 command that ends it (and what runs under it), or `-`, and what it ran. Exits 3 if processes
 couldn't be listed: what's running is unknown, not nothing; and 1, past G and two minutes, if a
 look never ends.
@@ -184,10 +187,12 @@ class Snapshot(NamedTuple):
 
 class Partial(NamedTuple):
     """What a look read of a process before a read of it failed: its first read, its program,
-    and its folder where that was read. Its program is None where only its folder was."""
+    and its folder where that was read. Its program is None where only its folder was. With
+    neither read, its arguments, where they were: what may still name the run's own folder."""
     proc: Proc
     exe: object  # str, or None where it wasn't read
     cwd: object  # str, or None where it wasn't read
+    argv: object = None  # list, where only they were read
 
 
 def snapshot(system, me, since):
@@ -221,6 +226,15 @@ def snapshot(system, me, since):
                     cwd = system.cwd(pid)
                 except Unsure:
                     pass
+            if exe is None and cwd is None:
+                # Neither read, its arguments may still name the run's own folder, as a server
+                # whose folder its test took away did (claude-desk's #107 verify).
+                try:
+                    partial_argv = system.argv(pid)
+                except Unsure:
+                    partial_argv = None
+                if partial_argv:
+                    programs[pid] = Partial(proc, None, None, partial_argv)
             continue
         finally:
             if exe is not None or cwd is not None:
@@ -272,6 +286,12 @@ def within(path, folders):
     return any(path == f or path.startswith(f + os.sep) for f in folders)
 
 
+def names(arg, folders):
+    """Whether an argument is a path in one of `folders`, as given or resolved: a run's folder
+    named through /tmp is in /private/tmp, which the folder's resolved form is."""
+    return within(arg, folders) or (os.path.isabs(arg) and within(os.path.realpath(arg), folders))
+
+
 class Job(NamedTuple):
     top: str
     start: float
@@ -281,10 +301,16 @@ class Job(NamedTuple):
     own: list
     me: int
     peers: frozenset = frozenset()  # the groups of other guarded jobs running now
+    targets: tuple = ()  # where else the job's cargo builds: CARGO_TARGET_DIR, as it had it
 
     def built_here(self, exe):
-        places = [os.path.join(os.path.realpath(self.top), t)
+        """Whether `exe` was built by this worktree's builds: in its target folders, each
+        resolved, as a worktree's may be a link to another's (claude-desk's #107 verify), or
+        where the job's cargo was told to build."""
+        top = os.path.realpath(self.top)
+        places = [os.path.realpath(os.path.join(top, t))
                   for t in ("target", os.path.join("desktop", "target"))]
+        places += [os.path.realpath(t) for t in self.targets if t]
         return within(os.path.realpath(exe), places)
 
 
@@ -293,6 +319,7 @@ class Verdict(NamedTuple):
     tops: dict       # pid -> its tree, itself first: built here, proven the job's
     unsure: dict     # pid -> why it may be the job's but can't be told
     unowned: list    # pids built here, started during the job, that nothing ties to it
+    unread: dict     # pid -> why: nothing of it could be read, and nothing ties it to the job
 
 
 def tied(partial, proven, group, job):
@@ -337,7 +364,7 @@ def judge(snap, job, known=frozenset()):
         d = details.get(pid)
         # As the group's, only what started before the job ended (Codex's c4ee578d review, 3).
         if d is not None and started(p) <= job.end \
-                and (within(d.cwd, job.own) or any(within(a, job.own) for a in d.argv)):
+                and (within(d.cwd, job.own) or any(names(a, job.own) for a in d.argv)):
             proven.add(pid)
     children = {}
     for pid in during:
@@ -351,6 +378,7 @@ def judge(snap, job, known=frozenset()):
                 queue.append(child)
     unsure = {pid: why for pid, why in unsure.items() if pid not in proven and candidate(pid)}
     # What may be the job's but couldn't be read, or changed while it was.
+    unread = {}
     for pid, why in snap.unsure.items():
         # Its program read, not one built here, and nothing tying it to the job: another
         # agent's process caught starting or ending, as anyone's of this user is now and then,
@@ -362,6 +390,23 @@ def judge(snap, job, known=frozenset()):
         partial = snap.programs.get(pid)
         if partial is not None and (partial.exe is None or not job.built_here(partial.exe)) \
                 and not tied(partial, proven, group, job):
+            continue
+        # Neither its program nor its folder read, but its arguments naming the run's own
+        # folder: the job's, or can't be told (claude-desk's #107 verify).
+        if partial is not None and partial.exe is None and partial.cwd is None:
+            if any(names(a, job.own) for a in partial.argv or []):
+                unsure.setdefault(pid, f"it couldn't be read, and it names the run's own folder: {why}")
+                continue
+            partial = None
+        # Nothing of it read, neither its program nor its folder, but listed the same twice
+        # outside the job's group, its parent nothing proven the job's: nothing ties it to the
+        # job. Claude Code's own processes, started by an agent's session as two lint jobs ran,
+        # were said as maybe each job's, and both failed (claude-surfaces, 2026-12-22). Said as
+        # unread, which fails nothing.
+        p = procs.get(pid)
+        if partial is None and p is not None and pid not in proven \
+                and (group is None or p.pgid != group) and p.ppid not in proven:
+            unread[pid] = f"it couldn't be read: {why}"
             continue
         unsure.setdefault(pid, f"it couldn't be read: {why}")
     for pid, was in snap.changed.items():
@@ -394,7 +439,7 @@ def judge(snap, job, known=frozenset()):
             tops[pid] = tree
     unowned = sorted(pid for pid in during
                      if candidate(pid) and pid not in proven and pid not in unsure)
-    return Verdict(proven, tops, unsure, unowned)
+    return Verdict(proven, tops, unsure, unowned, unread)
 
 
 MOST = 512
@@ -598,6 +643,11 @@ def sweep(system, job, grace):
             listed.add(pid)
             cwd, said = said_of(pid)
             lines.append(("unsure", pid, started_of(pid), cwd, f"{said} ({why})", ending([pid])))
+    for pid, why in sorted(verdict.unread.items()):
+        if pid not in listed:
+            listed.add(pid)
+            cwd, said = said_of(pid)
+            lines.append(("unread", pid, started_of(pid), cwd, f"{said} ({why})", ending([pid])))
     for pid in verdict.unowned:
         if pid not in listed:
             listed.add(pid)
@@ -610,6 +660,11 @@ def sweep(system, job, grace):
 
 
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "own":
+        # The run's own folder's places as the job starts, for the sweep at its end: one a job
+        # takes away before it ends still names what it started (`--own-start`).
+        print("\n".join(private_folder(sys.argv[2], os.getuid())))
+        return
     if len(sys.argv) == 3 and sys.argv[1] == "started":
         # The job's first process's start, for the guard to give the sweep: nothing if it's
         # gone already.
@@ -629,6 +684,10 @@ def main():
     a.add_argument("--group", default="")
     a.add_argument("--leader-start", default="")
     a.add_argument("--own", default="")
+    # The run's own folder's places as `own` read them when the job started, a line each: a
+    # folder taken away by the job's end still names what was started in it.
+    a.add_argument("--own-start", default="")
+    a.add_argument("--target-dir", default="")
     a.add_argument("--state", default="")
     a.add_argument("--lock", default="")
     args = a.parse_args()
@@ -640,9 +699,12 @@ def main():
     # Past this it exits 1, which the guard takes as a look that couldn't be made.
     faulthandler.dump_traceback_later(args.grace + 120, exit=True)
     me = os.getuid()
+    own = set(private_folder(args.own, me))
+    own.update(p for p in args.own_start.splitlines() if os.path.isabs(p))
     job = Job(args.top, leader[0] + leader[1] / 1e6 if leader else args.start, args.end,
-              int(args.group) if args.group else None, leader, private_folder(args.own, me), me,
-              frozenset(peer_groups(args.state, args.lock)) if args.state else frozenset())
+              int(args.group) if args.group else None, leader, sorted(own), me,
+              frozenset(peer_groups(args.state, args.lock)) if args.state else frozenset(),
+              (args.target_dir,) if args.target_dir else ())
     for what, pid, started_at, cwd, said, command in sweep(MacOS(), job, args.grace):
         print(f"{what}\t{pid}\t{started_at}\t{one_line(cwd)}\t{command or '-'}\t"
               f"{one_line(said)}")

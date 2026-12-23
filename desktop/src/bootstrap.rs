@@ -528,6 +528,30 @@ pub(crate) mod tests {
         fs::rename(script, root.join(name)).unwrap();
     }
 
+    /// The helper rides one typed line, and a guest's line editor limits it (4000 here). A
+    /// helper grown past it made the launch fall back, silently, to the one-Cellix path with no
+    /// console to carry anything (#179): ports are a module Desktop sends over the console.
+    #[test]
+    fn the_console_line_carries_the_helper_within_the_line_limit() {
+        use base64::Engine;
+        use std::io::Read;
+        let line = console_line("dark", "~/dev/some-folder", false, &"c".repeat(32)).unwrap();
+        assert!(line.len() < 4000, "{} characters", line.len());
+        let payload = line.rsplit(' ').next().unwrap();
+        let gz = base64::engine::general_purpose::STANDARD
+            .decode(payload.trim_end_matches('\''))
+            .unwrap();
+        let mut script = String::new();
+        flate2::read::GzDecoder::new(&gz[..])
+            .read_to_string(&mut script)
+            .unwrap();
+        assert!(
+            script.contains("exec python3 -Ic"),
+            "the helper is in the line"
+        );
+        eprintln!("console line: {} of 4000 characters", line.len());
+    }
+
     #[test]
     fn replacing_a_fixture_works_while_a_child_still_holds_the_old_writer() {
         let root = tempfile::tempdir().unwrap();

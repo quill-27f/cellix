@@ -58,6 +58,8 @@ fn hello() -> Hello {
             files: true,
             state: cellix_wire::state::VERSION,
             acks_shown: true,
+            list_answers: true,
+            covers: true,
         },
     }
 }
@@ -74,6 +76,10 @@ fn inbox_item() -> InboxItem {
         folder: "/home/me/api".into(),
         place: "api".into(),
         here: false,
+        occurrence: 7,
+        words: Vec::new(),
+        allow_once: false,
+        reject_once: false,
     }
 }
 
@@ -164,8 +170,16 @@ fn client_messages() -> Vec<ClientMsg> {
         ClientMsg::Command(WireCommand::Run("CommandPalette".into())),
         ClientMsg::Command(WireCommand::StartAgent("claude".into())),
         ClientMsg::Command(WireCommand::KeepKeysInFile),
+        // A press on what the window showed, by occurrence (1.34).
+        ClientMsg::Command(WireCommand::DismissShown {
+            key: "done:a".into(),
+            occurrence: 7,
+        }),
+        ClientMsg::Command(WireCommand::ClearShown(vec![("done:b".into(), 9)])),
         ClientMsg::Ack { seq: 41 },
         ClientMsg::Seen { dialog: 7, ms: 320 },
+        ClientMsg::Covered(true),
+        ClientMsg::Covered(false),
         ClientMsg::Redraw,
         ClientMsg::Shutdown {
             keep_sessions: true,
@@ -863,6 +877,23 @@ fn a_machine_label_is_one_short_line_never_a_path() {
     ] {
         assert_eq!(machine_label(bad), None, "{bad:?}");
     }
+}
+
+/// The state route's fixed identities (the shell, the tree, Compass, Settings, and Review and
+/// Comments, kept for 0.41) are each their own and stand below the first a document is given,
+/// so no open file ever answers to one.
+#[test]
+fn the_fixed_object_ids_are_distinct_and_below_the_documents() {
+    use cellix_wire::state::{FIRST_DOCUMENT, FIXED};
+    let mut seen = std::collections::BTreeSet::new();
+    for id in FIXED {
+        assert!(id > 0 && id < FIRST_DOCUMENT, "{id} isn't a fixed one's");
+        assert!(seen.insert(id), "{id} is given twice");
+    }
+    assert_eq!(
+        (cellix_wire::state::REVIEW, cellix_wire::state::COMMENTS),
+        (5, 6)
+    );
 }
 
 // Every test build stands in a home of its own (#166).

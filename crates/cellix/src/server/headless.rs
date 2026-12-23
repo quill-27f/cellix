@@ -11,16 +11,18 @@ use cellix_wire::{ByeReason, ClientMsg, ServerMsg, Stream};
 
 use super::Core;
 
-static STOPPED: AtomicBool = AtomicBool::new(false);
+/// How many times the process was asked to end, by SIGTERM or SIGINT: a second ends it at
+/// once.
+static STOPPED: AtomicUsize = AtomicUsize::new(0);
 
 extern "C" fn stop(_: libc::c_int) {
-    STOPPED.store(true, Ordering::Relaxed);
+    STOPPED.fetch_add(1, Ordering::Relaxed);
     crate::wake::poke();
 }
 
 /// Whether the process was asked to end, by SIGTERM or SIGINT, since `start_headless`.
 pub(crate) fn stopped() -> bool {
-    STOPPED.load(Ordering::Relaxed)
+    STOPPED.load(Ordering::Relaxed) > 0
 }
 
 /// Prepare the server process before it starts accepting connections.
@@ -82,17 +84,30 @@ pub fn run_headless(
             // Back: should it go again, it's said again.
             said_before.clear();
         }
-        let stopped = STOPPED.load(Ordering::Relaxed);
+        let signals = STOPPED.load(Ordering::Relaxed);
+        let stopped = signals > 0;
+        // A signal is the system or the person ending the process, as at a logout, and what
+        // follows a refusal is SIGKILL, which loses more: it ends what it runs itself, after
+        // writing what it holds (`Core::leave_signalled`). A second ends it after the write,
+        // whatever that found (claude-1's ruling for 0.40).
+        if stopped {
+            let Some(server) = &mut core else {
+                return Ok(());
+            };
+            if leaving.signalled(server, signals > 1) {
+                return Ok(());
+            }
+        }
         // Its folder given up, it still serves the windows it has while what it runs itself
         // runs: ending it would end them, and Cellix ends no session by itself.
         let owns = core
             .as_ref()
             .is_some_and(|server| !server.app().sessions_ending_with_server().is_empty());
-        if stopped || (route_done.load(Ordering::SeqCst) && !owns) {
+        if !stopped && route_done.load(Ordering::SeqCst) && !owns {
             let Some(server) = &mut core else {
                 return Ok(());
             };
-            let reason = if !stopped && server.clients() > 0 {
+            let reason = if server.clients() > 0 {
                 ByeReason::Replaced
             } else {
                 ByeReason::Shutdown
@@ -144,6 +159,31 @@ struct Leaving {
 }
 
 impl Leaving {
+    /// `went`, for a signal: tried at once, and again each second while the write fails,
+    /// unless `at_once`.
+    fn signalled(&mut self, server: &mut Core, at_once: bool) -> bool {
+        if !at_once
+            && self
+                .tried
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(1))
+        {
+            return false;
+        }
+        self.tried = Some(Instant::now());
+        match server.leave_signalled(at_once) {
+            Ok(()) => true,
+            Err(why) => {
+                if self.said.as_ref() != Some(&why) {
+                    server
+                        .app_mut()
+                        .say(format!("The workspace's server stays: {why}"));
+                    self.said = Some(why);
+                }
+                false
+            }
+        }
+    }
+
     fn went(&mut self, server: &mut Core, keep_sessions: bool, reason: ByeReason) -> bool {
         if self
             .tried

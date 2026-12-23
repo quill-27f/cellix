@@ -468,7 +468,7 @@ impl App {
             // Changed outside since the last look: marked, as a look marks it, and left for
             // the person's Save to ask about, never asked under their typing (#138).
             if cellix_core::ChangedOnDisk::of(&e).is_some() {
-                editor.buffer.acknowledge_disk();
+                editor.buffer.see_disk();
                 editor.conflict = true;
             }
             return;
@@ -676,6 +676,129 @@ mod tests {
         assert_eq!(fs::read_to_string(&a).unwrap(), "xone\n");
     }
 
+    /// Nothing but the person's own act puts a question in front of one up (claude-1's rule
+    /// for #138 with #107, 2): with an agent's site question up, a language server's answer, a
+    /// timer and the server letting a quit go each change nothing, and each leaves what the
+    /// person can act on afterwards, said once. The site question stands, its agent still
+    /// waiting for the person.
+    #[test]
+    #[cfg(unix)]
+    fn nothing_but_the_person_puts_a_question_in_front_of_one_up() {
+        let (dir, mut app) = project(r#"{"format_on_save": true}"#);
+        let (a, b) = (dir.path().join("a.txt"), dir.path().join("b.txt"));
+        let mut paths = Vec::new();
+        for file in [&b, &a] {
+            app.open(file).unwrap();
+            typed(&mut app, "mine ");
+            paths.push(
+                app.editors[app.active()]
+                    .buffer
+                    .path()
+                    .unwrap()
+                    .to_path_buf(),
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        fs::write(&a, "theirs\n").unwrap();
+        fs::write(&b, "theirs\n").unwrap();
+        app.handle(Event::Tick);
+        let decided = app.ask_for_site_access(false);
+        let up = |app: &App| app.asking.as_ref().map(|c| c.title.clone());
+        let site = Some("Allow browser access?".to_string());
+        let said = |app: &App| app.message.borrow().clone();
+        // A language server's answer: format on save's, for a.txt, the tab in front.
+        app.workflow.format_then_save = Some((paths[1].clone(), Instant::now()));
+        app.lsp_event(cellix_lang::lsp::LspEvent::Formatted(
+            paths[1].clone(),
+            Vec::new(),
+        ));
+        assert_eq!(up(&app), site, "after a language server's answer");
+        assert_eq!(
+            fs::read_to_string(&a).unwrap(),
+            "theirs\n",
+            "a.txt not written"
+        );
+        assert!(said(&app).contains("a.txt isn't saved"), "{}", said(&app));
+        // A timer: format on save for b.txt, in front now, given up waiting.
+        app.open(&b).unwrap();
+        let long_ago = Instant::now() - Duration::from_secs(60);
+        app.workflow.format_then_save = Some((paths[0].clone(), long_ago));
+        app.handle(Event::Tick);
+        assert_eq!(up(&app), site, "after a timer");
+        assert_eq!(
+            fs::read_to_string(&b).unwrap(),
+            "theirs\n",
+            "b.txt not written"
+        );
+        assert!(said(&app).contains("b.txt isn't saved"), "{}", said(&app));
+        // A poll's own question, as a branch switch that failed: said with what it would have
+        // shown, as nothing asks it again.
+        app.put_question(crate::app::Confirm {
+            title: "Couldn't switch to beta".into(),
+            detail: "Your local changes would be overwritten".into(),
+            buttons: vec![("OK", crate::app::Choice::Cancel)],
+            selected: 0,
+        });
+        assert_eq!(up(&app), site, "after a poll's question");
+        let line = said(&app);
+        assert!(
+            line.contains("Couldn't switch to beta: Your local changes"),
+            "{line}"
+        );
+        // The server letting a quit go in a terminal window: said, nothing stopped.
+        app.stop_let_go("What Stop would end changed since");
+        assert_eq!(up(&app), site, "after a quit let go");
+        assert!(said(&app).contains("Nothing was stopped"), "{}", said(&app));
+        // Said once: the same again isn't said again.
+        app.message.borrow_mut().clear();
+        app.stop_let_go("What Stop would end changed since");
+        assert_eq!(said(&app), "", "said once");
+        assert!(decided.try_recv().is_err(), "its agent still waits");
+        assert!(
+            app.editors.iter().all(|e| e.conflict),
+            "both tabs still marked"
+        );
+    }
+
+    /// The person's own command puts its question in front of an agent's site question, and
+    /// that agent is answered at once, Don't allow, never left owed (#138 with #107, 2).
+    #[test]
+    #[cfg(unix)]
+    fn the_persons_question_in_front_of_a_site_question_answers_its_agent() {
+        use crate::app::browser_actions::terminal::Decision;
+        let (dir, mut app) = project("{}");
+        app.open(&dir.path().join("a.txt")).unwrap();
+        typed(&mut app, "mine ");
+        let decided = app.ask_for_site_access(false);
+        app.run(Command::Quit);
+        assert!(matches!(decided.try_recv(), Ok(Decision::Deny)), "answered");
+        let up = app.asking.as_ref().map(|c| c.title.clone());
+        assert_eq!(up.as_deref(), Some("Save changes to a.txt?"));
+    }
+
+    /// An agent's site question that comes while another question is up isn't asked, and the
+    /// agent is told to try again, which isn't the person declining; the person is told it
+    /// asked.
+    #[test]
+    #[cfg(unix)]
+    fn an_agents_site_question_while_one_is_up_is_told_to_try_again() {
+        use crate::app::browser_actions::terminal::Decision;
+        let (dir, mut app) = project("{}");
+        app.open(&dir.path().join("a.txt")).unwrap();
+        typed(&mut app, "mine ");
+        app.run(Command::Quit);
+        let decided = app.site_notice();
+        assert!(matches!(decided.try_recv(), Ok(Decision::Busy)));
+        let up = app.asking.as_ref().map(|c| c.title.clone());
+        assert_eq!(
+            up.as_deref(),
+            Some("Save changes to a.txt?"),
+            "the question up stands"
+        );
+        let said = app.message.borrow().clone();
+        assert!(said.contains("told to try again"), "{said}");
+    }
+
     #[test]
     fn format_on_save_runs_the_formatter_before_writing() {
         // No server, so the formatter runs: a stand-in that upper-cases.
@@ -691,6 +814,40 @@ mod tests {
         app.run(Command::Save);
         assert_eq!(fs::read_to_string(&file).unwrap(), "AFN X() {}\n");
         assert!(!app.editors[app.active()].buffer.is_dirty());
+    }
+
+    /// A save waiting on the language server's formatting, the file changed outside while it
+    /// waited: the answer writes nothing and asks, as Save does (claude-surfaces' read of #138
+    /// with #107, 1a).
+    #[test]
+    fn format_on_saves_answer_writes_nothing_over_a_change_made_while_it_waited() {
+        let (dir, mut app) = project(r#"{"format_on_save": true}"#);
+        let a = dir.path().join("a.txt");
+        app.open(&a).unwrap();
+        typed(&mut app, "mine ");
+        let path = app.editors[app.active()]
+            .buffer
+            .path()
+            .unwrap()
+            .to_path_buf();
+        app.workflow.format_then_save = Some((path.clone(), Instant::now()));
+        std::thread::sleep(Duration::from_millis(20));
+        fs::write(&a, "theirs\n").unwrap();
+        app.handle(Event::Tick);
+        app.lsp_event(cellix_lang::lsp::LspEvent::Formatted(path, Vec::new()));
+        assert_eq!(
+            fs::read_to_string(&a).unwrap(),
+            "theirs\n",
+            "nothing written"
+        );
+        let asked = app.asking.as_ref().map(|c| c.title.clone());
+        assert_eq!(asked.as_deref(), Some("a.txt changed on disk"));
+        app.press_button("Overwrite");
+        assert_eq!(
+            fs::read_to_string(&a).unwrap(),
+            "mine one\n",
+            "answered, it's written"
+        );
     }
 
     fn screen(app: &App) -> cellix_render::Grid {

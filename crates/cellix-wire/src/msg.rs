@@ -47,6 +47,16 @@ pub struct Caps {
     /// Without it, a key answers no dialog but with Escape: its buttons still do.
     #[serde(default, skip_serializing_if = "is_false")]
     pub acks_shown: bool,
+    /// This window answers requests from its own Notifications with Allow and Deny, keeping
+    /// each button's time itself (`WireCommand::AnswerShown`, #172, 1.43). A server sends a
+    /// row's words and offers only to such a window.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub list_answers: bool,
+    /// This window says whether the person can see it (`ClientMsg::Covered`), and stands
+    /// covered until it first says it isn't: what it acknowledges while covered is never taken
+    /// as read (#185, 1.44).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub covers: bool,
 }
 
 fn is_zero(n: &u16) -> bool {
@@ -483,6 +493,47 @@ pub enum WireCommand {
     /// The answer to Quit's question: stop what it showed, named by `QuitState::stop`, and
     /// nothing else. The workspace refuses it if what runs isn't that now. (1.34, #107)
     StopShown(String),
+    /// Let go of what waits under this key, only while it's the occurrence the window showed
+    /// (`InboxItem::occurrence`): a bare `Dismiss` from a window before this does nothing, and
+    /// says why (1.34; codex-106's review of 0.39.2, 8).
+    DismissShown {
+        key: String,
+        occurrence: u64,
+    },
+    /// Clear finished, of these the window showed, by key and occurrence: a bare
+    /// `ClearFinished` from a window before this does nothing, and says why (1.34).
+    ClearShown(Vec<(String, u64)>),
+    /// Allow or Deny pressed on a row of the window's own Notifications (#172, 1.43): taken
+    /// only from a window that said `Caps::list_answers`, and answered with
+    /// `ServerMsg::ListAnswered` on its connection. `occurrence` and `shown` are as the frame
+    /// the person saw drew the row (`InboxItem::shown`); `ms` how long that button had stood
+    /// in a presented frame, in front and quiet, when the press was read; `whole` whether the
+    /// row as painted showed all the request's words.
+    AnswerShown {
+        press: u64,
+        key: String,
+        occurrence: u64,
+        allow: bool,
+        shown: u64,
+        ms: u64,
+        whole: bool,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+/// What came of a row's Allow or Deny (#172, 1.43).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ListOutcome {
+    Answered,
+    /// It isn't the request the row showed now: answered, changed or gone.
+    Changed,
+    /// Allow, on a row that didn't show all of the request.
+    NotWhole,
+    /// Pressed before its button had stood long enough to be read.
+    TooSoon,
+    /// Not an answer this request takes from a list, or from this window.
+    Refused,
     #[serde(other)]
     Unknown,
 }
@@ -566,6 +617,12 @@ pub enum ClientMsg {
         dialog: u64,
         ms: u32,
     },
+    /// The window is covered (true), as by something of its own over it, behind another tab,
+    /// hidden or minimised, or seen again (false), sent as that changes and ahead of any `Ack`
+    /// that goes with it. While covered, what its acknowledged frames show has stood for no
+    /// time; uncovered, it starts with the next frame it acknowledges. Acks go on as before,
+    /// for the frames' flow (#185, 1.44).
+    Covered(bool),
     #[serde(other)]
     Unknown,
 }
@@ -819,6 +876,12 @@ pub enum ServerMsg {
     /// `Unknown`, so each message before it keeps its place on the wire.
     Ended {
         ended: Vec<String>,
+    },
+    /// What came of the window's `WireCommand::AnswerShown` numbered `press`, on the
+    /// connection that sent it (#172, 1.43).
+    ListAnswered {
+        press: u64,
+        outcome: ListOutcome,
     },
     #[serde(other)]
     Unknown,

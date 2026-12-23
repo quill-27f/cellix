@@ -2,10 +2,11 @@
 //! order, and the status row. The parts around the panes go here (#115 step 4's tabs,
 //! status and their kin).
 
-use cellix_render::{Bounds, Font, Grid, Rect};
+use cellix_render::{Bounds, Grid, Rect};
 use cellix_wire::state::{ObjectId, Tab};
 
 use super::Hit;
+use crate::foot::STATUS_FONT;
 use crate::look::Look;
 use crate::state::replica::Replica;
 use crate::tabs;
@@ -150,37 +151,35 @@ impl Chrome {
         (area.x + area.w).saturating_sub(self.room.1 + 1)
     }
 
-    /// Draws the status row in `area` in the interface's font: `said` from its left and
-    /// `caret` ending a column short of its right, clear of the workspace chips' room at either
-    /// end with a column between them and the words, and of `button` columns kept at the right
-    /// end for a button the caller draws there (Compass's). What's said gives way to the caret.
+    /// Draws the status row's words on row `y` in the bar's size of the interface's font,
+    /// as the frame route's are, from column `from` to `to`: `said` from the start and `caret`
+    /// ending at `to`, its painted words at `edge`, two columns apart. What's said gives way
+    /// to the caret. The row's ground, and what stands before and after the words, the window
+    /// draws (#153).
     pub fn draw_status(
         &self,
         look: Look,
-        (said, caret, button): (&str, &str, u16),
-        area: Rect,
+        (said, caret): (&str, &str),
+        (from, (to, edge)): (u16, (u16, f32)),
+        y: u16,
         grid: &mut Grid,
     ) {
         let status = look.theme.status;
-        grid.fill(Rect::new(area.x, area.y, area.w, 1), status);
-        let left = self.room.0;
-        let from = area.x + if left > 0 { left + 1 } else { 1 };
-        // Two columns between the caret and a button after it, as between what's said and it.
-        let to = (self.status_end(area)).saturating_sub(if button > 0 { button + 1 } else { 0 });
         if from >= to {
             return;
         }
         let mut end = to;
         if !caret.is_empty() {
-            let wide = look.measure.width(caret, Font::default()).ceil() as u16;
+            let wide = look.measure.width(caret, STATUS_FONT).ceil() as u16;
             if wide <= to - from {
-                grid.label_right(to, area.y, caret, status, 100);
+                grid.label_right_at(edge, to, y, caret, status, STATUS_FONT.size);
                 // Two columns between what's said and the caret.
                 end = to.saturating_sub(wide + 2);
             }
         }
         if !said.is_empty() && from < end {
-            grid.label(from, area.y, said, status, end);
+            let size = STATUS_FONT.size;
+            grid.label_at(f32::from(from), from, y, said, status, end, size);
         }
     }
 }

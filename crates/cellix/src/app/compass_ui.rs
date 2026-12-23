@@ -14,9 +14,6 @@ use crate::compass_view::{
 use crate::team_core::Doing;
 use cellix_review::compass::{self as model, Kind as ProjectKind};
 
-/// Below this many columns the bar's item is its mark and the count, without its words.
-const COMPASS_WORDS_FROM: u16 = 100;
-
 /// A catch-up this window started: the agent reading a project's history in the side pane,
 /// followed until its turn on it is over.
 pub(crate) struct CatchUpRun {
@@ -779,6 +776,7 @@ impl App {
                 task_arg: run.task_arg,
                 outlive_parent: false,
                 env: vec![named],
+                role: None,
             },
         };
         self.agent_call(asked, reply);
@@ -1414,6 +1412,7 @@ impl App {
                 task_arg: cli == crate::ask::Cli::Claude,
                 outlive_parent: false,
                 env: Vec::new(),
+                role: None,
             },
         };
         self.agent_call(asked, reply);
@@ -1498,6 +1497,7 @@ impl App {
                 task_arg: cli == crate::ask::Cli::Claude,
                 outlive_parent: false,
                 env: Vec::new(),
+                role: None,
             },
         };
         self.agent_call(asked, reply);
@@ -1901,6 +1901,7 @@ impl App {
                 task_arg: cli == crate::ask::Cli::Claude,
                 outlive_parent: false,
                 env: Vec::new(),
+                role: None,
             },
         };
         self.agent_call(asked, reply);
@@ -2266,18 +2267,7 @@ impl App {
     /// What the bar's item says: its name, where there's room for it, and what needs the
     /// person, if anything does.
     fn compass_words(&self) -> (Option<&'static str>, Option<String>) {
-        let wide = self.view.size.0 >= COMPASS_WORDS_FROM;
-        let n = self.compass.needs_count();
-        let needs = (n > 0).then(|| {
-            if !wide {
-                n.to_string()
-            } else if n == 1 {
-                "1 needs you".to_string()
-            } else {
-                format!("{n} need you")
-            }
-        });
-        (wide.then_some("Compass"), needs)
+        cellix_components::foot::compass_words(self.view.size.0, self.compass.needs_count())
     }
 
     /// The item's chip from its place `at`, as where it starts and ends, in columns: the air
@@ -2285,26 +2275,9 @@ impl App {
     /// before the mark and 54 after the words (the ui-expert's review). None without pixels,
     /// where the item keeps the cells it was always given.
     pub(super) fn compass_chip(&self, at: f32) -> Option<(f32, f32)> {
-        let measure = self.view.measure.as_ref();
-        let air = crate::measures::columns(crate::measures::LINE_AIR, measure)?;
-        let icon = status_icon(measure);
         let (name, needs) = self.compass_words();
-        // Placed as `draw_status_compass` places them.
-        let mark = 1.0 + STATUS_PAD;
-        let (mut end, mut x) = (mark + icon, 3.0);
-        if let Some(name) = name {
-            x += measure.width(name, STATUS_FONT);
-            end = x;
-            x += 0.7;
-        }
-        if let Some(needs) = &needs {
-            end = x + 1.2 + measure.width(needs, STATUS_FONT);
-        }
-        let (before, after) = (
-            air - super::status_end::ICON_BEARING,
-            air - super::status_end::WORDS_END_BEARING,
-        );
-        Some((at + (mark - icon - before).max(0.0), at + end + after))
+        let measure = self.view.measure.as_ref();
+        cellix_components::foot::compass_chip(measure, at, (name, needs.as_deref()))
     }
 
     /// The columns the Compass item's cells take, when anything is tracked: its place on the
@@ -2314,14 +2287,11 @@ impl App {
             return None;
         }
         let (name, needs) = self.compass_words();
-        let mut width = 2 + 1;
-        if let Some(name) = name {
-            width += self.status_span(name) + 1;
-        }
-        if let Some(needs) = &needs {
-            width += 2 + self.status_span(needs) + 1;
-        }
-        Some(width)
+        let span = |words: &str| self.status_span(words);
+        Some(cellix_components::foot::compass_cells(
+            (name, needs.as_deref()),
+            &span,
+        ))
     }
 
     /// Where the Compass item sits in the status bar, as (start, end) columns: before the
@@ -2359,60 +2329,21 @@ impl App {
         (at, end): (u16, u16),
         y: u16,
     ) -> Bounds {
-        let theme = &self.view.theme;
-        let bar = theme.status;
         let hovered = self
             .view
             .hover
             .is_some_and(|h| h.1 == y && h.0 >= at && h.0 < end);
         let showing = self.view.above.get() == Some(crate::above::Tab::Projects);
         let (name, needs) = self.compass_words();
-        // The height of every item's chip: a count ending in “you” needs it to clear the
-        // chip's foot on a roomy graphical row.
-        let (top, bottom) =
-            super::status_end::item_chip(self.view.measure.as_ref(), self.one_row_foot());
-        // Where the bar's items are placed, its mark and words from the chip's start.
         let placed = self.end_items().and_then(|e| e.compass);
-        let from = match (placed, self.compass_chip(0.0)) {
-            (Some((left, _)), Some((offset, _))) => left - offset,
-            _ => f32::from(at),
-        };
-        let (left, right) =
-            (self.compass_chip(from)).unwrap_or((at as f32 + 0.4, end as f32 - 0.4));
-        let chip = Bounds::cells(left, y as f32 + top, right - left, bottom - top);
-        if let Some(fill) = self.status_fill(hovered, showing) {
-            grid.panel(chip, 22, Some(fill), None);
-        }
-        let color = if hovered || showing {
-            theme.text.fg
-        } else {
-            bar.fg
-        };
-        let style = Style { fg: color, ..bar };
-        let icon = status_icon(self.view.measure.as_ref());
-        let middle = from + 1.0 + STATUS_PAD;
-        let level = y as f32 + (top + bottom) / 2.0;
-        grid.glyph(from + 1.0, y, Icon::Compass, color, "◈", bar);
-        if let Some(Paint::Icon { bounds, .. }) = grid.paint.last_mut() {
-            *bounds = Bounds::cells(middle - icon, level - icon / 2.0, icon * 2.0, icon);
-        }
-        // Placed by what the words measure, so the count stands as near its name as the
-        // name does its mark; the cells follow on.
-        let (mut x, mut cell) = (from + 3.0, at + 3);
-        if let Some(name) = name {
-            cell = grid.label_at(x, cell, y, name, style, end, 90) + 1;
-            x += self.view.measure.width(name, STATUS_FONT) + 0.7;
-        }
-        if let Some(needs) = needs {
-            let spin = crate::measures::WAIT_SPIN;
-            grid.dot_in((x - 0.3, cell), y, spin, theme.attention, bar);
-            let said = Style {
-                fg: theme.attention,
-                ..bar
-            };
-            grid.label_at(x + 1.2, cell + 2, y, &needs, said, end, 90);
-        }
-        chip
+        let lit = (hovered, showing, self.status_fill(hovered, showing));
+        let look = (
+            &self.view.theme,
+            self.view.measure.as_ref(),
+            self.one_row_foot(),
+        );
+        let words = ((name, needs.as_deref()), placed);
+        cellix_components::foot::draw_compass(grid, (at, end), y, words, lit, look)
     }
 }
 

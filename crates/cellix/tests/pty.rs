@@ -1,6 +1,9 @@
 //! Runs the real binary in a PTY, types and clicks like a terminal would, and reads
 //! the screen back through a terminal emulator.
 
+#[cfg(unix)]
+#[path = "support/signal.rs"]
+mod signal;
 #[path = "../src/test_program.rs"]
 mod test_program;
 
@@ -263,12 +266,22 @@ impl Screen {
     /// hang-up a closing terminal sends is sent here.
     fn close(&mut self) {
         #[cfg(unix)]
-        {
-            let pid = self.child.process_id().unwrap() as i32;
-            // SAFETY: kill only sends a signal to the child this test started.
-            assert_eq!(unsafe { libc::kill(pid, libc::SIGHUP) }, 0);
-        }
+        self.signal(libc::SIGHUP);
         self.pty.take();
+    }
+
+    /// Sends Cellix a signal while it's still the test's own: running and not reaped, as
+    /// `signal::to_child` asks just before. One that has already ended fails the test, as the
+    /// signal it was to get is what the test is about.
+    #[cfg(unix)]
+    fn signal(&mut self, signal: i32) {
+        if !signal::to_child(&mut *self.child, signal) {
+            let story = self.story();
+            panic!(
+                "Cellix ended before its signal {signal}:\n{}\n{story}",
+                self.contents()
+            );
+        }
     }
 
     /// What Cellix wrote first and last, and whether it's still running, for a failure to
@@ -466,6 +479,9 @@ fn exits_well(
 
 impl Drop for Screen {
     fn drop(&mut self) {
+        #[cfg(unix)]
+        signal::end_child(&mut *self.child);
+        #[cfg(not(unix))]
         let _ = self.child.kill();
     }
 }
@@ -791,7 +807,9 @@ struct StopServer {
 struct Began {
     cache: (u64, u64),
     folder: std::path::PathBuf,
-    before: Vec<String>,
+    /// None where a host's notes couldn't be read: another's host then can't be told from one
+    /// the test started, and none is ended by its token (9502151b review, partial inventory).
+    before: Option<Vec<String>>,
 }
 
 #[cfg(unix)]
@@ -820,22 +838,34 @@ impl Began {
 }
 
 /// The tokens of the hosts in `cache`, by the notes beside them, read without waiting and never
-/// through a link.
+/// through a link: none at all where the list isn't whole, as where notes couldn't be read, a
+/// folder or its entries couldn't be listed, a socket has no notes beside it, or a token isn't
+/// one (Codex's 68ef337a review, 7). No store at all holds nothing.
 #[cfg(unix)]
-fn tokens_in(cache: &Path) -> Vec<String> {
+fn tokens_in(cache: &Path) -> Option<Vec<String>> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
     let mut tokens = Vec::new();
     let sessions = cache.join("cellix/sessions");
-    for folder in std::fs::read_dir(&sessions).into_iter().flatten().flatten() {
-        for file in std::fs::read_dir(folder.path())
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            let path = file.path();
-            if path.extension().is_none_or(|e| e != "json") {
-                continue;
+    let folders = match std::fs::read_dir(&sessions) {
+        Ok(folders) => folders,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(tokens),
+        Err(_) => return None,
+    };
+    for folder in folders {
+        let folder = folder.ok()?;
+        if !folder.file_type().ok()?.is_dir() {
+            continue;
+        }
+        for file in std::fs::read_dir(folder.path()).ok()? {
+            let path = file.ok()?.path();
+            match path.extension().and_then(|e| e.to_str()) {
+                Some("json") => {}
+                Some("sock") => {
+                    std::fs::symlink_metadata(path.with_extension("json")).ok()?;
+                    continue;
+                }
+                _ => continue,
             }
             let mut text = String::new();
             let read = std::fs::OpenOptions::new()
@@ -843,14 +873,56 @@ fn tokens_in(cache: &Path) -> Vec<String> {
                 .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
                 .open(&path)
                 .and_then(|f| f.take(1 << 20).read_to_string(&mut text));
-            let id = read.ok().and_then(|_| {
-                let notes: serde_json::Value = serde_json::from_str(&text).ok()?;
-                notes.get("id")?.as_str().map(str::to_string)
-            });
-            tokens.extend(id);
+            read.ok()?;
+            let notes: serde_json::Value = serde_json::from_str(&text).ok()?;
+            if let Some(id) = notes.get("id") {
+                tokens.push(id.as_str()?.to_string());
+            }
         }
     }
-    tokens
+    Some(tokens)
+}
+
+/// What a test began with is whole, or nothing: a folder it couldn't list, a host whose notes
+/// aren't there, or a token that isn't one leaves it unknown, and then nothing is stopped by its
+/// token. Counted as empty, the hosts it hid were taken as the test's own, and stopped (Codex's
+/// 68ef337a review, 7).
+#[test]
+#[cfg(unix)]
+fn a_tests_inventory_of_hosts_is_whole_or_unknown() {
+    use std::os::unix::fs::PermissionsExt;
+    let cache = tempfile::tempdir().unwrap();
+    let cache = cache.path();
+    // No store yet is nothing held: whole, and empty.
+    assert_eq!(tokens_in(cache), Some(Vec::new()));
+    let sessions = cache.join("cellix/sessions");
+    let project = sessions.join("p");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("1-1.json"), r#"{"id":"before"}"#).unwrap();
+    assert_eq!(tokens_in(cache), Some(vec!["before".to_string()]));
+    // A folder that can't be listed hides what's in it.
+    let shut = sessions.join("q");
+    std::fs::create_dir(&shut).unwrap();
+    std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let listed = tokens_in(cache);
+    std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(listed, None, "a folder it couldn't list counted as empty");
+    // A host whose notes aren't there says nothing of its token.
+    let _bound = std::os::unix::net::UnixListener::bind(shut.join("2-2.sock")).unwrap();
+    assert_eq!(
+        tokens_in(cache),
+        None,
+        "a host with no notes counted as none"
+    );
+    std::fs::write(shut.join("2-2.json"), r#"{"id":"also before"}"#).unwrap();
+    assert_eq!(tokens_in(cache).map(|t| t.len()), Some(2));
+    // Nor do notes whose token isn't one.
+    std::fs::write(shut.join("2-2.json"), r#"{"id":7}"#).unwrap();
+    assert_eq!(
+        tokens_in(cache),
+        None,
+        "a token that isn't one counted as none"
+    );
 }
 
 #[cfg(unix)]
@@ -961,15 +1033,16 @@ impl Drop for StopServer {
         let sessions = cache.join("cellix/sessions");
         let mut held = Vec::new();
         let answered_by = Instant::now() + Duration::from_secs(5);
-        let folders = if a_folder(&cache.join("cellix")) && a_folder(&sessions) {
-            std::fs::read_dir(&sessions)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let folders =
+            if began.before.is_some() && a_folder(&cache.join("cellix")) && a_folder(&sessions) {
+                std::fs::read_dir(&sessions)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .collect()
+            } else {
+                Vec::new()
+            };
         for folder in folders {
             if !folder.file_type().is_ok_and(|kind| kind.is_dir()) {
                 continue;
@@ -985,7 +1058,7 @@ impl Drop for StopServer {
                 // Only a host that said who it is, and came after the test began.
                 if host
                     .id()
-                    .is_none_or(|id| began.before.iter().any(|b| b == id))
+                    .is_none_or(|id| began.before.iter().flatten().any(|b| b == id))
                     || host.watch().is_err()
                 {
                     continue;
@@ -1183,6 +1256,52 @@ fn a_tests_teardown_ends_only_what_came_after_it_began_in_its_own_cache() {
     );
 }
 
+/// A test's teardown whose inventory couldn't read every host's notes as the test began can't
+/// tell another's host from one the test started: it ends none by its token. A host whose
+/// notes couldn't be read then, and could by the end, was taken for the test's, and told to
+/// stop (9502151b review, partial inventory).
+#[cfg(unix)]
+#[test]
+fn a_tests_teardown_that_couldnt_read_every_hosts_notes_ends_none() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("project");
+    std::fs::create_dir(&folder).unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let cache = dir.path().join("cache");
+    let sessions = cache.join("cellix/sessions/0123456789abcdef");
+    std::fs::create_dir_all(&sessions).unwrap();
+    std::fs::set_permissions(&sessions, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let token = "0123456789abcdef0123456789abcdef";
+    let notes = sessions.join("1-1.json");
+    std::fs::write(
+        &notes,
+        format!(
+            r#"{{"name":"Terminal","argv":["sh"],"env":[],"folder":"{}","size":[80,24],"pixels":[0,0],"member":null,"id":"{token}"}}"#,
+            folder.display()
+        ),
+    )
+    .unwrap();
+    // Unreadable as the test begins, readable by its end.
+    std::fs::set_permissions(&notes, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let stop = StopServer::new(
+        &folder,
+        &[
+            ("XDG_CACHE_HOME", cache.as_path()),
+            ("HOME", home.as_path()),
+        ],
+    );
+    std::fs::set_permissions(&notes, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let host = genuine_stand_in(&sessions.join("1-1.sock"), token);
+    drop(stop);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        host.lock().unwrap().is_empty(),
+        "a host whose notes couldn't be read as the test began was told to stop"
+    );
+}
+
 /// A test's teardown never goes through a cache that's a link, however genuine what's in it:
 /// its host says the token its notes name, and got the word to stop (noend d7a28be9 review, 6).
 #[cfg(unix)]
@@ -1306,11 +1425,10 @@ fn a_resize_and_its_enter_together_answer_nothing_that_loses_work() {
     screen.send(b"\t"); // the pick on Don't Save
     std::thread::sleep(READ);
     let before = cell_of(&screen, "Don't Save");
-    let pid = screen.child.process_id().unwrap() as i32;
-    assert_eq!(unsafe { libc::kill(pid, libc::SIGSTOP) }, 0);
+    screen.signal(libc::SIGSTOP);
     screen.resize((110, 32));
     screen.send(b"\r");
-    assert_eq!(unsafe { libc::kill(pid, libc::SIGCONT) }, 0);
+    screen.signal(libc::SIGCONT);
     // Drawn again at the new size, the Enter read with it or about to be.
     let deadline = Instant::now() + WAIT;
     while cell_of(&screen, "Don't Save") == before {
@@ -1962,7 +2080,7 @@ fn pty_follows_a_resize() {
         })
         .unwrap();
     wait("Ctrl+Q quit");
-    let _ = child.kill();
+    signal::end_child(&mut *child);
 }
 
 /// Keys typed just after the window is resized all arrive. On macOS crossterm's input source
@@ -2021,9 +2139,7 @@ fn a_hang_up_leaves_nothing_behind() {
         output.status.success()
     };
     assert!(socket_exists(), "the workspace socket should answer");
-    let pid = screen.child.process_id().unwrap() as i32;
-    // SAFETY: kill only sends a signal to the child this test started.
-    assert_eq!(unsafe { libc::kill(pid, libc::SIGHUP) }, 0);
+    screen.signal(libc::SIGHUP);
     screen.wait_exit();
     let status = screen.child.wait().unwrap();
     assert!(status.success(), "{status:?}");
@@ -2099,29 +2215,29 @@ fn stopped_and_closed(dir: &Path) -> Option<i32> {
             settled = Some(Instant::now());
         }
     }
-    // SAFETY: the child this test started, and the terminal it opened for it.
-    unsafe {
-        libc::kill(pid, libc::SIGTERM);
-        libc::close(master);
-    }
+    // The stop goes only while waitpid says, just then, that it runs unreaped.
+    let asked = signal::to_forked(pid, libc::SIGTERM);
+    // SAFETY: the terminal the test opened for it.
+    unsafe { libc::close(master) };
     let deadline = Instant::now() + Duration::from_secs(6);
-    while Instant::now() < deadline {
-        let mut status = 0;
-        // SAFETY: waits only on that child.
-        if unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) } == pid {
-            return Some(status);
+    let mut now = asked;
+    loop {
+        match now {
+            signal::Forked::Ended(status) => return Some(status),
+            signal::Forked::Unknown(error) => panic!("what became of {pid} can't be told: {error}"),
+            signal::Forked::Running if Instant::now() < deadline => {}
+            signal::Forked::Running => break,
         }
         std::thread::sleep(Duration::from_millis(50));
+        now = signal::forked(pid);
     }
     // What it was doing, for the failure to show: it ends in well under a second even at
     // background priority, and its own watch ends it 2 s after a stop, so one still running
     // after 6 s is stuck, not slow (claude-dstate's verify, 2026-12-20).
     eprintln!("{}", what_it_does(pid));
-    // SAFETY: as above; it's left running only if the test has already failed.
-    unsafe {
-        libc::kill(pid, libc::SIGKILL);
-        libc::waitpid(pid, std::ptr::null_mut(), 0);
-    }
+    // Killed only while it still runs unreaped; left running only if the test has already
+    // failed.
+    signal::end_forked(pid);
     None
 }
 
@@ -2549,6 +2665,97 @@ fn a_dropped_connection_loses_no_unsaved_edits() {
     again.wait_exit();
 }
 
+/// A stop's watch doesn't end Cellix while the loop, having seen the stop, is on its way to
+/// keeping each workspace: it ended Cellix there, and a `--wait` file lost its comments, or
+/// was cut half-written (claude-desk's review of 45627b4c). The loop is held on its way, past
+/// the watch's 2 s, as a write to a terminal that isn't read would hold it.
+#[test]
+#[cfg(unix)]
+fn a_stop_waits_for_a_loop_on_its_way_to_keeping_its_workspaces() {
+    let dir = project();
+    let cache = tempfile::tempdir().unwrap();
+    let plan = dir.path().join("plan.md");
+    std::fs::write(&plan, "# Plan\nstep\n").unwrap();
+    let held = Path::new("2500");
+    let env = [
+        ("XDG_CACHE_HOME", cache.path()),
+        ("CELLIX_LEAVE_DELAY_FOR_TEST", held),
+    ];
+    let mut screen = Screen::start_with(dir.path(), &["--wait", "plan.md"], &env);
+    screen.wait_for("step");
+    screen.send(b"\x1bc"); // Alt+C on line 1
+    screen.wait_for("Comment on line 1");
+    screen.send(b"nice\r");
+    screen.wait_for("\u{25c6}");
+    // Still this test's child, not waited for, so the number is still its own.
+    assert!(screen.child.try_wait().unwrap().is_none());
+    screen.signal(libc::SIGTERM);
+    screen.wait_exit();
+    let text = std::fs::read_to_string(&plan).unwrap();
+    assert!(
+        text.ends_with("- Line 1: nice\n"),
+        "the comment wasn't kept: {text:?}"
+    );
+}
+
+/// A Cellix that holds its own workspace, whose terminal goes while it's keeping an edit,
+/// keeps it: the stop's watch doesn't end Cellix during that save, and the edits are kept
+/// before the terminal is written to. Before, the watch ended Cellix two seconds after the
+/// hang-up, whatever the loop was keeping (claude-1, from codex-106 on 98f324ef).
+#[test]
+#[cfg(unix)]
+fn a_cellix_holding_its_workspace_keeps_an_edit_its_save_was_making_as_the_terminal_went() {
+    let dir = project();
+    let cache = tempfile::tempdir().unwrap();
+    // The window holds the workspace itself, as with --wait or no server.
+    let local = Path::new("local");
+    let env = [("XDG_CACHE_HOME", cache.path()), ("CELLIX_SERVER", local)];
+    let mut screen = Screen::start_with(dir.path(), &["hello.txt"], &env);
+    screen.wait_for("hello from a file");
+    // Where it keeps its tabs and edits, written twice a second.
+    let deadline = Instant::now() + WAIT;
+    let kept = loop {
+        if let Some(found) = walk(cache.path())
+            .into_iter()
+            .find(|p| p.file_name().is_some_and(|n| n == "state.json"))
+        {
+            break found;
+        }
+        assert!(Instant::now() < deadline, "Cellix kept no state");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    // Its saves wait on the lock they're made under, which the test holds from here: the
+    // edit's save is under way, and slow, as the terminal goes.
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(kept.with_extension("lock"))
+        .unwrap();
+    // SAFETY: an exclusive lock on the test's own descriptor, released as it closes.
+    assert_eq!(
+        unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX) },
+        0
+    );
+    screen.send(b"KEPT ");
+    screen.wait_for("KEPT hello");
+    std::thread::sleep(Duration::from_millis(1500));
+    screen.close();
+    // Past the watch's two seconds, then the save goes through.
+    std::thread::sleep(Duration::from_millis(3000));
+    drop(lock);
+    screen.wait_exit();
+    drop(screen);
+    let state = std::fs::read_to_string(&kept).unwrap_or_default();
+    assert!(
+        state.contains("KEPT hello"),
+        "the edit wasn't kept: {state}"
+    );
+    let on_disk = std::fs::read_to_string(dir.path().join("hello.txt")).unwrap();
+    assert_eq!(on_disk, "hello from a file\n", "the file itself was saved");
+}
+
 #[cfg(unix)]
 fn walk(dir: &Path) -> Vec<std::path::PathBuf> {
     let mut found = Vec::new();
@@ -2763,9 +2970,7 @@ fn workspaces_open_when_cellix_dies_come_back() {
     for root in &roots[1..] {
         open_beside(&mut screen, root);
     }
-    let pid = screen.child.process_id().unwrap() as i32;
-    // SAFETY: kill only sends a signal to the child this test started.
-    assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
+    screen.signal(libc::SIGKILL);
     // Ended by the kill, which nothing outlives, and not by anything of its own.
     let status = screen.wait_end();
     let killed = status.signal().is_some_and(|s| s.starts_with("Killed"));
@@ -3183,9 +3388,7 @@ fn the_folders_broker_outlives_a_hang_up_and_the_next_cellix_attaches() {
     screen.wait_for("marker-42");
     screen.send(b"sleep 600\r");
     std::thread::sleep(Duration::from_millis(700));
-    let pid = screen.child.process_id().unwrap() as i32;
-    // SAFETY: kill only sends a signal to the child this test started.
-    assert_eq!(unsafe { libc::kill(pid, libc::SIGHUP) }, 0);
+    screen.signal(libc::SIGHUP);
     screen.wait_exit();
     drop(screen);
 
@@ -3356,9 +3559,7 @@ fn the_wheel_over_a_rejoined_full_screen_program_still_reaches_it() {
     wheel_heard(&mut screen);
 
     // The connection drops; the next Cellix on the folder joins what kept running.
-    let pid = screen.child.process_id().unwrap() as i32;
-    // SAFETY: kill only sends a signal to the child this test started.
-    assert_eq!(unsafe { libc::kill(pid, libc::SIGHUP) }, 0);
+    screen.signal(libc::SIGHUP);
     screen.wait_exit();
     drop(screen);
     let mut next = Screen::start_with(&root, &["hello.txt"], &env);
@@ -3408,9 +3609,7 @@ fn rejoined_after_a_hang_up(
     screen.wait_for(shown);
     std::thread::sleep(Duration::from_millis(500));
     let before = std::fs::read(heard).map_or(0, |h| h.len());
-    let pid = screen.child.process_id().unwrap() as i32;
-    // SAFETY: kill only sends a signal to the child this test started.
-    assert_eq!(unsafe { libc::kill(pid, libc::SIGHUP) }, 0);
+    screen.signal(libc::SIGHUP);
     screen.wait_exit();
     drop(screen);
     let mut next = Screen::start_with(root, &["hello.txt"], &env);
@@ -4548,9 +4747,7 @@ fn agents_keep_talking_after_the_cellix_hangs_up() {
     reads("helper", "relay up");
 
     // The connection drops: the window hangs up and goes.
-    let pid = screen.child.process_id().unwrap() as i32;
-    // SAFETY: kill only sends a signal to the child this test started.
-    assert_eq!(unsafe { libc::kill(pid, libc::SIGHUP) }, 0);
+    screen.signal(libc::SIGHUP);
     screen.wait_exit();
     drop(screen);
 
@@ -7789,6 +7986,9 @@ fn native_workers_pull_pinned_work_in_both_directions_without_replaying_a_lost_o
                         parent: None,
                         outlive: true,
                         away: None,
+                        role: None,
+                        parent_key: None,
+                        formerly: Vec::new(),
                     }),
                 },
             )
@@ -8517,6 +8717,9 @@ fn parallel_stage_assignments_respect_the_contract_and_own_separate_git_checkout
                         parent: None,
                         outlive: true,
                         away: None,
+                        role: None,
+                        parent_key: None,
+                        formerly: Vec::new(),
                     }),
                 },
             )
@@ -9534,6 +9737,9 @@ fn a_scheduled_brief_recommendation_reaches_its_bound_session_with_its_criteria(
                     parent: None,
                     outlive: true,
                     away: None,
+                    role: None,
+                    parent_key: None,
+                    formerly: Vec::new(),
                 }),
             },
         )
@@ -10540,8 +10746,7 @@ fn desktop_picker_opens_only_the_chosen_folder() {
         if !create {
             screen.wait_for("picked.txt");
         }
-        screen.send(b"\x1b[113;8u");
-        screen.wait_exit();
+        desktop_quit(&mut screen, b"\x1b[113;8u");
     }
 }
 
@@ -10753,9 +10958,7 @@ fn desktop_takes_over_a_terminals_codex_and_resumes_its_conversation_once_its_ho
     assert_eq!(started(), [codex], "Desktop started a Codex of its own");
 
     // The terminal's Cellix is ended; the Codex it showed runs on, in Desktop.
-    let pid = terminal.child.process_id().unwrap() as i32;
-    // SAFETY: kill only sends a signal to the child this test started.
-    assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+    terminal.signal(libc::SIGTERM);
     terminal.wait_exit();
     std::thread::sleep(Duration::from_millis(500));
     assert!(alive(codex), "Codex went with the terminal");
@@ -10902,6 +11105,66 @@ fn desktop_announces_identity_after_paint_and_rejects_a_different_runtime() {
     );
 }
 
+/// A Desktop window quit as its broker answers late, as one on a loaded machine can: the first
+/// look at the windows elsewhere gets no answer in time and the next one does, so the Stop it
+/// agreed to can't be told to stand, and nothing quits. The window says so, and a quit given
+/// again, as a person would, ends it well.
+#[test]
+#[cfg(unix)]
+fn a_desktop_quit_refused_as_the_windows_elsewhere_went_unchecked_is_quit_again() {
+    let dir = project();
+    let late = dir.path().join("late");
+    std::fs::write(&late, "0").unwrap();
+    let mut screen = Screen::start_with(
+        dir.path(),
+        &["--desktop", "dark", "."],
+        &[("CELLIX_WINDOWS_LATE_FOR_TEST", &late)],
+    );
+    wait_written(&mut screen, b"\x1b]777;cellix;1;ready;");
+    // Both tries of the first look come too late; the second look is answered.
+    std::fs::write(&late, "2").unwrap();
+    assert_eq!(desktop_quit(&mut screen, b"\x1b[113;8u"), 2);
+}
+
+/// Desktop's quit, `key`, given as a person gives it, and Cellix required to end with 0. A quit
+/// refused because the windows showing the workspace elsewhere couldn't be checked, as where a
+/// loaded machine's broker doesn't answer in time, is given again, a few times at most, where
+/// the screen says exactly that; one refused for any other reason fails. Gives how many quits
+/// it took.
+#[cfg(unix)]
+fn desktop_quit(screen: &mut Screen, key: &[u8]) -> usize {
+    const UNCHECKED: &str =
+        "The other windows showing this workspace couldn't be checked: nothing was stopped";
+    const REFUSED: &[u8] = b"\"quit_result\":\"cancelled\"";
+    for given in 1..=3 {
+        let from = screen.all.lock().unwrap().len();
+        screen.send(key);
+        let deadline = Instant::now() + WAIT;
+        loop {
+            if screen.child.try_wait().unwrap().is_some() {
+                screen.wait_exit();
+                return given;
+            }
+            let refused =
+                (screen.all.lock().unwrap()[from..].windows(REFUSED.len())).any(|w| w == REFUSED);
+            if refused {
+                break;
+            }
+            if Instant::now() > deadline {
+                let story = screen.story();
+                panic!(
+                    "cellix neither quit nor refused:\n{}\n{story}",
+                    screen.contents()
+                );
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        screen.wait_for(UNCHECKED);
+    }
+    let story = screen.story();
+    panic!("cellix refused every quit:\n{}\n{story}", screen.contents());
+}
+
 #[test]
 #[cfg(unix)]
 fn desktop_quit_flushes_the_result_before_the_pty_closes() {
@@ -10909,12 +11172,11 @@ fn desktop_quit_flushes_the_result_before_the_pty_closes() {
         let dir = project();
         let mut screen = Screen::start(dir.path(), &["--desktop", "dark", "."]);
         wait_written(&mut screen, b"\x1b]777;cellix;1;state;");
-        screen.send(key.as_bytes());
+        desktop_quit(&mut screen, key.as_bytes());
         wait_written(
             &mut screen,
             format!("\"quit_result\":\"{result}\"}}\x1b\\").as_bytes(),
         );
-        screen.wait_exit();
     }
 }
 
@@ -11057,8 +11319,19 @@ fn pty_an_acp_agent_is_started_asked_and_allowed_in_its_tab() {
     click_on(&mut screen, "Fake ACP");
     screen.wait_for("Enter to send");
     screen.send(b"please edit the notes\r");
-    screen.wait_for("wants to edit notes.txt");
-    // A card takes no press in its first 300 ms (0.39.2).
+    screen.wait_for("asks to edit a file");
+    // A card takes no press in its first 300 ms (0.39.2); its rows read in that time light
+    // Allow, which then stands lit as long again (#185).
+    std::thread::sleep(READ);
+    let deadline = Instant::now() + WAIT;
+    while screen.contents().contains(" to allow") {
+        assert!(
+            Instant::now() < deadline,
+            "its rows never read: {}",
+            screen.contents()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
     std::thread::sleep(READ);
     let contents = screen.contents();
     let (row, line) = contents
@@ -11079,6 +11352,143 @@ fn pty_an_acp_agent_is_started_asked_and_allowed_in_its_tab() {
     assert!(screen.contents().contains("Edit notes.txt"));
     // The editor took the agent's write in, as it takes any agent's.
     screen.wait_for("edited by the fake agent");
+    screen.close();
+    let _ = screen.wait_end();
+}
+
+/// The real binary as 0.40 ships it, with a real ACP agent, in each server mode: the agent's
+/// command, asked in its tab, takes Deny and Go to Tab on its Notifications row, never Allow,
+/// and the row doesn't name the command (#172; `ROW_ALLOWS` off, claude-1). Deny pressed in
+/// the read that brings it under the pointer does nothing and says so; pressed once it has
+/// stood, it reaches the agent, which leaves its file.
+#[test]
+#[cfg(unix)]
+fn pty_deny_on_the_layer_answers_a_real_agent_through_the_server() {
+    layer_answers_an_agent("");
+}
+
+#[test]
+#[cfg(unix)]
+fn pty_deny_on_the_layer_answers_a_real_agent_in_its_own_process() {
+    layer_answers_an_agent("local");
+}
+
+#[cfg(unix)]
+fn layer_answers_an_agent(mode: &str) {
+    let dir = project();
+    let notes = dir.path().join("notes.txt");
+    std::fs::write(&notes, "remember the milk\n").unwrap();
+    let plan = r#"{"call": {"kind": "execute", "title": "Run the cleanup",
+        "rawInput": {"command": "make clean"}, "locations": []}}"#;
+    std::fs::write(dir.path().join("fake_acp_plan.json"), plan).unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join(".config");
+    std::fs::create_dir_all(config.join("cellix")).unwrap();
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_acp.py");
+    let settings = serde_json::json!({"agents": [{
+        "name": "Fake ACP",
+        "command": format!("python3 -I {fake}"),
+        "like": "acp",
+    }]});
+    std::fs::write(config.join("cellix/settings.json"), settings.to_string()).unwrap();
+    let env = [
+        ("HOME", home.path()),
+        ("XDG_CONFIG_HOME", config.as_path()),
+        ("CELLIX_SERVER", Path::new(mode)),
+    ];
+    let _stop = StopServer::new(dir.path(), &env);
+    let mut screen = Screen::start_with(dir.path(), &["notes.txt"], &env);
+    screen.wait_for("remember the milk");
+    screen.send(b"\x0a"); // Ctrl+J, a terminal in the side pane, with its + after the tab
+    let deadline = Instant::now() + WAIT;
+    let top = |screen: &Screen| screen.contents().lines().next().unwrap_or("").to_string();
+    while !top(&screen).contains(" + ") {
+        assert!(Instant::now() < deadline, "no +: {}", screen.contents());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let line = top(&screen);
+    let column = line[..line.rfind(" + ").unwrap()].chars().count() + 2;
+    screen.send(format!("\x1b[<0;{column};1M\x1b[<0;{column};1m").as_bytes());
+    click_on(&mut screen, "Fake ACP");
+    screen.wait_for("Enter to send");
+    screen.send(b"please edit the notes\r");
+    screen.wait_for("Run the cleanup");
+    screen.send(b"\x1b[112;6u");
+    screen.wait_for("Type to search");
+    screen.send(b"Show Notifications");
+    screen.wait_for("Show Notifications");
+    std::thread::sleep(Duration::from_millis(200));
+    screen.send(b"\r");
+    screen.wait_gone("Type to search");
+    // Its row, found by the pointer: the line that shows Go to Tab under it.
+    let hover = |screen: &mut Screen, (x, y): (usize, usize)| {
+        screen.send(format!("\x1b[<35;{x};{y}M").as_bytes());
+    };
+    let deadline = Instant::now() + WAIT;
+    let (deny, row) = loop {
+        assert!(
+            Instant::now() < deadline,
+            "no Go to Tab:\n{}",
+            screen.contents()
+        );
+        let contents = screen.contents();
+        if let Some((row, line)) = (contents.lines().enumerate())
+            .find(|(_, line)| line.contains("Go to Tab") && line.contains("Deny"))
+        {
+            assert!(
+                !line.contains("Allow"),
+                "no Allow from the list:\n{contents}"
+            );
+            let under = contents.lines().nth(row + 1).unwrap_or("");
+            assert!(
+                !under.contains("make clean"),
+                "no command named:\n{contents}"
+            );
+            let x = line[..line.find("Deny").unwrap()].chars().count() + 2;
+            break ((x, row + 1), row);
+        }
+        let places: Vec<(usize, usize)> = (contents.lines().enumerate())
+            .filter_map(|(row, line)| {
+                let at = line.find("Fake ACP")?;
+                Some((line[..at].chars().count() + 2, row + 1))
+            })
+            .collect();
+        for place in places {
+            hover(&mut screen, place);
+            std::thread::sleep(Duration::from_millis(150));
+        }
+    };
+    // Away, so it goes, and back with the press in the same read: it stood no time at all.
+    hover(&mut screen, (1, 1));
+    let deadline = Instant::now() + WAIT;
+    while screen
+        .contents()
+        .lines()
+        .nth(row)
+        .is_some_and(|l| l.contains("Go to Tab"))
+    {
+        assert!(Instant::now() < deadline, "its buttons stayed");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(READ);
+    let (x, y) = deny;
+    screen.send(format!("\x1b[<35;{x};{y}M\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m").as_bytes());
+    screen.wait_for("Nothing was done");
+    std::thread::sleep(READ);
+    assert!(
+        !screen.contents().contains("Not allowed"),
+        "too soon: nothing reached the agent"
+    );
+    // Rested on, past its time: the agent has its answer, and leaves the file.
+    std::thread::sleep(READ);
+    screen.send(format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m").as_bytes());
+    screen.send(b"\x1b");
+    screen.wait_for("Not allowed, so I left it.");
+    assert_eq!(
+        std::fs::read_to_string(&notes).unwrap(),
+        "remember the milk\n",
+        "Deny: the file as it was"
+    );
     screen.close();
     let _ = screen.wait_end();
 }
@@ -12147,15 +12557,17 @@ exec sleep 30
             r#"["gone","Connecting to the browser"]"#.into(),
             request("open https://orchard.example/slow", "cancelled"),
             r#"["until","Allow browser access?"]"#.into(),
-            r#"["click",["Allow once", 4, -0.5, -1]]"#.into(),
+            r#"["click",["Allow once", 4, 0, -1, true]]"#.into(),
             r#"["gone","Allow browser access?"]"#.into(),
             r#"["until","Connecting to the browser"]"#.into(),
-            r#"["click",["Connecting"]]"#.into(),
+            // The status's action is a chip that takes the press, its words none, and it's
+            // painted sooner than its cells: found where it's painted (#190).
+            r#"["click",["Cancel", 1, 0, -1, true]]"#.into(),
             r#"["until","You control this page"]"#.into(),
             request("browser read", "blocked"),
-            r#"["click",["You control"]]"#.into(),
+            r#"["click",["Site access", 1, 0, -1, true]]"#.into(),
             r#"["until","You control the browser"]"#.into(),
-            r#"["click",["Let agent drive", 4, -0.5]]"#.into(),
+            r#"["click",["Let agent drive", 4, 0, 0, true]]"#.into(),
             r#"["until","Browser control returned to agents"]"#.into(),
         ];
         headless(
@@ -12556,7 +12968,6 @@ fn setup_and_manage_start_one_project_lead_through_a_slow_sign_in() {
 #[test]
 fn a_cellix_hung_up_on_leaves_none_of_its_gits_running() {
     use std::fs;
-    use std::path::PathBuf;
     let dir = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(dir.path()).unwrap();
     fs::write(root.join("a.txt"), "a\n").unwrap();
@@ -12575,19 +12986,8 @@ fn a_cellix_hung_up_on_leaves_none_of_its_gits_running() {
     };
     // SAFETY: signal 0 only asks whether the process is there.
     let alive = |pid: i32| unsafe { libc::kill(pid, 0) == 0 };
-    /// Ends what the stand-in left, the test failing or not.
-    struct Strays(PathBuf);
-    impl Drop for Strays {
-        fn drop(&mut self) {
-            for pid in (fs::read_to_string(&self.0).unwrap_or_default().lines())
-                .filter_map(|line| line.trim().parse::<i32>().ok())
-            {
-                // SAFETY: only the stand-in's own sleeps, by the pids they wrote.
-                unsafe { libc::kill(pid, libc::SIGKILL) };
-            }
-        }
-    }
-    let _strays = Strays(file.clone());
+    // The stand-in's sleeps end by themselves; none is signalled by the number it wrote, which
+    // may be another's by then.
     let mut path = vec![fake.path().to_path_buf()];
     path.extend(std::env::split_paths(
         &std::env::var_os("PATH").unwrap_or_default(),
@@ -12617,7 +13017,380 @@ fn a_cellix_hung_up_on_leaves_none_of_its_gits_running() {
     assert!(left.is_empty(), "its gits run on after it: {left:?}");
 }
 
+/// A process the tests have already waited for gets no signal from them: by then its number
+/// may be one of the person's programs on a shared machine. Each way the tests signal is
+/// tried on a process that has ended but isn't reaped yet, where a signal by its number would
+/// still land and say it did, and on one still running, which alone is signalled
+/// (codex-106's reading of int-040 d605e3ca).
+#[test]
+#[cfg(unix)]
+fn a_process_already_waited_for_gets_no_signal_from_the_tests() {
+    /// Waits for `pid` to end, leaving it unreaped.
+    fn ended_unreaped(pid: i32) {
+        // SAFETY: a zeroed siginfo_t is a valid value for waitid to fill.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: waits on the test's own child, without reaping it (WNOWAIT).
+        let waited = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                pid as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOWAIT,
+            )
+        };
+        assert_eq!(waited, 0, "{}", std::io::Error::last_os_error());
+    }
+    /// A child of the test's on a terminal of its own, as `Screen` holds one, kept open
+    /// beside it.
+    fn spawn(
+        program: &str,
+        args: &[&str],
+    ) -> (
+        Box<dyn portable_pty::Child + Send + Sync>,
+        portable_pty::PtyPair,
+    ) {
+        let pty = native_pty_system()
+            .openpty(PtySize {
+                rows: 10,
+                cols: 40,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .unwrap();
+        let mut command = CommandBuilder::new(program);
+        command.args(args);
+        command.cwd(std::env::temp_dir());
+        let child = pty.slave.spawn_command(command).unwrap();
+        (child, pty)
+    }
+    // A child of the test's, as `Screen` holds one: ended, it gets nothing and is reaped;
+    // ending it again is a no-op.
+    let (mut ended, _pty) = spawn("/usr/bin/true", &[]);
+    ended_unreaped(ended.process_id().unwrap() as i32);
+    assert!(
+        !signal::to_child(&mut *ended, libc::SIGKILL),
+        "an ended child was signalled"
+    );
+    assert!(matches!(ended.try_wait(), Ok(Some(status)) if status.success()));
+    signal::end_child(&mut *ended);
+    // Running, it gets the signal.
+    let (mut running, _pty) = spawn("/bin/sleep", &["60"]);
+    assert!(
+        signal::to_child(&mut *running, libc::SIGTERM),
+        "a running child got nothing"
+    );
+    let status = running.wait().unwrap();
+    assert!(!status.success(), "it ran to its end: {status:?}");
+    assert!(
+        !signal::to_child(&mut *running, libc::SIGKILL),
+        "a reaped child was signalled"
+    );
+    let (mut ending, _pty) = spawn("/bin/sleep", &["60"]);
+    signal::end_child(&mut *ending);
+    assert!(
+        matches!(ending.try_wait(), Ok(Some(_))),
+        "end_child left it running"
+    );
+
+    // A child forked by hand: ended, it's reaped rather than signalled; reaped, waitpid can't
+    // say what it is, and nothing goes.
+    // SAFETY: the child only ends, at once.
+    let pid = unsafe { libc::fork() };
+    if pid == 0 {
+        // SAFETY: ends the forked child, running nothing of the test's.
+        unsafe { libc::_exit(0) };
+    }
+    ended_unreaped(pid);
+    let now = signal::to_forked(pid, libc::SIGKILL);
+    assert!(matches!(now, signal::Forked::Ended(0)), "{now:?}");
+    let after = signal::to_forked(pid, libc::SIGKILL);
+    assert!(matches!(after, signal::Forked::Unknown(_)), "{after:?}");
+
+    // A process that isn't the test's child, kept with when it started and what it runs:
+    // ended, it's no longer that one, and gets nothing.
+    let mut other = std::process::Command::new("sleep")
+        .arg("61")
+        .spawn()
+        .unwrap();
+    let kept = signal::Kept::new(other.id(), "sleep 61");
+    other.kill().unwrap();
+    ended_unreaped(other.id() as i32);
+    assert!(
+        !kept.signal(libc::SIGKILL),
+        "an ended process was signalled: {kept:?}"
+    );
+    other.wait().unwrap();
+}
+
 // Every test build stands in a home of its own (#166).
 #[cfg(test)]
 #[path = "../../test_env.rs"]
 mod test_env;
+
+/// As the person met it (#198): with Manage harness open, they start the lead from the page and
+/// ask it to start the whole harness. The lead, through the folder's broker as every agent's
+/// call goes, starts a second reviewer with `cellix agent run --role` and links a third it
+/// started without a role with `cellix agent role`. Team shows each one as the Reviewer without
+/// a click, and still does after the workspace server restarts. The page's Link an agent… and
+/// a page reopened were never needed for it. The agents are stand-ins that run what the test
+/// gives them.
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn pty_roles_the_lead_starts_and_links_show_on_the_open_page_and_after_a_restart() {
+    use std::process::Command;
+    let project = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(project.path()).unwrap();
+    std::fs::write(root.join("README.md"), "# Scale\n").unwrap();
+    let home = tempfile::tempdir().unwrap();
+    // Short, for the hosts' sockets.
+    let cache = tempfile::tempdir_in("/tmp").unwrap();
+    let tools = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join("subscribed"), "").unwrap();
+    // The lead runs the script the test leaves for it, from its own process, as an agent runs
+    // `cellix` from its tab; a reviewer says it has started through Cellix's real hook, run
+    // through a shell as Codex runs its hooks (the hook names its agent as the shell's parent),
+    // so a start isn't left waiting a minute for it to be ready, then waits.
+    let claude = "#!/bin/sh\n\
+         if [ \"$1\" = auth ] && [ \"$2\" = status ]; then\n\
+           printf '%s\\n' '{\"loggedIn\":true,\"authMethod\":\"claude.ai\"}'\n\
+           exit 0\n\
+         fi\n\
+         echo \"$CELLIX_NAME\" >> \"$HOME/lead-opened\"\n\
+         while :; do\n\
+           if [ -e \"$HOME/lead.sh\" ]; then\n\
+             mv \"$HOME/lead.sh\" \"$HOME/lead.run\"\n\
+             sh \"$HOME/lead.run\" > \"$HOME/lead.tmp\" 2>&1\n\
+             echo \"exit=$?\" >> \"$HOME/lead.tmp\"\n\
+             mv \"$HOME/lead.tmp\" \"$HOME/lead.out\"\n\
+           fi\n\
+           sleep 0.1\n\
+         done\n"
+        .to_string();
+    let codex = "#!/bin/sh\n\
+         echo \"$CELLIX_NAME\" >> \"$HOME/reviewer-opened\"\n\
+         printf '{\"session_id\":\"%s\",\"cwd\":\"%s\"}' \"$CELLIX_NAME\" \"$PWD\" \
+           | sh -c 'cellix hook --agent Codex session-start; true' > \"$HOME/hook-$CELLIX_NAME\" 2>&1\n\
+         exec sleep 600\n"
+        .to_string();
+    for (program, script) in [("claude", claude), ("codex", codex)] {
+        let file = tools.path().join(program);
+        crate::test_program::write_program(&file, script).unwrap();
+    }
+    let bin = env!("CARGO_BIN_EXE_cellix");
+    let cellix = Path::new(bin).parent().unwrap();
+    let path = std::env::join_paths([
+        tools.path(),
+        cellix,
+        Path::new("/usr/bin"),
+        Path::new("/bin"),
+    ])
+    .unwrap();
+    let path = std::path::PathBuf::from(path);
+    let mut env = vec![
+        ("HOME", home.path()),
+        ("PATH", path.as_path()),
+        ("XDG_CACHE_HOME", cache.path()),
+        ("XDG_CONFIG_HOME", home.path()),
+        ("CELLIX_NAME", Path::new("")),
+        ("CELLIX_AGENT", Path::new("")),
+        ("CELLIX_HELD", Path::new("")),
+        ("CLAUDE_CONFIG_DIR", Path::new("")),
+    ];
+    for key in [
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_BASE_URL",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_USE_VERTEX",
+    ] {
+        env.push((key, Path::new("")));
+    }
+    let cellix_cli = |args: &[&str]| {
+        let mut command = Command::new(bin);
+        command
+            .args(args)
+            .current_dir(&root)
+            .stdin(std::process::Stdio::null());
+        for (key, value) in &env {
+            if value.as_os_str().is_empty() {
+                command.env_remove(key);
+            } else {
+                command.env(key, value);
+            }
+        }
+        command.output().unwrap()
+    };
+    let mut proposal =
+        cellix::harness::preview("Check the scale", &["engineering"], &[], Some("claude")).unwrap();
+    cellix::harness_setup::apply(
+        &mut proposal,
+        cellix::harness_setup::Change::Workflow("independent-review".into()),
+    )
+    .unwrap();
+    let workflow = proposal.strategy.workflow.as_mut().unwrap();
+    let reviewer = workflow.roles.iter_mut().find(|r| r.id == "reviewer");
+    reviewer.unwrap().preferred_providers = vec!["codex".into()];
+    cellix::harness::save(&root, &proposal).unwrap();
+    {
+        let mut screen = Screen::start_with(&root, &["harness", "approve"], &env);
+        screen.wait_for("Type approve");
+        screen.send(b"approve\r");
+        assert!(screen.wait_end().success(), "approved");
+    }
+
+    let _stop = StopServer::new(&root, &env);
+    let mut screen = Screen::start_at(
+        &root,
+        &[],
+        &env,
+        (Colour::default(), Answers::default()),
+        (170, 52),
+    );
+    screen.wait_for("README.md");
+    let manage = |screen: &mut Screen| {
+        screen.send(b"\x1b[112;6u");
+        screen.wait_for("Type to search");
+        screen.send(b"Manage project");
+        screen.wait_for("Harness: Manage project");
+        std::thread::sleep(Duration::from_millis(200));
+        screen.send(b"\r");
+        screen.wait_for("TEAM");
+    };
+    manage(&mut screen);
+    click_on(&mut screen, "[Start the lead]");
+    screen.wait_for("Started the lead.");
+    screen.wait_for("Opened Reviewer in Codex.");
+    // The Reviewer row: what it says of who is the Reviewer.
+    let reviewer_row = |screen: &Screen| -> String {
+        let contents = screen.contents();
+        let team = contents.find("TEAM").unwrap_or(0);
+        let row = contents[team..].lines().find(|l| l.contains("Reviewer"));
+        row.unwrap_or("").to_string()
+    };
+    // Waits for the row to say `want`. A start the lead asks for waits for the person in the
+    // lead's tab: the page's Go to its tab shows it, and Always Allow Here lets the rest by.
+    let row_says = |screen: &mut Screen, want: &str| {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            if reviewer_row(screen).contains(want) {
+                return;
+            }
+            let contents = screen.contents();
+            if contents.contains("Always Allow Here") {
+                std::thread::sleep(READ);
+                click_on(screen, "Always Allow Here");
+                screen.wait_gone("Always Allow Here");
+            } else if contents.contains("An agent needs you") {
+                click_on(screen, "An agent needs you");
+                std::thread::sleep(Duration::from_millis(300));
+            } else if contents.contains("[Go to its tab]")
+                && contents
+                    .lines()
+                    .any(|l| l.contains("Project lead") && l.contains("needs you"))
+            {
+                click_on(screen, "[Go to its tab]");
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            if Instant::now() >= deadline {
+                // What the lead's script did, and what it said.
+                let left: Vec<String> = [
+                    "lead-opened",
+                    "lead.sh",
+                    "lead.run",
+                    "lead.tmp",
+                    "lead.out",
+                    "reviewer-opened",
+                    "hook-codex-1",
+                    "hook-codex-2",
+                ]
+                .iter()
+                .map(|f| {
+                    let said = std::fs::read_to_string(home.path().join(f));
+                    format!("{f}: {}", said.unwrap_or_else(|e| e.to_string()))
+                })
+                .collect();
+                let listed = cellix_cli(&["agent", "ls"]);
+                // What each agent's tab shows, a start that waits included.
+                let shown: Vec<String> = ["codex-1", "codex-2", "extra"]
+                    .iter()
+                    .map(|name| {
+                        let read = cellix_cli(&["agent", "read", name]);
+                        format!(
+                            "{name} shows: {}{}",
+                            String::from_utf8_lossy(&read.stdout),
+                            String::from_utf8_lossy(&read.stderr)
+                        )
+                    })
+                    .collect();
+                panic!(
+                    "the Reviewer row never said {want:?}:\n{}\n{}\nagent ls: {}{}\n{}",
+                    screen.contents(),
+                    left.join("\n"),
+                    String::from_utf8_lossy(&listed.stdout),
+                    String::from_utf8_lossy(&listed.stderr),
+                    shown.join("\n")
+                );
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    // The lead, asked to start the whole harness, starts a reviewer by its role, and links one
+    // it started without saying.
+    let lead_runs = |script: &str| {
+        let out = home.path().join("lead.out");
+        let _ = std::fs::remove_file(&out);
+        std::fs::write(home.path().join("lead.sh"), script).unwrap();
+        out
+    };
+    let out = lead_runs(
+        "cellix agent run --role reviewer codex\n\
+         cellix agent run --name extra codex\n\
+         cellix agent role extra reviewer\n",
+    );
+    row_says(&mut screen, "3 agents");
+    let deadline = Instant::now() + WAIT;
+    let said = loop {
+        if let Ok(said) = std::fs::read_to_string(&out) {
+            break said;
+        }
+        assert!(Instant::now() < deadline, "the lead's script never ended");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert!(said.contains("exit=0"), "{said}");
+    assert!(
+        !reviewer_row(&screen).contains("Link an agent…"),
+        "{}",
+        screen.contents()
+    );
+
+    // The workspace server restarts; the window follows it, and every link is still there.
+    let listed = || -> serde_json::Value {
+        let out = cellix_cli(&["server", "ls", "--json"]);
+        let servers: serde_json::Value =
+            serde_json::from_slice(&out.stdout).unwrap_or(serde_json::Value::Null);
+        servers[0].clone()
+    };
+    let before = listed()["pid"].as_u64().unwrap();
+    let restarted = cellix_cli(&["server", "restart"]);
+    assert!(restarted.status.success(), "{restarted:?}");
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let now = listed();
+        if now["pid"].as_u64().is_some_and(|p| p != before) && now["windows"].as_u64() >= Some(1) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the window never came back: {now}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    screen.wait_gone("Reconnecting");
+    if !screen.contents().contains("TEAM") {
+        manage(&mut screen);
+    }
+    row_says(&mut screen, "3 agents");
+    screen.close();
+    let _ = screen.wait_end();
+}

@@ -2,7 +2,7 @@
 //! state window (#115 step 4): a floating panel with its title, its detail wrapped to its
 //! width, and its buttons laid out from its right edge, the picked one filled.
 
-use cellix_render::{Bounds, Font, Grid, Measure, Paint, Rect, RegionKind, Style, region};
+use cellix_render::{Bounds, Font, Grid, Measure, Paint, Rect, RegionKind, Rgb, Style, region};
 
 use crate::look::Look;
 use crate::measures::{self, BUTTON_GAP, DialogLast};
@@ -29,6 +29,56 @@ pub fn popup(grid: &mut Grid, area: Rect, theme: &Theme) {
         grid.fill(Rect::new(x, y, w, 1), base);
     }
     let bounds = Bounds::inset(area, 0.0, 0.0);
+    grid.popup(bounds, 28, theme.popup, theme.popup_border);
+}
+
+/// A dialog's frame over `area` that ends `short` of a row before its last row's foot. What
+/// that row had is blanked on its own ground, so no line stands cut in half under the frame.
+fn popup_short(grid: &mut Grid, area: Rect, theme: &Theme, short: f32) {
+    if short <= 0.0 || area.h < 3 {
+        popup(grid, area, theme);
+        return;
+    }
+    let base = Style {
+        fg: theme.text.fg,
+        bg: theme.popup,
+        ..theme.bar
+    };
+    let last = area.bottom() - 1;
+    for y in area.y..last {
+        let (x, w) = if y == area.y {
+            (area.x + 1, area.w.saturating_sub(2))
+        } else {
+            (area.x, area.w)
+        };
+        grid.fill(Rect::new(x, y, w, 1), base);
+    }
+    // The last row's cells and paint under the frame, blanked and covered on the ground each
+    // cell had, run by run, so its lower half holds nothing cut in half by the frame's foot.
+    if last < grid.height() {
+        let right = area.right().min(grid.width());
+        let mut runs: Vec<(u16, u16, Rgb)> = Vec::new();
+        for x in area.x..right {
+            let style = grid.cell(x, last).style;
+            grid.put_str(x, last, " ", style, x + 1);
+            match runs.last_mut() {
+                Some((_, end, bg)) if *bg == style.bg && *end == x => *end = x + 1,
+                _ => runs.push((x, x + 1, style.bg)),
+            }
+        }
+        for (from, to, color) in runs {
+            let bounds = Bounds::cells(f32::from(from), f32::from(last), f32::from(to - from), 1.0);
+            grid.paint.push(Paint::Wash {
+                bounds,
+                radius: 0,
+                color,
+                alpha: 255,
+                border: None,
+            });
+        }
+    }
+    let mut bounds = Bounds::inset(area, 0.0, 0.0);
+    bounds.h -= cellix_render::units(short);
     grid.popup(bounds, 28, theme.popup, theme.popup_border);
 }
 
@@ -126,12 +176,17 @@ pub fn button_row(measure: &dyn Measure, lines: usize) -> u16 {
     2 + lines as u16 + gap(measure)
 }
 
-/// Where a dialog with `lines` rows of detail stands on `screen`: across its middle, a third
-/// of the way down where it fits.
-pub fn area(measure: &dyn Measure, screen: Rect, lines: usize, under: u16) -> Rect {
+/// Where a dialog with `lines` of detail stands on `screen`: across its middle, a third of the
+/// way down where it fits.
+pub fn area(measure: &dyn Measure, screen: Rect, lines: &[String], under: u16) -> Rect {
     let width = WIDTH.min(screen.w);
-    let height = button_row(measure, lines) + under + foot(measure);
-    let y = (screen.h / 3).min(screen.h.saturating_sub(height));
+    let settled = settle(measure, lines, under);
+    let height = (button_row(measure, lines.len()) + settled.spare + under + foot(measure))
+        .saturating_sub(settled.drop);
+    // A third of the way down, or centred where that's higher: in an 80 by 24 window a
+    // question stood 2.5 rows below the middle, and a longer one ran to 2 rows over the
+    // status bar (ui-expert, #190).
+    let y = (screen.h / 3).min(screen.h.saturating_sub(height) / 2);
     Rect::new(
         screen.x + (screen.w - width) / 2,
         screen.y + y,
@@ -149,11 +204,11 @@ pub fn buttons(
     screen: Rect,
     dialog: &Dialog,
 ) -> Vec<(usize, String, u16, u16)> {
-    let area = area(measure, screen, dialog.lines.len(), dialog.under);
-    let y = area.y + button_row(measure, dialog.lines.len());
+    let area = area(measure, screen, dialog.lines, dialog.under);
+    let y = first_row(measure, area, dialog);
     let room = area.w.saturating_sub(4);
     // The same room in each, which only a measured width gives proportional text.
-    let cells: Vec<String> = (dialog.buttons.iter())
+    let mut cells: Vec<String> = (dialog.buttons.iter())
         .map(|b| measures::button_cells(b.label, measure))
         .collect();
     let n = dialog.buttons.len();
@@ -162,6 +217,25 @@ pub fn buttons(
     } else {
         n
     };
+    // Two rows stand as columns from the right, and a column with a gap on its left in both
+    // takes its widest button's width, so those gaps line up: "Don't allow" was a cell
+    // narrower than "Always allow" under it and the gap jogged 19 px (#190). A first column
+    // keeps its own width: "Allow once" isn't stretched to "Allow for this project".
+    if !measure.in_cells() && split > 0 && split < n {
+        let (top, bottom) = (0..split, split..n);
+        for k in 0.. {
+            let (Some(a), Some(b)) = (top.clone().rev().nth(k), bottom.clone().rev().nth(k)) else {
+                break;
+            };
+            if top.clone().rev().nth(k + 1).is_none() || bottom.clone().rev().nth(k + 1).is_none() {
+                break;
+            }
+            let wide = cells[a].chars().count().max(cells[b].chars().count());
+            for i in [a, b] {
+                cells[i] = format!("{:^wide$}", cells[i]);
+            }
+        }
+    }
     let mut placed = Vec::new();
     for (row, extra) in [(0..split, 0), (split..n, dialog.under)] {
         // A row below the window is drawn nowhere, and none of its buttons answers.
@@ -216,31 +290,141 @@ pub fn picked(shown: &[usize], dialog: &Dialog) -> Option<usize> {
         .or(dialog.safe.filter(|i| shown.contains(i)))
 }
 
-/// How far a dialog's first row of buttons comes down toward its second, in rows: half a row
-/// where a row has room, so half a row stands between them, not a whole one (#162). Its words
-/// and its last row stay where every dialog has them, so its frame keeps the air a dialog has
-/// over its title and under its buttons, and its words stand further from its buttons than
-/// the rows do from each other. None with one row of buttons, or on the terminal's line, where
-/// rows are whole.
-fn closer(measure: &dyn Measure, dialog: &Dialog) -> f32 {
-    if dialog.under > 0 && measures::roomy(measure) && !measure.in_cells() {
-        0.5
-    } else {
-        0.0
+/// How a dialog's rows settle where a row has room, past the whole rows the terminal's line
+/// has. Every dialog has half a row more over its first row of buttons than a card has, and
+/// half a row, not a whole one, at a paragraph's break: a row of buttons stood 22 px under a
+/// paragraph, against 35 round the frame, and read as part of it, while a site's origin stood
+/// 85 px over what it said (#190). A line after a break is raised half a row for each break
+/// over it; the buttons come up with the last line, less the half row they keep over them;
+/// with two rows of buttons, the first comes down half a row toward the second (#162). Where
+/// that leaves less than nothing, a dialog without a break, a row is spared under the words;
+/// where it leaves a whole row empty under the frame, the row goes.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Settled {
+    /// Rows more than the cells' layout, under the words.
+    spare: u16,
+    /// Rows fewer, at the foot.
+    drop: u16,
+    /// How far up the first row of buttons is painted, past the dialog's raise, in rows.
+    first: f32,
+    /// The same for the last row of buttons, which the frame's foot ends that much short by.
+    last: f32,
+}
+
+fn settle(measure: &dyn Measure, lines: &[String], under: u16) -> Settled {
+    if !measures::roomy(measure) || measure.in_cells() {
+        return Settled::default();
     }
+    let up = breaks_over(lines, lines.len());
+    let spare = u16::from(under == 0 && up == 0.0);
+    // Words that end on an empty row, as a list does, have their break over the buttons
+    // already: half a row, as any break is, and the buttons keep no more. Kept as well, a
+    // worktree's list of what goes for good stood a row and a half over its buttons, where
+    // another dialog's words stand half a row over theirs (ui-expert, #190).
+    let air = if lines.last().is_some_and(|line| line.is_empty()) {
+        0.0
+    } else {
+        0.5
+    };
+    let (first, last) = if under == 0 {
+        let lift = f32::from(spare) + up - air;
+        (lift, lift)
+    } else {
+        (up - air, up + 0.5 - air)
+    };
+    let drop = last.max(0.0).floor();
+    Settled {
+        spare,
+        drop: drop as u16,
+        first: first - drop,
+        last: last - drop,
+    }
+}
+
+/// How far a dialog's line `at` is raised where a row has room, in rows: half a row for each
+/// break over it.
+fn breaks_over(lines: &[String], at: usize) -> f32 {
+    lines[..at.min(lines.len())]
+        .iter()
+        .filter(|line| line.is_empty())
+        .count() as f32
+        / 2.0
+}
+
+/// The row of a dialog's first row of buttons.
+fn first_row(measure: &dyn Measure, area: Rect, dialog: &Dialog) -> u16 {
+    let settled = settle(measure, dialog.lines, dialog.under);
+    (area.y + button_row(measure, dialog.lines.len()) + settled.spare).saturating_sub(settled.drop)
 }
 
 /// How far a button on `row` is painted up its row, in rows, which a pointer's place is taken
 /// against: the dialog's raise, less what brings a first row of two toward the second.
 pub fn button_raise(measure: &dyn Measure, screen: Rect, dialog: &Dialog, row: u16) -> f32 {
     let raise = measures::dialog_lifts(DialogLast::Words, measure).1;
-    let area = area(measure, screen, dialog.lines.len(), dialog.under);
-    let first = area.y + button_row(measure, dialog.lines.len());
-    if row > first {
-        raise
+    let area = area(measure, screen, dialog.lines, dialog.under);
+    let settled = settle(measure, dialog.lines, dialog.under);
+    if row > first_row(measure, area, dialog) {
+        raise + settled.last
     } else {
-        raise - closer(measure, dialog)
+        raise + settled.first
     }
+}
+
+/// Where the ring round a button painted since `from` goes, and its corners: a board's pixel
+/// of the dialog's ground off the chip all round, then a panel's line, as the boards' `.btn.fc`
+/// has 1 px of the sheet and 1 of the accent. None on the terminal's line, which has no pixels
+/// to put it in.
+fn focus_ring(grid: &Grid, from: usize, measure: &dyn Measure) -> Option<(Bounds, u8)> {
+    let (wide, tall) = measure.cell_pixels().filter(|_| !measure.in_cells())?;
+    let (bounds, radius) = grid.paint[from..].iter().find_map(|p| match p {
+        Paint::Panel { bounds, radius, .. } => Some((*bounds, *radius)),
+        _ => None,
+    })?;
+    // The chip is stood at a control's height on a tall row (`cellix_render::stood`); the
+    // ring stands at its own (`Grid::ring`) and, having a line, on whole pixels, where the
+    // chip doesn't. A unit is most of a pixel of a row, so its top and height are picked
+    // together for both its edges to land as near `out` from the chip as painted, and never
+    // nearer: rounded apart, or to the nearest pixel, it stood a pixel nearer the chip under
+    // it than over it, with no pixel of the ground between.
+    let (row, line) = (tall as f32, tall as f32 / measure.row_air());
+    let out = ring_out(line);
+    let (top, chip) = cellix_render::stood(bounds.y, bounds.h, row, line);
+    let (over, under) = (top - out, top + chip + out);
+    let unit = cellix_render::UNIT as f32;
+    let high = ((under - over) * unit / line).round() as i32;
+    let spare = |h: i32| h as f32 * (row - line) / unit / 2.0;
+    let y = ((over - spare(high)) * unit / row).round() as i32;
+    let edges = |(y, h): (i32, i32)| {
+        let (t, k) = cellix_render::inset(y, h, row, line);
+        (t.round(), (t + k).round())
+    };
+    let miss = |at: (i32, i32)| {
+        let (t, b) = edges(at);
+        (over - t).max(b - under)
+    };
+    let (y, high) = (-3..=3)
+        .flat_map(|dy| (-3..=3).map(move |dh| (y + dy, high + dh)))
+        .filter(|at| at.1 > 0 && edges(*at).0 <= over && edges(*at).1 >= under)
+        .min_by(|a, b| miss(*a).total_cmp(&miss(*b)))?;
+    let dx = cellix_render::units(out / wide as f32);
+    let ring = Bounds {
+        x: bounds.x - dx,
+        y,
+        w: bounds.w + 2 * dx,
+        h: high,
+    };
+    // Its corners round the chip's, as far further out.
+    let more = (out * 100.0 / line).round() as u8;
+    Some((ring, radius.saturating_add(more)))
+}
+
+/// How far out of its chip a focus ring stands at least, in pixels, on a type row of `line`:
+/// a board's pixel of ground, a twentieth of the row as the boards' 18 px of air are 36 here,
+/// and never under 2, then the line a panel's border is drawn with (`raster`'s stroke, a
+/// thirtieth of the row) inside that. At 2 px out the line filled the gap, and on an accent
+/// chip the ring and the chip ran together into one outline (ui-expert, #190).
+fn ring_out(line: f32) -> f32 {
+    (line / 20.0).max(2.0) + (line / 30.0).max(1.0)
 }
 
 /// The button a press at `at` (columns and rows, with their fractions) lands on.
@@ -269,8 +453,9 @@ pub fn draw(
 ) {
     let (theme, measure) = (look.theme, look.measure);
     let start = grid.painted_so_far();
-    let area = area(measure, screen, dialog.lines.len(), dialog.under);
-    popup(grid, area, theme);
+    let area = area(measure, screen, dialog.lines, dialog.under);
+    let settled = settle(measure, dialog.lines, dialog.under);
+    popup_short(grid, area, theme, settled.last.max(0.0));
     let (lift, raise) = measures::dialog_lifts(DialogLast::Words, measure);
     let words = grid.painted_so_far();
     let base = Style {
@@ -289,9 +474,15 @@ pub fn draw(
     };
     let right = area.right().saturating_sub(1);
     grid.label(area.x + 2, area.y + 1, dialog.title, strong, right);
+    let roomy = measures::roomy(measure) && !measure.in_cells();
     for (i, line) in dialog.lines.iter().enumerate() {
         let style = if i < dialog.origin { base } else { dim };
+        let from = grid.painted_so_far();
         grid.label(area.x + 2, area.y + 2 + i as u16, line, style, right);
+        let up = breaks_over(dialog.lines, i);
+        if roomy && up > 0.0 {
+            grid.lift_since(from, up);
+        }
     }
     grid.lift_since(words, lift);
     let buttons_from = grid.painted_so_far();
@@ -299,6 +490,7 @@ pub fn draw(
     let shown: Vec<usize> = placed.iter().map(|(i, ..)| *i).collect();
     let pick = picked(&shown, dialog);
     let mut rows_raised = Vec::new();
+    let mut picked = None;
     for (i, cells, x, y) in &placed {
         let i = *i;
         let on = Some(i) == pick;
@@ -316,10 +508,11 @@ pub fn draw(
             (false, false) => quiet,
         };
         // What throws work away for good says so in the error colour, while Cancel is the
-        // one picked: it read as one more grey button.
+        // one picked: it read as one more grey button. Held to 4.5 to 1 on the button's own
+        // fill, at rest and under the pointer: the theme's red stood 4.3 to 1 (#197).
         let fg = match (on, dialog.buttons[i].destructive) {
             (true, _) => theme.button_text,
-            (false, true) => theme.error,
+            (false, true) => crate::theme::readable(theme.error, fill, 4.5),
             (false, false) => theme.text.fg,
         };
         let (fill, fg) = if dialog.dimmed == Some(i) {
@@ -334,6 +527,9 @@ pub fn draw(
         };
         let from = grid.painted_so_far();
         grid.large_button(*x, *y, cells, dialog.buttons[i].label, fill, style);
+        if on {
+            picked = Some(from);
+        }
         rows_raised.push((from, grid.painted_so_far(), raised - raise));
     }
     // A row's own share of the raise, past the one every button takes below.
@@ -354,6 +550,16 @@ pub fn draw(
         }
     }
     grid.lift_since(buttons_from, raise);
+    // The picked one, which Enter answers, has a ring in the focus colour, the dialog's ground
+    // between, as the canvas's boards have it: by its fill alone nothing said the key would
+    // press it (ui-expert, #190). Placed round its chip where the chip has come to stand, as
+    // the ring's on whole pixels and the chip isn't: lifted with it by a share of a row, the
+    // ring came out a pixel off its fit.
+    if let Some(from) = picked
+        && let Some(ring) = focus_ring(grid, from, measure)
+    {
+        grid.ring(ring.0, ring.1, theme.focus);
+    }
     grid.tag_since(
         start,
         RegionKind::Dialog,
@@ -388,6 +594,361 @@ mod tests {
         }
     }
 
+    /// A button that throws work away says so in the error colour, and it reads at 4.5 to 1
+    /// on its fill, at rest and under the pointer, in both themes (#197).
+    #[test]
+    fn a_destructive_buttons_words_read_on_its_fill() {
+        let buttons = [
+            Button {
+                label: "Discard",
+                destructive: true,
+            },
+            button("Cancel"),
+        ];
+        let measure = cellix_render::FontMeasure::new(17, 54).with_type_row(36);
+        let screen = Rect::new(0, 0, 120, 40);
+        for theme in [Theme::default(), Theme::named(Some("light"))] {
+            let d = dialog(&buttons, 0, Some(1));
+            let d = Dialog { selected: 1, ..d };
+            let placed = super::buttons(&measure, screen, &d);
+            let (_, cells, x, y) = placed.iter().find(|p| p.0 == 0).unwrap().clone();
+            let middle = (
+                f32::from(x) + cells.chars().count() as f32 / 2.0,
+                f32::from(y) + 0.5,
+            );
+            for pointer in [None, Some(middle)] {
+                let mut grid = Grid::new(120, 40, Style::default());
+                let look = Look {
+                    theme: &theme,
+                    measure: &measure,
+                };
+                // The pointer as the dialog takes it, against its buttons' raise.
+                let pointer =
+                    pointer.map(|(px, py)| (px, py - button_raise(&measure, screen, &d, y)));
+                draw(look, screen, &d, pointer, &mut grid);
+                let words = (grid.paint.iter())
+                    .find_map(|p| match p {
+                        Paint::Text { text, color, .. } if text == "Discard" => Some(*color),
+                        _ => None,
+                    })
+                    .expect("Discard's words");
+                let fill = (grid.paint.iter())
+                    .filter_map(|p| match p {
+                        Paint::Panel {
+                            bounds,
+                            fill: Some(fill),
+                            radius: 22,
+                            ..
+                        } if bounds.x <= cellix_render::units(middle.0)
+                            && cellix_render::units(middle.0) < bounds.x + bounds.w =>
+                        {
+                            Some(*fill)
+                        }
+                        _ => None,
+                    })
+                    .next_back()
+                    .expect("Discard's chip");
+                let ratio = crate::theme::contrast(words, fill);
+                assert!(ratio >= 4.5, "{pointer:?}: {ratio:.2} to 1 on {fill:?}");
+                assert!(words.0 > words.2, "still red: {words:?}");
+            }
+        }
+    }
+
+    /// Every dialog has the same air where a row has room: over its title, between its words
+    /// and its first row of buttons, and under its last row, with one row of buttons or two.
+    /// One row stood 22 px under its paragraph, against 50 for two (#190). Its frame ends
+    /// half a row short of its last row, which holds nothing but its own ground.
+    #[test]
+    fn one_row_of_buttons_or_two_have_the_same_air() {
+        let measure = cellix_render::FontMeasure::new(17, 54).with_type_row(36);
+        let theme = Theme::default();
+        let lines = ["An agent wants to open a tab.".to_string()];
+        let one = [
+            button("Allow once"),
+            button("Don’t allow"),
+            button("Always allow"),
+        ];
+        let two = [
+            button("Allow once"),
+            button("Don’t allow"),
+            button("Allow for this project"),
+            button("Always allow"),
+        ];
+        let screen = Rect::new(0, 0, 150, 44);
+        let air = |buttons: &[Button], under: u16| {
+            let d = Dialog {
+                lines: &lines,
+                ..dialog(buttons, under, Some(1))
+            };
+            let mut grid = Grid::new(150, 44, Style::default());
+            // Words behind the dialog's last row, as a pane's header can have there.
+            let area = area(&measure, screen, &lines, under);
+            let last = area.bottom() - 1;
+            grid.button_words(f32::from(area.x + 10), last, "behind", Rgb(1, 2, 3));
+            let behind = grid.paint.len() - 1;
+            draw(
+                Look {
+                    theme: &theme,
+                    measure: &measure,
+                },
+                screen,
+                &d,
+                None,
+                &mut grid,
+            );
+            let frame = (grid.paint.iter())
+                .find_map(|p| match p {
+                    Paint::Panel {
+                        bounds,
+                        shadow: true,
+                        ..
+                    } => Some(*bounds),
+                    _ => None,
+                })
+                .expect("the frame");
+            let text_y = |words: &str| {
+                (grid.paint.iter())
+                    .find_map(|p| match p {
+                        Paint::Text { y, text, .. } if text == words => Some(*y),
+                        _ => None,
+                    })
+                    .expect(words)
+            };
+            let chips: Vec<Bounds> = (grid.paint.iter())
+                .filter_map(|p| match p {
+                    Paint::Panel {
+                        bounds, radius: 22, ..
+                    } => Some(*bounds),
+                    _ => None,
+                })
+                .collect();
+            let first = chips.iter().map(|b| b.y).min().unwrap();
+            let foot = chips.iter().map(|b| b.y + b.h).max().unwrap();
+            // Covered by its own ground after it was drawn, where the frame doesn't reach.
+            let (wx, wy) = match &grid.paint[behind] {
+                Paint::Text { x, y, .. } => (*x, *y),
+                _ => unreachable!(),
+            };
+            let covered = grid.paint[behind + 1..].iter().any(|p| {
+                matches!(p, Paint::Wash { bounds, alpha: 255, .. }
+                    if bounds.x <= wx && wx < bounds.x + bounds.w
+                        && bounds.y <= wy && wy < bounds.y + bounds.h)
+            });
+            let left = usize::from(under == 0 && !covered);
+            (
+                text_y(d.title) - frame.y,
+                first - text_y(&lines[0]),
+                frame.y + frame.h - foot,
+                left,
+            )
+        };
+        let (one, two) = (air(&one, 0), air(&two, 2));
+        assert_eq!(one.0, two.0, "over the title: {one:?} {two:?}");
+        assert_eq!(one.1, two.1, "words to the first row: {one:?} {two:?}");
+        assert_eq!(one.2, two.2, "under the last row: {one:?} {two:?}");
+        assert_eq!(one.3, 0, "nothing under the frame's foot: {one:?}");
+    }
+
+    /// A paragraph's break is half a row where a row has room, a whole one on the terminal's
+    /// line, and a dialog with one keeps the same air over its buttons and under them as one
+    /// without (#190).
+    #[test]
+    fn a_paragraphs_break_is_half_a_row() {
+        let measure = cellix_render::FontMeasure::new(17, 54).with_type_row(36);
+        let theme = Theme::default();
+        let screen = Rect::new(0, 0, 150, 44);
+        let buttons = [button("Cancel"), button("Save")];
+        let split: Vec<String> = ["First paragraph.", "", "Second paragraph."]
+            .map(String::from)
+            .to_vec();
+        let one: Vec<String> = ["First paragraph.", "Second paragraph."]
+            .map(String::from)
+            .to_vec();
+        let draw_it = |lines: &[String], measure: &dyn Measure| {
+            let d = Dialog {
+                lines,
+                ..dialog(&buttons, 0, Some(0))
+            };
+            let mut grid = Grid::new(150, 44, Style::default());
+            let look = Look {
+                theme: &theme,
+                measure,
+            };
+            draw(look, screen, &d, None, &mut grid);
+            grid
+        };
+        let text_y = |grid: &Grid, words: &str| {
+            (grid.paint.iter())
+                .find_map(|p| match p {
+                    Paint::Text { y, text, .. } if text == words => Some(*y),
+                    _ => None,
+                })
+                .expect(words)
+        };
+        let frame = |grid: &Grid| {
+            (grid.paint.iter())
+                .find_map(|p| match p {
+                    Paint::Panel {
+                        bounds,
+                        shadow: true,
+                        ..
+                    } => Some(*bounds),
+                    _ => None,
+                })
+                .expect("the frame")
+        };
+        let chip_top = |grid: &Grid| {
+            (grid.paint.iter())
+                .filter_map(|p| match p {
+                    Paint::Panel {
+                        bounds, radius: 22, ..
+                    } => Some(bounds.y),
+                    _ => None,
+                })
+                .min()
+                .expect("a button")
+        };
+        let (with, without) = (draw_it(&split, &measure), draw_it(&one, &measure));
+        let half = cellix_render::units(0.5);
+        let row = cellix_render::units(1.0);
+        let apart = text_y(&with, "Second paragraph.") - text_y(&with, "First paragraph.");
+        assert_eq!(apart, row + half, "half a row at the break");
+        let over = |grid: &Grid| chip_top(grid) - text_y(grid, "Second paragraph.");
+        assert_eq!(over(&with), over(&without), "the same air over the buttons");
+        let under = |grid: &Grid| {
+            let f = frame(grid);
+            f.y + f.h - chip_top(grid)
+        };
+        assert_eq!(under(&with), under(&without), "the same air under them");
+        let over_title = |grid: &Grid| text_y(grid, "Save changes to notes.txt?") - frame(grid).y;
+        assert_eq!(
+            over_title(&with),
+            over_title(&without),
+            "and over the title"
+        );
+        // On the terminal's line the break is a whole row.
+        let cells = draw_it(&split, &CellMeasure);
+        let row_of = |words: &str| {
+            (0..cells.height())
+                .find(|y| cells.row_text(*y).contains(words))
+                .expect(words)
+        };
+        assert_eq!(row_of("Second") - row_of("First"), 2);
+    }
+
+    /// Words that end on an empty row, as a worktree's list of what goes for good does, have
+    /// the same air over their buttons and under them as the same words without it: kept as a
+    /// row with half a row more, it stood a row and a half over the buttons where another
+    /// dialog's words stand half a row (ui-expert, #190).
+    #[test]
+    fn an_empty_last_row_is_the_break_over_the_buttons() {
+        let measure = cellix_render::FontMeasure::new(17, 54).with_type_row(36);
+        let theme = Theme::default();
+        let screen = Rect::new(0, 0, 150, 44);
+        let buttons = [button("Cancel"), button("Remove")];
+        let words = ["Its folder is deleted.", "", "Git can't bring these back:"];
+        let listed: Vec<String> = (words.iter().copied())
+            .chain(["  target/  22 MB, 12 files", ""])
+            .map(String::from)
+            .collect();
+        let bare = listed[..listed.len() - 1].to_vec();
+        let draw_it = |lines: &[String]| {
+            let d = Dialog {
+                lines,
+                ..dialog(&buttons, 0, Some(0))
+            };
+            let mut grid = Grid::new(150, 44, Style::default());
+            let look = Look {
+                theme: &theme,
+                measure: &measure,
+            };
+            draw(look, screen, &d, None, &mut grid);
+            grid
+        };
+        let text_y = |grid: &Grid, words: &str| {
+            (grid.paint.iter())
+                .find_map(|p| match p {
+                    Paint::Text { y, text, .. } if text.contains(words) => Some(*y),
+                    _ => None,
+                })
+                .expect(words)
+        };
+        let frame = |grid: &Grid| {
+            (grid.paint.iter())
+                .find_map(|p| match p {
+                    Paint::Panel {
+                        bounds,
+                        shadow: true,
+                        ..
+                    } => Some(*bounds),
+                    _ => None,
+                })
+                .expect("the frame")
+        };
+        let chip_top = |grid: &Grid| {
+            (grid.paint.iter())
+                .filter_map(|p| match p {
+                    Paint::Panel {
+                        bounds, radius: 22, ..
+                    } => Some(bounds.y),
+                    _ => None,
+                })
+                .min()
+                .expect("a button")
+        };
+        let (with, without) = (draw_it(&listed), draw_it(&bare));
+        let over = |grid: &Grid| chip_top(grid) - text_y(grid, "target/");
+        assert_eq!(over(&with), over(&without), "the same air over the buttons");
+        // As a paragraph of one line stands over its own.
+        let plain = draw_it(&["Its folder is deleted.".to_string()]);
+        assert_eq!(
+            over(&with),
+            chip_top(&plain) - text_y(&plain, "deleted"),
+            "as much as a plain question's words"
+        );
+        let under = |grid: &Grid| {
+            let f = frame(grid);
+            f.y + f.h - chip_top(grid)
+        };
+        assert_eq!(under(&with), under(&without), "the same air under them");
+        let over_title = |grid: &Grid| text_y(grid, "Save changes") - frame(grid).y;
+        assert_eq!(
+            over_title(&with),
+            over_title(&without),
+            "and over the title"
+        );
+    }
+
+    /// In two rows of buttons, the gap left of the last column stands at one place in both,
+    /// as wide as the widest of the column's buttons, and a first column keeps its own width
+    /// (#190).
+    #[test]
+    fn two_rows_of_buttons_line_their_gaps_up() {
+        let site = [
+            button("Allow once"),
+            button("Don’t allow"),
+            button("Allow for this project"),
+            button("Always allow"),
+        ];
+        let measure = cellix_render::FontMeasure::new(10, 20);
+        let screen = Rect::new(0, 0, 120, 40);
+        let placed = super::buttons(&measure, screen, &dialog(&site, 2, Some(1)));
+        let at = |i: usize| placed.iter().find(|p| p.0 == i).unwrap();
+        let wide = |i: usize| at(i).1.chars().count();
+        assert_eq!(at(1).2, at(3).2, "the gaps line up: {placed:?}");
+        assert_eq!(wide(1), wide(3), "{placed:?}");
+        let alone = measures::button_cells("Allow once", &measure)
+            .chars()
+            .count();
+        assert_eq!(
+            wide(0),
+            alone,
+            "a first column keeps its own width: {placed:?}"
+        );
+        assert_eq!(at(0).3 + 2, at(2).3, "two rows");
+    }
+
     /// At every width, from one too narrow for a button to one with room for all, the
     /// buttons shown stand apart inside the dialog, the safe one among them, and a press on
     /// any cell of the screen lands on the button drawn there or on none. With no safe
@@ -411,7 +972,7 @@ mod tests {
             for w in 10..=60u16 {
                 let screen = Rect::new(0, 0, w, 30);
                 let d = dialog(buttons, under, safe);
-                let area = area(&CellMeasure, screen, 0, under);
+                let area = area(&CellMeasure, screen, &[], under);
                 let placed = super::buttons(&CellMeasure, screen, &d);
                 let all_fit = placed.len() == buttons.len();
                 match safe {
@@ -468,6 +1029,202 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// A question stands a third of the way down a tall window, and centred where that's
+    /// higher: in an 80 by 24 window a long one stood 2.5 rows below the middle, with 2 rows
+    /// left over the status bar (ui-expert, #190).
+    #[test]
+    fn a_tall_question_in_a_short_window_is_centred() {
+        let measure = cellix_render::FontMeasure::new(17, 54).with_type_row(36);
+        let lines: Vec<String> = (0..9)
+            .map(|i| format!("Line {i} of what it asks"))
+            .collect();
+        for m in [&measure as &dyn Measure, &CellMeasure] {
+            let short = Rect::new(0, 0, 80, 24);
+            let at = area(m, short, &lines, 0);
+            let above = at.y;
+            let below = short.h - at.bottom();
+            assert!(
+                above.abs_diff(below) <= 1,
+                "centred: {above} rows above, {below} below, {at:?}"
+            );
+            let tall = Rect::new(0, 0, 200, 60);
+            let at = area(m, tall, &lines, 0);
+            assert_eq!(at.y, 20, "a third of the way down a tall window: {at:?}");
+            let few = area(m, short, &lines[..1], 0);
+            assert_eq!(few.y, 8, "a short one a third down a short window: {few:?}");
+        }
+    }
+
+    /// The picked button, which Enter answers, has a ring in the focus colour a board's pixel
+    /// out from its chip, as the canvas's boards have it, and no other button has one; the
+    /// terminal's line has no pixels for it (ui-expert, #190).
+    #[test]
+    fn the_picked_button_has_a_focus_ring() {
+        let buttons = [button("Keep Aside"), button("Put Back")];
+        let measure = cellix_render::FontMeasure::new(17, 54).with_type_row(36);
+        let screen = Rect::new(0, 0, 120, 40);
+        for theme in [Theme::default(), Theme::named(Some("light"))] {
+            for picked in [0, 1] {
+                let d = Dialog {
+                    selected: picked,
+                    ..dialog(&buttons, 0, None)
+                };
+                let mut grid = Grid::new(120, 40, Style::default());
+                let look = Look {
+                    theme: &theme,
+                    measure: &measure,
+                };
+                draw(look, screen, &d, None, &mut grid);
+                let rings: Vec<Bounds> = (grid.paint.iter())
+                    .filter_map(|p| match p {
+                        Paint::Panel {
+                            bounds,
+                            fill: None,
+                            border: Some(b),
+                            inset: true,
+                            ..
+                        } if *b == theme.focus => Some(*bounds),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(rings.len(), 1, "one ring: {rings:?}");
+                let ring = rings[0];
+                let chip = (grid.paint.iter())
+                    .find_map(|p| match p {
+                        Paint::Panel {
+                            bounds,
+                            fill: Some(f),
+                            ..
+                        } if *f == theme.button => Some(*bounds),
+                        _ => None,
+                    })
+                    .expect("the picked button's chip");
+                // 3.2 px out on each side as it's painted on a 36 px row, 2 of ground and then
+                // the line's 1.2, and up to a pixel more over and under, where it stands on
+                // whole pixels: the panels stand at a control's height on a tall row
+                // (`stood`), which once made the ring as tall as the chip, so it showed at
+                // the sides alone.
+                let (ring_top, ring_tall) = cellix_render::inset(ring.y, ring.h, 54.0, 36.0);
+                let (chip_top, chip_tall) = cellix_render::stood(chip.y, chip.h, 54.0, 36.0);
+                let across = |b: Bounds| (b.x as f32 * 17.0 / 64.0, b.w as f32 * 17.0 / 64.0);
+                let ((ring_x, ring_w), (chip_x, chip_w)) = (across(ring), across(chip));
+                for (what, got, want) in [
+                    ("above", chip_top - ring_top, 3.2),
+                    (
+                        "below",
+                        (ring_top + ring_tall) - (chip_top + chip_tall),
+                        3.2,
+                    ),
+                    ("left", chip_x - ring_x, 3.2),
+                    ("right", (ring_x + ring_w) - (chip_x + chip_w), 3.2),
+                ] {
+                    assert!(
+                        got >= want - 0.6 && got <= want + 1.5,
+                        "{what} the picked chip, {picked}: {got:.2} px out"
+                    );
+                }
+            }
+            let mut grid = Grid::new(120, 40, Style::default());
+            let look = Look {
+                theme: &theme,
+                measure: &CellMeasure,
+            };
+            draw(look, screen, &dialog(&buttons, 0, None), None, &mut grid);
+            assert!(
+                !grid.paint.iter().any(|p| matches!(p,
+                    Paint::Panel { fill: None, border: Some(b), .. } if *b == theme.focus)),
+                "no ring on the terminal's line"
+            );
+        }
+    }
+
+    /// As painted, the picked button's ring is there above and below it as well as at its
+    /// sides: a pixel of the dialog's own ground off the chip, then the line. The chip
+    /// stands at a control's height on a tall row and the ring did too, as tall as the chip,
+    /// so it showed at the sides alone (#190's tour).
+    #[test]
+    fn the_focus_ring_is_painted_all_round() {
+        use cellix_render::{Rasterizer, SoftwareRasterizer};
+        let buttons = [button("Keep Aside"), button("Put Back")];
+        let measure = cellix_render::FontMeasure::new(17, 50).with_type_row(36);
+        let mut raster = SoftwareRasterizer::new(17, 50)
+            .expect("fonts are in the binary")
+            .with_type_row(36);
+        let screen = Rect::new(0, 0, 120, 40);
+        for theme in [Theme::default(), Theme::named(Some("light"))] {
+            let d = Dialog {
+                selected: 1,
+                ..dialog(&buttons, 0, None)
+            };
+            let mut grid = Grid::new(120, 40, Style::default());
+            let look = Look {
+                theme: &theme,
+                measure: &measure,
+            };
+            draw(look, screen, &d, None, &mut grid);
+            let (_, cells, x, y) = super::buttons(&measure, screen, &d)
+                .into_iter()
+                .find(|b| b.0 == 1)
+                .unwrap();
+            // A column inside the chip clear of its corners and its words, down the two rows
+            // over it, as it's raised into the one over it, its own and the one under it, one
+            // picture.
+            let column = usize::from(x) * 17 + 8;
+            let _ = cells;
+            let mut down = Vec::new();
+            for row in y - 2..=y + 1 {
+                let image = raster.row(&grid, row);
+                for line in 0..image.height {
+                    let at = (line * image.width + column) * 3;
+                    down.push(Rgb(image.rgb[at], image.rgb[at + 1], image.rgb[at + 2]));
+                }
+            }
+            let far = |a: Rgb, b: Rgb| {
+                (i32::from(a.0) - i32::from(b.0)).abs()
+                    + (i32::from(a.1) - i32::from(b.1)).abs()
+                    + (i32::from(a.2) - i32::from(b.2)).abs()
+            };
+            // The chip's middle: the middle of its longest run of the button's colour.
+            let (mut best, mut run) = ((0, 0), 0);
+            for (i, c) in down.iter().enumerate() {
+                run = if far(*c, theme.button) < 12 {
+                    run + 1
+                } else {
+                    0
+                };
+                if run > best.1 {
+                    best = (i + 1 - run, run);
+                }
+            }
+            assert!(best.1 >= 20, "the chip: {} px", best.1);
+            let middle = best.0 + best.1 / 2;
+            let top = (0..middle)
+                .rev()
+                .find(|i| far(down[*i], theme.button) >= 12)
+                .unwrap();
+            let foot = (middle..down.len())
+                .find(|i| far(down[*i], theme.button) >= 12)
+                .unwrap();
+            // Off the chip's soft edge, within 3 px: a pixel of the dialog's own ground, not a
+            // mix of the chip and the line, then within 3 px more, one nearer the focus colour.
+            // At 2 px out the only pixel between them was a mix, and on an accent chip the
+            // ring and the chip read as one outline (ui-expert, #190).
+            let bare = |i: usize| far(down[i], theme.popup) <= 30;
+            let ground = |i: usize| far(down[i], theme.popup) < far(down[i], theme.focus);
+            let over = (top.saturating_sub(3)..=top).rev().find(|i| bare(*i));
+            let ring_over = over.and_then(|g| (g.saturating_sub(3)..g).rev().find(|i| !ground(*i)));
+            let under = (foot..(foot + 4).min(down.len())).find(|i| bare(*i));
+            let ring_under =
+                under.and_then(|g| (g + 1..(g + 4).min(down.len())).find(|i| !ground(*i)));
+            assert!(
+                ring_over.is_some() && ring_under.is_some(),
+                "a ring over and under the chip: {:?} ... {:?}",
+                &down[top.saturating_sub(5)..=top],
+                &down[foot..(foot + 6).min(down.len())]
+            );
         }
     }
 }

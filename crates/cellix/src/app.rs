@@ -66,9 +66,7 @@ use crate::menu::{
 };
 use crate::neovim::{self, Neovim};
 use crate::outline::Outline;
-use crate::palette::{
-    COMMANDS, Input, Item, Palette, SymbolRow, goes_by, input, input_press, popup,
-};
+use crate::palette::{COMMANDS, Input, Item, Palette, SymbolRow, goes_by, input_press, popup};
 use crate::panels::{MathPanel, SYMBOLS, TablePicker};
 use crate::pdfview::{Hit as PdfHit, PICK_RING, PdfView};
 use crate::rendered::{self, Dialect, Target};
@@ -97,6 +95,7 @@ mod gitops;
 mod give;
 mod glance;
 mod handoff_ui;
+mod kept_ask;
 mod layer;
 pub(crate) mod layouts;
 mod links;
@@ -268,13 +267,9 @@ const PANE_CLOSE: u16 = 3;
 /// foot, after the bell. It's on the frame, away from every tab and pane, so it reads as the
 /// way out of Cellix and not as closing what's beside it. These are the columns it takes,
 /// those left clear after it, and those before it, which a line stands in the middle of.
-const QUIT_WIDTH: u16 = 4;
-const QUIT_EDGE: u16 = 1;
-const QUIT_LEAD: u16 = 2;
-/// A window narrower than this goes without it. The key still quits.
-const QUIT_FROM: u16 = 40;
-/// What it says where there are no pictures, and what it's called under the pointer.
-const QUIT_WORD: &str = "Quit";
+pub(crate) use cellix_components::foot::QUIT_LEAD;
+#[cfg(test)]
+pub(crate) use cellix_components::foot::{QUIT_EDGE, QUIT_FROM, QUIT_WORD};
 const QUIT_TIP: &str = "Quit Cellix (Ctrl+Q)";
 /// Settings on the bar at the foot: the sliders it has as a page, between the bell and the
 /// button that quits, since it's Cellix's over every workspace and not one view's. Its
@@ -311,6 +306,10 @@ use crate::find::{
 /// the ends of what's under it.
 const FIND_SLIVER: u16 = 4;
 const CONFIRM_WIDTH: u16 = dialog::WIDTH;
+
+/// What a question about a marked record says in a window too small to show where it may run.
+const TOO_SMALL_TO_SAY: &str =
+    "This window is too small to show where it may run whole: make it larger to answer here.";
 /// Rows of the card on a session that stopped without finishing, besides its detail: an
 /// edge, the title, a gap, the buttons and an edge.
 const STOPPED_CARD_ROWS: u16 = 5;
@@ -343,15 +342,8 @@ const TASK_TAB_NAME: f32 = 18.0;
 /// A sheet with more rows than this gives the Task page a row of air over its title.
 const TASK_AIR_FROM: u16 = 20;
 const PILL_RADIUS: u8 = tabs::PILL_RADIUS;
-pub(crate) use cellix_components::measures::{status_chip, status_icon};
-/// The size the mark before the count of problems is set at, of the interface font's: about
-/// the height of the branch's mark. At the words' size it was a quarter taller than that.
-const PROBLEM_MARK: u8 = 74;
-/// Columns of air a status chip keeps either side of what it holds.
-const STATUS_PAD: f32 = 0.6;
-/// Columns the branch's mark's ink starts in from its place: the chip keeps as much more air
-/// after the name, or it had 16 px before the mark and 12 after the name.
-pub(crate) const BRANCH_MARK_BEARING: f32 = 0.25;
+pub(crate) use cellix_components::foot::STATUS_PAD;
+pub(crate) use cellix_components::measures::status_icon;
 /// The least between the status bar's words and the details at its other end, in cells:
 /// more than between two of the details, so the words don't read as one of them.
 const STATUS_GAP: f32 = 2.0;
@@ -376,11 +368,7 @@ fn cut_at_word(words: &str, room: usize) -> String {
     };
     format!("{}…", kept.trim_end())
 }
-/// Columns the bell has in the bar before its count, which its chip fills.
-const BELL_WIDTH: u16 = 3;
-/// How tall the dot on the bell is, in rows, while something needs the person: under a third
-/// of the bell, at its top right corner.
-const BELL_DOT: f32 = 0.2;
+pub(crate) use cellix_components::foot::BELL_WIDTH;
 /// What the explorer's status holds for a folder with changes inside, not a file.
 const DIRECTORY_MARK: char = '•';
 /// The count on the rail's Source Control icon: the size of its digits, of the words', and
@@ -490,15 +478,7 @@ const RENDER_BYTES: u64 = 2_000_000;
 /// A transcript over this isn't followed as it grows: its page is a snapshot, and reading and
 /// rewriting it whole every time the agent spoke would cost more than it shows.
 const FOLLOW_BYTES: u64 = 8_000_000;
-/// Columns the status bar gives a branch's name, so a long one can't crowd the message.
-const STATUS_BRANCH_WIDTH: u16 = 28;
-/// The size the status bar's words are set at.
-const STATUS_FONT: Font = Font {
-    mono: false,
-    bold: false,
-    italic: false,
-    size: 90,
-};
+pub(crate) use cellix_components::foot::STATUS_FONT;
 /// What the status bar says at its fullest, for the room it needs on a row it shares with the
 /// workspaces: a language server's wait and a file's details. Fixed words rather than what it
 /// says now, so the foot keeps its rows while a server starts or stops fetching and the cursor
@@ -533,6 +513,8 @@ enum Drag {
     Preview,
     /// One of the Preview's scrollbars.
     PreviewBar(PdfHit),
+    /// An agent's card's well, by its bar: only a drag begun on the bar moves the well.
+    WellBar,
 }
 
 /// A selection's drag held past the top or bottom of the text it selects in, which then
@@ -861,6 +843,11 @@ enum Choice {
     Stop,
     /// Quit, leaving it running for next time.
     KeepRunning,
+    /// Open the edits kept at this copy, set aside as they couldn't be proven this folder's,
+    /// and make it this folder's (#107).
+    PutBackKept(kept_ask::KeptAsked),
+    /// Leave them aside, said as the folder opens until they're put back.
+    KeepKeptAside(kept_ask::KeptAsked),
     /// Throw away a file's changes, deleting it if git never knew it.
     DiscardFile(PathBuf, bool),
     /// Export to PDF, with suggestions accepted or as they stand.
@@ -882,6 +869,14 @@ enum Choice {
     /// Run Anyway: the task runs though its last run's end can't be seen any more, and that
     /// run is forgotten (claude-review of c743ea6c).
     RunAnyway(Box<crate::tasks::Task>),
+    /// Resume Anyway, or Start Again Anyway, on a record that may be running somewhere: by its
+    /// key, holding to the marks the question said, which must still be so (#137).
+    ReviveMarked {
+        key: String,
+        choice: Revive,
+        unsure: bool,
+        moving: Option<String>,
+    },
     Undo(String),
     /// Take back one turn's own writing: its checkpoint, and the next one, or None for the
     /// latest turn, whose writing runs to the tree now.
@@ -1287,6 +1282,15 @@ struct Confirm {
     selected: usize,
 }
 
+impl Confirm {
+    /// Whether someone outside waits for its answer, as an agent waits on a site's access:
+    /// such a question is never dropped unanswered.
+    #[cfg(unix)]
+    fn owed(&self) -> bool {
+        (self.buttons.iter()).any(|(_, choice)| matches!(choice, Choice::Browser(_)))
+    }
+}
+
 impl Choice {
     /// Whether it can't be taken back: it throws work away, writes over or removes what's
     /// there, stops what's running, publishes, or grants lasting access. No letter answers
@@ -1299,15 +1303,22 @@ impl Choice {
             | Choice::Cells(_)
             | Choice::Save(_)
             | Choice::KeepRunning
+            // Neither throws anything away: both keep the copy until its edits are kept again.
+            | Choice::PutBackKept(_)
+            | Choice::KeepKeptAside(_)
             | Choice::PasteFiles(_, crate::files::Conflict::KeepBoth)
             | Choice::ReceiveFile(_, _, crate::files::Conflict::KeepBoth)
-            // Commits put on main, which git takes back.
-            | Choice::Worktree(WorktreeChoice::MergeThrough(_)) => false,
+            => false,
+            // Commits put on main, which git takes back; but not files too large for Review,
+            // which are hard to take out of its history again (#203).
+            Choice::Worktree(
+                WorktreeChoice::MergeThrough(_, seen, with) | WorktreeChoice::MergeLarge(_, seen, with),
+            ) => *with && !seen.outside.is_empty(),
             #[cfg(unix)]
             Choice::Browser(decision) => {
                 use browser_actions::terminal::Decision;
                 match decision {
-                    Decision::Deny | Decision::Once | Decision::Resume => false,
+                    Decision::Deny | Decision::Busy | Decision::Once | Decision::Resume => false,
                     // Lasting access, and approvals cleared for good.
                     Decision::Always | Decision::Project | Decision::Reset => true,
                 }
@@ -1322,6 +1333,8 @@ impl Choice {
             | Choice::RerunTask(..)
             // Starts a run beside one that may still be running, and forgets that one.
             | Choice::RunAnyway(_)
+            // Starts an agent here that may still be running elsewhere, twice over.
+            | Choice::ReviveMarked { .. }
             | Choice::ExportWord(_)
             | Choice::PasteFiles(_, crate::files::Conflict::Replace)
             | Choice::ReceiveFile(_, _, crate::files::Conflict::Replace)
@@ -1506,6 +1519,46 @@ impl DialogDrawn {
 /// ad643bff, 1, 2, 4 and 6). Escape and Cancel answer at once. Browsers wait the same way
 /// before an install or a download is allowed.
 pub(crate) const DIALOG_ARM: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// Whether a row of a list may offer Allow (#172). The one switch: off, every row offers Deny
+/// and Go to Tab and names no request, an owner offers no list Allow and refuses one from any
+/// window, and a window draws and sends none. Off in 0.40 (claude-1, with the person's
+/// agreement): Allow comes back to the list once a row tells its workspace's folder apart
+/// from any other of the same name (codex-106's two `api` checkouts; to-do #227). Tests of
+/// the on state turn it on for their own thread (`RowAllows::set`).
+pub(crate) const ROW_ALLOWS: bool = false;
+
+/// Whether a row may offer Allow now: `ROW_ALLOWS`, or what a test turned it to on its thread.
+pub(crate) fn row_allows() -> bool {
+    #[cfg(test)]
+    if let Some(on) = ROW_ALLOWS_HERE.with(std::cell::Cell::get) {
+        return on;
+    }
+    ROW_ALLOWS
+}
+
+#[cfg(test)]
+thread_local! {
+    static ROW_ALLOWS_HERE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// The switch turned for this thread until dropped.
+#[cfg(test)]
+pub(crate) struct RowAllows(Option<bool>);
+
+#[cfg(test)]
+impl RowAllows {
+    pub(crate) fn set(on: bool) -> Self {
+        Self(ROW_ALLOWS_HERE.with(|here| here.replace(Some(on))))
+    }
+}
+
+#[cfg(test)]
+impl Drop for RowAllows {
+    fn drop(&mut self) {
+        ROW_ALLOWS_HERE.with(|here| here.set(self.0));
+    }
+}
 
 /// What a hunk's button says when the hunk it showed isn't there as shown any more: nothing
 /// is done, and the list drawn again is the fresh one.
@@ -1922,69 +1975,8 @@ fn quote_range(editor: &Editor, thread: &Thread) -> Option<(usize, usize)> {
     editor.quote_span(thread.line, thread.anchor())
 }
 
-/// Where the button that quits Cellix stands in a window of `size`: at the far end of its
-/// last row, a column from the edge. Nowhere in a window too narrow for it.
-pub(crate) fn quit_cell(size: (u16, u16)) -> Option<Rect> {
-    let x = size.0.checked_sub(QUIT_WIDTH + QUIT_EDGE)?;
-    let y = size.1.checked_sub(1)?;
-    (size.0 >= QUIT_FROM).then(|| Rect::new(x, y, QUIT_WIDTH, 1))
-}
-
-/// The columns at the end of the last row that button has, with the air round it.
-pub(crate) fn quit_room(size: (u16, u16)) -> u16 {
-    quit_cell(size).map_or(0, |_| QUIT_LEAD + QUIT_WIDTH + QUIT_EDGE)
-}
-
-/// Draws the button that quits Cellix in its `cell` of the status bar: the power mark, or
-/// the word where there are no pictures, quiet until the pointer is on it, and a line before
-/// it that sets it apart from what the bar says.
-/// Draws the button that quits, its chip filled when `hovered`, and gives the chip.
-pub(crate) fn draw_quit(
-    grid: &mut Grid,
-    cell: Rect,
-    hovered: bool,
-    (theme, measure): (&Theme, &dyn Measure),
-    placed: Option<((f32, f32), f32)>,
-    one_row: bool,
-) -> Bounds {
-    let bar = theme.status;
-    let (left, top) = (f32::from(cell.x), f32::from(cell.y));
-    // Where the bar's items are placed by pixels, in the middle of its chip.
-    let middle = placed.map_or(left + f32::from(cell.w) / 2.0, |((start, end), _)| {
-        (start + end) / 2.0
-    });
-    let (from, to) = status_end::item_chip(measure, one_row);
-    let icon = status_icon(measure);
-    // The bell's chip, round it, as Settings' is: the mark's square and `STATUS_PAD` either
-    // side. A fixed 1.3 columns left the power mark's ink 5 px from its chip's edge (#126,
-    // 13-quit-hover).
-    let side = icon + STATUS_PAD;
-    let chip = match placed {
-        Some(((start, end), _)) => Bounds::cells(start, top + from, end - start, to - from),
-        None => Bounds::cells(middle - side, top + from, side * 2.0, to - from),
-    };
-    if hovered {
-        grid.panel(chip, 22, Some(theme.row_hover), None);
-    }
-    // Half way between the chip of what's before it, which ends `QUIT_LEAD` short of its
-    // cell, and its own: in the middle of its lead it stood 18 px from Settings' chip and
-    // 28 from its own (the review of Settings on the foot).
-    let own = f32::from(cell.w) / 2.0 - side;
-    let lead = (f32::from(QUIT_LEAD) - own) / 2.0;
-    // Where the bar's items are placed by pixels, the one gap from the ink either side.
-    let at = placed.map_or(left - lead, |(_, line)| line);
-    let line = Bounds::cells(at, top + from + 0.08, 0.0, to - from - 0.16);
-    grid.hairline(line, theme.border);
-    let color = if hovered { theme.text.fg } else { bar.fg };
-    let style = Style { fg: color, ..bar };
-    grid.glyph(left, cell.y, Icon::Power, color, QUIT_WORD, style);
-    // The bell's size, and level with it.
-    let level = top + (from + to) / 2.0;
-    if let Some(Paint::Icon { bounds, .. }) = grid.paint.last_mut() {
-        *bounds = Bounds::cells(middle - icon, level - icon / 2.0, icon * 2.0, icon);
-    }
-    chip
-}
+/// The button that quits: its cell, its room and its drawing, as both routes have it.
+pub(crate) use cellix_components::foot::{draw_quit, quit_cell, quit_room};
 
 /// A sheet's edge where there are pictures: its corners cut round in the frame's colour, and
 /// a line round it. Over what the sheet holds, so that can't break it.
@@ -2157,6 +2149,12 @@ pub struct App {
     /// The Desktop window whose Stop this quit is: told why if it's let go, whichever window
     /// answered a question since (Codex on #107's Stop fix, 5).
     stop_by: Option<view::ViewId>,
+    /// The person's own act is being handled: a key, press or paste, a command or an answer,
+    /// or a window's act or command on the server. A question anything else puts while one
+    /// is up isn't asked (`put_question`).
+    bidden: bool,
+    /// What was last said of a question not asked, so the same one isn't said again.
+    unasked_said: Option<String>,
     /// The windows showing the workspace, as the server's own route counts them, read in this
     /// process: a server never asks its own socket (`route::Windows::showing_named`).
     pub(crate) windows_here: Option<WindowsHere>,
@@ -2291,6 +2289,11 @@ pub struct App {
     /// written again with the rest until the file opens, when they come back into it, so none
     /// is lost or put over another buffer (Codex on #107, 6 to 8).
     kept_aside: Vec<serde_json::Value>,
+    /// Copies of the kept tabs and edits that couldn't be proven this folder's, set aside till
+    /// the person chooses: those not yet answered first, oldest first (#107).
+    kept_waiting: Vec<PathBuf>,
+    /// Where the status line says so, as drawn, for a press there to ask.
+    kept_line_at: std::cell::Cell<Option<(u16, u16)>>,
     /// The kept tabs are being opened: an open puts nothing aside back by itself meanwhile.
     restoring: bool,
     /// How many times the tabs and unsaved edits were gathered to be written.
@@ -2355,6 +2358,8 @@ pub struct App {
     /// When each agent holding harness work was last told its pace, in milliseconds, by its
     /// name: told at most every quarter of an hour (`Request::Pace`).
     pace_told: HashMap<String, u64>,
+    /// When each agent's kept role was last read again (`reread_roles`, #198).
+    roles_read: Option<std::time::Instant>,
     /// How many of its rows the agents layout's list Desktop's workspace draws itself is
     /// scrolled past (`draw_own_rail`).
     rail_top: usize,
@@ -2572,6 +2577,7 @@ impl App {
             comment_undo: comment_undo::CommentUndo::default(),
             alone: Vec::new(),
             pace_told: HashMap::new(),
+            roles_read: None,
             rail_top: 0,
             pending_review: None,
             neovim_z: false,
@@ -2612,6 +2618,8 @@ impl App {
             kept_unread: RefCell::new(None),
             unkept: std::cell::RefCell::new(None),
             kept_aside: Vec::new(),
+            kept_waiting: Vec::new(),
+            kept_line_at: std::cell::Cell::new(None),
             restoring: false,
             #[cfg(test)]
             state_copies: std::cell::Cell::new(0),
@@ -2738,6 +2746,8 @@ impl App {
             stop_scope: None,
             stop_asked: None,
             stop_by: None,
+            bidden: false,
+            unasked_said: None,
             windows_here: None,
             build: None,
             building: String::new(),
@@ -4051,6 +4061,14 @@ impl App {
         }
         match editor.number_new_cells() {
             Ok(()) => true,
+            // Changed outside since it was read: nothing written, and asked about as Save
+            // asks, the cell left to run once that's answered.
+            Err(e) if cellix_core::ChangedOnDisk::of(&e).is_some() => {
+                editor.buffer.see_disk();
+                editor.conflict = true;
+                self.confirm_conflict();
+                false
+            }
             Err(e) => {
                 self.say(format!("Could not save the notebook: {e}"));
                 false
@@ -4982,6 +5000,7 @@ impl App {
             | self.poll_finding()
             | self.see_front_tab()
             | self.poll_team()
+            | self.reread_roles()
             | {
                 self.tell_broker_typing();
                 false
@@ -5175,7 +5194,18 @@ impl App {
                     .editors
                     .iter_mut()
                     .find(|e| e.buffer.path() == Some(&path));
-                let saved = found.map(|e| e.buffer.save());
+                // Through the editor, as Save writes it: a notebook as its JSON. A file changed
+                // outside isn't written over; it's marked, as a look marks it.
+                let saved = found.map(|e| {
+                    let saved = e.save();
+                    if let Err(error) = &saved
+                        && cellix_core::ChangedOnDisk::of(error).is_some()
+                    {
+                        e.buffer.see_disk();
+                        e.conflict = true;
+                    }
+                    saved
+                });
                 json!({"success": matches!(saved, Some(Ok(()))), "filePath": path}).to_string()
             }
             "close_tab" => {
@@ -6860,6 +6890,51 @@ impl App {
             return;
         };
         self.handle_input(event, None);
+        self.settle_menu();
+    }
+
+    /// A menu that has just opened is moved along by a column or three, if that leaves no word
+    /// showing as a shard beside it or touching it: it covers the words it stands on whole or
+    /// clears them (`Grid::layer_hazards`, #157), decided here for every menu, wherever it
+    /// opened from. Where no move helps it stays where it was opened.
+    fn settle_menu(&mut self) {
+        let Overlay::Menu(menu) = &mut self.view.overlay else {
+            return;
+        };
+        if menu.settled {
+            return;
+        }
+        menu.settled = true;
+        if self.view.measure.cell_pixels().is_none() {
+            return;
+        }
+        let hazards = |app: &App| {
+            let mut grid = Grid::new(app.view.size.0, app.view.size.1, app.background());
+            app.draw(&mut grid);
+            grid.layer_hazards(&*app.view.measure).len()
+        };
+        let mut best = (hazards(self), 0i16);
+        if best.0 == 0 {
+            return;
+        }
+        let screen = Rect::new(0, 0, self.view.size.0, self.view.size.1);
+        let mut at = 0i16;
+        for by in [-1i16, -2, -3, 1, 2, 3] {
+            if let Overlay::Menu(menu) = &mut self.view.overlay {
+                menu.move_along(by - at, &*self.view.measure, screen);
+                at = by;
+            }
+            let found = hazards(self);
+            if found < best.0 {
+                best = (found, by);
+                if found == 0 {
+                    break;
+                }
+            }
+        }
+        if let Overlay::Menu(menu) = &mut self.view.overlay {
+            menu.move_along(best.1 - at, &*self.view.measure, screen);
+        }
     }
 
     pub(crate) fn shortcut(&mut self, name: &str) {
@@ -6869,11 +6944,7 @@ impl App {
     }
 
     fn handle_input(&mut self, event: Event, action: Option<Command>) {
-        self.blink_on(&event);
-        if self.desktop_page_input(&event) {
-            return;
-        }
-        // The window that types or presses sizes the side pane's programs from now on.
+        // The person's own key, press or paste: it sizes the side pane's programs from now on.
         let acts = match &event {
             Event::Key(_) | Event::Paste(_) => true,
             Event::Mouse(mouse) => matches!(
@@ -6882,6 +6953,19 @@ impl App {
             ),
             Event::Resize(..) | Event::Tick => false,
         };
+        // Any of theirs but the pointer passing over, a release or the wheel too: a question it
+        // puts stands in front of one up (`put_question`).
+        let theirs = match &event {
+            Event::Mouse(mouse) => mouse.kind != MouseKind::Move,
+            _ => acts,
+        };
+        self.blink_on(&event);
+        let bidden = self.bid(self.bidden || theirs);
+        let paged = self.desktop_page_input(&event);
+        self.bidden = bidden;
+        if paged {
+            return;
+        }
         if acts {
             self.views.sizing = self.views.current;
             self.views.programs_by = None;
@@ -6938,6 +7022,7 @@ impl App {
                     .map(|e| (self.active(), e.buffer.revision()))
             })
             .flatten();
+        let bidden = self.bid(self.bidden || theirs);
         match event {
             // A shared question owns input even over another window's menu or text box.
             Event::Key(key) if self.asking.is_some() => {
@@ -6987,6 +7072,8 @@ impl App {
             }
             Event::Tick => self.tick(),
         }
+        // What follows, its timers among it, is the event's doing, not the person's.
+        self.bidden = bidden;
         self.refresh_give();
         // A to-do's dialog comes back once the menu, picker or question its toolbar opened
         // over it is closed, whatever closed it.
@@ -7396,14 +7483,13 @@ impl App {
                     .all(|c| theirs.contains(&(c.old.clone(), c.new.clone())));
                 only_decided.then(|| cellix_doc::changes::settle_all(&now, syntax, false))
             });
-            let disk = editor
-                .buffer
-                .path()
-                .and_then(|path| std::fs::read_to_string(path).ok());
-            if let (Some(base), Some(disk), true) = (untouched, disk, editor.tracking) {
+            // One read, taken whole: the text marked is the file the buffer takes as its own.
+            let disk = (untouched.is_some() && editor.tracking)
+                .then(|| editor.buffer.take_disk())
+                .flatten();
+            if let (Some(base), Some(disk)) = (untouched, disk) {
                 let marked = cellix_doc::changes::suggest(&base, &disk, editor.change_syntax());
                 editor.set_all_text(&marked);
-                editor.buffer.acknowledge_disk();
                 editor.agent_review = Some((base, marked));
                 note = Some(format!(
                     "{} changed again: its edits so far stand as suggestions",
@@ -7416,7 +7502,9 @@ impl App {
                     "{} changed on disk, keeping your edits",
                     editor.title()
                 ));
-                editor.buffer.acknowledge_disk();
+                // Shown, not taken: every save still checks the file it last read or wrote,
+                // so none writes over this until the person answers for it.
+                editor.buffer.see_disk();
                 editor.conflict = true;
             } else if editor.tracking && editor.rendered {
                 // With changes tracked, an agent's edit is a suggestion like anyone's.
@@ -9867,6 +9955,10 @@ impl App {
                     }
                 && self.dock.session().is_some_and(|s| s.holds_agent());
             if new_line || !leaves {
+                // Page keys scroll an agent's card's well while it holds more than it shows.
+                if self.acp_well_key(key) {
+                    return;
+                }
                 if let Some(session) = self.dock.session_mut() {
                     session.key(key);
                 }
@@ -10536,6 +10628,11 @@ impl App {
     /// asked again; what's busy and not agreed to is asked about; then the unsaved files; then
     /// it quits (Codex on #107's Stop fix, 2).
     fn quit_command(&mut self) {
+        // A quit begun in a window that isn't Desktop's is that window's own: no Desktop
+        // window's earlier Stop is told of it (claude-desk's review of batch 14's fix 3).
+        if !self.view.desktop {
+            self.stop_by = None;
+        }
         match self.stop_check() {
             StopCheck::Lapsed(still) => return self.ask_stop_again(still),
             StopCheck::NotAgreed if !self.dock.busy().is_empty() => {
@@ -10593,14 +10690,17 @@ impl App {
             Some(elsewhere) if can_keep => elsewhere,
             _ => (0, 0),
         };
-        self.stop_asked = Some(scope);
         let mut said = why.map(|why| format!("{why}. ")).unwrap_or_default();
         if !known && !said.contains("couldn't be checked") {
             said.push_str("The other windows showing this workspace couldn't be checked. ");
         }
-        if desktop + others > 0 {
+        // Not asked, as another question is up: the quit is let go, and said why.
+        let unasked = Some(format!(
+            "{said}Nothing was stopped: another question is up. Quit again once it's answered"
+        ));
+        let confirm = if desktop + others > 0 {
             let detail = format!("{said}{}", self.shared_quit_detail(desktop > 0));
-            self.put_question(Confirm {
+            Confirm {
                 title: if desktop > 0 {
                     "Cellix Desktop is also showing this workspace".to_string()
                 } else {
@@ -10613,26 +10713,33 @@ impl App {
                     ("Stop Everywhere", Choice::Stop),
                 ],
                 selected: 1,
-            });
-            return;
+            }
+        } else {
+            let mut buttons = vec![("Cancel", Choice::Cancel)];
+            if can_keep {
+                buttons.push(("Keep Running", Choice::KeepRunning));
+            }
+            buttons.push(("Stop and Quit", Choice::Stop));
+            let detail = format!("{said}{}", self.quit_detail(can_keep));
+            Confirm {
+                title: "Stop what's running?".to_string(),
+                detail: detail.trim_end().to_string(),
+                buttons,
+                selected: 0,
+            }
+        };
+        // What it agreed to is what it drew, set once it's up: one not asked leaves the
+        // question up its own.
+        if self.put_question_or(confirm, unasked) {
+            self.stop_asked = Some(scope);
         }
-        let mut buttons = vec![("Cancel", Choice::Cancel)];
-        if can_keep {
-            buttons.push(("Keep Running", Choice::KeepRunning));
-        }
-        buttons.push(("Stop and Quit", Choice::Stop));
-        let detail = format!("{said}{}", self.quit_detail(can_keep));
-        self.put_question(Confirm {
-            title: "Stop what's running?".to_string(),
-            detail: detail.trim_end().to_string(),
-            buttons,
-            selected: 0,
-        });
     }
 
-    /// The Desktop window whose Stop this quit is, to be told if it's let go.
-    pub(crate) fn stop_by(&self) -> Option<view::ViewId> {
-        self.stop_by
+    /// The Desktop window whose Stop this quit is, to be told if it's let go: taken as the
+    /// quit is settled, as it belongs to that quit alone (claude-desk's review of batch 14's
+    /// fix 3).
+    pub(crate) fn take_stop_by(&mut self) -> Option<view::ViewId> {
+        self.stop_by.take()
     }
 
     /// Why this window's last Stop was let go, for its quit's answer to say: this window's
@@ -10645,20 +10752,46 @@ impl App {
     /// windows showing the workspace: this server's others by theirs, and the count of those
     /// elsewhere (Codex's recheck of #107, 13, and its third look, 6).
     fn stop_scope_now(&self) -> StopScope {
+        let looked = self.others_showing_named();
+        StopScope {
+            windows: (
+                self.other_views_staying(),
+                looked.as_ref().map(|(elsewhere, _)| *elsewhere),
+            ),
+            named: looked.and_then(|(_, named)| named),
+            ..self.stop_scope_here()
+        }
+    }
+
+    /// What Stop would end that this process knows by itself: what runs and its other
+    /// windows, with nothing asked of the windows elsewhere.
+    fn stop_scope_here(&self) -> StopScope {
         let mut members = self.stop_members();
         members.extend(self.other_views_staying_ids().map(|id| format!("v{id}")));
         members.sort();
-        let here = self.other_views_staying();
-        let looked = self.others_showing_named();
         StopScope {
             members,
-            windows: (here, looked.as_ref().map(|(elsewhere, _)| *elsewhere)),
-            named: looked.and_then(|(_, named)| named),
+            windows: (self.other_views_staying(), None),
+            named: None,
             incarnation: self.incarnation,
         }
     }
 
+    /// What a card's Stop names of this workspace: the part of `stop_shown`'s token that's
+    /// always known, read here without asking the broker, as a layer is drawn many times a
+    /// second (claude-5's 9).
+    pub(crate) fn stop_ends(&self) -> String {
+        ends_of(&self.stop_scope_here())
+    }
+
+    /// An answer to a question, which is the person's.
     fn choose(&mut self, choice: Choice) {
+        let bidden = self.bid(true);
+        self.choose_bidden(choice);
+        self.bid(bidden);
+    }
+
+    fn choose_bidden(&mut self, choice: Choice) {
         match choice {
             Choice::Cancel => {
                 // A quit cancelled at any question leaves nothing agreed for the next one.
@@ -10673,6 +10806,8 @@ impl App {
             #[cfg(unix)]
             Choice::Browser(decision) => self.browser_question(decision),
             Choice::Cells(edit) => self.edit_cells(edit, true),
+            Choice::PutBackKept(asked) => self.put_back_kept(&asked),
+            Choice::KeepKeptAside(asked) => self.keep_kept_aside(&asked),
             Choice::Overwrite => {
                 let over = self.editors.get(self.active()).and_then(|e| e.asked_about);
                 self.write_file_over(over);
@@ -10723,6 +10858,12 @@ impl App {
             }
             Choice::RerunTask(id, task) => self.stop_to_rerun(id, *task),
             Choice::RunAnyway(task) => self.run_anyway(*task),
+            Choice::ReviveMarked {
+                key,
+                choice,
+                unsure,
+                moving,
+            } => self.revive_marked(&key, choice, unsure, moving),
             // A file changed on disk stops the close or quit, and is asked about (#138).
             Choice::Save(leaving) => match self.save_dirty(leaving == Leaving::CloseTab) {
                 Ok(()) => self.leave(leaving),
@@ -10733,6 +10874,11 @@ impl App {
                         self.stop_confirmed = false;
                         self.stop_scope = None;
                         self.keep_running = false;
+                        // Over, as a Cancel leaves it: no later Stop that lapses is told to
+                        // the window this one was by (claude-surfaces' read of #138 with #107).
+                        if let Some(by) = self.stop_by.take() {
+                            self.with_view(by, |app| app.view.stop_refused = None);
+                        }
                     }
                     match stopped {
                         SaveStopped::Changed(index) => {
@@ -10949,7 +11095,43 @@ impl App {
     fn confirm_area(&self, confirm: &Confirm) -> Rect {
         let lines = self.confirm_lines(confirm, CONFIRM_WIDTH.min(self.view.size.0));
         let under = Self::project_choice_row(confirm);
-        dialog::area(&*self.view.measure, self.screen(), lines.len(), under)
+        dialog::area(
+            &*self.view.measure,
+            self.confirm_screen(confirm),
+            &lines,
+            under,
+        )
+    }
+
+    /// The room a question stands in. A pane's own, the browser's, stands in that pane under
+    /// its header, so it never covers the tab it's about: a site's question stood across the
+    /// window's middle, over a short browser pane's header and its tab, with the pane's icon
+    /// 5 px from its edge (#190). Where the pane is too short for it, or the question isn't a
+    /// pane's, across the window as every other.
+    fn confirm_screen(&self, confirm: &Confirm) -> Rect {
+        let screen = self.screen();
+        #[cfg(unix)]
+        {
+            let browser = (confirm.buttons.iter()).any(|(_, c)| matches!(c, Choice::Browser(_)));
+            let pane = self.dock_area().filter(|_| {
+                browser && self.dock.open && self.dock.session().is_some_and(|s| s.browser)
+            });
+            if let Some(pane) = pane {
+                let lines = self.confirm_lines(confirm, CONFIRM_WIDTH.min(self.view.size.0));
+                let under = Self::project_choice_row(confirm);
+                let measure = &*self.view.measure;
+                let height = dialog::area(measure, screen, &lines, under).h;
+                let width = dialog::WIDTH.min(screen.w);
+                let (top, bottom) = (pane.y + 1, pane.bottom().min(screen.bottom()));
+                if bottom.saturating_sub(top) >= height {
+                    // Over the pane's middle, where the window has room for it.
+                    let middle = pane.x + pane.w / 2;
+                    let x = middle.saturating_sub(width / 2).min(screen.w - width);
+                    return Rect::new(x, top, width, bottom - top);
+                }
+            }
+        }
+        screen
     }
 
     /// The whole window, which a dialog stands in the middle of.
@@ -11155,6 +11337,19 @@ impl App {
         });
     }
 
+    /// This window can't be seen from now: covered, behind, hidden or unfocused (#185). No row
+    /// of it stands its time until it's seen again, and every row's starts again then.
+    pub(crate) fn rows_unseen(&mut self) {
+        let now = self.clock.now();
+        self.view.draws.borrow_mut().cover(now);
+    }
+
+    /// This window is seen again from now: what its cover stopped starts its time now (#185).
+    pub(crate) fn rows_seen_again(&mut self) {
+        let now = self.clock.now();
+        self.view.draws.borrow_mut().uncover(now);
+    }
+
     /// A window in this process draws this App, a local workspace: an answer that loses work
     /// goes by how long that window had shown the dialog, from its presenting and not its
     /// drawing, as a server's windows say (Codex's review of bde23a36, 4).
@@ -11206,7 +11401,9 @@ impl App {
             .or(confirm.safe().filter(|i| shown.contains(i)))
     }
 
-    fn draw_confirm(&self, grid: &mut Grid, confirm: &Confirm) {
+    fn draw_confirm(&self, grid: &mut Grid, asked: &Confirm) {
+        let withheld = self.confirm_in_view(asked);
+        let confirm = withheld.as_ref().unwrap_or(asked);
         let look = cellix_components::look::Look {
             theme: &self.view.theme,
             measure: self.view.measure.as_ref(),
@@ -11214,13 +11411,14 @@ impl App {
         let (lines, origin) = self.confirm_text(confirm, CONFIRM_WIDTH.min(self.view.size.0));
         let buttons = Self::confirm_answers(confirm);
         let mut shown = Self::confirm_dialog(confirm, (&lines, origin), &buttons);
-        let placed = dialog::buttons(&*self.view.measure, self.screen(), &shown);
+        let placed = dialog::buttons(&*self.view.measure, self.confirm_screen(confirm), &shown);
         let indexes: Vec<usize> = placed.iter().map(|(i, ..)| *i).collect();
         let pick = dialog::picked(&indexes, &shown);
         // What this draw shows, which keys and presses answer against once the window has
         // it on the screen, and the placement a window times (`Frame::dialog`).
         {
-            let question = self.confirm_id(confirm);
+            // The question asked, whatever this window withholds of it.
+            let question = self.confirm_id(asked);
             let mut drawn = self.view.dialog_drawn.borrow_mut();
             if drawn.as_ref().is_none_or(|d| d.question != question) {
                 *drawn = Some(DialogDrawn {
@@ -11256,7 +11454,7 @@ impl App {
                 .filter(|_| !d.armed(self.clock.now(), self.dialog_arm))
         });
         let pointer = self.view.hover.map(|_| self.view.pointer);
-        dialog::draw(look, self.screen(), &shown, pointer, grid);
+        dialog::draw(look, self.confirm_screen(confirm), &shown, pointer, grid);
     }
 
     fn overlay_key(&mut self, key: KeyEvent) {
@@ -12961,6 +13159,13 @@ impl App {
     /// the App runs itself as it handles input or tools calls `run_here`, since on a state
     /// route that work is the server's, never the window's.
     pub fn run(&mut self, command: Command) {
+        // A command run is the person's: a state window's, or a test's standing in for one.
+        let bidden = self.bid(true);
+        self.run_bidden(command);
+        self.bid(bidden);
+    }
+
+    fn run_bidden(&mut self, command: Command) {
         // On the App suite's state route, a test's command goes the way a person's does in a
         // state window: through the window's own commands (#134).
         #[cfg(test)]
@@ -12968,6 +13173,20 @@ impl App {
             return;
         };
         self.run_here(command);
+    }
+
+    /// Marks what's handled as the person's own act, or not, saying what it was: for the
+    /// server's windows' acts and commands, which come in by its own route.
+    pub(crate) fn bid(&mut self, bidden: bool) -> bool {
+        std::mem::replace(&mut self.bidden, bidden)
+    }
+
+    /// Does `act` as the person's own act (`bid`).
+    pub(crate) fn as_person<R>(&mut self, act: impl FnOnce(&mut App) -> R) -> R {
+        let bidden = self.bid(true);
+        let done = act(self);
+        self.bid(bidden);
+        done
     }
 
     fn run_here(&mut self, command: Command) {
@@ -13380,6 +13599,7 @@ impl App {
                 self.dock.focused = false;
             }
             Command::RestartServer => self.restart_server(),
+            Command::PutBackKeptEdits => self.ask_put_back_kept(),
             Command::TogglePanel if self.dock.open => self.run_here(Command::CloseDock),
             // Back with what it showed, or with the agents when it never showed anything.
             Command::TogglePanel => {
@@ -13483,7 +13703,7 @@ impl App {
             Command::ReviewWith => self.review_with_menu(),
             Command::ReviewPass => self.review_pass(),
             Command::ReviewWaiting => self.review_waiting(),
-            Command::MergeAgentWork => self.merge_branch_work(false),
+            Command::MergeAgentWork => self.merge_branch_work(false, agent_branch::Large::Unasked),
             Command::DiscardAgentWork => self.ask_discard_branch_work(),
             Command::UndoTurn => self.prompt_undo_turn(),
             Command::ShowAgentTask => self.show_task_page(),
@@ -13743,10 +13963,6 @@ impl App {
         self.browser_failure = None;
         self.browser_offer = false;
         self.start_browser(&argv, &root);
-        let asker = self.page_asker.clone();
-        if let Some(session) = self.dock.sessions.iter_mut().find(|s| s.browser) {
-            session.browser_driver = asker;
-        }
         self.dock.front == Front::Session
             && self.dock.session().is_some_and(|session| session.browser)
     }
@@ -13828,7 +14044,15 @@ impl App {
                     self.dock.close(old);
                 }
                 let root = self.workspace.root().to_path_buf();
-                self.start_browser(&command, &root);
+                // The socket doesn't say who ran it: the agent in the pane if one is, else a
+                // program the person is asked about once.
+                let asker = (self
+                    .dock
+                    .agent_session()
+                    .map(|session| session.name.clone()))
+                .or_else(|| self.agents.outside())
+                .unwrap_or_else(|| "A program in the side pane".to_owned());
+                self.asked_by(Some(asker), |app| app.start_browser(&command, &root));
                 match self.dock.session() {
                     Some(session) if session.browser && !session.exited => Ok(json!({})),
                     _ => Err("Cellix couldn't start terminal-browser in its side pane".into()),
@@ -14170,6 +14394,49 @@ impl App {
         self.start_session_as(name, false, argv, env, folder);
     }
 
+    /// Starts `argv` as the member it was before it stopped, brought back (`kept_member`).
+    fn start_session_kept(
+        &mut self,
+        name: &str,
+        argv: &[String],
+        env: &[String],
+        folder: &Path,
+        member: crate::hold::Member,
+    ) {
+        self.dock.open = true;
+        match self.spawn_session(name, argv, env, folder, Some(member)) {
+            Ok(index) => self.show_started_session(name, index),
+            Err(e) => self.say(format!("Could not start {name}: {e}")),
+        }
+    }
+
+    /// What an agent brought back is among the agents here: what it was, the name others
+    /// reach it by and what started it, so its row says which it is and its helpers stand
+    /// under it again (#199). It remembers the job it was, latest first, as helpers started
+    /// by that one name it; one started by an agent still here names that one's job now.
+    /// Its name goes to it again unless a running agent has it by now, when it's given
+    /// another: what tells it apart is the jobs, never the name.
+    fn kept_member(&self, stopped: &crate::hold::Stopped) -> Option<crate::hold::Member> {
+        let mut member = stopped.member()?;
+        let sessions = &self.dock.sessions;
+        if let Some(job) = stopped.key() {
+            member.formerly.retain(|j| *j != job);
+            member.formerly.insert(0, job);
+            member.formerly.truncate(crate::hold::FORMERLY);
+        }
+        if let Some(parent) = crate::team_core::parent_for(sessions, &member, None) {
+            member.parent_key = Some(sessions[parent].tab_key());
+            member.parent = sessions[parent].called().map(str::to_string);
+        }
+        let taken = crate::team_core::member_index(sessions, &member.name)
+            .is_some_and(|i| !sessions[i].exited);
+        if taken {
+            let base = member.kind.clone();
+            member.name = self.team.free_name(sessions, &base);
+        }
+        Some(member)
+    }
+
     /// Starts the side pane's browser on `argv`: the tab that is the browser by how it was
     /// started, not by its name.
     fn start_browser(&mut self, argv: &[String], folder: &Path) {
@@ -14193,7 +14460,15 @@ impl App {
             self.spawn_session(name, argv, env, folder, member)
         };
         match started {
-            Ok(index) => self.show_started_session(name, index),
+            Ok(index) => {
+                if browser {
+                    let asker = self.page_asker.clone();
+                    if let Some(session) = self.dock.sessions.get_mut(index) {
+                        session.browser_driver = asker;
+                    }
+                }
+                self.show_started_session(name, index)
+            }
             Err(e) if browser => {
                 let address = argv.last().map(String::as_str).unwrap_or("about:blank");
                 self.keep_browser_failure(
@@ -14969,6 +15244,10 @@ impl App {
                 self.quit_scope =
                     Some((self.stop_scope.clone()).unwrap_or_else(|| self.stop_scope_now()));
             } else {
+                if let Some(why) = self.unread_resume() {
+                    self.stop_let_go(&why);
+                    return;
+                }
                 self.stop_for_quit();
             }
         }
@@ -14995,35 +15274,101 @@ impl App {
         // As one the machine's restart stopped is. What runs on, as what an earlier Cellix
         // left, isn't stopped, so its record stays beside it to be joined again: kept aside, it
         // was offered to be resumed while it still ran (9502151b review, 2).
+        // One whose record couldn't all be kept isn't stopped: it runs on, its record beside it
+        // to be joined again, where stopped, it took that record with it (Codex's 68ef337a
+        // review, 1).
+        // Nor is one whose word of what resumes it can't be read now: that's no proof it
+        // resumes nothing (Codex's 0efc280e review, 7). The quit looks for that first
+        // (`unread_resume`), so this is one read since, or a keep that failed: it's written to
+        // the server's log, and the next open says it (`say_ran_on`).
+        let mut unkept = Vec::new();
         if !self.closing_workspace {
-            for session in &self.dock.sessions {
-                if !session.runs_on()
-                    && self.resumes_after_stop(session)
-                    && let Some(socket) = session.socket()
-                {
-                    crate::hold::keep_to_resume(socket);
+            for (index, session) in self.dock.sessions.iter().enumerate() {
+                if session.runs_on() {
+                    continue;
                 }
+                let why = match self.resume_word(session) {
+                    Word::Unread => "what resumes it couldn't be read".to_string(),
+                    Word::Resumes => match session.socket().map(crate::hold::keep_to_resume) {
+                        Some(Err(why)) => why,
+                        _ => continue,
+                    },
+                    Word::Not => continue,
+                };
+                unkept.push((
+                    index,
+                    format!("{} ran on as Cellix quit: {why}", session.name),
+                ));
             }
         }
-        self.dock.stop_all();
+        // A held session isn't stopped as Cellix ends, either (`Session::join`).
+        for (index, session) in self.dock.sessions.iter_mut().enumerate() {
+            if !unkept.iter().any(|(i, _)| *i == index) {
+                let _ = session.stop();
+            }
+        }
+        let said: Vec<String> = unkept.into_iter().map(|(_, said)| said).collect();
+        if !said.is_empty() {
+            self.note_ran_on(&said);
+        }
+    }
+
+    /// Why Stop and Quit stops nothing now, where an agent it would keep to resume has a word
+    /// of what resumes it that can't be read: stopped, it would take that with it, and kept,
+    /// nothing would resume it. The file may stay unreadable, so Keep Running is offered as
+    /// the way out (Codex's 0efc280e review, 7).
+    pub(crate) fn unread_resume(&self) -> Option<String> {
+        if self.closing_workspace {
+            return None;
+        }
+        let session = (self.dock.sessions.iter())
+            .find(|s| !s.runs_on() && self.resume_word(s) == Word::Unread)?;
+        Some(format!(
+            "Cellix couldn't read what resumes {}, so nothing was stopped. Keep Running quits \
+             without stopping it.",
+            session.name
+        ))
+    }
+
+    /// An agent whose parent no session here is has a tab of its own, as the team's own look
+    /// gives it (`Team::end_orphans`): a window whose workspace's broker runs the team never
+    /// looks itself, and showed it under no tab at all (Codex's 68ef337a review, 8).
+    /// Whether it's kept for a parent that can't be reached is said here too, by the same rule
+    /// (Codex's 0efc280e review, 9).
+    pub(crate) fn tab_orphans(&mut self) {
+        self.team.mark_orphans(&mut self.dock.sessions);
     }
 
     /// Whether Stop and Quit keeps `session` to be resumed: an agent running under a host,
     /// whose hooks left its own session's id, of an agent that can be told which to pick up.
     /// A terminal, even with an agent in it, is started again rather than resumed.
     fn resumes_after_stop(&self, session: &Session) -> bool {
+        self.resume_word(session) == Word::Resumes
+    }
+
+    /// `resumes_after_stop`, with a word of what resumes it that's there but can't be read
+    /// told apart from none: only none says it resumes nothing.
+    fn resume_word(&self, session: &Session) -> Word {
         if !session.can_outlive() || !session.agent() || session.stopped.is_some() {
-            return false;
+            return Word::Not;
         }
         // One on another machine runs on there: its tab comes back to reconnect to it.
         if session.away().is_some() {
-            return true;
+            return Word::Resumes;
         }
-        let word = session
-            .socket()
-            .and_then(|socket| std::fs::read(socket.with_extension("agent")).ok())
-            .and_then(|bytes| serde_json::from_slice::<cellix_agent::hook::Resumable>(&bytes).ok());
-        word.is_some_and(|w| self.resume_args_for(&session.name, &w.session).is_some())
+        let Some(socket) = session.socket() else {
+            return Word::Not;
+        };
+        let bytes = match crate::hold::read_small(&socket.with_extension("agent"), 1 << 20) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Word::Not,
+            Err(_) => return Word::Unread,
+        };
+        match serde_json::from_slice::<cellix_agent::hook::Resumable>(&bytes) {
+            Ok(w) if self.resume_args_for(&session.name, &w.session).is_some() => Word::Resumes,
+            Ok(_) => Word::Not,
+            Err(_) => Word::Unread,
+        }
     }
 
     /// How many other windows show this workspace, as its broker counts them: Cellix
@@ -15299,6 +15644,28 @@ impl App {
         } else {
             self.report_running(names);
         }
+        self.say_unread(&folder);
+    }
+
+    /// Says what records of stopped sessions in `folder` can't be read now, which are left
+    /// as they are (Codex's d5cca529 review, 3), after what's said already: last, once
+    /// recovery has said the rest, so nothing it says takes its place (68a866d2 review, 3).
+    fn say_unread(&self, folder: &Path) {
+        let unread = crate::hold::unread_stopped(folder);
+        if unread == 0 {
+            return;
+        }
+        let what = if unread == 1 { "record" } else { "records" };
+        let notice = format!(
+            "Cellix couldn't read {unread} {what} of stopped sessions in {}: left as they are",
+            folder.join("stopped").display()
+        );
+        let now = self.message.borrow().clone();
+        self.say(if now.is_empty() {
+            notice
+        } else {
+            format!("{now}; {notice}")
+        });
     }
 
     fn report_running(&self, names: Vec<String>) {
@@ -15310,6 +15677,17 @@ impl App {
     /// before the next attach, while its EOF is still on the way to the dock.
     fn recover_stopped(&mut self, folder: &Path) -> Option<usize> {
         let mut stopped = crate::hold::stopped(folder);
+        // One that may still run here, and does, as its host answers: its tab shows it, and
+        // its record waits for its end, never a card in its place, nor a conversation guessed
+        // for it (Codex's 4c03eaff review, 2; d5cca529 review, 4).
+        stopped.retain(|record| {
+            !record.unsure
+                || !record.key().is_some_and(|key| {
+                    (self.dock.sessions.iter()).any(|s| {
+                        !s.exited && s.stopped.is_none() && s.kept_as() == Some(key.clone())
+                    })
+                })
+        });
         self.find_conversations(&mut stopped);
         let mut first = None;
         for record in stopped {
@@ -15320,6 +15698,12 @@ impl App {
                     .position(|s| s.kept_as().as_ref() == Some(&key))
             });
             if existing.is_some_and(|i| self.dock.sessions[i].stopped.is_some()) {
+                continue;
+            }
+            // One that may still run here, and does, as its host answers: its tab shows it,
+            // and its record waits for its end, never a card in its place (Codex's 4c03eaff
+            // review, 2).
+            if record.unsure && existing.is_some_and(|i| !self.dock.sessions[i].exited) {
                 continue;
             }
             let size = self.session_size().unwrap_or((80, 24));
@@ -15350,12 +15734,14 @@ impl App {
                 session.rejoined = true;
                 // Known again by the name other agents reach it by, and a helper without a
                 // tab again.
-                session.member = crate::hold::job_beside(&socket).and_then(|job| job.member);
+                session.member = (crate::hold::job_beside(&socket))
+                    .and_then(|job| crate::hold::member_of(&socket, &job));
                 session.tabbed = session.member.as_ref().is_none_or(|m| m.parent.is_none());
                 self.dock.sessions.push(session);
                 names.push(name);
             }
         }
+        self.tab_orphans();
         // What stopped without finishing comes back as it was left, to resume or close.
         let first_stopped = self.recover_stopped(&folder);
         // Tabs the person named have those names again.
@@ -15382,6 +15768,8 @@ impl App {
             self.fit_dock();
             self.report_running(names);
         }
+        self.say_ran_on(&folder);
+        self.say_unread(&folder);
         // The tab that was in front when the last run ended is in front again, an agent's
         // chat rather than whichever terminal sorts last.
         let kept = self.kept_session.take();
@@ -15791,6 +16179,19 @@ impl App {
         placed: &[(String, u16)],
         (labels, filled): (&[&str], Option<usize>),
     ) {
+        self.draw_card_buttons_waiting(grid, (y, drop), placed, (labels, filled), &[]);
+    }
+
+    /// A card's row of buttons, those `waiting` with the dimmed words of a button that can't
+    /// act yet and never filled (#185).
+    fn draw_card_buttons_waiting(
+        &self,
+        grid: &mut Grid,
+        (y, drop): (u16, f32),
+        placed: &[(String, u16)],
+        (labels, filled): (&[&str], Option<usize>),
+        waiting: &[usize],
+    ) {
         let theme = &self.view.theme;
         let base = Style {
             fg: theme.text.fg,
@@ -15804,11 +16205,12 @@ impl App {
         for (i, (cells, x)) in placed.iter().enumerate() {
             // The answer, filled wherever it stands in its row: a card's purpose isn't always
             // its rightmost button.
-            let first = filled == Some(i);
+            let wait = waiting.contains(&i);
+            let first = filled == Some(i) && !wait;
             let width = cells.chars().count() as u16;
             let (px, py) = self.view.pointer;
             let at = (px - nudge, py - drop);
-            let hovered = self.view.hover.is_some() && on_large_button((*x, y), width, at);
+            let hovered = !wait && self.view.hover.is_some() && on_large_button((*x, y), width, at);
             // A quiet button stands a step further off what's behind it when pointed at, as
             // every one that isn't the main one does.
             let quiet = theme.quiet_button(theme.popup);
@@ -15820,6 +16222,8 @@ impl App {
             let style = Style {
                 fg: if first {
                     theme.button_text
+                } else if wait {
+                    theme.popup_dim
                 } else {
                     theme.text.fg
                 },
@@ -16030,6 +16434,51 @@ impl App {
             .as_ref()
             .and_then(|a| self.resume_args_for(name, &a.session))
             .is_some();
+        // A move that told it to end here and never saw it end: it may still run here, and
+        // only the person, having looked, starts it again. Nothing Cellix looks at settles
+        // that; only its end seen here does (Codex's 4c03eaff review, 2).
+        if stopped.unsure {
+            let here = machine_name();
+            // Its press asks first, which the dots say: the card doesn't urge it.
+            let again = if resumable {
+                ("Resume…", Revive::Resume)
+            } else {
+                ("Start Again…", Revive::Fresh)
+            };
+            let seen = (stopped.last_seen)
+                .map(|at| format!(", last seen running {}", seen_at(at)))
+                .unwrap_or_default();
+            let there = (stopped.moving.as_ref())
+                .map(|machine| format!(" It may also have started on {machine}."))
+                .unwrap_or_default();
+            return Some((
+                format!("May still be running on {here}"),
+                format!(
+                    "Cellix asked {name} to end here when its workspace moved to another \
+                     machine, and never saw it end{seen}.{there} Look for it first: started \
+                     again, it will run twice."
+                ),
+                vec![again, ("Close", Revive::Close)],
+            ));
+        }
+        // A move whose answer never came: it may run there, and only the person, having
+        // looked, starts it here too (9502151b review, 5).
+        if let Some(machine) = &stopped.moving {
+            let again = if resumable {
+                ("Resume…", Revive::Resume)
+            } else {
+                ("Start Again…", Revive::Fresh)
+            };
+            return Some((
+                format!("May be running on {machine}"),
+                format!(
+                    "Cellix lost {machine}'s answer as {name} moved there, so it may have \
+                     started there. Look there first: started here as well, it will run in \
+                     both places."
+                ),
+                vec![again, ("Close", Revive::Close)],
+            ));
+        }
         let away = stopped.job.member.as_ref().and_then(|m| m.away.as_ref());
         // What stopped here is only the tab showing it: the agent runs on there.
         if let Some(away) = away {
@@ -16171,6 +16620,13 @@ impl App {
         else {
             return;
         };
+        // A record that may be running somewhere: its start asks first, and neither button
+        // is drawn as the one to press, as the card says to look for it first.
+        let marked = (self.dock.session())
+            .and_then(|s| s.stopped.as_ref())
+            .is_some_and(|r| r.unsure || r.moving.is_some());
+        // What a press on it answers: this record, as drawn now.
+        *self.view.card_drawn.borrow_mut() = self.dock.session().map(Session::tab_key);
         let theme = &self.view.theme;
         // What it last showed stays readable, but dimmed, so it doesn't look alive.
         if let Some(screen) = self.dock_screen() {
@@ -16218,7 +16674,7 @@ impl App {
                 .filter(|((_, _, row, _), _)| *row == y)
                 .map(|((cells, x, _, _), (label, _))| ((cells.clone(), *x), *label))
                 .unzip();
-            let filled = (index == last).then(|| labels.len().saturating_sub(1));
+            let filled = (index == last && !marked).then(|| labels.len().saturating_sub(1));
             self.draw_card_buttons(grid, (y, drop), &spots, (&labels, filled));
         }
         grid.lift_since(words, -drop);
@@ -16248,25 +16704,216 @@ impl App {
         let Some(index) = self.dock.active else {
             return;
         };
-        self.revive_at(index, choice);
+        let _ = self.revive_at(index, choice);
     }
 
-    fn revive_at(&mut self, index: usize, choice: Revive) {
+    /// Says whether it was done: a record that looks again and can't be resumed stays.
+    fn revive_at(&mut self, index: usize, choice: Revive) -> bool {
+        self.revive_at_asked(index, choice, false)
+    }
+
+    /// The question a start of a record that may be running somewhere asks, by what it holds:
+    /// where it may run, by name, and Cancel first. With the names of the machines it says.
+    fn revive_question(
+        &self,
+        key: String,
+        record: &crate::hold::Stopped,
+        choice: Revive,
+    ) -> (Confirm, Vec<String>) {
+        let name = &record.job.name;
+        let here = machine_name();
+        let (verb, label) = match choice {
+            Revive::Fresh => ("Start", "Start Again Anyway"),
+            Revive::Close => ("Close", "Close"),
+            _ => ("Resume", "Resume Anyway"),
+        };
+        let mut places = Vec::new();
+        let mut machines = Vec::new();
+        if record.unsure {
+            let seen = (record.last_seen)
+                .map(|at| format!(", last seen running {}", seen_at(at)))
+                .unwrap_or_default();
+            places.push(format!(
+                "It may still be running on {here}: Cellix asked it to end here when its \
+                 workspace moved, and never saw it end{seen}."
+            ));
+            machines.push(here.clone());
+        }
+        if let Some(machine) = &record.moving {
+            places.push(format!(
+                "It may have started on {machine}: that machine's answer never came."
+            ));
+            machines.push(machine.clone());
+        }
+        let (title, then) = match choice {
+            // Forgotten here, it can't be resumed from here, wherever it runs (Codex's
+            // 68a866d2 review, 2).
+            Revive::Close => (
+                format!("Close {name}'s card?"),
+                "Closed, Cellix forgets it here, and it can't be resumed from here.",
+            ),
+            _ => (
+                format!("{verb} {name} on {here}?"),
+                "Started here as well, it will run twice.",
+            ),
+        };
+        let confirm = Confirm {
+            title,
+            detail: format!("{} {then}", places.join(" ")),
+            buttons: vec![
+                ("Cancel", Choice::Cancel),
+                (
+                    label,
+                    Choice::ReviveMarked {
+                        key,
+                        choice,
+                        unsure: record.unsure,
+                        moving: record.moving.clone(),
+                    },
+                ),
+            ],
+            selected: 0,
+        };
+        (confirm, machines)
+    }
+
+    /// Whether the window shows `confirm` with every word of each of `machines` whole: each
+    /// line within the dialog's room, the dialog within the window, and every word there.
+    fn shows_whole(&self, confirm: &Confirm, machines: &[String]) -> bool {
+        let width = CONFIRM_WIDTH.min(self.view.size.0);
+        let room = f32::from(width.saturating_sub(4));
+        let lines = self.confirm_lines(confirm, width);
+        let fits =
+            (lines.iter()).all(|line| self.view.measure.width(line, Font::default()) <= room);
+        // Its lines as one text, a line's end read as the space it broke at: a name broken
+        // over two lines is there, one cut short or broken inside a word isn't (a name ending
+        // in "." is there too: Codex's 68a866d2 review, Low).
+        let text = lines.join(" ");
+        fits && self.confirm_area(confirm).h <= self.view.size.1
+            && (machines.iter()).all(|machine| text.contains(machine.as_str()))
+    }
+
+    /// The machines a question about a marked record names, from its answer: None for any
+    /// other question.
+    fn marked_machines(confirm: &Confirm) -> Option<Vec<String>> {
+        confirm.buttons.iter().find_map(|(_, choice)| match choice {
+            Choice::ReviveMarked { unsure, moving, .. } => Some(
+                (unsure.then(machine_name).into_iter())
+                    .chain(moving.clone())
+                    .collect(),
+            ),
+            _ => None,
+        })
+    }
+
+    /// Whether this window, at its own size, shows each machine the question names whole:
+    /// always, for any other question.
+    fn marked_fits_here(&self, confirm: &Confirm) -> bool {
+        Self::marked_machines(confirm).is_none_or(|machines| self.shows_whole(confirm, &machines))
+    }
+
+    /// The question as this window shows it: where it's about a marked record and this
+    /// window can't show each machine it names whole, only Cancel, and why. Each window
+    /// draws, and is pressed on, at its own size (Codex's 68a866d2 review, 1).
+    fn confirm_in_view(&self, confirm: &Confirm) -> Option<Confirm> {
+        if self.marked_fits_here(confirm) {
+            return None;
+        }
+        Some(Confirm {
+            title: confirm.title.clone(),
+            detail: format!("{} {TOO_SMALL_TO_SAY}", confirm.detail),
+            buttons: confirm.buttons.iter().take(1).cloned().collect(),
+            selected: 0,
+        })
+    }
+
+    /// Asks before starting a record that may be running somewhere, naming where, as its marks
+    /// are now: the question's words can't change under anyone, and its answer holds to them.
+    /// Where the window can't show each machine's name whole, it offers only Cancel (Codex's
+    /// d5cca529 review, 1 and 2).
+    fn ask_revive_marked(&mut self, index: usize, choice: Revive) {
+        let key = self.dock.sessions[index].tab_key();
+        let Some(record) = self.dock.sessions[index].stopped.as_mut() else {
+            return;
+        };
+        // Its marks as they are now, which the question says: changed since its card was
+        // drawn, the question has the new words, and its answer holds to those.
+        let _ = record.look_again();
+        let record = record.clone();
+        let (mut confirm, machines) = self.revive_question(key, &record, choice);
+        if !self.shows_whole(&confirm, &machines) {
+            confirm.buttons.truncate(1);
+            confirm.detail = format!("{} {TOO_SMALL_TO_SAY}", confirm.detail);
+        }
+        self.put_question(confirm);
+    }
+
+    /// The answer to `ask_revive_marked`: started only while its marks are still those the
+    /// question said, and while the window still shows them whole.
+    fn revive_marked(&mut self, key: &str, choice: Revive, unsure: bool, moving: Option<String>) {
+        let Some(index) =
+            (self.dock.sessions.iter()).position(|s| s.stopped.is_some() && s.tab_key() == key)
+        else {
+            self.say("It was resumed or closed meanwhile");
+            return;
+        };
+        let Some(record) = self.dock.sessions[index].stopped.as_mut() else {
+            return;
+        };
+        record.unsure = unsure;
+        record.moving = moving;
+        let record = record.clone();
+        let (confirm, machines) = self.revive_question(key.to_string(), &record, choice);
+        if !self.shows_whole(&confirm, &machines) {
+            self.say(format!(
+                "The window is too small to show where {} may run, so it wasn't started",
+                record.job.name
+            ));
+            return;
+        }
+        let _ = self.revive_at_asked(index, choice, true);
+    }
+
+    /// `revive_at`, `asked` where the person answered its question.
+    fn revive_at_asked(&mut self, index: usize, choice: Revive, asked: bool) -> bool {
         let Some(stopped) = self
             .dock
             .sessions
             .get(index)
             .and_then(|s| s.stopped.clone())
         else {
-            return;
+            return false;
         };
+        // Its marks are looked at again first: one made since its card was drawn, as by a move
+        // another Cellix began, keeps it from being resumed as though nothing ran anywhere
+        // (Codex's 0efc280e review, 5).
+        // One that may be running somewhere is started only on the person's answer to a
+        // question that says where, which can't change under them (Codex's d5cca529 review, 1).
+        let marked = (self.dock.sessions[index].stopped.as_ref())
+            .is_some_and(|r| r.unsure || r.moving.is_some());
+        if marked && !asked {
+            self.ask_revive_marked(index, choice);
+            return false;
+        }
+        let record = self.dock.sessions[index].stopped.as_mut();
+        let looked = match choice {
+            // Closed only as its question said: a mark made since says so first.
+            Revive::Close => record.map(crate::hold::Stopped::look_again),
+            _ => record.map(crate::hold::Stopped::recheck),
+        };
+        if let Some(Err(why)) = looked {
+            self.say(why);
+            return false;
+        }
+        let stopped = self.dock.sessions[index].stopped.clone().unwrap_or(stopped);
         let previous = self.current_splits();
         let key = layouts::key(&self.dock.sessions[index]);
         stopped.forget();
         self.dock.close(index);
         if choice == Revive::Close {
-            return;
+            return true;
         }
+        let kept = self.kept_member(&stopped);
         let job = &stopped.job;
         // A tab showing an agent on another machine connects to it again.
         let away = job.member.as_ref().and_then(|m| m.away.clone());
@@ -16282,7 +16929,7 @@ impl App {
                 self.dock.splits.replace(key, &self.dock.sessions[at]);
                 self.fit_dock();
             }
-            return;
+            return true;
         }
         let program = crate::agents::program_of(&job.name);
         let (name, env, mut launch) = match program {
@@ -16307,7 +16954,10 @@ impl App {
             launch.splice(at..at, args);
         }
         let count = self.dock.sessions.len();
-        self.start_session(name, &launch, &env, &job.folder);
+        match kept {
+            Some(member) => self.start_session_kept(name, &launch, &env, &job.folder, member),
+            None => self.start_session(name, &launch, &env, &job.folder),
+        }
         // In the stopped tab's place, rather than at the end.
         if self.dock.sessions.len() > count {
             let started = self.dock.sessions.remove(count);
@@ -16318,15 +16968,27 @@ impl App {
             self.dock.splits.replace(key, &self.dock.sessions[at]);
             self.fit_dock();
         }
+        true
     }
 
     /// Resumes everything here that stopped without finishing, or starts it again where it
     /// can't be resumed. Returns how many.
     pub fn revive_all(&mut self) -> usize {
         let mut count = 0;
-        while let Some(index) = self.dock.sessions.iter().position(|s| s.stopped.is_some()) {
-            self.revive_at(index, Revive::Resume);
-            count += 1;
+        let all =
+            |s: &Session| (s.stopped.as_ref()).is_some_and(|r| r.moving.is_none() && !r.unsure);
+        // Each once: one that looks again and isn't resumed stays, its card saying why.
+        let keys: Vec<String> = (self.dock.sessions.iter())
+            .filter(|s| all(s))
+            .map(Session::tab_key)
+            .collect();
+        for key in keys {
+            let Some(index) = (self.dock.sessions.iter()).position(|s| s.tab_key() == key) else {
+                continue;
+            };
+            if self.revive_at(index, Revive::Resume) {
+                count += 1;
+            }
         }
         count
     }
@@ -16338,7 +17000,10 @@ impl App {
         self.dock
             .sessions
             .iter()
-            .filter(|s| s.stopped.as_ref().is_some_and(|r| !away_record(r)))
+            .filter(|s| {
+                (s.stopped.as_ref())
+                    .is_some_and(|r| !away_record(r) && r.moving.is_none() && !r.unsure)
+            })
             .count()
     }
 
@@ -16438,6 +17103,7 @@ impl App {
         for (key, agent, detail) in self.asks_not_noted() {
             let generic = detail.is_empty() || detail == "Needs your attention";
             self.inbox.note(Waiting {
+                occurrence: 0,
                 kind: asked_kind(&agent, &detail, self.asks_over_acp(&agent)),
                 key,
                 title: if generic {
@@ -16781,6 +17447,71 @@ impl App {
     }
 
     /// Asks to close a tab of the pane, checking first if that would stop something.
+    /// Asks before stopping the agent at `index`, whatever it's doing: from its row or its
+    /// tab's menu, Stop is said with its name, never done at a press (#199).
+    fn ask_stop_session(&mut self, index: usize) {
+        let session = &self.dock.sessions[index];
+        let name = session
+            .called()
+            .map_or_else(|| session.name.clone(), str::to_string);
+        let id = session.local_id;
+        // As its row in Agents says it: an agent idle between turns was said to be working,
+        // as its program runs (ui-expert's review of #199).
+        let row = (self.agent_rows().into_iter())
+            .find(|row| self.agent_tab(&row.session) == Some(index))
+            .map(|row| row.urgency);
+        let session = &self.dock.sessions[index];
+        let detail = match row {
+            _ if session.left_by_earlier() => {
+                "An earlier Cellix left it running. What it's doing will stop."
+            }
+            Some(crate::agents::Urgency::NeedsYou) => {
+                "It's waiting on you. What it hasn't saved is lost."
+            }
+            Some(crate::agents::Urgency::Working) => "It's working. What it hasn't saved is lost.",
+            Some(_) => "It's idle. Its program ends, and its tab and row go.",
+            None if session.busy() => "It's working. What it hasn't saved is lost.",
+            None => "Its program ends, and its tab and row go.",
+        };
+        self.put_question(Confirm {
+            title: format!("Stop {name}?"),
+            detail: detail.to_string(),
+            buttons: vec![
+                ("Cancel", Choice::Cancel),
+                ("Stop", Choice::CloseSession(id)),
+            ],
+            selected: 0,
+        });
+    }
+
+    /// Takes the agent at `index`'s tab away while it runs on, and says where it went: its
+    /// row in Agents stays, and a press on it brings it back (#199). Another tab comes to
+    /// the front in its place, or the list with none left.
+    pub(crate) fn send_to_background(&mut self, index: usize) {
+        let Some(name) = self.dock.sessions[index].called().map(str::to_string) else {
+            return;
+        };
+        self.dock.sessions[index].tabbed = false;
+        if self.peeked() == Some(index) {
+            self.peek = None;
+        }
+        if self.dock.active == Some(index) {
+            let others = self.dock.sessions.iter().enumerate();
+            let next = others
+                .filter(|(i, s)| *i != index && s.tabbed)
+                .min_by_key(|(i, _)| i.abs_diff(index))
+                .map(|(i, _)| i);
+            // With none left, the list; and none in front, as the list closed showed the screen
+            // of the one sent away, with no tab for it (#199).
+            self.dock.active = next;
+            if next.is_none() {
+                self.dock.show_list();
+            }
+        }
+        self.fit_dock();
+        self.say(format!("{name} runs on; it's in Agents"));
+    }
+
     fn close_session_tab(&mut self, index: usize) {
         if !self.dock.sessions[index].busy() {
             self.dock.close(index);
@@ -17148,6 +17879,7 @@ impl App {
                 match self.agents.hit(screen, y, top, &rows) {
                     Some(AgentHit::Worktree(path)) => self.open_worktree_menu(path, (x, y + 1)),
                     Some(AgentHit::Role(index)) => self.open_role_menu(index, (x, y + 1)),
+                    Some(AgentHit::Agent(id)) => self.open_agent_menu(&id, (x, y + 1)),
                     _ => {}
                 }
             }
@@ -17156,7 +17888,15 @@ impl App {
         if mouse.kind == MouseKind::Left
             && let Some(choice) = self.stopped_hit(mouse.at())
         {
-            self.revive(choice);
+            // A press answers the card drawn when it was made, and only once: a second click
+            // before the next frame, or one on a card that changed under it, does nothing.
+            // Two clicks on Close forgot the record behind the first, unseen, as its card has
+            // the same buttons in the same places (codex-106 on a485b0d0; 0.39.2 too).
+            let drawn = self.view.card_drawn.borrow_mut().take();
+            let here = self.dock.session().map(Session::tab_key);
+            if drawn.is_some() && drawn == here {
+                self.revive(choice);
+            }
             return true;
         }
         // An ACP agent's tab is Cellix's own drawing, not a terminal's.
@@ -18168,7 +18908,11 @@ impl App {
                 let look = (&*self.view.measure, theme);
                 let rows = self.agent_rows();
                 let shown = (top, rows.as_slice(), self.pane_edge());
-                self.agents.draw(grid, panel, shown, self.view.hover, look);
+                // The row a menu is open for is lit as under the pointer, which the menu takes.
+                let menu_for =
+                    (self.view.menu_row).filter(|_| matches!(self.view.overlay, Overlay::Menu(_)));
+                let hover = self.view.hover.or(menu_for);
+                self.agents.draw(grid, panel, shown, hover, look);
             }
         }
     }
@@ -18202,6 +18946,7 @@ impl App {
                 "it compacts soon"
             };
             self.inbox.note(Waiting {
+                occurrence: 0,
                 kind: Waits::Context,
                 key,
                 title: format!("{name}'s context is {percent}% full: {soon}"),
@@ -18901,7 +19646,7 @@ impl App {
                 match editor.save() {
                     Ok(()) => {}
                     Err(e) if cellix_core::ChangedOnDisk::of(&e).is_some() => {
-                        editor.buffer.acknowledge_disk();
+                        editor.buffer.see_disk();
                         editor.conflict = true;
                         return Err(SaveStopped::Changed(i));
                     }
@@ -21207,6 +21952,26 @@ impl App {
         index
     }
 
+    /// A member of the folder's team, a program that waits: a lead with its own tab, or a
+    /// helper `parent` started, with none.
+    #[cfg(test)]
+    pub(crate) fn team_member_for_test(&mut self, name: &str, parent: Option<&str>) {
+        self.start_stand_in(name, "sleep 60");
+        let index = self.dock.sessions.len() - 1;
+        self.dock.sessions[index].member = Some(crate::hold::Member {
+            name: name.into(),
+            kind: "codex".into(),
+            parent: parent.map(String::from),
+            outlive: false,
+            away: None,
+            role: None,
+            parent_key: (parent.and_then(|parent| self.member_index(parent)))
+                .map(|index| self.dock.sessions[index].tab_key()),
+            formerly: Vec::new(),
+        });
+        self.dock.sessions[index].tabbed = parent.is_none();
+    }
+
     /// Every agent the Agents list shows, as its rows: those with a tab here, with its name
     /// and mark, and the helpers under them. Each brings its tab forward when pressed, or peek
     /// for a helper. An agent running outside Cellix, with nothing here to bring forward, isn't
@@ -21254,16 +22019,23 @@ impl App {
                 let named = tab.filter(|s| !s.shell || s.agent_in_front().is_some());
                 let index = (self.dock.sessions.iter())
                     .position(|s| named.is_some_and(|t| std::ptr::eq(s, t)));
-                let name = match (parent.as_ref(), tab.and_then(Session::called)) {
-                    (Some(_), Some(called)) => called.to_string(),
-                    // As its tab says, told apart from one that would read alike.
-                    _ => index.map_or_else(|| event.agent.clone(), |i| self.dock.session_label(i)),
-                };
+                // As its tab says, told apart from one that would read alike.
+                let label =
+                    index.map_or_else(|| event.agent.clone(), |i| self.dock.session_label(i));
+                // By the name other agents reach it by, which `cellix agent send` takes, and
+                // what its tab is called after it, quietly: the rows said only the tab's
+                // title, and after a restart no row said which agent was which (#199).
+                let titled = tab.is_some_and(Session::titled);
+                let (name, title) =
+                    team::name_and_title(tab.and_then(Session::called), (&label, titled));
                 // Where it meets another agent on a port or a file, its row says so, under
                 // anything it asks.
-                let plain = name.split(" \u{b7} ").next().unwrap_or(&name);
-                let (detail, warn) = match self.clash_line(plain) {
-                    Some(line) if urgency != Urgency::NeedsYou => (line, true),
+                let plain = label.split(" \u{b7} ").next().unwrap_or(&label);
+                // And where the agent that started it can't be reached, that, and how to stop it.
+                let unreached = tab.and_then(Session::unreached_line);
+                let (detail, warn) = match (self.clash_line(plain), unreached) {
+                    (Some(line), _) if urgency != Urgency::NeedsYou => (line, true),
+                    (_, Some(line)) if urgency != Urgency::NeedsYou => (line, true),
                     _ => (event.detail.clone(), false),
                 };
                 Row {
@@ -21277,6 +22049,7 @@ impl App {
                     parent,
                     usage: tab.and_then(|s| s.usage.clone()),
                     warn,
+                    title,
                 }
             })
             .collect();
@@ -21284,30 +22057,91 @@ impl App {
         rows
     }
 
-    /// A press on an agent in the list: its tab comes to the front, or a helper's peek opens.
+    /// A press on an agent in the list: it opens where it can be read and typed to, whatever
+    /// is in front and however the pane is laid out. One with a tab comes to the front; one
+    /// with none opens in peek, over whatever the pane shows, or, with no name to peek by,
+    /// is given a tab. One that can't be found says so: a press never does nothing (#199).
     pub(crate) fn look_at_agent(&mut self, id: &str) {
         // A helper that hasn't said anything yet goes by its name, and a part of what a
         // program said by its program's tab.
-        let tab = self.agent_tab(id);
-        // A helper with no tab of its own is looked at over the pane.
-        let helper = tab.filter(|i| !self.dock.sessions[*i].tabbed);
-        if let Some(name) = helper.and_then(|i| self.dock.sessions[i].called()) {
+        match self.agent_tab(id) {
+            Some(index) => self.open_agent_at(index),
+            None => {
+                self.agents.unseen.remove(id);
+                self.say("That agent has ended here: nothing is left to open");
+            }
+        }
+    }
+
+    /// What a right click on an agent's row offers: what its press does, and the rest that
+    /// can be done with it (#199).
+    fn open_agent_menu(&mut self, id: &str, at: (u16, u16)) {
+        let Some(index) = self.agent_tab(id) else {
+            return self.look_at_agent(id);
+        };
+        let session = &self.dock.sessions[index];
+        let tab = SessionOf(session.local_id);
+        let running = !session.exited;
+        // Open in Tab and Send to Background are one another's way back, so only the one that
+        // applies is there, as VS Code leaves out what doesn't apply (ui-expert).
+        let mut items = vec![MenuItem::new("Open", MenuAction::OpenAgent(tab))];
+        if !session.tabbed {
+            items.push(MenuItem::new(
+                "Open in Tab",
+                MenuAction::OpenAgentInTab(tab),
+            ));
+        }
+        if running && session.tabbed && session.called().is_some() {
+            items.push(MenuItem::new(
+                "Send to Background",
+                MenuAction::SendToBackground(tab),
+            ));
+        }
+        items.push(MenuItem::new("Rename…", MenuAction::RenameSession(tab)).after_rule());
+        items.push(MenuItem::new("Stop…", MenuAction::StopSession(tab)).when(running));
+        self.show_menu(at, items);
+        // Its row stays lit while the menu is open: the menu is at the row under the press.
+        self.view.menu_row = Some((at.0, at.1.saturating_sub(1)));
+    }
+
+    /// Opens the agent at `index` where it can be read and typed to (`look_at_agent`).
+    pub(crate) fn open_agent_at(&mut self, index: usize) {
+        // One that needs the person opens on what it asks: its live screen, where an agent's
+        // question stands, wherever it was scrolled back to; and where Cellix's card asks on
+        // its behalf, in its tab, which the card stands in, not in peek over it.
+        // As its tab's mark says it: what its hooks said, a question in its terminal, or the
+        // card.
+        let mark = self.dock.sessions[index].mark();
+        let asking = matches!(self.doing(index), crate::team_core::Doing::Asking(_));
+        let needs = matches!(mark, Some(crate::dock::TabMark::NeedsYou { .. }));
+        if asking || needs {
+            self.dock.sessions[index].show_live();
+        }
+        if self.dock.sessions[index].card {
+            self.dock.sessions[index].tabbed = true;
+        }
+        let session = &self.dock.sessions[index];
+        if !session.tabbed
+            && !session.exited
+            && let Some(name) = session.called()
+        {
             let name = name.to_string();
             self.open_peek(&name);
             return;
         }
-        match tab {
-            Some(index) => {
-                self.dock.active = Some(index);
-                self.dock.focused = true;
-                self.dock.front = Front::Session;
-                self.dock.agents_tab = false;
-                self.see_front_tab();
-            }
-            None => {
-                self.agents.unseen.remove(id);
-            }
+        // An ended one is given its tab back, where it says what's left of it and offers to
+        // resume it; one with no name to peek by is given one too.
+        self.dock.sessions[index].tabbed = true;
+        self.peek = None;
+        self.dock.open = true;
+        self.dock.active = Some(index);
+        self.dock.focused = true;
+        self.dock.front = Front::Session;
+        self.dock.agents_tab = false;
+        if self.view.maximized == Some(Maximized::Editor) {
+            self.view.maximized = None;
         }
+        self.see_front_tab();
     }
 
     /// A tab in front has been looked at: what it finished meanwhile is seen.
@@ -21333,6 +22167,7 @@ impl App {
         let asking = format!("ask:{}", event.session);
         let done = format!("done:{}", event.session);
         let item = |kind, key: String, title: String, detail: String| Waiting {
+            occurrence: 0,
             kind,
             key,
             title,
@@ -21359,8 +22194,14 @@ impl App {
                     .map(|i| format!("ask:tab:{}", self.dock.sessions[i].tab_key()));
                 let acp = (self.tab_of(event)).is_some_and(|i| self.dock.sessions[i].acp.is_some());
                 let kind = asked_kind(&event.agent, &event.detail, acp);
-                self.inbox
-                    .note_question(item(kind, asking, title, detail), tab.as_deref());
+                let mut asked = item(kind, asking, title, detail);
+                // An ACP agent's ask counts its own changes: its row keeps the occurrence its
+                // tab gave it, renewed at each (#172).
+                asked.occurrence = (self.tab_of(event))
+                    .and_then(|i| self.dock.sessions[i].acp.as_ref())
+                    .and_then(|tab| tab.listed.as_ref())
+                    .map_or(0, |(_, occurrence)| *occurrence);
+                self.inbox.note_question(asked, tab.as_deref());
             }
             AgentState::Idle if event.detail == "Finished" => {
                 self.inbox.drop_key(&asking);
@@ -21536,6 +22377,7 @@ impl App {
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().to_string());
         self.inbox.note(Waiting {
+            occurrence: 0,
             kind: Waits::Plan,
             key: "plan".to_string(),
             title: "Plan ready to review".to_string(),
@@ -21557,6 +22399,7 @@ impl App {
             .file_name()
             .map_or_else(|| file.to_string(), |n| n.to_string_lossy().to_string());
         self.inbox.note(Waiting {
+            occurrence: 0,
             kind: Waits::Reply,
             key: format!("reply:{id}"),
             title: format!("{author} answered your comment"),
@@ -21599,6 +22442,7 @@ impl App {
         }
         let (title, detail) = test_summary(run);
         self.inbox.note(Waiting {
+            occurrence: 0,
             kind: Waits::TestFailed,
             key: "tests".to_string(),
             title,
@@ -21672,6 +22516,27 @@ impl App {
         }
     }
 
+    /// Lets go of what waits under the key a row carried back, only while it's the request and
+    /// the occurrence the window showed (#107, 8). Says whether it was.
+    pub fn dismiss_shown(&mut self, listed: &str, occurrence: u64) -> bool {
+        self.taken_key(listed)
+            .is_some_and(|(key, _)| self.inbox.dismiss_shown(key, occurrence))
+    }
+
+    /// Clear finished, of the rows the window showed, by the keys they carried and their
+    /// occurrences: how many finished it left (#107, 8).
+    pub fn clear_shown(&mut self, shown: &[(String, u64)]) -> usize {
+        let shown: Vec<(String, u64)> = (shown.iter())
+            .map(|(listed, occurrence)| {
+                (
+                    crate::inbox::split_request(listed).0.to_string(),
+                    *occurrence,
+                )
+            })
+            .collect();
+        self.inbox.clear_shown(&shown)
+    }
+
     /// The inbox's rows, newest first: every workspace's when they're shared, else this one's,
     /// with what Compass has for the person in every tracked project (`Compass::listed`).
     pub fn inbox_listed(&self) -> Vec<Listed> {
@@ -21689,6 +22554,7 @@ impl App {
                 place: place.clone(),
                 here: true,
                 answerable: self.answerable(&item.key),
+                asked: self.list_asked(&item.key),
                 item: crate::inbox::Waiting {
                     key: self.listed_key(&item.key),
                     ..item.clone()
@@ -21711,6 +22577,115 @@ impl App {
             return false;
         };
         self.team.front_card().as_deref() == Some(key) || self.acp_asking(key).is_some()
+    }
+
+    /// The request under `key` (a key as a row carries it too), as a row may answer it from a
+    /// list (#172): an ACP agent's ask, or the consent card in front where this App owns it.
+    /// A remote team's broker owns its cards, and two windows could each pass their own
+    /// check before it heard either, so those rows offer Go to Tab only (codex-106).
+    pub fn list_asked(&self, key: &str) -> crate::inbox::Asked {
+        let mut asked = self.list_offered(key);
+        // Off, as a release may ship it, no row is offered Allow, nor the words it would
+        // grant, whoever asks (claude-1).
+        if !row_allows() {
+            asked.words.clear();
+            asked.allow_once = false;
+        }
+        asked
+    }
+
+    /// What a row of `key` may answer, as asked, before the switch (`row_allows`).
+    fn list_offered(&self, key: &str) -> crate::inbox::Asked {
+        let Some((key, _)) = self.taken_key(key) else {
+            return Default::default();
+        };
+        if let Some(asked) = self.acp_list_asked(key) {
+            return asked;
+        }
+        // A start's card says more than a row can, the task, where it runs, what it's started
+        // with, and its program by its name: Deny and Go to Tab only (codex-106 on 6aaa16f3,
+        // 3). Only a card the queue numbered (from 1), never one it didn't (8).
+        if !self.team.remote
+            && self.team.front_card().as_deref() == Some(key)
+            && let Some(pending) = self.team.asking.front()
+            && pending.card != 0
+            && matches!(pending.step, crate::team_core::Step::Consent(_))
+        {
+            return crate::inbox::Asked {
+                words: Vec::new(),
+                allow_once: true,
+                reject_once: true,
+            };
+        }
+        Default::default()
+    }
+
+    /// Allow or Deny pressed on a row of a window's own Notifications (#172), with what that
+    /// window saw: the row's `occurrence` and `shown` as the frame drew it, how long the button
+    /// had stood (`ms`), and whether the row showed all the request's words (`whole`). Checked
+    /// and answered here in one call, nothing between: the occurrence must be the one under
+    /// the key now, which a change in what an answer would allow renews; the words and offers
+    /// must be what the row was drawn from; the answer one the request offers once; and Allow
+    /// needs every word shown.
+    pub fn answer_shown(
+        &mut self,
+        listed: &str,
+        occurrence: u64,
+        allow: bool,
+        shown: u64,
+        ms: u64,
+        whole: bool,
+    ) -> cellix_wire::ListOutcome {
+        use cellix_wire::ListOutcome as Out;
+        // Off, no list's Allow is taken, from this window or any other (claude-1).
+        if allow && !row_allows() {
+            return Out::Refused;
+        }
+        let Some((key, with_request)) = self.taken_key(listed) else {
+            return Out::Changed;
+        };
+        let acp = self.acp_asking(key);
+        // An ACP ask is named with the ask it was, as `listed_key` gave it.
+        if acp.is_some() && !with_request {
+            return Out::Changed;
+        }
+        let live = occurrence != 0
+            && (self.inbox.items.iter()).any(|w| w.key == key && w.occurrence == occurrence);
+        if !live {
+            return Out::Changed;
+        }
+        let asked = self.list_asked(key);
+        if !asked.answers() {
+            return Out::Refused;
+        }
+        if asked.shown() != shown {
+            return Out::Changed;
+        }
+        if !(if allow {
+            asked.allow_once
+        } else {
+            asked.reject_once
+        }) {
+            return Out::Refused;
+        }
+        if ms < DIALOG_ARM.as_millis() as u64 {
+            return Out::TooSoon;
+        }
+        if allow && (!whole || asked.words.is_empty()) {
+            return Out::NotWhole;
+        }
+        match acp {
+            Some(index) => self.answer_acp(
+                index,
+                if allow {
+                    crate::acp::Answer::Allow
+                } else {
+                    crate::acp::Answer::Deny
+                },
+            ),
+            None => self.answer_consent(if allow { "Allow" } else { "Deny" }),
+        }
+        Out::Answered
     }
 
     /// Answers the card in front from its row in Notifications, as its own buttons do: only
@@ -21809,11 +22784,12 @@ impl App {
                         self.dock.front = Front::Session;
                         self.dock.focused = true;
                     }
-                    // Its tab has gone since: the list, and what can be started.
+                    // Its tab has gone since: the list, and what can be started, said so.
                     None => {
                         self.dock.open = true;
                         self.refresh_agents();
                         self.dock.show_list();
+                        self.say(crate::inbox::TAB_GONE);
                     }
                 }
             }
@@ -21924,6 +22900,7 @@ impl App {
             id: None,
             root: owner.root,
             root_id: owner.root_id,
+            root_lasting: owner.root_lasting,
             files,
             aside: self.kept_aside.clone(),
             active: (!self.editors.is_empty()).then(|| self.active()),
@@ -22139,6 +23116,10 @@ impl App {
         // Read, and what can't be kept put aside, under the lock a write takes, so no write
         // comes between (its 4). Without the lock nothing could be written anyway.
         let lock = crate::durable::lock(&file.with_extension("lock"));
+        // An approval comes back only with a copy proven this folder's: tabs from one that
+        // can't be may come back, and the approval is asked again (codex-106 on 7a7f1727, 5;
+        // claude-1's rule).
+        let mut approvals = false;
         // This process writes them only once it has read them, or put aside what it couldn't:
         // never over a copy it couldn't keep (Codex's recheck of #107, 3, 4 and 8).
         let loaded = match crate::durable::read(&file) {
@@ -22150,14 +23131,33 @@ impl App {
                 let loaded = KeptLoaded::parse(&bytes);
                 // Whose they are is read on its own: a copy whose other parts can't be read
                 // is still another folder's, and one that can't say is no one's to open here.
-                let theirs = !(loaded.owner.as_ref())
-                    .is_some_and(|owner| owner.of_workspace(self.workspace.root()));
-                if loaded.damaged || theirs {
-                    let why = if theirs { "other" } else { "unreadable" };
+                let root = self.workspace.root();
+                let owned = (loaded.owner.as_ref())
+                    .map_or(kept_ask::Owned::Theirs, |owner| owner.judge(root));
+                let theirs = owned == kept_ask::Owned::Theirs;
+                approvals = owned == kept_ask::Owned::Yes;
+                // One whose folder can't be proven the same is its own where its edited files
+                // are what the edits were made on; otherwise it goes aside, to be asked about,
+                // before anything is opened or written (#107, owner).
+                let unproven = matches!(owned, kept_ask::Owned::Unproven(_))
+                    && !kept_ask::Proof::of(root, loaded.records.iter().chain(&loaded.aside))
+                        .proves();
+                if loaded.damaged || theirs || unproven {
+                    let why = if theirs {
+                        "other"
+                    } else if unproven {
+                        "unproven"
+                    } else {
+                        "unreadable"
+                    };
                     let aside = (lock.as_ref())
                         .map_err(|e| io::Error::new(e.kind(), e.to_string()))
                         .and_then(|_| self.put_kept_aside(why));
                     match aside {
+                        // Asked about, or said on the line, as the folder opens.
+                        Ok(_) if unproven => {
+                            *self.kept_base.borrow_mut() = Some(KeptBase::default());
+                        }
                         Ok(aside) => {
                             *self.kept_base.borrow_mut() = Some(KeptBase::default());
                             notes.push(if theirs {
@@ -22185,7 +23185,7 @@ impl App {
                         }
                     }
                 }
-                if theirs {
+                if theirs || unproven {
                     None
                 } else {
                     if !loaded.damaged {
@@ -22229,8 +23229,12 @@ impl App {
             if default > 0 {
                 self.dock.splits.initial = Some(default);
             }
+            let ask = self.kept_waiting_at_open(&mut notes);
             if !notes.is_empty() {
                 self.say(notes.join(". "));
+            }
+            if ask {
+                self.ask_put_back_kept_at_open();
             }
             // Nothing kept of the last run: no tabs are opened, remote docs' included. Their
             // cached reviews stay, to be opened on purpose.
@@ -22247,7 +23251,7 @@ impl App {
         self.kept_maximized = state.pane.maximized;
         self.kept_session = state.pane.session;
         self.kept_names = state.pane.names;
-        self.team.always = state.agents_may_start;
+        self.team.always = state.agents_may_start && approvals;
         self.emoji_used = state
             .emoji
             .iter()
@@ -22324,8 +23328,12 @@ impl App {
                 set_aside.join(", ")
             ));
         }
+        let ask = self.kept_waiting_at_open(&mut notes);
         if !notes.is_empty() {
             self.say(notes.join(". "));
+        }
+        if ask {
+            self.ask_put_back_kept();
         }
         unsaved
     }
@@ -22415,14 +23423,14 @@ impl App {
     }
 
     /// A file just opened at `index` takes the edits kept aside for it, if there are any:
-    /// they began in it before it could be opened (6).
-    fn recover_aside(&mut self, index: usize) {
+    /// they began in it before it could be opened (6). Says whether it took them.
+    fn recover_aside(&mut self, index: usize) -> bool {
         if self.restoring || self.kept_aside.is_empty() {
-            return;
+            return false;
         }
         let root = self.workspace.root().to_path_buf();
         let Some(path) = self.editors.get(index).and_then(|e| e.buffer.path()) else {
-            return;
+            return false;
         };
         let path = path.to_path_buf();
         let found = self.kept_aside.iter().position(|record| {
@@ -22430,23 +23438,24 @@ impl App {
                 .is_some_and(|(file, _)| file.unsaved.is_some() && file.path_in(&root) == path)
         });
         let Some(found) = found else {
-            return;
+            return false;
         };
         let editor = &self.editors[index];
         // Only into the whole file: a part would make Undo lead back to that part alone.
         let whole = !editor.buffer.incomplete();
         if editor.pdf.is_some() || editor.buffer.read_only || editor.buffer.is_dirty() || !whole {
-            return;
+            return false;
         }
         let record = self.kept_aside.remove(found);
         let Some((file, _)) = KeptFile::read(&record) else {
-            return;
+            return false;
         };
         self.put_unsaved(index, &file);
         self.say(format!(
             "Unsaved edits to {} kept from before are back",
             file.path
         ));
+        true
     }
 
     /// Moves a `state.json` that couldn't all be read, or was another folder's, out of the
@@ -22455,12 +23464,8 @@ impl App {
     /// its reader holds.
     fn put_kept_aside(&self, why: &str) -> io::Result<PathBuf> {
         let file = self.state_file();
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let aside = file.with_file_name(format!("state.{why}-{nanos:x}.json"));
-        std::fs::rename(&file, &aside)?;
-        Ok(aside)
+        // Under a name nothing has: never over another copy (codex-106 on 7a7f1727, 6).
+        crate::durable::move_fresh(&file, &format!("state.{why}-"))
     }
 
     /// The documents with Track Changes on, kept beside the project's sessions so it stays as
@@ -22635,7 +23640,7 @@ impl App {
             }
             Some(Hit::UndoDiscard) => self.undo_discard(),
             Some(Hit::BranchFile(work, file)) => self.open_branch_work(work, file),
-            Some(Hit::Merge) => self.merge_branch_work(false),
+            Some(Hit::Merge) => self.merge_branch_work(false, agent_branch::Large::Unasked),
             Some(Hit::Discard) => self.ask_discard_branch_work(),
             Some(Hit::Waiting(index)) => self.open_waiting(index),
 
@@ -23305,8 +24310,11 @@ impl App {
         let Some(editor) = self.editors.get_mut(active) else {
             return;
         };
-        editor.asked_about = editor.buffer.disk();
-        let deleted = editor.asked_about == Some(cellix_core::OnDisk::Absent);
+        // The file as it's shown: what Overwrite answers for, and nothing later. Set once the
+        // question is up, so one not asked changes nothing a question up answers for.
+        let seen = editor.buffer.seen_disk();
+        let deleted = seen == Some(cellix_core::OnDisk::Absent);
+        let name = editor.title();
         let confirm = if deleted {
             Confirm {
                 title: format!("{} was deleted on disk", editor.title()),
@@ -23331,7 +24339,16 @@ impl App {
                 selected: 0,
             }
         };
-        self.put_question(confirm);
+        // Not asked, the file stays unsaved and its tab marked: Save asks again.
+        let unasked = format!(
+            "{name} isn't saved: it changed on disk, and another question is up. Save it again \
+             once that's answered"
+        );
+        if self.put_question_or(confirm, Some(unasked))
+            && let Some(editor) = self.editors.get_mut(active)
+        {
+            editor.asked_about = seen;
+        }
     }
 
     fn write_file(&mut self) {
@@ -23366,7 +24383,7 @@ impl App {
         if let Err(e) = &saved
             && cellix_core::ChangedOnDisk::of(e).is_some()
         {
-            editor.buffer.acknowledge_disk();
+            editor.buffer.see_disk();
             editor.conflict = true;
             self.confirm_conflict();
             return;
@@ -23480,6 +24497,12 @@ impl App {
     }
 
     fn mouse(&mut self, mouse: MouseEvent) {
+        // A drag of a card's bar ends as the button comes up, or as another press begins, where
+        // ever that is.
+        if self.view.drag == Drag::WellBar && matches!(mouse.kind, MouseKind::Left | MouseKind::Up)
+        {
+            self.view.drag = Drag::None;
+        }
         if self.agents_layout()
             && !self.overlay_is_open()
             && mouse.kind == MouseKind::Left
@@ -23606,8 +24629,14 @@ impl App {
             return;
         }
         // A press outside the drawer closes it, before the pane or anything under it takes
-        // the press.
-        if self.in_drawer()
+        // the press. Only a press: the release of one that answered a question over it came
+        // here once the question had gone, and put the drawer away too (#199).
+        let pressed = matches!(
+            mouse.kind,
+            MouseKind::Left | MouseKind::Right | MouseKind::Middle
+        );
+        if pressed
+            && self.in_drawer()
             && !self
                 .sidebar_frame()
                 .is_some_and(|area| area.contains(mouse.x, mouse.y))
@@ -23690,6 +24719,12 @@ impl App {
                 {
                     return;
                 }
+            }
+            // The line saying edits are kept aside asks about them.
+            let on_kept = (self.kept_line_at.get()).is_some_and(|(at, end)| x >= at && x < end);
+            if mouse.kind == MouseKind::Left && on_kept {
+                self.ask_put_back_kept();
+                return;
             }
             let on_branch = self
                 .status_branch()
@@ -24358,15 +25393,19 @@ impl App {
             .confirm_seen(&confirm)
             .map_or(Vec::new(), |(placed, _)| placed);
         let width = |cells: &String| cells.chars().count() as u16;
-        // Where it's painted, raised in its row as its row of buttons is.
-        let (lines, origin) = self.confirm_text(&confirm, CONFIRM_WIDTH.min(self.view.size.0));
-        let answers = Self::confirm_answers(&confirm);
-        let shown = Self::confirm_dialog(&confirm, (&lines, origin), &answers);
+        // Where it's painted, raised in its row as its row of buttons is, as this window
+        // shows it.
+        let withheld = self.confirm_in_view(&confirm);
+        let here = withheld.as_ref().unwrap_or(&confirm);
+        let (lines, origin) = self.confirm_text(here, CONFIRM_WIDTH.min(self.view.size.0));
+        let answers = Self::confirm_answers(here);
+        let shown = Self::confirm_dialog(here, (&lines, origin), &answers);
         let measure = &*self.view.measure;
         let (x, fine) = mouse.at();
         let on = (spots.iter())
             .find(|(_, c, bx, by)| {
-                let raise = dialog::button_raise(measure, self.screen(), &shown, *by);
+                let raise =
+                    dialog::button_raise(measure, self.confirm_screen(&confirm), &shown, *by);
                 on_large_button((*bx, *by), width(c), (x, fine + raise))
             })
             .map(|(i, ..)| *i)
@@ -24381,6 +25420,7 @@ impl App {
     }
 
     fn show_menu(&mut self, at: (u16, u16), items: Vec<MenuItem>) {
+        self.view.menu_row = None;
         let screen = Rect::new(0, 0, self.view.size.0, self.view.size.1);
         let items = crate::menu::for_client(items, self.client());
         let mut menu = Menu::new(at, items, &*self.view.measure, screen);
@@ -25105,6 +26145,7 @@ impl App {
                 Some(form) => self.give_from_form(form, to),
                 None => self.give(giving, to),
             },
+            MenuAction::LinkRole(stem, serial) => self.link_role(&stem, serial),
             MenuAction::TodoOwner(owner) => {
                 if let Some(form) = self.view.todo_under.as_mut() {
                     form.owner = owner;
@@ -25329,6 +26370,27 @@ impl App {
             MenuAction::CloseSession(tab) => {
                 if let Some(index) = self.session_now(tab) {
                     self.close_session_tab(index);
+                }
+            }
+            MenuAction::OpenAgent(tab) => {
+                if let Some(index) = self.session_now(tab) {
+                    self.open_agent_at(index);
+                }
+            }
+            MenuAction::OpenAgentInTab(tab) => {
+                if let Some(index) = self.session_now(tab) {
+                    self.dock.sessions[index].tabbed = true;
+                    self.open_agent_at(index);
+                }
+            }
+            MenuAction::SendToBackground(tab) => {
+                if let Some(index) = self.session_now(tab) {
+                    self.send_to_background(index);
+                }
+            }
+            MenuAction::StopSession(tab) => {
+                if let Some(index) = self.session_now(tab) {
+                    self.ask_stop_session(index);
                 }
             }
             MenuAction::PlaceSession(tab, g, side) => {
@@ -26836,13 +27898,14 @@ impl App {
             .borrow_mut()
             .begin(self.shown_on_ack, self.clock.now());
         grid.with_cells(self.view.measure.in_cells(), |grid| self.draw_all(grid));
-        // A card something drew over in this draw is hidden in it (`team::CardShown::check`).
+        self.finish_caret(grid);
+        // A card something drew over in this draw is hidden in it (`team::CardShown::check`):
+        // checked against the grid as it goes to the window, after everything drawn.
         {
             let draws = self.view.draws.borrow();
             self.view.consent_shown.borrow_mut().check(&draws, grid);
             self.view.ask_shown.borrow_mut().check(&draws, grid);
         }
-        self.finish_caret(grid);
     }
 
     fn draw_all(&self, grid: &mut Grid) {
@@ -26861,13 +27924,7 @@ impl App {
             self.draw_own_rail(grid);
             self.draw_dock(grid);
             self.draw_status(grid);
-            // A helper opened from the list is looked at here too: without it, its row's press
-            // opened peek and nothing showed it (to-do #128).
-            self.draw_peek(grid);
-            self.draw_consent(grid);
-            self.draw_tab_drag(grid);
-            self.draw_overlay(grid);
-            self.draw_tooltip(grid);
+            self.draw_above(grid);
             return;
         }
         let sheet = self.sheet_area();
@@ -26966,14 +28023,8 @@ impl App {
         if self.view.maximized == Some(Maximized::Pane) && self.dock.open {
             self.draw_sheet_edges(grid);
             self.draw_status(grid);
-            // The card asking whether an agent may start another stands in the pane, so it
-            // shows over the pane filling the window too: it was drawn only after this, and
-            // the agent waited on a card the person couldn't see until the pane was restored.
-            self.draw_consent(grid);
-            self.draw_tab_drag(grid);
             self.draw_pane_actions(grid);
-            self.draw_overlay(grid);
-            self.draw_tooltip(grid);
+            self.draw_above(grid);
             return;
         }
         // A drawer that covers the window leaves nothing of a page to draw: the page's own
@@ -26996,16 +28047,14 @@ impl App {
             self.draw_sheet_edges(grid);
             self.draw_status(grid);
             self.draw_pane_actions(grid);
-            self.draw_overlay(grid);
-            self.draw_tooltip(grid);
+            self.draw_above(grid);
             return;
         }
         if !page_hidden && (self.draw_compass_page(grid) || self.draw_setup_page(grid)) {
             self.draw_sheet_edges(grid);
             self.draw_status(grid);
             self.draw_pane_actions(grid);
-            self.draw_overlay(grid);
-            self.draw_tooltip(grid);
+            self.draw_above(grid);
             return;
         }
         if let Some(review) = self.review.as_ref().filter(|_| !page_hidden) {
@@ -27022,16 +28071,14 @@ impl App {
             self.draw_sheet_edges(grid);
             self.draw_status(grid);
             self.draw_pane_actions(grid);
-            self.draw_overlay(grid);
-            self.draw_tooltip(grid);
+            self.draw_above(grid);
             return;
         }
         if !page_hidden && self.draw_task_page(grid, theme) {
             self.draw_sheet_edges(grid);
             self.draw_status(grid);
             self.draw_pane_actions(grid);
-            self.draw_overlay(grid);
-            self.draw_tooltip(grid);
+            self.draw_above(grid);
             return;
         }
         if drawer_over_main {
@@ -27043,7 +28090,7 @@ impl App {
             // which kept their room, and left out, the tab stood 17 columns in after nothing
             // (0.39.2, the person's Desktop beside a browser).
             self.draw_actions(grid, true);
-            self.draw_overlay(grid);
+            self.draw_above(grid);
             return;
         }
         self.draw_tabs(grid);
@@ -27117,6 +28164,17 @@ impl App {
         self.draw_glance(grid);
         self.draw_side(grid);
         self.draw_signature(grid);
+        self.draw_pane_actions(grid);
+        self.draw_above(grid);
+    }
+
+    /// What stands over the window, whatever is laid out under it: the corner's card (the one
+    /// saying agents stop at logout, or an offer to install), a helper's screen in peek, a
+    /// team's question, a dragged tab's place, menus, questions and the palette, then the tip.
+    /// Every way `draw_all` goes ends here: the pane filling the window drew no peek, and the
+    /// person's press on a row opened nothing they could see; the agents layout had no corner
+    /// card, and a drawer over the page no peek, card or tip (#199).
+    fn draw_above(&self, grid: &mut Grid) {
         if self.offering_linger() {
             self.draw_linger(grid);
         } else {
@@ -27124,7 +28182,6 @@ impl App {
         }
         self.draw_peek(grid);
         self.draw_consent(grid);
-        self.draw_pane_actions(grid);
         self.draw_tab_drag(grid);
         self.draw_overlay(grid);
         self.draw_tooltip(grid);
@@ -27376,6 +28433,17 @@ impl App {
                 };
                 Some((name, self.view.size.0 as f32 - wide(name) - 0.5, 1.2))
             }
+            // A Ports row's stop square: under it, as the pane's tips stand, ending before the
+            // squares' column. Centred under it, the tip hid the next row's square; on the
+            // square's own row it was grown over the next row's words and slid onto the square
+            // (the ui-expert's review of #156).
+            Overlay::None if self.port_stop_at(x, y).is_some() => {
+                self.port_stop_at(x, y).map(|cell| {
+                    let name = cellix_components::ports::PortAction::Stop.label();
+                    let left = (cell.x as f32 - 0.3 - wide(name)).max(0.5);
+                    (name, left, cell.y as f32 + 1.2)
+                })
+            }
             Overlay::None if self.action_at(x, y).is_some() => {
                 let actions = self.pane_actions();
                 let found = actions.iter().find(|(cell, ..)| cell.contains(x, y));
@@ -27502,10 +28570,85 @@ impl App {
         let more = (said.len() - 1) as f32;
         let ((box_top, box_tall), line, raised) = self.tip_box(top, more, over_bar);
         let painted = grid.painted_so_far();
+        // A layer covers what's under it whole or clears it (#157). Where the foot would
+        // touch or cut the row's words or icons, the box takes them in, its words in the
+        // middle of the taller box; and where an edge would cut a name or touch one, it slides
+        // along, as far as keeps it over its control's middle, to the first place that doesn't.
+        let stand = |left: f32, widen: bool| -> (Bounds, f32, f32) {
+            let mut bounds = Bounds::cells(left, 0.0, tip_wide, 0.0);
+            let units = box_top.unwrap_or(0);
+            (bounds.y, bounds.h) = (units, box_tall as i32);
+            let mut grown = 0.0f32;
+            if let Some(bottom) = grid.foot_ink(&*self.view.measure, bounds, painted) {
+                let tall = bounds.h.max(bottom - bounds.y);
+                grown = (tall - bounds.h) as f32 / cellix_render::UNIT as f32;
+                bounds.h = tall;
+            }
+            // Where sliding can't clear a name it cuts, the box takes it in whole, 8 px of air
+            // inside each edge, its words in the middle of the wider box.
+            let mut words = left;
+            if widen {
+                let cell = self
+                    .view
+                    .measure
+                    .cell_pixels()
+                    .map_or(17.0, |(w, _)| w as f32);
+                if let Some((from, to)) = grid.names_span(&*self.view.measure, bounds, painted) {
+                    let (from, to) = (from / cell - 8.0 / cell, to / cell + 8.0 / cell);
+                    let (first, last) = (from.min(left), to.max(left + tip_wide));
+                    bounds = Bounds::cells(first, 0.0, last - first, 0.0);
+                    (bounds.y, bounds.h) = (
+                        units,
+                        box_tall as i32 + (grown * cellix_render::UNIT as f32) as i32,
+                    );
+                    words = first + (last - first - tip_wide) / 2.0;
+                }
+            }
+            (bounds, grown, words)
+        };
+        let (left, widen) = if box_top.is_some() {
+            let reach = (tip_wide / 2.0 - 1.0).max(0.0);
+            let width = f32::from(self.view.size.0);
+            let mut best = (
+                grid.words_hurt(&*self.view.measure, stand(left, false).0, painted),
+                0.0f32,
+            );
+            let mut step = 0.5f32;
+            while best.0 > 0 && step <= reach {
+                for by in [step, -step] {
+                    let at = left + by;
+                    let clear = at >= 0.5
+                        && at + tip_wide <= width - 0.5
+                        && measures::clear_of_lines(
+                            &lines,
+                            (at, at + tip_wide),
+                            &*self.view.measure,
+                        ) == 0;
+                    if !clear {
+                        continue;
+                    }
+                    let hurt = grid.words_hurt(&*self.view.measure, stand(at, false).0, painted);
+                    if hurt < best.0 {
+                        best = (hurt, by);
+                    }
+                }
+                step += 0.5;
+            }
+            // Slid only to a place that cuts or touches nothing; else it stays and widens.
+            if best.0 == 0 {
+                (left + best.1, false)
+            } else {
+                (left, true)
+            }
+        } else {
+            (left, false)
+        };
+        let mut grown = 0.0f32;
+        let mut words_at = left;
         let bounds = match box_top {
-            Some(units) => {
-                let mut bounds = Bounds::cells(left, 0.0, tip_wide, 0.0);
-                (bounds.y, bounds.h) = (units, box_tall as i32);
+            Some(_) => {
+                let (bounds, tall, words) = stand(left, widen);
+                (grown, words_at) = (tall, words);
                 self.cover_tip_corners(grid, (bounds, true), TIP_RADIUS);
                 grid.exact_popup(bounds, TIP_RADIUS, theme.popup, theme.popup_border);
                 bounds
@@ -27526,8 +28669,8 @@ impl App {
             grid.keep_to_rows(painted, 0, foot);
         }
         for (at, name) in said.into_iter().enumerate() {
-            let text_top = top + (TOOLTIP_HEIGHT - 1.0) / 2.0 + line * at as f32;
-            self.tip_words(grid, (left, text_top), (name, tip_wide), font);
+            let text_top = top + grown / 2.0 + (TOOLTIP_HEIGHT - 1.0) / 2.0 + line * at as f32;
+            self.tip_words(grid, (words_at, text_top), (name, tip_wide), font);
         }
         grid.tag_since(
             painted,
@@ -28332,10 +29475,7 @@ impl App {
     /// The prompt's bar, where a palette stands, its sides off the sheets' lines, and the line
     /// of its box: under the question, both on the text edge two columns in.
     fn prompt_area(&self) -> (Rect, Rect) {
-        let top = Palette::area(self.palette_screen());
-        let area = Rect::new(top.x, top.y, top.w, 2);
-        let line = Rect::new(area.x + 2, area.y + 1, area.w.saturating_sub(4), 1);
-        (area, line)
+        cellix_components::palette::prompt_area(self.palette_screen())
     }
 
     fn prompt_area_for(&self, prompt: &Prompt) -> (Rect, Rect) {
@@ -28370,8 +29510,7 @@ impl App {
     /// Asks in a floating box at the top, as VS Code's quick input does.
     fn draw_prompt(&self, grid: &mut Grid, prompt: &Prompt) {
         let (area, line) = self.prompt_area_for(prompt);
-        crate::palette::raised_bar(grid, area, &self.view.theme);
-        let parts = grid.painted_so_far();
+        let parts = cellix_components::palette::prompt_bar(grid, area, &self.view.theme);
         let base = Style {
             fg: self.view.theme.text.fg,
             bg: self.view.theme.popup,
@@ -28471,34 +29610,11 @@ impl App {
                 grid.label(x, buttons, "Enter to save", dim, right);
             }
         } else {
-            grid.label_at(
-                area.x as f32 + 2.0,
-                area.x + 2,
-                area.y,
-                &prompt.label,
-                dim,
-                area.right(),
-                90,
-            );
+            cellix_components::palette::prompt_label(grid, area, &prompt.label, &self.view.theme);
         }
         let field = self.prompt_field(prompt);
-        input(grid, line, &field, &*self.view.measure, &self.view.theme);
-        // Raised so its box's foot is as far from the bar's as the question's capitals are
-        // from its top: it stood 10 px from the foot and 19 from the top. The caret goes up
-        // with them.
-        if let (Some((caps, _)), Some((_, row))) = (
-            measures::words_in_row(&*self.view.measure),
-            self.view.measure.cell_pixels(),
-        ) {
-            let row = row as f32;
-            let line = row / self.view.measure.row_air().max(1.0);
-            let (_, foot) = cellix_render::button_in_row(row, line);
-            let lift = ((caps - (row - foot)) / 2.0).max(0.0) / row;
-            grid.lift_since(parts, lift);
-            if let Some(caret) = grid.caret.as_mut() {
-                caret.y -= cellix_render::units(lift);
-            }
-        }
+        let look = (&*self.view.measure, &self.view.theme);
+        cellix_components::palette::prompt_field(grid, line, &field, parts, look);
     }
 
     /// The top of an icon's row, which can fall half way down a cell. The views stack from
@@ -30986,6 +32102,7 @@ impl App {
     }
 
     fn draw_status_row(&self, grid: &mut Grid) {
+        self.kept_line_at.set(None);
         let y = self.view.size.1.saturating_sub(1);
         let width = self.view.size.0;
         let bar = self.view.theme.status;
@@ -31332,86 +32449,33 @@ impl App {
                 .view
                 .hover
                 .is_some_and(|h| h.1 == y && h.0 >= at && h.0 < end);
-            // Round the mark and the name as they're drawn, with the same air after the
-            // name as before the mark: by the cells, a short name left three times as
-            // much at its end, and with half the pad before the mark it had 5 px there
-            // against 12 after the name.
-            let room = f32::from(end.saturating_sub(at + 2));
-            let name = self.view.measure.width(branch, status_font).min(room);
-            let (from, to) = self.foot_chip();
-            let left = at as f32 - STATUS_PAD;
-            // The mark's ink starts a little in from its place: as much air after the name.
-            let right = at as f32 + 1.95 + name + STATUS_PAD + BRANCH_MARK_BEARING;
-            let chip = Bounds::cells(left, y as f32 + from, right - left, to - from);
-            if let Some(fill) = self.status_fill(hovered, false) {
-                grid.panel(chip, 22, Some(fill), None);
-            }
-            let color = if hovered {
-                self.view.theme.text.fg
-            } else {
-                bar.fg
-            };
-            let shown = Style { fg: color, ..bar };
-            grid.glyph(at as f32, y, Icon::Git, color, "⎇", bar);
-            // The bar's icons' size, in the middle of its chip, as the bell's: at a glyph's
-            // own size it stood 4 px from the chip's top in Desktop.
-            let icon = status_icon(self.view.measure.as_ref());
-            let level = y as f32 + (from + to) / 2.0;
-            if let Some(Paint::Icon { bounds, .. }) = grid.paint.last_mut() {
-                let unit = cellix_render::UNIT as f32;
-                let middle = (bounds.x as f32 + bounds.w as f32 / 2.0) / unit;
-                *bounds = Bounds::cells(middle - icon, level - icon / 2.0, icon * 2.0, icon);
-            }
-            grid.label_at(at as f32 + 1.95, at + 2, y, branch, shown, end, 90);
+            let fill = self.status_fill(hovered, false);
+            let look = (
+                &self.view.theme,
+                self.view.measure.as_ref(),
+                self.one_row_foot(),
+            );
+            let shown = (branch.as_str(), hovered, fill);
+            let chip = cellix_components::foot::draw_branch(grid, (at, end), y, shown, look);
             item(grid, first, chip, branch);
         }
         let mut x = start;
-        let problem_font = Font {
-            size: PROBLEM_MARK,
-            ..Font::default()
-        };
         if let Some(problems) = &problems {
             let first = grid.painted_so_far();
-            // Round the mark and the count as they're drawn. By the cells the chip
-            // began on the mark's own edge and ran well past the count.
-            let chip = self.status_problems().map(|(at, end)| {
-                let count = problems.trim().trim_start_matches(['⊗', '⚠']).trim();
-                let wide = self.view.measure.width(count_mark, problem_font)
-                    + 0.4
-                    + self.view.measure.width(count, status_font);
-                let (from, to) = self.foot_chip();
-                let left = at as f32 - STATUS_PAD;
-                let chip = Bounds::cells(left, y as f32 + from, wide + STATUS_PAD * 2.0, to - from);
-                let hovered = (self.view.hover).is_some_and(|h| h.1 == y && h.0 >= at && h.0 < end);
-                if let Some(fill) = self.status_fill(hovered, false) {
-                    grid.panel(chip, 22, Some(fill), None);
-                }
-                chip
-            });
-            // The mark at the size of the bar's other marks, and the count at its words'.
-            // Both were at full size, the one thing in the bar that was.
             let count = problems.trim().trim_start_matches(['⊗', '⚠']).trim();
-            let mark_colour = if errors > 0 {
-                self.view.theme.deleted()
-            } else {
-                self.view.theme.warning()
-            };
-            let mark_style = Style {
-                fg: mark_colour,
-                ..bar
-            };
-            let mark = self.view.measure.width(count_mark, problem_font);
-            grid.label_at(
-                x as f32,
-                x,
-                y,
-                count_mark,
-                mark_style,
-                right_x,
-                PROBLEM_MARK,
+            let spot = self.status_problems().map(|(at, end)| {
+                let hovered = (self.view.hover).is_some_and(|h| h.1 == y && h.0 >= at && h.0 < end);
+                ((at, end), self.status_fill(hovered, false))
+            });
+            let look = (
+                &self.view.theme,
+                self.view.measure.as_ref(),
+                self.one_row_foot(),
             );
-            let after = format!("{count}  ");
-            x = grid.label_at(x as f32 + mark + 0.4, x + 2, y, &after, bar, right_x, 90);
+            let shown = (count, errors > 0);
+            let (after, chip) =
+                cellix_components::foot::draw_problems(grid, (x, y, right_x), shown, spot, look);
+            x = after;
             if let Some(chip) = chip {
                 item(grid, first, chip, "Problems");
             }
@@ -31470,6 +32534,12 @@ impl App {
         let note = elsewhere
             .first()
             .is_some_and(|said| std::ptr::eq(said.as_str(), left));
+        // The line saying edits are kept aside ends in what a press there does, in the accent.
+        let kept = left == message.as_str() && self.kept_line_shown(left);
+        let accent = Style {
+            fg: self.view.theme.accent,
+            ..said
+        };
         if self.view.measure.in_cells() {
             // Cut at a word with an ellipsis where the room runs out, as painted words are,
             // never mid-word with Compass's item standing at the cut.
@@ -31483,19 +32553,78 @@ impl App {
                 cut_at_word(left, room)
             };
             grid.label_at(x as f32, x, y, &left, said, limit, 90);
+            if let Some(before) = left.strip_suffix(kept_ask::PUT_BACK).filter(|_| kept) {
+                let at = x + unicode_width::UnicodeWidthStr::width(before) as u16;
+                grid.label_at(f32::from(at), at, y, kept_ask::PUT_BACK, accent, limit, 90);
+            }
         } else {
             let details = if right.is_empty() {
                 0.0
             } else {
                 self.view.measure.width(&right, status_font) + STATUS_GAP
             };
-            let edge = right_edge - details;
+            let mut edge = right_edge - details;
             let from = f32::from(x) - sooner;
             let measure = &*self.view.measure;
+            // The browser's own action, the words after its status's last " · " (Cancel, Take
+            // over, Site access), stands on a quiet chip of the foot's height in the words'
+            // colour, a step further off under the pointer, and the chip is what presses: in
+            // one accent with the status, nothing said which words a press takes (#190, A on
+            // the canvas). Where the emulation has words of its own after it, as before.
+            #[cfg(unix)]
+            let action = browser
+                .filter(|_| self.terminal_emulation_cells() == 0)
+                .and_then(|status| status.rsplit_once(" · "));
+            #[cfg(not(unix))]
+            let action: Option<(&str, &str)> = None;
+            let action = action.filter(|(words, action)| {
+                let chip = measure.width(action, status_font) + STATUS_PAD * 3.0;
+                measure.width(words, status_font) + chip <= edge - from
+            });
+            let left = if let Some((words, action)) = action {
+                let wide = measure.width(action, status_font);
+                let right =
+                    edge.min(from + measure.width(words, status_font) + STATUS_PAD * 3.0 + wide);
+                let left = right - wide - STATUS_PAD * 2.0;
+                // The foot's own chip height, one row or two, as the chips beside it have:
+                // the two rows' stood 3 px over them on a foot of one (ui-expert, #190).
+                let (top, bottom) = self.foot_chip();
+                let chip = Bounds::cells(left, y as f32 + top, right - left, bottom - top);
+                let cells = (
+                    left.floor().max(0.0) as u16,
+                    (right.ceil() as u16).min(limit),
+                );
+                self.view.status_browser.set(Some(cells));
+                let hovered =
+                    (self.view.hover).is_some_and(|h| h.1 == y && h.0 >= cells.0 && h.0 < cells.1);
+                let first = grid.painted_so_far();
+                let fill = self
+                    .view
+                    .theme
+                    .secondary(bar.bg, hovered && !self.view.desktop);
+                grid.panel(chip, 22, Some(fill), None);
+                grid.text_run(
+                    (left + STATUS_PAD, f32::from(y)),
+                    right,
+                    action,
+                    (self.view.theme.text.fg, false),
+                    status_font,
+                );
+                item(grid, first, chip, action);
+                edge = left - STATUS_PAD;
+                words
+            } else {
+                left
+            };
             let left = if note {
                 let fits =
                     (elsewhere.iter()).find(|said| measure.width(said, status_font) <= edge - from);
                 fits.cloned().unwrap_or_default()
+            } else if action.is_some() {
+                // The chip stands where the words end, as they were measured to fit: cut
+                // again by a room worked out from that same width, they lost their last
+                // letters to a rounding ("Connecting to the brows… · Cancel").
+                left.to_string()
             } else {
                 crate::source::clip_as(left, edge - from, status_font, measure)
             };
@@ -31503,15 +32632,40 @@ impl App {
                 painted: true,
                 ..said
             };
-            grid.put_str(x, y, &left, style, limit);
-            grid.text_run(
-                (from, f32::from(y)),
-                edge,
-                &left,
-                (said.fg, false),
-                status_font,
-            );
+            // The cells keep the whole status, its action too, so the screen's text says it.
+            let end = grid.put_str(x, y, &left, style, limit);
+            if let Some((_, action)) = action {
+                grid.put_str(end, y, &format!(" · {action}"), style, limit);
+            }
+            match left.strip_suffix(kept_ask::PUT_BACK).filter(|_| kept) {
+                Some(before) => {
+                    grid.text_run(
+                        (from, f32::from(y)),
+                        edge,
+                        before,
+                        (said.fg, false),
+                        status_font,
+                    );
+                    let at = from + measure.width(before, status_font);
+                    let words = kept_ask::PUT_BACK;
+                    grid.text_run(
+                        (at, f32::from(y)),
+                        edge,
+                        words,
+                        (accent.fg, false),
+                        status_font,
+                    );
+                }
+                None => grid.text_run(
+                    (from, f32::from(y)),
+                    edge,
+                    &left,
+                    (said.fg, false),
+                    status_font,
+                ),
+            }
         }
+        self.kept_line_at.set(kept.then_some((x, limit.max(x + 1))));
         let first = grid.painted_so_far();
         self.draw_status_details(
             grid,
@@ -31555,9 +32709,12 @@ impl App {
                 grid,
                 cell,
                 self.status_fill(hovered, false).is_some(),
-                (&self.view.theme, self.view.measure.as_ref()),
+                (
+                    &self.view.theme,
+                    self.view.measure.as_ref(),
+                    self.one_row_foot(),
+                ),
                 placed,
-                self.one_row_foot(),
             );
             item(grid, start, chip, "Quit");
         }
@@ -31689,107 +32846,19 @@ impl App {
     /// The bell at the right end of the status bar, as VS Code has it, with how much waits in
     /// every workspace. It lights while something waits and the inbox isn't showing.
     fn draw_status_bell(&self, grid: &mut Grid, (at, end): (u16, u16), y: u16) -> Bounds {
-        let theme = &self.view.theme;
-        let bar = theme.status;
-        let rows = self.inbox_listed();
-        let count = crate::inbox::count(&rows);
-        let showing = self.view.above.get() == Some(crate::above::Tab::Notifications);
         let hovered = self
             .view
             .hover
             .is_some_and(|h| h.1 == y && h.0 >= at && h.0 < end);
-        // The bell about as tall as the status text's capitals, centred in its chip, which
-        // keeps 8 px clear of the edge above the status bar.
-        // Columns its chip reaches either side of the bell's middle.
-        let icon = status_icon(self.view.measure.as_ref());
-        let side = icon + STATUS_PAD;
-        // Where there are pixels, as the bar's items at its end are placed.
+        let bell = self.bell_shown();
+        let fill = self.status_fill(hovered, bell.showing);
         let placed = self.end_items().and_then(|e| e.bell);
-        let air = crate::measures::columns(crate::measures::LINE_AIR, self.view.measure.as_ref());
-        let middle = match (placed, air) {
-            (Some((from, _)), Some(air)) => from + air + self.icon_half(),
-            _ => at as f32 + f32::from(BELL_WIDTH) - side,
-        };
-        let (top, bottom) = status_end::item_chip(self.view.measure.as_ref(), self.one_row_foot());
-        let level = y as f32 + (top + bottom) / 2.0;
-        let font = Font {
-            size: 90,
-            ..Font::default()
-        };
-        let digits = (count > 0).then(|| count.to_string());
-        // Red as soon as anything needs the person, yellow while all that waits is news.
-        let lit = crate::inbox::bell_colour(&rows, theme).filter(|_| !showing);
-        let dotted = lit == Some(theme.attention);
-        // Columns to a row's height in the words' lines, as an icon's square is sized.
-        let across = self.view.measure.cell_pixels().map_or(2.0, |(wide, tall)| {
-            tall as f32 / self.view.measure.row_air().max(1.0) / wide.max(1) as f32
-        });
-        // A pixel across and down, in columns and rows; nothing on the cell tier.
-        let (px, py) = self
-            .view
-            .measure
-            .cell_pixels()
-            .map_or((0.0, 0.0), |(wide, tall)| {
-                (1.0 / wide.max(1) as f32, 1.0 / tall.max(1) as f32)
-            });
-        // On the bell's top right corner: 3 px further in and lower, its ring cut the bell's
-        // right shoulder away and left its wall standing under the dot as an "i" (#126's
-        // review, 146-bell-needs-you).
-        let dot_x = middle + icon * 0.6 + 3.0 * px;
-        // 8 px clear of the bell's ink, which ends most of the way to the edge of its square
-        // (it stood 7 px off, 145-bell-news), and with the dot, of the dot's ink, which it
-        // stood 7 px from (#131's review). A pixel over each, so placing it on the grid's
-        // units can't take it under; on cells, a third of a column.
-        let count_at = self.bell_count_at(middle, dotted);
-        // Round the bell and its count, with air on every side of them.
-        let right = digits.as_ref().map_or(middle + side, |d| {
-            count_at + self.view.measure.width(d, font) + STATUS_PAD
-        });
-        let left = middle - side;
-        let (left, right) = placed.unwrap_or((left, right));
-        let chip = Bounds::cells(left, y as f32 + top, right - left, bottom - top);
-        let fill = self.status_fill(hovered, showing);
-        if let Some(fill) = fill {
-            grid.panel(chip, 22, Some(fill), None);
-        }
-        let color = if let Some(lit) = lit {
-            lit
-        } else if hovered || showing {
-            theme.text.fg
-        } else {
-            bar.fg
-        };
-        let style = Style { fg: color, ..bar };
-        // On cells the bell takes the colour as its count does.
-        grid.glyph(at as f32, y, Icon::Bell, color, "◬", style);
-        if let Some(Paint::Icon { bounds, .. }) = grid.paint.last_mut() {
-            *bounds = Bounds::cells(middle - icon, level - icon / 2.0, icon * 2.0, icon);
-        }
-        // What needs the person has a dot on the bell, as VS Code's bell-dot has, so the two
-        // states differ in shape and not only in colour: in the light theme the amber and the
-        // peach were near each other's lightness (0.25.0's review). It's cut out of the bell
-        // by a ring of the bar's own colour.
-        // The ring is the chip's own ground where the chip is filled.
-        if dotted {
-            let ground = fill.unwrap_or(bar.bg);
-            // The ring 1.5 px wide, so the shoulder's curve stays; a twentieth of a row on cells.
-            let ring = if py > 0.0 { 3.0 * py } else { 0.1 };
-            for (size, fill) in [(BELL_DOT + ring, ground), (BELL_DOT, theme.attention)] {
-                let x = dot_x - size * across / 2.0;
-                let y = level - icon * 0.28 - 3.0 * py - size / 2.0;
-                let dot = Bounds::cells(x, y, size * across, size);
-                grid.panel(dot, (size * 50.0) as u8, Some(fill), None);
-            }
-        }
-        if let Some(digits) = digits {
-            let painted = grid.paint.len();
-            grid.label_at(count_at, at + 2, y, &digits, style, end, 90);
-            // Level with the bell, in the chip.
-            if grid.paint.len() > painted {
-                grid.drop_last(level - (y as f32 + 0.5));
-            }
-        }
-        chip
+        let look = (
+            &self.view.theme,
+            self.view.measure.as_ref(),
+            self.one_row_foot(),
+        );
+        cellix_components::foot::draw_bell(grid, (at, end), y, (&bell, placed, hovered, fill), look)
     }
 
     /// The name of the icon in the status bar under (`x`, `y`), with the columns it spans.
@@ -31938,27 +33007,11 @@ impl App {
     /// and in the accent while the page is open, and the gear where there are no pictures.
     fn draw_status_settings(&self, grid: &mut Grid, (at, end): (u16, u16), y: u16) -> Bounds {
         let theme = &self.view.theme;
-        let bar = theme.status;
         let hovered = self
             .view
             .hover
             .is_some_and(|h| h.1 == y && h.0 >= at && h.0 < end);
         let showing = self.settings_page.is_some();
-        let icon = status_icon(self.view.measure.as_ref());
-        let side = icon + STATUS_PAD;
-        // Where there are pixels, as the bar's items at its end are placed.
-        let placed = self.end_items().and_then(|e| e.settings);
-        let (left, right) = placed.unwrap_or_else(|| {
-            let middle = at as f32 + f32::from(SETTINGS_WIDTH) - side;
-            (middle - side, middle + side)
-        });
-        let middle = (left + right) / 2.0;
-        let (top, bottom) = status_end::item_chip(self.view.measure.as_ref(), self.one_row_foot());
-        let level = y as f32 + (top + bottom) / 2.0;
-        let chip = Bounds::cells(left, y as f32 + top, right - left, bottom - top);
-        if let Some(fill) = self.status_fill(hovered, showing) {
-            grid.panel(chip, 22, Some(fill), None);
-        }
         // Open, the sliders are in the accent: in the light theme the words' colour is
         // the bar's own grey, and the tint under it is faint, so lit read as unlit (the
         // review of Settings on the foot).
@@ -31967,21 +33020,20 @@ impl App {
         } else if hovered {
             theme.text.fg
         } else {
-            bar.fg
+            theme.status.fg
         };
-        let style = Style { fg: color, ..bar };
-        grid.glyph(
-            at as f32 + 1.0,
-            y,
-            Icon::Settings,
+        let item = cellix_components::foot::IconItem {
+            icon: Icon::Settings,
+            fallback: SETTINGS_MARK,
+            cell_x: 1.0,
+            width: SETTINGS_WIDTH,
+            placed: self.end_items().and_then(|e| e.settings),
+            fill: self.status_fill(hovered, showing),
             color,
-            SETTINGS_MARK,
-            style,
-        );
-        if let Some(Paint::Icon { bounds, .. }) = grid.paint.last_mut() {
-            *bounds = Bounds::cells(middle - icon, level - icon / 2.0, icon * 2.0, icon);
-        }
-        chip
+            cell_colored: true,
+        };
+        let look = (theme, self.view.measure.as_ref(), self.one_row_foot());
+        cellix_components::foot::draw_icon_item(grid, (at, end), y, &item, look)
     }
 
     /// Where the count of problems sits in the status bar, as (start, end) columns.
@@ -31996,11 +33048,13 @@ impl App {
             .flatten()
             .filter(|item| item.severity == 1)
             .count();
-        let mark = if errors > 0 { "⊗" } else { "⚠" };
         let at = self
             .status_branch()
             .map_or(self.status_start(), |(_, end)| end + 1);
-        Some((at, at + format!("{mark} {count}  ").chars().count() as u16))
+        Some(cellix_components::foot::problems_spot(
+            at,
+            (count, errors > 0),
+        ))
     }
 
     /// The pointer for what's under it: a hand for what can be pressed, a bar for text.
@@ -32117,19 +33171,12 @@ impl App {
     /// Where the branch sits in the status bar, as (start, end) columns.
     fn status_branch(&self) -> Option<(u16, u16)> {
         let branch = self.branch.as_ref()?;
-        let at = self.status_start();
-        // To its chip's end as measured, so what follows starts the same way after any name:
-        // by its letters, the hints stood 85 px after "mainline" and 28 after a long branch
-        // (the ui-expert's review of to-do 121).
-        if self.view.measure.in_cells() {
-            // A column a letter, as drawn: the mark, a space, the name and a space.
-            let name = branch.chars().count() as u16;
-            return Some((at, at + 2 + name.min(STATUS_BRANCH_WIDTH) + 1));
-        }
-        let name = self.view.measure.width(branch, STATUS_FONT);
-        let room = f32::from(STATUS_BRANCH_WIDTH);
-        let chip = 1.95 + name.min(room) + STATUS_PAD + BRANCH_MARK_BEARING;
-        Some((at, at + chip.ceil() as u16 + 1))
+        let measure = self.view.measure.as_ref();
+        Some(cellix_components::foot::branch_spot(
+            self.status_start(),
+            branch,
+            measure,
+        ))
     }
 
     /// How many columns the status bar's `words` take as they're drawn: painted, their
@@ -32255,6 +33302,14 @@ impl App {
         self.view.rest.map(|rest| rest.2).hash(&mut mark);
         self.view.hover_info.is_some().hash(&mut mark);
         self.dialog_dimmed().hash(&mut mark);
+        // A card's rows read since it was drawn, in this window or one not in front: drawn
+        // again, its count and Allow catch up (codex-106 on fb4f7872, 4).
+        let look = (self.clock.now(), self.dialog_arm);
+        let views = std::iter::once(&self.view).chain(self.views.parked_views());
+        views
+            .map(|view| (view.ask_shown.borrow_mut()).reads_waiting(&view.draws.borrow(), look))
+            .collect::<Vec<_>>()
+            .hash(&mut mark);
         std::mem::discriminant(&self.view.overlay).hash(&mut mark);
         self.dock.pan_hint.is_some().hash(&mut mark);
         (self.dock.problems, self.dock.log.len()).hash(&mut mark);
@@ -32505,6 +33560,10 @@ struct Kept {
     root: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     root_id: Option<(u64, u64)>,
+    /// What lasts of that folder across a restart, where it can be read: a disk given another
+    /// number by a restart still names it (#107, with #163's identity). None from before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    root_lasting: Option<kept_ask::FolderLasting>,
     #[serde(default)]
     files: Vec<KeptFile>,
     /// Records of files whose edits couldn't be put back in their own tab, as they were
@@ -32528,14 +33587,15 @@ struct Kept {
 }
 
 impl Kept {
-    /// Whether these were kept for `root` as it is now: the same folder by name and on disk.
+    /// Whether these may be `root`'s as it is now: not another folder's, by name or on disk.
     #[cfg(test)]
     fn of_workspace(&self, root: &Path) -> bool {
-        KeptOwner {
+        let owner = KeptOwner {
             root: self.root.clone(),
             root_id: self.root_id,
-        }
-        .of_workspace(root)
+            root_lasting: self.root_lasting.clone(),
+        };
+        owner.judge(root) != kept_ask::Owned::Theirs
     }
 }
 
@@ -32544,17 +33604,10 @@ impl Kept {
 struct KeptOwner {
     root: Option<String>,
     root_id: Option<(u64, u64)>,
+    root_lasting: Option<kept_ask::FolderLasting>,
 }
 
 impl KeptOwner {
-    /// `root` as it is now.
-    fn of(root: &Path) -> Self {
-        Self {
-            root: Some(root.to_string_lossy().into_owned()),
-            root_id: folder_identity(root),
-        }
-    }
-
     /// Who a kept copy says it's for, read from it alone: None if that can't be read, which
     /// no folder takes for its own (Codex's third look at #107, 5).
     fn read(whole: &serde_json::Map<String, serde_json::Value>) -> Option<Self> {
@@ -32567,17 +33620,12 @@ impl KeptOwner {
             None | Some(serde_json::Value::Null) => None,
             Some(id) => Some(serde_json::from_value(id.clone()).ok()?),
         };
-        Some(Self { root, root_id })
-    }
-
-    /// Whether these are `root` as it is now: the same folder by name, as it's written, and
-    /// on disk. None of either from before they were said.
-    fn of_workspace(&self, root: &Path) -> bool {
-        let named = (self.root.as_deref()).is_none_or(|kept| kept == root.to_string_lossy());
-        let same = self
-            .root_id
-            .is_none_or(|kept| folder_identity(root) == Some(kept));
-        named && same
+        let root_lasting = Self::read_lasting(whole)?;
+        Some(Self {
+            root,
+            root_id,
+            root_lasting,
+        })
     }
 }
 
@@ -32809,10 +33857,18 @@ fn token_of(scope: &StopScope) -> String {
         what(&mut hash);
         hash.finish()
     };
-    let ends = hash(&|h| scope.ends().hash(h));
     let elsewhere = hash(&|h| (scope.windows.1, &scope.named).hash(h));
     let mark = if scope.known() { "" } else { "?" };
-    format!("{mark}{ends:016x}{elsewhere:016x}")
+    format!("{mark}{}{elsewhere:016x}", ends_of(scope))
+}
+
+/// The part of `scope`'s token that's always known: what runs, this server's other windows,
+/// and which server it is.
+fn ends_of(scope: &StopScope) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    scope.ends().hash(&mut hash);
+    format!("{:016x}", hash.finish())
 }
 
 /// What reads the windows showing the workspace in this process: the server's route.
@@ -33008,6 +34064,24 @@ fn disk_hash(path: &Path) -> Option<u64> {
 /// A button on the card of a session that stopped without finishing, and what it does.
 type Offer = (&'static str, Revive);
 
+/// When a record was last seen running, as its card and question say it: "at 09:41" today,
+/// which stays true, unlike "just now"; how long ago on an earlier day.
+fn seen_at(at: std::time::SystemTime) -> String {
+    match serving::clock_at(at) {
+        Some((clock, true)) => format!("at {clock}"),
+        _ => crate::context::ago(at),
+    }
+}
+
+/// What a session's word of what resumes it says (`App::resume_word`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Word {
+    Resumes,
+    Not,
+    /// It's there, but can't be read now.
+    Unread,
+}
+
 /// What the card on a session that stopped without finishing offers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Revive {
@@ -33051,31 +34125,73 @@ fn and_list<'a>(names: impl Iterator<Item = &'a str>) -> String {
     }
 }
 
-pub(crate) fn machine_name() -> String {
-    // Only a label, never a path or an account, whatever the setting says (#108).
-    if let Some(named) = std::env::var("CELLIX_MACHINE")
-        .ok()
-        .and_then(|n| cellix_wire::machine_label(&n))
-    {
-        return named;
+#[cfg(test)]
+thread_local! {
+    /// What a test on this thread says the machine's names are, as the system would give them,
+    /// before any check: CELLIX_MACHINE, the host's name, COMPUTERNAME.
+    pub(crate) static NAMES_FOR_TEST: std::cell::RefCell<Option<[Option<String>; 3]>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The machine's names as given, unchecked: CELLIX_MACHINE, the host's name, COMPUTERNAME.
+fn machine_names() -> [Option<String>; 3] {
+    #[cfg(test)]
+    if let Some(names) = NAMES_FOR_TEST.with(|names| names.borrow().clone()) {
+        return names;
     }
     #[cfg(unix)]
-    {
+    let host = {
         let mut buffer = [0u8; 256];
         // SAFETY: the buffer is as long as it says, and the name is cut at its first zero.
         let ok = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) } == 0;
-        if ok {
+        ok.then(|| {
             let end = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
-            let name = String::from_utf8_lossy(&buffer[..end]);
-            if let Some(short) = name.split('.').next().and_then(cellix_wire::machine_label) {
-                return short;
-            }
-        }
-    }
-    std::env::var("COMPUTERNAME")
-        .ok()
-        .and_then(|n| cellix_wire::machine_label(&n))
+            String::from_utf8_lossy(&buffer[..end]).into_owned()
+        })
+    };
+    #[cfg(not(unix))]
+    let host = None;
+    [
+        std::env::var("CELLIX_MACHINE").ok(),
+        host,
+        std::env::var("COMPUTERNAME").ok(),
+    ]
+}
+
+pub(crate) fn machine_name() -> String {
+    let [named, host, computer] = machine_names();
+    // Only a label, never a path or an account, whatever the setting says (#108).
+    (named.as_deref().and_then(cellix_wire::machine_label))
+        .or_else(|| {
+            (host.as_deref())
+                .and_then(|host| host.split('.').next())
+                .and_then(cellix_wire::machine_label)
+        })
+        .or_else(|| computer.as_deref().and_then(cellix_wire::machine_label))
         .unwrap_or_else(|| "this machine".to_string())
+}
+
+/// The machine as a permission card names it, where it must: CELLIX_MACHINE where it's a
+/// label, else the host's name whole, else COMPUTERNAME, each made safe (no control or bidi
+/// characters) and of any length, as the card wraps it. None where none is usable: "this
+/// machine" may never stand in for a host it couldn't name (codex-106 on 8b901672; claude-1).
+pub(crate) fn card_machine() -> Option<String> {
+    let [named, host, computer] = machine_names();
+    let safe = |raw: &str| {
+        let kept: String = (raw.chars())
+            .filter(|c| {
+                !c.is_control()
+                    && !matches!(c, '\u{200e}' | '\u{200f}' | '\u{061c}')
+                    && !('\u{202a}'..='\u{202e}').contains(c)
+                    && !('\u{2066}'..='\u{2069}').contains(c)
+            })
+            .collect();
+        let kept = kept.trim();
+        (!kept.is_empty()).then(|| kept.to_string())
+    };
+    (named.as_deref().and_then(cellix_wire::machine_label))
+        .or_else(|| host.as_deref().and_then(safe))
+        .or_else(|| computer.as_deref().and_then(safe))
 }
 /// The word being typed before `head`, and where it starts.
 fn typed_word_at(editor: &Editor, head: usize) -> (String, usize) {
@@ -33107,6 +34223,8 @@ mod acp_tests;
 mod agent_branch_tests;
 #[cfg(test)]
 mod agent_name_tests;
+#[cfg(test)]
+mod agent_rows_tests;
 #[cfg(test)]
 mod agent_tab_tests;
 #[cfg(test)]
@@ -33178,6 +34296,8 @@ mod remote_tests;
 mod reply_tests;
 #[cfg(test)]
 mod report_tests;
+#[cfg(all(test, unix))]
+mod role_link_tests;
 #[cfg(test)]
 mod select_tests;
 #[cfg(test)]
@@ -37116,7 +38236,13 @@ mod tests {
             asks_color, theme.popup_dim,
             "what it asks in the dialog's grey"
         );
-        assert_eq!(asks - origin, units(2.0), "a row of space under the origin");
+        // Half a row of space under the origin where a row has room, a paragraph's break
+        // (#190); it was a whole row, 85 px.
+        assert_eq!(
+            asks - origin,
+            units(1.5),
+            "half a row of space under the origin"
+        );
         let (first, _) = text_at(&grid, "Allow once");
         let (second, _) = text_at(&grid, "Always allow");
         assert!(
@@ -37205,6 +38331,61 @@ mod tests {
         );
     }
 
+    /// The browser's question stands in the browser's pane, under its header, so the tab it's
+    /// about stays in view: across the window's middle it covered a short pane's header and
+    /// its tab, with the pane's icon 5 px from its edge (#190).
+    #[cfg(unix)]
+    #[test]
+    fn a_sites_question_stands_under_its_panes_header() {
+        use browser_actions::terminal::Decision;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir(&root).unwrap();
+        let mut app = App::new(root.clone(), (64, 40));
+        app.host_program = None;
+        app.set_measure(Rc::new(
+            cellix_render::FontMeasure::new(17, 50).with_type_row(36),
+        ));
+        let argv = vec!["sleep".to_string(), "30".to_string()];
+        app.spawn_session(BROWSER, &argv, &[], &root, None).unwrap();
+        app.dock.sessions[0].browser = true;
+        app.dock.open = true;
+        app.dock.active = Some(0);
+        app.dock.front = Front::Session;
+        let confirm = || Confirm {
+            title: "Allow browser access?".into(),
+            detail: "https://preview.example\nAn agent wants to open a tab.".into(),
+            buttons: vec![
+                ("Allow once", Choice::Browser(Decision::Once)),
+                ("Don’t allow", Choice::Browser(Decision::Deny)),
+                ("Always allow", Choice::Browser(Decision::Always)),
+            ],
+            selected: 1,
+        };
+        app.put_question(confirm());
+        let pane = app.dock_area().expect("the browser's pane");
+        let grid = screen(&app);
+        let header = grid.row_text(pane.y);
+        let area = app.confirm_area(&confirm());
+        assert!(
+            pane.h > area.h + 1,
+            "the pane has room for it: {pane:?} {area:?}"
+        );
+        assert!(
+            area.y > pane.y && area.bottom() <= pane.bottom(),
+            "under the pane's header, inside the pane: {pane:?} {area:?}\n{}",
+            grid.text()
+        );
+        assert!(
+            header.contains(BROWSER),
+            "the tab stays in view: {header:?}"
+        );
+        // Its buttons answer where they're drawn.
+        let (x, y) = find(&grid, "Always allow");
+        assert!(y > pane.y && y < pane.bottom(), "{}", grid.text());
+        let _ = x;
+    }
+
     /// A long host in a narrow pane is shown whole: a person deciding on Allow reads every
     /// label of the origin that asks, on lines of its own in the words' colour, inside the
     /// window, with the buttons still under it (#162).
@@ -37284,6 +38465,14 @@ mod tests {
     fn no_letter_answers_with_what_cant_be_taken_back() {
         use crate::files::Conflict;
         let path = || PathBuf::from("beta.rs");
+        let mut large = cellix_review::unkept::Unkept::default();
+        large.outside.push(cellix_review::unkept::Outside {
+            name: "data.bin".into(),
+            bytes: Some(11_000_000),
+            files: Some(1),
+            newest: None,
+            too_large: true,
+        });
         let mut choices: Vec<(&'static str, Choice)> = vec![
             ("End Review", Choice::EndReview("review".into())),
             ("Replace", Choice::ExportWord(path())),
@@ -37301,6 +38490,15 @@ mod tests {
             (
                 "Remove",
                 Choice::Worktree(WorktreeChoice::Remove(path(), Default::default())),
+            ),
+            // Files too large for Review, hard to take out of the project's history (#203).
+            (
+                "Include It",
+                Choice::Worktree(WorktreeChoice::MergeLarge(path(), large.clone(), true)),
+            ),
+            (
+                "Merge and Resolve",
+                Choice::Worktree(WorktreeChoice::MergeThrough(path(), large.clone(), true)),
             ),
             ("Delete", Choice::Delete(vec![path()])),
             ("Discard", Choice::DiscardFile(path(), false)),
@@ -38559,6 +39757,155 @@ mod tests {
         terminal::clear_emulation(Some(8));
     }
 
+    /// The words before the browser's action are drawn whole wherever there's room for
+    /// them, whatever the font: their room was worked out from their own width, and a
+    /// rounding cut "Connecting to the browser" to "Connecting to the brows…" in a window
+    /// 170 columns wide, so the person never read it (#190).
+    #[cfg(unix)]
+    #[test]
+    fn the_browsers_status_is_whole_before_its_chip() {
+        let dir = tempfile::tempdir().unwrap();
+        let statuses = [
+            "Connecting to the browser · Cancel",
+            "Claude Code is driving · Take over",
+            "You control this page · Site access",
+            "Approvals cleared · Site access",
+        ];
+        let mut cut = Vec::new();
+        for (cell, row) in [
+            (17, 50),
+            (16, 36),
+            (10, 20),
+            (9, 18),
+            (8, 17),
+            (11, 22),
+            (7, 15),
+        ] {
+            for type_row in [None, Some(row * 18 / 25)] {
+                let mut app = App::new(dir.path().to_owned(), (170, 44));
+                let measure = cellix_render::FontMeasure::new(cell, row);
+                app.set_measure(Rc::new(match type_row {
+                    Some(t) => measure.with_type_row(t),
+                    None => measure,
+                }));
+                for status in statuses {
+                    app.terminal_driver.pretend_saying(status);
+                    let grid = screen(&app);
+                    let foot = grid.row_text(app.view.size.1 - 1);
+                    let (words, action) = status.rsplit_once(" · ").unwrap();
+                    let painted = (grid.paint_on_row(app.view.size.1 - 1))
+                        .any(|p| matches!(p, Paint::Text { text, .. } if text.as_str() == words));
+                    if !foot.contains(status) || !painted {
+                        cut.push(format!("{cell}x{row} {type_row:?}: {foot:?} {action}"));
+                    }
+                }
+            }
+        }
+        assert!(cut.is_empty(), "cut short: {cut:#?}");
+    }
+
+    /// The browser's action at the foot stands on a quiet chip in the words' colour, a step
+    /// further off under the pointer, and the whole chip shows the hand and presses, not only
+    /// its word; the status's words beside it don't (#190).
+    #[cfg(unix)]
+    #[test]
+    fn the_browsers_action_is_a_chip_that_presses_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dir.path().to_owned(), (120, 30));
+        app.set_measure(Rc::new(
+            cellix_render::FontMeasure::new(17, 50).with_type_row(36),
+        ));
+        app.terminal_driver.pretend_driving();
+        let row = app.view.size.1 - 1;
+        let theme = app.view.theme;
+        let bar = theme.status.bg;
+        let chip = |app: &App| {
+            let grid = screen(app);
+            let words = (grid.paint_on_row(row))
+                .find_map(|p| match p {
+                    Paint::Text { x, text, color, .. } if text == "Take over" => Some((*x, *color)),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("Take over painted: {}", grid.text()));
+            assert_eq!(words.1, theme.text.fg, "in the words' colour");
+            (grid.paint_on_row(row))
+                .find_map(|p| match p {
+                    Paint::Panel {
+                        bounds,
+                        fill: Some(fill),
+                        ..
+                    } if bounds.x < words.0 && words.0 < bounds.x + bounds.w => Some(*fill),
+                    _ => None,
+                })
+                .expect("Take over's chip")
+        };
+        assert_eq!(chip(&app), theme.secondary(bar, false), "at rest");
+        // As tall as the foot's other chips, on a foot of one row as of two.
+        let tall = |app: &App| {
+            let grid = screen(app);
+            let x = (grid.paint_on_row(row))
+                .find_map(|p| match p {
+                    Paint::Text { x, text, .. } if text == "Take over" => Some(*x),
+                    _ => None,
+                })
+                .expect("Take over painted");
+            (grid.paint_on_row(row))
+                .find_map(|p| match p {
+                    Paint::Panel {
+                        bounds,
+                        fill: Some(_),
+                        ..
+                    } if bounds.x < x && x < bounds.x + bounds.w => Some((bounds.y, bounds.h)),
+                    _ => None,
+                })
+                .expect("Take over's chip")
+        };
+        let (top, bottom) = app.foot_chip();
+        let want = Bounds::cells(0.0, f32::from(row) + top, 1.0, bottom - top);
+        assert!(app.one_row_foot(), "the window's foot is one row");
+        assert_eq!(tall(&app), (want.y, want.h), "the foot's chip height");
+        assert!(
+            screen(&app)
+                .text()
+                .contains("Claude Code is driving · Take over"),
+            "the screen's text says it whole"
+        );
+        let (start, end) = app.view.status_browser.get().expect("pressable");
+        let text = screen(&app).row_text(row);
+        let word = u16::try_from(text[..text.find("Take over").unwrap()].chars().count()).unwrap();
+        assert!(
+            start < end && end - start < 12,
+            "the chip's cells: {start}..{end}"
+        );
+        // The status's own words neither show the hand nor press.
+        app.handle(mouse(MouseKind::Move, 2, row));
+        assert_ne!(app.pointer(), "pointer", "the status's words");
+        app.handle(mouse(MouseKind::Left, 2, row));
+        assert!(
+            screen(&app)
+                .row_text(row)
+                .contains("Claude Code is driving"),
+            "a press on the words took nothing"
+        );
+        // The chip's first cell, before its word, is the chip's as much as the word is.
+        let edge = (start..end)
+            .find(|x| *x + 1 < word || *x >= end - 1)
+            .unwrap_or(start);
+        app.handle(mouse(MouseKind::Move, edge, row));
+        assert_eq!(app.pointer(), "pointer", "the chip's edge at {edge}");
+        assert_eq!(chip(&app), theme.secondary(bar, true), "pointed at");
+        app.handle(mouse(MouseKind::Left, edge, row));
+        // Taken over, the agent's action ends, and with no browser's pane open the bar has
+        // nothing more to say of it.
+        assert!(
+            !screen(&app)
+                .row_text(row)
+                .contains("Claude Code is driving"),
+            "a press on the chip's edge took over: {}",
+            screen(&app).row_text(row)
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn on_a_cut_short_bar_take_over_keeps_its_cells() {
@@ -38718,6 +40065,43 @@ mod tests {
             Some((url.to_string(), Some("An agent".to_string())))
         );
         assert!(app.take_outgoing(0).page_request.is_none());
+    }
+
+    /// `terminal-browser open` in the side pane arrives on the terminal-browser socket, with no
+    /// word of who ran it: a page that fails there must still ask when its card sends it to
+    /// Desktop, so the person is asked once, whoever ran it.
+    #[test]
+    #[cfg(unix)]
+    fn a_page_opened_through_the_terminal_browser_socket_that_fails_still_asks() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dir.path().to_owned(), (170, 44));
+        let (bin, machine) = stand_in_linux(&[(
+            "terminal-browser",
+            "echo 'Browser profile is locked'; exit 3",
+        )]);
+        let program = bin
+            .path()
+            .join("bin/terminal-browser")
+            .display()
+            .to_string();
+        app.machine = machine;
+        app.set_measure(Rc::new(cellix_render::FontMeasure::new(10, 20)));
+
+        let desktop = app.add_view_sized((170, 44));
+        app.with_view(desktop, |app| app.view.native_browser = true);
+        let url = "http://localhost:5173/fruit";
+        let command = vec![program, "open".to_string(), url.to_string()];
+        let _ = app.browser_call(crate::browser_socket::Call::Split { command });
+        shows(&mut app, "Browser stopped");
+        let (x, y) = find(&screen(&app), "Open in Desktop");
+        click(&mut app, x + 3, y);
+        assert_eq!(
+            app.take_outgoing(desktop).page_request,
+            Some((
+                url.to_string(),
+                Some("A program in the side pane".to_string())
+            ))
+        );
     }
 
     /// Retry reopens the page for whoever asked for it, so a second failure keeps the asker.
@@ -40135,7 +41519,7 @@ chmod +x terminal-browser"#,
             kept: 0,
             selection: None,
         };
-        input(&mut grid, Rect::new(1, 0, 22, 1), &field, &measure, &theme);
+        crate::palette::input(&mut grid, Rect::new(1, 0, 22, 1), &field, &measure, &theme);
         let mut rasterizer =
             SoftwareRasterizer::new(cell.0, cell.1).expect("fonts are in the binary");
         let image = rasterizer.row(&grid, 0);
@@ -40821,11 +42205,19 @@ chmod +x terminal-browser"#,
         assert_eq!(b.group_rects().len(), 2);
         press(&mut a, Control::LayoutDelete(3));
         // It asks first, naming it, its Delete in the error colour as what can't be had back
-        // (the ui-expert's review), and Cancel keeps it.
+        // (the ui-expert's review), made as dark or light as reads at 4.5 to 1 on its own
+        // ground (#197), not a plain button's words, and Cancel keeps it.
         let asked = screen(&a);
         assert!(asked.text().contains("Delete the layout Pairing?"));
         let (x, y) = find(&asked, "[Delete]");
-        assert_eq!(asked.cell(x + 1, y).style.fg, a.view.theme.error);
+        let cell = asked.cell(x + 1, y);
+        let theme = a.view.theme;
+        assert_eq!(
+            cell.style.fg,
+            crate::theme::readable(theme.error, cell.style.bg, 4.5),
+            "the error's red, readable on its ground"
+        );
+        assert_ne!(cell.style.fg, theme.text.fg, "not a plain button's words");
         let (x, y) = find(&screen(&a), "[Cancel]");
         click(&mut a, x + 1, y);
         assert!(screen(&a).text().contains("Pairing"));
@@ -41309,6 +42701,768 @@ chmod +x terminal-browser"#,
             kept.of_workspace(odd),
             "its own, by a name that isn't Unicode"
         );
+    }
+
+    /// A kept copy as Cellix 0.39.2 writes one, of `app`'s tabs and edits: no id, no folder
+    /// named, no identity, nothing set aside, and its files without Undo or a mark of a change
+    /// under them (#107 owner).
+    fn kept_as_0392(app: &App) -> serde_json::Value {
+        app.secure().unwrap();
+        let mut kept: serde_json::Value =
+            serde_json::from_slice(&fs::read(app.state_file()).unwrap()).unwrap();
+        let whole = kept.as_object_mut().unwrap();
+        for key in ["id", "root", "root_id", "root_lasting", "aside"] {
+            whole.remove(key);
+        }
+        for file in whole["files"].as_array_mut().unwrap() {
+            let file = file.as_object_mut().unwrap();
+            for key in ["history", "conflict", "path_bytes"] {
+                file.remove(key);
+            }
+        }
+        kept
+    }
+
+    fn write_kept(app: &App, kept: &serde_json::Value) {
+        let file = app.state_file();
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, serde_json::to_vec(kept).unwrap()).unwrap();
+    }
+
+    /// The copies set aside beside `app`'s kept state as `state.{why}-…`.
+    fn aside_copies(app: &App, why: &str) -> Vec<PathBuf> {
+        let file = app.state_file();
+        let prefix = format!("state.{why}-");
+        let mut found: Vec<PathBuf> = fs::read_dir(file.parent().unwrap())
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.path())
+                    .filter(|path| {
+                        (path.file_name().and_then(|n| n.to_str()))
+                            .is_some_and(|name| name.starts_with(&prefix))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        found.sort();
+        found
+    }
+
+    const KEPT_ASKED: &str = "Put back the edits kept for this folder?";
+    const KEPT_LINE: &str = "Unsaved edits to 1 file are kept aside · Put Back…";
+
+    fn asked_title(app: &App) -> Option<String> {
+        app.asking.as_ref().map(|c| c.title.clone())
+    }
+
+    /// The palette's Put Back Kept Edits…, where it's offered.
+    fn put_back_kept() -> Option<Command> {
+        (COMMANDS.iter())
+            .find(|(label, _)| label.ends_with(": Put Back Kept Edits…"))
+            .map(|(_, command)| *command)
+    }
+
+    /// A 0.39.2 copy of an edit to alpha.txt in a project, written for a new App on it, with
+    /// alpha.txt then made `now` on disk (None: removed).
+    fn a_0392_copy(now: Option<&str>) -> (TempDir, PathBuf, App) {
+        let (dir, mut a) = project();
+        let root = dir.path().to_path_buf();
+        a.open(&root.join("alpha.txt")).unwrap();
+        typed(&mut a, "mine ");
+        let kept = kept_as_0392(&a);
+        drop(a);
+        match now {
+            Some(text) => fs::write(root.join("alpha.txt"), text).unwrap(),
+            None => fs::remove_file(root.join("alpha.txt")).unwrap(),
+        }
+        let b = App::new(root.clone(), (100, 30));
+        write_kept(&b, &kept);
+        (dir, root, b)
+    }
+
+    /// A copy Cellix 0.39.2 kept says neither which folder it was for nor what that is on
+    /// disk. Its file changed since, so its edits can't be proven this folder's: they aren't
+    /// put back unasked. The copy is moved aside before the question, which says what differs,
+    /// then why; Put Back opens the edits, marked, and the copy is this folder's from then on
+    /// (#107 owner, the boards KeptAsk107 and KeptAskWords107).
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_0392_kept_whose_file_changed_is_asked_about_not_put_back() {
+        let (_dir, root, mut b) = a_0392_copy(Some("theirs\n"));
+        assert_eq!(b.restore_state(), 0, "nothing put back unasked");
+        assert!(b.editors.iter().all(|e| !e.buffer.is_dirty()));
+        assert_eq!(asked_title(&b).as_deref(), Some(KEPT_ASKED));
+        let detail = asked_detail(&b);
+        for words in [
+            "alpha.txt had unsaved edits when",
+            "alpha.txt here isn't the one these edits were made on, and Cellix can't prove this \
+             is the same folder: Cellix 0.39 or older kept them without saying which folder they \
+             were for.",
+            "Until you choose, they're kept aside, and nothing is written over them.",
+        ] {
+            assert!(detail.contains(words), "{words:?} in {detail:?}");
+        }
+        assert!(!b.state_file().exists(), "moved aside before it was asked");
+        assert_eq!(aside_copies(&b, "unproven").len(), 1);
+        b.press_button("Put Back");
+        let text = tab_text(&b, &root.join("alpha.txt")).unwrap();
+        assert!(text.contains("mine "), "{text}");
+        assert!(
+            b.editors.iter().any(|e| e.conflict),
+            "marked: the file changed under them"
+        );
+        assert!(aside_copies(&b, "unproven").is_empty(), "the copy let go");
+        let written: serde_json::Value =
+            serde_json::from_slice(&fs::read(b.state_file()).unwrap()).unwrap();
+        assert!(written["root_lasting"].is_object(), "{written}");
+    }
+
+    /// A 0.39.2 copy whose every edited file is on disk what its edits were made on is this
+    /// folder's: it opens as before, without a word, and what lasts of the folder is written
+    /// with it from then on. An update from 0.39 asks nothing on its own (#107 owner).
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_0392_kept_whose_files_are_as_they_were_opens_unasked_and_is_named_this_folders() {
+        let (_dir, root, mut b) = a_0392_copy(Some("first line\nsecond line\n"));
+        assert_eq!(b.restore_state(), 1);
+        assert_eq!(asked_title(&b), None);
+        assert!(
+            tab_text(&b, &root.join("alpha.txt"))
+                .unwrap()
+                .contains("mine ")
+        );
+        b.secure().unwrap();
+        let written: serde_json::Value =
+            serde_json::from_slice(&fs::read(b.state_file()).unwrap()).unwrap();
+        assert!(written["root_lasting"].is_object(), "{written}");
+        assert!(written["root"].is_string(), "{written}");
+    }
+
+    /// A copy whose folder's disk has another number now, as a Mac gives after a restart, is
+    /// the folder's own when its edited files are as they were: no longer set aside as another
+    /// folder's. Changed, it's asked about, saying the disk's number changed (#107 owner, with
+    /// #163's rule).
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_whose_disk_was_renumbered_is_its_folders_when_its_files_are_as_they_were() {
+        let renumbered = |changed: bool| {
+            let (dir, mut a) = project();
+            let root = dir.path().to_path_buf();
+            a.open(&root.join("alpha.txt")).unwrap();
+            typed(&mut a, "mine ");
+            a.secure().unwrap();
+            let mut kept: serde_json::Value =
+                serde_json::from_slice(&fs::read(a.state_file()).unwrap()).unwrap();
+            drop(a);
+            let device = kept["root_id"][0].as_u64().unwrap();
+            kept["root_id"][0] = (device + 1).into();
+            kept.as_object_mut().unwrap().remove("root_lasting");
+            if changed {
+                fs::write(root.join("alpha.txt"), "theirs\n").unwrap();
+            }
+            let mut b = App::new(root.clone(), (100, 30));
+            write_kept(&b, &kept);
+            let back = b.restore_state();
+            (dir, root, b, back)
+        };
+        let (_dir, root, b, back) = renumbered(false);
+        assert_eq!(back, 1, "its own folder");
+        assert_eq!(asked_title(&b), None);
+        assert!(
+            tab_text(&b, &root.join("alpha.txt"))
+                .unwrap()
+                .contains("mine ")
+        );
+        assert!(
+            aside_copies(&b, "other").is_empty(),
+            "not set aside as another's"
+        );
+
+        let (_dir, _, b, back) = renumbered(true);
+        assert_eq!(back, 0);
+        assert_eq!(asked_title(&b).as_deref(), Some(KEPT_ASKED));
+        let detail = asked_detail(&b);
+        assert!(
+            detail.contains("a restart has changed this disk's number, as a Mac can."),
+            "{detail:?}"
+        );
+    }
+
+    /// An edited file gone from disk now is no proof, nor is a file never saved, which nothing
+    /// on disk can prove or be written over: each is asked about, never put back unseen or
+    /// dropped (claude-1 on #107 owner).
+    #[cfg(unix)]
+    #[test]
+    fn edits_to_a_file_gone_or_never_saved_are_no_proof() {
+        let (_dir, _, mut gone) = a_0392_copy(None);
+        assert_eq!(gone.restore_state(), 0);
+        assert_eq!(asked_title(&gone).as_deref(), Some(KEPT_ASKED));
+        let detail = asked_detail(&gone);
+        assert!(
+            detail.contains("alpha.txt here isn't the one these edits were made on"),
+            "{detail:?}"
+        );
+
+        let (_dir, root, mut never) = a_0392_copy(Some("first line\nsecond line\n"));
+        let mut kept: serde_json::Value =
+            serde_json::from_slice(&fs::read(never.state_file()).unwrap()).unwrap();
+        kept["files"][0]["path"] = "new.txt".into();
+        kept["files"][0]["base"] = serde_json::Value::Null;
+        write_kept(&never, &kept);
+        assert_eq!(never.restore_state(), 0);
+        assert_eq!(asked_title(&never).as_deref(), Some(KEPT_ASKED));
+        let detail = asked_detail(&never);
+        assert!(
+            detail.contains(
+                "Cellix can't tell whether new.txt here is the one these edits were made on, or \
+                 prove this is the same folder"
+            ),
+            "{detail:?}"
+        );
+        assert!(!root.join("new.txt").exists(), "nothing written");
+        assert_eq!(aside_copies(&never, "unproven").len(), 1, "nor dropped");
+    }
+
+    /// Keep Aside leaves the copy aside: the status line says so as the folder opens, and a
+    /// press on it asks again, as the palette's Put Back Kept Edits… does while any copy is
+    /// aside. Esc leaves it as it was, asked again the next time (#107 owner).
+    #[cfg(unix)]
+    #[test]
+    fn kept_aside_edits_are_said_as_the_folder_opens_and_asked_again_from_the_line_or_palette() {
+        let (_dir, root, mut b) = a_0392_copy(Some("theirs\n"));
+        b.restore_state();
+        assert_eq!(asked_title(&b).as_deref(), Some(KEPT_ASKED));
+        b.press_button("Keep Aside");
+        assert_eq!(asked_title(&b), None);
+        assert_eq!(b.message.borrow().as_str(), KEPT_LINE);
+        assert_eq!(aside_copies(&b, "keptaside").len(), 1);
+        assert!(aside_copies(&b, "unproven").is_empty());
+        drop(b);
+
+        // Opened again: nothing asked, the line says it, and the palette offers it.
+        let mut c = App::new(root.clone(), (100, 30));
+        assert_eq!(c.restore_state(), 0);
+        assert_eq!(asked_title(&c), None, "kept aside, not asked");
+        assert_eq!(c.message.borrow().as_str(), KEPT_LINE);
+        let put = put_back_kept().expect("the palette offers Put Back Kept Edits…");
+        assert!(c.can_run(put));
+        // A press on the line asks.
+        let grid = screen(&c);
+        let row = grid.height() - 1;
+        let at = grid.row_text(row).find("Put Back…").expect("on the line") as u16;
+        for kind in [MouseKind::Left, MouseKind::Up] {
+            c.handle(Event::Mouse(MouseEvent {
+                kind,
+                x: at + 1,
+                y: row,
+                fine_x: f32::from(at + 1),
+                fine_y: f32::from(row) + 0.5,
+                mods: Mods::default(),
+            }));
+        }
+        assert_eq!(
+            asked_title(&c).as_deref(),
+            Some(KEPT_ASKED),
+            "the line asks"
+        );
+        // Esc leaves it as it was.
+        c.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+        assert_eq!(asked_title(&c), None);
+        assert_eq!(aside_copies(&c, "keptaside").len(), 1);
+        // The palette asks; Put Back puts them back, and the command goes.
+        c.run(put);
+        assert_eq!(asked_title(&c).as_deref(), Some(KEPT_ASKED));
+        c.press_button("Put Back");
+        assert!(
+            tab_text(&c, &root.join("alpha.txt"))
+                .unwrap()
+                .contains("mine ")
+        );
+        assert!(aside_copies(&c, "keptaside").is_empty());
+        assert!(!c.can_run(put), "nothing aside");
+
+        // Esc on a copy asked about at open leaves it to be asked the next time.
+        let (_dir, root, mut d) = a_0392_copy(Some("theirs\n"));
+        d.restore_state();
+        d.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+        assert_eq!(aside_copies(&d, "unproven").len(), 1);
+        drop(d);
+        let mut e = App::new(root, (100, 30));
+        e.restore_state();
+        assert_eq!(asked_title(&e).as_deref(), Some(KEPT_ASKED), "asked again");
+    }
+
+    /// A Put Back cut short after its edits were kept but before its copy went offers them
+    /// again at the next open, and loses none: they're there once, whichever is answered
+    /// (claude-1 on #107 owner).
+    #[cfg(unix)]
+    #[test]
+    fn a_put_back_cut_short_before_its_copy_goes_offers_the_edits_again_and_loses_none() {
+        let (_dir, root, mut b) = a_0392_copy(Some("theirs\n"));
+        b.restore_state();
+        let copy = aside_copies(&b, "unproven").pop().expect("set aside");
+        let bytes = fs::read(&copy).unwrap();
+        b.press_button("Put Back");
+        assert!(b.state_file().exists(), "kept before the copy went");
+        drop(b);
+        // As if it ended before the copy was removed.
+        fs::write(&copy, &bytes).unwrap();
+        let mut c = App::new(root.clone(), (100, 30));
+        assert_eq!(c.restore_state(), 1, "this folder's own copy");
+        assert_eq!(
+            asked_title(&c).as_deref(),
+            Some(KEPT_ASKED),
+            "offered again"
+        );
+        c.press_button("Put Back");
+        let text = tab_text(&c, &root.join("alpha.txt")).unwrap();
+        assert_eq!(text.matches("mine ").count(), 1, "{text}");
+        assert!(aside_copies(&c, "unproven").is_empty());
+    }
+
+    /// The question is never put over another up as the folder opens: the copy waits aside,
+    /// said on the line, and the palette asks once that one is answered (claude-1, with
+    /// claude-surfaces' rule for questions nobody pressed for).
+    #[cfg(unix)]
+    #[test]
+    fn a_kept_copy_waits_aside_while_another_question_is_up_as_the_folder_opens() {
+        let (_dir, _, mut b) = a_0392_copy(Some("theirs\n"));
+        b.asking = Some(Confirm {
+            title: "In front".into(),
+            detail: String::new(),
+            buttons: vec![("Cancel", Choice::Cancel)],
+            selected: 0,
+        });
+        assert_eq!(b.restore_state(), 0);
+        assert_eq!(
+            asked_title(&b).as_deref(),
+            Some("In front"),
+            "not put over it"
+        );
+        assert_eq!(aside_copies(&b, "unproven").len(), 1);
+        b.press_button("Cancel");
+        let put = put_back_kept().expect("the palette offers it");
+        b.run(put);
+        assert_eq!(asked_title(&b).as_deref(), Some(KEPT_ASKED));
+    }
+
+    // codex-106's look at 7a7f1727 (#107 owner), its eight, and claude-1's disk-full case.
+
+    /// The folder `app` keeps its tabs and edits in.
+    fn kept_folder(app: &App) -> PathBuf {
+        app.state_file().parent().unwrap().to_path_buf()
+    }
+
+    /// A copy waiting beside `app`'s kept state, as `name`.
+    fn waiting(app: &App, name: &str, kept: &serde_json::Value) -> PathBuf {
+        let folder = kept_folder(app);
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join(name);
+        fs::write(&path, serde_json::to_vec(kept).unwrap()).unwrap();
+        path
+    }
+
+    /// Whether some file beside `app`'s kept state holds exactly `bytes`.
+    fn kept_somewhere(app: &App, bytes: &[u8]) -> bool {
+        fs::read_dir(kept_folder(app))
+            .unwrap()
+            .flatten()
+            .any(|entry| {
+                entry.file_type().is_ok_and(|t| t.is_file())
+                    && fs::read(entry.path()).is_ok_and(|there| there == bytes)
+            })
+    }
+
+    /// A 0.39.2 copy of `text` typed at the start of `file` in a project like `project()`'s.
+    fn kept_0392_of(file: &str, text: &str) -> serde_json::Value {
+        let (dir, mut a) = project();
+        a.open(&dir.path().join(file)).unwrap();
+        typed(&mut a, text);
+        kept_as_0392(&a)
+    }
+
+    /// Watches `pipes` while a test runs: past three seconds, a reader stuck opening one is
+    /// let go, and that is told, so a test of a wait never waits for ever.
+    #[cfg(unix)]
+    fn watch_pipes(
+        pipes: Vec<PathBuf>,
+    ) -> (
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+        std::thread::JoinHandle<bool>,
+    ) {
+        use std::sync::atomic::Ordering;
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let seen = done.clone();
+        let handle = std::thread::spawn(move || {
+            let start = std::time::Instant::now();
+            let mut stuck = false;
+            while !seen.load(Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                if start.elapsed() < std::time::Duration::from_secs(3) {
+                    continue;
+                }
+                for pipe in &pipes {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    let writer = fs::OpenOptions::new()
+                        .write(true)
+                        .custom_flags(libc::O_NONBLOCK)
+                        .open(pipe);
+                    stuck |= writer.is_ok();
+                }
+            }
+            stuck
+        });
+        (done, handle)
+    }
+
+    #[cfg(unix)]
+    fn make_pipe(path: &Path) {
+        use std::os::unix::ffi::OsStrExt;
+        let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: a path ended by a zero, and a mode.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0, "mkfifo");
+    }
+
+    /// codex-106's 1: where nothing can be written (here `state.json` is a folder), Put Back
+    /// of edits whose file is gone writes nothing; the copy waiting is the only one, and stays.
+    #[cfg(unix)]
+    #[test]
+    fn a_put_back_that_keeps_nothing_on_disk_lets_no_copy_go() {
+        let (_dir, root, b) = a_0392_copy(None);
+        let file = b.state_file();
+        drop(b);
+        let copy = file.with_file_name("state.unproven-1.json");
+        fs::rename(&file, &copy).unwrap();
+        fs::create_dir(&file).unwrap();
+        let bytes = fs::read(&copy).unwrap();
+        let mut c = App::new(root, (100, 30));
+        c.restore_state();
+        assert_eq!(asked_title(&c).as_deref(), Some(KEPT_ASKED));
+        c.press_button("Put Back");
+        assert!(
+            kept_somewhere(&c, &bytes),
+            "the only copy of the edits stays"
+        );
+        let said = c.message.borrow().clone();
+        assert!(said.starts_with("Nothing was put back"), "{said}");
+    }
+
+    /// codex-106's 2: a copy part of which can't be read is asked about, and Put Back opens
+    /// what can be; the copy itself is kept whole, never let go.
+    #[cfg(unix)]
+    #[test]
+    fn a_damaged_copy_is_kept_whole_whatever_is_put_back() {
+        let (_dir, root, mut b) = a_0392_copy(Some("theirs\n"));
+        let mut kept: serde_json::Value =
+            serde_json::from_slice(&fs::read(b.state_file()).unwrap()).unwrap();
+        kept["aside"] = serde_json::json!(5);
+        write_kept(&b, &kept);
+        let bytes = fs::read(b.state_file()).unwrap();
+        b.restore_state();
+        assert_eq!(asked_title(&b).as_deref(), Some(KEPT_ASKED));
+        b.press_button("Put Back");
+        let text = tab_text(&b, &root.join("alpha.txt")).unwrap();
+        assert!(text.contains("mine "), "{text}");
+        assert!(kept_somewhere(&b, &bytes), "kept whole");
+    }
+
+    /// codex-106's 2 and 7: a copy cut short reads as nothing, and is never let go; nor does
+    /// it stand in front of the copy after it, which is asked about.
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_cut_short_is_kept_and_the_next_is_asked_about() {
+        let (_dir, mut b) = project();
+        let whole = serde_json::to_vec(&kept_0392_of("beta.rs", "second ")).unwrap();
+        let cut = whole[..whole.len() / 2].to_vec();
+        let folder = kept_folder(&b);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("state.keptaside-1.json"), &cut).unwrap();
+        fs::write(folder.join("state.keptaside-2.json"), &whole).unwrap();
+        b.ask_put_back_kept();
+        assert_eq!(asked_title(&b).as_deref(), Some(KEPT_ASKED));
+        let detail = asked_detail(&b);
+        assert!(detail.contains("beta.rs"), "{detail}");
+        b.press_button("Put Back");
+        assert!(kept_somewhere(&b, &cut), "what was cut short is kept");
+    }
+
+    /// codex-106's 3: the copy changed under the question while it was up. Put Back acts on
+    /// the copy as asked about, or nothing: here nothing, and it asks again.
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_changed_while_asked_about_is_never_put_back_unasked() {
+        let (_dir, root, mut b) = a_0392_copy(Some("theirs\n"));
+        b.restore_state();
+        assert_eq!(asked_title(&b).as_deref(), Some(KEPT_ASKED));
+        let copy = aside_copies(&b, "unproven").pop().unwrap();
+        let mut kept: serde_json::Value =
+            serde_json::from_slice(&fs::read(&copy).unwrap()).unwrap();
+        kept["files"][0]["unsaved"] = serde_json::json!("someone else's\n");
+        fs::write(&copy, serde_json::to_vec(&kept).unwrap()).unwrap();
+        b.press_button("Put Back");
+        let text = tab_text(&b, &root.join("alpha.txt"));
+        assert!(
+            text.as_deref()
+                .is_none_or(|t| !t.contains("someone else's")),
+            "{text:?}"
+        );
+        assert!(b.message.borrow().contains("changed since you were asked"));
+        assert_eq!(asked_title(&b).as_deref(), Some(KEPT_ASKED), "asked again");
+    }
+
+    /// codex-106's 3: a copy waiting that says it's another folder's is never asked about or
+    /// put back here: it's set aside as another's, as `restore_state` sets one.
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_waiting_that_is_another_folders_is_never_put_back() {
+        let (_dir, mut b) = project();
+        let mut kept = kept_0392_of("alpha.txt", "elsewhere ");
+        kept["root"] = serde_json::json!("/elsewhere/project");
+        waiting(&b, "state.keptaside-1.json", &kept);
+        b.ask_put_back_kept();
+        if asked_title(&b).as_deref() == Some(KEPT_ASKED) {
+            b.press_button("Put Back");
+        }
+        assert!(
+            b.editors.iter().all(|e| !e.buffer.is_dirty()),
+            "nothing put back"
+        );
+        assert_eq!(aside_copies(&b, "other").len(), 1);
+    }
+
+    /// codex-106's 4: a pipe where a copy would be is never opened, as the folder opens or
+    /// from the palette, nor is a copy behind a link in place of the kept folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_or_a_link_where_copies_wait_is_never_followed() {
+        let (_dir, root, b) = a_0392_copy(Some("theirs\n"));
+        let folder = kept_folder(&b);
+        drop(b);
+        let pipe = folder.join("state.keptaside-a.json");
+        make_pipe(&pipe);
+        let (done, watch) = watch_pipes(vec![pipe]);
+        let mut c = App::new(root.clone(), (100, 30));
+        c.restore_state();
+        c.press_button("Keep Aside");
+        c.ask_put_back_kept();
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(!watch.join().unwrap(), "waited on a pipe");
+        drop(c);
+
+        // The kept folder a link to another's: nothing there is this one's.
+        fs::remove_file(folder.join("state.keptaside-a.json")).unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let elsewhere = other.path().join("kept");
+        fs::rename(&folder, &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &folder).unwrap();
+        let mut d = App::new(root, (100, 30));
+        d.restore_state();
+        assert!(d.kept_waiting.is_empty(), "{:?}", d.kept_waiting);
+        fs::remove_file(&folder).unwrap();
+    }
+
+    /// codex-106's 4: an edited file that's a pipe now is never read to prove the copy, and
+    /// can't be told: asked about with those words.
+    #[cfg(unix)]
+    #[test]
+    fn an_edited_file_now_a_pipe_is_no_proof_and_never_waited_on() {
+        let (_dir, root, mut b) = a_0392_copy(None);
+        let pipe = root.join("alpha.txt");
+        make_pipe(&pipe);
+        let (done, watch) = watch_pipes(vec![pipe]);
+        b.restore_state();
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(!watch.join().unwrap(), "waited on a pipe");
+        assert_eq!(asked_title(&b).as_deref(), Some(KEPT_ASKED));
+        let detail = asked_detail(&b);
+        assert!(
+            detail.contains("Cellix can't tell whether alpha.txt"),
+            "{detail}"
+        );
+    }
+
+    /// codex-106's 5, claude-1's rule: Always Allow Here comes back only with a copy proven
+    /// this folder's. Tabs from one that isn't may come back; the approval is asked again.
+    #[cfg(unix)]
+    #[test]
+    fn an_approval_never_comes_back_with_a_copy_not_proven_this_folders() {
+        let (dir, mut a) = project();
+        let root = dir.path().to_path_buf();
+        a.open(&root.join("alpha.txt")).unwrap();
+        a.team.always = true;
+        a.secure().unwrap();
+        let kept = kept_as_0392(&a);
+        assert_eq!(kept["agents_may_start"], serde_json::json!(true));
+        drop(a);
+        let mut b = App::new(root.clone(), (100, 30));
+        b.restore_state();
+        assert!(b.agents_may_start(), "this folder's own copy keeps it");
+        drop(b);
+        let c = App::new(root.clone(), (100, 30));
+        write_kept(&c, &kept);
+        drop(c);
+        let mut d = App::new(root.clone(), (100, 30));
+        d.restore_state();
+        assert!(
+            tab_text(&d, &root.join("alpha.txt")).is_some(),
+            "the tab comes back"
+        );
+        assert!(!d.agents_may_start(), "the approval doesn't");
+    }
+
+    /// codex-106's 6: Keep Aside never writes over another copy already kept aside under the
+    /// name it would take.
+    #[cfg(unix)]
+    #[test]
+    fn keep_aside_never_writes_over_another_copy() {
+        let (_dir, mut b) = project();
+        let asked = kept_0392_of("alpha.txt", "asked ");
+        let other = kept_0392_of("alpha.txt", "kept before ");
+        fs::write(b.workspace.root().join("alpha.txt"), "theirs\n").unwrap();
+        waiting(&b, "state.unproven-a.json", &asked);
+        let before = waiting(&b, "state.keptaside-a.json", &other);
+        let other_bytes = fs::read(&before).unwrap();
+        let asked_bytes = serde_json::to_vec(&asked).unwrap();
+        b.ask_put_back_kept();
+        assert_eq!(asked_title(&b).as_deref(), Some(KEPT_ASKED));
+        b.press_button("Keep Aside");
+        assert!(kept_somewhere(&b, &other_bytes), "the copy kept before");
+        assert!(kept_somewhere(&b, &asked_bytes), "the one asked about");
+    }
+
+    /// codex-106's 7: with two copies aside, Keep Aside on the first goes on to the second,
+    /// whose edits Put Back brings back.
+    #[cfg(unix)]
+    #[test]
+    fn keep_aside_goes_on_to_the_next_copy_waiting() {
+        let (_dir, mut b) = project();
+        let root = b.workspace.root().to_path_buf();
+        waiting(
+            &b,
+            "state.keptaside-1.json",
+            &kept_0392_of("alpha.txt", "first "),
+        );
+        waiting(
+            &b,
+            "state.keptaside-2.json",
+            &kept_0392_of("beta.rs", "second "),
+        );
+        b.ask_put_back_kept();
+        assert_eq!(asked_title(&b).as_deref(), Some(KEPT_ASKED));
+        assert!(asked_detail(&b).contains("alpha.txt"));
+        b.press_button("Keep Aside");
+        assert_eq!(
+            asked_title(&b).as_deref(),
+            Some(KEPT_ASKED),
+            "the next is asked"
+        );
+        let detail = asked_detail(&b);
+        assert!(detail.contains("beta.rs"), "{detail}");
+        b.press_button("Put Back");
+        let text = tab_text(&b, &root.join("beta.rs")).unwrap();
+        assert!(text.contains("second "), "{text}");
+        assert_eq!(aside_copies(&b, "keptaside").len(), 1, "the first stays");
+    }
+
+    /// codex-106's 8: a tab open on the file, unedited, takes the edits, and they're counted;
+    /// one open with edits of its own keeps them, and the copy's edits stay aside, said.
+    #[cfg(unix)]
+    #[test]
+    fn put_back_into_open_tabs_says_what_came_back_and_what_stays_aside() {
+        let (_dir, root, mut b) = a_0392_copy(Some("theirs\n"));
+        b.restore_state();
+        b.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+        b.open(&root.join("alpha.txt")).unwrap();
+        b.ask_put_back_kept();
+        b.press_button("Put Back");
+        assert!(
+            tab_text(&b, &root.join("alpha.txt"))
+                .unwrap()
+                .contains("mine ")
+        );
+        let said = b.message.borrow().clone();
+        assert!(
+            said.starts_with("Unsaved edits to 1 file are back"),
+            "{said}"
+        );
+
+        let (_dir, root, mut c) = a_0392_copy(Some("theirs\n"));
+        c.restore_state();
+        c.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+        c.open(&root.join("alpha.txt")).unwrap();
+        typed(&mut c, "other ");
+        c.ask_put_back_kept();
+        c.press_button("Put Back");
+        let text = tab_text(&c, &root.join("alpha.txt")).unwrap();
+        assert!(text.contains("other ") && !text.contains("mine "), "{text}");
+        let said = c.message.borrow().clone();
+        assert!(said.contains("Edits to alpha.txt stay aside"), "{said}");
+        let left = aside_copies(&c, "keptaside").len() + aside_copies(&c, "unproven").len();
+        assert_eq!(left, 1, "the copy stays");
+    }
+
+    /// claude-1's case: the disk full as Put Back writes. The copy stays, and the line says why.
+    #[cfg(unix)]
+    #[test]
+    fn a_put_back_whose_write_fails_keeps_the_copy_and_says_why() {
+        let (_dir, _root, mut b) = a_0392_copy(Some("theirs\n"));
+        b.restore_state();
+        let copy = aside_copies(&b, "unproven").pop().unwrap();
+        let bytes = fs::read(&copy).unwrap();
+        crate::durable::FAIL_WRITES.with(|fail| fail.set(1));
+        b.press_button("Put Back");
+        crate::durable::FAIL_WRITES.with(|fail| fail.set(0));
+        assert_eq!(fs::read(&copy).ok(), Some(bytes), "the copy stays");
+        let said = b.message.borrow().clone();
+        assert!(said.contains("No space left on device"), "{said}");
+    }
+
+    /// codex-106's owner checks, pinned: a record already marked as changed under its edits,
+    /// with no base, takes no part; the file as it was proves the copy.
+    #[cfg(unix)]
+    #[test]
+    fn a_marked_record_takes_no_part_beside_a_file_as_it_was() {
+        let (_dir, root, b) = a_0392_copy(Some("first line\nsecond line\n"));
+        let mut kept: serde_json::Value =
+            serde_json::from_slice(&fs::read(b.state_file()).unwrap()).unwrap();
+        let mut marked = kept["files"][0].clone();
+        marked["path"] = serde_json::json!("beta.rs");
+        marked["unsaved"] = serde_json::json!("changed under it\n");
+        marked["base"] = serde_json::Value::Null;
+        marked["conflict"] = serde_json::json!(true);
+        kept["files"].as_array_mut().unwrap().push(marked);
+        write_kept(&b, &kept);
+        drop(b);
+        let mut c = App::new(root, (100, 30));
+        assert_eq!(c.restore_state(), 2);
+        assert_eq!(asked_title(&c), None);
+    }
+
+    /// codex-106's owner checks: the folder's name a link now, to another folder. What lasts
+    /// of the folder it leads to tells it's another, so the copy is another's, not unproven.
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_for_a_folder_whose_name_now_leads_elsewhere_is_anothers() {
+        let (dir, _) = project();
+        let root = dir.path().join("work");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("alpha.txt"), "first line\n").unwrap();
+        let mut a = App::new(root.clone(), (100, 30));
+        a.restore_state();
+        a.open(&root.join("alpha.txt")).unwrap();
+        typed(&mut a, "mine ");
+        a.secure().unwrap();
+        drop(a);
+        fs::rename(&root, dir.path().join("was")).unwrap();
+        let other = dir.path().join("other");
+        fs::create_dir(&other).unwrap();
+        fs::write(other.join("alpha.txt"), "not yours\n").unwrap();
+        std::os::unix::fs::symlink(&other, &root).unwrap();
+        let mut b = App::new(root, (100, 30));
+        assert_eq!(b.restore_state(), 0);
+        assert_eq!(asked_title(&b), None, "another's, not asked about");
+        assert_eq!(aside_copies(&b, "other").len(), 1);
     }
 
     /// A write that failed after its rename, as when the folder couldn't be synced, left this
@@ -43084,7 +45238,10 @@ chmod +x terminal-browser"#,
         app.run_task(task);
         assert!(app.asking.is_some(), "running it again asks");
         let index = app.dock.sessions.len() - 1;
+        // The person's press on the tab's ×, which asks in front of the question up.
+        let bidden = app.bid(true);
         app.close_session_tab(index);
+        app.bid(bidden);
         let stop = agree(&app);
         app.answer(stop).unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
@@ -43250,12 +45407,16 @@ chmod +x terminal-browser"#,
                 parent: Some("gone".to_string()),
                 outlive: false,
                 away: None,
+                role: None,
+                parent_key: None,
+                formerly: Vec::new(),
             }),
         };
         let heard = earlier_host(dir.path(), &job);
         app.rejoin_sessions();
-        // Its parent is gone, and it isn't ended with it.
-        shows(&mut app, "old runs on");
+        // Its parent is gone, and it isn't ended with it. That parent's end isn't proven, so
+        // nothing tries to (9502151b review, 4): its tab shows it, and nothing is said.
+        shows(&mut app, "$ ready");
         assert!(!killed(&heard), "it ended with the agent that started it");
         let (reply, answer) = std::sync::mpsc::channel();
         app.team_call(
@@ -43276,6 +45437,525 @@ chmod +x terminal-browser"#,
         let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
     }
 
+    /// A current host in `dir`'s hold folder, at `name`, holding `job`: it says its token
+    /// first, then shows a prompt. Where `ends` is `Some(said)`, it lets each connection go
+    /// after a moment, saying first that its program ended where `said`, and nothing where
+    /// not, as a host whose viewer it dropped. What it's sent is kept (`killed`).
+    #[cfg(unix)]
+    fn current_host(
+        dir: &Path,
+        name: &str,
+        job: &crate::hold::Job,
+        ends: Option<bool>,
+    ) -> Arc<std::sync::Mutex<Vec<u8>>> {
+        use std::io::{Read, Write};
+        use std::os::unix::fs::PermissionsExt;
+        let token = format!("{:0>32}", name.replace('-', ""));
+        let folder = crate::hold::folder_of(dir);
+        fs::create_dir_all(&folder).unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        let mut notes = serde_json::to_value(job).unwrap();
+        notes["id"] = serde_json::Value::String(token.clone());
+        fs::write(folder.join(format!("{name}.json")), notes.to_string()).unwrap();
+        let listener =
+            std::os::unix::net::UnixListener::bind(folder.join(format!("{name}.sock"))).unwrap();
+        let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let keeping = heard.clone();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut frames = vec![b'n'];
+                frames.extend((token.len() as u32).to_be_bytes());
+                frames.extend(token.as_bytes());
+                frames.extend([b'o', 0, 0, 0, 7]);
+                frames.extend(b"$ ready");
+                let _ = stream.write_all(&frames);
+                let keeping = keeping.clone();
+                let mut reading = stream.try_clone().unwrap();
+                std::thread::spawn(move || {
+                    let mut buffer = [0; 256];
+                    while let Ok(read) = reading.read(&mut buffer) {
+                        if read == 0 {
+                            break;
+                        }
+                        keeping.lock().unwrap().extend(&buffer[..read]);
+                    }
+                });
+                if let Some(said) = ends {
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(300));
+                        if said {
+                            let _ = stream.write_all(&[b'x', 0, 0, 0, 0]);
+                        }
+                        let _ = stream.shutdown(std::net::Shutdown::Both);
+                    });
+                }
+            }
+        });
+        heard
+    }
+
+    /// An agent ends with the one that started it only once that one's end is proven: its
+    /// host said its program ended. One whose host's connection only went, or whose notes
+    /// can't be read, may still run, and so does what it started, with a tab of its own while
+    /// its parent has none to show it under (9502151b review, 4).
+    #[test]
+    #[cfg(unix)]
+    fn an_agent_ends_with_its_parent_only_once_that_ones_end_is_proven() {
+        let (dir, mut app) = project();
+        // Each child keeps its parent's session, as one started now does: one with none is
+        // from before, and no parent's end ends it (Codex's 7a1f2d18 review, 4).
+        let job = |name: &str, parent: Option<(&str, &str)>| crate::hold::Job {
+            name: name.to_string(),
+            argv: vec!["agent".to_string()],
+            env: Vec::new(),
+            folder: dir.path().to_path_buf(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: Some(crate::hold::Member {
+                name: name.to_string(),
+                kind: "command".to_string(),
+                parent: parent.map(|(name, _)| name.to_string()),
+                outlive: false,
+                away: None,
+                role: None,
+                parent_key: parent.map(|(_, key)| key.to_string()),
+                formerly: Vec::new(),
+            }),
+        };
+        // Its connection goes without a word of its end.
+        let _lead = current_host(dir.path(), "1-1", &job("lead", None), Some(false));
+        let kid = current_host(dir.path(), "2-2", &job("kid", Some(("lead", "1-1"))), None);
+        // It says its program ended.
+        let _boss = current_host(dir.path(), "3-3", &job("boss", None), Some(true));
+        let aide = current_host(dir.path(), "4-4", &job("aide", Some(("boss", "3-3"))), None);
+        // Its parent's notes can't be read.
+        let _hidden = current_host(dir.path(), "5-5", &job("hidden", None), None);
+        let ward = current_host(
+            dir.path(),
+            "6-6",
+            &job("ward", Some(("hidden", "5-5"))),
+            None,
+        );
+        fs::write(
+            crate::hold::folder_of(dir.path()).join("5-5.json"),
+            b"not notes",
+        )
+        .unwrap();
+        app.rejoin_sessions();
+        let named = |app: &App, name: &str| {
+            (app.dock.sessions.iter())
+                .find(|s| s.called() == Some(name))
+                .map(|s| (s.exited, s.tabbed))
+        };
+        assert!(
+            named(&app, "kid").is_some() && named(&app, "ward").is_some(),
+            "joined"
+        );
+        let start = std::time::Instant::now();
+        while !(named(&app, "lead").is_none_or(|(exited, _)| exited)
+            && named(&app, "boss").is_none_or(|(exited, _)| exited))
+        {
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(10),
+                "no parent went"
+            );
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        for _ in 0..20 {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(killed(&aide), "the agent whose parent ended ran on");
+        assert!(
+            !killed(&kid),
+            "it ended with a parent whose connection only went"
+        );
+        assert!(
+            !killed(&ward),
+            "it ended with a parent whose notes can't be read"
+        );
+        assert_eq!(
+            named(&app, "ward").map(|(_, tabbed)| tabbed),
+            Some(true),
+            "no tab shows it"
+        );
+        let kid_tab = (app.dock.sessions.iter()).find(|s| s.called() == Some("kid"));
+        let kid_tab = kid_tab.expect("its tab closed");
+        assert_eq!(
+            kid_tab.member.as_ref().and_then(|m| m.parent.as_deref()),
+            Some("lead"),
+            "its parent was forgotten"
+        );
+        // The name of a parent that may still run stays its own: another started by it here
+        // isn't that parent, and its end would have ended what that parent started (Codex's
+        // 68ef337a review, 6).
+        let caller = cellix_agent::team::Caller {
+            name: None,
+            held: None,
+            agent: false,
+        };
+        let folder = dir.path().display().to_string();
+        for name in ["hidden", "lead"] {
+            let planned = app.team.plan_start(
+                &app.dock.sessions,
+                dir.path(),
+                Some(name.to_string()),
+                &folder,
+                vec!["true".to_string()],
+                None,
+                false,
+                false,
+                None,
+                &caller,
+            );
+            let refused = planned.err().map(|answer| format!("{answer:?}"));
+            assert!(
+                refused.as_ref().is_some_and(|why| why.contains(name)),
+                "another was started as {name}, whose children may be its: {refused:?}"
+            );
+        }
+        let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
+    }
+
+    /// An agent whose parent can't be reached runs on, however long, its row saying so and how
+    /// to stop it: its parent's viewer dropped, its notes unread, or no host of it here at
+    /// all, as one whose folder was taken away (#132). A parent ends it only by being seen to
+    /// end, or by the person's close of it reaching it, and closing the tab of one whose
+    /// connection went reaches nothing. It's that parent's own session that counts, never
+    /// another given its name (#137, A1 and A2; Codex's 0efc280e review, 3).
+    #[test]
+    #[cfg(unix)]
+    fn a_child_runs_on_while_its_parent_cant_be_reached() {
+        let (dir, mut app) = project();
+        let job = |name: &str, parent: Option<&str>, key: Option<&str>| crate::hold::Job {
+            name: name.to_string(),
+            argv: vec!["agent".to_string()],
+            env: Vec::new(),
+            folder: dir.path().to_path_buf(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: Some(crate::hold::Member {
+                name: name.to_string(),
+                kind: "command".to_string(),
+                parent: parent.map(str::to_string),
+                outlive: false,
+                away: None,
+                role: None,
+                parent_key: key.map(str::to_string),
+                formerly: Vec::new(),
+            }),
+        };
+        let folder = crate::hold::folder_of(dir.path());
+        // 1: its viewer dropped, nothing said of its end.
+        let _a = current_host(dir.path(), "1-1", &job("lead", None, None), Some(false));
+        let kid = current_host(
+            dir.path(),
+            "2-2",
+            &job("kid", Some("lead"), Some("1-1")),
+            None,
+        );
+        // 2: notes that can't be read.
+        let hidden = job("hidden", None, None);
+        let _b = current_host(dir.path(), "5-5", &hidden, None);
+        let ward = current_host(
+            dir.path(),
+            "6-6",
+            &job("ward", Some("hidden"), Some("5-5")),
+            None,
+        );
+        // 3: no host of its parent here at all.
+        let stray = current_host(
+            dir.path(),
+            "9-9",
+            &job("stray", Some("away"), Some("4-4")),
+            None,
+        );
+        // 4: another session given its parent's name, seen to end: not its parent.
+        let _c = current_host(dir.path(), "3-3", &job("boss", None, None), Some(true));
+        let intern = current_host(
+            dir.path(),
+            "7-7",
+            &job("intern", Some("boss"), Some("8-8")),
+            None,
+        );
+        // 5: its own parent, seen to end: it ends with it.
+        let _d = current_host(dir.path(), "10-10", &job("chief", None, None), Some(true));
+        let aide = current_host(
+            dir.path(),
+            "11-11",
+            &job("aide", Some("chief"), Some("10-10")),
+            None,
+        );
+        fs::write(folder.join("5-5.json"), b"not notes").unwrap();
+        app.rejoin_sessions();
+        let named = |app: &App, name: &str| {
+            (app.dock.sessions.iter())
+                .find(|s| s.called() == Some(name))
+                .map(|s| (s.exited, s.parent_unreached, s.unreached_line()))
+        };
+        let settle = |app: &mut App| {
+            for _ in 0..20 {
+                app.poll();
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        };
+        let start = std::time::Instant::now();
+        while !(["lead", "boss", "chief"].iter())
+            .all(|p| named(&app, p).is_none_or(|(exited, ..)| exited))
+        {
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(10),
+                "no viewer dropped"
+            );
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        settle(&mut app);
+        assert!(killed(&aide), "it ran on, its own parent seen to end");
+        let said = |app: &App, name: &str, parent: &str| {
+            let (_, unreached, line) = named(app, name).expect("its tab went");
+            assert!(unreached, "{name} isn't said to be kept for {parent}");
+            let line = line.unwrap();
+            assert!(
+                line.contains(parent) && line.contains("close its tab"),
+                "{line}"
+            );
+            let rows = app.agent_rows();
+            assert!(
+                rows.iter().any(|r| r.detail == line && r.warn),
+                "no row says it: {:?}",
+                rows.iter().map(|r| &r.detail).collect::<Vec<_>>()
+            );
+        };
+        for (heard, name, parent) in [
+            (&kid, "kid", "lead"),
+            (&ward, "ward", "hidden"),
+            (&stray, "stray", "away"),
+            (&intern, "intern", "boss"),
+        ] {
+            assert!(
+                !killed(heard),
+                "{name} ended though {parent} can't be reached"
+            );
+            said(&app, name, parent);
+        }
+        // Its parent's name stays its own: one asked for by it, as Review's reviewer is, is
+        // numbered, as any other way of naming does (Codex's 0efc280e review, 3).
+        app.team.wanted.replace(Some("away".to_string()));
+        let member = (app.team)
+            .member_for(&app.dock.sessions, "Codex", &["codex".to_string()])
+            .unwrap();
+        assert_ne!(
+            member.name, "away",
+            "a new agent was given the name of stray's parent"
+        );
+        // The person closes the tab of the parent whose connection went: their stop reaches
+        // nothing, so it ends nothing.
+        let lead = (app.dock.sessions.iter())
+            .position(|s| s.called() == Some("lead"))
+            .expect("its tab went");
+        app.dock.close(lead);
+        settle(&mut app);
+        assert!(
+            !killed(&kid),
+            "closing a parent it couldn't reach ended its child"
+        );
+        said(&app, "kid", "lead");
+        // 2, read again: its parent is joined, running, and the child is reached through it.
+        let mut notes = serde_json::to_value(&hidden).unwrap();
+        notes["id"] = serde_json::Value::String(format!("{:0>32}", "55"));
+        fs::write(folder.join("5-5.json"), notes.to_string()).unwrap();
+        app.rejoin_sessions();
+        settle(&mut app);
+        assert!(
+            named(&app, "hidden").is_some(),
+            "its parent wasn't joined once read"
+        );
+        let (_, unreached, _) = named(&app, "ward").unwrap();
+        assert!(!unreached, "still said unreached with its parent here");
+        assert!(!killed(&ward));
+        let _ = fs::remove_dir_all(folder);
+    }
+
+    /// The person's close of an agent ends what it started only once that agent is seen to
+    /// end: a host that takes the word and never answers ends nothing, and one that says its
+    /// program ended ends its children with it. Before, the close alone ended them, as though
+    /// a word sent were a word heeded (Codex's 0efc280e review, 3).
+    #[test]
+    #[cfg(unix)]
+    fn a_closed_parent_ends_its_child_only_once_its_end_is_seen() {
+        use std::io::{Read, Write};
+        let (dir, mut app) = project();
+        let job = |name: &str, parent: Option<&str>, key: Option<&str>| crate::hold::Job {
+            name: name.to_string(),
+            argv: vec!["agent".to_string()],
+            env: Vec::new(),
+            folder: dir.path().to_path_buf(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: Some(crate::hold::Member {
+                name: name.to_string(),
+                kind: "command".to_string(),
+                parent: parent.map(str::to_string),
+                outlive: false,
+                away: None,
+                role: None,
+                parent_key: key.map(str::to_string),
+                formerly: Vec::new(),
+            }),
+        };
+        let folder = crate::hold::folder_of(dir.path());
+        // A host that ends its program when told to, and says so.
+        let obeys = |name: &str, job: &crate::hold::Job| {
+            let token = format!("{:0>32}", name.replace('-', ""));
+            let mut notes = serde_json::to_value(job).unwrap();
+            notes["id"] = serde_json::Value::String(token.clone());
+            fs::write(folder.join(format!("{name}.json")), notes.to_string()).unwrap();
+            let listener =
+                std::os::unix::net::UnixListener::bind(folder.join(format!("{name}.sock")))
+                    .unwrap();
+            std::thread::spawn(move || {
+                for mut stream in listener.incoming().flatten() {
+                    let mut frames = vec![b'n'];
+                    frames.extend((token.len() as u32).to_be_bytes());
+                    frames.extend(token.as_bytes());
+                    frames.extend([b'o', 0, 0, 0, 7]);
+                    frames.extend(b"$ ready");
+                    let _ = stream.write_all(&frames);
+                    std::thread::spawn(move || {
+                        let mut heard: Vec<u8> = Vec::new();
+                        let mut buffer = [0; 256];
+                        while let Ok(read) = stream.read(&mut buffer) {
+                            if read == 0 {
+                                return;
+                            }
+                            heard.extend(&buffer[..read]);
+                            if heard.windows(5).any(|f| f == b"k\0\0\0\0") {
+                                let _ = stream.write_all(&[b'x', 0, 0, 0, 0]);
+                                let _ = stream.shutdown(std::net::Shutdown::Both);
+                                return;
+                            }
+                        }
+                    });
+                }
+            });
+        };
+        // Takes the word to end, and never answers.
+        let _deaf = current_host(dir.path(), "1-1", &job("lead", None, None), None);
+        let kid = current_host(
+            dir.path(),
+            "2-2",
+            &job("kid", Some("lead"), Some("1-1")),
+            None,
+        );
+        obeys("3-3", &job("chief", None, None));
+        let aide = current_host(
+            dir.path(),
+            "4-4",
+            &job("aide", Some("chief"), Some("3-3")),
+            None,
+        );
+        // Its viewer about to be dropped as it's closed: its end isn't seen (Codex's
+        // 7a1f2d18 review, 1).
+        let _dropping = current_host(dir.path(), "5-5", &job("boss", None, None), Some(false));
+        let temp = current_host(
+            dir.path(),
+            "6-6",
+            &job("temp", Some("boss"), Some("5-5")),
+            None,
+        );
+        // One started before children were bound to their parent's session: nothing says
+        // which session that was, so no parent's end ends it, even one of its parent's name
+        // seen to end (Codex's 7a1f2d18 review, 4).
+        let old = current_host(dir.path(), "7-7", &job("old", Some("chief"), None), None);
+        app.rejoin_sessions();
+        for name in ["lead", "chief", "boss"] {
+            let index = (app.dock.sessions.iter())
+                .position(|s| s.called() == Some(name))
+                .expect("not joined");
+            app.dock.close(index);
+        }
+        for _ in 0..40 {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(killed(&aide), "it ran on, its closed parent seen to end");
+        assert!(
+            !killed(&kid),
+            "a parent that never answered its stop ended its child"
+        );
+        assert!(
+            !killed(&temp),
+            "a parent whose viewer dropped as it was closed ended its child"
+        );
+        assert!(
+            !killed(&old),
+            "a child from before the update was ended by a session of its parent's name"
+        );
+        let (unreached, line) = (app.dock.sessions.iter())
+            .find(|s| s.called() == Some("kid"))
+            .map(|s| (s.parent_unreached, s.unreached_line()))
+            .expect("its tab went");
+        assert!(unreached, "{line:?}");
+        let _ = fs::remove_dir_all(folder);
+    }
+
+    /// A window whose workspace's broker runs the team shows an agent whose parent it can't
+    /// show with a tab of its own, as the broker does: only the broker's own list gave it one,
+    /// and the window showed it under no tab at all (Codex's 68ef337a review, 8).
+    #[test]
+    #[cfg(unix)]
+    fn a_window_whose_broker_runs_the_team_tabs_an_agent_whose_parent_it_cant_show() {
+        let (dir, mut app) = project();
+        app.team.remote = true;
+        let job = |name: &str, parent: Option<&str>| crate::hold::Job {
+            name: name.to_string(),
+            argv: vec!["agent".to_string()],
+            env: Vec::new(),
+            folder: dir.path().to_path_buf(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: Some(crate::hold::Member {
+                name: name.to_string(),
+                kind: "command".to_string(),
+                parent: parent.map(str::to_string),
+                outlive: false,
+                away: None,
+                role: None,
+                parent_key: None,
+                formerly: Vec::new(),
+            }),
+        };
+        let _hidden = current_host(dir.path(), "5-5", &job("hidden", None), None);
+        let _ward = current_host(dir.path(), "6-6", &job("ward", Some("hidden")), None);
+        fs::write(
+            crate::hold::folder_of(dir.path()).join("5-5.json"),
+            b"not notes",
+        )
+        .unwrap();
+        app.rejoin_sessions();
+        let ward = (app.dock.sessions.iter()).find(|s| s.called() == Some("ward"));
+        assert_eq!(
+            ward.map(|s| s.tabbed),
+            Some(true),
+            "no tab shows it, nor its parent"
+        );
+        // And it says why it runs on, as the broker's own list does: before, only the
+        // broker's session was marked (Codex's 0efc280e review, 9).
+        assert_eq!(ward.map(|s| s.parent_unreached), Some(true));
+        let rows = app.agent_rows();
+        assert!(
+            (rows.iter()).any(|r| r.warn && r.detail.contains("hidden, which started it")),
+            "no row says it: {:?}",
+            rows.iter().map(|r| &r.detail).collect::<Vec<_>>()
+        );
+        app.run(Command::ListAgents);
+        let text = screen(&app).text();
+        assert!(text.contains("hidden, which started it"), "{text}");
+        let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
+    }
+
     /// A move stops its agent here through the host that holds it, reached first as the one its
     /// notes name, before anything is kept aside, and goes on only once it's seen to end; one
     /// that can't be reached, or doesn't end, runs on with everything as it was. Kept aside
@@ -43286,6 +45966,8 @@ chmod +x terminal-browser"#,
     fn a_move_goes_on_only_once_its_agent_is_seen_to_end_here() {
         use std::io::{Read, Write};
         use std::os::unix::fs::PermissionsExt;
+        // Its words name this machine, as the far side's name its own (#137, B).
+        let here = super::machine_name();
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("held");
         fs::create_dir_all(&folder).unwrap();
@@ -43298,8 +45980,10 @@ chmod +x terminal-browser"#,
             });
             fs::write(folder.join(format!("{name}.json")), job.to_string()).unwrap();
         };
-        // A host that says its token, and ends as it's told to, or doesn't.
-        let host = |name: &str, ends: bool| {
+        // A host that says its token, and ends as it's told to, saying its program ended where
+        // `Some(true)`, letting the connection go without a word where `Some(false)`, as a host
+        // that dropped its viewer, or doesn't end where `None`.
+        let host = |name: &str, ends: Option<bool>| {
             let listener =
                 std::os::unix::net::UnixListener::bind(folder.join(format!("{name}.sock")))
                     .unwrap();
@@ -43317,7 +46001,12 @@ chmod +x terminal-browser"#,
                                 break;
                             }
                             heard.extend(&buffer[..read]);
-                            if ends && heard.windows(5).any(|f| f == b"k\0\0\0\0") {
+                            if let Some(said) = ends
+                                && heard.windows(5).any(|f| f == b"k\0\0\0\0")
+                            {
+                                if said {
+                                    let _ = stream.write_all(&[b'x', 0, 0, 0, 0]);
+                                }
                                 return;
                             }
                         }
@@ -43326,8 +46015,8 @@ chmod +x terminal-browser"#,
             });
         };
         notes("1-1");
-        host("1-1", true);
-        let moved = super::handoff_ui::stop_kept(&folder.join("1-1.sock"), &folder);
+        host("1-1", Some(true));
+        let moved = super::handoff_ui::stop_kept(&folder.join("1-1.sock"), &folder, "Build box");
         assert!(
             moved.is_ok(),
             "an agent that ended here didn't move: {moved:?}"
@@ -43336,25 +46025,823 @@ chmod +x terminal-browser"#,
             folder.join("stopped/1-1.json").exists(),
             "what it ran wasn't kept to resume"
         );
+        // Marked as moving there before it was kept aside, so nothing resumes it here as though
+        // nothing ran anywhere; as may still run here only until its end was seen (Codex's
+        // 0efc280e review, 5).
+        assert_eq!(
+            fs::read_to_string(folder.join("stopped/1-1.moving"))
+                .ok()
+                .as_deref(),
+            Some("Build box")
+        );
+        assert!(
+            !folder.join("stopped/1-1.unsure").exists(),
+            "still unsure once it was seen to end"
+        );
+        // A Cellix that died once it was kept aside, before its host was told: no Cellix
+        // offers it while that host may run, and once it's gone, only as moving there. Kept
+        // aside first, it was offered as though nothing ran anywhere.
+        notes("8-8");
+        host("8-8", None);
+        crate::hold::keep_to_move(&folder.join("8-8.sock"), "Build box").unwrap();
+        let listed = |key: &str| {
+            (crate::hold::stopped(&folder).into_iter()).find(|r| r.key().as_deref() == Some(key))
+        };
+        let record = listed("8-8").expect("what resumes it wasn't kept");
+        assert!(
+            record.unsure && record.moving.as_deref() == Some("Build box"),
+            "listed as though nothing ran anywhere: {record:?}"
+        );
+        // Its lock free and naming its socket, as a host that died leaves it, or its names
+        // gone, settle nothing: a program can outlive its host (Codex's 4c03eaff review, 2).
+        let run = {
+            use std::os::unix::fs::MetadataExt;
+            let socket = fs::symlink_metadata(folder.join("8-8.sock")).unwrap();
+            format!("{} {}\n", socket.dev(), socket.ino())
+        };
+        fs::write(folder.join("8-8.lock"), &run).unwrap();
+        assert!(
+            listed("8-8").is_some_and(|r| r.unsure),
+            "a free lock settled it"
+        );
+        fs::remove_file(folder.join("8-8.sock")).unwrap();
+        fs::remove_file(folder.join("8-8.lock")).unwrap();
+        assert!(
+            listed("8-8").is_some_and(|r| r.unsure),
+            "its host's names gone settled it"
+        );
+        record.forget();
 
         // No host to reach: nothing is stopped, nor kept aside.
         notes("2-2");
-        let moved = super::handoff_ui::stop_kept(&folder.join("2-2.sock"), &folder);
+        let moved = super::handoff_ui::stop_kept(&folder.join("2-2.sock"), &folder, "Build box");
         assert!(moved.is_err(), "a move went on with its agent unreached");
         assert!(
             folder.join("2-2.json").exists(),
             "what it runs was kept aside though it runs on"
         );
 
-        // A host that doesn't end: it runs on, and what was kept aside is put back.
+        // A host that doesn't end may still end a moment later, so what was kept aside stays
+        // there, marked, and a copy beside it lets a Cellix join it meanwhile. Put back beside
+        // it alone, a host that then ended took it with it (Codex's 68ef337a review, 5).
+        let unsure = |key: &str| {
+            assert!(
+                folder.join(format!("{key}.json")).is_file(),
+                "{key} can't be joined while it runs"
+            );
+            assert!(
+                folder.join(format!("stopped/{key}.json")).is_file()
+                    && folder.join(format!("stopped/{key}.unsure")).exists(),
+                "what resumes {key} isn't kept aside, marked"
+            );
+        };
+        let listed_unsure = |key: &str| {
+            crate::hold::stopped(&folder)
+                .iter()
+                .any(|r| r.key().as_deref() == Some(key) && r.unsure)
+        };
         notes("3-3");
-        host("3-3", false);
-        let moved = super::handoff_ui::stop_kept(&folder.join("3-3.sock"), &folder);
-        assert!(moved.is_err(), "a move went on though its agent ran on");
+        host("3-3", None);
+        let moved = super::handoff_ui::stop_kept(&folder.join("3-3.sock"), &folder, "Build box");
         assert!(
-            folder.join("3-3.json").exists() && !folder.join("stopped/3-3.json").exists(),
-            "what it runs wasn't put back"
+            moved
+                .as_ref()
+                .is_err_and(|why| why.contains(&format!("may still run on {here}"))),
+            "a move went on though its agent ran on, or said it goes on: {:?}",
+            moved.as_ref().err()
         );
+        unsure("3-3");
+        // Listed as may still run here, and never settled by a look at its host: not its lock,
+        // free and naming the socket it bound, as a host that died leaves it, nor its names
+        // gone (Codex's 4c03eaff review, 2).
+        assert!(listed_unsure("3-3"), "not listed as may still run here");
+        let run = {
+            use std::os::unix::fs::MetadataExt;
+            let socket = fs::symlink_metadata(folder.join("3-3.sock")).unwrap();
+            format!("{} {}\n", socket.dev(), socket.ino())
+        };
+        fs::write(folder.join("3-3.lock"), &run).unwrap();
+        assert!(listed_unsure("3-3"), "a free lock settled it");
+        fs::remove_file(folder.join("3-3.sock")).unwrap();
+        fs::remove_file(folder.join("3-3.lock")).unwrap();
+        assert!(listed_unsure("3-3"), "its host's names gone settled it");
+
+        // A host that lets this viewer go without a word of its program: that may still run,
+        // so nothing moves (9502151b review, 3), and what was kept aside stays, as above.
+        notes("4-4");
+        host("4-4", Some(false));
+        let moved = super::handoff_ui::stop_kept(&folder.join("4-4.sock"), &folder, "Build box");
+        assert!(
+            moved
+                .as_ref()
+                .is_err_and(|why| why.contains(&format!("may still run on {here}"))),
+            "a move went on though only its connection went: {:?}",
+            moved.as_ref().err()
+        );
+        unsure("4-4");
+        // Tried again while that's unsettled: refused, and the first's marks stay. Before, a
+        // retry whose marks failed took the first's away too (Codex's 7a1f2d18 review, 3).
+        let again = super::handoff_ui::stop_kept(&folder.join("4-4.sock"), &folder, "Build box");
+        assert!(
+            again
+                .as_ref()
+                .is_err_and(|why| why.contains("an earlier move of it still unsettled")),
+            "{again:?}"
+        );
+        unsure("4-4");
+        assert!(listed_unsure("4-4"), "not listed as may still run here");
+
+        // What resumes it can't be kept aside: nothing is stopped, and nothing moves. Before,
+        // what couldn't be kept was taken away all the same, and the move went on without
+        // what resumes it (9502151b review, 5).
+        notes("5-5");
+        host("5-5", Some(true));
+        // Its log can't go aside. Not its record: something there already is an earlier
+        // move's, which is refused before anything is tried (Codex's 7a1f2d18 review, 3).
+        fs::write(folder.join("5-5.log"), "its log").unwrap();
+        fs::create_dir_all(folder.join("stopped/5-5.log/in the way")).unwrap();
+        let moved = super::handoff_ui::stop_kept(&folder.join("5-5.sock"), &folder, "Build box");
+        assert!(
+            moved
+                .as_ref()
+                // Naming the folder it couldn't write in, and where the agent stays (#137, D).
+                .is_err_and(|why| why.contains(&format!(
+                    "couldn't write in {}",
+                    folder.join("stopped").display()
+                )) && why.contains(&format!("stays on {here}"))),
+            "a move went on without what resumes it, or didn't say where: {moved:?}"
+        );
+        assert!(folder.join("5-5.json").is_file(), "its notes were lost");
+
+        // Notes that prove the host, but don't say what it runs: nothing would resume it, so
+        // it isn't stopped, and they stay. Before, they were taken away as a dead host's are,
+        // and the move stopped it with nothing kept (Codex's 68ef337a review, 2).
+        fs::write(
+            folder.join("6-6.json"),
+            serde_json::json!({ "id": token }).to_string(),
+        )
+        .unwrap();
+        host("6-6", Some(true));
+        let moved = super::handoff_ui::stop_kept(&folder.join("6-6.sock"), &folder, "Build box");
+        assert!(
+            moved.as_ref().is_err_and(|why| why.contains(&format!(
+                "couldn't read {}",
+                folder.join("6-6.json").display()
+            ))),
+            "a move stopped an agent with nothing kept to resume it, or didn't say why: {moved:?}"
+        );
+        assert!(
+            folder.join("6-6.json").is_file(),
+            "its notes were taken away"
+        );
+
+        // Another move of it already under way, from this Cellix or another: this one stops
+        // nothing and keeps nothing. Both stopped it before, and both sent its conversation
+        // (Codex's 68ef337a review, 4).
+        notes("7-7");
+        host("7-7", Some(true));
+        let first = crate::hold::claim_move(&folder.join("7-7.sock")).expect("the first move");
+        let moved = super::handoff_ui::stop_kept(&folder.join("7-7.sock"), &folder, "Build box");
+        assert!(
+            moved
+                .as_ref()
+                .is_err_and(|why| why.contains("already moving")),
+            "two moves of one agent went on at once: {:?}",
+            moved.as_ref().err()
+        );
+        assert!(
+            folder.join("7-7.json").is_file(),
+            "the second kept it aside"
+        );
+        drop(first);
+        let moved = super::handoff_ui::stop_kept(&folder.join("7-7.sock"), &folder, "Build box");
+        assert!(moved.is_ok(), "{:?}", moved.as_ref().err());
+    }
+
+    /// A move whose answer never came may have started its agent on the other machine: its
+    /// record here says so, its card asks the person to look there first, and Resume All
+    /// passes it by. Before, it was offered to resume here as though nothing had started
+    /// there (9502151b review, 5).
+    #[test]
+    #[cfg(unix)]
+    fn a_move_whose_answer_never_came_is_resumed_here_only_as_the_person_says() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, mut app) = project();
+        let folder = crate::hold::folder_of(dir.path());
+        let aside = folder.join("stopped");
+        fs::create_dir_all(&aside).unwrap();
+        for at in [&folder, &aside] {
+            fs::set_permissions(at, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let record = |key: &str, name: &str| {
+            let job = serde_json::json!({
+                "name": name, "argv": ["sh"], "env": [], "folder": dir.path(),
+                "size": [80, 24], "pixels": [0, 0], "member": null,
+            });
+            fs::write(aside.join(format!("{key}.json")), job.to_string()).unwrap();
+            fs::write(aside.join(format!("{key}.quit")), "").unwrap();
+        };
+        record("1-1", "Codex");
+        let word = serde_json::json!({"agent": "Codex", "session": "abc-123"});
+        fs::write(aside.join("1-1.agent"), word.to_string()).unwrap();
+        record("2-2", crate::agents::SHELL.0);
+        let link = crate::handoff::Link::new(crate::handoff::Machine {
+            name: "Build box".to_string(),
+            destination: "dev@build".to_string(),
+        });
+        app.moved_away(
+            "1-1",
+            "Codex",
+            "codex",
+            &link,
+            Err(crate::handoff::Unsent::Lost(
+                "The connection to Build box went.".to_string(),
+            )),
+        );
+        let said = app.message.borrow().clone();
+        assert!(said.contains("may have started on Build box"), "{said}");
+        let kept = crate::hold::stopped(&folder);
+        let moving = kept.iter().find(|r| r.key().as_deref() == Some("1-1"));
+        assert_eq!(
+            moving.and_then(|r| r.moving.as_deref()),
+            Some("Build box"),
+            "its record doesn't say where it may run"
+        );
+        app.recover_stopped(&folder);
+        assert_eq!(
+            app.stopped_count(),
+            1,
+            "it's counted to resume with the rest"
+        );
+        let tab = |app: &App, name: &str| {
+            (app.dock.sessions.iter())
+                .position(|s| s.stopped.as_ref().is_some_and(|r| r.job.name == name))
+                .unwrap()
+        };
+        app.dock.active = Some(tab(&app, "Codex"));
+        let (title, detail, buttons) = app.stopped_offer().unwrap();
+        assert_eq!(title, "May be running on Build box");
+        assert!(detail.contains("Look there first"), "{detail}");
+        let labels: Vec<&str> = buttons.iter().map(|(label, _)| *label).collect();
+        assert_eq!(labels, ["Resume…", "Close"]);
+        app.dock.active = Some(tab(&app, crate::agents::SHELL.0));
+        let (_, _, buttons) = app.stopped_offer().unwrap();
+        assert!(
+            !buttons.iter().any(|(label, _)| label.contains("All")),
+            "the other's card offers it with the rest: {buttons:?}"
+        );
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    /// Two sessions a signal ends with the server, as `leave_signalled` ends them: the next
+    /// open lists each in Notifications, in words that say when and that its text wasn't
+    /// kept, as news the bell counts, and the status line says only how many and when; an
+    /// open after that lists them no more (claude-1, 0.40). Before, one sentence each on the
+    /// status line pushed the file's own words off a narrow bar, and the second was cut.
+    #[test]
+    #[cfg(unix)]
+    fn what_a_signal_ended_is_listed_once_in_notifications() {
+        let (dir, mut app) = project();
+        let root = dir.path().to_path_buf();
+        // A name in this test's own folder, which only its jobs' command lines hold: what
+        // ends them can be no other program's.
+        let marked = root.join("the-ended-jobs").display().to_string();
+        struct Ends(String);
+        impl Drop for Ends {
+            fn drop(&mut self) {
+                let _ = std::process::Command::new("pkill")
+                    .args(["-f", &self.0])
+                    .status();
+            }
+        }
+        let _ends = Ends(marked.clone());
+        let job = [
+            "sh".to_string(),
+            "-c".into(),
+            "while sleep 1; do :; done".into(),
+            marked,
+        ];
+        app.start_session("Codex", &job, &[], &root);
+        app.start_session("Fake ACP", &job, &[], &root);
+        assert_eq!(app.unhosted().len(), 2);
+        app.end_unhosted_said();
+        drop(app);
+        let open = || {
+            let mut app = App::new(root.clone(), (100, 30));
+            app.restore_state();
+            app.rejoin_sessions();
+            app
+        };
+        let first = open();
+        let rows: Vec<&Waiting> = (first.inbox.items.iter())
+            .filter(|w| w.title.contains("when Cellix's server stopped"))
+            .collect();
+        assert_eq!(rows.len(), 2, "{:?}", first.inbox.items);
+        for row in &rows {
+            assert!(row.title.contains(" ended at "), "{}", row.title);
+            assert_eq!(row.detail, "Its text wasn't kept");
+            assert_eq!(row.kind, crate::inbox::Kind::Finished);
+        }
+        let said = first.message.borrow().clone();
+        assert!(said.starts_with("2 sessions ended at "), "{said}");
+        assert!(
+            !said.contains("server"),
+            "the sentences are on the status line: {said}"
+        );
+        drop(first);
+        let second = open();
+        assert!(
+            (second.inbox.items.iter()).all(|w| !w.title.contains("server stopped")),
+            "listed again: {:?}",
+            second.inbox.items
+        );
+    }
+
+    /// Resume looks at a record's marks again: one marked since its card was drawn, as moving
+    /// by a move another Cellix began, isn't resumed, by Resume All nor its own Resume, and its
+    /// card then says where it may be running; one that may still run here isn't resumed at
+    /// all. Before, a loaded tab was resumed on what it was read as (Codex's 0efc280e review,
+    /// 5).
+    #[test]
+    #[cfg(unix)]
+    fn resume_looks_again_at_a_records_marks() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, mut app) = project();
+        let folder = crate::hold::folder_of(dir.path());
+        let aside = folder.join("stopped");
+        fs::create_dir_all(&aside).unwrap();
+        for at in [&folder, &aside] {
+            fs::set_permissions(at, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        for key in ["1-1", "2-2", "3-3"] {
+            let job = serde_json::json!({
+                "name": crate::agents::SHELL.0, "argv": ["sh"], "env": [],
+                "folder": dir.path(), "size": [80, 24], "pixels": [0, 0], "member": null,
+            });
+            fs::write(aside.join(format!("{key}.json")), job.to_string()).unwrap();
+            fs::write(aside.join(format!("{key}.quit")), "").unwrap();
+        }
+        app.recover_stopped(&folder);
+        assert_eq!(app.stopped_count(), 3);
+        fs::write(aside.join("1-1.moving"), "Desk").unwrap();
+        fs::write(aside.join("2-2.unsure"), "").unwrap();
+        assert_eq!(
+            app.revive_all(),
+            1,
+            "resumed as though nothing ran anywhere, or the plain one wasn't"
+        );
+        let card = |app: &App, key: &str| {
+            (app.dock.sessions.iter()).position(|s| s.tab_key() == key && s.stopped.is_some())
+        };
+        let tab = |app: &App, key: &str| card(app, key).expect("its card went");
+        app.dock.open = true;
+        app.dock.front = Front::Session;
+        app.dock.active = Some(tab(&app, "1-1"));
+        shows(&mut app, "May be running on Desk");
+        // A press on its card asks first, naming where it may run as its marks are then, and
+        // the answer holds to those words: the mark changing after the question was asked
+        // refuses the start, and the question is gone, so nothing answers it twice. Before, a
+        // second press could start it on a card still naming Desk (Codex's 4c03eaff review, 6;
+        // d5cca529 review, 1).
+        let anyway = |app: &App, on: &str, label: &str| {
+            let asking = app.asking.as_ref().expect("started without asking");
+            assert!(
+                asking.detail.contains(&format!("may have started on {on}")),
+                "{}",
+                asking.detail
+            );
+            assert_eq!(asking.buttons[0].0, "Cancel");
+            (asking.buttons.iter())
+                .position(|(said, _)| *said == label)
+                .expect("no Anyway")
+        };
+        app.revive(Revive::Resume);
+        let at = anyway(&app, "Desk", "Resume Anyway");
+        assert!(
+            card(&app, "1-1").is_some(),
+            "started on the card's press alone"
+        );
+        fs::write(aside.join("1-1.moving"), "Shop").unwrap();
+        app.answer(at).unwrap();
+        let said = app.message.borrow().clone();
+        assert!(said.contains("may be running on Shop"), "{said}");
+        assert!(
+            app.asking.is_none(),
+            "the question stayed to be answered again"
+        );
+        assert!(
+            card(&app, "1-1").is_some() && aside.join("1-1.json").exists(),
+            "started on words that no longer held"
+        );
+        // Asked in a window wide enough to show the machine's name whole and answered from
+        // one that isn't: there only Cancel is drawn, and its Resume Anyway is refused, as
+        // it's looked at in the window that answers, at its size (Codex's 68a866d2 review, 1).
+        let alias = "machine-alias-forty-two-characters-long-xy";
+        assert_eq!(alias.len(), 42);
+        fs::write(aside.join("1-1.moving"), alias).unwrap();
+        let display = |cols, rows| cellix_wire::Display {
+            cols,
+            rows,
+            ..cellix_wire::Display::default()
+        };
+        let wide = app.add_view(&display(80, 30));
+        let narrow = app.add_view(&display(36, 24));
+        app.with_view(wide, |app| app.revive(Revive::Resume));
+        let at = anyway(&app, alias, "Resume Anyway");
+        let mut grid = cellix_render::Grid::new(1, 1, cellix_render::Style::default());
+        app.draw_view(narrow, &mut grid);
+        assert!(
+            !grid.text().contains("Resume Anyway"),
+            "offered where the name isn't whole:\n{}",
+            grid.text()
+        );
+        let answered = app.with_view(narrow, |app| app.answer(at));
+        assert!(
+            answered
+                .as_ref()
+                .is_err_and(|why| why.contains("too small")),
+            "{answered:?}"
+        );
+        assert!(
+            card(&app, "1-1").is_some() && aside.join("1-1.json").exists(),
+            "started from a window that couldn't show where it may run"
+        );
+        app.answer(0).unwrap();
+        fs::write(aside.join("1-1.moving"), "Shop").unwrap();
+        // Asked again, it names Shop, and the answer there resumes it.
+        app.revive(Revive::Resume);
+        let at = anyway(&app, "Shop", "Resume Anyway");
+        app.answer(at).unwrap();
+        assert!(
+            card(&app, "1-1").is_none(),
+            "not resumed once the person said"
+        );
+        // One that may still run here: its card says so, and Resume All passed it by.
+        app.dock.active = Some(tab(&app, "2-2"));
+        // Its title begins so; this machine's name may be cut short in the pane.
+        shows(&mut app, "May still be running on");
+        let here = super::machine_name();
+        let (title, detail, buttons) = app.stopped_offer().unwrap();
+        assert_eq!(title, format!("May still be running on {here}"));
+        assert!(detail.contains("never saw it end"), "{detail}");
+        let labels: Vec<&str> = buttons.iter().map(|(label, _)| *label).collect();
+        assert_eq!(labels, ["Start Again…", "Close"]);
+        // Its Start Again… asks, naming this machine as the one it would start on and saying
+        // what then happens; Cancel leaves it.
+        app.revive(Revive::Fresh);
+        let asking = app.asking.as_ref().expect("started without asking");
+        assert_eq!(
+            asking.title,
+            format!("Start {} on {here}?", crate::agents::SHELL.0)
+        );
+        assert!(
+            asking.detail.ends_with("it will run twice."),
+            "{}",
+            asking.detail
+        );
+        assert!(
+            asking
+                .detail
+                .contains(&format!("may still be running on {here}")),
+            "{}",
+            asking.detail
+        );
+        app.answer(0).unwrap();
+        tab(&app, "2-2");
+        // Close asks too, naming where it may run, and holds to those words: a mark made
+        // after it asked is said, and the record stays, so a Close queued behind it can't
+        // forget a changed one (Codex's 68a866d2 review, 2).
+        fs::write(aside.join("2-2.moving"), "Desk").unwrap();
+        app.revive(Revive::Close);
+        let at = anyway(&app, "Desk", "Close");
+        fs::write(aside.join("2-2.moving"), "Shop").unwrap();
+        app.answer(at).unwrap();
+        let said = app.message.borrow().clone();
+        assert!(said.contains("may be running on Shop"), "{said}");
+        assert!(
+            app.asking.is_none(),
+            "the question stayed to be answered again"
+        );
+        tab(&app, "2-2");
+        assert!(
+            aside.join("2-2.json").exists(),
+            "forgotten on words that no longer held"
+        );
+        // A machine whose name the question can't show whole: only Cancel, said why (Codex's
+        // d5cca529 review, 2).
+        let long = "a-machine-whose-name-is-longer-than-any-line-of-the-question-can-hold";
+        fs::write(aside.join("2-2.moving"), long).unwrap();
+        app.revive(Revive::Fresh);
+        let asking = app.asking.as_ref().expect("it doesn't ask");
+        let labels: Vec<&str> = asking.buttons.iter().map(|(label, _)| *label).collect();
+        assert_eq!(labels, ["Cancel"], "{}", asking.detail);
+        assert!(asking.detail.contains("too small"), "{}", asking.detail);
+        app.answer(0).unwrap();
+        tab(&app, "2-2");
+        // Taken by another window meanwhile: not started again here (Codex's 7a1f2d18
+        // review, 6).
+        let job = serde_json::json!({
+            "name": crate::agents::SHELL.0, "argv": ["sh"], "env": [],
+            "folder": dir.path(), "size": [80, 24], "pixels": [0, 0], "member": null,
+        });
+        fs::write(aside.join("4-4.json"), job.to_string()).unwrap();
+        app.recover_stopped(&folder);
+        fs::remove_file(aside.join("4-4.json")).unwrap();
+        app.dock.active = Some(tab(&app, "4-4"));
+        app.revive(Revive::Resume);
+        let said = app.message.borrow().clone();
+        assert!(
+            said.contains("resumed or closed in another window"),
+            "{said}"
+        );
+        tab(&app, "4-4");
+        // A record that can't be read is said on the next welcome, after what recovery says,
+        // and nothing takes its place (Codex's 68a866d2 review, 3).
+        let unreadable = aside.join("5-5.json");
+        fs::write(&unreadable, "{}").unwrap();
+        fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
+        fs::write(aside.join("6-6.json"), job.to_string()).unwrap();
+        app.welcome_back();
+        fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o600)).unwrap();
+        let said = app.message.borrow().clone();
+        assert!(said.contains("couldn't read 1 record"), "{said}");
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    /// A press on a stopped session's card answers the card drawn when it was made, once:
+    /// two clicks on Close with no frame between forget the record whose card was shown and
+    /// no other, though the card behind it has the same buttons in the same places. Before,
+    /// the second forgot the next record unseen (codex-106 on a485b0d0; 0.39.2 had it too).
+    #[test]
+    #[cfg(unix)]
+    fn a_second_click_on_a_cards_close_before_its_next_frame_does_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, mut app) = project();
+        let folder = crate::hold::folder_of(dir.path());
+        let aside = folder.join("stopped");
+        fs::create_dir_all(&aside).unwrap();
+        for at in [&folder, &aside] {
+            fs::set_permissions(at, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let keys = ["1-1", "2-2", "3-3"];
+        for key in keys {
+            let job = serde_json::json!({
+                "name": crate::agents::SHELL.0, "argv": ["sh"], "env": [],
+                "folder": dir.path(), "size": [80, 24], "pixels": [0, 0], "member": null,
+            });
+            fs::write(aside.join(format!("{key}.json")), job.to_string()).unwrap();
+            fs::write(aside.join(format!("{key}.quit")), "").unwrap();
+        }
+        app.recover_stopped(&folder);
+        let card = |app: &App, key: &str| {
+            (app.dock.sessions.iter()).position(|s| s.tab_key() == key && s.stopped.is_some())
+        };
+        app.dock.open = true;
+        app.dock.front = Front::Session;
+        app.dock.active = card(&app, "3-3");
+        app.fit_dock();
+        let grid = screen(&app);
+        let (x, y) = (0..grid.height())
+            .find_map(|y| {
+                let row = grid.row_text(y);
+                let at = row.find("[Close]")?;
+                Some((row[..at].chars().count() as u16, y))
+            })
+            .unwrap_or_else(|| panic!("no Close:\n{}", grid.text()));
+        for _ in 0..2 {
+            app.handle(Event::Mouse(MouseEvent {
+                kind: MouseKind::Left,
+                x: x + 1,
+                y,
+                fine_x: f32::from(x + 1),
+                fine_y: f32::from(y) + 0.5,
+                mods: Mods::default(),
+            }));
+        }
+        assert!(card(&app, "3-3").is_none(), "the card shown wasn't closed");
+        for key in ["1-1", "2-2"] {
+            assert!(
+                card(&app, key).is_some() && aside.join(format!("{key}.json")).exists(),
+                "{key} was forgotten unseen"
+            );
+        }
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    /// A move's word that an agent may still run here is settled by its end seen here, and by
+    /// nothing else: while its host answers, its tab shows it and its record waits; a host
+    /// that lets go without a word of its program leaves the word, and its card says so,
+    /// with Resume All passing it by (Codex's 4c03eaff review, 2).
+    #[test]
+    #[cfg(unix)]
+    fn an_agent_seen_to_end_settles_its_may_still_run_mark() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, mut app) = project();
+        let job = crate::hold::Job {
+            name: crate::agents::SHELL.0.to_string(),
+            argv: vec!["sh".to_string()],
+            env: Vec::new(),
+            folder: dir.path().to_path_buf(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: None,
+        };
+        let _ended = current_host(dir.path(), "1-1", &job, Some(true));
+        let _dropped = current_host(dir.path(), "2-2", &job, Some(false));
+        let folder = crate::hold::folder_of(dir.path());
+        let aside = folder.join("stopped");
+        fs::create_dir_all(&aside).unwrap();
+        fs::set_permissions(&aside, fs::Permissions::from_mode(0o700)).unwrap();
+        for key in ["1-1", "2-2"] {
+            fs::write(
+                aside.join(format!("{key}.json")),
+                serde_json::to_string(&job).unwrap(),
+            )
+            .unwrap();
+            fs::write(aside.join(format!("{key}.unsure")), "").unwrap();
+        }
+        app.rejoin_sessions();
+        let joined = |app: &App, key: &str| {
+            (app.dock.sessions.iter())
+                .find(|s| s.tab_key() == key)
+                .map(|s| (s.exited, s.stopped.is_some()))
+        };
+        assert_eq!(
+            joined(&app, "1-1"),
+            Some((false, false)),
+            "its record took the place of its running tab"
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        // Gone from the dock, or there and ended.
+        while !["1-1", "2-2"]
+            .iter()
+            .all(|key| joined(&app, key).is_none_or(|(exited, _)| exited))
+        {
+            assert!(std::time::Instant::now() < deadline, "never ended");
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(
+            !aside.join("1-1.unsure").exists(),
+            "its end seen didn't settle it"
+        );
+        assert!(
+            aside.join("2-2.unsure").exists(),
+            "a host that let go without a word settled it"
+        );
+        app.recover_stopped(&folder);
+        let record = |key: &str| {
+            (app.dock.sessions.iter())
+                .find(|s| s.tab_key() == key)
+                .and_then(|s| s.stopped.clone())
+                .expect("no card")
+        };
+        assert!(!record("1-1").unsure);
+        assert!(record("2-2").unsure);
+        assert_eq!(app.stopped_count(), 1, "counted to resume with the rest");
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    /// A link to "Build box" whose `ssh` takes what it's sent and answers what `answer` holds
+    /// at the time, noting first whether `marked` is there.
+    #[cfg(unix)]
+    fn far_link(dir: &Path, marked: &Path) -> (crate::handoff::Link, PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let answer = dir.join("answer");
+        let seen = dir.join("seen");
+        let ssh = dir.join("ssh");
+        fs::write(
+            &ssh,
+            format!(
+                "#!/bin/sh\ncat > /dev/null\nif [ -e '{marked}' ]; then echo marked >> '{seen}'; \
+                 else echo unmarked >> '{seen}'; fi\n. '{answer}'\n",
+                marked = marked.display(),
+                seen = seen.display(),
+                answer = answer.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).unwrap();
+        let link = crate::handoff::Link {
+            ssh,
+            machine: crate::handoff::Machine {
+                name: "Build box".to_string(),
+                destination: "dev@build".to_string(),
+            },
+        };
+        (link, answer, seen)
+    }
+
+    /// A far side whose start may have run its agent, as one whose host didn't answer in
+    /// time, isn't taken as having refused: nothing says it didn't start there, so it's as
+    /// though its answer never came (Codex's 68ef337a review, 3).
+    #[test]
+    #[cfg(unix)]
+    fn a_far_start_that_may_have_run_is_never_taken_as_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (link, answer, _) = far_link(dir.path(), &dir.path().join("none"));
+        let said_at = dir.path().join("said");
+        fs::write(&answer, format!("cat '{}'\n", said_at.display())).unwrap();
+        let say = |said: &str| fs::write(&said_at, format!("{said}\n")).unwrap();
+        let said = crate::handoff::MARK.to_string()
+            + r#"{"ok":false,"error":"Codex couldn't start here.","may_run":true}"#;
+        say(&said);
+        let header = crate::handoff::Header::default();
+        let sent = link.send(&header, &[]);
+        assert!(
+            matches!(sent, Err(crate::handoff::Unsent::Lost(_))),
+            "taken as refused: {sent:?}"
+        );
+        let said = crate::handoff::MARK.to_string()
+            + r#"{"ok":false,"error":"Codex isn't installed here.","none_started":true}"#;
+        say(&said);
+        let sent = link.send(&header, &[]);
+        assert!(
+            matches!(sent, Err(crate::handoff::Unsent::Refused(_))),
+            "{sent:?}"
+        );
+        // A refusal from a Cellix from before either word may have started it all the same,
+        // as its start may have timed out (Codex's 0efc280e review, 6).
+        let said = crate::handoff::MARK.to_string()
+            + r#"{"ok":false,"error":"Codex couldn't start here: timed out."}"#;
+        say(&said);
+        let sent = link.send(&header, &[]);
+        assert!(
+            matches!(sent, Err(crate::handoff::Unsent::Lost(_))),
+            "an older Cellix's refusal was taken as sure: {sent:?}"
+        );
+    }
+
+    /// A move's record here says where it's going before its conversation goes, so that while
+    /// the answer is awaited nothing resumes it as though nothing had started there, not even
+    /// a Cellix started again meanwhile; a refusal takes the mark away, and a mark that can't be
+    /// read still says so. Marked only once the answer was lost, it was offered meanwhile, and
+    /// not at all where the mark couldn't be written (Codex's 68ef337a review, 3).
+    #[test]
+    #[cfg(unix)]
+    fn a_move_is_marked_before_it_goes_and_unmarked_only_once_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, _app) = project();
+        let folder = crate::hold::folder_of(dir.path());
+        let aside = folder.join("stopped");
+        fs::create_dir_all(&aside).unwrap();
+        for at in [&folder, &aside] {
+            fs::set_permissions(at, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let job = serde_json::json!({
+            "name": "Codex", "argv": ["codex"], "env": [], "folder": dir.path(),
+            "size": [80, 24], "pixels": [0, 0], "member": null,
+        });
+        fs::write(aside.join("1-1.json"), job.to_string()).unwrap();
+        let socket = folder.join("1-1.sock");
+        let marker = aside.join("1-1.moving");
+        let (link, answer, seen) = far_link(dir.path(), &marker);
+        let header = crate::handoff::Header::default();
+        let moving = || {
+            crate::hold::stopped(&folder)
+                .into_iter()
+                .find(|r| r.key().as_deref() == Some("1-1"))
+                .and_then(|r| r.moving)
+        };
+
+        // Its answer never comes.
+        fs::write(&answer, "exit 255\n").unwrap();
+        let sent = super::handoff_ui::send_moving(&socket, &link, &header, &[]);
+        assert!(
+            matches!(sent, Err(crate::handoff::Unsent::Lost(_))),
+            "{sent:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(&seen).unwrap(),
+            "marked\n",
+            "sent unmarked"
+        );
+        assert_eq!(moving().as_deref(), Some("Build box"));
+        let activity = crate::hold::activity(dir.path());
+        assert!(
+            activity.stopped.is_empty(),
+            "listed as stopped here: {:?}",
+            activity.stopped
+        );
+
+        // Refused: nothing started there, so it's an ordinary record again.
+        let said_at = dir.path().join("said");
+        let say = |said: &str| fs::write(&said_at, format!("{said}\n")).unwrap();
+        let said = crate::handoff::MARK.to_string()
+            + r#"{"ok":false,"error":"No room.","none_started":true}"#;
+        say(&said);
+        fs::write(&answer, format!("cat '{}'\n", said_at.display())).unwrap();
+        let sent = super::handoff_ui::send_moving(&socket, &link, &header, &[]);
+        assert!(
+            matches!(sent, Err(crate::handoff::Unsent::Refused(_))),
+            "{sent:?}"
+        );
+        assert_eq!(moving(), None, "a refused move still says it may run there");
+
+        // A mark that can't be read says it may run somewhere all the same.
+        fs::create_dir(&marker).unwrap();
+        assert_eq!(moving().as_deref(), Some("another machine"));
+        let _ = fs::remove_dir_all(&folder);
     }
 
     /// One kept by Stop and Quit says so, rather than "without finishing", and closed, its
@@ -43421,6 +46908,167 @@ chmod +x terminal-browser"#,
         assert_eq!(app.dock.sessions.len(), 1);
         shows(&mut app, "started with resume abc-123");
         assert!(!notes.exists(), "the record goes once it's resumed");
+        let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
+    }
+
+    /// Stop and Quit stops no agent whose record it couldn't keep whole: one file that can't be
+    /// kept aside, as its log, put back what was, and the agent, stopped all the same, took its
+    /// record with it, so nothing was offered to resume it (Codex's 68ef337a review, 1). It runs
+    /// on, with its record beside it, to be joined again.
+    #[test]
+    #[cfg(unix)]
+    fn stop_and_quit_stops_no_agent_whose_record_it_couldnt_keep() {
+        let (dir, mut app) = project();
+        let job = crate::hold::Job {
+            name: "Codex".to_string(),
+            argv: vec!["codex".to_string()],
+            env: Vec::new(),
+            folder: dir.path().to_path_buf(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: None,
+        };
+        let heard = current_host(dir.path(), "7-7", &job, None);
+        let folder = crate::hold::folder_of(dir.path());
+        let socket = folder.join("7-7.sock");
+        let word = cellix_agent::hook::Resumable {
+            agent: "Codex".into(),
+            session: "abc-123".into(),
+            transcript: String::new(),
+        };
+        fs::write(
+            socket.with_extension("agent"),
+            serde_json::to_vec(&word).unwrap(),
+        )
+        .unwrap();
+        fs::write(socket.with_extension("log"), "Fixed it\r\n").unwrap();
+        app.rejoin_sessions();
+        assert!(
+            (app.dock.sessions.iter()).any(|s| s.socket() == Some(socket.as_path())),
+            "not joined"
+        );
+        // Its log can't be kept aside, though the rest can.
+        let aside = folder.join("stopped");
+        let blocked = aside.join("7-7.log");
+        fs::create_dir_all(blocked.join("in the way")).unwrap();
+        app.keep_running = false;
+        app.quit_now();
+        assert!(app.quit);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let told = heard.lock().unwrap().windows(5).any(|f| f == b"k\0\0\0\0");
+        assert!(!told, "an agent whose record wasn't kept was stopped");
+        for extension in ["json", "agent"] {
+            assert!(
+                socket.with_extension(extension).is_file(),
+                "its {extension} isn't beside it to be joined again"
+            );
+        }
+        // It's in the server's log, and the next open says it ran on, once (Codex's 0efc280e
+        // review, 7).
+        let log = fs::read_to_string(folder.join("server.log")).unwrap_or_default();
+        assert!(
+            log.contains("Codex ran on as Cellix quit: couldn't write in"),
+            "{log}"
+        );
+        app.rejoin_sessions();
+        let said = app.message.borrow().clone();
+        assert!(said.contains("Codex ran on as Cellix quit"), "{said}");
+        assert!(!folder.join("ran-on").exists(), "it would be said again");
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    /// Stop and Quit stops nothing while what resumes an agent it would keep is there but
+    /// can't be read: taken for none, the agent was stopped and its record went with it. It
+    /// says so, and that Keep Running quits without stopping it; once it can be read, the quit
+    /// goes on and keeps it to resume (Codex's 0efc280e review, 7).
+    #[test]
+    #[cfg(unix)]
+    fn stop_and_quit_stops_nothing_while_what_resumes_an_agent_cant_be_read() {
+        let (dir, mut app) = project();
+        app.view.desktop = true;
+        let job = crate::hold::Job {
+            name: "Codex".to_string(),
+            argv: vec!["codex".to_string()],
+            env: Vec::new(),
+            folder: dir.path().to_path_buf(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: None,
+        };
+        let heard = current_host(dir.path(), "8-8", &job, None);
+        let folder = crate::hold::folder_of(dir.path());
+        let socket = folder.join("8-8.sock");
+        fs::write(socket.with_extension("agent"), b"{\"agent\": \"Co").unwrap();
+        app.rejoin_sessions();
+        app.keep_running = false;
+        app.quit_now();
+        assert!(!app.quit, "it quit with what resumes an agent unread");
+        let why = app.view.stop_refused.clone().unwrap_or_default();
+        assert!(
+            why.contains("couldn't read what resumes Codex, so nothing was stopped")
+                && why.contains("Keep Running quits without stopping it"),
+            "{why}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let told = heard.lock().unwrap().windows(5).any(|f| f == b"k\0\0\0\0");
+        assert!(!told, "it was stopped");
+        assert!(socket.with_extension("agent").is_file());
+        // Readable again, the quit goes on, and keeps it to resume.
+        let word = cellix_agent::hook::Resumable {
+            agent: "Codex".into(),
+            session: "abc-123".into(),
+            transcript: String::new(),
+        };
+        fs::write(
+            socket.with_extension("agent"),
+            serde_json::to_vec(&word).unwrap(),
+        )
+        .unwrap();
+        app.quit_now();
+        assert!(app.quit);
+        assert!(
+            folder.join("stopped/8-8.agent").is_file(),
+            "it wasn't kept to resume"
+        );
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    /// An agent brought back keeps the name other agents reach it by and what it is to them:
+    /// its starter, and that it outlives it. A resume started it as a new member, so after a
+    /// restart its row said only its title and its helpers stood under no one (#199).
+    #[test]
+    #[cfg(unix)]
+    fn a_resumed_agent_keeps_its_name_and_its_starter() {
+        let (dir, mut app) = project();
+        let notes = left_stopped(dir.path(), "Codex", "Fixed it\r\n", Some("abc-123"));
+        let mut job: crate::hold::Job = serde_json::from_slice(&fs::read(&notes).unwrap()).unwrap();
+        job.member = Some(crate::hold::Member {
+            name: "claude-gate".into(),
+            kind: "codex".into(),
+            parent: Some("claude-2".into()),
+            outlive: true,
+            away: None,
+            role: None,
+            parent_key: None,
+            formerly: Vec::new(),
+        });
+        fs::write(&notes, serde_json::to_vec(&job).unwrap()).unwrap();
+        let fake = dir.path().join("fake-agent");
+        crate::test_program::write_program(&fake, "#!/bin/sh\necho \"started with $*\"; sleep 9\n")
+            .unwrap();
+        app.agent_program = Some(fake.display().to_string());
+        app.rejoin_sessions();
+        let (x, y) = find(&screen(&app), "[Resume]");
+        app.handle(mouse(MouseKind::Left, x, y));
+        shows(&mut app, "started with resume abc-123");
+        let member = app.dock.sessions[0].member.clone();
+        assert_eq!(
+            member
+                .as_ref()
+                .map(|m| (m.name.as_str(), m.parent.as_deref(), m.outlive)),
+            Some(("claude-gate", Some("claude-2"), true)),
+            "{member:?}"
+        );
         let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
     }
 
@@ -45710,6 +49358,168 @@ chmod +x terminal-browser"#,
         }
         assert!(!app.quit, "answering doesn't quit by itself");
         assert!(fs::read_to_string(&alpha).unwrap().contains("mine "));
+    }
+
+    /// A Desktop window's Stop that a refused save stopped is over: a later Stop in another
+    /// window that lapses while the Desktop window is closing is asked again in that window,
+    /// never told to the closing one as if it were its own, which left the person's quit
+    /// unanswered (claude-surfaces' read of #138 with #107, 2).
+    #[test]
+    #[cfg(unix)]
+    fn a_stop_stopped_by_a_save_leaves_no_window_to_tell_a_later_one() {
+        let (dir, mut app) = project();
+        app.showing_answer = Some((0, 0));
+        session(&mut app, "echo ready; sleep 30");
+        // This window is Desktop's: its Stop, its save stopped by a change on disk, answered.
+        app.use_desktop("dark".into());
+        let desktop = app.views.current;
+        let alpha = dir.path().join("alpha.txt");
+        app.open(&alpha).unwrap();
+        app.dock.focused = false;
+        typed(&mut app, "mine ");
+        assert!(
+            app.editors.iter().any(|e| e.buffer.is_dirty()),
+            "typed into alpha"
+        );
+        let shown = app.stop_shown().1;
+        assert!(app.quit_choosing(false, Some(&shown)));
+        assert!(app.asking.is_some(), "the unsaved file is asked about");
+        app.asking = None;
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(&alpha, "theirs\n").unwrap();
+        app.choose(Choice::Save(Leaving::Quit));
+        assert!(!app.quit, "stopped by the change");
+        app.asking = None;
+        app.choose(Choice::Reload);
+        assert!(!app.quit);
+        // A terminal window comes and the Desktop window closes, still letting go as the
+        // terminal window's own Stop is agreed to and what it would end changes before its save.
+        let terminal = app.add_view_sized((120, 40));
+        app.with_view(desktop, |app| app.let_go());
+        let beta = dir.path().join("beta.txt");
+        fs::write(&beta, "beta\n").unwrap();
+        app.with_view(terminal, |app| {
+            app.open(&beta).unwrap();
+            app.dock.focused = false;
+            typed(app, "again ");
+            assert!(
+                app.editors.iter().any(|e| e.buffer.is_dirty()),
+                "typed into beta"
+            );
+            app.run(Command::Quit);
+            app.press_button("Stop and Quit");
+            assert!(app.asking.is_some(), "its unsaved file is asked about");
+            app.asking = None;
+            app.showing_answer = Some((1, 0));
+            app.choose(Choice::Save(Leaving::Quit));
+            assert!(!app.quit, "nothing quits");
+            let detail = asked_detail(app);
+            assert!(
+                detail.contains("changed since"),
+                "asked again here: {detail:?}"
+            );
+        });
+        assert_eq!(
+            app.with_view(desktop, |app| app.stop_refused().map(String::from)),
+            None,
+            "the Desktop window is told nothing of it"
+        );
+        app.dock.stop_all();
+    }
+
+    /// A Desktop window's Stop that the server let go, its dialog back, leaves no claim on
+    /// the next quit: closing, it isn't told of a terminal window's own Stop that lapses, which
+    /// that window asks again (claude-desk's review of batch 14's fix 3).
+    #[test]
+    fn a_desktop_stop_let_go_leaves_no_claim_on_the_next_quit() {
+        let (dir, mut app) = project();
+        // As a server's App, whose quit is settled by the server.
+        app.served = true;
+        app.showing_answer = Some((0, 0));
+        session(&mut app, "echo ready; sleep 30");
+        app.use_desktop("dark".into());
+        let desktop = app.views.current;
+        let shown = app.stop_shown().1;
+        assert!(app.quit_choosing(false, Some(&shown)));
+        assert!(app.quit, "agreed to");
+        // The server lets it go, as `settle_quit` does when what runs changed: Desktop's
+        // dialog comes back saying why.
+        app.quit_let_go();
+        app.stop_let_go("What Stop would end changed since");
+        assert!(!app.quit && app.stop_refused().is_some());
+        // A terminal window comes and the Desktop window closes.
+        let terminal = app.add_view_sized((120, 40));
+        app.with_view(desktop, |app| app.let_go());
+        let beta = dir.path().join("beta.txt");
+        fs::write(&beta, "beta\n").unwrap();
+        app.with_view(terminal, |app| {
+            app.open(&beta).unwrap();
+            app.dock.focused = false;
+            typed(app, "again ");
+            app.run(Command::Quit);
+            app.press_button("Stop and Quit");
+            assert!(app.asking.is_some(), "its unsaved file is asked about");
+            app.asking = None;
+            app.showing_answer = Some((1, 0));
+            app.choose(Choice::Save(Leaving::Quit));
+            assert!(!app.quit, "nothing quits");
+            let detail = asked_detail(app);
+            assert!(
+                detail.contains("changed since"),
+                "asked again here: {detail:?}"
+            );
+        });
+        app.dock.stop_all();
+    }
+
+    /// An IDE agent's saveDocument writes nothing over a change made outside since the tab
+    /// read the file, and says it didn't save; the tab is marked, as a look marks it (#138
+    /// with #107, 1).
+    #[test]
+    fn an_ide_save_writes_nothing_over_a_change_made_outside() {
+        let (dir, mut app) = project();
+        let path = dir.path().join("alpha.txt");
+        app.open(&path).unwrap();
+        typed(&mut app, "mine ");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(&path, "theirs\n").unwrap();
+        app.handle(Event::Tick);
+        let (call, answer) = ide("saveDocument", json!({ "filePath": path }));
+        app.ide_call(call);
+        let said = answer.recv().unwrap().join("");
+        assert!(said.contains("\"success\":false"), "{said}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "theirs\n");
+        assert!(app.editors[app.active()].conflict);
+    }
+
+    /// No writer goes round Save's check: the file a save is checked against moves only on a
+    /// read, a write, or the person's answer. `take_disk`, which reads the file and takes it as
+    /// the tab's own, is for text taken in whole; a new caller is named here on purpose
+    /// (claude-1 on #138 with #107, 1).
+    #[test]
+    fn only_a_read_takes_a_change_on_disk_as_the_tabs_own() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut callers = Vec::new();
+        let mut stack = vec![src.clone()];
+        while let Some(dir) = stack.pop() {
+            for entry in fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = fs::read_to_string(&path).unwrap();
+                    let calls = text.matches(&format!(".{}()", "take_disk")).count();
+                    if calls > 0 {
+                        let name = path.strip_prefix(&src).unwrap().display().to_string();
+                        callers.push((name, calls));
+                    }
+                }
+            }
+        }
+        callers.sort();
+        // The agent's edits put back as suggestions: the text marked is the file read once.
+        // This test names the call too, in the comment above.
+        assert_eq!(callers, [("app.rs".to_string(), 1)]);
     }
 
     /// A file deleted outside isn't written back by Save without asking (claude-5 on #138, d).
@@ -48762,6 +52572,35 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert!(text.contains("accept or reject"), "{text}");
     }
 
+    /// An agent's second turn taken as suggestions takes the file it read as the tab's own,
+    /// with its hash: kept and restored, the edits aren't said to stand over a change on disk
+    /// that never happened outside (claude-dstate's review of batch 14's fix 1, 1).
+    #[test]
+    fn an_agents_turns_taken_as_suggestions_are_no_conflict_after_a_restart() {
+        let (dir, mut app) = tracking_page("The cache goes first.\n");
+        // As a run starts: it reads what was kept, and only then keeps its own.
+        app.restore_state();
+        let note = dir.path().join("note.md");
+        for (turn, text) in ["The cache goes last.\n", "The cache goes never.\n"]
+            .iter()
+            .enumerate()
+        {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            fs::write(&note, text).unwrap();
+            app.handle(Event::Tick);
+            assert!(!app.editors[app.active()].conflict, "turn {turn}");
+        }
+        let said = app.message.borrow().clone();
+        assert!(said.contains("changed again"), "the second turn: {said}");
+        app.keep_state().unwrap();
+        drop(app);
+        let mut again = App::new(dir.path().to_path_buf(), (100, 30));
+        assert_eq!(again.restore_state(), 1);
+        let editor = &again.editors[again.active()];
+        assert!(editor.buffer.path().is_some_and(|p| p.ends_with("note.md")));
+        assert!(!editor.conflict, "no change on disk was made outside");
+    }
+
     #[test]
     fn the_status_counts_words_and_the_selection() {
         let (_dir, mut app) =
@@ -49288,6 +53127,76 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert!(!screen(&app).text().contains("epoch one loss"));
         let saved = fs::read_to_string(dir.path().join("run.ipynb")).unwrap();
         assert!(!saved.contains("epoch one loss"));
+    }
+
+    /// A notebook changed outside, with the person's edits in it: `NOTEBOOK` with another
+    /// source, so it still reads as one.
+    fn notebook_changed_outside(app: &mut App, path: &Path) -> String {
+        let theirs = NOTEBOOK.replace("train()", "theirs()");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(path, &theirs).unwrap();
+        app.handle(Event::Tick);
+        assert!(app.editors[app.active()].conflict, "marked");
+        theirs
+    }
+
+    /// Clean again by Undo after the change outside was marked: the tab no longer has edits
+    /// of its own, but still shows the file as it was before the change.
+    fn clean_in_conflict(app: &mut App, path: &Path) -> String {
+        typed(app, "x");
+        let theirs = notebook_changed_outside(app, path);
+        app.run(Command::Undo);
+        assert!(!app.editors[app.active()].buffer.is_dirty(), "clean");
+        theirs
+    }
+
+    /// A new cell run saves the notebook to number it: a notebook changed outside meanwhile
+    /// isn't written over; it's asked about, as Save asks (claude-surfaces' read of #138 with
+    /// #107, 1b).
+    #[test]
+    fn running_a_new_cell_writes_nothing_over_a_change_and_asks() {
+        let (dir, mut app) = data_app("run.ipynb", NOTEBOOK);
+        let path = dir.path().join("run.ipynb");
+        let lines = app.active_text().unwrap().lines().count();
+        let area = app.focused_area();
+        app.editors[0].go_to_line(lines, area);
+        app.editors[0].insert_cell(true);
+        typed(&mut app, "fresh()");
+        let theirs = notebook_changed_outside(&mut app, &path);
+        app.run(Command::RunCell);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            theirs,
+            "nothing written"
+        );
+        let asked = app.asking.as_ref().map(|c| c.title.clone());
+        assert_eq!(asked.as_deref(), Some("run.ipynb changed on disk"));
+    }
+
+    /// Clear All Outputs saves a notebook without edits of its own: one shown as it was before
+    /// a change outside isn't written over (#138 with #107, 1).
+    #[test]
+    fn clearing_outputs_writes_nothing_over_a_change_not_taken() {
+        let (dir, mut app) = data_app("run.ipynb", NOTEBOOK);
+        let path = dir.path().join("run.ipynb");
+        let theirs = clean_in_conflict(&mut app, &path);
+        app.run(Command::ClearOutputs);
+        assert_eq!(fs::read_to_string(&path).unwrap(), theirs);
+    }
+
+    /// A cell's run ending saves its outputs into a notebook without edits of its own: one
+    /// shown as it was before a change outside isn't written over (#138 with #107, 1).
+    #[test]
+    fn a_cells_run_ending_writes_nothing_over_a_change_not_taken() {
+        let (dir, mut app) = data_app("run.ipynb", NOTEBOOK);
+        let path = dir.path().join("run.ipynb");
+        app.kernel_command = Some(fake_runner(dir.path(), "{'ready': True}"));
+        let theirs = clean_in_conflict(&mut app, &path);
+        let (x, y) = find(&screen(&app), "train()");
+        app.handle(mouse(MouseKind::Left, x, y));
+        app.run(Command::RunCell);
+        cell_ran(&mut app, "ran: import torch");
+        assert_eq!(fs::read_to_string(&path).unwrap(), theirs);
     }
 
     #[test]
@@ -53473,6 +57382,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     /// A notification for Desktop's Notifications page, `seconds` old.
     fn noted(app: &mut App, key: &str, title: &str, seconds: u64) {
         app.inbox.note(crate::inbox::Waiting {
+            occurrence: 0,
             kind: crate::inbox::Kind::Finished,
             key: key.to_string(),
             title: title.to_string(),
@@ -53523,6 +57433,34 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         page_screen(&mut app);
         click(&mut app, x, y);
         assert_eq!(keys(&app), ["first"]);
+    }
+
+    /// Desktop's Notifications lets go only of the turn it showed: the same agent finishing
+    /// again in the same words between the drawing and the press is another, and stays, for
+    /// the × and for Clear finished, which says how many it left (#107, 8).
+    #[test]
+    fn desktops_notifications_let_go_only_of_the_turn_shown() {
+        let (_dir, mut app) = project();
+        app.use_desktop("dark".into());
+        noted(&mut app, "done:a", "Codex finished: long links", 60);
+        app.desktop_page(crate::above::Tab::Notifications);
+        let (x, y) = pointed_close(&mut app, "Codex finished");
+        noted(&mut app, "done:a", "Codex finished: long links", 0);
+        click(&mut app, x, y);
+        assert_eq!(keys(&app), ["done:a"], "noted again since: it stays");
+        assert_eq!(app.message.borrow().as_str(), crate::above::CHANGED);
+        // Clear finished, with one turn shown and another finished since.
+        let grid = page_screen(&mut app);
+        let (cx, cy) = find(&grid, "Clear finished");
+        noted(&mut app, "done:b", "Gemini finished: page images", 0);
+        click(&mut app, cx + 1, cy);
+        assert_eq!(
+            keys(&app),
+            ["done:b"],
+            "shown, so cleared; come since, so kept"
+        );
+        let said = app.message.borrow().clone();
+        assert!(said.contains("1 more stays"), "{said}");
     }
 
     /// A button that removes, under a row that came there 100 ms before the press, doesn't
@@ -53938,7 +57876,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             kept: 0,
             selection: None,
         };
-        input(&mut grid, Rect::new(1, 0, 22, 1), &field, &measure, &theme);
+        crate::palette::input(&mut grid, Rect::new(1, 0, 22, 1), &field, &measure, &theme);
         let rasterizer = SoftwareRasterizer::new(cell.0, cell.1).expect("fonts are in the binary");
         let mut rasterizer = rasterizer.with_type_row(36);
         let image = rasterizer.row(&grid, 0);
@@ -54139,7 +58077,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             let theme = Theme::default();
             let mut grid = Grid::new(120, 30, theme.status);
             let cell = quit_cell((120, 30)).expect("room for Quit");
-            let chip = draw_quit(&mut grid, cell, true, (&theme, &measure), None, true);
+            let chip = draw_quit(&mut grid, cell, true, (&theme, &measure, true), None);
             let mark = grid
                 .paint
                 .iter()
@@ -58194,6 +62132,44 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             on_disk.contains("\\usepackage{changes}\n\\begin{document}"),
             "{on_disk}"
         );
+    }
+
+    /// Track Changes turned on saves a paper without edits of its own with the package added:
+    /// one shown as it was before a change outside isn't written over, nor is its root, open
+    /// in a tab of its own in the same state (#138 with #107, 1).
+    #[test]
+    fn tracking_turned_on_writes_nothing_over_a_change_not_taken() {
+        let start = "\\documentclass{article}\n\\begin{document}\nOne two.\n\\end{document}\n";
+        let (dir, mut app) = paper_app(start);
+        let root = dir.path().join("paper.tex");
+        let theirs = start.replace("One two.", "Theirs.");
+        typed(&mut app, "x");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(&root, &theirs).unwrap();
+        app.handle(Event::Tick);
+        assert!(app.editors[app.active()].conflict, "marked");
+        app.run(Command::Undo);
+        assert!(!app.editors[app.active()].buffer.is_dirty(), "clean");
+        app.run(Command::ToggleTracking);
+        assert_eq!(fs::read_to_string(&root).unwrap(), theirs, "the paper");
+
+        // A section tracked puts the package in its root's open tab, and saves it there.
+        let start =
+            "\\documentclass{article}\n\\begin{document}\n\\input{intro}\n\\end{document}\n";
+        let (dir, mut app) = paper_app(start);
+        let root = dir.path().join("paper.tex");
+        let intro = dir.path().join("intro.tex");
+        fs::write(&intro, "Three four.\n").unwrap();
+        let theirs = start.replace("\\input{intro}", "\\input{intro}\nTheirs.");
+        typed(&mut app, "x");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(&root, &theirs).unwrap();
+        app.handle(Event::Tick);
+        app.run(Command::Undo);
+        assert!(!app.editors[app.active()].buffer.is_dirty(), "clean");
+        app.open(&intro).unwrap();
+        app.run(Command::ToggleTracking);
+        assert_eq!(fs::read_to_string(&root).unwrap(), theirs, "the root");
     }
 
     #[test]

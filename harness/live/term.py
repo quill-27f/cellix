@@ -25,6 +25,8 @@ The script is a list of steps:
     ["until", "text"]            Waits until the screen says it, and fails the script if it never does.
     ["gone", "text"]             Waits until the screen no longer says it.
     ["gone-painted", "text"]     Likewise for a proportional label in pixels.
+    ["until-painted", "text"]    Waits until a proportional label says it, as a tooltip does,
+                                 which the screen's text doesn't have.
     ["until", "text", seconds]   Either, giving up after that long rather than 20 seconds.
     ["settled", "what", seconds] Waits until Cellix no longer says it's still to come in for the
                                  screen, as "spelling" for a page's marks, which come a moment
@@ -505,14 +507,15 @@ def main():
                 pump(0.05)
             # The frame that says it is on its way to the terminal as well.
             pump(0.1)
-        elif kind in ("settled", "gone-painted"):
+        elif kind in ("settled", "gone-painted", "until-painted"):
             deadline = time.time() + (step[2] if len(step) > 2 else 20)
             while alive[0]:
                 still = settling() if kind == "settled" else painted_text()
-                if still is not None and step[1] not in still:
+                if still is not None and (step[1] in still) == (kind == "until-painted"):
                     break
                 if time.time() > deadline or not TEXT:
-                    missed.append("never settled " + repr(step[1]))
+                    said_so = "never painted " if kind == "until-painted" else "never settled "
+                    missed.append(said_so + repr(step[1]))
                     return
                 pump(0.05)
             # The frame with what came in is on its way to the terminal as well.

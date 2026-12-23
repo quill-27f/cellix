@@ -1,7 +1,7 @@
 //! Peek: a helper agent, which has no tab of its own, looked at over the side pane. A press on
 //! its row in the Agents list, or on its name in a terminal, opens its live terminal on a card
 //! a column in from the pane's sides, with a header saying who it is, what it's doing and
-//! which agent started it, Keep as Tab, and ×. The keyboard goes to it while it's open; a press
+//! which agent started it, Open in Tab, and ×. The keyboard goes to it while it's open; a press
 //! outside it, or its ×, closes it, and what's behind it is dimmed meanwhile.
 //!
 //! A Ctrl+click on an agent's name in any terminal's text looks at it the same way. Ctrl, and
@@ -11,7 +11,9 @@ use super::team::Doing;
 use super::*;
 
 /// The header's button that gives the helper a tab.
-const KEEP: &str = "Keep as Tab";
+// The row's menu says the same for the same thing: one wording, naming where it opens
+// (ui-expert's review of #199; it said Keep as Tab).
+const KEEP: &str = "Open in Tab";
 /// Columns from the card's edge to where the helper's mark is drawn in its header.
 const PEEK_MARK: u16 = 2;
 /// How far what's around the card is dimmed, out of 255.
@@ -81,11 +83,14 @@ impl App {
         // Over the tab of the agent that started it, or the nearest one up that has a tab, as
         // what it works for.
         let mut up = self.member_index(name);
+        let mut seen = 0;
         while let Some(index) = up.filter(|i| !self.dock.sessions[*i].tabbed) {
-            let parent = self.dock.sessions[index].member.as_ref();
-            up = parent
-                .and_then(|m| m.parent.as_deref())
-                .and_then(|p| self.member_index(p));
+            up = crate::team_core::parent_index(&self.dock.sessions, index);
+            // Starters that start each other, recorded so by older jobs, end the walk.
+            seen += 1;
+            if seen > self.dock.sessions.len() {
+                up = None;
+            }
         }
         if let Some(index) = up {
             self.dock.active = Some(index);
@@ -153,7 +158,7 @@ impl App {
     /// and under, between the row of its tabs and its foot. Where there are pictures its
     /// panel starts `PANE_CARD_LEAD` into its first column, a column from the sheet's edge as
     /// at its right.
-    fn peek_card(&self) -> Option<Rect> {
+    pub(super) fn peek_card(&self) -> Option<Rect> {
         self.peek.as_ref()?;
         match self.peek_group() {
             Some(pane) => in_group(pane),
@@ -196,11 +201,14 @@ impl App {
     fn peek_screen(&self) -> Option<Rect> {
         let card = self.peek_card()?;
         let lead = u16::from(self.pane_card_lead() > 0.0);
+        // A row of the card's ground under the header's line, then the agent's screen: its
+        // cursor, a cell tall, stood 2 px under the line, and nothing stands within 8 px of
+        // one (#199's tour).
         Some(Rect::new(
             card.x + 1 + lead,
-            card.y + 1,
+            card.y + 2,
             card.w.saturating_sub(2 + lead),
-            card.h.saturating_sub(1),
+            card.h.saturating_sub(2),
         ))
     }
 
@@ -228,8 +236,8 @@ impl App {
         self.dock.sessions[index].resize(size, cell);
     }
 
-    /// The header's Keep as Tab and ×, as (cells, x) and the ×'s column.
-    fn peek_buttons(&self, card: Rect) -> ((String, u16), u16) {
+    /// The header's Open in Tab and ×, as (cells, x) and the ×'s column.
+    pub(super) fn peek_buttons(&self, card: Rect) -> ((String, u16), u16) {
         let cells = measures::button_cells(KEEP, &*self.view.measure);
         let close = self.peek_close(card).floor() as u16;
         let keep = close.saturating_sub(cells.chars().count() as u16 + BUTTON_GAP);
@@ -308,8 +316,17 @@ impl App {
         // the Agents list has it; ready and waiting, its word alone, quieter. The gaps are
         // from the mark's ink, which stands inside its box.
         let doing = self.doing(index);
+        // As its row says it, where the row goes by its hooks' word, as an agent's sent to the
+        // background does: peek said "starting", turning, beside its row's IDLE (#199).
+        let idle = doing.working()
+            && (self.agent_rows().iter()).any(|row| {
+                row.urgency == crate::agents::Urgency::Idle
+                    && self.agent_tab(&row.session) == Some(index)
+            });
+        let working = doing.working() && !idle;
         let colour = match &doing {
-            doing if doing.working() => Some(theme.accent),
+            _ if idle => None,
+            _ if working => Some(theme.accent),
             Doing::Asking(_) => Some(theme.attention),
             // Done is done, a dot in the done colour, whatever it said: it was grey words
             // with no mark beside the working one's spinner.
@@ -318,7 +335,7 @@ impl App {
             _ => None,
         };
         let size = crate::dock::MARK_SIZE;
-        let ink = if doing.working() { RING_INK } else { DOT_INK };
+        let ink = if working { RING_INK } else { DOT_INK };
         let (box_wide, inset) = if pictures {
             let across = px(size * line);
             (across, across * (1.0 - ink) / 2.0)
@@ -331,7 +348,7 @@ impl App {
                 ..theme.sidebar
             };
             let start = at - inset;
-            if doing.working() {
+            if working {
                 grid.spinner(start, y, size, colour, ground);
             } else {
                 grid.dot(start, y, size, colour, ground);
@@ -339,7 +356,7 @@ impl App {
             at = start + box_wide - inset + px(MARK_GAP);
             cell = (cell + 2).max(at.floor() as u16);
         }
-        let word = doing.word();
+        let word = if idle { "idle" } else { doing.word() };
         let state = Style {
             fg: colour.unwrap_or(theme.popup_dim),
             ..base
@@ -348,11 +365,10 @@ impl App {
         let wide = measure.width(word, Font::default());
         let word_end = at + wide;
         next(wide, word.chars().count(), &mut at, &mut cell);
-        let parent = session.member.as_ref().and_then(|m| m.parent.as_deref());
+        // The agent it stands under now, by its tab's name; none for one on its own (#199).
+        let parent = crate::team_core::parent_index(&self.dock.sessions, index);
         if let Some(parent) = parent {
-            let from = self
-                .member_index(parent)
-                .map_or_else(|| parent.to_string(), |i| self.dock.sessions[i].label());
+            let from = self.dock.sessions[parent].label();
             // Whole or not at all: "· from Cl…" said nothing in a narrow pane.
             let from = format!("· from {from}");
             let quiet = Style {

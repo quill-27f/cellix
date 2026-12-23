@@ -2,6 +2,16 @@
 # Runs a command only when the machine can afford it, and stops it if that changes.
 #
 #   harness/guard.sh [--mem-mb N] [--timeout S] [--wait S] [--gpu] [--gpu-mb N] [--label L] -- cmd...
+#   harness/guard.sh [--label L] [--wait S] --hold PID    prints the slot it holds for PID
+#   harness/guard.sh --release SLOT
+#
+# A series of jobs, as `harness/x check` runs its parts, holds one slot from the first to the
+# last: `--hold` takes it through the queue for PID, the series' own shell, which exports what it
+# prints as CELLIX_GUARD_HELD, and each guarded job under that shell then runs in it without
+# queueing again, with its own time limit, budgets and memory and disk checks as ever. The slot
+# goes at `--release`, or as soon as PID has ended, by a failed part or a kill. Each part queued
+# again before, and other worktrees' jobs went in between: verify's 15 minutes of work took 40
+# on 2026-12-23 (#140). guard.log says who holds it, and a job waiting for it says so too.
 #
 # One guarded job runs at a time across every worktree, or up to CELLIX_GUARD_SLOTS when
 # the person says the machine has room; a job past the first is only admitted with 30%
@@ -49,6 +59,8 @@ slot_load=${CELLIX_GUARD_SLOT_LOAD:-1.5}
 gpu=0
 gpu_mb=1024
 label=""
+hold=""
+release=""
 
 while [ $# -gt 0 ]; do
   case $1 in
@@ -58,14 +70,21 @@ while [ $# -gt 0 ]; do
     --gpu) gpu=1; shift ;;
     --gpu-mb) gpu_mb=$2; shift 2 ;;
     --label) label=$2; shift 2 ;;
+    --hold) hold=$2; shift 2 ;;
+    --release) release=$2; shift 2 ;;
     --) shift; break ;;
     *) echo "guard: unknown option $1" >&2; exit 2 ;;
   esac
 done
-[ $# -gt 0 ] || { echo "guard: no command given" >&2; exit 2; }
+case $hold in ''|*[!0-9]*) [ -z "$hold" ] || { echo "guard: --hold takes a pid" >&2; exit 2; } ;; esac
+[ $# -gt 0 ] || [ -n "$hold$release" ] || { echo "guard: no command given" >&2; exit 2; }
+[ $# -eq 0 ] || [ -z "$hold$release" ] || { echo "guard: --hold and --release run no command" >&2; exit 2; }
 
 # CI runners are disposable and the probes below are macOS only.
-if [ -n "${CI:-}" ] || [ "$(uname)" != Darwin ]; then exec "$@"; fi
+if [ -n "${CI:-}" ] || [ "$(uname)" != Darwin ]; then
+  [ -z "$hold$release" ] || exit 0
+  exec "$@"
+fi
 
 # A job that runs tests, a test binary or an example never has the person's own home, cache,
 # data or config folder (#166). Run outside harness/x, with only TMPDIR set, a PTY test reopened
@@ -114,6 +133,63 @@ state=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/celli
 mkdir -p "$state" || { echo "guard: cannot create $state" >&2; exit 2; }
 lock=$state/lock
 log=$state/guard.log
+
+# Whether pid $1 runs as the process that started at $2, as `TZ=UTC LC_ALL=C ps -o lstart=` says.
+runs_as() { [ -n "$1" ] && [ -n "$2" ] && [ "$(TZ=UTC LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null)" = "$2" ]; }
+# Whether pid $1 is this guard or one it runs under.
+under() {
+  local p=$$
+  while [ "${p:-0}" -gt 1 ]; do
+    [ "$p" != "$1" ] || return 0
+    p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
+  done
+  return 1
+}
+# Whether slot folder $1's guard, or the series that holds it, has gone: a number now another
+# process's doesn't keep a held slot.
+lock_gone() {
+  local p
+  p=$(cat "$1/pid" 2>/dev/null)
+  [ -n "$p" ] || return 1
+  kill -0 "$p" 2>/dev/null || return 0
+  # Ended and not yet reaped by its parent, it still answers a signal 0.
+  case $(ps -o stat= -p "$p" 2>/dev/null) in Z*) return 0 ;; esac
+  [ -e "$1/start" ] || return 1
+  ! runs_as "$p" "$(cat "$1/start" 2>/dev/null)"
+}
+# A slot's name in what the guard says.
+slot_said() { case ${1##*/} in lock) echo "the first slot" ;; *) echo "slot ${1##*.}" ;; esac; }
+# Slot folder $1 held for a series this guard runs under, as --hold left it.
+held_here() {
+  case ${1:-} in "$state"/lock|"$state"/lock.[0-9]*) ;; *) return 1 ;; esac
+  [ -f "$1/held" ] && ! lock_gone "$1" && under "$(cat "$1/pid" 2>/dev/null)"
+}
+say() {
+  printf '%s\t%s\t%s\t%s\n' "$(date '+%F %T')" "${label:-${1:-guard}}" "$(pwd -P | sed 's|.*/||')" "$2" >> "$log"
+}
+
+if [ -n "$release" ]; then
+  [ -d "$release" ] || exit 0
+  held_here "$release" || { echo "guard: $release isn't held for a series this runs under" >&2; exit 2; }
+  label=${label:-$(cut -f1 "$release/held" 2>/dev/null)}
+  say release "let $(slot_said "$release") go"
+  rm -rf "$release"
+  exit 0
+fi
+if [ -n "$hold" ] && ! under "$hold"; then
+  echo "guard: --hold $hold: a series holds a slot for a process this runs under" >&2; exit 2
+fi
+
+# A job of a series that holds a slot runs in it, not queueing again.
+borrowed=""
+if [ -n "${CELLIX_GUARD_HELD:-}" ] && [ -z "$hold" ]; then
+  if held_here "$CELLIX_GUARD_HELD"; then
+    borrowed=1
+    lock=$CELLIX_GUARD_HELD
+  else
+    echo "guard: $CELLIX_GUARD_HELD isn't held for a series this runs under now: queueing as usual" >&2
+  fi
+fi
 
 free_pct() { memory_pressure -Q 2>/dev/null | awk '/free percentage/ { gsub("%", ""); print $NF }'; }
 pressure() { sysctl -n kern.memorystatus_vm_pressure_level 2>/dev/null; } # 1 normal, 2 warn, 4 critical
@@ -201,7 +277,7 @@ ticket=""
 # Every job takes one now (2026-12-19): a job allowed two slots took none, so a verify run
 # with CELLIX_GUARD_SLOTS=2 lost its turn to every later job for 90 minutes. The name carries
 # how many slots the job may use, so a one-slot job waiting holds back only the first slot.
-if :; then
+if [ -z "$borrowed" ]; then
   # Named by the moment it came, to the microsecond, so two in one second keep their order
   # whatever their pids; it holds its guard's start time, so a pid reused by a later
   # process can't keep a dead guard's place at the head of the queue.
@@ -247,7 +323,10 @@ older_wait() {
 # Takes the first free slot: `lock`, then `lock.2` and on, up to $slots. A guard from before
 # slots takes only `lock`, so old and new copies in other worktrees still count each other.
 slot=1
+case $lock in */lock.*) slot=${lock##*.} ;; esac
+waited_held=""
 acquire() {
+  [ -z "$borrowed" ] || return 0
   while :; do
     slot=1
     # A ticket that vanished while its guard waits (an older guard once dropped live ones)
@@ -269,8 +348,15 @@ acquire() {
         echo "$top" > "$lock/top"
         return 0
       fi
-      holder=$(cat "$try/pid" 2>/dev/null)
-      if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then rm -rf "$try"; continue; fi
+      if lock_gone "$try"; then rm -rf "$try"; continue; fi
+      # Once, in the shared log too, so a release build kept waiting can see by whom.
+      if [ -z "$waited_held" ] && [ -f "$try/held" ]; then
+        waited_held=1
+        IFS="$(printf '\t')" read -r by where since < "$try/held"
+        line="waiting: $(slot_said "$try") is held by $by in $where between its parts (pid $(cat "$try/pid" 2>/dev/null), since $since)"
+        say "$1" "$line"
+        echo "guard: $line" >&2
+      fi
       slot=$((slot + 1))
     done
     [ "$SECONDS" -lt "$wait_s" ] || return 1
@@ -281,11 +367,11 @@ acquire() {
 # A job waiting in a slot past the first moves to the first once it's free: alone there, the
 # rules for a job beside another don't hold it back, and no later job takes the slot first.
 to_first() {
+  [ -z "$borrowed" ] || return 1
   [ "$slot" -gt 1 ] || return 1
   # Only an older waiting job comes first; later ones wait their turn behind this one.
   ! older_wait || return 1
-  holder=$(cat "$state/lock/pid" 2>/dev/null)
-  if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then rm -rf "$state/lock"; fi
+  if lock_gone "$state/lock"; then rm -rf "$state/lock"; fi
   mkdir "$state/lock" 2>/dev/null || return 1
   echo $$ > "$state/lock/pid"
   echo "$top" > "$state/lock/top"
@@ -324,6 +410,37 @@ admit() {
         other=$(cat "$held/pid" 2>/dev/null)
         if [ -n "$other" ] && kill -0 "$other" 2>/dev/null; then pruned=busy; fi
       done
+    fi
+    # Under the mark, other worktrees' whole targets left alone for hours go, the oldest first,
+    # until the disk is back over it (harness/prune_targets.py says which may): sccache gives
+    # back only a target's third-party builds, and one target per worktree took 120 GB in an
+    # evening (#140). Once a job, each named in the log.
+    if [ -z "${targets_pruned:-}" ]; then
+      targets_pruned=1
+      mark=${CELLIX_GUARD_TARGETS_GB:-40}
+      case $disk in ''|*[!0-9]*) ;; *)
+        if [ "$disk" -lt "$mark" ]; then
+          python3 -I "$(dirname "$0")/prune_targets.py" --state "$state" --own "$top" \
+            --need-bytes "$(( (mark - disk) * 1073741824 ))" 2>/dev/null |
+            while IFS= read -r line; do say "$1" "$line"; done
+          disk=$(disk_gb)
+        fi ;;
+      esac
+    fi
+    # Every job, while no other job builds in this worktree, only the newest build of each
+    # example and any used within the hour stay: every tour built the console example again,
+    # and one worktree kept 865 builds of it, 3.8 GB (#140).
+    if [ -z "${examples_pruned:-}" ] && [ "${pruned:-}" != busy ] && [ -d "$top/target" ] &&
+      [ ! -L "$top/target" ]; then
+      examples_pruned=0
+      for ex in "$top"/target/debug/examples "$top"/target/release/examples; do
+        [ -d "$ex" ] && [ ! -L "$ex" ] && [ ! -L "$(dirname "$ex")" ] || continue
+        [ -e "$(dirname "$ex")/.cargo-lock" ] || continue
+        n=$(python3 -I "$(dirname "$0")/prune_deps.py" "$ex" 60 --newest 2>/dev/null)
+        case $n in ''|*[!0-9]*) n=0 ;; esac
+        examples_pruned=$((examples_pruned + n))
+      done
+      [ "$examples_pruned" = 0 ] || say "$1" "pruned $examples_pruned older example builds"
     fi
     if [ -z "${pruned:-}" ] && [ "$disk" -lt "${CELLIX_GUARD_PRUNE_GB:-30}" ] && [ -d "$top/target" ]; then
       pruned=0
@@ -427,11 +544,43 @@ snapshot() {
 # With `now`, KILL alone: a job over memory isn't given time to grow further. Otherwise TERM
 # first, and a few seconds for the job to end what it started, as a harness's cleanup does
 # (#166: perf.py, stopped for its timeout, left a server and its hosts running for days).
+# Signals as `kill` does, in words a stop can read. A test names a stand-in for it in
+# CELLIX_GUARD_KILL_FOR_TEST, which answers as the system does for a group none of which this
+# user may signal: no such group can be made without another user.
+group_kill() {
+  if [ -n "${CELLIX_GUARD_KILL_FOR_TEST:-}" ]; then
+    "$CELLIX_GUARD_KILL_FOR_TEST" "$@"
+  else
+    LC_ALL=C kill "$@"
+  fi
+}
+
 stop_tree() {
   [ -n "${child:-}" ] && [ "$child" -gt 1 ] && [ "$child" != $$ ] || return
   # The group still there, just before: while any of it runs its number is the job's, though
   # its leader may have ended since the job was last looked at (claude-review of fb7c9285, 1).
-  kill -0 -- "-$child" 2>/dev/null || return
+  # One there that none of may be signalled, every process left in it another user's, as a
+  # setuid program that took on its owner's user is, is said, not passed over as gone (#188).
+  local unsent
+  if ! unsent=$(group_kill -0 -- "-$child" 2>&1); then
+    case $unsent in
+      *"not permitted"*)
+        stop_said="its process group couldn't be signalled"
+        echo "guard: process group $child is still there, but none of it can be signalled: what's left runs as another user, as a setuid program that took on its owner's does, and nothing was stopped; see it with: pgrep -l -g $child" >&2 ;;
+    esac
+    return
+  fi
+  # But once all of it has ended, and bash has taken the leader's exit, the number can be
+  # another's, with a group of its own, as another worktree's guard makes for its job: a
+  # leader there is the job's only if it started when the job's did (claude-2's 0.40 check).
+  # One gone, with the group still there, leaves the rest of the job's.
+  local now
+  if kill -0 "$child" 2>/dev/null &&
+    now=$(TZ=UTC LC_ALL=C ps -o lstart= -p "$child" 2>/dev/null | sed 's/ *$//') &&
+    [ -n "$now" ] && [ "$now" != "$job_leader_lstart" ]; then
+    echo "guard: process group $child is another process's now, started $now UTC: the job's had ended, and nothing was signalled" >&2
+    return
+  fi
   if [ "${1:-}" != now ]; then
     kill -TERM -- "-$child" 2>/dev/null
     waited=0
@@ -542,11 +691,12 @@ reap() {
   # and folder, which a peer's aren't, and a peer's programs are said as not this job's. Not
   # looking let a leak pass in either (claude-review of 99f7baec, 5).
   # Whose each is: its process group, or what names the run's own folder (harness/x's), as a
-  # host started apart does.
+  # host started apart does. Built here is in the worktree's target folders, resolved, or where
+  # the job's cargo was told to build (CARGO_TARGET_DIR, as the job has it).
   found=$(python3 -I "$(dirname "$0")/reap.py" sweep --top "$top" --start "$job_start" \
     --end "${job_end:-$(date +%s)}" --grace "${CELLIX_GUARD_REAP_GRACE:-10}" --group "$job_group" \
     --leader-start "$job_leader_start" --own "${CELLIX_GUARD_OWN:-}" --state "$state" \
-    --lock "$lock")
+    --own-start "${own_start:-}" --target-dir "${CARGO_TARGET_DIR:-}" --lock "$lock")
   reaped=$?
   # A reaper that failed found nothing it could say: not the same as nothing left running.
   if [ "$reaped" != 0 ]; then
@@ -561,6 +711,7 @@ reap() {
     case $what in
       left) said="left running" ;;
       unsure) said="left running, or may be: whose it is couldn't be told" ;;
+      unread) said="running, unread, and nothing ties it to this job" ;;
       peer) said="running, another guarded job's" ;;
       *) said="running, not this job's" ;;
     esac
@@ -577,17 +728,34 @@ reap() {
       "$(pwd -P | sed 's|.*/||')" "$line" >> "$log"
     echo "guard: $line" >&2
   done
-  # What the job left counts, or may have; what nothing ties to it doesn't.
-  printf '%s\n' "$found" | grep -c -v -e '^unowned' -e '^peer' | tr -d ' '
+  # What the job left counts, or may have; what nothing ties to it doesn't, read or not.
+  printf '%s\n' "$found" | grep -c -v -e '^unowned' -e '^peer' -e '^unread' | tr -d ' '
 }
 
 peak=0
 jobs=0
-job=$1
+job=${1:-}
 top=$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)
-acquire || { echo "guard: another guarded job held the lock for ${wait_s}s" >&2; exit 75; }
+acquire "${label:-${1:-hold}}" || { echo "guard: another guarded job held the lock for ${wait_s}s" >&2; exit 75; }
+if [ -n "$hold" ]; then
+  # The series' now: its pid and start, so a number given to another process since holds nothing.
+  began=$(TZ=UTC LC_ALL=C ps -o lstart= -p "$hold" 2>/dev/null)
+  [ -n "$began" ] || { rm -rf "$lock"; echo "guard: --hold $hold: no such process" >&2; exit 2; }
+  printf '%s\n' "$began" > "$lock/start"
+  printf '%s\t%s\t%s\n' "${label:-series}" "$(pwd -P | sed 's|.*/||')" "$(date '+%F %T')" > "$lock/held"
+  echo "$hold" > "$lock/pid"
+  rm -f ${ticket:+"$ticket"}
+  say hold "holding $(slot_said "$lock") between its parts for pid $hold, until it lets go or ends"
+  echo "$lock"
+  exit 0
+fi
 gpu_lock=""
-trap 'rm -rf "$lock" ${gpu_lock:+"$gpu_lock"} ${ticket:+"$ticket"} ${relay_dir:+"$relay_dir"} ${stand_in:+"$stand_in"}' EXIT
+# A held slot stays the series': the job leaves it as it found it.
+if [ -n "$borrowed" ]; then
+  trap 'rm -f "$lock/group"; rm -rf ${gpu_lock:+"$gpu_lock"} ${ticket:+"$ticket"} ${relay_dir:+"$relay_dir"} ${stand_in:+"$stand_in"}' EXIT
+else
+  trap 'rm -rf "$lock" ${gpu_lock:+"$gpu_lock"} ${ticket:+"$ticket"} ${relay_dir:+"$relay_dir"} ${stand_in:+"$stand_in"}' EXIT
+fi
 # One job with windows at a time, whatever the slots. Both would take focus.
 if [ "$gpu" = 1 ]; then
   until mkdir "$state/gpu.lock" 2>/dev/null; do
@@ -655,6 +823,10 @@ fi
 relayed() {
   [ -n "$relay_dir" ] || return 0
   echo done >&7
+  # A trap run within the timed read is cut off when the read's second is up: a stop here once
+  # ran `stop_tree`, whose wait outlasted it, and never stopped the job or ended the guard,
+  # which waited on for good (claude-5's 0.40 check). `child` is cleared before this, so the
+  # trap here only exits.
   local said=""
   until [ "$said" = copied ]; do
     read -r -t 1 -u 8 said && continue
@@ -711,9 +883,14 @@ while ! kill -0 -- "-$child" 2>/dev/null && kill -0 "$child" 2>/dev/null; do sle
 # Beside its lock, so a peer's look says what's in this group as this job's, with no command
 # for its reader to end it by.
 echo "$child" > "$lock/group"
+# Its start as `ps` says it, which the stop compares with the leader's then (`stop_tree`).
+job_leader_lstart=$(TZ=UTC LC_ALL=C ps -o lstart= -p "$child" 2>/dev/null | sed 's/ *$//')
 # Its start to the microsecond, which its number can't share with a process given it later:
 # what was the job's is told by it once the job has ended (harness/reap.py).
 job_leader_start=$(python3 -I "$(dirname "$0")/reap.py" started "$child" 2>/dev/null)
+# The run's own folder as the job starts, as well as once it has ended: one the job takes away
+# before then still names what it started there (harness/reap.py's `own`).
+own_start=$(python3 -I "$(dirname "$0")/reap.py" own "${CELLIX_GUARD_OWN:-}" 2>/dev/null)
 
 killed=""
 tick=0
@@ -764,7 +941,7 @@ while kill -0 "$child" 2>/dev/null; do
     relayed
     job_end=$(python3 -I -c 'import time; print(time.time())')
     code=137; case $killed in timeout*) code=124 ;; esac
-    record "$1" "$code" "$killed"
+    record "$1" "$code" "$killed${stop_said:+; $stop_said}"
     said_apart "$away"
     reap > /dev/null
     released
@@ -773,9 +950,12 @@ while kill -0 "$child" 2>/dev/null; do
 done
 wait "$child"
 code=$?
+# Ended: a stop of the guard from here on signals nothing, as its leftovers are listed, not
+# signalled. While it was still set, a stop as the output was copied on ended what the job
+# left in its group, whose number could be another's by then (claude-2's 0.40 check).
+child=""
 relayed
 job_end=$(python3 -I -c 'import time; print(time.time())')
-child=""
 if [ "$gpu" = 1 ]; then
   record "$1" "$code" "peak GPU: $gpu_peak bytes${gpu_mode:+ (libproc)}"
 else

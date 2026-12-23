@@ -57,7 +57,9 @@ impl StopWhatRuns {
 #[cfg(unix)]
 pub(crate) struct Began {
     cache: (u64, u64),
-    before: Vec<String>,
+    /// The tokens of every host's notes, socket bound or not: None where any couldn't be read,
+    /// and nothing is then stopped by its token (9502151b review, partial inventory).
+    before: Option<Vec<String>>,
 }
 
 #[cfg(unix)]
@@ -69,21 +71,9 @@ impl Began {
             return None;
         }
         let seen = std::fs::symlink_metadata(cache).ok()?;
-        let sessions = cache.join("cellix/sessions");
-        let before = (std::fs::read_dir(&sessions).into_iter().flatten().flatten())
-            .flat_map(|folder| {
-                std::fs::read_dir(folder.path())
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-            })
-            .map(|file| file.path())
-            .filter(|path| path.extension().is_some_and(|e| e == "sock"))
-            .filter_map(|socket| token_beside(&socket))
-            .collect();
         Some(Self {
             cache: (seen.dev(), seen.ino()),
-            before,
+            before: tokens_in(cache),
         })
     }
 
@@ -147,6 +137,9 @@ pub(crate) fn stop_held(cache: &std::path::Path, began: Option<&Began>) {
     let Some(began) = began.filter(|b| b.still(cache)) else {
         return;
     };
+    let Some(before) = began.before.as_ref() else {
+        return;
+    };
     if !a_folder(&cache.join("cellix")) || !a_folder(&sessions) {
         return;
     }
@@ -168,7 +161,7 @@ pub(crate) fn stop_held(cache: &std::path::Path, began: Option<&Began>) {
             {
                 continue;
             }
-            let Some(id) = token_beside(&socket).filter(|id| !began.before.contains(id)) else {
+            let Some(id) = token_beside(&socket).filter(|id| !before.contains(id)) else {
                 continue;
             };
             let left = answered_by.saturating_duration_since(Instant::now());
@@ -204,24 +197,66 @@ pub(crate) fn stop_held(cache: &std::path::Path, began: Option<&Began>) {
     }
 }
 
+/// The tokens of every host's notes in `cache`, socket bound or not: none at all where the
+/// list isn't whole, as where notes couldn't be read, a folder or its entries couldn't be
+/// listed, a socket has no notes beside it, or a token isn't one (Codex's 68ef337a review, 7).
+/// No store at all holds nothing.
+#[cfg(unix)]
+fn tokens_in(cache: &std::path::Path) -> Option<Vec<String>> {
+    let mut tokens = Vec::new();
+    let folders = match std::fs::read_dir(cache.join("cellix/sessions")) {
+        Ok(folders) => folders,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(tokens),
+        Err(_) => return None,
+    };
+    for folder in folders {
+        let folder = folder.ok()?;
+        if !folder.file_type().ok()?.is_dir() {
+            continue;
+        }
+        for file in std::fs::read_dir(folder.path()).ok()? {
+            let path = file.ok()?.path();
+            match path.extension().and_then(|e| e.to_str()) {
+                Some("json") => tokens.extend(token_in(&path)?),
+                Some("sock") => {
+                    std::fs::symlink_metadata(path.with_extension("json")).ok()?;
+                }
+                _ => {}
+            }
+        }
+    }
+    Some(tokens)
+}
+
 /// The token in the notes beside `socket`, which its host says first: read without waiting and
 /// never through a link, as a FIFO there would hold the read up for good.
 #[cfg(unix)]
 fn token_beside(socket: &std::path::Path) -> Option<String> {
+    token_in(&socket.with_extension("json")).flatten()
+}
+
+/// The token `notes` name: none where they name none, and nothing at all where they can't be
+/// read, read without waiting and never through a link.
+#[cfg(unix)]
+fn token_in(notes: &std::path::Path) -> Option<Option<String>> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
     let file = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
-        .open(socket.with_extension("json"))
+        .open(notes)
         .ok()?;
     if !file.metadata().ok()?.is_file() {
         return None;
     }
-    let mut notes = Vec::new();
-    file.take(1 << 20).read_to_end(&mut notes).ok()?;
-    let notes: serde_json::Value = serde_json::from_slice(&notes).ok()?;
-    notes.get("id")?.as_str().map(str::to_string)
+    let mut read = Vec::new();
+    file.take(1 << 20).read_to_end(&mut read).ok()?;
+    let read: serde_json::Value = serde_json::from_slice(&read).ok()?;
+    // A token that isn't one is nothing known.
+    match read.get("id") {
+        Some(id) => Some(Some(id.as_str()?.to_string())),
+        None => Some(None),
+    }
 }
 
 /// Whether what answered on `host` says `id` first, as Cellix's host does: `n`, its length, and
@@ -277,6 +312,54 @@ fn anchored(cache: &std::path::Path) -> bool {
     // SAFETY: geteuid only reads this process's user.
     let me = unsafe { libc::geteuid() };
     std::fs::symlink_metadata(cache).is_ok_and(|m| m.file_type().is_dir() && m.uid() == me)
+}
+
+/// What a test began with is whole, or nothing: a folder it couldn't list, a host whose notes
+/// aren't there, or a token that isn't one leaves it unknown, and then nothing is stopped by its
+/// token. Counted as empty, the hosts it hid were taken as the test's own, and stopped (Codex's
+/// 68ef337a review, 7).
+#[test]
+#[cfg(unix)]
+fn a_tests_inventory_of_hosts_is_whole_or_unknown() {
+    use std::os::unix::fs::PermissionsExt;
+    let cache = tempfile::tempdir().unwrap();
+    let cache = cache.path();
+    // No store yet is nothing held: whole, and empty.
+    assert_eq!(Began::now(cache).and_then(|b| b.before), Some(Vec::new()));
+    let sessions = cache.join("cellix/sessions");
+    let project = sessions.join("p");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("1-1.json"), r#"{"id":"before"}"#).unwrap();
+    assert_eq!(
+        Began::now(cache).and_then(|b| b.before),
+        Some(vec!["before".to_string()])
+    );
+    // A folder that can't be listed hides what's in it.
+    let shut = sessions.join("q");
+    std::fs::create_dir(&shut).unwrap();
+    std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let listed = Began::now(cache).and_then(|b| b.before);
+    std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(listed, None, "a folder it couldn't list counted as empty");
+    // A host whose notes aren't there says nothing of its token.
+    let _bound = std::os::unix::net::UnixListener::bind(shut.join("2-2.sock")).unwrap();
+    assert_eq!(
+        Began::now(cache).and_then(|b| b.before),
+        None,
+        "a host with no notes counted as none"
+    );
+    std::fs::write(shut.join("2-2.json"), r#"{"id":"also before"}"#).unwrap();
+    assert_eq!(
+        Began::now(cache).and_then(|b| b.before).map(|t| t.len()),
+        Some(2)
+    );
+    // Nor do notes whose token isn't one.
+    std::fs::write(shut.join("2-2.json"), r#"{"id":7}"#).unwrap();
+    assert_eq!(
+        Began::now(cache).and_then(|b| b.before),
+        None,
+        "a token that isn't one counted as none"
+    );
 }
 
 /// A connection to `socket`, given up after `wait`: on Linux a connect to a listener whose
@@ -444,6 +527,54 @@ fn genuine_session(
     );
     std::fs::write(sessions.join(format!("{name}.json")), notes).unwrap();
     genuine_stand_in(&sessions.join(format!("{name}.sock")), token, pace)
+}
+
+/// What a test left is stopped by token only where its inventory as the test began was whole.
+/// Notes there before their socket was bound, and notes that couldn't be read then, named hosts
+/// that weren't the test's, and they were told to stop (9502151b review, partial inventory).
+#[cfg(unix)]
+#[test]
+fn stopping_what_a_test_left_needs_every_hosts_notes_from_the_start() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let notes = |token: &str| {
+        format!(
+            r#"{{"name":"Terminal","argv":["sh"],"env":[],"folder":"/","size":[80,24],"pixels":[0,0],"member":null,"id":"{token}"}}"#
+        )
+    };
+    let told = |heard: &std::sync::Arc<std::sync::Mutex<Vec<u8>>>| {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        heard.lock().unwrap().windows(5).any(|f| f == b"k\0\0\0\0")
+    };
+    // Notes there as the test begins, their socket bound only after.
+    let cache = dir.path().join("cache");
+    let sessions = cache.join("cellix/sessions/0123456789abcdef");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let token = "0123456789abcdef0123456789abcdef";
+    std::fs::write(sessions.join("1-2.json"), notes(token)).unwrap();
+    let began = Began::now(&cache);
+    let heard = genuine_stand_in(&sessions.join("1-2.sock"), token, std::time::Duration::ZERO);
+    stop_held(&cache, began.as_ref());
+    assert!(
+        !told(&heard),
+        "a host whose notes were there before its socket was told to stop"
+    );
+    // Notes that can't be read as the test begins.
+    let other = dir.path().join("other");
+    let sessions = other.join("cellix/sessions/0123456789abcdef");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let token = "fedcba9876543210fedcba9876543210";
+    let file = sessions.join("3-4.json");
+    std::fs::write(&file, notes(token)).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let began = Began::now(&other);
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let heard = genuine_stand_in(&sessions.join("3-4.sock"), token, std::time::Duration::ZERO);
+    stop_held(&other, began.as_ref());
+    assert!(
+        !told(&heard),
+        "a host whose notes couldn't be read as the test began was told to stop"
+    );
 }
 
 /// Stopping what a test left never goes through a cache that's a link, however genuine what's
@@ -1272,11 +1403,14 @@ fn trash_in_sidebar_confirms_removal_and_keeps_project_files_and_open_tabs() {
         let pos = paint(app, vec![])
             .into_iter()
             .find_map(|s| match s.shape {
-                // The remove button is 25 points to the right of the saved status dot.
+                // The remove button is 25 points to the right of the saved status ring: a
+                // workspace that isn't connected has a hollow one, as amber is for what needs
+                // the person (#171).
                 Shape::Circle(c)
                     if name == "trash"
-                        && c.radius == 3.5
-                        && c.fill == Color32::from_rgb(133, 139, 152) =>
+                        && c.radius == 3.
+                        && c.fill == Color32::TRANSPARENT
+                        && c.stroke.width == 1. =>
                 {
                     Some(c.center + vec2(25., 0.))
                 }
@@ -1367,6 +1501,57 @@ fn direct_machine_shell_ignores_project_and_never_bootstraps_cellix() {
 
 #[cfg(unix)]
 #[test]
+fn every_press_of_a_machines_terminal_opens_another_with_its_own_row_and_close() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    let local = Bookmark {
+        space: app.space.clone(),
+        ..Default::default()
+    };
+    for _ in 0..3 {
+        app.open_terminal(local.clone());
+    }
+    let names = |app: &Desktop| {
+        app.tabs
+            .iter()
+            .map(|t| t.entry.name.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(&app), ["Terminal", "Terminal 2", "Terminal 3"]);
+    assert_eq!(app.current, 2);
+    // Each is a shell of its own, and the sidebar lists each on its own row.
+    let rows = app.sidebar_groups();
+    let local_rows = &rows[&(0, "Local".to_owned())];
+    assert_eq!(local_rows.len(), 3);
+    assert_eq!(
+        local_rows.iter().map(|(_, i)| *i).collect::<Vec<_>>(),
+        [Some(0), Some(1), Some(2)]
+    );
+    // Closing the second leaves the other two, and the next press is Terminal 2 again.
+    app.tabs[1].client.send(b"exit\r".to_vec());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    while app.tabs.len() > 2 {
+        for tab in &mut app.tabs {
+            tab.tick(&ctx);
+        }
+        app.dismiss_finished_shells();
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+    assert_eq!(names(&app), ["Terminal", "Terminal 3"]);
+    app.open_terminal(local);
+    assert_eq!(names(&app), ["Terminal", "Terminal 3", "Terminal 2"]);
+    // Three shells, each its own session, none ended.
+    assert!(
+        app.tabs
+            .iter()
+            .all(|t| !t.disconnected && !t.client.picker())
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn machine_terminal_button_opens_one_unsaved_shell_and_exit_returns_to_editor() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = Context::default();
@@ -1388,7 +1573,8 @@ fn machine_terminal_button_opens_one_unsaved_shell_and_exit_returns_to_editor() 
         };
         headless(&ctx, input, |ui| app.draw(ui)).shapes
     };
-    for _ in 0..2 {
+    // One press here; a second now opens another terminal (#240), tested below.
+    for _ in 0..1 {
         paint(&mut app, vec![]);
         let pos = paint(&mut app, vec![])
             .into_iter()
@@ -2539,7 +2725,7 @@ fn kept(path: &std::path::Path, tabs: Vec<(Bookmark, Option<String>)>) {
 /// server…". The Cellix the console starts joins the session still running in the folder,
 /// so the workspace is the one that kept running.
 #[test]
-#[cfg(unix)]
+#[cfg(all(unix, feature = "cli-smoke"))]
 fn a_kept_vitrine_workspace_reopens_through_its_console_without_ssh() {
     use std::time::{Duration, Instant};
     let dir = tempfile::tempdir().unwrap();
@@ -2602,7 +2788,10 @@ esac
         assert_eq!(app.tabs.len(), 1, "the workspace reopens by itself");
         let read = || std::fs::read_to_string(&log).unwrap_or_default();
         let deadline = Instant::now() + Duration::from_secs(10);
+        let waiting_since = Instant::now();
+        let mut told = false;
         while !app.tabs[0].client.live() {
+            say_what_waits(&app, dir.path(), waiting_since, &mut told);
             let words = launch_frame(&mut app, &ctx);
             assert!(!words.contains("SSH"), "{words}");
             assert!(
@@ -3041,14 +3230,16 @@ fn a_terminal_handoff_opens_the_browser_without_restoring_or_replacing_kept_tabs
 /// A console-only guest with a working server protocol. Its terminal
 /// launcher fails, but the server's view protocol is available. The bare
 /// prompt is never permission to type. Only the button sends the bootstrap.
+/// A guest as the console workspace tests have it: a stand-in `vitrine console` that is a shell
+/// on a pty with its own home, and a stand-in `cellix` that runs `before_attach` (shell) before
+/// it execs the real CLI for `attach`. Gives the real CLI's path.
 #[cfg(all(unix, feature = "cli-smoke"))]
-#[test]
-fn bare_prompt_starts_the_workspace_on_the_console_without_a_legacy_launch() {
-    use std::time::{Duration, Instant};
-    let temp = tempfile::tempdir().unwrap();
-    let dir = temp.path();
-    let project = dir.join("dev/maven");
-    std::fs::create_dir_all(&project).unwrap();
+fn console_guest(dir: &std::path::Path, before_attach: &str) -> PathBuf {
+    let slow = if before_attach.is_empty() {
+        String::new()
+    } else {
+        format!("if [ \"$1\" = attach ]; then {before_attach}; fi")
+    };
     let bin = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../target/debug/cellix")
         .canonicalize()
@@ -3060,9 +3251,11 @@ fn bare_prompt_starts_the_workspace_on_the_console_without_a_legacy_launch() {
             r#"
 echo "$1" >> "$HOME/calls"
 if [ "$1" = --desktop ]; then printf '\033]777;cellix;1;missing\033\\'; exit 78; fi
-exec '{}' "$@"
+{slow}
+exec '{bin}' "$@"
 "#,
-            bin.display()
+            bin = bin.display(),
+            slow = slow
         ),
     );
     bootstrap::tests::executable(
@@ -3086,6 +3279,22 @@ esac"#,
         ),
     );
     bootstrap::TEST_VITRINE.with(|v| *v.borrow_mut() = Some(dir.join("vitrine")));
+    bin
+}
+
+#[cfg(all(unix, feature = "cli-smoke"))]
+const MARKER_BYTES: &str = r#"for b in '\033' ']' 7 7 7 ';' c e l l i x ';' 1 ';' s t a r t i n g '\033' '\\'; do printf "$b" >&2; sleep 0.01; done"#;
+
+/// The workspace opens on the console's bare prompt, after `before_attach`: shell the stand-in
+/// `cellix` runs first, as `attach` (empty: nothing).
+#[cfg(all(unix, feature = "cli-smoke"))]
+fn open_on_the_console(before_attach: &str) {
+    use std::time::{Duration, Instant};
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let project = dir.join("dev/maven");
+    std::fs::create_dir_all(&project).unwrap();
+    let bin = console_guest(dir, before_attach);
     // Its server runs as the guest's home says.
     let _served = Served::new(&bin, &[&project])
         .env("HOME", dir)
@@ -3103,7 +3312,10 @@ esac"#,
     app.open(entry, None);
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut pressed = false;
+    let waiting_since = Instant::now();
+    let mut told = false;
     while !app.tabs[0].client.live() {
+        say_what_waits(&app, dir, waiting_since, &mut told);
         let words = painted(&mut app, &ctx, vec![]);
         if !pressed && let Some((_, pos)) = words.iter().find(|(t, _)| t == "Start Cellix") {
             assert!(!dir.join("calls").exists());
@@ -3132,6 +3344,273 @@ esac"#,
     );
     assert!(app.tabs[0].client.identity().is_some());
     app.tabs[0].client.disconnect();
+}
+
+#[cfg(all(unix, feature = "cli-smoke"))]
+#[test]
+fn bare_prompt_starts_the_workspace_on_the_console_without_a_legacy_launch() {
+    open_on_the_console("");
+}
+
+/// A server that takes over a second to start makes `cellix attach` print its 'starting'
+/// marker on the PTY that carries the Welcome, with no line ending; the Welcome was passed
+/// over as not armored, the workspace never opened and sat at 'Opening the workspace…' until
+/// the 150 s deadline. Hung every time before the marker was taken out of the stream.
+#[cfg(all(unix, feature = "cli-smoke"))]
+#[test]
+fn a_workspace_opens_when_the_servers_starting_marker_comes_right_before_its_welcome() {
+    // The marker a slow server's `cellix attach` prints, a byte at a time with no line ending,
+    // on the PTY the Welcome is printed on, just before it: every byte its own read.
+    open_on_the_console(MARKER_BYTES);
+}
+
+/// A Vitrine workspace over its console alone, as the person's guest, has no SSH server: the
+/// browser's forward goes through the console's helper (#179). The guest here is a shell on a
+/// pty with its own home, the real helper and CLI, and a small web server on the guest's
+/// loopback. A page's request goes out through the forward Desktop's browser gives it, and
+/// the answer, 5 MB that must arrive whole, comes back through the helper.
+#[cfg(all(unix, feature = "cli-smoke"))]
+#[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "Desktop's browser, which forwards through the console, is macOS's"
+)]
+fn a_vitrine_workspaces_browser_reaches_the_guests_web_server_through_its_console() {
+    #[cfg(target_os = "macos")]
+    {
+        use std::io::{Read, Write};
+        use std::time::{Duration, Instant};
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let project = dir.join("dev/maven");
+        std::fs::create_dir_all(&project).unwrap();
+        let bin = repo_cli();
+        bootstrap::tests::executable(
+            dir,
+            "cellix",
+            &format!(
+                r#"
+echo "$1" >> "$HOME/calls"
+if [ "$1" = --desktop ]; then printf '\033]777;cellix;1;missing\033\\'; exit 78; fi
+exec '{}' "$@"
+"#,
+                bin.display()
+            ),
+        );
+        bootstrap::tests::executable(
+            dir,
+            "vitrine",
+            &format!(
+                r#"
+case "$1" in
+__reach) echo 'ssh=0 console=1';;
+console)
+export HOME='{home}' PATH='{home}:/usr/bin:/bin' SHELL=/bin/sh XDG_CACHE_HOME='{home}/cache'
+cd "$HOME" || exit 1
+stty -echo -icanon min 1 time 0
+printf '› '
+IFS= read -r line
+stty sane
+exec sh -c "$line" ;;
+*) exit 33;;
+esac"#,
+                home = dir.display()
+            ),
+        );
+        bootstrap::TEST_VITRINE.with(|v| *v.borrow_mut() = Some(dir.join("vitrine")));
+        let _served = Served::new(&bin, &[&project])
+            .env("HOME", dir)
+            .env("XDG_CACHE_HOME", dir.join("cache"));
+        // The guest's web server: it answers any request with 5 MB of a known pattern.
+        let body: Vec<u8> = (0..5_000_000u32).map(|i| (i % 251) as u8).collect();
+        let guest = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let guest_port = guest.local_addr().unwrap().port();
+        let served_body = body.clone();
+        // The guest's server ends with the test, even where the test fails: a guard stops and
+        // joins it.
+        struct Listening(
+            std::sync::Arc<std::sync::atomic::AtomicBool>,
+            Option<std::thread::JoinHandle<()>>,
+        );
+        impl Drop for Listening {
+            fn drop(&mut self) {
+                self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+                if let Some(join) = self.1.take() {
+                    let _ = join.join();
+                }
+            }
+        }
+        guest.set_nonblocking(true).unwrap();
+        let stopped = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let accepting = stopped.clone();
+        let _listening = Listening(
+            stopped,
+            Some(std::thread::spawn(move || {
+                while !accepting.load(std::sync::atomic::Ordering::SeqCst) {
+                    let Ok((stream, _)) = guest.accept() else {
+                        std::thread::sleep(Duration::from_millis(5));
+                        continue;
+                    };
+                    let _ = stream.set_nonblocking(false);
+                    let body = served_body.clone();
+                    std::thread::spawn(move || {
+                        let mut stream = stream;
+                        let mut request = [0u8; 4096];
+                        let n = stream.read(&mut request).unwrap_or(0);
+                        // `/small/N` is a small file of its own; any other path is the big page.
+                        let line = String::from_utf8_lossy(&request[..n]).into_owned();
+                        let small: Option<usize> = line
+                            .split_whitespace()
+                            .nth(1)
+                            .and_then(|path| path.strip_prefix("/small/"))
+                            .and_then(|n| n.parse().ok());
+                        let body = match small {
+                            Some(i) => body[i..i + 3000 + i].to_vec(),
+                            None => body,
+                        };
+                        let head = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = stream.write_all(head.as_bytes());
+                        let _ = stream.write_all(&body);
+                    });
+                }
+            })),
+        );
+        let entry = Bookmark {
+            name: "maven".into(),
+            space: "Personal".into(),
+            kind: Kind::Vitrine,
+            host: "Test guest".into(),
+            directory: project.display().to_string(),
+            keepalive: None,
+        };
+        let ctx = Context::default();
+        let mut app = Desktop::load(dir.join("desktop.json"), &ctx).unwrap();
+        app.open(entry, None);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut pressed = false;
+        let waiting_since = Instant::now();
+        let mut told = false;
+        while !app.tabs[0].client.live() {
+            say_what_waits(&app, dir, waiting_since, &mut told);
+            let words = painted(&mut app, &ctx, vec![]);
+            if !pressed && let Some((_, pos)) = words.iter().find(|(t, _)| t == "Start Cellix") {
+                press(&mut app, &ctx, *pos);
+                pressed = true;
+            }
+            let client = &app.tabs[0].client;
+            assert!(
+                Instant::now() < deadline
+                    && !matches!(client.connection_state(), recovery::State::Blocked(_)),
+                "{} {words:?}",
+                client.diagnostics()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // The helper greeted with ports, so the browser has a tunnel of the console's own.
+        let address = format!("http://127.0.0.1:{guest_port}/");
+        let mut forwarded = None;
+        while forwarded.is_none() {
+            painted(&mut app, &ctx, vec![]);
+            let view = app.tabs[0]
+                .client
+                .visual_view()
+                .expect("a workspace Desktop draws");
+            assert!(view.browser.uses_ssh(), "the console carries pages");
+            forwarded = view.browser.forward_for_test(&address).expect("a forward");
+            assert!(Instant::now() < deadline, "no forward for {address}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let url = forwarded.unwrap();
+        let local: u16 = url
+            .trim_start_matches("http://127.0.0.1:")
+            .trim_end_matches('/')
+            .parse()
+            .unwrap_or_else(|_| panic!("a loopback address, got {url}"));
+        assert_ne!(
+            local, guest_port,
+            "the page does not reach the guest directly"
+        );
+        let page = std::thread::spawn(move || {
+            let mut page = std::net::TcpStream::connect(("127.0.0.1", local)).unwrap();
+            page.set_read_timeout(Some(Duration::from_secs(30)))
+                .unwrap();
+            page.write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+                .unwrap();
+            let mut answer = Vec::new();
+            page.read_to_end(&mut answer).expect("a clean end");
+            answer
+        });
+        // A key typed meanwhile waits for the next frame, so the longest time between the starts of
+        // two frames while the page loads is the longest a key waits in Desktop (the helper's own
+        // share is measured by its tests).
+        let started = Instant::now();
+        let mut last = Instant::now();
+        let mut longest = Duration::ZERO;
+        while !page.is_finished() {
+            let frame = Instant::now();
+            longest = longest.max(frame - last);
+            last = frame;
+            painted(&mut app, &ctx, vec![]);
+            assert!(Instant::now() < deadline, "the page never finished");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let loading = started.elapsed();
+        let answer = page.join().unwrap();
+        eprintln!(
+            "5 MB page through the console: {loading:?}, longest wait for a frame {longest:?}"
+        );
+        assert!(
+            longest < Duration::from_millis(100),
+            "a key waited {longest:?} for a frame while a page loaded"
+        );
+        let split = answer.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        assert!(answer.starts_with(b"HTTP/1.1 200 OK"));
+        assert_eq!(
+            answer.len() - split,
+            body.len(),
+            "a whole page, not a cut one"
+        );
+        assert!(answer[split..] == body[..], "the bytes the guest sent");
+        // An ordinary page: forty small files asked for at once, each answered whole, while the
+        // window goes on drawing. Forty is under the console's limit on page connections (64).
+        let pages: Vec<_> = (0..40usize)
+            .map(|i| {
+                let (body, small) = (
+                    body.clone(),
+                    format!("GET /small/{i} HTTP/1.1\r\nHost: x\r\n\r\n"),
+                );
+                std::thread::spawn(move || {
+                    let mut page = std::net::TcpStream::connect(("127.0.0.1", local)).unwrap();
+                    page.set_read_timeout(Some(Duration::from_secs(30)))
+                        .unwrap();
+                    page.write_all(small.as_bytes()).unwrap();
+                    let mut answer = Vec::new();
+                    page.read_to_end(&mut answer).expect("a clean end");
+                    let split = answer.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+                    assert!(answer[split..] == body[i..i + 3000 + i], "small file {i}");
+                })
+            })
+            .collect();
+        let mut longest = Duration::ZERO;
+        let mut last = Instant::now();
+        while !pages.iter().all(|p| p.is_finished()) {
+            let frame = Instant::now();
+            longest = longest.max(frame - last);
+            last = frame;
+            painted(&mut app, &ctx, vec![]);
+            assert!(Instant::now() < deadline, "the small files never finished");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for page in pages {
+            page.join().expect("every small file whole");
+        }
+        eprintln!("40 small files in parallel: longest wait for a frame {longest:?}");
+        assert!(longest < Duration::from_millis(100), "{longest:?}");
+        app.tabs[0].client.disconnect();
+    }
 }
 
 /// The servers a test starts with the real CLI, stopped when it ends. Made once the test's
@@ -3571,4 +4050,201 @@ fn a_page_handed_to_a_new_window_names_the_agent_that_asked_for_it() {
     );
     assert_eq!(crate::browser_args(&args(&["/work"])), None);
     assert_eq!(crate::browser_args(&args(&["/work", "u", ""])), None);
+}
+
+/// Cancel on a long wait ends the attempt: the pane goes back to Retry, nothing of the attempt
+/// is left running on the console, and a Welcome that would have come late opens nothing. The
+/// stand-in `cellix` takes four seconds before it attaches; the long wait is made 300 ms.
+#[cfg(all(unix, feature = "cli-smoke"))]
+#[test]
+fn cancel_on_a_long_wait_ends_the_attempt_and_a_late_welcome_opens_nothing() {
+    use std::time::{Duration, Instant};
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let project = dir.join("dev/maven");
+    std::fs::create_dir_all(&project).unwrap();
+    let bin = console_guest(dir, "sleep 4");
+    let _served = Served::new(&bin, &[&project])
+        .env("HOME", dir)
+        .env("XDG_CACHE_HOME", dir.join("cache"));
+    let entry = Bookmark {
+        name: "maven".into(),
+        space: "Personal".into(),
+        kind: Kind::Vitrine,
+        host: "Test guest".into(),
+        directory: project.display().to_string(),
+        keepalive: None,
+    };
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.join("desktop.json"), &ctx).unwrap();
+    app.open(entry, None);
+    // The long wait counts from the first connect too, and under load that outlasts 300 ms: a
+    // Cancel pressed then cancelled the login's connect, not the attempt under test, and raced
+    // the console's greeting. Only the attempt after Start Cellix gets the short wait.
+    app.tabs[0].client.long_after(Duration::from_secs(3600));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let (mut pressed, mut cancelled) = (false, false);
+    while !cancelled {
+        let words = painted(&mut app, &ctx, vec![]);
+        if !pressed && let Some((_, pos)) = words.iter().find(|(t, _)| t == "Start Cellix") {
+            press(&mut app, &ctx, *pos);
+            app.tabs[0].client.long_after(Duration::from_millis(300));
+            pressed = true;
+        }
+        if let Some((_, pos)) = words.iter().find(|(t, _)| t == "Cancel") {
+            assert!(
+                words.iter().any(|(t, _)| t
+                    .starts_with("Cellix on Test guest hasn't answered for")
+                    || t.starts_with("Cellix on Linux hasn't answered for")
+                    || t.contains("hasn't answered for")),
+                "{words:?}"
+            );
+            press(&mut app, &ctx, *pos);
+            cancelled = true;
+        }
+        assert!(Instant::now() < deadline, "no long wait said {words:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // Back to Retry, as after any ended attempt.
+    for _ in 0..20 {
+        painted(&mut app, &ctx, vec![]);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        app.tabs[0].client.connection_state(),
+        recovery::State::Disconnected
+    );
+    // The stand-in's four seconds go by, and its Welcome would come after them.
+    let until = Instant::now() + Duration::from_secs(7);
+    while Instant::now() < until {
+        painted(&mut app, &ctx, vec![]);
+        assert!(
+            !app.tabs[0].client.live(),
+            "a late Welcome opened the workspace"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(
+        app.tabs[0].client.connection_state(),
+        recovery::State::Disconnected
+    );
+    // Nothing of the attempt is left on the console: no attach and no waiting stand-in.
+    let listing = std::process::Command::new("ps")
+        .args(["-axo", "command"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let here = dir.display().to_string();
+    let left: Vec<&str> = listing
+        .lines()
+        .filter(|l| l.contains(&here) && (l.contains("attach") || l.contains("sleep 4")))
+        .collect();
+    assert!(left.is_empty(), "left running: {left:?}");
+}
+
+// The browser's forward (browser/forward.rs) is built on macOS alone, so its #179 tests are
+// bodies there and these wrappers are built everywhere, ignored where they can't run.
+#[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the browser's forward is built on macOS"
+)]
+fn a_console_forward_carries_a_pages_request_to_the_guest_and_the_answer_back() {
+    #[cfg(target_os = "macos")]
+    crate::browser::forward::tests::a_console_forward_carries_a_pages_request_to_the_guest_and_the_answer_back();
+}
+#[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the browser's forward is built on macOS"
+)]
+fn a_connection_the_guest_loses_mid_transfer_reaches_the_page_as_a_reset_not_a_clean_end() {
+    #[cfg(target_os = "macos")]
+    crate::browser::forward::tests::a_connection_the_guest_loses_mid_transfer_reaches_the_page_as_a_reset_not_a_clean_end();
+}
+#[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the browser's forward is built on macOS"
+)]
+fn closing_the_tunnel_stops_its_console_listeners() {
+    #[cfg(target_os = "macos")]
+    crate::browser::forward::tests::closing_the_tunnel_stops_its_console_listeners();
+}
+#[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the browser's forward is built on macOS"
+)]
+fn a_console_listener_ends_when_its_window_goes() {
+    #[cfg(target_os = "macos")]
+    crate::browser::forward::tests::a_console_listener_ends_when_its_window_goes();
+}
+#[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the browser's forward is built on macOS"
+)]
+fn a_page_that_reads_nothing_does_not_hold_its_writer_past_the_window() {
+    #[cfg(target_os = "macos")]
+    crate::browser::forward::tests::a_page_that_reads_nothing_does_not_hold_its_writer_past_the_window();
+}
+#[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the browser's forward is built on macOS"
+)]
+fn a_stopped_console_forward_has_let_go_of_its_port_when_the_stop_is_done() {
+    #[cfg(target_os = "macos")]
+    crate::browser::forward::tests::a_stopped_console_forward_has_let_go_of_its_port_when_the_stop_is_done();
+}
+#[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the browser's forward is built on macOS"
+)]
+fn the_sixty_fifth_page_connection_is_reset_and_a_closed_one_lets_the_next_in() {
+    #[cfg(target_os = "macos")]
+    crate::browser::forward::tests::the_sixty_fifth_page_connection_is_reset_and_a_closed_one_lets_the_next_in();
+}
+
+/// A wait for a workspace that has gone past 20 s says what each side is waiting on, once: the
+/// recovery's flags, what the console has said, and the processes alive under the test's
+/// folder (#179). A person could sit in front of such a wait, so it is made to tell.
+#[cfg(all(unix, feature = "cli-smoke"))]
+pub(crate) fn say_what_waits(
+    app: &Desktop,
+    dir: &std::path::Path,
+    since: std::time::Instant,
+    told: &mut bool,
+) {
+    if *told || since.elapsed() < std::time::Duration::from_secs(20) {
+        return;
+    }
+    *told = true;
+    eprintln!(
+        "still waiting after 20 s: {}",
+        app.tabs[0].client.stall_report()
+    );
+    let listing = std::process::Command::new("ps")
+        .args(["-axo", "pid,ppid,etime,stat,command"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let here = dir.display().to_string();
+    for line in listing.lines() {
+        if line.contains(&here) || line.contains("python3 -I") || line.contains("cellix attach") {
+            eprintln!("  alive: {}", line.trim());
+        }
+    }
+}
+
+#[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "the embedded Chromium view belongs to macOS"
+)]
+fn the_store_pages_own_install_button_opens_cellixs_review_for_that_extension_only() {
+    #[cfg(target_os = "macos")]
+    crate::browser::market::check_review_from_page();
 }

@@ -184,8 +184,17 @@ impl Bookmark {
             .any(|v| v.to_lowercase().contains(&query.to_lowercase()))
     }
 
+    /// A login terminal: a machine's shell, with no folder behind it. A machine can have
+    /// several, told apart by their names (Terminal, Terminal 2).
+    pub fn is_terminal(&self) -> bool {
+        self.kind == Kind::Shell || (self.kind != Kind::Local && self.directory.is_empty())
+    }
+
     pub fn same_target(&self, other: &Self) -> bool {
-        self.kind == other.kind && self.host == other.host && self.directory == other.directory
+        self.kind == other.kind
+            && self.host == other.host
+            && self.directory == other.directory
+            && (!self.is_terminal() || self.name == other.name)
     }
 }
 

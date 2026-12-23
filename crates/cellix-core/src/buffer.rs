@@ -235,11 +235,16 @@ pub struct Buffer {
     redo: Vec<Txn>,
     /// History length at the last save, or None once that state is unreachable.
     saved_at: Option<usize>,
-    /// The file on disk as this buffer last read, wrote or was told of it (`acknowledge_disk`
-    /// moves it): what a save checks it would write over (#138). None before it had one.
+    /// The file on disk as this buffer last read or wrote: what every save checks it would
+    /// write over (#138). Only a read, a write, or the person's own answer moves it; a change
+    /// seen and let be doesn't (`see_disk`), so no writer can go round the check. None before
+    /// it had one.
     disk: Option<OnDisk>,
+    /// A change on disk shown and not taken: the file as it was last noticed there, so the
+    /// change is told once. Saves still check `disk`.
+    seen: Option<OnDisk>,
     /// What the file held when it was last read or saved, as `content_hash`: the base unsaved
-    /// edits began from. A change on disk seen and let be leaves it (`acknowledge_disk`), as
+    /// edits began from. A change on disk seen and let be leaves it (`see_disk`), as
     /// kept edits put back later compare with it (#107).
     disk_hash: Option<u64>,
     revision: u64,
@@ -425,9 +430,15 @@ impl Buffer {
         self.write(text, Some(over))
     }
 
-    /// The file on disk as this buffer last read, wrote or was told of it.
+    /// The file on disk as this buffer last read or wrote.
     pub fn disk(&self) -> Option<OnDisk> {
         self.disk
+    }
+
+    /// The file on disk as it was last shown: a change seen and let be, else as last read or
+    /// written. What a question about the change asks about, and an Overwrite answers for.
+    pub fn seen_disk(&self) -> Option<OnDisk> {
+        self.seen.or(self.disk)
     }
 
     fn write(&mut self, text: &str, known: Option<OnDisk>) -> io::Result<()> {
@@ -474,17 +485,21 @@ impl Buffer {
             bytes: Some(hash),
         });
         self.disk_hash = Some(hash);
+        self.seen = None;
         self.saved_at = Some(self.undo.len());
         Ok(())
     }
 
-    /// True when a file on disk isn't the one this buffer loaded, saved or was told of. The
-    /// same bytes written again are no change, and are taken as seen. A file gone from disk
-    /// isn't said here: a save says it.
+    /// True when a file on disk isn't the one this buffer loaded, saved or last saw. The same
+    /// bytes written again are no change, and are taken as seen. A file gone from disk isn't
+    /// said here: a save says it.
     pub fn changed_on_disk(&mut self) -> bool {
         match self.disk_now() {
             Some(Some(now)) => {
-                self.disk = Some(now);
+                match self.seen {
+                    Some(_) => self.seen = Some(now),
+                    None => self.disk = Some(now),
+                }
                 false
             }
             Some(None) => true,
@@ -505,7 +520,7 @@ impl Buffer {
         if self.incomplete() {
             return None;
         }
-        let (Some(path), Some(known)) = (&self.path, self.disk) else {
+        let (Some(path), Some(known)) = (&self.path, self.seen_disk()) else {
             return None;
         };
         if OnDisk::stat(path).is_ok_and(|now| now == OnDisk::Absent) {
@@ -514,15 +529,34 @@ impl Buffer {
         known.still(path).ok()
     }
 
-    /// Treats the file on disk as seen, so its change is reported once, and a save over it
-    /// is this one's to make.
-    pub fn acknowledge_disk(&mut self) {
+    /// Notes the file on disk as shown, so its change is reported once. A save over it is
+    /// still refused, as its check is against the file last read or written: only the
+    /// person's answer writes over it (`save_as_over`, with `seen_disk`).
+    pub fn see_disk(&mut self) {
         if let Some(path) = &self.path {
-            self.disk = match OnDisk::read(path) {
-                Ok((disk, _)) => Some(disk),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => Some(OnDisk::Absent),
-                Err(_) => OnDisk::stat(path).ok(),
-            };
+            self.seen = Self::on_disk(path);
+        }
+    }
+
+    /// Reads the file on disk and takes it as this buffer's own, as a reload does, giving its
+    /// text: for a caller that takes that text in whole, as an agent's edits put back as
+    /// suggestions do. One read, so what's taken is what's given. None where it can't be read.
+    pub fn take_disk(&mut self) -> Option<String> {
+        let (disk, bytes) = OnDisk::read(self.path.as_ref()?).ok()?;
+        let text = String::from_utf8(bytes).ok()?;
+        // Its hash with it, as a reload takes: kept edits are told against the file they
+        // stand on (claude-dstate's review of batch 14's fix 1).
+        self.disk_hash = disk.hash();
+        self.disk = Some(disk);
+        self.seen = None;
+        Some(text)
+    }
+
+    fn on_disk(path: &Path) -> Option<OnDisk> {
+        match OnDisk::read(path) {
+            Ok((disk, _)) => Some(disk),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Some(OnDisk::Absent),
+            Err(_) => OnDisk::stat(path).ok(),
         }
     }
 
@@ -569,6 +603,7 @@ impl Buffer {
         self.saved_at = Some(self.undo.len());
         self.disk_hash = disk.hash();
         self.disk = Some(disk);
+        self.seen = None;
         Ok(())
     }
 
@@ -1295,6 +1330,39 @@ mod tests {
         assert_eq!(b.text(), "bar\nbar\nbar\n");
         b.undo(&mut s);
         assert_eq!(b.text(), "foo\nfoo\nfoo\n");
+    }
+
+    /// A change on disk seen is told once, and every save is still refused over it: only one
+    /// that answers for the file as it was seen writes, and then the next look is quiet
+    /// (claude-1 on #138 with #107, 1).
+    #[test]
+    fn a_change_seen_is_told_once_and_written_over_only_by_an_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        fs::write(&path, "one\n").unwrap();
+        let mut buffer = Buffer::open(&path).unwrap();
+        let mut selections = Selections::single(Selection::cursor(0));
+        buffer.type_text(&mut selections, "mine ");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(&path, "theirs\n").unwrap();
+        assert!(buffer.changed_on_disk());
+        buffer.see_disk();
+        assert!(!buffer.changed_on_disk(), "told once");
+        let refused = buffer.save().unwrap_err();
+        assert!(ChangedOnDisk::of(&refused).is_some(), "{refused}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "theirs\n");
+        // Changed again after it was seen: told again, and an answer for the old look refused.
+        let seen = buffer.seen_disk().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(&path, "theirs again\n").unwrap();
+        assert!(buffer.changed_on_disk(), "told again");
+        assert!(buffer.save_as_over("mine one\n", seen).is_err());
+        buffer.see_disk();
+        let seen = buffer.seen_disk().unwrap();
+        buffer.save_as_over("mine one\n", seen).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "mine one\n");
+        assert!(!buffer.changed_on_disk(), "its own write");
+        assert_eq!(buffer.seen_disk(), buffer.disk());
     }
 
     #[test]

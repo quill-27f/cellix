@@ -617,6 +617,7 @@ fn a_folders_broker_starts_agents_after_an_upgrade_took_its_program() {
             task_arg: false,
             outlive_parent: false,
             env: Vec::new(),
+            role: None,
         },
     };
     let line = format!("agent {}", serde_json::to_string(&asked).unwrap());
@@ -754,6 +755,7 @@ fn run_through_broker(root: &std::path::Path, home: &std::path::Path) -> String 
             task_arg: false,
             outlive_parent: false,
             env: Vec::new(),
+            role: None,
         },
     };
     let line = format!("agent {}", serde_json::to_string(&asked).unwrap());
@@ -767,6 +769,116 @@ fn run_through_broker(root: &std::path::Path, home: &std::path::Path) -> String 
         }
     }
     said
+}
+
+/// A role linked to an agent after it started (#198), as `cellix agent role` or Manage
+/// harness's Link an agent… links it, is kept beside the agent's host, not in the server that
+/// linked it: the folder's next broker, started once this one has ended as at a restart, finds
+/// the agent still running and lists it with that role. Linked here as the server would, past
+/// its check of the harness's roles, which this folder hasn't.
+#[test]
+#[cfg(unix)]
+fn a_linked_role_outlasts_the_folders_broker() {
+    use std::time::{Duration, Instant};
+    let dir = short_dir();
+    let root = dir.path().join("work");
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    let root = root.canonicalize().unwrap();
+    let program = std::path::Path::new(env!("CARGO_BIN_EXE_cellix"));
+    let ask = |call: cellix_agent::team::Call| {
+        let asked = cellix_agent::team::Asked {
+            from: cellix_agent::team::Caller::default(),
+            call,
+        };
+        format!("agent {}", serde_json::to_string(&asked).unwrap())
+    };
+    // A broker with nothing to watch ends after two seconds, so it's started again until the
+    // agent is.
+    let mut broker = start_broker(program, &root, &home);
+    wait_broker(&mut broker.0, &root);
+    let run = ask(cellix_agent::team::Call::Run {
+        name: Some("worker".to_string()),
+        cwd: root.display().to_string(),
+        program: vec![
+            "sh".into(),
+            "-c".into(),
+            "echo started; exec sleep 60".into(),
+        ],
+        task: None,
+        task_arg: false,
+        outlive_parent: false,
+        env: Vec::new(),
+        role: None,
+    });
+    let deadline = Instant::now() + cellix::server::START_MOST;
+    let said = loop {
+        if let Ok(said) = cellix_agent::request(&root, &run) {
+            break said;
+        }
+        if broker.0.try_wait().unwrap().is_some() {
+            broker = start_broker(program, &root, &home);
+            wait_broker(&mut broker.0, &root);
+        }
+        assert!(Instant::now() < deadline, "no broker started the agent");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let hosts = || -> Vec<std::path::PathBuf> {
+        let sessions = home.join(".cache/cellix/sessions");
+        (std::fs::read_dir(&sessions).into_iter().flatten().flatten())
+            .flat_map(|folder| cellix::hold::left_running(&folder.path()))
+            .map(|(_, socket)| socket)
+            .collect()
+    };
+    // Its host ends with the test, whatever fails.
+    struct Ends(Vec<std::path::PathBuf>);
+    impl Drop for Ends {
+        fn drop(&mut self) {
+            for socket in &self.0 {
+                if let Ok(held) = cellix::hold::Held::connect(socket) {
+                    held.kill();
+                }
+            }
+        }
+    }
+    let ends = Ends(hosts());
+    let answer: cellix_agent::team::Answer = serde_json::from_str(&said).unwrap();
+    assert_eq!(answer.code, cellix_agent::team::code::OK, "{said}");
+    let [socket] = ends.0.as_slice() else {
+        panic!("one host: {:?}", ends.0);
+    };
+    cellix::hold::set_role(socket, Some("reviewer")).unwrap();
+
+    // The broker ends, as at a restart; the agent runs on under its host.
+    broker.0.kill().unwrap();
+    broker.0.wait().unwrap();
+    let mut broker = start_broker(program, &root, &home);
+    wait_broker(&mut broker.0, &root);
+    let ls = ask(cellix_agent::team::Call::Ls);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let listed = loop {
+        let said = cellix_agent::request(&root, &ls).unwrap_or_default();
+        let answer: Option<cellix_agent::team::Answer> = serde_json::from_str(&said).ok();
+        let worker = (answer.iter())
+            .flat_map(|a| a.out.as_array().cloned().unwrap_or_default())
+            .find(|agent| agent["name"] == "worker");
+        if let Some(worker) = worker {
+            break worker;
+        }
+        if broker.0.try_wait().unwrap().is_some() {
+            broker = start_broker(program, &root, &home);
+            wait_broker(&mut broker.0, &root);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the next broker never found the worker: {said}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(listed["role"], "reviewer", "{listed}");
+    drop(ends);
+    drop(broker);
 }
 
 /// A window whose folder broker was ended, as by `pkill -f 'cellix workspace-broker'`, heard

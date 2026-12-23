@@ -537,11 +537,17 @@ impl Bench {
 #[cfg(unix)]
 #[track_caller]
 fn next(server: &std::os::unix::net::UnixStream) -> ClientMsg {
-    let read = cellix_wire::read(&mut &*server);
-    let Ok(cellix_wire::Incoming::Msg(bytes)) = read else {
-        panic!("no message: {read:?}")
-    };
-    cellix_wire::decode::<ClientMsg>(&bytes).unwrap()
+    loop {
+        let read = cellix_wire::read(&mut &*server);
+        let Ok(cellix_wire::Incoming::Msg(bytes)) = read else {
+            panic!("no message: {read:?}")
+        };
+        // What it said of being covered (#185) is not these tests'.
+        match cellix_wire::decode::<ClientMsg>(&bytes).unwrap() {
+            ClientMsg::Covered(_) => {}
+            msg => return msg,
+        }
+    }
 }
 
 /// A snapshot this view can't read is asked for again; a second one in a row sends it back

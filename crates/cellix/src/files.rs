@@ -324,6 +324,7 @@ mod tests {
 
     /// A paste that can't write leaves no target and no temporary behind.
     #[test]
+    #[cfg(unix)]
     fn a_failed_paste_leaves_no_file_behind() {
         use std::os::unix::fs::PermissionsExt;
         let (_dir, from, to) = dirs();
@@ -350,6 +351,7 @@ mod tests {
     /// A cut removes its source only once the copy is written; a cut that can't write keeps the
     /// source and writes nothing.
     #[test]
+    #[cfg(unix)]
     fn a_cut_removes_the_source_only_after_the_copy_is_in_place() {
         use std::os::unix::fs::PermissionsExt;
         let (_dir, from, to) = dirs();

@@ -4779,3 +4779,212 @@ fn ctrl_arrows_go_by_word_and_ctrl_home_and_end_to_the_ends() {
     let selected = f.window.panes[f.window.focus].selection();
     assert_eq!(selected, Some(((0, 0), (0, 13))));
 }
+
+/// F8 and Ctrl+D, and the rest of what waits for 0.41 (#192: where the problems are, which
+/// the wire doesn't send yet, and more than one caret), say so when pressed rather than do
+/// nothing.
+#[test]
+fn keys_for_what_a_state_window_lacks_yet_say_so() {
+    let mut f = fixture("word word\n");
+    f.key(Key::F(8), false);
+    assert_eq!(
+        f.window.said.as_deref(),
+        Some("Next Problem isn't in this window yet")
+    );
+    f.key(Key::Char('d'), true);
+    assert_eq!(
+        f.window.said.as_deref(),
+        Some("Select the Next Match isn't in this window yet")
+    );
+    assert!(f.acts().is_empty(), "nothing sent");
+}
+
+/// Go to Line asks in the box a frame window asks in (`palette::prompt_bar`, `prompt_label`
+/// and `prompt_field`), on its key (Ctrl+L): Enter puts the caret at the start of the line
+/// typed, counting from one, and brings it into view; past the last it goes to the last; Esc
+/// closes it and nothing moves (#134's gaps).
+#[test]
+fn go_to_line_asks_in_the_frames_box_and_moves_the_caret() {
+    let text: String = (1..=30).map(|n| format!("line {n}\n")).collect();
+    let mut f = fixture(&text);
+    let caret = |f: &Fixture| f.window.panes[f.window.focus].view().caret;
+    let asking = |f: &Fixture| (0..f.grid.height()).any(|y| f.row(y).contains("Go to line"));
+    let serve = |f: &mut Fixture| {
+        let watch = (f.sent.iter().rev()).find_map(|m| match m {
+            ClientMsg::Watch(w) if w.id == A => Some(w.clone()),
+            _ => None,
+        });
+        if let Some(watch) = watch {
+            let answer = (watch.need.iter())
+                .map(|r| chunk_of(A, watch.generation, &text, r.start, r.end))
+                .collect();
+            f.batch(0, answer);
+            f.draw();
+        }
+    };
+    let go = |f: &mut Fixture, typed: &str| {
+        f.key(Key::Char('l'), true);
+        assert!(asking(f), "asked");
+        for c in typed.chars() {
+            f.key(Key::Char(c), false);
+        }
+    };
+
+    go(&mut f, "3");
+    assert_eq!(caret(&f), (0, 0), "nothing moves while it's typed");
+    f.key(Key::Enter, false);
+    assert!(!asking(&f), "put away");
+    assert_eq!(caret(&f), (2, 0));
+    assert_eq!(f.shown(0), "line 1", "already in view");
+
+    go(&mut f, "25");
+    f.key(Key::Enter, false);
+    serve(&mut f);
+    assert_eq!(caret(&f), (24, 0));
+    let rows: Vec<String> = (0..6).map(|n| f.shown(n)).collect();
+    assert!(
+        rows.iter().any(|r| r == "line 25"),
+        "brought into view: {rows:?}"
+    );
+
+    go(&mut f, "99");
+    f.key(Key::Enter, false);
+    assert_eq!(caret(&f), (30, 0), "the last line");
+
+    go(&mut f, "5");
+    f.key(Key::Esc, false);
+    assert!(!asking(&f));
+    assert_eq!(caret(&f), (30, 0), "Esc moves nothing");
+    assert!(f.acts().is_empty(), "nothing sent");
+}
+
+/// A state window's foot as its client sets it: framed, with Quit, and a bell counting two
+/// things that wait in another workspace (#153).
+fn with_foot() -> Fixture {
+    let mut f = fixture("alpha\nbeta\n");
+    let out = f.window.resize(&mut f.replica, (120, 8));
+    f.take(out);
+    f.replica.shell.branch = Some("main".into());
+    f.replica.shell.problems = (1, 2);
+    let theme = f.window.theme;
+    f.window.foot = Foot {
+        bell: crate::foot::Bell {
+            digits: Some("2".into()),
+            lit: Some(theme.attention),
+            showing: false,
+        },
+        first: Some(("Claude asks to run a command".into(), "demo".into(), false)),
+        quit: true,
+        framed: true,
+        desktop: false,
+        above: None,
+        bar_row: false,
+    };
+    f.draw();
+    f
+}
+
+/// Where `item` stands on the foot, as the window drew it.
+fn spot_of(f: &Fixture, item: FootItem) -> u16 {
+    let spots = *f.window.foot_spots();
+    let spot = match item {
+        FootItem::Branch => spots.branch,
+        FootItem::Problems => spots.problems,
+        FootItem::Workspaces => spots.workspaces,
+        FootItem::Compass => spots.compass,
+        FootItem::Bell => spots.bell,
+        FootItem::Settings => spots.settings,
+        FootItem::Quit => spots.quit.map(|(_, spot)| spot),
+    };
+    let (at, end) = spot.unwrap_or_else(|| panic!("no {item:?} on the foot: {spots:?}"));
+    assert!(at < end, "{item:?} takes no room: {spots:?}");
+    (at + end) / 2
+}
+
+#[test]
+fn a_state_windows_foot_has_the_frames_items_in_their_order() {
+    let f = with_foot();
+    let row = f.row(7);
+    assert!(row.contains("main"), "the branch: {row:?}");
+    assert!(
+        row.contains("⊗ 3"),
+        "the problems, errors' mark first: {row:?}"
+    );
+    assert!(row.contains('2'), "the bell's count: {row:?}");
+    assert!(row.contains("Ln 1, Col 1"), "the caret's place: {row:?}");
+    let order = [
+        FootItem::Branch,
+        FootItem::Problems,
+        FootItem::Workspaces,
+        FootItem::Bell,
+        FootItem::Settings,
+        FootItem::Quit,
+    ];
+    let at: Vec<u16> = order.iter().map(|item| spot_of(&f, *item)).collect();
+    assert!(at.windows(2).all(|w| w[0] < w[1]), "{order:?} at {at:?}");
+    for (item, x) in order.iter().zip(&at) {
+        assert_eq!(f.window.foot_at(*x, 7), Some(*item), "at {x}");
+        assert_eq!(f.window.foot_at(*x, 6), None, "off the foot at {x}");
+    }
+    // The caret's words end before the items do, a column clear.
+    let at = row.find("Ln 1, Col 1").unwrap();
+    let caret = row[..at].chars().count() + "Ln 1, Col 1".len();
+    let tail = f.window.foot_spots().tail().unwrap();
+    assert!(
+        caret < usize::from(tail),
+        "{caret} runs into the items at {tail}: {row:?}"
+    );
+    // Without the client's word they aren't there, as in Desktop's.
+    let mut bare = fixture("alpha\nbeta\n");
+    let out = bare.window.resize(&mut bare.replica, (120, 8));
+    bare.take(out);
+    bare.draw();
+    let spots = *bare.window.foot_spots();
+    assert_eq!(
+        (spots.bell, spots.workspaces, spots.quit),
+        (None, None, None)
+    );
+}
+
+#[test]
+fn the_foots_bell_says_where_what_waits_is_and_the_rest_say_what_they_lack() {
+    let mut f = with_foot();
+    let bell = spot_of(&f, FootItem::Bell);
+    f.press(bell, 7);
+    let said = f.window.said.clone().unwrap_or_default();
+    assert!(
+        said.starts_with("Claude asks to run a command: in demo, on the workspaces' bar"),
+        "{said:?}"
+    );
+    let branch = spot_of(&f, FootItem::Branch);
+    f.press(branch, 7);
+    assert_eq!(
+        f.window.said.as_deref(),
+        Some("Switching branches isn't in this window yet")
+    );
+    let problems = spot_of(&f, FootItem::Problems);
+    f.press(problems, 7);
+    assert_eq!(
+        f.window.said.as_deref(),
+        Some("The list of problems isn't in this window yet")
+    );
+    // A server before the Settings page has none to send.
+    let settings = spot_of(&f, FootItem::Settings);
+    f.press(settings, 7);
+    assert_eq!(
+        f.window.said.as_deref(),
+        Some("Settings isn't in this window yet")
+    );
+    // Workspaces and Quit are the client's: the window sends nothing for them.
+    let sent = f.sent.len();
+    for item in [FootItem::Workspaces, FootItem::Quit] {
+        let x = spot_of(&f, item);
+        f.press(x, 7);
+    }
+    assert_eq!(f.sent.len(), sent, "{:?}", &f.sent[sent..]);
+    assert!(f.acts().is_empty());
+    // Nothing waiting, it says so.
+    f.window.foot.first = None;
+    f.press(bell, 7);
+    assert_eq!(f.window.said.as_deref(), Some("Nothing waits for you"));
+}

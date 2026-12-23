@@ -297,6 +297,30 @@ pub(crate) fn write_plain(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// (noend d7a28be9 review, 2).
 pub(crate) fn ensure_private(folder: &Path) -> io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    // Nothing is made below what isn't: where the folders that are there go through a link,
+    // what's missing was made through it, before it was refused (9502151b review, store gaps).
+    let mut there = folder;
+    while std::fs::symlink_metadata(there).is_err()
+        && let Some(parent) = there.parent()
+    {
+        there = parent;
+    }
+    // Only in the store: above where the cache starts is the person's, as their home is, link
+    // or not, and a cache that isn't there yet is made as any program makes it. A folder
+    // outside the cache, as a test's, is held to the rule from the folder it's in, once made.
+    let cache = super::sessions_base();
+    let start = cache.parent().and_then(Path::parent);
+    let in_store = start.is_some_and(|start| folder.starts_with(start));
+    let above = start.is_some_and(|start| start != there && start.starts_with(there));
+    if in_store && !above && !own_store(there) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "{} isn't this user's own folder all the way from the cache",
+                there.display()
+            ),
+        ));
+    }
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -518,6 +542,12 @@ impl std::fmt::Display for Launched {
 
 impl std::error::Error for Launched {}
 
+/// A start's error of a program that may have run, as `start` gives one.
+#[cfg(test)]
+pub(crate) fn launched_for_test(said: &str) -> io::Error {
+    io::Error::other(Launched(said.to_string()))
+}
+
 /// Whether `error`, from `start`, is of a program that ran though its host failed: one not to
 /// be started again in its place.
 pub fn launched(error: &io::Error) -> bool {
@@ -733,8 +763,9 @@ pub fn left_running(folder: &Path) -> Vec<(String, PathBuf)> {
                 }
                 Err(_) => None,
             };
-            if held.is_some() && file_of(&path) == seen {
-                put_aside(&path);
+            // Taken away only once what it held is aside: else the next look tries again, where
+            // taken away, the notes left were in neither list (Codex's 68ef337a review, 9).
+            if held.is_some() && file_of(&path) == seen && put_aside(&path, true) {
                 let _ = std::fs::remove_file(&path);
                 let _ = std::fs::remove_file(&lock);
             }
@@ -749,6 +780,63 @@ pub fn left_running(folder: &Path) -> Vec<(String, PathBuf)> {
     }
     found.sort();
     found
+}
+
+/// What `look_running` saw in a project's sessions folder.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Look {
+    /// The hosts that answered, by what each runs, as `left_running` lists them.
+    pub running: Vec<(String, PathBuf)>,
+    /// What's there and didn't answer, by name where its notes say: a host that's busy, or
+    /// one that ended. Left as it is.
+    pub silent: Vec<String>,
+    /// Whether the folder could be read whole: false where it isn't this user's own all the
+    /// way down, or couldn't be listed, so what runs there can't all be told.
+    pub whole: bool,
+}
+
+/// What runs in a project's sessions folder, looked at without changing anything: nothing is
+/// put aside nor taken away, as `left_running` does for an entry whose host is gone. A look
+/// that only lists, as `cellix server ls`, `stop` and `restart` take, never decides that a
+/// host which didn't answer has ended: it may only be busy (#132; orphans review, 1).
+pub fn look_running(folder: &Path) -> Look {
+    let mut look = Look::default();
+    // No folder: nothing ever ran there, and that's all of it.
+    if std::fs::symlink_metadata(folder).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+        look.whole = true;
+        return look;
+    }
+    if !own_store(folder) {
+        return look;
+    }
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return look;
+    };
+    look.whole = true;
+    for entry in entries {
+        let Ok(entry) = entry else {
+            look.whole = false;
+            continue;
+        };
+        let path = entry.path();
+        if path.extension().is_none_or(|e| e != "sock") {
+            continue;
+        }
+        if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
+            continue;
+        }
+        let named = notes_of(&path).map(|notes| notes.job.name);
+        if answers(&path) {
+            look.running
+                .push((named.unwrap_or_else(|_| UNREAD.to_string()), path));
+        } else {
+            let file = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+            look.silent.push(named.ok().or(file).unwrap_or_default());
+        }
+    }
+    look.running.sort();
+    look.silent.sort();
+    look
 }
 
 /// The lock a host holds on its name while it lives, beside its socket.
@@ -831,7 +919,7 @@ fn take_name(socket: &Path) -> io::Result<std::fs::File> {
 static NAME: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
 
 /// The files a host keeps beside its socket, by extension.
-const BESIDE: [&str; 5] = ["json", "log", "agent", "pid", TEST_NAME];
+const BESIDE: [&str; 6] = ["json", "log", "agent", "pid", TEST_NAME, super::ROLE];
 
 /// Beside a host a test started, the test's name, from what its test helpers set in
 /// [`TEST_NAME_VAR`] on what they start: a host a test left running says which one in the
@@ -839,44 +927,247 @@ const BESIDE: [&str; 5] = ["json", "log", "agent", "pid", TEST_NAME];
 const TEST_NAME: &str = "test";
 const TEST_NAME_VAR: &str = "CELLIX_TEST_NAME";
 
-/// Moves what a host that died left behind into the stopped folder, if its job can be read.
-fn put_aside(socket: &Path) {
-    let readable = notes_of(socket).is_ok();
-    let Some(folder) = socket.parent() else {
-        return;
+/// Moves what a host left beside its socket into the stopped folder, and says whether all of
+/// it got there. What can't be moved stays where it is: taken away, it was lost, and a move
+/// went on without what resumes it (9502151b review, 5). A `dead` host's notes that are gone
+/// or say nothing resume nothing, and the rest goes; a live one's are never taken away, and
+/// nothing is kept, as nothing would resume it: one whose notes proved it but said nothing of
+/// what it runs was stopped to move with nothing kept (Codex's 68ef337a review, 2). Notes
+/// that can't be read now, as for a moment, are no proof of that, and leave all as it is.
+/// The notes go last, and only once all else has: where anything can't, what went is put
+/// back, so the next look finds them beside the rest still. Moved first, a failure after
+/// them left the rest with nothing that proved it, and the next look took it away (Codex's
+/// 0efc280e review, 8).
+fn put_aside(socket: &Path, dead: bool) -> bool {
+    let (Some(folder), Some(name)) = (socket.parent(), socket.file_name()) else {
+        return false;
     };
     let aside = folder.join(super::STOPPED);
-    if readable && ensure_private(&aside).is_ok() {
-        for extension in BESIDE {
-            let from = socket.with_extension(extension);
-            if let Some(name) = from.file_name() {
-                let _ = std::fs::rename(&from, aside.join(name));
+    let kept = aside.join(name);
+    if let Err(e) = notes_of(socket) {
+        let said_nothing = matches!(
+            e.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof
+        );
+        // Gone already as a move of it from an earlier Cellix stopped short: the rest follows.
+        let gone_ahead = e.kind() == io::ErrorKind::NotFound
+            && own_store(&aside)
+            && something_at(&kept.with_extension("json"));
+        if !dead || !said_nothing {
+            return false;
+        }
+        if !gone_ahead {
+            for extension in BESIDE {
+                let _ = std::fs::remove_file(socket.with_extension(extension));
             }
+            return true;
         }
     }
-    for extension in BESIDE {
-        let _ = std::fs::remove_file(socket.with_extension(extension));
+    if ensure_private(&aside).is_err() {
+        return false;
     }
+    let mut moved = Vec::new();
+    let order = (BESIDE.iter())
+        .filter(|e| **e != "json")
+        .chain(std::iter::once(&"json"));
+    for extension in order {
+        let from = socket.with_extension(extension);
+        let to = kept.with_extension(extension);
+        if !something_at(&from) {
+            continue;
+        }
+        if std::fs::rename(&from, &to).is_err() {
+            for (from, to) in moved {
+                let _ = std::fs::rename(to, from);
+            }
+            return false;
+        }
+        moved.push((from, to));
+    }
+    true
 }
 
 /// Keeps a running session's job, log and agent's session id aside, as a host that died
 /// leaves them, before Stop and Quit ends it: the next Cellix here then offers to resume it
 /// as it does after a restart. Marked as stopped by quitting. The host, ending, takes away
-/// only what's left beside its socket.
-pub fn keep_to_resume(socket: &Path) {
+/// only what's left beside its socket. Says whether it's all kept: where it isn't, what was
+/// moved is put back, and nothing should stop it (9502151b review, 5).
+pub fn keep_to_resume(socket: &Path) -> Result<(), String> {
     let (Some(folder), Some(name)) = (socket.parent(), socket.file_name()) else {
-        return;
+        return Err(format!("couldn't find the folder of {}", socket.display()));
     };
     if !own_store(folder) {
-        return;
+        return Err(format!(
+            "{} isn't a folder of this user's own",
+            folder.display()
+        ));
     }
-    put_aside(socket);
+    // Notes that say nothing of what it runs keep nothing, and nothing aside is brought back
+    // for them: what's aside at that name is another's to bring back.
+    if notes_of(socket).is_err() {
+        let notes = socket.with_extension("json");
+        return Err(format!("couldn't read {}", notes.display()));
+    }
+    if !put_aside(socket, false) {
+        bring_back(socket);
+        let aside = folder.join(super::STOPPED);
+        return Err(format!("couldn't write in {}", aside.display()));
+    }
     let kept = folder
         .join(super::STOPPED)
         .join(name)
         .with_extension("json");
     if kept.exists() {
         let _ = std::fs::write(kept.with_extension(super::QUIT), "");
+    }
+    Ok(())
+}
+
+/// `keep_to_resume`, for a move to `machine`: the record is marked first as what may still run
+/// here (`UNSURE`) and as moving there (`MOVING`), and both marks are read back, before
+/// anything is kept aside where a Cellix would find it. Kept aside first, a Cellix that looked
+/// before they were written, or once this one was killed meanwhile, offered it to resume as
+/// though nothing ran anywhere (Codex's 0efc280e review, 5). Each goes only on proof: the first
+/// once its end is seen here (`seen_ended`), the second once the other side refuses it.
+pub fn keep_to_move(socket: &Path, machine: &str) -> Result<(), String> {
+    let (Some(folder), Some(name)) = (socket.parent(), socket.file_name()) else {
+        return Err(format!("couldn't find the folder of {}", socket.display()));
+    };
+    let aside = folder.join(super::STOPPED);
+    if !own_store(folder) || ensure_private(&aside).is_err() {
+        return Err(format!("couldn't write in {}", aside.display()));
+    }
+    let kept = aside.join(name);
+    let unsure = kept.with_extension(super::UNSURE);
+    let moving = kept.with_extension(super::MOVING);
+    // One whose earlier move or stop left anything aside isn't moved again: that may still be
+    // unsettled, and a retry that failed took the earlier marks with it (Codex's 7a1f2d18
+    // review, 3).
+    let earlier = ["json", super::UNSURE, super::MOVING]
+        .iter()
+        .any(|extension| something_at(&kept.with_extension(extension)));
+    if earlier {
+        return Err(format!(
+            "found an earlier move of it still unsettled in {}",
+            aside.display()
+        ));
+    }
+    let marked = write_plain(&unsure, b"").is_ok()
+        && write_plain(&moving, machine.as_bytes()).is_ok()
+        && read_plain(&unsure, 128).is_ok()
+        && read_plain(&moving, 1024).is_ok_and(|m| m == machine.as_bytes());
+    let unmark = || {
+        let _ = std::fs::remove_file(&unsure);
+        let _ = std::fs::remove_file(&moving);
+    };
+    if !marked {
+        unmark();
+        return Err(format!("couldn't mark its record in {}", aside.display()));
+    }
+    if let Err(why) = keep_to_resume(socket) {
+        unmark();
+        return Err(why);
+    }
+    Ok(())
+}
+
+/// Takes `keep_to_move`'s mark that the agent at `socket` may still run here away, once it's
+/// seen to have ended.
+pub fn seen_ended(socket: &Path) {
+    if let Ok(kept) = kept_aside(socket) {
+        let _ = std::fs::remove_file(kept.with_extension(super::UNSURE));
+    }
+}
+
+/// Held while one move of the agent at `socket` goes on, from this Cellix or another, and
+/// taken away as it ends: another move of it is refused meanwhile. Two at once each stopped
+/// it, and each sent its conversation (Codex's 68ef337a review, 4).
+#[derive(Debug)]
+pub struct Moving {
+    _held: std::fs::File,
+    path: PathBuf,
+}
+
+impl Drop for Moving {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// A move of the agent at `socket`, claimed: none while another holds it.
+pub fn claim_move(socket: &Path) -> Option<Moving> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = socket.with_extension(MOVE);
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(&path)
+        .ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    Some(Moving {
+        _held: locked(file, &path)?,
+        path,
+    })
+}
+
+/// What marks a move of a host's agent under way, beside its socket.
+const MOVE: &str = "move";
+
+/// Where `keep_to_resume` keeps what the host at `socket` left, without its extension: only
+/// in the store, never through a link.
+fn kept_aside(socket: &Path) -> io::Result<PathBuf> {
+    let refused = || io::Error::new(io::ErrorKind::PermissionDenied, "not the store's own");
+    let (Some(folder), Some(name)) = (socket.parent(), socket.file_name()) else {
+        return Err(refused());
+    };
+    let aside = folder.join(super::STOPPED);
+    if !own_store(folder) || !own_store(&aside) {
+        return Err(refused());
+    }
+    Ok(aside.join(name))
+}
+
+/// Marks what a move kept aside of the agent at `socket` as moving to `machine`, before its
+/// conversation goes: until the answer comes it isn't offered as though nothing had started
+/// there, even by a Cellix started again meanwhile (Codex's 68ef337a review, 3).
+pub fn mark_moving(socket: &Path, machine: &str) -> io::Result<()> {
+    let kept = kept_aside(socket)?;
+    write_plain(&kept.with_extension(super::MOVING), machine.as_bytes())
+}
+
+/// Takes `mark_moving`'s mark away, as the other side said nothing started there.
+pub fn unmark_moving(socket: &Path) {
+    if let Ok(kept) = kept_aside(socket) {
+        let _ = std::fs::remove_file(kept.with_extension(super::MOVING));
+    }
+}
+
+/// Keeps what a move kept aside for a host told to end that didn't say it had: it may still
+/// run, or end a moment later. It stays aside, as `keep_to_move` marked it, which is never
+/// made again here: a host that ended meanwhile and was seen to took the mark (`seen_ended`)
+/// (Codex's 4c03eaff review, 2). A copy of its notes goes beside its socket, while that's
+/// there, for a Cellix to join it by meanwhile. Put back beside it alone, a host that then
+/// ended took it with it (Codex's 68ef337a review, 5).
+pub fn keep_unsure(socket: &Path) {
+    let Ok(kept) = kept_aside(socket) else {
+        return;
+    };
+    if !something_at(socket) {
+        return;
+    }
+    for extension in ["json", "agent"] {
+        let to = socket.with_extension(extension);
+        if !something_at(&to)
+            && let Ok(bytes) = read_plain(&kept.with_extension(extension), NOTES_MOST)
+        {
+            let _ = write_plain(&to, &bytes);
+        }
     }
 }
 
@@ -900,6 +1191,21 @@ pub fn bring_back(socket: &Path) {
     let _ = std::fs::remove_file(kept.with_extension(super::QUIT));
 }
 
+/// How many records kept to resume in `folder` can't be read now, and are left as they are.
+pub fn unread_stopped(folder: &Path) -> usize {
+    let aside = folder.join(super::STOPPED);
+    if !own_store(folder) || !own_store(&aside) {
+        return 0;
+    }
+    (std::fs::read_dir(&aside).into_iter().flatten().flatten())
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|e| e == "json"))
+        .filter(|path| {
+            read_plain(path, NOTES_MOST).is_err_and(|e| e.kind() != io::ErrorKind::NotFound)
+        })
+        .count()
+}
+
 /// What stopped without finishing, as when the machine restarted, oldest first. Each has the
 /// job it ran, what it last showed, and how to resume it if an agent left word.
 pub fn stopped(folder: &Path) -> Vec<Stopped> {
@@ -917,10 +1223,24 @@ pub fn stopped(folder: &Path) -> Vec<Stopped> {
         if path.extension().is_none_or(|e| e != "json") {
             continue;
         }
-        let Some(job) = read_plain(&path, NOTES_MOST)
-            .ok()
-            .and_then(|n| serde_json::from_slice::<Job>(&n).ok())
-        else {
+        // One whose host was told to end as it moved, and wasn't seen to, may still run here:
+        // it's listed so, and nothing here settles that, not its host's lock nor its names
+        // gone, as a program can outlive its host; only its end seen does (`seen_ended`)
+        // (Codex's 4c03eaff review, 2). A mark that can't be looked at is there (Codex's
+        // 0efc280e review, 5).
+        let (unsure, last_seen) =
+            match std::fs::symlink_metadata(path.with_extension(super::UNSURE)) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => (false, None),
+                Ok(mark) => (true, mark.modified().ok()),
+                Err(_) => (true, None),
+            };
+        // One that can't be read now, as for a moment, or as a FIFO, is unknown, not gone: it's
+        // left as it is (`unread_stopped` says so). Only notes read whole that say nothing are
+        // taken away (Codex's d5cca529 review, 3).
+        let Ok(notes) = read_plain(&path, NOTES_MOST) else {
+            continue;
+        };
+        let Some(job) = serde_json::from_slice::<Job>(&notes).ok() else {
             let _ = std::fs::remove_file(&path);
             continue;
         };
@@ -935,6 +1255,19 @@ pub fn stopped(folder: &Path) -> Vec<Stopped> {
             .ok()
             .and_then(|a| serde_json::from_slice(&a).ok());
         let by_quit = path.with_extension(super::QUIT).exists();
+        // A move's mark that can't be read says it may run somewhere all the same.
+        let mark = path.with_extension(super::MOVING);
+        let marked = !matches!(
+            std::fs::symlink_metadata(&mark),
+            Err(e) if e.kind() == io::ErrorKind::NotFound
+        );
+        let moving = marked.then(|| {
+            read_plain(&mark, 1024)
+                .ok()
+                .map(|m| String::from_utf8_lossy(&m).trim().to_string())
+                .filter(|m| !m.is_empty())
+                .unwrap_or_else(|| "another machine".to_string())
+        });
         found.push((
             when,
             Stopped {
@@ -944,6 +1277,9 @@ pub fn stopped(folder: &Path) -> Vec<Stopped> {
                 ended,
                 started: when,
                 by_quit,
+                moving,
+                unsure,
+                last_seen,
                 notes: path,
             },
         ));
@@ -2488,6 +2824,68 @@ mod tests {
             file
         });
         (socket, held)
+    }
+
+    /// A harness role is the member's from its start, then whatever was linked since, kept
+    /// beside the socket without touching the notes that hold the host's token; it goes aside
+    /// with them when the host stops, so a resume still knows it (#198).
+    #[test]
+    fn a_role_linked_later_outlasts_the_start_and_goes_aside_with_the_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("sessions");
+        ensure_private(&folder).unwrap();
+        let socket = folder.join("1-2.sock");
+        let started_as = |role: Option<&str>| super::super::Member {
+            name: "claude-1".into(),
+            kind: "claude".into(),
+            role: role.map(str::to_string),
+            ..Default::default()
+        };
+        let job = Job {
+            name: "Claude Code".into(),
+            argv: vec!["claude".into()],
+            env: Vec::new(),
+            folder: folder.clone(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: Some(started_as(Some("reviewer"))),
+        };
+        let notes = serde_json::to_vec(&Notes {
+            job: job.clone(),
+            id: Some("token".into()),
+        })
+        .unwrap();
+        write_plain(&socket.with_extension("json"), &notes).unwrap();
+        let role = |socket: &Path| super::super::role_of(socket, &job);
+        assert_eq!(role(&socket).as_deref(), Some("reviewer"));
+
+        super::super::set_role(&socket, Some("designer")).unwrap();
+        assert_eq!(role(&socket).as_deref(), Some("designer"));
+        let member = super::super::member_of(&socket, &job).unwrap();
+        assert_eq!(member, started_as(Some("designer")));
+        // The notes, token and all, are as the host wrote them.
+        assert_eq!(std::fs::read(socket.with_extension("json")).unwrap(), notes);
+        assert_eq!(token_of(&socket).unwrap().as_deref(), Some("token"));
+
+        // Unlinked, it goes by no role, not the one it started as.
+        super::super::set_role(&socket, None).unwrap();
+        assert_eq!(role(&socket), None);
+        // A name that isn't a role's is refused, and what was there stays.
+        for bad in ["../lead", "", "a b", "-x"] {
+            assert!(super::super::set_role(&socket, Some(bad)).is_err(), "{bad}");
+        }
+        assert_eq!(role(&socket), None);
+        let left: Vec<_> = (std::fs::read_dir(&folder).unwrap())
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains("role-"))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+
+        super::super::set_role(&socket, Some("designer")).unwrap();
+        assert!(put_aside(&socket, true), "not all of it was put aside");
+        let kept = folder.join(super::super::STOPPED).join("1-2.json");
+        assert!(!socket.with_extension(super::super::ROLE).exists());
+        assert_eq!(role(&kept).as_deref(), Some("designer"));
     }
 
     /// A lock come free says its host ended, but not that the socket beside it was that host's:

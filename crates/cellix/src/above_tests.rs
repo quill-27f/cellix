@@ -115,6 +115,7 @@ fn asking(detail: &str) -> Request {
 
 fn finished(key: &str, title: &str) -> Waiting {
     Waiting {
+        occurrence: 0,
         kind: Kind::Finished,
         key: key.to_string(),
         title: title.to_string(),
@@ -333,7 +334,9 @@ fn notifications_list_what_waits_everywhere_and_a_press_goes_there() {
 }
 
 /// The chips show what needs the person, or what finished, or every kind; the chooser shows
-/// one workspace's; Clear finished lets every finished turn go, in every workspace.
+/// one workspace's; Clear finished lets go of the finished turns shown, and says how many it
+/// left (#107, 8: it let go of every one, in every workspace, shown or not); then, with every
+/// workspace shown, of the rest.
 #[test]
 fn notifications_filter_by_kind_and_workspace_and_clear_finished() {
     let (_dir, roots) = projects();
@@ -386,7 +389,23 @@ fn notifications_filter_by_kind_and_workspace_and_clear_finished() {
     assert!(has(&spaces, "Gemini finished") && !has(&spaces, "Codex finished"));
     press_on(&mut spaces, "All 3");
 
-    // Clear finished, in every workspace.
+    // Clear finished, of infra's, the one workspace shown: the other's turn wasn't shown, and
+    // stays, said.
+    press_on(&mut spaces, "Clear finished");
+    assert!(
+        !spaces.list[1].space.inbox.has("done:b"),
+        "shown, so cleared"
+    );
+    assert!(
+        spaces.list[0].space.inbox.has("done:a"),
+        "not shown, so kept"
+    );
+    let said = spaces.app().message_for_test();
+    assert!(said.contains("1 more stays"), "{said}");
+    // With every workspace shown, the rest.
+    press_on(&mut spaces, "infra ▾");
+    press_on(&mut spaces, "Every workspace");
+    assert!(spaces.layer.as_ref().unwrap().place.is_none());
     press_on(&mut spaces, "Clear finished");
     assert!(
         spaces
@@ -399,6 +418,80 @@ fn notifications_filter_by_kind_and_workspace_and_clear_finished() {
         "what needs you stays"
     );
     assert!(!has(&spaces, "Codex finished"));
+}
+
+/// The × lets go only of the notification the window showed: a finished turn of the same
+/// agent, in the same words, noted between the drawing and the press, is another and stays,
+/// and the press says so (codex-106's review of 0.39.2, 8; claude-1 for #107).
+#[test]
+fn a_dismiss_lets_go_only_of_the_turn_the_window_showed() {
+    let (_dir, roots) = projects();
+    let mut spaces = window(&roots);
+    let turn = || finished("done:a", "Codex finished: long links");
+    spaces.list[0].space.inbox.note(turn());
+    spaces.app_mut().run(Command::ShowInbox);
+    spaces.poll();
+    let grid = screen(&spaces);
+    let (_, row) = find(&grid, "Codex finished");
+    let right = grid.width() - 8;
+    mouse(&mut spaces, MouseKind::Move, (right, row));
+    let grid = screen(&spaces);
+    let close = grid.row_text(row).rfind('×').expect("its ×");
+    let close = grid.row_text(row)[..close].chars().count() as u16;
+    // The same agent finishes again, saying the same, before the press lands.
+    spaces.list[0].space.inbox.note(turn());
+    press(&mut spaces, (close, row));
+    assert!(
+        spaces.list[0].space.inbox.has("done:a"),
+        "the turn noted after the drawing stays"
+    );
+    // Said in the layer pressed in, not on the bar under it (codex-106 on e5e830bc, 3).
+    assert_eq!(spaces.answer_note, Some(crate::above::CHANGED));
+    // Once drawn, it goes.
+    mouse(&mut spaces, MouseKind::Move, (right, row));
+    let grid = screen(&spaces);
+    let close = grid.row_text(row).rfind('×').expect("its ×");
+    let close = grid.row_text(row)[..close].chars().count() as u16;
+    press(&mut spaces, (close, row));
+    assert!(!spaces.list[0].space.inbox.has("done:a"), "let go");
+}
+
+/// Clear finished lets go of the finished turns the window showed, in every workspace, and of
+/// none that came after it drew: those stay, and it says how many it left.
+#[test]
+fn clear_finished_lets_go_only_of_what_the_window_showed() {
+    let (_dir, roots) = projects();
+    let mut spaces = window(&roots);
+    spaces.list[0]
+        .space
+        .inbox
+        .note(finished("done:a", "Codex finished: long links"));
+    spaces.list[1]
+        .space
+        .inbox
+        .note(finished("done:b", "Gemini finished: page images"));
+    spaces.app_mut().run(Command::ShowInbox);
+    spaces.poll();
+    let at = find(&screen(&spaces), "Clear finished");
+    // A turn finishes between the drawing and the press, and another in the same words as
+    // one shown.
+    spaces.list[1]
+        .space
+        .inbox
+        .note(finished("done:c", "Claude finished: the parser"));
+    spaces.list[0]
+        .space
+        .inbox
+        .note(finished("done:a", "Codex finished: long links"));
+    press(&mut spaces, (at.0 + 1, at.1));
+    assert!(
+        !spaces.list[1].space.inbox.has("done:b"),
+        "shown, so cleared"
+    );
+    assert!(spaces.list[1].space.inbox.has("done:c"), "came since");
+    assert!(spaces.list[0].space.inbox.has("done:a"), "came again since");
+    let said = spaces.app().message_for_test();
+    assert!(said.contains('2'), "says how many it left: {said}");
 }
 
 /// Workspaces has a card for each one Cellix keeps here, open or not: its name, folder,
@@ -430,7 +523,8 @@ fn a_workspace_card_opens_its_workspace_and_stop_closes_it() {
         "api-server",
         "you are here",
         "infra",
-        "Claude Code",
+        // The agent by the name other agents reach it by, as in every list of agents (#199).
+        "claude-1",
         "Allow npm run migrate?",
         "Waiting",
         "vitrine",
@@ -493,6 +587,25 @@ fn a_workspace_card_opens_its_workspace_and_stop_closes_it() {
     assert_eq!(tab(&spaces), None);
     let text = screen(&spaces).text();
     assert!(text.contains("Folder or path to open"), "{text}");
+}
+
+/// Stop on a workspace card pressed before the card has stood does nothing and says so on the
+/// bar, where it always did, never in Notifications' title (codex-106 on a2c1443f, 4).
+#[test]
+fn a_cards_stop_pressed_too_soon_is_said_on_the_bar() {
+    let (_dir, roots) = projects();
+    let mut spaces = window(&roots);
+    spaces.switch(0);
+    let _clock = spaces.app_mut().stop_clock();
+    spaces.app_mut().arm_dialogs();
+    spaces.app_mut().run(Command::ShowWorkspaces);
+    spaces.poll();
+    let grid = screen(&spaces);
+    let stop = button_on_card(&grid, "infra", "Stop");
+    press(&mut spaces, stop);
+    assert_eq!(spaces.list.len(), 2, "nothing stopped");
+    assert_eq!(spaces.app().message_for_test(), crate::above::JUST_MOVED);
+    assert_eq!(spaces.answer_note, None, "not kept for Notifications");
 }
 
 /// Where `button` is on the card named `name`: the first under its name, from its column on.
@@ -577,7 +690,8 @@ fn the_notification_filter_menu_fits_its_rows_above_the_next_message() {
 /// #127, the person's pick C: each notification leads with a pill of what it wants of the
 /// person, its shape and its verb, every pill one width so the titles line up, with more than
 /// 8 px of air before the shape and after the verb; on cells, the shape's character and the
-/// verb. An agent's question is a Question, not a request for leave.
+/// verb. An agent's question is a Question, not a request for leave. A request says ASKS while
+/// no row may Allow.
 #[test]
 fn each_notification_says_what_it_wants_in_a_pill_of_one_width() {
     use cellix_render::{FontMeasure, UNIT};
@@ -591,6 +705,7 @@ fn each_notification_says_what_it_wants_in_a_pill_of_one_width() {
         }
         let space = &mut spaces.list[0].space;
         let note = |kind, key: &str, title: &str| Waiting {
+            occurrence: 0,
             kind,
             key: key.to_string(),
             title: title.to_string(),
@@ -618,8 +733,15 @@ fn each_notification_says_what_it_wants_in_a_pill_of_one_width() {
         spaces.app_mut().run(Command::ShowInbox);
         spaces.poll();
         let grid = screen(&spaces);
+        // A request says ASKS while no row may Allow, as 0.40 ships, the pill no wider and its
+        // verb as centred (claude-1 on ui-expert's review of #172's scenes).
+        let asks = if crate::app::row_allows() {
+            "◉ APPROVE"
+        } else {
+            "◉ ASKS"
+        };
         let titles = [
-            ("Codex asks to Run cargo publish", "◉ APPROVE"),
+            ("Codex asks to Run cargo publish", asks),
             ("Claude Code asks: Which table first", "? ANSWER"),
             ("Refunds failed", "✗ FAILED"),
             ("Turn finished", "✓ DONE"),

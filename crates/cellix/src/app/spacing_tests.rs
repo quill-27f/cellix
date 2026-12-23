@@ -92,6 +92,11 @@ fn words_at(grid: &Grid, start: &str) -> f32 {
     px(x.unwrap_or_else(|| panic!("no words {start:?}")))
 }
 
+/// What floating layers do badly to the words under and beside them (`Grid::layer_hazards`).
+pub(super) fn layer_hazards(app: &App, grid: &Grid) -> Vec<String> {
+    grid.layer_hazards(&*app.view.measure)
+}
+
 /// A task's box is square on screen, as tall as the line words are sized for allows, and
 /// stands at least 9 px before its words, checked or not. It was 33 by 25 with its words
 /// touching it.
@@ -1840,4 +1845,93 @@ fn a_misspelt_word_in_a_tables_cell_keeps_its_dots_off_the_cells_line() {
         first > middle,
         "its dots at {first}, the word's middle at {middle}"
     );
+}
+
+/// A tip is a layer over what's under it, and covers it whole or clears it: the rail's tip
+/// is 10 px under the bar's line and 8 px round its words, so its foot lands on the heading
+/// row's top, where it touched the branch's mark and cut the name beside it (0.39's
+/// 27-hover-rail, #157). Its box takes in what it would touch.
+#[test]
+fn a_tip_takes_in_the_heading_row_it_would_touch_or_leaves_it_alone() {
+    let (_dir, mut app) = project((136, 46));
+    app.branch = Some("main".to_string());
+    let rail = app.activity_area();
+    assert!(app.views_on_top(), "the views across the sidebar's top");
+    for (view, name) in RAIL_NAMES.iter().enumerate() {
+        let x = app.view_x(view, rail);
+        app.handle(mouse(MouseKind::Move, x + 1, rail.y));
+        let grid = screen(&app);
+        let (at, layer) = grid
+            .paint
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(at, p)| match p {
+                Paint::Panel {
+                    bounds,
+                    shadow: true,
+                    ..
+                } => Some((at, *bounds)),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{name}: a tip"));
+        let touched = grid.foot_ink(&*app.view.measure, layer, at);
+        assert!(
+            touched.is_none(),
+            "{name}: its foot touches or cuts ink to {touched:?}"
+        );
+        let hurt = grid.words_hurt(&*app.view.measure, layer, at);
+        assert_eq!(hurt, 0, "{name}: its edges cut or touch {hurt} names");
+        app.handle(mouse(MouseKind::Move, 60, 20));
+    }
+}
+
+/// A menu over text a person scrolls opens exactly where it opens over none: such text is a
+/// surface a menu floats over, as in VS Code, and over dense text no place is free, so the
+/// rule that slides a menu clear of Cellix's own labels never moves it for words of a file
+/// or a program's output (#157).
+#[test]
+fn a_menu_over_a_full_screen_of_text_opens_at_its_usual_place() {
+    let (dir, mut app) = project((136, 46));
+    let full: String = (0..60)
+        .map(|n| format!("let word_{n} = other_{n} + another_{n} * yet_another_{n} - more_{n};\n"))
+        .collect();
+    let long = dir.path().join("long.rs");
+    fs::write(&long, full).unwrap();
+    let blank = dir.path().join("blank.rs");
+    fs::write(&blank, "\n").unwrap();
+    let opened_at = |app: &mut App, file: &PathBuf| {
+        app.open(file).unwrap();
+        // Over the text, away from the edges.
+        for (x, y) in [(50u16, 10u16), (63, 17), (80, 25)] {
+            app.handle(mouse(MouseKind::Right, x, y));
+            let Overlay::Menu(menu) = &app.view.overlay else {
+                panic!("a press on the text opens a menu: {}", screen(app).text())
+            };
+            let at = menu.area();
+            app.handle(Event::Key(cellix_input::KeyEvent::plain(
+                cellix_input::Key::Esc,
+            )));
+            assert!(!matches!(app.view.overlay, Overlay::Menu(_)));
+            let _ = at;
+        }
+        let mut places = Vec::new();
+        for (x, y) in [(50u16, 10u16), (63, 17), (80, 25)] {
+            app.handle(mouse(MouseKind::Right, x, y));
+            let Overlay::Menu(menu) = &app.view.overlay else {
+                panic!("a menu")
+            };
+            places.push(menu.area());
+            app.handle(Event::Key(cellix_input::KeyEvent::plain(
+                cellix_input::Key::Esc,
+            )));
+        }
+        places
+    };
+    let over_text = opened_at(&mut app, &long);
+    let over_none = opened_at(&mut app, &blank);
+    assert_eq!(over_text, over_none, "the same menus, in the same places");
+    for (place, (x, _)) in over_text.iter().zip([(50u16, 10u16), (63, 17), (80, 25)]) {
+        assert_eq!(place.x, x, "its left edge is on the press: {place:?}");
+    }
 }

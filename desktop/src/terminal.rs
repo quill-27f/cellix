@@ -421,6 +421,9 @@ fn refused_of(summary: &cellix_wire::Summary) -> Option<String> {
     )
 }
 
+/// What a Go to Tab says where what it opens has gone, as the workspace's own list says it.
+const GONE: &str = "That request is gone: it was answered or withdrawn.";
+
 /// A Summary's waiting items as Desktop's alerts: no more than a hundred, titles without
 /// control characters and cut at 160, ids that stand for the item's key and never show it.
 fn alerts_of(summary: &cellix_wire::Summary) -> Vec<crate::alerts::Item> {
@@ -447,6 +450,14 @@ fn alerts_of(summary: &cellix_wire::Summary) -> Vec<crate::alerts::Item> {
                 needs: !matches!(item.kind, Kind::Finished | Kind::TestFailed | Kind::Context),
                 kind: format!("{:?}", item.kind),
                 age: item.ago_ms / 1000,
+                key: Some(item.key.clone()),
+                // An ask's detail is the agent's name (`square_asks`, `note_agent`), a plan's
+                // its author's before its file's (`note_plan`); others' say something else.
+                who: matches!(item.kind, Kind::Permission | Kind::Plan | Kind::Question)
+                    .then(|| item.detail.split(" · ").next().unwrap_or_default())
+                    .map(|name| name.chars().filter(|c| !c.is_control()).take(40))
+                    .map(|name| name.collect::<String>())
+                    .filter(|name| !name.trim().is_empty()),
             }
         })
         .collect()
@@ -598,6 +609,11 @@ pub struct Terminal {
     focus: bool,
     light: bool,
     warning: Option<String>,
+    /// A Go to Tab from Desktop's Notifications, by the key of what it opens, held for the
+    /// workspace to be back, with when it was pressed (`go_to_tab`).
+    going: Option<(String, std::time::Instant)>,
+    /// Said once per connection why this machine's console can't carry pages (#179).
+    told_pages: bool,
     /// What Restart Workspace Server came to, on the workspace's banner.
     pub(super) restart: Option<Restart>,
     offered: Option<String>,
@@ -752,6 +768,8 @@ impl Terminal {
             focus: true,
             light: false,
             warning: None,
+            going: None,
+            told_pages: false,
             restart: None,
             offered: None,
             requested_copy: None,
@@ -944,9 +962,10 @@ impl Terminal {
     }
 
     fn open_guest_view(&mut self, channel: console::Channel) {
-        let Profile::Vitrine { theme, .. } = &self.recovery.profile else {
+        let Profile::Vitrine { theme, machine, .. } = &self.recovery.profile else {
             unreachable!()
         };
+        let machine = machine.clone();
         self.recovery.wire = true;
         self.inbox.state = None;
         self.inbox.stop = None;
@@ -958,10 +977,14 @@ impl Terminal {
             view.configure(settings, *theme);
         }
         view.set_keyboard(&self.keyboard);
+        // A sibling workspace of the same guest heard no greeting of its own: the console says.
+        let ports_of =
+            (self.recovery.share_ports || self.link.carries_ports()).then_some(machine.as_str());
         self.stream_channel = Some(console::StreamChannel::connect(
             channel,
             &mut view,
             self.identity(),
+            ports_of,
         ));
         self.view = Some(view);
     }
@@ -1004,6 +1027,7 @@ impl Terminal {
         self.session = None;
         self.recovery.wire = false;
         self.recovery.sharing = self.link.active();
+        self.recovery.sibling = self.recovery.sharing;
     }
 
     fn act(&mut self, action: Option<Action>) {
@@ -1121,6 +1145,46 @@ impl Terminal {
     pub fn alerts(&self) -> &[crate::alerts::Item] {
         &self.inbox.items
     }
+
+    /// Opens what waits under `key` in this workspace, at the tab it waits in, as its row's
+    /// Go to Tab on Desktop's Notifications asks: at once where the workspace is live, else
+    /// once it's back and a summary since the press says it still waits. Where it doesn't, it
+    /// says so, and the workspace is what opened.
+    pub(super) fn go_to_tab(&mut self, key: String) {
+        self.going = Some((key, std::time::Instant::now()));
+        self.go_when_live(true);
+    }
+
+    /// Lets go of a Go to Tab held for the workspace to be back: the person went to another
+    /// tab or pressed another row, so nothing opens under them later.
+    pub(super) fn drop_going(&mut self) {
+        self.going = None;
+    }
+
+    /// Sends the Go to Tab held for the workspace to be back (`go_to_tab`).
+    fn go_when_live(&mut self, pressed: bool) {
+        let Some((_, at)) = &self.going else {
+            return;
+        };
+        // Pressed while it's live, its row was current a moment ago; pressed while it was
+        // away, only a summary since says whether it still waits.
+        if !self.live() || (!pressed && self.inbox.at.is_none_or(|seen| seen <= *at)) {
+            return;
+        }
+        let Some((key, _)) = self.going.take() else {
+            return;
+        };
+        let waits = (self.inbox.items.iter()).any(|item| item.key.as_deref() == Some(&key));
+        let sent = waits
+            && self.view.as_mut().is_some_and(|view| {
+                view.send(&cellix_wire::ClientMsg::Command(
+                    cellix_wire::WireCommand::Attend(key),
+                ))
+            });
+        if !sent {
+            self.warning = Some(GONE.into());
+        }
+    }
     pub fn alerts_at(&self) -> Option<std::time::Instant> {
         self.inbox.at
     }
@@ -1137,6 +1201,56 @@ impl Terminal {
     pub(super) fn pretend_stop(&mut self, ends: &[&str]) {
         let ends = ends.iter().map(|end| end.to_string()).collect();
         self.inbox.stop = Some(("scene".into(), ends));
+    }
+    /// A workspace in `directory` drawn over the wire, its server one a test plays: linked by
+    /// `fake_link`, as a connection is.
+    #[cfg(all(test, unix))]
+    pub(crate) fn fake_wire(directory: &std::path::Path) -> Terminal {
+        let profile = Profile::Local {
+            executable: "/nonexistent/cellix".into(),
+            directory: directory.to_owned(),
+            theme: "dark".into(),
+        };
+        let mut term = Terminal::pending(profile, None, true);
+        term.view = Some(crate::cellix_view::CellixView::new(
+            Some("dark".into()),
+            false,
+        ));
+        term.recovery.wire = true;
+        term
+    }
+    /// Connects it, or again once it's gone, over a link whose other end the test is: the
+    /// server's side, which hears what the window sends.
+    #[cfg(all(test, unix))]
+    pub(crate) fn fake_link(&mut self) -> std::os::unix::net::UnixStream {
+        let Some(Action::Launch { generation, .. }) = self.recovery.connect() else {
+            panic!("it doesn't connect from {:?}", self.recovery.state())
+        };
+        let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
+        server
+            .set_read_timeout(Some(Duration::from_millis(500)))
+            .unwrap();
+        let view = self.view.as_mut().unwrap();
+        let link = crate::wire_link::Link::over(
+            client.try_clone().unwrap(),
+            client,
+            generation,
+            view.options(false),
+            view.waker(),
+        );
+        view.connect(link, None);
+        server
+    }
+    /// Its connection goes, as when the Mac sleeps: it isn't live, its rows are last known.
+    #[cfg(all(test, unix))]
+    pub(crate) fn fake_away(&mut self) {
+        let _ = self.recovery.disconnect();
+    }
+    /// The Go to Tab held for the workspace to be back, by its key, and what the window said.
+    #[cfg(test)]
+    pub(crate) fn going_and_said(&self) -> (Option<&str>, Option<&str>) {
+        let going = self.going.as_ref().map(|(key, _)| key.as_str());
+        (going, self.warning.as_deref())
     }
     /// As if it were a workspace's window whose server had just sent `summary`.
     #[cfg(test)]
@@ -1342,6 +1456,7 @@ impl Terminal {
 
     pub fn retry(&mut self) {
         self.recovery.sharing = self.link.active();
+        self.recovery.sibling = self.recovery.sharing;
         let a = self.recovery.retry();
         self.focus = true;
         self.act(a);
@@ -1350,11 +1465,13 @@ impl Terminal {
     /// ended by force.
     pub(super) fn join_new_server(&mut self) {
         self.recovery.sharing = self.link.active();
+        self.recovery.sibling = self.recovery.sharing;
         let a = self.recovery.join_new_server();
         self.act(a);
     }
     pub(super) fn reopen_folder(&mut self) {
         self.recovery.sharing = self.link.active();
+        self.recovery.sibling = self.recovery.sharing;
         let a = self.recovery.reopen_folder();
         self.focus = true;
         self.act(a);
@@ -1363,6 +1480,21 @@ impl Terminal {
         let a = self.recovery.disconnect();
         self.act(a);
     }
+    /// Words for a connection that has gone long without an answer, for its pane.
+    pub(super) fn long_wait(&self) -> Option<String> {
+        self.recovery.long_wait(self.recovery.waited())
+    }
+
+    #[cfg(all(feature = "visual", unix))]
+    pub(crate) fn pretend_waited(&mut self, waited: Duration) {
+        self.recovery.pretend_waited(waited);
+    }
+
+    #[cfg(all(test, feature = "cli-smoke"))]
+    pub(crate) fn long_after(&mut self, after: Duration) {
+        self.recovery.long_after(after);
+    }
+
     pub(super) fn connection_state(&self) -> State {
         self.recovery.state()
     }
@@ -1448,6 +1580,19 @@ impl Terminal {
     }
     pub fn diagnostics(&self) -> String {
         self.recovery.diagnostics()
+    }
+
+    /// What each side of a console workspace is waiting on, for a test that sat too long.
+    #[cfg(all(test, feature = "cli-smoke"))]
+    pub(crate) fn stall_report(&self) -> String {
+        format!(
+            "state {:?}; {}; view drawn={} stream channel={}; {}",
+            self.connection_state(),
+            self.recovery.stall_words(),
+            self.view.is_some(),
+            self.stream_channel.is_some(),
+            self.link.report(),
+        )
     }
 
     /// The words of row `y` of the screen as shown, a character a column.
@@ -1549,7 +1694,11 @@ impl Terminal {
         }
     }
 
-    #[cfg(any(feature = "visual", all(test, target_os = "macos")))]
+    #[cfg(any(
+        feature = "visual",
+        all(test, any(target_os = "macos", feature = "cli-smoke"))
+    ))]
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(super) fn visual_view(&mut self) -> Option<&mut crate::cellix_view::CellixView> {
         self.view.as_mut()
     }
@@ -1816,9 +1965,23 @@ impl Terminal {
         self.light = !ctx.global_style().visuals.dark_mode;
         if self.session.is_none() {
             self.recovery.sharing = self.link.active();
+            // Whether another workspace was on the console when this one came is decided once,
+            // before this one's own channel makes the console active: a direct launch holds a
+            // channel and no session until its Welcome.
+            if self.stream_channel.is_none() {
+                self.recovery.sibling = self.recovery.sharing;
+            }
         }
         let action = self.recovery.tick();
         self.act(action);
+        match self.recovery.pages_blocked() {
+            Some(why) if !self.told_pages && self.warning.is_none() => {
+                self.warning = Some(why);
+                self.told_pages = true;
+            }
+            None => self.told_pages = false,
+            _ => {}
+        }
         if let Some(view) = &mut self.view {
             if let Some(channel) = &mut self.stream_channel {
                 channel.pump(ctx);
@@ -1838,6 +2001,7 @@ impl Terminal {
                     self.hear(ctx, generation, heard);
                 }
             }
+            self.go_when_live(false);
             if self.stream_channel.is_some() && self.live() {
                 self.session = None;
             }
@@ -2499,6 +2663,14 @@ impl Terminal {
             }
         }
         if let Some(view) = &mut self.view {
+            // The find bar, and what another widget drags over it, cover it.
+            view.cover(
+                finding
+                    || ui
+                        .ctx()
+                        .dragged_id()
+                        .is_some_and(|dragging| dragging != response.id),
+            );
             view.show(ui, outer, cell);
             let enabled = ui.is_enabled() && !finding && !egui::Popup::is_any_open(ui.ctx());
             let active = self.focus && enabled && !browser_input;
@@ -4037,6 +4209,53 @@ fn a_notices_buttons_are_the_pill_height_on_the_first_frame() {
 }
 
 #[test]
+fn a_console_that_cannot_carry_pages_is_said_in_the_banner_with_its_reason() {
+    let ctx = Context::default();
+    let mut term = Terminal::pending(
+        Profile::Vitrine {
+            picker: false,
+            machine: "Linux".into(),
+            keepalive: 15,
+            directory: "~/dev".into(),
+            theme: "dark".into(),
+        },
+        None,
+        false,
+    );
+    let words = |term: &mut Terminal| -> Vec<String> {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0., 50.), vec2(900., 600.))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| term.show(ui, 15.));
+        out.textures_delta.clear();
+        out.shapes
+            .into_iter()
+            .filter_map(|s| match s.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect()
+    };
+    term.tick(&ctx);
+    assert!(term.warning.is_none(), "nothing is known yet");
+    term.recovery
+        .console_came_up_without_a_helper("0123456789abcdef0123456789abcdef");
+    term.tick(&ctx);
+    let said = term.warning.clone().expect("the reason is said");
+    assert!(said.contains("Linux") && said.contains("python3"), "{said}");
+    let drawn = words(&mut term);
+    assert!(
+        drawn.iter().any(|w| w.contains("python3")),
+        "the banner is drawn with its reason: {drawn:?}"
+    );
+    // Said once: after it is dismissed, the next tick does not bring it back.
+    term.warning = None;
+    term.tick(&ctx);
+    assert!(term.warning.is_none(), "{:?}", term.warning);
+}
+
+#[test]
 #[cfg(unix)]
 fn notice_rows_keep_eight_pixels_and_line_up_with_the_grid() {
     let ctx = Context::default();
@@ -5560,6 +5779,10 @@ fn desktop_reads_quit_compass_and_bounded_alerts_from_the_server_summary() {
             folder: String::new(),
             place: String::new(),
             here: true,
+            occurrence: 0,
+            words: Vec::new(),
+            allow_once: false,
+            reject_once: false,
         });
     }
     let state = client_state_of(&summary);
@@ -5926,4 +6149,62 @@ fn command_arrows_reach_the_client_and_the_shell_on_desktop() {
             );
         }
     }
+}
+
+/// The workspace that launched a console is not a sibling of it, though its own channel makes
+/// the console active before its Welcome comes (a direct launch has a channel and no session):
+/// the older-helper warning stays for it until it is shown.
+#[test]
+#[cfg(unix)]
+fn a_launcher_with_its_own_channel_is_never_taken_for_a_sibling() {
+    let ctx = Context::default();
+    let mut term = Terminal::pending(
+        Profile::Vitrine {
+            picker: false,
+            machine: "Linux".into(),
+            keepalive: 15,
+            directory: "~/dev".into(),
+            theme: "dark".into(),
+        },
+        None,
+        false,
+    );
+    // A guest whose tty is raw with no echo first: the loader's line must not come back to the
+    // console as input, which it would refuse as not a channel's.
+    let dir = tempfile::tempdir().unwrap();
+    let ready = dir.path().join("ready");
+    let mut idle = std::process::Command::new("sh");
+    idle.args([
+        "-c",
+        &format!("stty raw -echo; : > '{}'; sleep 30", ready.display()),
+    ]);
+    let pty = Pty::start(idle, 1, PtySize::default(), false).unwrap();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !ready.exists() {
+        assert!(
+            std::time::Instant::now() < until,
+            "the guest never went raw"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let channel = term.link.start(pty, PtySize::default(), true, &[]).unwrap();
+    let mut view = crate::cellix_view::CellixView::new(Some("dark".into()), true);
+    term.stream_channel = Some(console::StreamChannel::connect(
+        channel, &mut view, None, None,
+    ));
+    term.view = Some(view);
+    term.recovery.sibling = false;
+    assert!(term.link.active());
+    term.tick(&ctx);
+    assert!(
+        !term.recovery.sibling,
+        "its own channel made the console active, which is not a sibling's"
+    );
+    // One that has no channel of its own, on a console that is up, is a sibling. The console
+    // stays up while another's channel is held.
+    let other = term.stream_channel.take();
+    term.view = None;
+    term.tick(&ctx);
+    assert!(term.recovery.sibling);
+    drop(other);
 }

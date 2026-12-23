@@ -24,6 +24,19 @@ pub(super) enum Icon {
     Back,
 }
 
+/// The small down arrow beside a button that opens a menu.
+pub(super) fn caret(ui: &Ui, center: Pos2, ink: Color32) {
+    let stroke = Stroke::new(1.45, ink);
+    ui.painter().add(egui::Shape::line(
+        vec![
+            center + vec2(-3.5, -1.5),
+            center + vec2(0., 2.),
+            center + vec2(3.5, -1.5),
+        ],
+        stroke,
+    ));
+}
+
 pub(super) fn draw(ui: &Ui, center: Pos2, icon: Icon, ink: Color32) {
     let p = ui.painter();
     let stroke = Stroke::new(1.45, ink);
@@ -151,9 +164,12 @@ fn accent(ui: &Ui) -> Color32 {
 
 pub(super) fn remove_button(ui: &Ui, center: Pos2, entry: &Bookmark) -> bool {
     let area = Rect::from_center_size(center, vec2(28., 30.));
-    let id = ui
-        .scope_id()
-        .with(("remove-workspace", entry.machine_key(), &entry.directory));
+    let id = ui.scope_id().with((
+        "remove-workspace",
+        entry.machine_key(),
+        &entry.directory,
+        &entry.name,
+    ));
     let label = format!("Remove {} from Desktop", entry.name);
     let response = ui
         .interact(area, id, Sense::click())
@@ -224,8 +240,12 @@ fn retry_button(ui: &Ui, right: Pos2, (entry, host): (&Bookmark, &str)) -> Press
     let response = ui
         .interact(
             area,
-            ui.scope_id()
-                .with(("retry-workspace", entry.machine_key(), &entry.directory)),
+            ui.scope_id().with((
+                "retry-workspace",
+                entry.machine_key(),
+                &entry.directory,
+                &entry.name,
+            )),
             Sense::click(),
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -247,7 +267,33 @@ fn retry_button(ui: &Ui, right: Pos2, (entry, host): (&Bookmark, &str)) -> Press
     }
 }
 
-fn tile(ui: &mut Ui, size: egui::Vec2, tip: &str, selected: bool) -> (Rect, egui::Response) {
+/// The sidebar's ground.
+fn sidebar_fill(ui: &Ui) -> Color32 {
+    if ui.visuals().dark_mode {
+        Color32::from_rgb(34, 36, 43)
+    } else {
+        ui.visuals().panel_fill
+    }
+}
+
+/// The words of a tinted workspace line, at 4.5:1 or more on its tint in either theme; the
+/// mark takes them too where the theme's own colour is too pale (the tour's review, #171).
+fn want_words(want: cellix_components::want::Want, tone: Color32, dark: bool) -> Color32 {
+    use cellix_components::want::Want;
+    match (want, dark) {
+        (Want::Approval | Want::Question, false) => Color32::from_rgb(122, 80, 0),
+        (Want::Failed, false) => Color32::from_rgb(176, 20, 32),
+        (Want::Failed, true) => Color32::from_rgb(236, 160, 168),
+        _ => tone,
+    }
+}
+
+pub(super) fn tile(
+    ui: &mut Ui,
+    size: egui::Vec2,
+    tip: &str,
+    selected: bool,
+) -> (Rect, egui::Response) {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tip));
     if selected {
@@ -276,7 +322,13 @@ fn tile(ui: &mut Ui, size: egui::Vec2, tip: &str, selected: bool) -> (Rect, egui
     )
 }
 
-fn action(ui: &mut Ui, icon: Icon, label: &str, tip: &str, selected: bool) -> egui::Response {
+pub(super) fn action(
+    ui: &mut Ui,
+    icon: Icon,
+    label: &str,
+    tip: &str,
+    selected: bool,
+) -> egui::Response {
     let ink = if selected {
         accent(ui)
     } else {
@@ -360,6 +412,56 @@ fn divider(ui: &mut Ui) {
         r.y_range(),
         ui.visuals().widgets.noninteractive.bg_stroke,
     );
+}
+
+/// A workspace row's line of what it wants (#171): its kind's mark in its colour, then its
+/// words, the long ones where they fit whole and else the short ones, which keep the agent's
+/// name; the short ones are cut at their end with an ellipsis where even they don't fit.
+fn want_line(
+    ui: &Ui,
+    text: Rect,
+    line: &cellix_components::want::Line,
+    tone: Color32,
+    words_ink: Color32,
+) {
+    const MARK: f32 = 5.;
+    const WORDS: f32 = 34. + 2. * MARK + 5.;
+    let middle = text.left_center() + vec2(0., 9.);
+    let painter = ui.painter().with_clip_rect(text);
+    crate::alerts::shape(
+        &painter,
+        middle + vec2(34. + MARK, 0.),
+        MARK,
+        line.want,
+        tone,
+        ui.visuals().panel_fill,
+    );
+    let room = (text.width() - WORDS).max(1.);
+    let job = |words: &str| {
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            words.to_owned(),
+            FontId::proportional(11.5),
+            words_ink,
+        );
+        job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+        painter.layout_job(job)
+    };
+    // The long words only where they fit whole: cut, they lose what matters, as a finished
+    // turn's age. A failure gives up its clauses from the right first, "1 of 14 tests failed"
+    // before "Failed" (the tour's review).
+    let mut tries = vec![line.long.clone()];
+    if line.want == cellix_components::want::Want::Failed {
+        let mut words = line.long.as_str();
+        while let Some((before, _)) = words.rsplit_once(" · ") {
+            tries.push(before.to_owned());
+            words = before;
+        }
+    }
+    let galley = (tries.iter().map(|words| job(words)))
+        .find(|galley| !galley.elided)
+        .unwrap_or_else(|| job(&line.short));
+    let top = middle.y - galley.size().y / 2.;
+    painter.galley(egui::pos2(text.left() + WORDS, top), galley, words_ink);
 }
 
 /// Keep the hostname separator from becoming a fourth dot beside the ellipsis.
@@ -593,11 +695,7 @@ impl Desktop {
             });
         if sidebar {
             let frame = egui::Frame::NONE
-                .fill(if ui.visuals().dark_mode {
-                    Color32::from_rgb(34, 36, 43)
-                } else {
-                    ui.visuals().panel_fill
-                })
+                .fill(sidebar_fill(ui))
                 .inner_margin(egui::Margin {
                     bottom: SIDEBAR_FOOT,
                     ..egui::Margin::same(SIDEBAR_MARGIN)
@@ -659,9 +757,7 @@ impl Desktop {
         {
             self.focus = true;
         }
-        if action(ui, Icon::Split, "", "Toggle split", self.split.is_some()).clicked() {
-            self.toggle_split();
-        }
+        self.split_button(ui);
         let tab = &mut self.tabs[self.current];
         divider(ui);
         if !standalone(&tab.entry) {
@@ -1082,6 +1178,13 @@ impl Desktop {
                                 Color32::from_rgb(133, 139, 152),
                             )
                         };
+                        // What the workspace wants, from its Notifications and in the words
+                        // every surface says it in (#171): said while it's reached, as
+                        // connection trouble and its Retry are said first.
+                        let wants = (retry.is_none() && !busy)
+                            .then(|| self.alerts.line(&b))
+                            .flatten();
+                        let status = wants.as_ref().map_or(status, |w| w.long.clone());
                         let width = ui.available_width();
                         let tip = match &reason {
                             Some(why) => format!("{status} · {why}"),
@@ -1098,6 +1201,39 @@ impl Desktop {
                         } else {
                             ui.visuals().text_color()
                         };
+                        let dark = ui.visuals().dark_mode;
+                        let theme = cellix_components::theme::Theme::named(Some(if dark {
+                            "dark"
+                        } else {
+                            "light"
+                        }));
+                        let want_ink = wants.as_ref().map(|w| {
+                            let cellix_render::Rgb(r, g, b) = w.want.colour(&theme);
+                            Color32::from_rgb(r, g, b)
+                        });
+                        // Tinted over the whole row while it waits on the person or failed;
+                        // a selected row keeps its edge (the person's pick, A). The tint
+                        // stands in the selection's fill, on the sidebar's ground: over the
+                        // lavender, amber read as brown.
+                        if let (Some(w), Some(tone)) = (&wants, want_ink)
+                            && w.tint
+                        {
+                            let painter = ui.painter();
+                            painter.rect_filled(r, 7., sidebar_fill(ui));
+                            painter.rect_filled(
+                                r,
+                                6.,
+                                tone.gamma_multiply(if dark { 0.2 } else { 0.18 }),
+                            );
+                            if active {
+                                painter.rect_stroke(
+                                    r,
+                                    6.,
+                                    Stroke::new(1., accent(ui).gamma_multiply(0.8)),
+                                    StrokeKind::Inside,
+                                );
+                            }
+                        }
                         draw(
                             ui,
                             r.left_center() + vec2(17., 0.),
@@ -1147,22 +1283,55 @@ impl Desktop {
                             }
                         } else if busy {
                             spinner(ui, r.right_center() - vec2(status_x, 0.), 4.5, muted);
-                        } else {
+                        } else if color == green {
+                            // The light theme's own green: the dark one vanished on a tint.
+                            let dot = if dark {
+                                color
+                            } else {
+                                Color32::from_rgb(26, 127, 55)
+                            };
                             ui.painter().circle_filled(
                                 r.right_center() - vec2(status_x, 0.),
                                 3.5,
-                                color,
+                                dot,
+                            );
+                        } else {
+                            // Not connected is a hollow ring, the dot's size and quieter than
+                            // the trash beside it: amber is for what needs the person, and a
+                            // row that can't be reached says so in words (#171).
+                            // Stronger on a tint, where the quiet grey fell under 3:1.
+                            let tinted = wants.as_ref().is_some_and(|w| w.tint);
+                            let ring = match (dark, tinted) {
+                                (true, false) => Color32::from_rgb(110, 115, 128),
+                                (false, false) => Color32::from_rgb(128, 134, 150),
+                                (true, true) => Color32::from_rgb(140, 146, 160),
+                                (false, true) => Color32::from_rgb(110, 116, 132),
+                            };
+                            ui.painter().circle_stroke(
+                                r.right_center() - vec2(status_x, 0.),
+                                3.,
+                                Stroke::new(1., ring),
                             );
                         }
                         caption(ui, text, vec2(34., -9.), &b.name, 13.5, ink);
-                        caption(
-                            ui,
-                            text,
-                            vec2(34., 9.),
-                            &status,
-                            11.5,
-                            if retry.is_some() { warn } else { muted },
-                        );
+                        if let (Some(w), Some(tone)) = (&wants, want_ink) {
+                            let words = want_words(w.want, tone, dark);
+                            let (mark, words) = if w.tint {
+                                (words, words)
+                            } else {
+                                (tone, muted)
+                            };
+                            want_line(ui, text, w, mark, words);
+                        } else {
+                            caption(
+                                ui,
+                                text,
+                                vec2(34., 9.),
+                                &status,
+                                11.5,
+                                if retry.is_some() { warn } else { muted },
+                            );
+                        }
                         // While it can't be reached, Retry stands where the
                         // trash does; the trash is back once it settles.
                         if removable

@@ -292,6 +292,13 @@ struct Client {
     pointer: Option<Pointer>,
     /// Its window is in front of the person.
     focused: bool,
+    /// Its window can't be seen: it said so (`ClientMsg::Covered`, 1.44), or, not saying, its
+    /// focus went. No row it shows stands its time meanwhile (#185).
+    covered: bool,
+    /// Seen again: the frame, made after, whose acknowledgement shows it so, once it's made.
+    /// Until then it's still covered, and a frame it acknowledges from under the cover shows
+    /// nothing as read (codex-106).
+    fresh: Option<Option<u64>>,
     /// It asked to quit: its own quit's result is in its summaries.
     quit: QuitResult,
     /// Clipboard reads asked of it, for their numbers.
@@ -301,6 +308,21 @@ struct Client {
 }
 
 impl Client {
+    /// Whether its window can't be seen, or is seen again and hasn't acknowledged the frame
+    /// that shows it so (#185).
+    fn unseen(&self) -> bool {
+        self.covered || self.fresh.is_some()
+    }
+
+    /// Whether this window answers a request from its Notifications: a terminal's, that said
+    /// so and negotiated a minor that has it. Any other gets no request's words and is
+    /// refused an answer (#172; codex-106 on 6aaa16f3, 8).
+    fn answers_from_list(&self) -> bool {
+        self.caps.list_answers
+            && self.minor >= cellix_wire::LIST_ANSWERS_SINCE
+            && self.kind == ClientKind::Terminal
+    }
+
     fn in_flight(&self) -> u64 {
         self.sender.seq().saturating_sub(self.acked)
     }
@@ -441,6 +463,14 @@ impl Core {
 
     pub fn app_mut(&mut self) -> &mut App {
         &mut self.app
+    }
+
+    /// What a card's Stop names of this workspace as client `index`'s window would read it in
+    /// this process (`App::stop_ends`).
+    #[cfg(test)]
+    pub(crate) fn stop_ends_for_client(&mut self, index: usize) -> String {
+        let view = self.clients[index].view;
+        self.app.with_view(view, |app| app.stop_ends())
     }
 
     /// The server's identity for its lifetime.
@@ -628,6 +658,27 @@ impl Core {
         }
         self.release(keep_sessions, end_unheld)?;
         self.end(reason);
+        Ok(())
+    }
+
+    /// Ends the server as a signal asks, the system or the person ending the process, as at a
+    /// logout, where what follows a refusal is SIGKILL, which loses more: the workspace's
+    /// edits and state are written first, so even an end cut short keeps them; then what runs
+    /// in this process itself ends, each said for the next open (`App::end_unhosted_said`),
+    /// while sessions in hosts of their own run on; then every client is told. Where the write
+    /// fails it stays, to try again, unless `at_once`, a second signal: then it ends after the
+    /// try (claude-1's ruling for 0.40).
+    pub fn leave_signalled(&mut self, at_once: bool) -> Result<(), String> {
+        if self.ended.is_some() {
+            return Ok(());
+        }
+        if let Err(e) = self.app.finish_said()
+            && !at_once
+        {
+            return Err(format!("its unsaved edits couldn't be kept on disk ({e})"));
+        }
+        self.app.end_unhosted_said();
+        self.end(ByeReason::Shutdown);
         Ok(())
     }
 
@@ -945,6 +996,9 @@ impl Core {
             disconnected: false,
             pointer: None,
             focused: true,
+            // One that says when it's covered is until it says it isn't (#185).
+            covered: hello.caps.covers && hello.minor >= cellix_wire::COVERED_SINCE,
+            fresh: None,
             quit: QuitResult::Idle,
             reads: 0,
             state: link,
@@ -953,9 +1007,13 @@ impl Core {
         // under anything: its buttons answer the question, and Escape (Codex's final recheck, 8).
         let keys = hello.caps.acks_shown || self.clients.last().is_some_and(|c| c.state.is_some());
         let stamps = hello.caps.acks_shown;
+        let covered = self.clients.last().is_some_and(|c| c.covered);
         self.app.with_view(view, |app| {
             app.view.keys_answer_dialogs = keys;
             app.view.stamps_input = stamps;
+            if covered {
+                app.rows_unseen();
+            }
         });
         self.tell_showing();
     }
@@ -1202,6 +1260,9 @@ impl Core {
                     | WireCommand::AdoptProjectHarness
                     | WireCommand::ManageProjectHarness
                     | WireCommand::ClearFinished
+                    | WireCommand::DismissShown { .. }
+                    | WireCommand::ClearShown(_)
+                    | WireCommand::AnswerShown { .. }
             ),
             _ => false,
         };
@@ -1212,6 +1273,7 @@ impl Core {
         let view = self.clients[index].view;
         match msg {
             ClientMsg::Hello(_) | ClientMsg::Unknown => return,
+            ClientMsg::Covered(covered) => self.set_covered(index, covered),
             ClientMsg::Profile(request) => {
                 let client = &mut self.clients[index];
                 if let Some(store) = &mut client.profile {
@@ -1232,6 +1294,14 @@ impl Core {
                     )
                 });
                 client.acked = client.acked.max(seq.min(client.sender.seq()));
+                // The frame made after it was seen again is on its screen: from now, what it
+                // shows stands its time (#185).
+                if let Some(Some(fresh)) = client.fresh
+                    && client.acked >= fresh
+                {
+                    client.fresh = None;
+                    self.app.with_view(view, App::rows_seen_again);
+                }
                 self.question_acked(index);
                 self.dialog_acked(index);
                 self.draw_acked(index);
@@ -1397,6 +1467,10 @@ impl Core {
             }
             ClientMsg::Focus(focused) => {
                 self.clients[index].focused = focused;
+                // A window that doesn't say when it's covered is while it's behind (#185).
+                if !self.clients[index].caps.covers {
+                    self.set_covered(index, !focused);
+                }
                 self.app.with_view(view, |app| {
                     app.set_window_focused(focused);
                     if focused {
@@ -1414,7 +1488,12 @@ impl Core {
                     app.match_terminal_background(Some((r, g, b)));
                 });
             }
-            ClientMsg::Paste(paste) => self.app.with_view(view, |app| paste_into(app, paste)),
+            // A paste, a drop, the clipboard's answer to a paste and a kitty transfer are the
+            // person's own acts, by routes of their own: a question one puts stands in front
+            // (`App::put_question`).
+            ClientMsg::Paste(paste) => self
+                .app
+                .with_view(view, |app| app.as_person(|app| paste_into(app, paste))),
             ClientMsg::Drop { x, y, items } => {
                 let size = self.app.with_view(view, |app| app.size());
                 let to = cellix_wire::Input::Mouse {
@@ -1425,27 +1504,29 @@ impl Core {
                     mods: cellix_wire::Mods::default(),
                 };
                 self.app.with_view(view, |app| {
-                    if app.view.page.is_some() {
-                        return;
-                    }
-                    for event in input::events(to, size) {
-                        app.handle(event);
-                    }
-                    let mut paths = Vec::new();
-                    let mut files = Vec::new();
-                    for item in items {
-                        match item {
-                            Dropped::Path(path) => paths.push(path),
-                            Dropped::File(file) => files.push(file),
-                            Dropped::Text(text) => app.handle(Event::Paste(text)),
+                    app.as_person(|app| {
+                        if app.view.page.is_some() {
+                            return;
                         }
-                    }
-                    if !paths.is_empty() {
-                        app.paste_copied_files(paths);
-                    }
-                    if !files.is_empty() {
-                        app.paste_files(files);
-                    }
+                        for event in input::events(to, size) {
+                            app.handle(event);
+                        }
+                        let mut paths = Vec::new();
+                        let mut files = Vec::new();
+                        for item in items {
+                            match item {
+                                Dropped::Path(path) => paths.push(path),
+                                Dropped::File(file) => files.push(file),
+                                Dropped::Text(text) => app.handle(Event::Paste(text)),
+                            }
+                        }
+                        if !paths.is_empty() {
+                            app.paste_copied_files(paths);
+                        }
+                        if !files.is_empty() {
+                            app.paste_files(files);
+                        }
+                    })
                 });
             }
             ClientMsg::ClipboardAnswer { id, picture } => {
@@ -1454,23 +1535,25 @@ impl Core {
                     return;
                 }
                 self.app.with_view(view, |app| {
-                    if !app.asking_clipboard() {
-                        return;
-                    }
-                    match picture {
-                        Some(picture)
-                            if picture.mime.starts_with("image/")
-                                && picture.bytes.len() <= 20 * 1024 * 1024 =>
-                        {
-                            app.paste_picture(&picture.bytes, &picture.mime)
+                    app.as_person(|app| {
+                        if !app.asking_clipboard() {
+                            return;
                         }
-                        _ => app.clipboard_refused(),
-                    }
+                        match picture {
+                            Some(picture)
+                                if picture.mime.starts_with("image/")
+                                    && picture.bytes.len() <= 20 * 1024 * 1024 =>
+                            {
+                                app.paste_picture(&picture.bytes, &picture.mime)
+                            }
+                            _ => app.clipboard_refused(),
+                        }
+                    })
                 });
             }
-            ClientMsg::Transfer(body) => {
-                self.app.with_view(view, |app| app.transfer_message(&body))
-            }
+            ClientMsg::Transfer(body) => self
+                .app
+                .with_view(view, |app| app.as_person(|app| app.transfer_message(&body))),
             // From a client older than the message, never sent: ignored if one is.
             ClientMsg::Forwards(_) if self.clients[index].minor < cellix_wire::FORWARDS_SINCE => {}
             ClientMsg::Forwards(forwards) => self.app.with_view(view, |app| {
@@ -1503,7 +1586,15 @@ impl Core {
         self.stale_all();
     }
 
+    /// A window's command, the person's own act: a question it puts stands in front of one
+    /// up, where what the server does by itself doesn't (`App::put_question`).
     fn command(&mut self, index: usize, command: WireCommand) {
+        let bidden = self.app.bid(true);
+        self.command_bidden(index, command);
+        self.app.bid(bidden);
+    }
+
+    fn command_bidden(&mut self, index: usize, command: WireCommand) {
         let view = self.clients[index].view;
         match command {
             WireCommand::Detach => {
@@ -1638,10 +1729,46 @@ impl Core {
                 self.app.with_view(view, |app| app.look_at_agent(&session))
             }
             WireCommand::Attend(key) => self.app.with_view(view, |app| app.attend(&key)),
-            WireCommand::Dismiss(key) => self.app.dismiss_listed(&key),
+            // A window before 1.34 names what it lets go of by key alone, which can't say which
+            // of two under one key it showed: nothing is done, and it's told why, in words it
+            // can draw (#107, 8).
+            WireCommand::Dismiss(_) | WireCommand::ClearFinished => self
+                .app
+                .with_view(view, |app| app.say(crate::above::OLDER_WINDOW)),
+            WireCommand::DismissShown { key, occurrence } => {
+                if !self.app.dismiss_shown(&key, occurrence) {
+                    self.app
+                        .with_view(view, |app| app.say(crate::above::CHANGED));
+                }
+            }
+            // The window says how many it left, of every workspace it cleared at once.
+            WireCommand::ClearShown(shown) => {
+                self.app.clear_shown(&shown);
+            }
             WireCommand::Answer { key, allow } => self
                 .app
                 .with_view(view, |app| app.answer_from_list(&key, allow)),
+            // Only a window that keeps each button's time itself answers from its list; what it
+            // pressed is checked and answered in one call, and it alone is told what came of it
+            // (#172; codex-106).
+            WireCommand::AnswerShown {
+                press,
+                key,
+                occurrence,
+                allow,
+                shown,
+                ms,
+                whole,
+            } => {
+                let outcome = if self.clients[index].answers_from_list() && occurrence != 0 {
+                    self.app.with_view(view, |app| {
+                        app.answer_shown(&key, occurrence, allow, shown, ms, whole)
+                    })
+                } else {
+                    cellix_wire::ListOutcome::Refused
+                };
+                self.clients[index].send(&ServerMsg::ListAnswered { press, outcome });
+            }
             WireCommand::ReviveAll => {
                 self.app.with_view(view, App::revive_all);
             }
@@ -1687,7 +1814,6 @@ impl Core {
             WireCommand::StartAgent(program) => {
                 self.app.with_view(view, |app| app.open_agent(&program))
             }
-            WireCommand::ClearFinished => self.app.inbox.clear_finished(),
             WireCommand::KeepKeysInFile => self.app.with_view(view, App::keep_keys_in_file),
         }
     }
@@ -1728,7 +1854,7 @@ impl Core {
                 // Looked at from the window that asked, as what it agreed to was: what runs
                 // and the windows showing the workspace, all of it (Codex on #107's Stop fix,
                 // 3).
-                let mut asked: Vec<ViewId> = (self.app.stop_by().into_iter())
+                let mut asked: Vec<ViewId> = (self.app.take_stop_by().into_iter())
                     .chain(
                         (self.clients.iter())
                             .filter(|client| client.quit == QuitResult::Pending)
@@ -1741,7 +1867,10 @@ impl Core {
                     None => self.app.quit_still(),
                 };
                 let holds = still == crate::app::Still::Same;
-                let stopped = kept && holds;
+                // Nor where what resumes an agent it would keep can't be read (Codex's
+                // 0efc280e review, 7).
+                let unread = self.app.unread_resume();
+                let stopped = kept && holds && unread.is_none();
                 if stopped {
                     self.app.stop_for_quit();
                 } else {
@@ -1752,7 +1881,7 @@ impl Core {
                 for view in asked.into_iter().filter(|_| !stopped) {
                     self.app.with_view(view, |app| {
                         if kept {
-                            app.stop_let_go(still.why());
+                            app.stop_let_go(unread.as_deref().unwrap_or(still.why()));
                         } else if app.view.desktop {
                             // A terminal says why its files weren't kept as it always has.
                             app.stop_let_go(
@@ -1783,12 +1912,14 @@ impl Core {
                     client.quit = quit;
                 }
                 self.app.cancel_desktop_quit();
+                self.app.take_stop_by();
             }
             None => {
                 for client in &mut self.clients {
                     if client.quit == QuitResult::Pending && !asking {
                         client.quit = QuitResult::Cancelled;
                         self.app.cancel_desktop_quit();
+                        self.app.take_stop_by();
                     }
                 }
             }
@@ -2043,6 +2174,10 @@ impl Core {
         let client = &mut self.clients[index];
         let (frame, heads) = made?;
         client.draws.push((client.sender.seq(), draw));
+        // The first frame made since it was seen again: its acknowledgement shows it so.
+        if client.fresh == Some(None) {
+            client.fresh = Some(Some(client.sender.seq()));
+        }
         if client.draws.len() > 16 {
             client.draws.remove(0);
         }
@@ -2068,10 +2203,45 @@ impl Core {
         None
     }
 
+    /// Window `index` can't be seen, or is seen again (#185). Covered, no row's time runs from
+    /// now, with or without a frame. Seen again, a whole frame goes, though its pixels be those
+    /// it had, and its time starts once that's acknowledged: one acknowledged on its way from
+    /// under the cover credits nothing (codex-106).
+    fn set_covered(&mut self, index: usize, covered: bool) {
+        let client = &mut self.clients[index];
+        if client.covered == covered {
+            return;
+        }
+        client.covered = covered;
+        let view = client.view;
+        if covered {
+            client.fresh = None;
+            // What it had of a dialog goes with it, as after a resize, and what it stamped: an
+            // answer waits for the dialog shown again, from a window that doesn't stamp its
+            // inputs too (codex-106 5).
+            client.dialogs.clear();
+            client.dialog_question = None;
+            client.seen = None;
+            self.app.with_view(view, |app| {
+                app.rows_unseen();
+                app.forget_dialog_layouts();
+            });
+        } else {
+            client.fresh = Some(None);
+            client.sender.restart();
+            client.stale = true;
+            client.echo = true;
+        }
+    }
+
     /// Tells the workspace a frame window has seen the question a frame showed it, once the
     /// window has acknowledged that frame.
     fn question_acked(&mut self, index: usize) {
         let client = &mut self.clients[index];
+        // Not seen while it's covered: the frame that shows it again does (#185).
+        if client.unseen() {
+            return;
+        }
         let Some((seq, id)) = client.showing else {
             return;
         };
@@ -2104,6 +2274,12 @@ impl Core {
         let Some(at) = client.dialogs.iter().rposition(|(seq, _)| *seq <= acked) else {
             return;
         };
+        // Not shown while it's covered, its newest kept for the frame that shows it again
+        // (#185).
+        if client.unseen() {
+            client.dialogs.drain(..at);
+            return;
+        }
         let (_, number) = client.dialogs[at];
         client.dialogs.drain(..=at);
         let view = client.view;
@@ -2185,10 +2361,12 @@ impl Core {
             // The clients age items themselves. Compare at the previous send time,
             // then report the current ages only if something actually changed.
             let minor = client.minor;
+            let answers = client.answers_from_list();
             let update = self.app.with_view(client.view, |app| {
                 if let Some(at) = client.summary_at {
                     let mut previous = app.summary_at(at);
                     for_peer(&mut previous, minor);
+                    for_answers(&mut previous, answers);
                     previous.quit.result = client.quit;
                     if client.announce.is_empty() && client.summary.as_ref() == Some(&previous) {
                         return None;
@@ -2196,6 +2374,7 @@ impl Core {
                 }
                 let mut own = app.summary_at(now);
                 for_peer(&mut own, minor);
+                for_answers(&mut own, answers);
                 own.quit.result = client.quit;
                 Some(own)
             });
@@ -2214,6 +2393,19 @@ impl Core {
 
 /// A summary as a peer of `minor` reads it: before 1.21 an agent's question is sent as a
 /// request for leave, which such a peer raises as needing you (#127).
+/// A request's words and offers go only to a window that answers from its list itself
+/// (`Caps::list_answers`, #172): any other is drawn Go to Tab.
+fn for_answers(summary: &mut cellix_wire::Summary, answers: bool) {
+    if answers {
+        return;
+    }
+    for item in &mut summary.inbox {
+        item.words.clear();
+        item.allow_once = false;
+        item.reject_once = false;
+    }
+}
+
 fn for_peer(summary: &mut Summary, minor: u16) {
     for item in &mut summary.inbox {
         item.kind = item.kind.for_minor(minor);

@@ -105,6 +105,8 @@ fn dock_header(ui: &mut Ui, bar: egui::Rect, entry: &Bookmark, active: bool) -> 
 pub(crate) enum Press {
     Retry,
     Details,
+    /// Ends a connection that has gone long without an answer.
+    Cancel,
 }
 
 /// The one action a row of buttons leads with, filled in the accent.
@@ -147,7 +149,12 @@ pub(crate) fn connecting(
     };
     let again = failed.is_some() || matches!(state, State::Retrying | State::WaitingForNetwork);
     let width = (rect.width() - 48.).clamp(60., 460.);
-    let block = egui::Rect::from_center_size(rect.center(), vec2(width, 150.));
+    // Past 20 s with no answer: whom it waits for, and a way to stop waiting.
+    let long = terminal.long_wait();
+    let block = egui::Rect::from_center_size(
+        rect.center(),
+        vec2(width, if long.is_some() { 190. } else { 150. }),
+    );
     let mut child = ui.new_child(
         UiBuilder::new()
             .max_rect(block)
@@ -180,8 +187,12 @@ pub(crate) fn connecting(
     child.label(RichText::new(title).size(17.).strong());
     child.add_space(6.);
     child.add(egui::Label::new(RichText::new(detail).size(13.).weak()).wrap());
+    if let Some(words) = &long {
+        child.add_space(6.);
+        child.add(egui::Label::new(RichText::new(words.as_str()).size(13.).weak()).wrap());
+    }
     child.add_space(16.);
-    let buttons = if again { 2. } else { 1. };
+    let buttons = if again || long.is_some() { 2. } else { 1. };
     let size = vec2(96., 30.);
     let row = vec2(buttons * size.x + (buttons - 1.) * 18., size.y);
     let mut pressed = None;
@@ -191,6 +202,9 @@ pub(crate) fn connecting(
         if again && ui.add(primary(ui, retry).min_size(size)).clicked() {
             pressed = Some(Press::Retry);
         }
+        if long.is_some() && ui.add(Button::new("Cancel").min_size(size)).clicked() {
+            pressed = Some(Press::Cancel);
+        }
         if ui.add(Button::new("Details").min_size(size)).clicked() {
             pressed = Some(Press::Details);
         }
@@ -199,19 +213,6 @@ pub(crate) fn connecting(
 }
 
 impl Desktop {
-    pub(super) fn toggle_split(&mut self) {
-        self.tabs[self.current].active().focus_on_entry(true);
-        if self.split.take().is_some() {
-            return;
-        }
-        if self.tabs.len() < 2 {
-            self.page = Page::Home;
-            self.split = Some([self.current, self.current]);
-        } else {
-            self.split = Some([self.current, (self.current + 1) % self.tabs.len()]);
-        }
-    }
-
     fn pane(&mut self, ui: &mut Ui, i: usize, size: f32) {
         let host = self.library.machine_label(&self.tabs[i].entry).to_owned();
         let tab = &mut self.tabs[i];
@@ -284,6 +285,12 @@ impl Desktop {
                                     ui.allocate_exact_size(vec2(16., 16.), Sense::hover());
                                 let ink = ui.visuals().weak_text_color();
                                 crate::chrome::spinner(ui, mark.center(), 6., ink);
+                                if let Some(words) = terminal.long_wait() {
+                                    ui.label(words);
+                                    if ui.button("Cancel").clicked() {
+                                        terminal.disconnect();
+                                    }
+                                }
                             } else {
                                 let reopen = terminal.can_reopen_folder();
                                 let label = if reopen {
@@ -383,15 +390,16 @@ impl Desktop {
                 self.current = i;
                 self.page = Page::Diagnostics;
             }
+            Some(Press::Cancel) => {
+                tab.active().disconnect();
+                tab.shell_focus = false;
+            }
             None => {}
         }
     }
 
     pub(super) fn workspace(&mut self, ui: &mut Ui, size: f32) {
-        let Some([a, b]) = self
-            .split
-            .filter(|pair| pair[0] != pair[1] && pair.contains(&self.current) && !self.focus)
-        else {
+        let Some([a, b]) = self.visible_split() else {
             self.pane(ui, self.current, size);
             return;
         };

@@ -77,6 +77,8 @@ pub struct View {
     pub(crate) desktop: bool,
     /// Cellix runs at the far end of an SSH connection, so everything it draws crosses a link.
     pub(super) over_ssh: bool,
+    /// The window's terminal didn't say whether it's on this machine or across a link.
+    pub(super) link_unknown: bool,
     /// Lines a wheel notch moves. Set by the terminal loop for the tier in use.
     pub wheel_lines: isize,
     /// Below this width the sidebar becomes a drawer. A pane beside an agent sets it higher.
@@ -87,6 +89,9 @@ pub struct View {
     // The pointer and what rests under it.
     /// Where the pointer is, for hover highlights.
     pub(super) hover: Option<(u16, u16)>,
+    /// Where the row an open menu belongs to was right-clicked: lit as under the pointer
+    /// while its menu is open, as VS Code outlines the item its menu is for (#199).
+    pub(super) menu_row: Option<(u16, u16)>,
     /// The same, with the fractions of a cell, for what's painted past its cells.
     pub(super) pointer: (f32, f32),
     /// Whether Ctrl is held, as the last key or mouse event said: the pointer shows the hand
@@ -189,6 +194,10 @@ pub struct View {
     /// The workspace's question as this window last drew it, which its keys and presses
     /// answer against (`App::confirm_seen`).
     pub(super) dialog_drawn: std::cell::RefCell<Option<super::DialogDrawn>>,
+    /// The stopped session whose card this window drew last, by its tab's key, until a press
+    /// on the card takes it: a press answers the card that was drawn when it was made, once
+    /// (#137, codex-106 on a485b0d0).
+    pub(super) card_drawn: std::cell::RefCell<Option<String>>,
     /// The To-dos list's rows as this window showed them, each with since when its row has
     /// shown its to-do: a press acts only on the to-do the row showed, and one that removes,
     /// ticks or gives it only once the row has shown it `DIALOG_ARM` (`App::click_todos`).
@@ -345,10 +354,12 @@ impl View {
             open_settings: false,
             program_zoom: crate::zoom::NORMAL,
             over_ssh: !cfg!(test) && crate::pane::over_ssh(),
+            link_unknown: false,
             wheel_lines: WHEEL_LINES,
             compact_width: COMPACT_WIDTH,
             in_pane: false,
             hover: None,
+            menu_row: None,
             pointer: (0.0, 0.0),
             ctrl: false,
             rest: None,
@@ -389,6 +400,7 @@ impl View {
             status_browser: std::cell::Cell::new(None),
             status_zoom: std::cell::Cell::new(None),
             dialog_drawn: std::cell::RefCell::new(None),
+            card_drawn: std::cell::RefCell::new(None),
             todo_rows: std::cell::RefCell::default(),
             draws: std::cell::RefCell::default(),
             hunk_rows: std::cell::RefCell::default(),
@@ -468,6 +480,13 @@ pub(super) struct Views {
     pub(super) programs_by: Option<ViewId>,
     /// What programs copied after that state window's key or press, for it to be sent.
     pub(super) program_copies: Vec<(ViewId, cellix_wire::state::ObjectId, String)>,
+}
+
+impl Views {
+    /// The views not in front, each as it was left.
+    pub(super) fn parked_views(&self) -> impl Iterator<Item = &View> {
+        self.parked.iter().map(|(_, view)| view)
+    }
 }
 
 impl Default for Views {
@@ -596,6 +615,10 @@ impl App {
     pub(crate) fn let_go(&mut self) {
         self.view.detach = true;
         self.view.leaving = true;
+        // A quit it asked for ends with it (claude-desk's second look at batch 14's fix 3).
+        if self.stop_by == Some(self.views.current) {
+            self.stop_by = None;
+        }
     }
 
     /// The other windows on this workspace's server that aren't letting go.
@@ -658,6 +681,11 @@ impl App {
         }
         if self.views.sizing == view {
             self.views.sizing = self.views.current;
+        }
+        // A quit it asked for and left pending ends with it (claude-desk's second look at
+        // batch 14's fix 3, 4).
+        if self.stop_by == Some(view) {
+            self.stop_by = None;
         }
         if self.views.programs_by == Some(view) {
             self.views.programs_by = None;
@@ -936,6 +964,7 @@ impl App {
             self.set_measure(measure);
         }
         self.view.over_ssh = display.link == cellix_wire::Link::Remote;
+        self.view.link_unknown = display.link == cellix_wire::Link::Unknown;
         self.view.wheel_lines = isize::from(display.wheel_lines.max(1));
         self.view.desktop = display.tier == cellix_wire::Tier::Desktop;
         self.update_settings_client();
@@ -1052,18 +1081,27 @@ impl App {
             })
             .collect();
         let inbox = (self.inbox.items.iter())
-            .map(|item| cellix_wire::InboxItem {
-                kind: kind_to_wire(item.kind),
-                // With the request it stands for, which an Answer must send back (0.39.2).
-                key: self.listed_key(&item.key),
-                title: item.title.clone(),
-                detail: item.detail.clone(),
-                ago_ms: ago(item.since),
-                target: target_to_wire(&item.target),
-                answerable: self.answerable(&item.key),
-                folder: String::new(),
-                place: title.clone(),
-                here: true,
+            .map(|item| {
+                let asked = self.list_asked(&item.key);
+                cellix_wire::InboxItem {
+                    kind: kind_to_wire(item.kind),
+                    // With the request it stands for, which an Answer must send back (0.39.2).
+                    key: self.listed_key(&item.key),
+                    title: item.title.clone(),
+                    detail: item.detail.clone(),
+                    ago_ms: ago(item.since),
+                    target: target_to_wire(&item.target),
+                    answerable: self.answerable(&item.key),
+                    folder: String::new(),
+                    place: title.clone(),
+                    here: true,
+                    occurrence: item.occurrence,
+                    // Every window gets them here; the server keeps them from a window that
+                    // doesn't answer from its list (`server::for_connection`).
+                    words: asked.words,
+                    allow_once: asked.allow_once,
+                    reject_once: asked.reject_once,
+                }
             })
             .collect();
         let (can_keep, has_jobs, dirty) = self.desktop_work();
@@ -1107,7 +1145,58 @@ impl App {
 
     /// Asks the question of every window. The window that raised it lets go of what it had
     /// open, as a question has always taken that place; the others keep theirs under it.
-    pub(super) fn put_question(&mut self, confirm: Confirm) {
+    /// Says whether it was asked.
+    ///
+    /// Only the person's own act puts a question in front of one up (`bidden`): anything else,
+    /// a language server's answer, a timer, a file changed, an agent's or the CLI's request,
+    /// the server settling a quit, changes nothing then, as an agent's site question that comes
+    /// while another is up never has, and is said, once (#138 with #107, 2; claude-1's rule
+    /// after claude-desk's review: a question acted on later than it was drawn is what #107
+    /// keeps removing, so none waits). Its asker leaves what the person can act on afterwards.
+    /// One the person's act puts in front of a site question answers that agent first,
+    /// Don't allow, so it's never left owed.
+    pub(super) fn put_question(&mut self, confirm: Confirm) -> bool {
+        self.put_question_or(confirm, None)
+    }
+
+    /// Says why a question wasn't asked, once: the same again isn't said again until a
+    /// question is asked.
+    pub(super) fn say_unasked(&mut self, said: String) {
+        if self.unasked_said.as_ref() != Some(&said) {
+            self.say(&said);
+            self.unasked_said = Some(said);
+        }
+    }
+
+    /// `put_question`, saying `unasked` where it isn't asked, in place of its own words.
+    pub(super) fn put_question_or(&mut self, confirm: Confirm, unasked: Option<String>) -> bool {
+        if self.asking.is_some() && !self.bidden {
+            // What it would have said goes with it, as git's reason does with a switch that
+            // failed: nothing asks it again (claude-desk on batch 14's fix 2, 2).
+            let said = unasked.unwrap_or_else(|| {
+                let detail = confirm
+                    .detail
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let detail = if detail.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {detail}")
+                };
+                format!(
+                    "{}{detail} (not asked, as another question was up)",
+                    confirm.title
+                )
+            });
+            self.say_unasked(said);
+            return false;
+        }
+        self.unasked_said = None;
+        #[cfg(unix)]
+        if self.asking.take_if(|up| up.owed()).is_some() {
+            self.browser_question(super::browser_actions::terminal::Decision::Deny);
+        }
         // A rerun waits for nothing else: any question asked meanwhile drops it.
         self.drop_rerun();
         self.view.overlay = Overlay::None;
@@ -1115,6 +1204,7 @@ impl App {
         // Each question asked is a new one, even in the same words as the last, with the
         // window that asked it and the files it's about.
         self.raise();
+        true
     }
 
     /// The theme chosen for this window: its client's own, else the workspace's setting.
@@ -1182,7 +1272,13 @@ fn listed_from_wire(item: &cellix_wire::InboxItem) -> Option<Listed> {
         place: item.place.clone(),
         here: item.here,
         answerable: item.answerable && crate::above::LISTS_ANSWER,
+        asked: crate::inbox::Asked {
+            words: item.words.clone(),
+            allow_once: item.allow_once,
+            reject_once: item.reject_once,
+        },
         item: crate::inbox::Waiting {
+            occurrence: item.occurrence,
             kind,
             key: item.key.clone(),
             title: item.title.clone(),

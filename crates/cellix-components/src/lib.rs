@@ -9,6 +9,7 @@ pub mod dialog;
 pub mod emoji;
 pub mod field;
 pub mod find;
+pub mod foot;
 pub mod give;
 pub mod icons;
 pub mod keys;
@@ -36,6 +37,7 @@ pub mod todos;
 pub mod tree;
 pub mod vscode_import;
 pub mod want;
+pub mod whole;
 pub mod wrap;
 
 // Every test build stands in a home of its own (#166).

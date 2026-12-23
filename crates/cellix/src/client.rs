@@ -69,6 +69,13 @@ impl Space {
     /// The window has presented what it drew of this workspace.
     #[cfg(test)]
     pub fn presented(&mut self) {
+        // A window with nothing to say which workspace is seen, as `Workspaces::show_seen`
+        // does, shows the one it presents (#185).
+        if let Self::Remote(remote) = self
+            && remote.covered_said.is_none()
+        {
+            remote.say_covered(false);
+        }
         if let Some(seq) = self.take_unacked() {
             self.acknowledge(seq);
         }
@@ -317,9 +324,12 @@ impl Space {
         }
     }
 
+    // What a Space is asked to do in a window of this process, a key, press or paste on it or
+    // on the layer above, is the person's own act: in a local workspace it's marked so here
+    // (`App::as_person`), as the server marks a window's command.
     pub fn open(&mut self, path: &Path) -> io::Result<()> {
         match self {
-            Self::Local(app) => app.open(path),
+            Self::Local(app) => app.as_person(|app| app.open(path)),
             Self::Remote(remote) => {
                 let path = path.display().to_string();
                 if remote.refused.is_some() {
@@ -335,7 +345,7 @@ impl Space {
     /// The file just opened by name keeps the keyboard, whatever the side pane has.
     pub fn keep_keys_in_file(&mut self) {
         match self {
-            Self::Local(app) => app.keep_keys_in_file(),
+            Self::Local(app) => app.as_person(|app| app.keep_keys_in_file()),
             Self::Remote(remote) => remote.command(WireCommand::KeepKeysInFile),
         }
     }
@@ -390,42 +400,145 @@ impl Space {
         }
     }
 
-    pub fn dismiss(&mut self, key: &str) {
+    /// Lets go of what waits under `key`, only while it's the `occurrence` the window showed;
+    /// says whether it did. A server before 1.34 is asked by key alone, as it understands.
+    pub fn dismiss(&mut self, key: &str, occurrence: u64) -> bool {
         match self {
-            Self::Local(app) => app.dismiss_listed(key),
+            Self::Local(app) => app.as_person(|app| app.dismiss_shown(key, occurrence)),
             Self::Remote(remote) => {
-                remote.inbox.retain(|item| item.key != key);
-                remote.command(WireCommand::Dismiss(key.to_string()));
+                let shown = |item: &Waiting| item.key == key && item.occurrence == occurrence;
+                if !remote.inbox.iter().any(shown) {
+                    return false;
+                }
+                remote.inbox.retain(|item| !shown(item));
+                remote.command(
+                    if remote.server_minor() >= cellix_wire::STOP_CHECKED_SINCE {
+                        WireCommand::DismissShown {
+                            key: key.to_string(),
+                            occurrence,
+                        }
+                    } else {
+                        WireCommand::Dismiss(key.to_string())
+                    },
+                );
+                true
             }
         }
     }
 
-    pub fn clear_finished(&mut self) {
+    /// Clear finished, of `shown`, by key and occurrence: how many finished it left here. A
+    /// server before 1.34 clears all it has, as it understands, and leaves none.
+    pub fn clear_shown(&mut self, shown: &[(String, u64)]) -> usize {
         match self {
-            Self::Local(app) => app.inbox.clear_finished(),
+            Self::Local(app) => app.as_person(|app| app.clear_shown(shown)),
             Self::Remote(remote) => {
+                if remote.server_minor() < cellix_wire::STOP_CHECKED_SINCE {
+                    remote.inbox.retain(|item| item.kind.needs_you());
+                    remote.command(WireCommand::ClearFinished);
+                    return 0;
+                }
+                let was = |item: &Waiting| {
+                    !item.kind.needs_you()
+                        && (shown.iter()).any(|(key, occurrence)| {
+                            *key == item.key && *occurrence == item.occurrence
+                        })
+                };
+                remote.inbox.retain(|item| !was(item));
+                remote.command(WireCommand::ClearShown(shown.to_vec()));
                 remote
                     .inbox
-                    .retain(|item| item.kind != crate::inbox::Kind::Finished);
-                remote.command(WireCommand::ClearFinished);
+                    .iter()
+                    .filter(|item| !item.kind.needs_you())
+                    .count()
             }
         }
     }
 
     pub fn attend(&mut self, key: &str) {
         match self {
-            Self::Local(app) => app.attend(key),
+            Self::Local(app) => app.as_person(|app| app.attend(key)),
             Self::Remote(remote) => remote.command(WireCommand::Attend(key.to_string())),
         }
     }
 
-    pub fn answer_from_list(&mut self, key: &str, allow: bool) {
+    /// Allow or Deny pressed on a row of the layer, with what the row was drawn from and how
+    /// long the button stood (#172). A workspace here answers at once and gives what came of
+    /// it, where it didn't answer; one on a server is sent it, and what came of it comes later
+    /// (`take_answer_notes`). Either way the window that pressed shows it, not the bar of the
+    /// workspace that answered, which another may be in front of (codex-106 on 6aaa16f3, 6).
+    pub fn answer_shown(
+        &mut self,
+        key: &str,
+        occurrence: u64,
+        answer: crate::above::Answering,
+        ms: u64,
+    ) -> Option<&'static str> {
+        let crate::above::Answering {
+            allow,
+            shown,
+            whole,
+        } = answer;
         match self {
-            Self::Local(app) => app.answer_from_list(key, allow),
-            Self::Remote(remote) => remote.command(WireCommand::Answer {
-                key: key.to_string(),
-                allow,
-            }),
+            Self::Local(app) => {
+                let outcome =
+                    app.as_person(|app| app.answer_shown(key, occurrence, allow, shown, ms, whole));
+                crate::above::outcome_words(outcome)
+            }
+            Self::Remote(remote) => {
+                // Off, as a release may ship it, no Allow leaves this window, whatever its
+                // server offers (claude-1).
+                if allow && !crate::app::row_allows() {
+                    return Some(crate::above::NOT_WHOLE);
+                }
+                // Only what this link's last summary offered, on a link that's live: a button
+                // that outlived its link answers nothing, and says so (codex-106 on e5e830bc, 2).
+                let offered = (remote.asked.iter()).any(|(k, asked)| {
+                    k == key
+                        && if allow {
+                            asked.allow_once
+                        } else {
+                            asked.reject_once
+                        }
+                });
+                #[cfg(unix)]
+                let connecting = remote.connecting.is_some();
+                #[cfg(not(unix))]
+                let connecting = false;
+                if !offered || remote.ended() || connecting {
+                    return Some(crate::above::CHANGED);
+                }
+                remote.next_press += 1;
+                let press = remote.next_press;
+                remote.pressed.push(press);
+                remote.command(WireCommand::AnswerShown {
+                    press,
+                    key: key.to_string(),
+                    occurrence,
+                    allow,
+                    shown,
+                    ms,
+                    whole,
+                });
+                None
+            }
+        }
+    }
+
+    /// What came of rows' answers sent from here, as it came, and a lost link's word for
+    /// those it can't confirm, for the window that pressed to show (#172).
+    pub fn take_answer_notes(&mut self) -> Vec<&'static str> {
+        match self {
+            Self::Local(_) => Vec::new(),
+            Self::Remote(remote) => std::mem::take(&mut remote.answer_notes),
+        }
+    }
+
+    /// Which link to its server the workspace is on: what a row was shown over is shown over
+    /// that link alone, and a button drawn before a reconnect is another (#172).
+    pub fn link(&self) -> u64 {
+        match self {
+            Self::Local(_) => 0,
+            Self::Remote(remote) => remote.link,
         }
     }
 
@@ -436,11 +549,39 @@ impl Space {
         }
     }
 
+    /// The request waiting under `key`, as a row of this workspace's may answer it from a
+    /// list (#172): from the App itself, or as its server last sent it.
+    pub fn asked(&self, key: &str) -> crate::inbox::Asked {
+        match self {
+            Self::Local(app) => app.list_asked(key),
+            Self::Remote(remote) => (remote.asked.iter())
+                .find(|(k, _)| k == key)
+                .map(|(_, asked)| asked.clone())
+                .unwrap_or_default(),
+        }
+    }
+
     /// Every workspace's waiting rows, for the bell, on the one in front; none elsewhere.
     pub fn set_inbox_shared(&mut self, rows: Option<Vec<Listed>>) {
         match self {
             Self::Local(app) => app.view.inbox_shared = rows,
             Self::Remote(remote) => remote.chrome.inbox_shared = rows,
+        }
+    }
+
+    /// The person can't see this workspace's rows from now (#185).
+    pub fn rows_unseen(&mut self) {
+        match self {
+            Self::Local(app) => app.rows_unseen(),
+            Self::Remote(remote) => remote.say_covered(true),
+        }
+    }
+
+    /// They can again, from the frame just presented (#185).
+    pub fn rows_seen(&mut self) {
+        match self {
+            Self::Local(app) => app.rows_seen_again(),
+            Self::Remote(remote) => remote.say_covered(false),
         }
     }
 
@@ -502,6 +643,8 @@ impl Space {
     pub fn status_paint(&self) -> (usize, usize) {
         match self {
             Self::Local(app) => app.view.status_paint.get(),
+            // A state window's own, which its server's frame's range says nothing of (#153).
+            Self::Remote(remote) if remote.drawing_state() => remote.foot_paint.get(),
             Self::Remote(remote) => {
                 let (from, to) = remote.facts.status_paint;
                 (from as usize, to as usize)
@@ -520,6 +663,11 @@ impl Space {
                     branch: remote.summary.branch.as_deref(),
                     compass: &remote.compass,
                     stopped: remote.summary.stopped as usize,
+                    // The part of the server's Stop token that's always known: the same as
+                    // a window in its process reads (`App::stop_ends`).
+                    stops: (remote.summary.quit.stop.as_deref())
+                        .and_then(|token| token.trim_start_matches('?').get(..16))
+                        .map(String::from),
                 },
                 index,
                 here,
@@ -591,7 +739,7 @@ impl Space {
     /// Starts again what stopped with the machine, and says how many.
     pub fn revive_all(&mut self) -> usize {
         match self {
-            Self::Local(app) => app.revive_all(),
+            Self::Local(app) => app.as_person(|app| app.revive_all()),
             Self::Remote(remote) => {
                 let count = remote.summary.stopped as usize;
                 remote.command(WireCommand::ReviveAll);
@@ -613,7 +761,7 @@ impl Space {
     pub fn status_words_end(&self) -> Option<f32> {
         match self {
             Self::Local(app) => app.end_items().map(|e| e.words_end),
-            Self::Remote(_) => None,
+            Self::Remote(remote) => remote.status_words_end(),
         }
     }
 
@@ -670,7 +818,7 @@ impl Space {
 
     pub fn schedule_brief(&mut self, revision: String, ids: Vec<String>) {
         match self {
-            Self::Local(app) => app.schedule_brief(revision, ids),
+            Self::Local(app) => app.as_person(|app| app.schedule_brief(revision, ids)),
             Self::Remote(remote) => {
                 remote.command(WireCommand::ScheduleBrief { revision, ids });
             }
@@ -680,21 +828,21 @@ impl Space {
     /// Starts an agent in the side pane, by its command.
     pub fn open_agent(&mut self, program: &str) {
         match self {
-            Self::Local(app) => app.open_agent(program),
+            Self::Local(app) => app.as_person(|app| app.open_agent(program)),
             Self::Remote(remote) => remote.command(WireCommand::StartAgent(program.to_string())),
         }
     }
 
     pub fn look_at_agent(&mut self, id: &str) {
         match self {
-            Self::Local(app) => app.look_at_agent(id),
+            Self::Local(app) => app.as_person(|app| app.look_at_agent(id)),
             Self::Remote(remote) => remote.command(WireCommand::LookAtAgent(id.to_string())),
         }
     }
 
     pub fn open_project_compass(&mut self, root: PathBuf) {
         match self {
-            Self::Local(app) => app.open_project_compass(root),
+            Self::Local(app) => app.as_person(|app| app.open_project_compass(root)),
             Self::Remote(remote) => {
                 remote.command(WireCommand::OpenProjectCompass(root.display().to_string()));
             }
@@ -713,7 +861,7 @@ impl Space {
     /// A press on All projects that's Compass's, not the layer's.
     pub fn use_compass_hit(&mut self, hit: crate::compass_view::Hit) {
         match self {
-            Self::Local(app) => app.use_compass_hit(hit),
+            Self::Local(app) => app.as_person(|app| app.use_compass_hit(hit)),
             Self::Remote(remote) => remote.compass_hit(hit),
         }
     }
@@ -721,7 +869,7 @@ impl Space {
     /// The pointer went where this workspace isn't drawn.
     pub fn unpoint(&mut self) {
         match self {
-            Self::Local(app) => app.unpoint(),
+            Self::Local(app) => app.as_person(|app| app.unpoint()),
             Self::Remote(remote) => remote.command(WireCommand::Unpoint),
         }
     }
@@ -729,7 +877,7 @@ impl Space {
     pub fn request_desktop_quit(&mut self, keep: bool) -> bool {
         match self {
             // The chord carries no token: a Stop is asked about here unless nothing would end.
-            Self::Local(app) => app.request_desktop_quit(keep, None),
+            Self::Local(app) => app.as_person(|app| app.request_desktop_quit(keep, None)),
             Self::Remote(remote) => {
                 remote.command(if keep {
                     WireCommand::KeepRunning
@@ -971,7 +1119,7 @@ impl Space {
     /// A kitty OSC 5113 message from the terminal.
     pub fn transfer_message(&mut self, body: &str) {
         match self {
-            Self::Local(app) => app.transfer_message(body),
+            Self::Local(app) => app.as_person(|app| app.transfer_message(body)),
             Self::Remote(remote) => remote.send(ClientMsg::Transfer(body.to_string())),
         }
     }
@@ -1002,7 +1150,7 @@ impl Space {
 
     pub fn clipboard_refused(&mut self) {
         match self {
-            Self::Local(app) => app.clipboard_refused(),
+            Self::Local(app) => app.as_person(|app| app.clipboard_refused()),
             Self::Remote(remote) => remote.answer_clipboard(None),
         }
     }
@@ -1010,14 +1158,14 @@ impl Space {
     /// Files copied on the terminal's machine, by their paths there.
     pub fn paste_copied_files(&mut self, paths: Vec<String>) {
         match self {
-            Self::Local(app) => app.paste_copied_files(paths),
+            Self::Local(app) => app.as_person(|app| app.paste_copied_files(paths)),
             Self::Remote(remote) => remote.send(ClientMsg::Paste(wire::Paste::Paths(paths))),
         }
     }
 
     pub fn paste_picture(&mut self, bytes: &[u8], mime: &str) {
         match self {
-            Self::Local(app) => app.paste_picture(bytes, mime),
+            Self::Local(app) => app.as_person(|app| app.paste_picture(bytes, mime)),
             Self::Remote(remote) => remote.paste_picture(bytes, mime),
         }
     }
@@ -1096,7 +1244,7 @@ impl Notice {
     fn button(&self) -> &'static str {
         match self {
             Self::Version { .. } => "Restart Workspace",
-            Self::Stopped(_) => "Restart",
+            Self::Stopped(_) => "Restart Workspace",
             Self::Connecting | Self::Starting => "",
         }
     }
@@ -1110,6 +1258,16 @@ struct NoticeButton {
     at: (u16, u16),
     across: u16,
     raise: f32,
+}
+
+/// The button that quits, at the bar's end while a notice stands (#158): its cell, its chip
+/// and line where the bar's items are placed by pixels, and where the bar's words end before
+/// it.
+#[derive(Clone, Copy)]
+struct NoticeQuit {
+    cell: Rect,
+    placed: Option<((f32, f32), f32)>,
+    words_end: Option<f32>,
 }
 
 /// What the window says of itself to a workspace's server: its bar and the layer.
@@ -1156,6 +1314,9 @@ impl Blink {
 /// last said of itself.
 pub struct Remote {
     conn: ClientConn,
+    /// What it last told the server of whether the person can see it, on this connection
+    /// (`ClientMsg::Covered`, #185).
+    covered_said: Option<bool>,
     /// Identical wheel events in this read of the terminal. Flushed before
     /// any other message and before the next poll, without a timer.
     wheel: Option<(MouseEvent, u8)>,
@@ -1191,6 +1352,16 @@ pub struct Remote {
     /// The summary's, as the window's own types.
     inbox: Vec<Waiting>,
     answerable: Vec<String>,
+    /// Each row's request, by its key, as the server sent it to a window that answers from
+    /// its list (#172).
+    asked: Vec<(String, crate::inbox::Asked)>,
+    /// The link to the server it's on, counted up at each reconnect (#172).
+    link: u64,
+    /// Rows' answers sent on this link whose outcome hasn't come, by the press's number.
+    pressed: Vec<u64>,
+    /// What came of them, and a lost link's word, for the window to show (`take_answer_notes`).
+    answer_notes: Vec<&'static str>,
+    next_press: u64,
     fresh: Vec<(String, bool)>,
     requests: VecDeque<WorkspaceRequest>,
     said: RefCell<Vec<String>>,
@@ -1204,6 +1375,8 @@ pub struct Remote {
     kept: Option<state::Kept>,
     /// The state route spoke something this window can't read: it connects again on frames.
     frames_only: bool,
+    /// A state window's status row's paint, in the grid it was last drawn into (#153).
+    foot_paint: Cell<(usize, usize)>,
     /// What came for the terminal.
     clipboard: Option<String>,
     terminal: Vec<String>,
@@ -1232,6 +1405,8 @@ pub struct Remote {
     notice: Option<Notice>,
     /// Where the notice's button was drawn, and how far it was raised.
     notice_button: Cell<Option<NoticeButton>>,
+    /// Whether the pointer is on Quit at the bar's end while a notice stands.
+    notice_quit_hover: bool,
     /// The server was started again once on its own after it stopped; a second stop asks.
     restarted: bool,
     /// The version the window said it differs from, said once.
@@ -1312,6 +1487,7 @@ impl Remote {
         );
         Remote {
             conn,
+            covered_said: None,
             wheel: None,
             unacked: None,
             frame_dialog: None,
@@ -1331,6 +1507,11 @@ impl Remote {
             desktop,
             inbox: Vec::new(),
             answerable: Vec::new(),
+            asked: Vec::new(),
+            link: 0,
+            pressed: Vec::new(),
+            answer_notes: Vec::new(),
+            next_press: 0,
             fresh: Vec::new(),
             requests: VecDeque::new(),
             said: RefCell::default(),
@@ -1344,6 +1525,7 @@ impl Remote {
             state: RefCell::new(None),
             kept: None,
             frames_only: false,
+            foot_paint: Cell::new((0, 0)),
             clipboard: None,
             terminal: Vec::new(),
             pointer: wire::Pointer::Default,
@@ -1366,6 +1548,7 @@ impl Remote {
             pending_files: Vec::new(),
             notice: None,
             notice_button: Cell::new(None),
+            notice_quit_hover: false,
             restarted: false,
             told_version: false,
             root,
@@ -1464,6 +1647,19 @@ impl Remote {
         Ok(remote)
     }
 
+    /// Tells the server whether the person can see this window, once each change (#185). A
+    /// server before 1.44, or one not yet welcoming, has no such word: nothing is said, nor
+    /// kept as said, so the next that knows it is told (codex-106 on a4eb92de).
+    fn say_covered(&mut self, covered: bool) {
+        if self.server_minor() < wire::COVERED_SINCE {
+            return;
+        }
+        if self.covered_said != Some(covered) {
+            self.covered_said = Some(covered);
+            let _ = self.conn.send(&ClientMsg::Covered(covered));
+        }
+    }
+
     fn flush_wheel(&mut self) {
         if let Some((mouse, steps)) = self.wheel.take() {
             // A window drawn from data scrolls itself, as it takes every other input.
@@ -1475,6 +1671,9 @@ impl Remote {
     }
 
     fn mouse(&mut self, mouse: MouseEvent) {
+        if self.foot_press(&mouse) {
+            return;
+        }
         if matches!(
             mouse.kind,
             MouseKind::ScrollUp
@@ -1599,6 +1798,11 @@ impl Remote {
                 state::Out::Clipboard(text) => self.clipboard = Some(text),
             }
         }
+    }
+
+    /// The protocol minor its server's welcome said: 0 before it has.
+    fn server_minor(&self) -> u16 {
+        self.welcome.as_ref().map_or(0, |welcome| welcome.minor)
     }
 
     fn command(&mut self, command: WireCommand) {
@@ -1762,9 +1966,21 @@ impl Remote {
                 state.window.theme = self.theme;
                 // Its status row's words keep clear of the workspace chips, as a frame's do.
                 state.window.chrome.room = self.chrome.room.get();
+                // Its foot has what the frame route's has (#153).
+                state.window.foot = self.foot();
                 // The window draws at its own size, which leaves the workspace bar its row.
                 let mut drawn = Grid::new(1, 1, self.theme.activity);
                 state.draw(&mut drawn, self.measure.as_ref());
+                // Where its status row's paint is once the pictures not held yet are gone.
+                let (from, to) = state.window.foot_paint();
+                let held = |paint: &cellix_render::Paint| match paint {
+                    cellix_render::Paint::Image { bitmap, .. } => {
+                        self.held.get(bitmap.id).is_some()
+                    }
+                    _ => true,
+                };
+                let kept = |end: usize| drawn.paint.iter().take(end).filter(|p| held(p)).count();
+                self.foot_paint.set((kept(from), kept(to)));
                 // Its pictures' pixels, sent once as bitmaps, as a frame's are.
                 self.held.fill(&mut drawn);
                 fit(&drawn, grid, self.theme.activity);
@@ -1787,6 +2003,11 @@ impl Remote {
             grid.clear_paint_in(area);
             grid.fill(area, self.theme.status);
             let (left, right) = self.chrome.room.get();
+            let quit = self.notice_quit();
+            let words_end = quit.map_or(grid.width().saturating_sub(right), |quit| {
+                cellix_components::foot::last(grid.width(), Some(quit.cell))
+                    .min(grid.width().saturating_sub(right))
+            });
             let status = match notice {
                 Notice::Version { .. } => "Restart required",
                 Notice::Stopped(_) => "Server stopped",
@@ -1798,16 +2019,166 @@ impl Remote {
                 y,
                 status,
                 self.theme.status,
-                grid.width().saturating_sub(right),
+                words_end,
             );
+            // What works with no server stands at the bar's end, where it stands on the live
+            // bar: Quit, as the Quit key does here; Restart is the notice's own (#158).
+            if let Some(quit) = quit {
+                let one_row = !self.chrome.own_row.get();
+                let look = (&self.theme, self.measure.as_ref(), one_row);
+                let hovered = self.notice_quit_hover;
+                crate::app::draw_quit(grid, quit.cell, hovered, look, quit.placed);
+            }
             self.draw_notice(grid, notice);
         }
     }
 
+    /// Quit at the bar's end while a notice stands, placed as the live bar places it: none
+    /// in Desktop, which has its own way to quit, nor where the window is too narrow (#158).
+    fn notice_quit(&self) -> Option<NoticeQuit> {
+        use cellix_components::foot;
+        if self.notice.is_none() || self.desktop {
+            return None;
+        }
+        let (width, height) = self.size();
+        let cell = foot::quit_cell((width, height))?;
+        let measure = self.measure.as_ref();
+        let ends = foot::Ends {
+            width,
+            last: foot::last(width, Some(cell)),
+            quit: true,
+            framed: false,
+            bell: (None, false),
+            compass: None,
+        };
+        let end = foot::place(measure, &ends);
+        let placed = end.and_then(|end| Some((end.quit?, end.line?)));
+        // The bar's one gap before its line, as before any of its items.
+        let gap = crate::measures::columns(crate::measures::STATUS_ITEM_GAP, measure);
+        let words_end = placed.zip(gap).map(|((_, line), gap)| line - gap);
+        Some(NoticeQuit {
+            cell,
+            placed,
+            words_end,
+        })
+    }
+
+    /// Whether a place is on Quit at the bar's end while a notice stands: its chip where it's
+    /// placed by pixels, else its cell.
+    fn on_notice_quit(&self, mouse: &MouseEvent) -> bool {
+        self.notice_quit().is_some_and(|quit| match quit.placed {
+            Some(((from, to), _)) => mouse.y == quit.cell.y && (from..to).contains(&mouse.fine_x),
+            None => quit.cell.contains(mouse.x, mouse.y),
+        })
+    }
+
     /// The bar's items the server drew, while they're drawn: a notice says what it says in
-    /// their place, so they take no room (321-server-stopped).
-    fn status_items(&self) -> Option<&wire::StatusItems> {
-        self.notice.is_none().then_some(&self.facts.status_items)
+    /// their place, so they take no room (321-server-stopped), but for Quit, which works with
+    /// no server (#158).
+    fn status_items(&self) -> Option<wire::StatusItems> {
+        if self.notice.is_some() {
+            let quit = self.notice_quit()?;
+            let (width, _) = self.size();
+            return Some(wire::StatusItems {
+                tail: Some(cellix_components::foot::last(width, Some(quit.cell))),
+                ..Default::default()
+            });
+        }
+        let state = self.state.borrow();
+        match state.as_ref().filter(|state| state.started()) {
+            // A state window places its own, as the frame route's App does (#153).
+            Some(state) => {
+                let spots = state.window.foot_spots();
+                Some(wire::StatusItems {
+                    workspaces: spots.workspaces,
+                    compass: spots.compass,
+                    bell: spots.bell,
+                    tail: spots.tail(),
+                    full: self.facts.status_items.full,
+                })
+            }
+            None => Some(self.facts.status_items.clone()),
+        }
+    }
+
+    /// Where a state window's words before the items at the bar's end stop, where they're
+    /// placed by pixels.
+    fn status_words_end(&self) -> Option<f32> {
+        if self.notice.is_some() {
+            return self.notice_quit()?.words_end;
+        }
+        let state = self.state.borrow();
+        let state = state.as_ref().filter(|state| state.started())?;
+        state.window.foot_spots().words_end()
+    }
+
+    /// What a state window's foot shows that the client knows: what waits, which the bell
+    /// counts, and whether it has Quit and the items of a framed window.
+    fn foot(&self) -> state::window::Foot {
+        let rows = self.listed();
+        let count = crate::inbox::count(&rows);
+        let showing = self.chrome.above.get();
+        state::window::Foot {
+            bell: cellix_components::foot::Bell {
+                digits: (count > 0).then(|| count.to_string()),
+                lit: crate::inbox::bell_colour(&rows, &self.theme),
+                showing: showing == Some(Tab::Notifications),
+            },
+            first: (rows.first()).map(|row| (row.item.title.clone(), row.place.clone(), row.here)),
+            quit: !self.desktop,
+            framed: !self.desktop,
+            desktop: self.desktop,
+            above: showing.map(tab_out),
+            bar_row: self.chrome.own_row.get(),
+        }
+    }
+
+    /// What waits, as the bar's layer lists it: every workspace's where the bar shares it,
+    /// else this one's own.
+    fn listed(&self) -> Vec<Listed> {
+        if let Some(shared) = &self.chrome.inbox_shared {
+            return shared.clone();
+        }
+        let place = self.root.file_name().map_or_else(
+            || self.root.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        let rows = (self.inbox.iter()).map(|item| Listed {
+            root: self.root.clone(),
+            place: place.clone(),
+            here: true,
+            answerable: self.answerable.contains(&item.key),
+            asked: (self.asked.iter())
+                .find(|(key, _)| *key == item.key)
+                .map(|(_, asked)| asked.clone())
+                .unwrap_or_default(),
+            item: item.clone(),
+        });
+        crate::inbox::sorted(rows.collect())
+    }
+
+    /// A press on a state window's foot that's the client's to act on: Workspaces and the
+    /// bell open the bar's layer, as a frame window's server asks it to, and Quit quits.
+    /// What else is there the window does itself.
+    fn foot_press(&mut self, mouse: &MouseEvent) -> bool {
+        use state::window::FootItem;
+        if mouse.kind != MouseKind::Left || !self.drawing_state() || self.notice.is_some() {
+            return false;
+        }
+        let item = (self.state.get_mut().as_ref())
+            .and_then(|state| state.window.foot_at(mouse.x, mouse.y));
+        match item {
+            Some(FootItem::Workspaces) => self
+                .requests
+                .push_back(WorkspaceRequest::Above(Tab::Workspaces)),
+            Some(FootItem::Bell) => self
+                .requests
+                .push_back(WorkspaceRequest::Above(Tab::Notifications)),
+            Some(FootItem::Quit) => self.run(Command::Quit),
+            _ => return false,
+        }
+        self.changed = true;
+        true
     }
 
     fn draw_frame(&self, grid: &mut Grid) {
@@ -1896,6 +2267,17 @@ impl Remote {
             self.quit = true;
             return;
         }
+        if let Event::Mouse(mouse) = event {
+            let on_quit = self.on_notice_quit(mouse);
+            if mouse.kind == MouseKind::Left && on_quit {
+                self.quit = true;
+                return;
+            }
+            if on_quit != self.notice_quit_hover {
+                self.notice_quit_hover = on_quit;
+                self.changed = true;
+            }
+        }
         if matches!(self.notice, Some(Notice::Connecting | Notice::Starting)) {
             return;
         }
@@ -1922,6 +2304,9 @@ impl Remote {
 
     #[cfg(unix)]
     fn reconnect(&mut self, replace: bool) {
+        self.link_lost();
+        // A new connection is covered until it's told otherwise.
+        self.covered_said = None;
         let root = self.root.clone();
         let runtime = self.runtime.clone();
         let state = if self.frames_only { 0 } else { state_offered() };
@@ -2013,6 +2398,11 @@ impl Remote {
                     })
                     .flatten();
                 fresh.frames_only = self.frames_only;
+                // Another link, counted as the last was lost (`link_lost`): nothing shown
+                // over the last answers over this one.
+                fresh.link = self.link;
+                fresh.next_press = self.next_press;
+                fresh.answer_notes = std::mem::take(&mut self.answer_notes);
                 *self = fresh;
                 if self.welcome.is_some() {
                     self.notice = Some(Notice::Connecting);
@@ -2030,7 +2420,9 @@ impl Remote {
                     }
                 }
             }
-            Err(e) => self.notice = Some(Notice::Stopped(e.to_string())),
+            Err(e) => {
+                self.notice = Some(Notice::Stopped(e.to_string()));
+            }
         }
         self.changed = true;
     }
@@ -2094,7 +2486,24 @@ impl Remote {
             self.restarted = true;
             self.reconnect(false);
         } else if crashed {
+            self.link_lost();
             self.notice = Some(Notice::Stopped("It stopped again".to_string()));
+            self.changed = true;
+        }
+    }
+
+    /// The link to the server is gone, whatever comes next: nothing shown over it answers over
+    /// another, and a row's answer sent on it that hasn't been heard of may or may not have
+    /// arrived. Said here, at once, never sent again, and never waiting for a link to come
+    /// back (codex-106 on 6aaa16f3, 7).
+    fn link_lost(&mut self) {
+        self.link += 1;
+        // Every offer goes with it: a row answers again only once a summary on a new link
+        // offers it (claude-1).
+        self.asked.clear();
+        self.answerable.clear();
+        if !std::mem::take(&mut self.pressed).is_empty() {
+            self.answer_notes.push(crate::above::ANSWER_UNCONFIRMED);
             self.changed = true;
         }
     }
@@ -2241,6 +2650,18 @@ impl Remote {
                 self.changed = true;
                 self.terminal.push(packet);
             }
+            // What came of a row's answer this window sent on this link (#172): said where it
+            // didn't answer; one not sent from here is another window's, and isn't.
+            ServerMsg::ListAnswered { press, outcome } => {
+                let before = self.pressed.len();
+                self.pressed.retain(|p| *p != press);
+                if self.pressed.len() < before
+                    && let Some(words) = crate::above::outcome_words(outcome)
+                {
+                    self.answer_notes.push(words);
+                    self.changed = true;
+                }
+            }
             ServerMsg::Workspace(ask) => {
                 if let Some(request) = request_in(ask) {
                     self.requests.push_back(request);
@@ -2291,7 +2712,13 @@ impl Remote {
                 self.bye = Some(reason);
                 // Quit's Stop, or asked to end: the workspace is gone from this window. One
                 // stepping down for a newer Cellix, or taken over, is reached again.
-                self.quit |= matches!(reason, wire::ByeReason::Stopped | wire::ByeReason::Shutdown);
+                let ends = matches!(reason, wire::ByeReason::Stopped | wire::ByeReason::Shutdown);
+                self.quit |= ends;
+                // Gone from this window before the next poll: what was pressed in it, unheard
+                // of, is said now (codex-106 on e5e830bc, 2).
+                if ends {
+                    self.link_lost();
+                }
                 self.changed = true;
             }
             ServerMsg::Browser { .. }
@@ -2358,6 +2785,21 @@ impl Remote {
         self.answerable = (summary.inbox.iter())
             .filter(|item| item.answerable && crate::above::LISTS_ANSWER)
             .map(|item| item.key.clone())
+            .collect();
+        // Only from a server that said it answers from a list, and for a numbered row
+        // (codex-106 on 6aaa16f3, 8).
+        let answers = self.server_minor() >= wire::LIST_ANSWERS_SINCE;
+        self.asked = (summary.inbox.iter())
+            .filter(|item| answers && item.occurrence != 0)
+            .filter(|item| item.allow_once || item.reject_once)
+            .map(|item| {
+                let asked = crate::inbox::Asked {
+                    words: item.words.clone(),
+                    allow_once: item.allow_once,
+                    reject_once: item.reject_once,
+                };
+                (item.key.clone(), asked)
+            })
             .collect();
         // The server can also receive Quit through a command inside its own palette.
         match summary.quit.result {
@@ -2506,6 +2948,7 @@ impl Remote {
                 // shows transcript usage. The window needs a row for its bar.
                 usage: None,
                 warn: false,
+                title: String::new(),
             })
             .collect()
     }
@@ -2779,6 +3222,10 @@ fn hello(
             files: false,
             state,
             acks_shown: true,
+            // Its layer keeps each button's time and answers from its list (#172).
+            list_answers: true,
+            // It says which of its workspaces the person sees (`Workspaces::show_seen`).
+            covers: true,
         },
     })
 }
@@ -2964,6 +3411,7 @@ fn target_out(target: &crate::inbox::Target) -> wire::InboxTarget {
 
 fn waiting_in(item: &wire::InboxItem, now: Instant) -> Option<Waiting> {
     Some(Waiting {
+        occurrence: item.occurrence,
         kind: kind_in(item.kind)?,
         key: item.key.clone(),
         title: item.title.clone(),
@@ -2989,6 +3437,12 @@ fn listed_out(row: &Listed, at: Instant, minor: u16) -> wire::InboxItem {
         folder: row.root.display().to_string(),
         place: row.place.clone(),
         here: row.here,
+        occurrence: item.occurrence,
+        // A shared row never carries a request to another server: only the window's own
+        // workspace answers it (#172, codex-106's 5).
+        words: Vec::new(),
+        allow_once: false,
+        reject_once: false,
     }
 }
 
@@ -3017,6 +3471,76 @@ mod tests {
         let remote = Remote::in_process(core.clone(), &display);
         OFFER_STATE.with(|offer| offer.set(false));
         (dir, core, Space::Remote(Box::new(remote.unwrap())))
+    }
+
+    /// A remote workspace's card names what its Stop would end as its server says it: a job
+    /// started there, and then a helper, each make it another card, so a press on the card
+    /// drawn before takes nothing. Its cut of the server's token is what a window in the
+    /// server's own process reads, so a token of another shape fails here rather than names
+    /// nothing (claude-1 on #107, 9).
+    #[cfg(unix)]
+    #[test]
+    fn a_remote_cards_stop_goes_by_what_its_server_says_it_would_end() {
+        use crate::above::CardRow;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let mut app = App::new(root.clone(), (80, 20));
+        // A lead of the folder's team, whose helper comes later.
+        app.team_member_for_test("lead", None);
+        let core = Rc::new(RefCell::new(crate::server::Core::new(app, None)));
+        let display = wire::Display {
+            cols: 80,
+            rows: 20,
+            ..wire::Display::default()
+        };
+        let remote = Remote::in_process(core.clone(), &display).unwrap();
+        let mut space = Space::Remote(Box::new(remote));
+        // The card once the window has heard what the server would end now.
+        let card_now = |space: &mut Space, step: &str| {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            loop {
+                space.poll();
+                let want = core.borrow_mut().stop_ends_for_client(0);
+                let card = space.above_card(0, true);
+                if card.stops.as_deref() == Some(want.as_str()) {
+                    return card;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "{step}: the card never named what its server would end, {want}: {:?}, from {:?}",
+                    card.stops,
+                    match space {
+                        Space::Remote(remote) => remote.summary.quit.stop.clone(),
+                        Space::Local(_) => None,
+                    }
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let drawn = card_now(&mut space, "at first");
+        let named = CardRow::of(&drawn);
+        assert!(named.in_cards(std::slice::from_ref(&drawn)).is_some());
+        let argv = ["sh", "-c", "sleep 60"].map(String::from);
+        (core.borrow_mut().app_mut()).start_session("job", &argv, &[], &root);
+        let after_job = card_now(&mut space, "after the job");
+        assert!(
+            named.in_cards(std::slice::from_ref(&after_job)).is_none(),
+            "a job came: the card drawn before takes no Stop"
+        );
+        let named = CardRow::of(&after_job);
+        (core.borrow_mut().app_mut()).team_member_for_test("reviewer", Some("lead"));
+        let after_helper = card_now(&mut space, "after the helper");
+        assert!(
+            (core.borrow().app().stop_set().iter()).any(|name| name == "reviewer"),
+            "the helper runs"
+        );
+        assert!(
+            named
+                .in_cards(std::slice::from_ref(&after_helper))
+                .is_none(),
+            "a helper came: the card drawn before takes no Stop"
+        );
+        core.borrow_mut().app_mut().stop_sessions();
     }
 
     fn drawn(space: &Space) -> String {
@@ -3191,6 +3715,124 @@ mod tests {
             assert!(Instant::now() < deadline, "no frame at the new size came");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+    }
+
+    /// A state window's foot has the frame route's items, and the client acts on those that
+    /// are its own: the bell and Workspaces open the bar's layer, as a frame window's server
+    /// asks it to, and Quit asks to quit (#153).
+    #[test]
+    fn a_state_windows_foot_opens_the_bars_layer_and_quits() {
+        let (_dir, _core, mut space) = state_window("one\ntwo\n");
+        until_drawn(&mut space, "two");
+        let window = |space: &Space| match space {
+            Space::Remote(remote) => {
+                let state = remote.state.borrow();
+                let window = &state.as_ref().unwrap().window;
+                (window.size.1 - 1, *window.foot_spots())
+            }
+            Space::Local(_) => unreachable!(),
+        };
+        let (y, spots) = window(&space);
+        let press = |space: &mut Space, (at, end): (u16, u16)| {
+            let x = (at + end) / 2;
+            space.handle(Event::Mouse(MouseEvent {
+                kind: MouseKind::Left,
+                x,
+                y,
+                fine_x: f32::from(x) + 0.5,
+                fine_y: f32::from(y) + 0.5,
+                mods: Default::default(),
+            }));
+        };
+        let bell = space
+            .status_bell()
+            .expect("the bell on a state window's foot");
+        let workspaces = (space.status_workspaces()).expect("Workspaces on a state window's foot");
+        assert!(
+            workspaces.1 <= bell.0,
+            "Workspaces {workspaces:?} before the bell {bell:?}"
+        );
+        assert_eq!(space.status_tail(), Some(workspaces.0));
+        press(&mut space, bell);
+        assert!(
+            matches!(
+                space.take_workspace_request(),
+                Some(WorkspaceRequest::Above(Tab::Notifications))
+            ),
+            "the bell opens what waits"
+        );
+        press(&mut space, workspaces);
+        assert!(matches!(
+            space.take_workspace_request(),
+            Some(WorkspaceRequest::Above(Tab::Workspaces))
+        ));
+        assert!(!space.asking());
+        let quit = spots.quit.expect("Quit on a state window's foot").1;
+        press(&mut space, quit);
+        assert!(space.asking(), "Quit asks the server to quit");
+    }
+
+    /// While the workspace's server is stopped, the bar offers what works with no server:
+    /// Quit, where it stands on the live bar, quitting this window as the Quit key does, with
+    /// Restart Workspace on the notice above it. Settings, which a server opens, isn't
+    /// offered; the machine's name keeps clear of Quit. On both routes: a state window's and a frame
+    /// window's (#158).
+    #[test]
+    fn a_stopped_servers_bar_offers_quit_and_not_settings() {
+        let check = |space: &mut Space, route: &str| {
+            let Space::Remote(remote) = space else {
+                unreachable!()
+            };
+            remote.notice = Some(Notice::Stopped("It stopped again".to_string()));
+            let (width, height) = remote.size();
+            let mut grid = Grid::new(width, height, remote.theme.activity);
+            remote.draw(&mut grid);
+            let foot = grid.row_text(height - 1);
+            assert!(foot.contains("Server stopped"), "{route}: {foot}");
+            assert!(foot.contains("Quit"), "{route}: no Quit in {foot:?}");
+            assert!(!grid.text().contains("Settings"), "{route}: {foot}");
+            // The same words for the same action as the version notice's (the tour's review).
+            assert!(grid.text().contains("Restart Workspace"), "{route}");
+            let cell = crate::app::quit_cell((width, height)).expect("room for Quit");
+            let tail = space
+                .status_tail()
+                .expect("Quit's place, which the name keeps clear of");
+            assert!(
+                tail <= cell.x,
+                "{route}: the items start at {tail}, Quit at {}",
+                cell.x
+            );
+            let x = cell.x + cell.w / 2;
+            let press = |kind| {
+                Event::Mouse(MouseEvent {
+                    kind,
+                    x,
+                    y: cell.y,
+                    fine_x: f32::from(x) + 0.5,
+                    fine_y: f32::from(cell.y) + 0.5,
+                    mods: Default::default(),
+                })
+            };
+            space.handle(press(MouseKind::Left));
+            let Space::Remote(remote) = space else {
+                unreachable!()
+            };
+            assert!(remote.quit, "{route}: a press on Quit quits the window");
+        };
+
+        let (_dir, _core, mut space) = state_window("one\ntwo\n");
+        until_drawn(&mut space, "two");
+        check(&mut space, "state");
+
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, client) = wire::Pipe::pair();
+        let display = wire::Display {
+            cols: 120,
+            rows: 32,
+            ..Default::default()
+        };
+        let remote = Remote::over(client, dir.path().to_owned(), display, None);
+        check(&mut Space::Remote(Box::new(remote)), "frames");
     }
 
     #[test]
@@ -3414,6 +4056,41 @@ mod tests {
         assert!(!carried(22, 16), "to a server before 1.22");
     }
 
+    /// A window says whether it's covered only to a server from 1.44, once it has welcomed
+    /// it, and keeps as said only what it sent: a server before, or none yet, is told nothing,
+    /// and the next that knows the word is (#185, codex-106 on a4eb92de).
+    #[test]
+    fn covered_is_said_only_to_a_server_from_1_44() {
+        let (_dir, mut server, mut space) = terminal_link();
+        let Space::Remote(remote) = &mut space else {
+            unreachable!()
+        };
+        let welcome = |minor: u16| wire::Welcome {
+            major: wire::MAJOR,
+            minor,
+            version: env!("CARGO_PKG_VERSION").into(),
+            runtime: "b".repeat(32),
+            view: 2,
+            folder: String::new(),
+        };
+        remote.welcome = None;
+        remote.say_covered(true);
+        remote.welcome = Some(welcome(wire::COVERED_SINCE - 1));
+        remote.say_covered(true);
+        assert_eq!(remote.covered_said, None, "nothing kept as said");
+        remote.welcome = Some(welcome(wire::COVERED_SINCE));
+        remote.say_covered(true);
+        remote.say_covered(true);
+        assert_eq!(remote.covered_said, Some(true));
+        let mut said = Vec::new();
+        while let Some(msg) = server.try_recv() {
+            if let ClientMsg::Covered(covered) = msg {
+                said.push(covered);
+            }
+        }
+        assert_eq!(said, [true], "once, and only to the server that knows it");
+    }
+
     fn terminal_link() -> (tempfile::TempDir, wire::ServerConn, Space) {
         let dir = tempfile::tempdir().unwrap();
         let (mut server, client) = wire::Pipe::pair();
@@ -3433,6 +4110,184 @@ mod tests {
         assert!(matches!(server.try_recv(), Some(ClientMsg::Chrome(_))));
         assert!(!space.poll());
         (dir, server, space)
+    }
+
+    /// A row's answer goes to the server with what its row was drawn from; what came of it is
+    /// given to the window that pressed, and another window's isn't; a link lost before it came
+    /// is told of at once, even where nothing reconnects, never sends it again, and starts every
+    /// button over (#172; codex-106 on 6aaa16f3, 6 and 7).
+    #[test]
+    #[cfg(unix)]
+    fn a_rows_answer_says_what_came_of_it_and_a_lost_link_says_it_cant_be_confirmed() {
+        // The on state, which 0.40 ships off (`ROW_ALLOWS`).
+        let _on = crate::app::RowAllows::set(true);
+        use wire::ListOutcome;
+        let (_dir, mut server, mut space) = terminal_link();
+        let drew = crate::above::Answering {
+            allow: true,
+            shown: 7,
+            whole: true,
+        };
+        offer(&mut space, "ask:a\u{1f}1");
+        space.answer_shown("ask:a\u{1f}1", 5, drew, 400);
+        let Some(ClientMsg::Command(WireCommand::AnswerShown {
+            press,
+            key,
+            occurrence,
+            allow,
+            shown,
+            ms,
+            whole,
+        })) = server.try_recv()
+        else {
+            panic!("no answer sent")
+        };
+        assert_eq!(
+            (key.as_str(), occurrence, allow, shown, ms, whole),
+            ("ask:a\u{1f}1", 5, true, 7, 400, true)
+        );
+        let outcome = |press| ServerMsg::ListAnswered {
+            press,
+            outcome: ListOutcome::Changed,
+        };
+        server.send(&outcome(press + 50)).unwrap();
+        server.send(&outcome(press)).unwrap();
+        space.poll();
+        space.poll();
+        // For the window that pressed to show: never a word sent to the server's bar.
+        assert_eq!(space.take_answer_notes(), [crate::above::CHANGED]);
+        while let Some(msg) = server.try_recv() {
+            assert!(
+                !matches!(msg, ClientMsg::Command(WireCommand::Say(_))),
+                "{msg:?}"
+            );
+        }
+        // Pressed again, and the server stops for the second time: nothing reconnects, and the
+        // press is told of at once, never sent again.
+        offer(&mut space, "ask:a\u{1f}1");
+        space.answer_shown("ask:a\u{1f}1", 5, drew, 400);
+        let Space::Remote(remote) = &mut space else {
+            unreachable!()
+        };
+        let link = remote.link;
+        remote.restarted = true;
+        drop(server);
+        space.poll();
+        assert_eq!(
+            space.take_answer_notes(),
+            [crate::above::ANSWER_UNCONFIRMED]
+        );
+        let Space::Remote(remote) = &space else {
+            unreachable!()
+        };
+        assert!(matches!(remote.notice, Some(Notice::Stopped(_))));
+        assert_eq!(remote.link, link + 1, "every button starts over");
+        assert!(remote.pressed.is_empty(), "never sent again");
+        // Every offer went with the link: the row offers nothing, and a press on a button
+        // drawn before answers nothing and says so (codex-106 on e5e830bc, 2).
+        assert_eq!(space.asked("ask:a\u{1f}1"), crate::inbox::Asked::default());
+        assert_eq!(
+            space.answer_shown("ask:a\u{1f}1", 5, drew, 400),
+            Some(crate::above::CHANGED)
+        );
+        let Space::Remote(remote) = &space else {
+            unreachable!()
+        };
+        assert!(remote.pressed.is_empty(), "nothing sent on a dead link");
+    }
+
+    /// What a server's last summary offered on a row, as a test's server would send it.
+    fn offer(space: &mut Space, key: &str) {
+        let Space::Remote(remote) = space else {
+            unreachable!()
+        };
+        let asked = crate::inbox::Asked {
+            words: vec!["Fake asks to run a command".into(), "make clean".into()],
+            allow_once: true,
+            reject_once: true,
+        };
+        remote.asked = vec![(key.to_string(), asked)];
+    }
+
+    /// A press on a link that hasn't come up yet goes nowhere and says so, and a press unheard
+    /// of when the server says goodbye for good, which takes its workspace from the window
+    /// before the next poll, is told of as the goodbye comes (codex-106 on e5e830bc, 2).
+    #[test]
+    fn a_press_after_a_lost_link_or_before_a_goodbye_is_told_of() {
+        let (_dir, mut server, mut space) = terminal_link();
+        let drew = crate::above::Answering {
+            allow: false,
+            shown: 7,
+            whole: true,
+        };
+        offer(&mut space, "ask:a\u{1f}1");
+        assert_eq!(space.answer_shown("ask:a\u{1f}1", 5, drew, 400), None);
+        assert!(matches!(
+            server.try_recv(),
+            Some(ClientMsg::Command(WireCommand::AnswerShown { .. }))
+        ));
+        server
+            .send(&ServerMsg::Bye {
+                reason: wire::ByeReason::Stopped,
+            })
+            .unwrap();
+        space.poll();
+        assert_eq!(
+            space.take_answer_notes(),
+            [crate::above::ANSWER_UNCONFIRMED]
+        );
+        assert_eq!(space.asked("ask:a\u{1f}1"), crate::inbox::Asked::default());
+        // Offered again on a link that's connecting: still nothing goes. Only Unix reconnects.
+        #[cfg(unix)]
+        {
+            offer(&mut space, "ask:a\u{1f}1");
+            let Space::Remote(remote) = &mut space else {
+                unreachable!()
+            };
+            let (_send, receive) = std::sync::mpsc::channel();
+            remote.connecting = Some(receive);
+            assert_eq!(
+                space.answer_shown("ask:a\u{1f}1", 5, drew, 400),
+                Some(crate::above::CHANGED)
+            );
+            assert!(server.try_recv().is_none(), "nothing sent");
+        }
+    }
+
+    /// A window with the row's Allow switched off sends no Allow, whatever its server, one of
+    /// the same minor with it on, offered; its Deny goes with what the row was drawn from, as
+    /// the server sent it, so the server takes it (claude-1; codex-106 on a2c1443f, 1).
+    #[test]
+    fn a_window_switched_off_sends_no_allow_and_its_deny_keeps_the_servers_words() {
+        let (_dir, mut server, mut space) = terminal_link();
+        offer(&mut space, "ask:a\u{1f}1");
+        let asked = space.asked("ask:a\u{1f}1");
+        assert!(
+            asked.allow_once && !asked.words.is_empty(),
+            "the server offers Allow"
+        );
+        let _off = crate::app::RowAllows::set(false);
+        let drew = |allow| crate::above::Answering {
+            allow,
+            shown: asked.shown(),
+            whole: true,
+        };
+        assert_eq!(
+            space.answer_shown("ask:a\u{1f}1", 5, drew(true), 400),
+            Some(crate::above::NOT_WHOLE)
+        );
+        assert!(server.try_recv().is_none(), "no Allow sent");
+        assert_eq!(
+            space.answer_shown("ask:a\u{1f}1", 5, drew(false), 400),
+            None
+        );
+        let Some(ClientMsg::Command(WireCommand::AnswerShown { allow, shown, .. })) =
+            server.try_recv()
+        else {
+            panic!("Deny sent")
+        };
+        assert!(!allow);
+        assert_eq!(shown, asked.shown(), "what the server sent, words and all");
     }
 
     /// A snapshot holding something this window can't read is asked for again, and the
@@ -3746,6 +4601,7 @@ mod tests {
     fn aging_a_notification_does_not_send_an_idle_window_back_to_the_server() {
         let (dir, mut server, mut window) = terminal_link();
         let item = Waiting {
+            occurrence: 0,
             kind: crate::inbox::Kind::TestFailed,
             key: "test".into(),
             title: "Test failed".into(),
@@ -3759,6 +4615,7 @@ mod tests {
             root: dir.path().to_owned(),
             here: true,
             answerable: false,
+            asked: Default::default(),
         };
         window.set_inbox_shared(Some(vec![row.clone()]));
         window.poll();
@@ -3788,6 +4645,7 @@ mod tests {
             let (dir, mut server, mut window) = terminal_link();
             let row = Listed {
                 item: Waiting {
+                    occurrence: 0,
                     kind: crate::inbox::Kind::Question,
                     key: "ask".into(),
                     title: "Codex asks: which table first?".into(),
@@ -3799,6 +4657,7 @@ mod tests {
                 root: dir.path().to_owned(),
                 here: false,
                 answerable: false,
+                asked: Default::default(),
             };
             window.set_inbox_shared(Some(vec![row]));
             window.poll();
@@ -4030,17 +4889,19 @@ mod tests {
         assert_eq!(space.status_tail(), Some(26));
         assert!(space.transfer_waiting());
         // Stopped, the bar says so in place of its items, which take no room: the machine's
-        // name stood 341 px from the edge where they had been (321-server-stopped).
+        // name stood 341 px from the edge where they had been (321-server-stopped). Quit
+        // alone stays, which works with no server, and the name ends before it (#158).
         if let Space::Remote(remote) = &mut space {
             remote.notice = Some(Notice::Stopped("It stopped again".to_string()));
         }
+        let quit = crate::app::quit_cell(space.size()).expect("room for Quit");
         assert_eq!(
             (
                 space.status_workspaces(),
                 space.status_bell(),
                 space.status_tail()
             ),
-            (None, None, None)
+            (None, None, Some(quit.x - crate::app::QUIT_LEAD))
         );
         assert_eq!(
             (space.status_compass(), space.status_full_room()),

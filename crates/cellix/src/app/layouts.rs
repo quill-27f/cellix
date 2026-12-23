@@ -438,6 +438,11 @@ impl App {
             MenuItem::new("Open Transcript", MenuAction::Transcript(tab))
                 .when(self.agent_word(i).is_some()),
             MenuItem::new("Rename…", MenuAction::RenameSession(tab)),
+            // Its tab goes and it runs on, its row in Agents bringing it back (#199).
+            MenuItem::new("Send to Background", MenuAction::SendToBackground(tab))
+                .when(!self.dock.sessions[i].exited && self.dock.sessions[i].called().is_some()),
+            MenuItem::new("Stop…", MenuAction::StopSession(tab))
+                .when(!self.dock.sessions[i].exited),
         ];
         // An agent on another machine keeps its transcript there: nothing here to open.
         if self.away_at(i).is_some() {

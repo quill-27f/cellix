@@ -2,6 +2,7 @@
 //! workspace of its own, with an agent started in it; and taking one away again. Kept apart
 //! from `app.rs`, which reaches here through a handful of calls.
 
+use super::agent_branch::Large;
 use super::*;
 use cellix_review::unkept::{self, Unkept};
 
@@ -41,8 +42,12 @@ pub(super) enum WorktreeChoice {
     Remove(PathBuf, Unkept),
     /// Take it away, changes and all: asked a second time.
     RemoveAnyway(PathBuf, Unkept),
-    /// Merge an agent's work from its worktree here though it conflicts, to resolve.
-    MergeThrough(PathBuf),
+    /// Merge an agent's work from its worktree here though it conflicts, to resolve, with its
+    /// new files too large for Review as they were when asked, or without them (#203).
+    MergeThrough(PathBuf, Unkept, bool),
+    /// Merge an agent's work with its new files too large for Review, or leaving them in its
+    /// worktree, as they were when asked (#203).
+    MergeLarge(PathBuf, Unkept, bool),
     /// Throw an agent's worktree and its branch away.
     Discard(PathBuf, Unkept),
 }
@@ -57,11 +62,16 @@ pub(super) const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs
 /// doesn't keep, which go for good with the folder and that Review never showed, a line each,
 /// largest first (#194). Empty where there are none.
 pub(super) fn not_kept(unkept: &Unkept) -> String {
+    listed(unkept, "Git can't bring these back:")
+}
+
+/// `unkept`'s files under `heading`, an empty row before the list and after it, its items
+/// indented under the heading, a line each, largest first. Empty where there are none.
+pub(super) fn listed(unkept: &Unkept, heading: &str) -> String {
     if unkept.outside.is_empty() {
         return String::new();
     }
-    // An empty row before the list and after it, its items indented under their heading.
-    let mut said = "\n\nGit can't bring these back:".to_string();
+    let mut said = format!("\n\n{heading}");
     for line in unkept.outside_lines(NOT_KEPT_NAMED) {
         said.push_str("\n  ");
         said.push_str(&line);
@@ -359,7 +369,7 @@ impl App {
         let after = f32::from(left) + self.view.measure.width(title, bold) + 1.0;
         grid.label_at(after, end + 1, area.y + TITLE_ROW, &from, dim, right, 90);
         let (line, field) = self.worktree_field(form);
-        input(grid, line, &field, &*self.view.measure, theme);
+        crate::palette::input(grid, line, &field, &*self.view.measure, theme);
         let room = f32::from(right.saturating_sub(left));
         let note_font = Font {
             size: 90,
@@ -498,7 +508,12 @@ impl App {
         let (path, seen, force) = match choice {
             WorktreeChoice::Remove(path, seen) => (path, seen, false),
             WorktreeChoice::RemoveAnyway(path, seen) => (path, seen, true),
-            WorktreeChoice::MergeThrough(_) => return self.merge_branch_work(true),
+            WorktreeChoice::MergeThrough(_, seen, with) => {
+                return self.merge_branch_work(true, Large::Answered { seen, with });
+            }
+            WorktreeChoice::MergeLarge(_, seen, with) => {
+                return self.merge_branch_work(false, Large::Answered { seen, with });
+            }
             WorktreeChoice::Discard(path, seen) => return self.discard_branch_work(&path, seen),
         };
 
@@ -768,7 +783,15 @@ mod tests {
             app.run(Command::Quit);
             let grid = screen(&app);
             let (words, buttons) = (row_of(&grid, "lost if you"), row_of(&grid, "Cancel"));
-            assert_eq!(buttons, words + 1 + gap, "airy: {airy}\n{}", grid.text());
+            // With room, a row more, which the buttons are raised half way up and the frame
+            // ends half way down, for half a row more over them (#190).
+            let spare = u16::from(airy);
+            assert_eq!(
+                buttons,
+                words + 1 + gap + spare,
+                "airy: {airy}\n{}",
+                grid.text()
+            );
             if airy {
                 let Some(confirm) = &app.asking else {
                     panic!("the dialog");
@@ -779,7 +802,11 @@ mod tests {
                 let air = dialog_air(&app, &grid, area, ("Save changes", "Cancel"), last);
                 assert!((air.0 - air.1).abs() <= 2.0, "{air:?}");
                 assert!((air.0 - 34.0).abs() <= 6.0, "about its sides' 34: {air:?}");
-                assert!((air.2 - measures::DIALOG_GAP).abs() <= 2.0, "{air:?}");
+                let half = 50.0 / 2.0;
+                assert!(
+                    (air.2 - measures::DIALOG_GAP - half).abs() <= 2.0,
+                    "{air:?}"
+                );
                 // A press on the raised button lands on it.
                 let (_, raise) =
                     measures::dialog_lifts(measures::DialogLast::Words, &*app.view.measure);

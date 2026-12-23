@@ -15054,7 +15054,7 @@
   {
     "id": "ports-list",
     "milestone": 17,
-    "title": "The Ports tab lists the ports the workspace's programs listen on and the ports a window forwards, each with Open in browser and Stop forwarding, and says Open and Stop where the pane is narrow",
+    "title": "The Ports tab lists the ports the workspace's programs listen on and the ports a window forwards, each with its address to open and, where forwarded, a stop square",
     "test": "a_forwarded_port_shows_where_and_can_be_stopped",
     "passes": true
   },
@@ -16867,8 +16867,8 @@
   {
     "id": "layer-notifications-offer-open-not-allow",
     "milestone": 17,
-    "title": "The terminal's Notifications offers Go to Tab, not Allow or Deny, on an agent's permission",
-    "test": "an_acp_row_on_the_layer_offers_open_not_allow",
+    "title": "The terminal's Notifications offers Deny and Go to Tab, never Allow, on an agent's edit",
+    "test": "an_acp_edit_row_on_the_layer_offers_deny_and_open_not_allow",
     "passes": true
   },
   {
@@ -18055,6 +18055,1761 @@
     "milestone": 17,
     "title": "Undo after Discard puts nothing back over a change made since (#138)",
     "test": "undoing_a_discard_never_erases_a_change_made_since",
+    "passes": true
+  },
+  {
+    "id": "harness-role-linked-whoever-starts",
+    "milestone": 22,
+    "title": "A harness role an agent starts with --role is that role on Team's row, its Open and Give, two of one role both shown (#198)",
+    "test": "a_role_the_lead_starts_is_that_role_on_the_page_open_and_in_give",
+    "passes": true
+  },
+  {
+    "id": "harness-role-told-and-said-after",
+    "milestone": 22,
+    "title": "An agent started without --role is told the harness's roles on that call, and cellix agent role links it after (#198)",
+    "test": "an_agent_started_without_its_role_is_told_the_roles_and_can_say_it_after",
+    "passes": true
+  },
+  {
+    "id": "harness-role-is-no-right",
+    "milestone": 22,
+    "title": "No agent can be named the lead's role, and a record that names it gives no lead's part (#198)",
+    "test": "naming_the_leads_role_gives_an_agent_none_of_the_leads_part",
+    "passes": true
+  },
+  {
+    "id": "harness-role-told-to-old-lead",
+    "milestone": 22,
+    "title": "A lead approved before #198 is told to start roles by name on its next start, with its file left as approval wrote it (#198)",
+    "test": "a_lead_approved_before_is_told_to_start_roles_by_their_name",
+    "passes": true
+  },
+  {
+    "id": "harness-role-kept-beside-host",
+    "milestone": 22,
+    "title": "A role linked after an agent starts is kept beside its host, outlasts the start's and goes aside with its notes (#198)",
+    "test": "a_role_linked_later_outlasts_the_start_and_goes_aside_with_the_notes",
+    "passes": true
+  },
+  {
+    "id": "harness-role-kept-after-restart",
+    "milestone": 22,
+    "title": "A role linked to an agent is kept beside its host, so the folder's next server lists the agent with it after a restart (#198)",
+    "test": "a_linked_role_outlasts_the_folders_broker",
+    "passes": true
+  },
+  {
+    "id": "harness-role-linked-from-page",
+    "milestone": 22,
+    "title": "Manage harness's Link an agent… links a running agent to a harness role nobody is, moving it from another, and Unlink takes it off (#198)",
+    "test": "link_an_agent_names_a_roles_agent_from_the_page_and_unlink_takes_it_off",
+    "passes": true
+  },
+  {
+    "id": "dismiss-lets-go-only-of-the-turn-shown",
+    "milestone": 17,
+    "title": "A notification's × lets go only of the turn the window showed: the same agent finishing again in the same words since stays, and the row says it changed (#107, 8)",
+    "test": "a_dismiss_lets_go_only_of_the_turn_the_window_showed",
+    "passes": true
+  },
+  {
+    "id": "clear-finished-lets-go-only-of-what-was-shown",
+    "milestone": 17,
+    "title": "Clear finished lets go only of the finished turns the window showed and says how many it left (#107, 8)",
+    "test": "clear_finished_lets_go_only_of_what_the_window_showed",
+    "passes": true
+  },
+  {
+    "id": "server-dismiss-and-clear-by-occurrence",
+    "milestone": 17,
+    "title": "A server lets go of a window's dismissed or cleared notifications only where key and occurrence are what it showed (#107, 8)",
+    "test": "a_windows_dismiss_and_clear_let_go_only_of_what_it_showed",
+    "passes": true
+  },
+  {
+    "id": "older-window-dismiss-does-nothing-and-says-why",
+    "milestone": 17,
+    "title": "An older window's Dismiss or Clear finished, by key alone, does nothing and the status bar says to reopen it (#107, 8)",
+    "test": "an_older_windows_dismiss_or_clear_does_nothing_and_says_why",
+    "passes": true
+  },
+  {
+    "id": "desktop-notifications-let-go-only-of-the-turn-shown",
+    "milestone": 17,
+    "title": "Desktop's Notifications page lets go only of the turn it showed, for × and Clear finished (#107, 8)",
+    "test": "desktops_notifications_let_go_only_of_the_turn_shown",
+    "passes": true
+  },
+  {
+    "id": "desktop-page-foreign-row-acts-on-nothing-here",
+    "milestone": 17,
+    "title": "On Desktop's Notifications, another workspace's row takes no press in this one and names its workspace (#172)",
+    "test": "another_workspaces_row_on_desktops_page_acts_on_nothing_here",
+    "passes": true
+  },
+  {
+    "id": "request-shown-whole",
+    "milestone": 17,
+    "title": "A request drawn for Allow shows all of itself, hidden characters as escapes, or says it doesn't (#172, #185)",
+    "test": "what_would_hide_is_drawn_as_an_escape",
+    "passes": true
+  },
+  {
+    "id": "list-answer-checked-at-owner",
+    "milestone": 17,
+    "title": "A row's Allow or Deny is checked at the request's owner, against a renewed occurrence and the words shown, and answered there (#172)",
+    "test": "allow_on_a_row_whose_command_changed_under_the_same_title_is_refused",
+    "passes": true
+  },
+  {
+    "id": "list-answer-from-the-layer",
+    "milestone": 17,
+    "title": "The terminal's Notifications layer answers a request with Allow and Deny beside Go to Tab, each taken once it has stood 300 ms in front, Allow only on a request shown whole (#172)",
+    "test": "an_acp_command_row_on_the_layer_answers_once_its_button_has_stood",
+    "passes": true
+  },
+  {
+    "id": "acp-card-answers-the-request-as-drawn",
+    "milestone": 17,
+    "title": "An ACP agent's card answers the request as it was drawn: an update to what an answer would allow between the draw and the press refuses Allow, and the ask is its tool call as announced and updated (#172, codex-106's 2)",
+    "test": "an_acp_cards_allow_drawn_before_an_update_answers_nothing",
+    "passes": true
+  },
+  {
+    "id": "list-row-grants-only-what-it-says",
+    "milestone": 17,
+    "title": "A row's Allow grants only a request its words give word for word, with both its lines in view and nothing over it; anything else takes Deny and Go to Tab (#172, codex-106's 1, 3, 4, 5, 8)",
+    "test": "a_rows_words_are_the_command_as_given_or_none",
+    "passes": true
+  },
+  {
+    "id": "list-answer-outcome-where-pressed",
+    "milestone": 17,
+    "title": "What came of a row's answer, and a link lost before it came, is shown in the layer the person pressed in, whichever workspace answered, and at once (#172, codex-106's 6 and 7)",
+    "test": "what_came_of_an_answer_shows_where_it_was_pressed",
+    "passes": true
+  },
+  {
+    "id": "whole-reads-back-from-a-real-grid",
+    "milestone": 17,
+    "title": "What a row or a card calls whole is what a real grid gives back: a grapheme that doesn't come back as itself is drawn as its escapes, and a line that still doesn't read back takes no Allow (#172, #185, codex-106 on e5e830bc, 1)",
+    "test": "every_unseen_character_reads_back_from_a_real_grid_or_isnt_whole",
+    "passes": true
+  },
+  {
+    "id": "row-allow-one-switch",
+    "milestone": 17,
+    "title": "A list row's Allow is one switch: off, every row offers Deny and Go to Tab and names no request (#172, claude-1)",
+    "test": "a_rows_allow_switched_off_leaves_deny_and_go_to_tab",
+    "passes": true
+  },
+  {
+    "id": "list-offers-go-with-the-link",
+    "milestone": 17,
+    "title": "A lost link drops every row's offer at once and a press after it answers nothing; a goodbye that ends a workspace tells of what was pressed in it (#172, codex-106 on e5e830bc, 2)",
+    "test": "a_press_after_a_lost_link_or_before_a_goodbye_is_told_of",
+    "passes": true
+  },
+  {
+    "id": "list-outcome-where-nothing-scrolls",
+    "milestone": 17,
+    "title": "What came of a row's answer stands in the layer's fixed part, under the tabs, scrolled or not, and an answer that couldn't be confirmed isn't hidden by a later refusal (#172, codex-106 on e5e830bc, 3)",
+    "test": "what_came_of_an_answer_stands_where_nothing_scrolls",
+    "passes": true
+  },
+  {
+    "id": "row-allow-switch-holds-on-both-ends",
+    "milestone": 17,
+    "title": "The row's Allow switched off holds on both ends: an owner offers no list Allow and refuses one from any window, and a window draws and sends none whatever its server offers, its Deny keeping the server's words (#172, codex-106 on a2c1443f, 1; claude-1)",
+    "test": "a_window_switched_off_draws_no_request_and_no_allow_from_a_server_with_it_on",
+    "passes": true
+  },
+  {
+    "id": "narrow-layer-keeps-the-warning",
+    "milestone": 17,
+    "title": "A narrow Notifications keeps what came of an answer before Clear finished and its title, in fewer words where it must, and no row moves (#172, codex-106 on a2c1443f, 3)",
+    "test": "a_narrow_layer_keeps_the_warning_before_its_title_and_buttons",
+    "passes": true
+  },
+  {
+    "id": "card-stop-too-soon-said-on-the-bar",
+    "milestone": 17,
+    "title": "A workspace card's Stop pressed too soon says so on the bar, as before, not in Notifications' title (#172, codex-106 on a2c1443f, 4)",
+    "test": "a_cards_stop_pressed_too_soon_is_said_on_the_bar",
+    "passes": true
+  },
+  {
+    "id": "unexpected-content-takes-no-allow",
+    "milestone": 17,
+    "title": "A tool call's content in a shape not known, a diff not in a list or an item of a type not known, is kept as what it would do: no row's Allow, and an update with it renews the ask (#172, #185, codex-106 on 155d8805)",
+    "test": "a_diff_sent_alone_after_the_row_stood_takes_its_allow",
+    "passes": true
+  },
+  {
+    "id": "list-allow-off-in-0-40",
+    "milestone": 17,
+    "title": "0.40 ships the row's Allow off: Deny and Go to Tab from Notifications, Allow on the card; an owner offers and takes no list Allow, and the real binary's row shows neither Allow nor the command (#172, claude-1)",
+    "test": "the_shipped_build_offers_and_takes_no_list_allow",
+    "passes": true
+  },
+  {
+    "id": "pointed-row-band-on-its-rows",
+    "milestone": 17,
+    "title": "A pointed Notifications row's band stands on its own two rows, starting 2 to 3.5 px under its row's top at 56 px rows, so the group heading and its pill over a first row keep 8 px (it reached 0.12 of a row above; #172's tour scenes, ui-expert, claude-1)",
+    "test": "a_pointed_rows_band_stands_on_its_own_two_rows",
+    "passes": true
+  },
+  {
+    "id": "row-says-allow-is-on-its-card",
+    "milestone": 17,
+    "title": "While no row may Allow (0.40), a Notifications row that asks says 'Allow it on its card' on its second line, and a request's badge says ASKS, not APPROVE; other rows, and every row with Allow on, keep what they had (#172, claude-1 on ui-expert's review)",
+    "test": "a_row_that_asks_says_where_its_allow_is_while_the_list_has_none",
+    "passes": true
+  },
+  {
+    "id": "row-second-line-reads-on-its-band",
+    "milestone": 17,
+    "title": "A Notifications row's dim second line, 'Allow it on its card' or a detail, reads at 4.5 to 1 on the band under the pointer in both themes (light stood 4.15; ui-expert on #172's retaken scenes); the band starts 2.8 px under its row, so the 'you are here' pill stands 8 px off it (claude-1)",
+    "test": "a_rows_second_line_reads_on_the_band_under_the_pointer",
+    "passes": true
+  },
+  {
+    "id": "acp-card-shows-what-will-run",
+    "milestone": 17,
+    "title": "An ACP card asking to run a command shows the command that will run, under a heading by kind with the agent's title as its claim, and Allow approves that (#185; 0.39.2's card showed the title alone)",
+    "test": "an_acp_card_shows_the_command_that_will_run_and_allow_approves_that",
+    "passes": true
+  },
+  {
+    "id": "acp-card-tab-shown-and-allowed",
+    "milestone": 17,
+    "title": "A command with a tab inside shows it as ⇥ on an ACP card and takes Allow (#185)",
+    "test": "an_acp_command_with_a_tab_inside_shows_it_and_takes_allow",
+    "passes": true
+  },
+  {
+    "id": "acp-card-says-when-nothing-raw",
+    "milestone": 17,
+    "title": "A command asked with nothing raw shows its title and says the agent didn't say exactly what it will run (#185)",
+    "test": "a_command_ask_with_nothing_raw_says_it_didnt_say_what_will_run",
+    "passes": true
+  },
+  {
+    "id": "acp-card-allow-waits-for-every-row",
+    "milestone": 17,
+    "title": "A long command shows five rows and Show all, and Allow allows nothing until every row has stood in view; a press opens the well at the first unread (#185)",
+    "test": "a_long_command_allows_nothing_until_every_row_has_stood_in_view",
+    "passes": true
+  },
+  {
+    "id": "acp-card-rows-scrolled-past-unread",
+    "milestone": 17,
+    "title": "Rows scrolled past without standing in view stay unread, and Allow then shows the first of them (#185)",
+    "test": "rows_scrolled_past_unread_are_still_unread",
+    "passes": true
+  },
+  {
+    "id": "acp-card-changed-command-read-again",
+    "milestone": 17,
+    "title": "A command changed after it was read is read again before Allow (#185)",
+    "test": "a_command_changed_after_it_was_read_is_read_again",
+    "passes": true
+  },
+  {
+    "id": "acp-card-deny-with-rows-unread",
+    "milestone": 17,
+    "title": "Deny answers an ACP card with rows unread (#185)",
+    "test": "deny_answers_a_card_with_rows_unread",
+    "passes": true
+  },
+  {
+    "id": "acp-card-at-80-by-24",
+    "milestone": 17,
+    "title": "At 80x24 an ACP card keeps its buttons and shows the command, its claim and gap giving way first (#185)",
+    "test": "at_80_by_24_the_card_keeps_its_buttons_and_shows_the_command",
+    "passes": true
+  },
+  {
+    "id": "acp-card-no-room-deny-alone",
+    "milestone": 17,
+    "title": "An ACP card with no room for one whole row of the command offers Deny alone, and Deny answers (#185)",
+    "test": "a_card_with_no_room_for_a_row_offers_deny_alone",
+    "passes": true
+  },
+  {
+    "id": "acp-card-every-field-in-the-well",
+    "milestone": 17,
+    "title": "Every field of a command an ACP card asks about stands in its well: args as a string, the folder whole and quoted, other fields as name: value (#185, codex-106 1 and 2)",
+    "test": "every_field_of_a_command_stands_in_the_well",
+    "passes": true
+  },
+  {
+    "id": "acp-card-raw-input-not-an-object",
+    "milestone": 17,
+    "title": "An ACP ask whose raw input isn't an object shows it as JSON and says it didn't say exactly (#185, codex-106 1)",
+    "test": "a_raw_input_that_isnt_an_object_stands_as_json",
+    "passes": true
+  },
+  {
+    "id": "acp-card-read-shows-places",
+    "milestone": 17,
+    "title": "A read's card shows the places it names and that it said no more (#185, codex-106 3)",
+    "test": "a_read_shows_the_places_it_names_and_that_it_said_no_more",
+    "passes": true
+  },
+  {
+    "id": "acp-card-diff-whole",
+    "milestone": 17,
+    "title": "A command carrying a diff shows the diff whole on its card (#185, codex-106 3)",
+    "test": "a_command_carrying_a_diff_shows_it_whole",
+    "passes": true
+  },
+  {
+    "id": "acp-card-allow-only-lit",
+    "milestone": 17,
+    "title": "Allow drawn dimmed answers nothing, though its rows are read since; pressed lit, it allows (#185, codex-106 4)",
+    "test": "allow_drawn_dimmed_answers_nothing_though_its_rows_are_read_since",
+    "passes": true
+  },
+  {
+    "id": "acp-card-one-row-well-reached",
+    "milestone": 17,
+    "title": "A one-row well reaches every row by the page keys and by the wheel (#185, codex-106 5)",
+    "test": "a_one_row_well_reaches_every_row_by_keys_and_by_wheel",
+    "passes": true
+  },
+  {
+    "id": "acp-card-reread-on-new-layout",
+    "milestone": 17,
+    "title": "A card's rows laid out again, by a font or a width, are read again (#185, codex-106 on fb4f7872, 1)",
+    "test": "rows_laid_out_again_are_read_again",
+    "passes": true
+  },
+  {
+    "id": "acp-card-diff-line-endings",
+    "milestone": 17,
+    "title": "A diff's line endings are said where they change what's written: CRLF, and no line end (#185, codex-106 on fb4f7872, 2)",
+    "test": "a_diffs_line_endings_are_said",
+    "passes": true
+  },
+  {
+    "id": "acp-card-place-other-shape",
+    "milestone": 17,
+    "title": "A place of a shape not known stands as its JSON on the card (#185, codex-106 on fb4f7872, 2)",
+    "test": "a_place_of_another_shape_stands_as_json",
+    "passes": true
+  },
+  {
+    "id": "acp-card-unbroken-claim",
+    "milestone": 17,
+    "title": "A claim with a word wider than its row is read in the well, and Allow then allows (#185, codex-106 on fb4f7872, 3)",
+    "test": "an_unbroken_claim_is_read_in_the_well",
+    "passes": true
+  },
+  {
+    "id": "acp-card-parked-window-redrawn",
+    "milestone": 17,
+    "title": "The tick draws a parked window's card again once its rows are read (#185, codex-106 on fb4f7872, 4)",
+    "test": "the_tick_draws_a_parked_windows_card_once_its_rows_are_read",
+    "passes": true
+  },
+  {
+    "id": "acp-card-field-names-dimmed",
+    "milestone": 17,
+    "title": "A field's name is dimmed, never on the command's own rows (#185, claude-1)",
+    "test": "a_command_that_reads_like_a_field_is_drawn_as_the_command",
+    "passes": true
+  },
+  {
+    "id": "acp-card-toggle-at-right",
+    "milestone": 17,
+    "title": "Show all and Show less stand at the well's right, where each other stood (#185, claude-1)",
+    "test": "show_all_and_show_less_stand_where_each_other_stood",
+    "passes": true
+  },
+  {
+    "id": "theme-well-apart",
+    "milestone": 17,
+    "title": "Every theme sets a card's well apart from the card and the pane (#185, ui-expert)",
+    "test": "every_theme_sets_its_well_apart_from_its_panels",
+    "passes": true
+  },
+  {
+    "id": "acp-card-claim-wide-in-cells",
+    "milestone": 17,
+    "title": "A claim narrow in the font but wider than its row in cells is read in the well, and Allow then allows (#185, codex-106 on 01e0bb8b, 2)",
+    "test": "a_claim_wider_in_cells_than_in_the_font_is_read_in_the_well",
+    "passes": true
+  },
+  {
+    "id": "acp-card-combining-mark-field",
+    "milestone": 17,
+    "title": "A field whose value starts with a combining mark is dimmed up to its colon and read whole (#185, codex-106 on 01e0bb8b, 3)",
+    "test": "a_field_starting_with_a_combining_mark_is_read",
+    "passes": true
+  },
+  {
+    "id": "acp-card-pixel-toggle",
+    "milestone": 17,
+    "title": "On the pixel tier a long command shows Show all and Show less whole, and opens and shuts (#185)",
+    "test": "a_long_command_on_the_pixel_tier_shows_all_and_less",
+    "passes": true
+  },
+  {
+    "id": "acp-card-workspace-folder",
+    "milestone": 17,
+    "title": "Two checkouts named alike each say their workspace's folder whole on the card, the call's cwd left out or given (#185, codex-106, claude-1)",
+    "test": "two_checkouts_named_alike_each_say_their_folder",
+    "passes": true
+  },
+  {
+    "id": "acp-card-cwd-elsewhere",
+    "milestone": 17,
+    "title": "A cwd that isn't the workspace's stands in a row of its own beside the workspace's folder (#185, claude-1)",
+    "test": "a_cwd_elsewhere_stands_beside_the_workspaces_folder",
+    "passes": true
+  },
+  {
+    "id": "acp-card-other-machine",
+    "milestone": 17,
+    "title": "From a window on another machine the workspace's row names the machine (#185, claude-1)",
+    "test": "a_window_on_another_machine_is_told_the_machine",
+    "passes": true
+  },
+  {
+    "id": "acp-card-folder-one-row",
+    "milestone": 17,
+    "title": "In a one-row well a wrapped workspace folder is read whole before Allow allows (#185, codex-106)",
+    "test": "a_folder_wrapped_in_a_one_row_well_is_read_whole_before_allow",
+    "passes": true
+  },
+  {
+    "id": "acp-card-content-any-shape",
+    "milestone": 17,
+    "title": "An execute's content in any shape stands in the well: a lone diff as a diff, anything else as JSON (#185, codex-106)",
+    "test": "content_in_any_shape_is_shown_in_the_well",
+    "passes": true
+  },
+  {
+    "id": "acp-card-content-update",
+    "milestone": 17,
+    "title": "A diff sent alone in a later update stands in the well and starts the reading over (#185, codex-106)",
+    "test": "a_diff_sent_alone_later_starts_the_reading_over",
+    "passes": true
+  },
+  {
+    "id": "acp-card-machine-over-ssh",
+    "milestone": 17,
+    "title": "A window over SSH with its files on the far machine names the machine on the card, read before Allow (#185, codex-106 on c1ce3700)",
+    "test": "a_window_over_ssh_with_its_files_there_is_told_the_machine",
+    "passes": true
+  },
+  {
+    "id": "acp-card-edit-with-command",
+    "milestone": 17,
+    "title": "An edit carrying a command goes through the well with every field, not the compact card (#185, claude-1)",
+    "test": "an_edit_carrying_a_command_goes_through_the_well",
+    "passes": true
+  },
+  {
+    "id": "acp-card-edit-compact",
+    "milestone": 17,
+    "title": "An edit's card says the call's files, not its title, the workspace and the change's size; the diff opens on a press and needn't be read (#185, claude-1)",
+    "test": "an_edits_card_says_the_calls_file_and_its_change_opens_on_a_press",
+    "passes": true
+  },
+  {
+    "id": "acp-card-edit-two-checkouts",
+    "milestone": 17,
+    "title": "Two checkouts editing the same file each say their folder on the card (#185, claude-1)",
+    "test": "two_checkouts_editing_the_same_file_each_say_their_folder",
+    "passes": true
+  },
+  {
+    "id": "acp-card-delete",
+    "milestone": 17,
+    "title": "A deletion's card names its file and folder and says the change isn't given (#185, claude-1)",
+    "test": "a_deletes_card_names_its_file_and_folder",
+    "passes": true
+  },
+  {
+    "id": "acp-card-detail-when-lit",
+    "milestone": 17,
+    "title": "What a command does stands on the frame where Allow is lit, the keys reaching every row (#185, ui-expert's 6)",
+    "test": "what_a_command_does_stands_on_the_frame_allow_is_lit",
+    "passes": true
+  },
+  {
+    "id": "acp-card-long-host",
+    "milestone": 17,
+    "title": "A host named past a label's length is named whole on the card, never 'this machine' (#185, codex-106 on 8b901672)",
+    "test": "a_host_named_past_a_labels_length_is_named_whole_on_the_card",
+    "passes": true
+  },
+  {
+    "id": "acp-card-unnamed-machine",
+    "milestone": 17,
+    "title": "With no name for the machine a card that must name it offers Deny alone and says why (#185, claude-1)",
+    "test": "a_machine_with_no_name_offers_deny_alone",
+    "passes": true
+  },
+  {
+    "id": "restart-in-line-goes-by-the-time-first",
+    "milestone": 17,
+    "title": "A restart takes the server it started as in line only if it was in line by the deadline: a look that came late, or an in-line file left by one that ended, takes nothing as in time",
+    "test": "a_restarts_server_in_line_only_after_its_time_is_too_late",
+    "passes": true
+  },
+  {
+    "id": "restart-too-late-ends-its-server-for-certain",
+    "milestone": 17,
+    "title": "A restart's server too late is seen ended, its in-line file with it, before the old one is told anything; one that can't be ended is said and left the folder to the old",
+    "test": "a_restarts_server_too_late_is_seen_ended_or_said",
+    "passes": true
+  },
+  {
+    "id": "broker-waits-for-its-first-window",
+    "milestone": 17,
+    "title": "A broker no window has reached yet keeps its socket for START_MOST, not IDLE: a window that comes after 2 s still finds it; once one has come and gone, IDLE holds",
+    "test": "a_broker_waits_for_its_first_window_longer_than_it_idles",
+    "passes": true
+  },
+  {
+    "id": "a-cards-stop-names-each-session",
+    "milestone": 17,
+    "title": "A workspace card's Stop takes nothing started there since the card was drawn: jobs and helpers count by identity, not only the agents its lines name",
+    "test": "a_cards_stop_takes_nothing_started_there_since_the_card_was_drawn",
+    "passes": true
+  },
+  {
+    "id": "a-cards-stop-question-is-bound",
+    "milestone": 17,
+    "title": "A card's Stop puts its workspace's question bound to what it named: Stop and Quit after a job started stops nothing and asks again naming it",
+    "test": "a_cards_stop_question_stops_nothing_started_while_it_was_up",
+    "passes": true
+  },
+  {
+    "id": "a-remote-cards-stop-names-each-session",
+    "milestone": 17,
+    "title": "A remote workspace's card goes by what its server's Summary says Stop would end: a job and then a helper each refuse the card drawn before, and a token of another shape fails",
+    "test": "a_remote_cards_stop_goes_by_what_its_server_says_it_would_end",
+    "passes": true
+  },
+  {
+    "id": "foot-behind-layer-readable",
+    "milestone": 17,
+    "title": "Behind a layer, another workspace's name and what it's doing still stand 4.5 to 1 off the foot, \"needs you\" in the attention colour, in both themes: halfway to the ground they were 2 to 1 in the light one (0.40, #197)",
+    "test": "a_workspace_behind_a_layer_is_still_read",
+    "passes": true
+  },
+  {
+    "id": "destructive-button-words-readable",
+    "milestone": 17,
+    "title": "A dialog's button that throws work away has its red words at 4.5 to 1 on its fill, at rest and under the pointer, in both themes: the theme's red stood 3.8 to 1 in the dark one (0.40, #197)",
+    "test": "a_destructive_buttons_words_read_on_its_fill",
+    "passes": true
+  },
+  {
+    "id": "server-commands-only-read",
+    "milestone": 17,
+    "title": "`cellix server ls`, `stop` and `restart` only look at a sessions folder: nothing is put aside or taken away there (#132)",
+    "test": "the_server_commands_only_read_the_sessions_folder",
+    "passes": true
+  },
+  {
+    "id": "server-ls-names-what-runs-without-a-server",
+    "milestone": 17,
+    "title": "`cellix server ls` names what runs with no server, and what it couldn't see, never that nothing runs (#132)",
+    "test": "server_ls_names_what_runs_with_no_server",
+    "passes": true
+  },
+  {
+    "id": "server-stop-names-what-runs-on",
+    "milestone": 17,
+    "title": "`cellix server stop` names what runs on in its folder: with no server there, and after a stop, what its server didn't hold (#132)",
+    "test": "a_stop_names_what_still_runs_in_its_folder",
+    "passes": true
+  },
+  {
+    "id": "state-foot-frames-items",
+    "milestone": 17,
+    "title": "A state window's foot has the frame route's items, drawn and placed by the same code: branch, problems, Workspaces, Compass, the bell, Settings and Quit (#153)",
+    "test": "a_state_windows_foot_has_the_frames_items_in_their_order",
+    "passes": true
+  },
+  {
+    "id": "state-foot-presses-say",
+    "milestone": 17,
+    "title": "A press on a state window's bell says what waits first and where, where nothing opens the list; the branch, the problems and Settings before 1.37 say they aren't there yet (#153)",
+    "test": "the_foots_bell_says_where_what_waits_is_and_the_rest_say_what_they_lack",
+    "passes": true
+  },
+  {
+    "id": "state-foot-client-layer-quit",
+    "milestone": 17,
+    "title": "The terminal client opens the bar's layer from a state window's bell and Workspaces, and quits from its Quit (#153)",
+    "test": "a_state_windows_foot_opens_the_bars_layer_and_quits",
+    "passes": true
+  },
+  {
+    "id": "desktop-go-to-tab",
+    "milestone": 17,
+    "title": "Desktop's Notifications have Go to Tab on a row that still waits: its workspace comes forward and its server opens the tab, also once a workspace that was away is back; answered meanwhile, it says so",
+    "test": "go_to_tab_opens_where_a_row_waits_once_its_workspace_is_back",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "go-to-tab-one-window",
+    "milestone": 17,
+    "title": "Go to Tab over the wire opens the agent's tab in the window that sent it only, and says so where that tab has closed since",
+    "test": "go_to_tab_from_one_window_opens_the_agent_in_that_window_only",
+    "passes": true
+  },
+  {
+    "id": "state-keys-not-yet",
+    "milestone": 17,
+    "title": "A state window says what its keys can't do yet (Next Problem, Select the Next Match, more carets, #192) rather than do nothing",
+    "test": "keys_for_what_a_state_window_lacks_yet_say_so",
+    "passes": true
+  },
+  {
+    "id": "state-go-to-line",
+    "milestone": 17,
+    "title": "Go to Line in a state window asks in the frame's box, drawn by the same code, and moves the caret to the line typed (#134)",
+    "test": "go_to_line_asks_in_the_frames_box_and_moves_the_caret",
+    "passes": true
+  },
+  {
+    "id": "desktop-close-names-what-runs",
+    "milestone": 17,
+    "title": "Desktop's Close workspace and Close machine questions name each agent and job its Stop ends, under its workspace, as Quit's does, and say where nothing runs (#151)",
+    "test": "closing_a_workspace_or_a_machine_names_what_runs",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "stopped-bar-offers-quit",
+    "milestone": 17,
+    "title": "While a workspace's server is stopped, the bar offers what works with no server: Quit at its end, quitting the window, Restart on the notice, no Settings; the machine's name keeps clear of Quit, on both routes (#158)",
+    "test": "a_stopped_servers_bar_offers_quit_and_not_settings",
+    "passes": true
+  },
+  {
+    "id": "console-progress-marker-stripped",
+    "milestone": 17,
+    "title": "The marker a starting server prints with no line ending is taken out of a console workspace's stream, every way a read can end inside it, so the Welcome behind it is read",
+    "test": "the_progress_marker_is_taken_out_of_the_stream_even_where_a_read_ends_inside_it",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "console-workspace-opens-after-the-starting-marker",
+    "milestone": 17,
+    "title": "A console workspace opens when the server's 'starting' marker comes, a byte at a time, right before its Welcome",
+    "test": "a_workspace_opens_when_the_servers_starting_marker_comes_right_before_its_welcome",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "attach-armored-stream-has-no-progress-marker",
+    "milestone": 17,
+    "title": "cellix attach prints no progress marker into an armored stream",
+    "test": "an_armored_stream_never_gets_the_progress_marker",
+    "passes": true
+  },
+  {
+    "id": "long-wait-says-what-it-waits-for",
+    "milestone": 17,
+    "title": "A connection that goes 20 s without an answer says what it waits for and offers Cancel",
+    "test": "a_connection_that_goes_20_seconds_without_an_answer_says_what_it_waits_for",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "long-wait-cancel-ends-the-attempt",
+    "milestone": 17,
+    "title": "Cancel on a long wait ends the attempt: back to Retry, nothing left on the console, and a late Welcome opens nothing",
+    "test": "cancel_on_a_long_wait_ends_the_attempt_and_a_late_welcome_opens_nothing",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "vitrine-console-ports-helper",
+    "milestone": 17,
+    "title": "The Vitrine console's helper carries ports to the guest's own loopback (127.0.0.1 and ::1, nothing else): a channel per connection, 32 live with the rest waiting their turn, a credit window so a stalled reader never stops typing, half-close both ways, and a clean end told apart from a lost one (#179)",
+    "test": "the_console_helper_carries_ports_to_loopback_as_its_own_tests_prove",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "vitrine-console-ports-words",
+    "milestone": 17,
+    "title": "Desktop reads a port channel's words (data, a half-close, closed, lost, refused) without failing the console, and a word the helper doesn't have is a console it can't read, as any other line is (#179)",
+    "test": "a_port_channel_reads_what_the_guest_says_and_never_fails_the_console_on_its_words",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "vitrine-console-ports-greeting",
+    "milestone": 17,
+    "title": "A helper that says grid2 carries ports and one that says grid still draws the workspace, with no browser forwarding (#179)",
+    "test": "a_helper_that_says_grid2_carries_ports_and_an_older_one_still_draws_the_workspace",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "vitrine-console-door",
+    "milestone": 17,
+    "title": "The console's door: a thread asks for a connection to a guest port, the window's pump opens it on the console and moves the bytes, a cut-off connection reaches the thread as lost and never as closed, and a window that is gone says so at once (#179)",
+    "test": "a_thread_asks_the_door_and_the_pump_opens_it_on_the_console",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "vitrine-console-forward-carries-a-page",
+    "milestone": 17,
+    "title": "A Vitrine workspace's browser forward over its console alone carries a page's request to the guest and the answer back, giving the guest credit for each byte written, and ends cleanly when both sides have finished (#179)",
+    "test": "a_console_forward_carries_a_pages_request_to_the_guest_and_the_answer_back",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "vitrine-console-forward-reset-not-clean-end",
+    "milestone": 17,
+    "title": "A connection the guest loses mid-transfer reaches the page as a reset, so a cut-off file never looks whole; a guest port nothing listens on resets the page at once (#179)",
+    "test": "a_connection_the_guest_loses_mid_transfer_reaches_the_page_as_a_reset_not_a_clean_end",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "vitrine-console-forward-stops-with-the-tunnel",
+    "milestone": 17,
+    "title": "Closing the tunnel stops its console listeners, and a console that is gone says so instead of forwarding (#179)",
+    "test": "closing_the_tunnel_stops_its_console_listeners",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "vitrine-console-listeners-end-with-the-console",
+    "milestone": 17,
+    "title": "A console forward's listeners end when the console's window goes, so a retried console starts with none of the old one's (#179)",
+    "test": "a_console_listener_ends_when_its_window_goes",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "vitrine-console-browser-end-to-end",
+    "milestone": 17,
+    "title": "A Vitrine workspace over a console with no SSH opens a page on the guest's web server through the browser's forward: the real helper, CLI and a shell on a pty, a megabyte answered whole through the helper (#179)",
+    "test": "a_vitrine_workspaces_browser_reaches_the_guests_web_server_through_its_console",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "vitrine-console-says-why-no-pages",
+    "milestone": 17,
+    "title": "When a Vitrine workspace's console can't carry pages and Desktop knows why (no python3 on the machine, or a Cellix older than the console needs) it says so once, naming the machine, and says nothing for a workspace it rejoined (#179)",
+    "test": "desktop_says_why_a_console_cannot_carry_pages_when_it_knows",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "vitrine-console-no-pages-banner-is-drawn",
+    "milestone": 17,
+    "title": "The workspace's banner is drawn with the reason a console can't carry pages, once, and not again after it is dismissed (#179)",
+    "test": "a_console_that_cannot_carry_pages_is_said_in_the_banner_with_its_reason",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "vitrine-console-reply-whole-before-its-close",
+    "milestone": 17,
+    "title": "A page connection's reply reaches Desktop whole before its close is told, even while the console's writer is busy (#179, codex-106)",
+    "test": "the_console_helper_carries_ports_to_loopback_as_its_own_tests_prove",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "vitrine-console-keeps-controls-when-full",
+    "milestone": 17,
+    "title": "A full console keeps a half-close, credit and a close in order and sends them as room comes, and bytes wait behind them (#179)",
+    "test": "a_full_console_keeps_a_half_close_and_a_close_in_order_instead_of_dropping_them",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "vitrine-console-keeps-a-chunk-when-full",
+    "milestone": 17,
+    "title": "A page chunk the console had no room for waits and goes first without ending its connection (#179)",
+    "test": "a_page_chunk_the_console_had_no_room_for_waits_and_goes_first_without_ending_the_connection",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "vitrine-console-page-writer-ends-with-window",
+    "milestone": 17,
+    "title": "A page that reads nothing does not hold its writer thread past the window (#179)",
+    "test": "a_page_that_reads_nothing_does_not_hold_its_writer_past_the_window",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "vitrine-console-failed-start-leaves-no-bridge",
+    "milestone": 17,
+    "title": "A console whose start fails leaves no bridge behind and a retry can start (#179)",
+    "test": "a_console_whose_start_fails_leaves_no_bridge_and_lets_a_retry_start",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "vitrine-console-stop-releases-the-port",
+    "milestone": 17,
+    "title": "A stopped console forward has let go of its port when the stop reports done (#179)",
+    "test": "a_stopped_console_forward_has_let_go_of_its_port_when_the_stop_is_done",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "vitrine-console-credit-is-kept-by-desktop",
+    "milestone": 17,
+    "title": "Desktop keeps each port channel's credit: a helper that sends past it has that connection ended as bad, with what was held kept to the window (#179)",
+    "test": "a_helper_that_sends_past_its_credit_is_ended_as_bad_and_what_is_held_stays_bounded",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "vitrine-console-window-agrees-and-helper-fits",
+    "milestone": 17,
+    "title": "Desktop's window is the helper's, and the helper's frame fits the loader's one line (#179)",
+    "test": "desktops_window_is_the_helpers_and_the_helper_fits_its_one_line",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "vitrine-console-door-caps-connections",
+    "milestone": 17,
+    "title": "A console carries at most 64 page connections; a given-back slot lets the next in (#179)",
+    "test": "the_sixty_fifth_page_connection_is_refused_and_a_closed_one_lets_the_next_in",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "vitrine-console-forward-caps-connections",
+    "milestone": 17,
+    "title": "The 65th page connection to a forward is reset and a closed one lets the next in (#179)",
+    "test": "the_sixty_fifth_page_connection_is_reset_and_a_closed_one_lets_the_next_in",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "vitrine-console-sibling-shares-the-door",
+    "milestone": 17,
+    "title": "A second workspace on the same guest console gets the same door and one pool of page connections (#179)",
+    "test": "a_second_workspace_on_the_same_console_gets_the_same_door_and_pool",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "vitrine-console-hello-says-pages",
+    "milestone": 17,
+    "title": "A console workspace's hello says this Desktop shows pages when the console carries them (#179)",
+    "test": "the_hello_that_reaches_the_guest_says_this_desktop_shows_pages",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "vitrine-console-quit-is-a-whole-line",
+    "milestone": 17,
+    "title": "The helper's last word is found as a whole channel-0 line across reads, and another channel's output that holds the same bytes is not mistaken for it; Desktop waits longer than the helper's drain and keeps a full queue's quit (#179)",
+    "test": "the_quit_is_a_whole_line_of_channel_zero_and_another_channels_bytes_are_not_it",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "vitrine-console-shell-drains-pages-and-last-owner-closes",
+    "milestone": 17,
+    "title": "A shell alone drains a page's events, and when the last workspace holding the door goes every page connection ends and the shell stays (#179)",
+    "test": "a_shell_alone_drains_a_page_and_the_last_workspace_to_go_closes_its_connections",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "vitrine-console-helper-admits-without-recursing",
+    "milestone": 17,
+    "title": "Waiting connections are admitted once each with one budget for a whole turn of the helper's loop, whatever opens and closes it holds; a quit is read before any open and a ping is answered at once (#179)",
+    "test": "the_console_helper_carries_ports_to_loopback_as_its_own_tests_prove",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "vitrine-console-launcher-is-not-a-sibling",
+    "milestone": 17,
+    "title": "The workspace that launched a console, holding its own channel before its Welcome, is not taken for a sibling, so the older-helper warning stays for it (#179)",
+    "test": "a_launcher_with_its_own_channel_is_never_taken_for_a_sibling",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "desktop-workspace-says-what-it-wants",
+    "milestone": 17,
+    "where": "desktop",
+    "title": "Desktop's sidebar says under a workspace's name what it wants (an agent needs you, failed, finished), from its Notifications, and tints its row while it waits or failed (#171)",
+    "test": "a_workspaces_row_says_what_it_wants_as_its_notifications_count_it",
+    "passes": true
+  },
+  {
+    "id": "kept-edits-unproven-are-asked",
+    "milestone": 17,
+    "title": "Kept edits whose folder can't be proven the same, kept by 0.39 or before or across a disk renumbered, and whose file changed, are set aside and asked about, never put back unasked; Put Back opens them marked (#107 owner)",
+    "test": "a_copy_0392_kept_whose_file_changed_is_asked_about_not_put_back",
+    "passes": true
+  },
+  {
+    "id": "kept-edits-proven-by-their-files",
+    "milestone": 17,
+    "title": "A copy from 0.39 whose edited files are as they were opens without a word and names its folder from then on (#107 owner)",
+    "test": "a_copy_0392_kept_whose_files_are_as_they_were_opens_unasked_and_is_named_this_folders",
+    "passes": true
+  },
+  {
+    "id": "kept-edits-survive-a-renumbered-disk",
+    "milestone": 17,
+    "title": "Kept edits stay their folder's when a restart gives its disk another number and their files are as they were; changed, they're asked about, saying why (#107 owner)",
+    "test": "a_copy_whose_disk_was_renumbered_is_its_folders_when_its_files_are_as_they_were",
+    "passes": true
+  },
+  {
+    "id": "kept-edits-gone-or-never-saved-ask",
+    "milestone": 17,
+    "title": "An edited file gone, or never saved, proves nothing: the edits are asked about, never put back unseen or dropped (#107 owner)",
+    "test": "edits_to_a_file_gone_or_never_saved_are_no_proof",
+    "passes": true
+  },
+  {
+    "id": "kept-edits-kept-aside-said",
+    "milestone": 17,
+    "title": "Edits kept aside are said on the status line as the folder opens; a press there or the palette's Put Back Kept Edits… asks again, and Esc asks again at the next open (#107 owner)",
+    "test": "kept_aside_edits_are_said_as_the_folder_opens_and_asked_again_from_the_line_or_palette",
+    "passes": true
+  },
+  {
+    "id": "kept-edits-put-back-cut-short",
+    "milestone": 17,
+    "title": "A Put Back cut short before its copy goes offers the edits again, never lost and never opened twice (#107 owner)",
+    "test": "a_put_back_cut_short_before_its_copy_goes_offers_the_edits_again_and_loses_none",
+    "passes": true
+  },
+  {
+    "id": "kept-edits-question-waits",
+    "milestone": 17,
+    "title": "The kept-edits question waits aside while another question is up as the folder opens, and the palette asks it after (#107 owner)",
+    "test": "a_kept_copy_waits_aside_while_another_question_is_up_as_the_folder_opens",
+    "passes": true
+  },
+  {
+    "id": "kept-put-back-keeps-before-it-lets-go",
+    "milestone": 17,
+    "title": "Put Back lets no copy of kept edits go where nothing was kept on disk (codex-106 on #107, 1)",
+    "test": "a_put_back_that_keeps_nothing_on_disk_lets_no_copy_go",
+    "passes": true
+  },
+  {
+    "id": "kept-damaged-copy-kept-whole",
+    "milestone": 17,
+    "title": "A kept copy part of which can't be read is kept whole whatever is put back (codex-106 on #107, 2)",
+    "test": "a_damaged_copy_is_kept_whole_whatever_is_put_back",
+    "passes": true
+  },
+  {
+    "id": "kept-cut-short-copy-kept",
+    "milestone": 17,
+    "title": "A kept copy cut short is kept, and the next copy is asked about (codex-106 on #107, 2 and 7)",
+    "test": "a_copy_cut_short_is_kept_and_the_next_is_asked_about",
+    "passes": true
+  },
+  {
+    "id": "kept-question-binds-its-copy",
+    "milestone": 17,
+    "title": "A kept copy changed while asked about is never put back unasked (codex-106 on #107, 3)",
+    "test": "a_copy_changed_while_asked_about_is_never_put_back_unasked",
+    "passes": true
+  },
+  {
+    "id": "kept-anothers-copy-never-put-back",
+    "milestone": 17,
+    "title": "A kept copy that is another folder's is never put back from the palette (codex-106 on #107, 3)",
+    "test": "a_copy_waiting_that_is_another_folders_is_never_put_back",
+    "passes": true
+  },
+  {
+    "id": "kept-link-root-is-anothers",
+    "milestone": 17,
+    "title": "A copy for a folder whose name now leads to another is another's (codex-106 on #107)",
+    "test": "a_copy_for_a_folder_whose_name_now_leads_elsewhere_is_anothers",
+    "passes": true
+  },
+  {
+    "id": "kept-copies-never-from-pipes-or-links",
+    "milestone": 17,
+    "title": "A pipe or a link where kept copies wait is never read or followed (codex-106 on #107, 4)",
+    "test": "a_pipe_or_a_link_where_copies_wait_is_never_followed",
+    "passes": true
+  },
+  {
+    "id": "kept-proof-never-waits-on-a-pipe",
+    "milestone": 17,
+    "title": "An edited file that is now a pipe proves nothing and is never waited on (codex-106 on #107, 4)",
+    "test": "an_edited_file_now_a_pipe_is_no_proof_and_never_waited_on",
+    "passes": true
+  },
+  {
+    "id": "kept-approval-only-when-proven",
+    "milestone": 17,
+    "title": "Always Allow Here comes back only with a copy proven this folder's (codex-106 on #107, 5)",
+    "test": "an_approval_never_comes_back_with_a_copy_not_proven_this_folders",
+    "passes": true
+  },
+  {
+    "id": "kept-aside-never-over-another",
+    "milestone": 17,
+    "title": "Keep Aside never writes over another kept copy (codex-106 on #107, 6)",
+    "test": "keep_aside_never_writes_over_another_copy",
+    "passes": true
+  },
+  {
+    "id": "kept-aside-goes-on-to-next",
+    "milestone": 17,
+    "title": "Keep Aside goes on to the next kept copy (codex-106 on #107, 7)",
+    "test": "keep_aside_goes_on_to_the_next_copy_waiting",
+    "passes": true
+  },
+  {
+    "id": "kept-put-back-says-what-stays",
+    "milestone": 17,
+    "title": "Put Back into open tabs says what came back and what stays aside (codex-106 on #107, 8)",
+    "test": "put_back_into_open_tabs_says_what_came_back_and_what_stays_aside",
+    "passes": true
+  },
+  {
+    "id": "kept-put-back-full-disk",
+    "milestone": 17,
+    "title": "A Put Back whose write fails keeps the copy and says why (claude-1, #107)",
+    "test": "a_put_back_whose_write_fails_keeps_the_copy_and_says_why",
+    "passes": true
+  },
+  {
+    "id": "kept-marked-record-no-part",
+    "milestone": 17,
+    "title": "A record marked changed under its edits takes no part beside a file as it was (codex-106 on #107)",
+    "test": "a_marked_record_takes_no_part_beside_a_file_as_it_was",
+    "passes": true
+  },
+  {
+    "id": "stop-refused-by-a-save-tells-no-later-stop",
+    "milestone": 17,
+    "title": "A Desktop Stop that a refused save stopped leaves no window to tell a later lapsed Stop to (0.40, read of #138 with #107)",
+    "test": "a_stop_stopped_by_a_save_leaves_no_window_to_tell_a_later_one",
+    "passes": true
+  },
+  {
+    "id": "a-desktop-stop-let-go-leaves-no-claim",
+    "milestone": 17,
+    "title": "A Desktop window's Stop let go leaves no claim on the next quit, which its own window asks again (0.40)",
+    "test": "a_desktop_stop_let_go_leaves_no_claim_on_the_next_quit",
+    "passes": true
+  },
+  {
+    "id": "a-settled-desktop-quit-leaves-no-claim",
+    "milestone": 17,
+    "title": "A Desktop quit the server settles, let go or kept running, leaves no claim on the next quit (0.40)",
+    "test": "a_settled_desktop_quit_leaves_no_claim_on_the_next",
+    "passes": true
+  },
+  {
+    "id": "a-change-seen-is-written-over-only-by-an-answer",
+    "milestone": 17,
+    "title": "A change on disk seen is told once, and every save still refuses it until the person answers (0.40, read of #138 with #107)",
+    "test": "a_change_seen_is_told_once_and_written_over_only_by_an_answer",
+    "passes": true
+  },
+  {
+    "id": "format-on-save-writes-nothing-over-a-change",
+    "milestone": 17,
+    "title": "Format on save's answer writes nothing over a change made while it waited, and asks (0.40)",
+    "test": "format_on_saves_answer_writes_nothing_over_a_change_made_while_it_waited",
+    "passes": true
+  },
+  {
+    "id": "new-cell-writes-nothing-over-a-change",
+    "milestone": 17,
+    "title": "Running a new notebook cell writes nothing over a change outside, and asks (0.40)",
+    "test": "running_a_new_cell_writes_nothing_over_a_change_and_asks",
+    "passes": true
+  },
+  {
+    "id": "clear-outputs-writes-nothing-over-a-change",
+    "milestone": 17,
+    "title": "Clear All Outputs writes nothing over a change not taken (0.40)",
+    "test": "clearing_outputs_writes_nothing_over_a_change_not_taken",
+    "passes": true
+  },
+  {
+    "id": "cell-run-ending-writes-nothing-over-a-change",
+    "milestone": 17,
+    "title": "A cell's run ending writes nothing over a change not taken (0.40)",
+    "test": "a_cells_run_ending_writes_nothing_over_a_change_not_taken",
+    "passes": true
+  },
+  {
+    "id": "tracking-writes-nothing-over-a-change",
+    "milestone": 17,
+    "title": "Track Changes turned on writes nothing over a change not taken, in the paper or its root (0.40)",
+    "test": "tracking_turned_on_writes_nothing_over_a_change_not_taken",
+    "passes": true
+  },
+  {
+    "id": "ide-save-writes-nothing-over-a-change",
+    "milestone": 17,
+    "title": "An IDE agent's saveDocument writes nothing over a change outside, and says so (0.40)",
+    "test": "an_ide_save_writes_nothing_over_a_change_made_outside",
+    "passes": true
+  },
+  {
+    "id": "agents-turns-as-suggestions-no-conflict-after-restart",
+    "milestone": 17,
+    "title": "An agent's turns taken as suggestions, kept and restored, aren't said to stand over a change on disk (0.40)",
+    "test": "an_agents_turns_taken_as_suggestions_are_no_conflict_after_a_restart",
+    "passes": true
+  },
+  {
+    "id": "nothing-but-the-person-puts-a-question-in-front",
+    "milestone": 17,
+    "title": "Nothing but the person's own act puts a question in front of one up: a language server's answer, a timer, a quit let go leave a trace instead (0.40)",
+    "test": "nothing_but_the_person_puts_a_question_in_front_of_one_up",
+    "passes": true
+  },
+  {
+    "id": "persons-question-in-front-of-a-site-question-answers-its-agent",
+    "milestone": 17,
+    "title": "The person's own question in front of an agent's site question answers that agent at once (0.40)",
+    "test": "the_persons_question_in_front_of_a_site_question_answers_its_agent",
+    "passes": true
+  },
+  {
+    "id": "site-question-while-one-is-up-told-to-try-again",
+    "milestone": 17,
+    "title": "An agent's site question while another is up is told to try again, not declined (0.40)",
+    "test": "an_agents_site_question_while_one_is_up_is_told_to_try_again",
+    "passes": true
+  },
+  {
+    "id": "browser-socket-page-asks-when-sent-on",
+    "milestone": 17,
+    "title": "A page opened through the terminal-browser socket that fails still asks the person when its card sends it to Desktop",
+    "test": "a_page_opened_through_the_terminal_browser_socket_that_fails_still_asks",
+    "passes": true
+  },
+  {
+    "id": "menu-covers-or-clears-the-words-it-stands-on",
+    "milestone": 17,
+    "title": "A menu that opens beside words covers them whole or clears them: no shards (#157)",
+    "test": "the_menu_new_role_opens_covers_or_clears_the_words_it_stands_on",
+    "passes": true
+  },
+  {
+    "id": "tip-takes-in-the-row-its-foot-would-touch",
+    "milestone": 17,
+    "title": "A tip's box takes in the heading row its foot would touch or cut, or leaves it alone (#157)",
+    "test": "a_tip_takes_in_the_heading_row_it_would_touch_or_leaves_it_alone",
+    "passes": true
+  },
+  {
+    "id": "menu-over-text-opens-at-its-usual-place",
+    "milestone": 17,
+    "title": "A menu over a full screen of text opens exactly where it opens over none",
+    "test": "a_menu_over_a_full_screen_of_text_opens_at_its_usual_place",
+    "passes": true
+  },
+  {
+    "id": "unreached-parent-never-ends-child",
+    "milestone": 17,
+    "title": "A child whose parent can't be reached runs on, however long, and says so on its row: only its own parent's end seen, or the person's close of it reaching it, ends it, never another session given its name (#137, A1, A2 and 3)",
+    "test": "a_child_runs_on_while_its_parent_cant_be_reached",
+    "passes": true
+  },
+  {
+    "id": "move-record-marked-before-kept",
+    "milestone": 17,
+    "title": "A move's record is marked as moving, and as may still run here, before it's kept aside, and Resume looks at the marks again (#137, Codex's 0efc280e review, 5)",
+    "test": "resume_looks_again_at_a_records_marks",
+    "passes": true
+  },
+  {
+    "id": "quit-holds-on-unread-resume",
+    "milestone": 17,
+    "title": "Stop and Quit stops nothing while what resumes an agent can't be read, and says Keep Running quits without stopping it (#137, Codex's 0efc280e review, 7)",
+    "test": "stop_and_quit_stops_nothing_while_what_resumes_an_agent_cant_be_read",
+    "passes": true
+  },
+  {
+    "id": "closed-parent-ends-child-once-seen",
+    "milestone": 17,
+    "title": "A closed agent ends what it started only once its end is seen, and a child from before the update is never ended by a parent (#137, Codex's 7a1f2d18 review, 1 and 4)",
+    "test": "a_closed_parent_ends_its_child_only_once_its_end_is_seen",
+    "passes": true
+  },
+  {
+    "id": "unsure-record-settled-only-by-end-seen",
+    "milestone": 17,
+    "title": "A move's may-still-run word is settled only by the agent's end seen here: its record is listed so and out of Resume All (#137, Codex's 4c03eaff review)",
+    "test": "an_agent_seen_to_end_settles_its_may_still_run_mark",
+    "passes": true
+  },
+  {
+    "id": "marked-record-starts-on-its-question",
+    "milestone": 17,
+    "title": "A record that may be running somewhere starts only on the person's answer to a question naming where, which holds to those words, and offers only Cancel where the window can't show the names whole (#137, Codex's d5cca529 review, 1 and 2)",
+    "test": "resume_looks_again_at_a_records_marks",
+    "passes": true
+  },
+  {
+    "id": "unread-stopped-record-left",
+    "milestone": 17,
+    "title": "A stopped record that can't be read now is left as it is and said, never taken away (#137, Codex's d5cca529 review, 3)",
+    "test": "a_stopped_record_that_cant_be_read_is_left_as_it_is",
+    "passes": true
+  },
+  {
+    "id": "stopped-card-press-bound-to-drawn",
+    "milestone": 17,
+    "title": "A press on a stopped session's card answers the card drawn when it was made, once: a second click on Close before the next frame forgets nothing more (#137, codex-106 on a485b0d0; 0.39.2 had it)",
+    "test": "a_second_click_on_a_cards_close_before_its_next_frame_does_nothing",
+    "passes": true
+  },
+  {
+    "id": "merge-names-files-too-large-for-review",
+    "milestone": 17,
+    "title": "Merge names an agent's new files too large for Review, with sizes, and Leave It Out leaves them in its worktree (0.40, #203)",
+    "test": "a_merge_names_new_files_too_large_for_review_and_can_leave_them",
+    "passes": true
+  },
+  {
+    "id": "merge-with-large-files-takes-them-as-asked",
+    "milestone": 17,
+    "title": "Include It takes the large files as they were when asked, or merges nothing where they changed (0.40, #203)",
+    "test": "a_merge_with_them_takes_them_as_asked_or_nothing",
+    "passes": true
+  },
+  {
+    "id": "split-icon-press-menu-then-undo-then-pair",
+    "milestone": 17,
+    "title": "The split icon's press opens the menu first, then undoes a split that is on and brings back the last pair; it never takes the next tab (#184)",
+    "test": "the_split_icons_press_opens_the_menu_first_then_undoes_and_brings_back_the_pair",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "split-remembered-pair-follows-its-workspaces",
+    "milestone": 17,
+    "title": "A remembered split pair follows its workspaces when tabs move and is lost when one closes (#184)",
+    "test": "a_remembered_pair_follows_its_workspaces_not_their_places_and_is_lost_when_one_closes",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "split-change-side-swaps",
+    "milestone": 17,
+    "title": "Changing a side to the workspace on the other side swaps them (#184)",
+    "test": "changing_a_side_to_the_workspace_on_the_other_side_swaps_them",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "split-menu-closed-until-opened",
+    "milestone": 17,
+    "title": "The split menu is drawn only when opened and lists the other open workspaces then (#184)",
+    "test": "the_menu_is_closed_until_it_is_opened_and_then_lists_the_other_workspaces",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "signal-ends-server-with-own-agents",
+    "milestone": 17,
+    "title": "A server asked to end by SIGTERM or SIGINT, as at a logout, writes its edits first, ends the ACP agents it runs itself and names each for the next open, keeps hosted sessions, and is gone within 5 s; a second signal ends it after the write (claude-1's ruling for 0.40)",
+    "test": "a_signal_ends_a_server_running_an_acp_agent_and_keeps_its_edits",
+    "passes": true
+  },
+  {
+    "id": "ports-address-is-the-link",
+    "milestone": 17,
+    "title": "A Ports row's address (localhost:PORT) is the link that opens it, Stop forwarding is a quiet stop square at its end, and no button says Open in browser",
+    "test": "a_listening_port_is_a_row_that_opens_in_the_window_s_browser",
+    "passes": true
+  },
+  {
+    "id": "ports-narrow-keeps-address-and-stop",
+    "milestone": 17,
+    "title": "A narrow Ports pane keeps the address and the stop square and cuts the program first, never the port",
+    "test": "a_narrow_pane_keeps_the_address_and_the_stop_and_cuts_what_listens_first",
+    "passes": true
+  },
+  {
+    "id": "ports-own-icon",
+    "milestone": 17,
+    "title": "The Ports tab has an icon of its own, not the browser's globe",
+    "test": "the_ports_view_has_an_icon_of_its_own",
+    "passes": true
+  },
+  {
+    "id": "agents-row-opens-its-agent-anywhere",
+    "milestone": 17,
+    "title": "A press on an agent's row in Agents, under Usage too, opens it where it can be read and typed to, in a maximized side pane and with its starter gone; one that can't be found says so (#199, 0.40)",
+    "test": "a_row_whose_starter_is_gone_opens_its_agent_in_a_maximized_pane",
+    "passes": true
+  },
+  {
+    "id": "agents-row-given-name-then-title",
+    "milestone": 17,
+    "title": "Each agent's row shows the name other agents and cellix agent send reach it by, then what its tab is called, quietly, which gives way first in a narrow pane (#199, 0.40)",
+    "test": "each_row_shows_the_name_agents_reach_it_by_then_its_title",
+    "passes": true
+  },
+  {
+    "id": "agents-row-menu-and-send-to-background",
+    "milestone": 17,
+    "title": "A right click on an agent's row offers Open, Open in Tab, Send to Background, Rename and Stop, which asks; Send to Background takes its tab away while it runs on, says where it went, and its row brings it back (#199, 0.40)",
+    "test": "send_to_background_takes_its_tab_away_and_its_row_brings_it_back",
+    "passes": true
+  },
+  {
+    "id": "agents-row-needs-you-opens-on-question",
+    "milestone": 17,
+    "title": "A row that needs the person opens its agent on what it asks: its live screen, wherever it was scrolled back to (#199, 0.40)",
+    "test": "a_row_that_needs_you_opens_on_its_question",
+    "passes": true
+  },
+  {
+    "id": "resumed-agent-keeps-its-member",
+    "milestone": 17,
+    "title": "An agent resumed keeps the name others reach it by, what started it and that it outlives it, and remembers the job it was (#199, 0.40)",
+    "test": "a_resumed_agent_keeps_its_name_and_its_starter",
+    "passes": true
+  },
+  {
+    "id": "lead-clearing-keeps-its-helpers",
+    "milestone": 17,
+    "title": "A lead that starts another conversation in the same job keeps its helpers: while its job runs, the job is their parent (#199, 0.40)",
+    "test": "a_lead_that_clears_its_conversation_keeps_its_helpers",
+    "passes": true
+  },
+  {
+    "id": "stranger-gets-no-helpers",
+    "milestone": 17,
+    "title": "An agent that takes the name of a lead that has gone gets none of its helpers (#199, 0.40)",
+    "test": "a_stranger_taking_a_gone_leads_name_gets_none_of_its_helpers",
+    "passes": true
+  },
+  {
+    "id": "resumed-lead-has-its-helpers-back",
+    "milestone": 17,
+    "title": "A lead resumed under another name has its helpers back by the job it was; of two resumed from it, the first always (#199, 0.40)",
+    "test": "a_lead_resumed_under_a_new_name_has_its_own_helpers_back",
+    "passes": true
+  },
+  {
+    "id": "older-job-helper-opens",
+    "milestone": 17,
+    "title": "A helper whose job names its starter only by name stands under an agent of that name only if that one started first; otherwise it's on its own and its row opens it (#199, 0.40)",
+    "test": "a_helper_from_an_older_job_still_opens",
+    "passes": true
+  },
+  {
+    "id": "outliving-helper-opens-after-restart",
+    "milestone": 17,
+    "title": "PTY: a helper started to outlive its starter, the starter ended and the server restarted, opens from its row in a maximized side pane, and what's typed reaches it (#199, 0.40)",
+    "test": "pty_an_outliving_helpers_row_opens_it_after_its_starter_and_the_server_have_gone",
+    "passes": true
+  },
+  {
+    "id": "agents-row-opens-when-list-is-only-tab",
+    "milestone": 17,
+    "title": "A press on an agent's row opens it where the list is the only tab of a pane filling the window, as after a restart: peek is drawn there too (#199, 0.40)",
+    "test": "a_row_opens_its_agent_when_the_list_is_the_pane_s_only_tab",
+    "passes": true
+  },
+  {
+    "id": "helper-ends-with-resumed-starter-closed",
+    "milestone": 17,
+    "title": "A helper whose starter was resumed, and that one then closed by the person, ends with it: an agent gone is found by the jobs it was resumed from too (#199 with #137, 0.40)",
+    "test": "a_helper_ends_with_its_starter_resumed_then_closed",
+    "passes": true
+  },
+  {
+    "id": "over-the-window-every-layout",
+    "milestone": 17,
+    "title": "What stands over the window (a row's menu, a question, peek, a tip, the logout card, the card asking to start an agent, Notifications) shows over every layout: beside the file, the agents layout, a drawer over the page and a pane filling the window, from one function every way of drawing ends in (#199, 0.40)",
+    "test": "what_stands_over_the_window_shows_over_every_layout",
+    "passes": true
+  },
+  {
+    "id": "consent-card-answers-over-every-page",
+    "milestone": 17,
+    "title": "The card asking whether an agent may start another shows whole over every page that takes the window (Settings, Compass, the harness's page, Review, the task page) and every layout, does nothing at a press before it can have been read, and answers Allow after (#199 with #198, 0.40)",
+    "test": "the_card_asking_to_start_an_agent_answers_over_every_page",
+    "passes": true
+  },
+  {
+    "id": "consent-card-over-manage-harness",
+    "milestone": 17,
+    "title": "The card asking to start an agent shows over Manage harness, where a lead asked from the page waited on a card the person couldn't see (#198, 0.40)",
+    "test": "the_card_asking_to_start_an_agent_shows_over_manage_harness",
+    "passes": true
+  },
+  {
+    "id": "agents-stop-asks-with-what-it-is-doing",
+    "milestone": 17,
+    "title": "Stop… on an agent's row says what stopping it loses from what its row says: idle, working, or waiting on the person (#199, 0.40)",
+    "test": "stop_asks_with_what_the_agent_is_doing",
+    "passes": true
+  },
+  {
+    "id": "peek-says-what-its-row-says",
+    "milestone": 17,
+    "title": "Peek says what an agent sent to the background is doing as its row does, and leaves a row of room under its header before the agent's screen (#199, 0.40)",
+    "test": "peek_says_what_its_row_says",
+    "passes": true
+  },
+  {
+    "id": "clearing-under-a-card-takes-right-set-words",
+    "milestone": 17,
+    "title": "What's cleared from under a card, menu or dialog takes words set to the right by where they end, so a row's count no longer shows through peek (#199, 0.40)",
+    "test": "clearing_takes_words_set_right_by_where_they_end",
+    "passes": true
+  },
+  {
+    "id": "desktop-store-button-opens-cellix-review",
+    "milestone": 17,
+    "title": "The Web Store's own Add to Chrome button opens Cellix's review of that extension, as Install does, with no save panel; an id that isn't one opens nothing",
+    "test": "the_store_pages_own_install_button_opens_cellixs_review_for_that_extension_only",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "dialog-quiet-button-cool-grey",
+    "milestone": 17,
+    "title": "The light theme's quiet buttons are a cool grey of the theme's own, (222,225,232), not a neutral one, and still show under the pointer (0.40, #190, picked on the canvas's Buttons190 board)",
+    "test": "a_light_quiet_button_is_a_cool_grey",
+    "passes": true
+  },
+  {
+    "id": "dialog-button-columns-line-up",
+    "milestone": 17,
+    "title": "In a dialog with two rows of buttons, each column is as wide as its widest button while both rows have one after it, so the gaps between them line up (0.40, #190)",
+    "test": "two_rows_of_buttons_line_their_gaps_up",
+    "passes": true
+  },
+  {
+    "id": "dialog-half-row-over-buttons",
+    "milestone": 17,
+    "title": "Every dialog has half a row more over its first row of buttons than a card, with one row of buttons or two, and the same air over its title and under its buttons: one row stood 24 px under the words and read as part of them (0.40, #190)",
+    "test": "one_row_of_buttons_or_two_have_the_same_air",
+    "passes": true
+  },
+  {
+    "id": "dialog-paragraph-break-half-row",
+    "milestone": 17,
+    "title": "A dialog's paragraph break is half a row where a row has room and a whole one on the terminal's line, and a dialog with one keeps the same air round its buttons (0.40, #190)",
+    "test": "a_paragraphs_break_is_half_a_row",
+    "passes": true
+  },
+  {
+    "id": "pane-question-under-its-header",
+    "milestone": 17,
+    "title": "A site's question about the browser pane stands under that pane's header, so it never covers the tab it's about; centred on the window where the pane is too short (0.40, #190)",
+    "test": "a_sites_question_stands_under_its_panes_header",
+    "passes": true
+  },
+  {
+    "id": "browser-status-action-chip",
+    "milestone": 17,
+    "title": "The status bar's Cancel, Take over or Site access is a quiet chip that shows the pointer and presses anywhere on it, and the status's own words take no press (0.40, #190)",
+    "test": "the_browsers_action_is_a_chip_that_presses_whole",
+    "passes": true
+  },
+  {
+    "id": "browser-status-whole-before-chip",
+    "milestone": 17,
+    "title": "The browser's status is drawn whole before its action's chip in every font size, never cut to an ellipsis where there's room (0.40, #190)",
+    "test": "the_browsers_status_is_whole_before_its_chip",
+    "passes": true
+  },
+  {
+    "id": "dialog-tall-question-centred",
+    "milestone": 17,
+    "title": "A question stands a third of the way down the window, or centred where that's higher, so a long one in a short window isn't pushed to the status bar (0.40, #190)",
+    "test": "a_tall_question_in_a_short_window_is_centred",
+    "passes": true
+  },
+  {
+    "id": "dialog-empty-last-row-is-the-break",
+    "milestone": 17,
+    "title": "A question whose words end on an empty row, as a worktree's list does, stands half a row over its buttons as any other, not a row and a half (0.40, #190)",
+    "test": "an_empty_last_row_is_the_break_over_the_buttons",
+    "passes": true
+  },
+  {
+    "id": "dialog-picked-button-focus-ring",
+    "milestone": 17,
+    "title": "A dialog's picked button, the one Enter answers, has a focus ring with a pixel of the dialog's ground between it and its chip where there are pixels (0.40, #190)",
+    "test": "the_picked_button_has_a_focus_ring",
+    "passes": true
+  },
+  {
+    "id": "dialog-focus-ring-painted-all-round",
+    "milestone": 17,
+    "title": "The picked button's focus ring is painted over and under the chip as well as at its sides, at its own height on a tall row (0.40, #190)",
+    "test": "the_focus_ring_is_painted_all_round",
+    "passes": true
+  },
+  {
+    "id": "new-workspace-plus-centred",
+    "milestone": 17,
+    "title": "New Workspace's + alone in its chip is raised onto the chip's middle; beside its words it stays level with their small letters (0.40, #190)",
+    "test": "a_plus_alone_stands_in_its_chips_middle",
+    "passes": true
+  },
+  {
+    "id": "edits-kept-before-the-terminal",
+    "milestone": 17,
+    "title": "As Cellix ends, each workspace keeps its edits before the terminal is written to, and a stop's watch waits for that keeping rather than end Cellix during a save",
+    "test": "a_cellix_holding_its_workspace_keeps_an_edit_its_save_was_making_as_the_terminal_went",
+    "passes": true
+  },
+  {
+    "id": "stop-waits-for-a-loop-on-its-way-to-keeping",
+    "milestone": 17,
+    "title": "A stop's watch doesn't end Cellix while the loop, having seen the stop, is on its way to keeping each workspace: the end is claimed once",
+    "test": "a_stop_waits_for_a_loop_on_its_way_to_keeping_its_workspaces",
+    "passes": true
+  },
+  {
+    "id": "tests-signal-only-their-own",
+    "milestone": 17,
+    "title": "The tests signal only a process still their own: never one already waited for, whose number may be the person's program by then",
+    "test": "a_process_already_waited_for_gets_no_signal_from_the_tests",
+    "passes": true
+  },
+  {
+    "id": "what-a-signal-ended-is-listed-in-notifications",
+    "milestone": 17,
+    "title": "What ended with the server on a signal is a row each in Notifications on the next open, once, with the status line saying only how many and when",
+    "test": "what_a_signal_ended_is_listed_once_in_notifications",
+    "passes": true
+  },
+  {
+    "id": "acp-card-foot-pane",
+    "milestone": 17,
+    "title": "An agent's card in Desktop's pane at the foot shows the command and can be allowed (#185, claude-state's picture)",
+    "test": "a_card_in_desktops_pane_at_the_foot_shows_its_command_and_allows",
+    "passes": true
+  },
+  {
+    "id": "acp-card-no-room",
+    "milestone": 17,
+    "title": "A card with no room for a row of what it asks says how to give it room, and a press does (#185, claude-1)",
+    "test": "a_card_with_no_room_for_its_command_says_so_and_a_press_makes_room",
+    "passes": true
+  },
+  {
+    "id": "machine-terminal-opens-another",
+    "milestone": 17,
+    "title": "Every press of a machine's terminal button opens another terminal, Terminal, Terminal 2, the lowest number free, each with its own row that closes alone (#240)",
+    "test": "every_press_of_a_machines_terminal_opens_another_with_its_own_row_and_close",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "an-ask-that-came-while-the-window-was-covered-stands-its-time-once-shown",
+    "milestone": 17,
+    "title": "An ask that came while a server's window was covered, its frames acknowledged all along, takes no Allow until it has stood once the window is shown again (#185)",
+    "test": "an_ask_that_came_while_its_window_was_covered_stands_its_time_once_uncovered",
+    "passes": true
+  },
+  {
+    "id": "an-ask-that-came-while-cellix-was-behind-stands-its-time-once-back",
+    "milestone": 17,
+    "title": "An ask that came while the terminal said Cellix was behind another window takes no Allow until it has stood back in front (#185)",
+    "test": "an_ask_that_came_while_the_window_was_behind_stands_its_time_once_it_is_back",
+    "passes": true
+  },
+  {
+    "id": "a-press-after-a-lost-focus-in-grants-nothing-and-shows-the-window",
+    "milestone": 17,
+    "title": "A press while the terminal said Cellix was behind, as where it lost the word it came back, grants nothing, and from it the card stands its time (#185)",
+    "test": "a_press_while_the_window_was_said_to_be_behind_grants_nothing_and_shows_it_again",
+    "passes": true
+  },
+  {
+    "id": "a-card-seen-briefly-then-behind-has-not-stood",
+    "milestone": 17,
+    "title": "A card seen 100 ms, then behind another window for 10 s, hasn't stood when it comes back: Deny answers only after its own time (#185)",
+    "test": "a_card_seen_briefly_then_behind_has_not_stood_when_it_comes_back",
+    "passes": true
+  },
+  {
+    "id": "a-cover-restarts-every-rows-time",
+    "milestone": 17,
+    "title": "A window that can't be seen gives no row its time, and every row's starts again as it's seen; what was read stays read (#185, codex-106 on ccaee1c0, 1)",
+    "test": "a_cover_restarts_every_row_s_time",
+    "passes": true
+  },
+  {
+    "id": "a-row-never-starts-before-a-forgotten-cover",
+    "milestone": 17,
+    "title": "A row never gets a start from before a cover the window no longer keeps (#185, codex-106 on ccaee1c0, 2)",
+    "test": "a_row_never_gets_a_start_from_before_a_forgotten_cover",
+    "passes": true
+  },
+  {
+    "id": "an-ask-while-a-servers-terminal-was-behind-stands-its-time",
+    "milestone": 17,
+    "title": "An ask that came while a server's terminal was behind stands its time once back: Allow at once takes nothing (#185)",
+    "test": "an_ask_that_came_while_a_servers_terminal_was_behind_stands_its_time_once_back",
+    "passes": true
+  },
+  {
+    "id": "a-press-from-a-terminal-that-lost-its-focus-in-grants-nothing",
+    "milestone": 17,
+    "title": "A press from a server's terminal said to be behind, and the press that brings it back, grant nothing (#185)",
+    "test": "a_press_from_a_servers_terminal_that_lost_its_focus_in_grants_nothing",
+    "passes": true
+  },
+  {
+    "id": "a-lit-allow-takes-no-press-once-its-terminal-went-behind",
+    "milestone": 17,
+    "title": "A lit Allow that had stood takes no press once its server's terminal went behind, nor Deny at once (#185, codex-106 on ccaee1c0, 1)",
+    "test": "a_lit_allow_that_stood_takes_no_press_once_its_terminal_went_behind",
+    "passes": true
+  },
+  {
+    "id": "a-lit-allow-takes-no-press-while-its-window-is-covered",
+    "milestone": 17,
+    "title": "A lit Allow that had stood takes no press while its Desktop window is covered, nor at once once shown (#185, codex-106 on ccaee1c0, 1)",
+    "test": "a_lit_allow_that_stood_takes_no_press_while_its_window_is_covered",
+    "passes": true
+  },
+  {
+    "id": "a-lit-allow-takes-no-press-once-cellix-went-behind",
+    "milestone": 17,
+    "title": "A lit Allow that had stood in Cellix's own window takes no press once it went behind (#185, codex-106 on ccaee1c0, 1)",
+    "test": "a_lit_allow_that_stood_takes_no_press_once_cellix_went_behind",
+    "passes": true
+  },
+  {
+    "id": "a-question-asked-while-covered-is-seen-only-once-shown",
+    "milestone": 17,
+    "title": "A question asked while its window is covered is seen there only once shown (#185)",
+    "test": "a_question_asked_while_its_window_is_covered_is_seen_only_once_shown",
+    "passes": true
+  },
+  {
+    "id": "a-dialog-drawn-while-covered-takes-no-press-until-shown",
+    "milestone": 17,
+    "title": "A dialog drawn while its window is covered takes no press until it's shown (#185)",
+    "test": "a_dialog_drawn_while_its_window_is_covered_takes_no_press_until_shown",
+    "passes": true
+  },
+  {
+    "id": "a-dialog-shown-before-a-cover-takes-no-answer-till-shown-again",
+    "milestone": 17,
+    "title": "A dialog shown to a window that doesn't stamp its inputs takes no answer after a cover till it's shown again (#185, codex-106 on ccaee1c0, 5)",
+    "test": "a_dialog_shown_before_its_window_went_behind_takes_no_answer_till_shown_again",
+    "passes": true
+  },
+  {
+    "id": "only-the-workspace-the-person-sees-gives-its-rows-time",
+    "milestone": 17,
+    "title": "Only the workspace the person sees gives its rows time: in front, under no layer or chooser, the terminal in front (#185, codex-106 on ccaee1c0, 3)",
+    "test": "only_the_workspace_the_person_sees_gives_its_rows_time",
+    "passes": true
+  },
+  {
+    "id": "only-a-real-return-shows-the-workspace-again",
+    "milestone": 17,
+    "title": "Only a real return shows the workspace again: no wheel, no mouse-up, no key where the terminal says it's back (#185, codex-106 on ccaee1c0, 4)",
+    "test": "only_a_real_return_shows_the_workspace_again",
+    "passes": true
+  },
+  {
+    "id": "covered-unpainted-and-order",
+    "milestone": 17,
+    "title": "A view not painted since the last poll says it is covered, ahead of its frame's Ack; one painted plain says it isn't, and says nothing more until that changes (#185)",
+    "test": "a_view_not_painted_says_covered_before_it_acknowledges",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "covered-ack-order",
+    "milestone": 17,
+    "title": "Covered goes ahead of the Ack of a frame painted under something of Desktop's own (#185)",
+    "test": "covered_goes_ahead_of_the_ack_of_the_frame_painted",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "covered-overlays",
+    "milestone": 17,
+    "title": "A modal, a disabled ui, an open popup, the find bar or a drag, and a background tab each cover a view, and it is uncovered again on a plain paint with no new frame (#185)",
+    "test": "what_lies_over_a_painted_view_covers_it_and_going_away_uncovers_it",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "covered-partly-seen",
+    "milestone": 17,
+    "title": "A window without focus, a pane with no width, a grid not at the layout's size and a grid outside the clip each count as covered (#185, codex-106's sweep)",
+    "test": "a_view_seen_only_in_part_or_in_a_window_without_focus_is_covered",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "covered-split-older-dialog",
+    "milestone": 17,
+    "title": "In a split each view says its own covered; an older server is sent none; a dialog's seen time stops while covered (#185)",
+    "test": "in_a_split_each_view_says_its_own_covered",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "covered-hover-tip",
+    "milestone": 17,
+    "title": "A real hover tip lying over the grid covers it with the popup list empty, and is uncovered when it goes; one beside the grid covers nothing (#185, codex-106)",
+    "test": "a_hover_tip_lying_over_the_grid_covers_it_and_one_beside_it_does_not",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "covered-repaint",
+    "milestone": 17,
+    "title": "A paint that proves something the server wasn't told (a dialog closed, a hidden tab back in view, no new frame) asks for the update that says it (#185, claude-1)",
+    "test": "a_paint_that_changes_what_is_seen_asks_for_the_update_that_says_it",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "covered-is-said-only-to-a-server-from-1-44",
+    "milestone": 17,
+    "title": "A terminal says whether it's covered only to a server from 1.44, after its welcome, and keeps as said only what it sent (#185, codex-106 on a4eb92de)",
+    "test": "covered_is_said_only_to_a_server_from_1_44",
+    "passes": true
+  },
+  {
+    "id": "over-a-server-allow-answers-after-a-lost-return",
+    "milestone": 17,
+    "title": "Over a server, after the layer, Cellix behind and a return with no FocusIn, the returning press grants nothing and Allow answers once it has stood on the still screen (#185, claude-1 on a4eb92de)",
+    "test": "over_a_server_allow_answers_after_a_lost_return_once_it_has_stood",
     "passes": true
   }
 ]

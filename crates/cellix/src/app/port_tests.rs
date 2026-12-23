@@ -45,6 +45,15 @@ fn press(app: &mut App, words: &str) {
     app.handle(mouse(MouseKind::Left, x + 1, y));
 }
 
+/// Where the stop square that stops forwarding stands on the row of `port`, if it has one (the pane's
+/// own tab has a ×, a different mark), or none if the row has none.
+fn stop_of(app: &App, port: &str) -> Option<(u16, u16)> {
+    let (_, y) = find(app, port);
+    let row = screen(app).row_text(y);
+    let at = row.rfind('\u{25a0}')?;
+    Some((row[..at].chars().count() as u16, y))
+}
+
 fn project() -> (tempfile::TempDir, App) {
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::new(dir.path().to_path_buf(), (220, 40));
@@ -104,8 +113,11 @@ fn a_listening_port_is_a_row_that_opens_in_the_window_s_browser() {
     assert!(text.contains("5173"), "{text}");
     assert!(text.contains("node server.js"), "{text}");
     assert!(text.contains("Terminal"), "{text}");
-    assert!(!text.contains("Stop forwarding"), "not forwarded: {text}");
-    press(&mut app, "Open in browser");
+    // Its address is the link, as VS Code's Ports view has it: no button says "Open in
+    // browser", and what isn't forwarded has no stop square (#156).
+    assert!(!text.contains("Open in browser"), "{text}");
+    assert_eq!(stop_of(&app, "5173"), None, "not forwarded: {text}");
+    press(&mut app, "localhost:5173");
     assert_eq!(
         app.take_outgoing(0).page_request,
         Some(("http://localhost:5173".to_string(), None))
@@ -165,7 +177,12 @@ fn a_forwarded_port_shows_where_and_can_be_stopped() {
     let text = screen(&app).text();
     assert!(text.contains("localhost:51001"), "{text}");
     assert!(text.contains("nothing listens on 8080 yet"), "{text}");
-    assert_eq!(text.matches("Stop forwarding").count(), 2, "{text}");
+    // Stop is a quiet stop square at the row's end, one on each forwarded row, and says no words.
+    assert!(
+        stop_of(&app, "5173").is_some() && stop_of(&app, "8080").is_some(),
+        "{text}"
+    );
+    assert!(!text.contains("Stop forwarding"), "{text}");
     // The row of 8080 is the second. Its reason stands on a quiet line of its own under it, so
     // it is seen beside the dimmed Open at any width (the tour's finding P1); a port that
     // something listens on takes no second line.
@@ -221,19 +238,21 @@ fn a_forwarded_port_shows_where_and_can_be_stopped() {
     assert!(app.take_outgoing(0).stop_forward.is_none());
 }
 
-/// A narrow pane says "Open" and "Stop" where the whole words don't fit; a narrower one keeps
-/// the number and shows a row's buttons only under the pointer.
+/// A narrow pane keeps the address and the stop square where the whole row doesn't fit, and a
+/// narrower one cuts the program and then "localhost:", never the port.
 #[test]
-fn a_narrow_pane_shortens_the_buttons_and_a_narrower_one_shows_them_under_the_pointer() {
+fn a_narrow_pane_keeps_the_address_and_the_stop_and_cuts_what_listens_first() {
     let (_dir, mut app) = project();
     app.dock.width = Some(46);
     app.set_listeners(vec![dev_server(5173)]);
     app.view.forwards = vec![(5173, 51001)];
     app.run(Command::ShowPorts);
     let text = screen(&app).text();
-    assert!(text.contains("[Open]") && text.contains("[Stop]"), "{text}");
+    assert!(text.contains("localhost:51001"), "{text}");
     assert!(!text.contains("Open in browser"), "{text}");
-    press(&mut app, "[Stop]");
+    let (x, y) = stop_of(&app, "5173").expect("the stop square");
+    app.handle(mouse(MouseKind::Move, x, y));
+    app.handle(mouse(MouseKind::Left, x, y));
     assert_eq!(app.take_outgoing(0).stop_forward, Some(5173));
 
     app.dock.width = Some(26);
@@ -244,13 +263,9 @@ fn a_narrow_pane_shortens_the_buttons_and_a_narrower_one_shows_them_under_the_po
     assert!(text.contains("51001"), "{text}");
     assert!(!text.contains("5100…"), "{text}");
     assert!(
-        !text.contains("[Stop"),
-        "buttons wait for the pointer: {text}"
+        stop_of(&app, "5173").is_some(),
+        "the stop square keeps its place at any width: {text}"
     );
-    let (x, y) = find(&app, "5173");
-    app.handle(mouse(MouseKind::Move, x + 1, y));
-    let text = screen(&app).text();
-    assert!(text.contains("5173") && text.contains("[Stop]"), "{text}");
 }
 
 /// A real program in a tab: its port is found by the app's own look, with the command that
@@ -281,4 +296,44 @@ fn a_port_a_real_program_listens_on_is_found() {
     let text = screen(&app).text();
     // "Python" where it's a framework's, as Homebrew's and GitHub's Macs' are.
     assert!(text.to_lowercase().contains("python"), "{text}");
+}
+
+/// The stop square says no words on the row, so the pointer over it says what it does: Stop
+/// forwarding, in a tip, as the pane's other icons do. Anywhere else on the row, no such tip.
+#[test]
+fn the_stop_square_says_stop_forwarding_under_the_pointer() {
+    let (_dir, mut app) = project();
+    app.set_listeners(vec![dev_server(5173), dev_server(8080)]);
+    app.view.forwards = vec![(5173, 51001), (8080, 51002)];
+    app.run(Command::ShowPorts);
+    let (x, y) = stop_of(&app, "5173").expect("a stop square on 5173's row");
+    let (next_x, next_y) = stop_of(&app, "8080").expect("a stop square on 8080's row");
+    assert!(next_y > y);
+    let (number, _) = find(&app, "5173");
+    app.handle(mouse(MouseKind::Move, number, y));
+    let text = screen(&app).text();
+    assert!(!text.contains("Stop forwarding"), "{text}");
+    app.handle(mouse(MouseKind::Move, x, y));
+    let grid = screen(&app);
+    assert!(grid.text().contains("Stop forwarding"), "{}", grid.text());
+    // Under its row, as the pane's tips stand, and ending before the squares' column, so it
+    // hides no other row's square (the ui-expert's review of #156).
+    assert!(
+        !grid.row_text(y).contains("Stop forwarding"),
+        "{}",
+        grid.text()
+    );
+    let under = grid.row_text(y + 1);
+    let tip = under
+        .find("Stop forwarding")
+        .unwrap_or_else(|| panic!("the tip under the square:\n{}", grid.text()));
+    let end = under[..tip].chars().count() + "Stop forwarding".len();
+    assert!(end < usize::from(x), "{under}");
+    let next = grid.row_text(next_y);
+    assert_eq!(
+        next.chars().nth(usize::from(next_x)),
+        Some('\u{25a0}'),
+        "8080's square stays in view:\n{}",
+        grid.text()
+    );
 }

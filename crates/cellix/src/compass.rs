@@ -1155,7 +1155,9 @@ impl Compass {
                     place: project.name.clone(),
                     here: here == project.root || found == Some(project.root.as_path()),
                     answerable: false,
+                    asked: Default::default(),
                     item: crate::inbox::Waiting {
+                        occurrence: 0,
                         kind: crate::inbox::Kind::Compass,
                         key: format!("compass:{}:{}", project.root.display(), need.id),
                         title: need.title.clone(),

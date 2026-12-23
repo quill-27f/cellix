@@ -2,6 +2,8 @@
 
 #![cfg(unix)]
 
+#[path = "support/signal.rs"]
+mod signal;
 #[path = "../src/test_program.rs"]
 mod test_program;
 
@@ -246,55 +248,95 @@ impl Client {
         self.grid.grid().text()
     }
 
-    fn receive(&mut self, left: Duration) {
-        let msg = self.said.recv_timeout(left).unwrap_or_else(|e| {
-            let status = self.child.try_wait();
-            // What the bridge said when it ended, which says why.
-            let mut said = String::new();
-            if matches!(status, Ok(Some(_)))
-                && let Some(mut stderr) = self.child.stderr.take()
-            {
-                let _ = stderr.read_to_string(&mut said);
-            }
-            panic!(
-                "bridge {e}, status {status:?}, said {said:?}, heard {:?}, screen {:#?}",
-                self.heard,
-                self.text()
-            )
-        });
-        self.take(msg);
-    }
-
-    /// Waits for the screen to show `words`.
-    fn wait_for(&mut self, words: &str) {
-        let deadline = Instant::now() + WAIT;
-        while !self.text().contains(words) {
-            let left = deadline.saturating_duration_since(Instant::now());
-            assert!(!left.is_zero(), "never showed {words:?}:\n{}", self.text());
-            self.receive(left);
+    /// Takes what the window is sent within `left`, if anything is.
+    fn receive_quietly(&mut self, left: Duration) {
+        if let Ok(msg) = self.said.recv_timeout(left) {
+            self.take(msg);
         }
     }
 
+    /// Takes the next message, or says why none came within `left`: whether the bridge ended
+    /// and what it said, what was heard, and the screen.
+    fn receive(&mut self, left: Duration) -> Result<(), String> {
+        match self.said.recv_timeout(left) {
+            Ok(msg) => {
+                self.take(msg);
+                Ok(())
+            }
+            Err(e) => {
+                let status = self.child.try_wait();
+                // What the bridge said when it ended, which says why.
+                let mut said = String::new();
+                if matches!(status, Ok(Some(_)))
+                    && let Some(mut stderr) = self.child.stderr.take()
+                {
+                    let _ = stderr.read_to_string(&mut said);
+                }
+                Err(format!(
+                    "bridge {e}, status {status:?}, said {said:?}, {}",
+                    self.seen()
+                ))
+            }
+        }
+    }
+
+    /// What was heard besides frames, and the screen, line by line.
+    fn seen(&self) -> String {
+        format!("heard {:?}, screen:\n{}", self.heard, self.text())
+    }
+
+    /// Waits for the screen to show `words`.
+    #[track_caller]
+    fn wait_for(&mut self, words: &str) {
+        self.wait_for_or(words, &mut String::new);
+    }
+
+    /// `wait_for`, and if the words never come, what `also` says then besides.
+    #[track_caller]
+    fn wait_for_or(&mut self, words: &str, also: &mut dyn FnMut() -> String) {
+        let start = Instant::now();
+        while !self.text().contains(words) {
+            if let Err(why) = self.receive_within(start) {
+                panic!(
+                    "never showed {words:?} in {:?}: {why}\n{}",
+                    start.elapsed(),
+                    also()
+                );
+            }
+        }
+    }
+
+    /// `receive`, with what's left of `WAIT` from `start`.
+    fn receive_within(&mut self, start: Instant) -> Result<(), String> {
+        let left = (start + WAIT).saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(format!("out of time, {}", self.seen()));
+        }
+        self.receive(left)
+    }
+
     /// Waits for the screen to stop showing `words`.
+    #[track_caller]
     fn wait_gone(&mut self, words: &str) {
-        let deadline = Instant::now() + WAIT;
+        let start = Instant::now();
         while self.text().contains(words) {
-            let left = deadline.saturating_duration_since(Instant::now());
-            assert!(!left.is_zero(), "still showed {words:?}:\n{}", self.text());
-            self.receive(left);
+            if let Err(why) = self.receive_within(start) {
+                panic!("still showed {words:?} after {:?}: {why}", start.elapsed());
+            }
         }
     }
 
     /// Waits for a message other than a frame that `matches`.
+    #[track_caller]
     fn wait_heard(&mut self, matches: impl Fn(&ServerMsg) -> bool) -> ServerMsg {
-        let deadline = Instant::now() + WAIT;
+        let start = Instant::now();
         loop {
             if let Some(at) = self.heard.iter().position(&matches) {
                 return self.heard.remove(at);
             }
-            let left = deadline.saturating_duration_since(Instant::now());
-            assert!(!left.is_zero(), "never heard it: {:?}", self.heard);
-            self.receive(left);
+            if let Err(why) = self.receive_within(start) {
+                panic!("never heard it in {:?}: {why}", start.elapsed());
+            }
         }
     }
 
@@ -347,6 +389,7 @@ fn type_into_notes(client: &mut Client, place: &Place, text: &str) {
     client.wait_for(&format!("{text}one"));
 }
 
+#[track_caller]
 fn wait_until(what: &str, done: impl Fn() -> bool) {
     let deadline = Instant::now() + WAIT;
     while !done() {
@@ -871,6 +914,7 @@ fn a_server_that_ends_as_it_starts_fails_the_client_at_once() {
 
 /// Starts an agent stand-in named `name` in the folder's side pane, as `cellix agent run`
 /// does, allowing it in `client`'s window as a person does, and gives its process.
+#[track_caller]
 fn start_helper(client: &mut Client, place: &Place, name: &str) -> u32 {
     start_program(
         client,
@@ -882,6 +926,7 @@ while IFS= read -r line; do echo "answered-$$-$line"; done"#,
 }
 
 /// `start_helper`, running `script` in sh, which says `helper-ready-$$` first.
+#[track_caller]
 fn start_program(client: &mut Client, place: &Place, name: &str, script: &str) -> u32 {
     // Asked before the workspace has drawn for this window, the request finds no window to ask
     // in: wait for it first. One allowed before is gone first, or its button is pressed again.
@@ -895,7 +940,18 @@ fn start_program(client: &mut Client, place: &Place, name: &str, script: &str) -
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    client.wait_for("[Allow]");
+    // Never shown: whether `agent run` was still asking then, or had ended, and what it said.
+    let mut starting = starting;
+    client.wait_for_or("[Allow]", &mut || match starting.try_wait() {
+        Ok(None) => "agent run still ran, asking".to_string(),
+        ended => {
+            let mut said = String::new();
+            if let Some(mut stderr) = starting.stderr.take() {
+                let _ = stderr.read_to_string(&mut said);
+            }
+            format!("agent run ended: {ended:?}, said {said:?}")
+        }
+    });
     std::thread::sleep(READ);
     let (x, y) = client
         .text()
@@ -1249,14 +1305,16 @@ fn socket_of(place: &Place) -> PathBuf {
 /// A server stopped with SIGSTOP, as hung as one can be: it holds its socket, and accepts,
 /// reads and answers nothing. Ended when the test ends, even one that fails, as a stopped
 /// server never sees its folder go; not once the test has seen it ended, so a number taken by
-/// another process since is never signalled.
-struct Stopped(Option<u32>);
+/// another process since is never signalled. The server isn't the test's child, and stopped
+/// it can't be asked through its socket: it's kept with when it started and what it runs,
+/// serving the test's own folder, and each signal goes only while it's still that one.
+struct Stopped(Option<signal::Kept>);
 
 impl Stopped {
-    fn new(pid: u32) -> Self {
-        // SAFETY: a signal to the test's own server.
-        assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGSTOP) }, 0);
-        Self(Some(pid))
+    fn new(pid: u32, folder: &str) -> Self {
+        let kept = signal::Kept::new(pid, folder);
+        assert!(kept.signal(libc::SIGSTOP), "{kept:?} ended before its stop");
+        Self(Some(kept))
     }
 
     fn ended(&mut self) {
@@ -1266,9 +1324,8 @@ impl Stopped {
 
 impl Drop for Stopped {
     fn drop(&mut self) {
-        if let Some(pid) = self.0 {
-            // SAFETY: as above; stopped, it can't have ended and given its number away.
-            unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+        if let Some(kept) = &self.0 {
+            kept.signal(libc::SIGKILL);
         }
     }
 }
@@ -1284,7 +1341,7 @@ fn server_restart_ends_a_stopped_server_and_its_agent_answers_from_the_new_one()
     let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
     let helper = start_helper(&mut client, &place, "helper");
     let pid = server_ls(&place)[0]["pid"].as_u64().unwrap() as u32;
-    let mut stopped = Stopped::new(pid);
+    let mut stopped = Stopped::new(pid, &folder);
 
     let asked = server(&place, &["restart", &folder]);
     let said = String::from_utf8_lossy(&asked.stderr).to_string();
@@ -1354,7 +1411,7 @@ fn server_restart_ends_a_stopped_server_whose_backlog_is_full() {
     let client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
     wait_until("the server never listed", || !server_ls(&place).is_empty());
     let pid = server_ls(&place)[0]["pid"].as_u64().unwrap() as u32;
-    let mut stopped = Stopped::new(pid);
+    let mut stopped = Stopped::new(pid, &folder);
     let socket = socket_of(&place);
     let mut knocks = Vec::new();
     let full = loop {
@@ -1899,16 +1956,32 @@ fn server_stop_ends_only_what_was_listed() {
 
     // The helper ended and another of its name started: the same names and counts, but
     // not what was listed (Codex's recheck of #107, 10).
-    // SAFETY: kill only sends a signal, to the helper this test started.
-    unsafe {
-        libc::kill(helper as i32, libc::SIGKILL);
-    }
+    // Not the test's child but its agent's program, run by the server: kept while surely
+    // the test's (listed as its helper, just now), and killed only while still that one.
+    let kept = signal::Kept::new(helper, "helper-ready");
+    assert!(kept.signal(libc::SIGKILL), "{kept:?} ended before the kill");
     wait_until("the helper didn't end", || !alive(helper));
     wait_until("the ended helper stayed listed", || {
         server_ls(&place)
             .first()
             .is_some_and(|s| s["running"] == serde_json::json!([]))
     });
+    // Its name is free once its tab closes: an agent that ends within 5 s of its start keeps
+    // its tab, with what it said, until then (`FAILED_START`), and a start under its name is
+    // refused meanwhile ("already called helper"). Waited for, not retried, and bounded, so a
+    // name kept for good fails here (claude-1, after batch 14's rehearsal).
+    let freed = Instant::now();
+    loop {
+        let state = agent_state(&place, "helper");
+        if state.is_empty() {
+            break;
+        }
+        assert!(
+            freed.elapsed() < Duration::from_secs(30),
+            "the ended helper's name was never freed: it's {state}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
     let again = start_helper(&mut client, &place, "helper");
     let now = listed(&|s| s["running"] == serde_json::json!(["helper"]));
     assert_ne!(
@@ -2093,7 +2166,7 @@ fn a_forced_restart_ends_only_the_server_it_was_asked_about() {
     drop(client);
 }
 
-/// Points at the row of `port`, waits for its button `label`, and presses it.
+/// Points at the row of `port`, waits for `label` on it, and presses it.
 fn press_port_button(client: &mut Client, port: u16, label: &str) {
     let find = |client: &Client, words: &str| {
         client.text().lines().enumerate().find_map(|(y, row)| {
@@ -2114,14 +2187,19 @@ fn press_port_button(client: &mut Client, port: u16, label: &str) {
             mods: Mods::default(),
         }));
     };
-    // A narrow pane shows a row's buttons under the pointer.
     point(client, cellix_wire::MouseKind::Move, x + 0.5);
     client.wait_for(label);
+    // In the middle of what it says: the address opens the page, the stop square at the row's
+    // end stops forwarding.
     let (x, _) = find(client, label).unwrap();
+    let middle = label.chars().count() as f32 / 2.0;
     for kind in [cellix_wire::MouseKind::Left, cellix_wire::MouseKind::Up] {
-        point(client, kind, x + 2.5);
+        point(client, kind, x + middle);
     }
 }
+
+/// What a Ports row's stop square shows: it stops forwarding the row's port.
+const STOP_SQUARE: &str = "\u{25a0}";
 
 /// A window that forwards a port tells the server, and the server's Ports list shows where;
 /// its Stop forwarding comes back to that window alone, as a message to cancel it.
@@ -2138,7 +2216,7 @@ fn a_window_s_forwards_are_listed_and_stopped_by_that_window() {
         "View: Show Ports".into(),
     )));
     client.wait_for("51001");
-    press_port_button(&mut client, 5173, "[Stop");
+    press_port_button(&mut client, 5173, STOP_SQUARE);
     let stop = client.wait_heard(|m| matches!(m, ServerMsg::StopForward(_)));
     assert!(matches!(stop, ServerMsg::StopForward(5173)), "{stop:?}");
     client.detach();
@@ -2238,13 +2316,13 @@ fn over_ssh_a_remote_dev_server_is_listed_opened_and_stopped() {
         local: 51173,
     }]));
     client.wait_for("localhost:51173");
-    press_port_button(&mut client, 5173, "[Open");
+    press_port_button(&mut client, 5173, "localhost:51173");
     let opened = client.wait_heard(|m| matches!(m, ServerMsg::Browser { .. }));
     assert!(
         format!("{opened:?}").contains("localhost:5173"),
         "{opened:?}"
     );
-    press_port_button(&mut client, 5173, "[Stop");
+    press_port_button(&mut client, 5173, STOP_SQUARE);
     let stop = client.wait_heard(|m| matches!(m, ServerMsg::StopForward(_)));
     assert!(matches!(stop, ServerMsg::StopForward(5173)), "{stop:?}");
     let _ = ssh("pkill -f 'http.serve[r] 5173'; true").output();
@@ -2542,19 +2620,181 @@ fn a_restart_never_ends_what_cant_move_unasked() {
     assert!(anyway.status.success(), "{anyway:?}");
     wait_until("the old server outlived its restart", || !alive(pid));
     wait_until("the ACP agent outlived its server", || !alive(acp));
-    // The new server ends with the test, not after it: a guard sees one left running.
-    let new = || {
-        (server_ls(&place).first())
-            .and_then(|s| s["pid"].as_u64())
-            .map(|p| p as u32)
-            .filter(|p| *p != pid)
-    };
-    wait_until("no new server after the restart", || new().is_some());
-    let new = new().unwrap();
+    // The new server ends with the test, not after it: a guard sees one left running. Its
+    // number is the one the wait found: a list leaves out a server that's slow to answer its
+    // look, and a second list on a busy machine found none (claude-desk's whole runs).
+    let found = std::cell::Cell::new(None);
+    wait_until("no new server after the restart", || {
+        found.set(
+            (server_ls(&place).first())
+                .and_then(|s| s["pid"].as_u64())
+                .map(|p| p as u32)
+                .filter(|p| *p != pid),
+        );
+        found.get().is_some()
+    });
+    let new = found.get().unwrap();
     let _ = client.detach();
     let stopped = server(&place, &["stop", "--yes", "--", &folder]);
     assert!(stopped.status.success(), "{stopped:?}");
     wait_until("the stop left the new server running", || !alive(new));
+}
+
+/// A server asked to end by a signal, as at a logout, while an ACP agent it runs itself waits
+/// on the person's answer and an edit isn't saved: the edit is written first, the agent is
+/// ended, and the server is gone within 5 s, before the system would kill it; the next open
+/// says which conversation ended, and when. Before, it refused for as long as the agent ran,
+/// writing nothing, until SIGKILL lost both (the ACP card's tour left eight such servers).
+#[test]
+fn a_signal_ends_a_server_running_an_acp_agent_and_keeps_its_edits() {
+    let place = Place::new();
+    let fake = place.home.join("fake_acp.py");
+    std::fs::copy(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_acp.py"),
+        &fake,
+    )
+    .unwrap();
+    let command = format!("python3 -I {}", fake.display());
+    let config = place.home.join(".config/cellix");
+    std::fs::create_dir_all(&config).unwrap();
+    let settings = serde_json::json!({"agents": [{
+        "name": "Fake ACP",
+        "command": command,
+        "like": "acp",
+    }]});
+    std::fs::write(config.join("settings.json"), settings.to_string()).unwrap();
+    let agent = || {
+        let found = std::process::Command::new("pgrep")
+            .args(["-f", &fake.display().to_string()])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&found.stdout)
+            .split_whitespace()
+            .find_map(|pid| pid.parse::<u32>().ok())
+    };
+    // Whatever becomes of the test, what it started ends with it: none is this test's own
+    // child, so each is kept with when it started and what it runs, and signalled only while
+    // both are still so, never by a number another program may have by then (codex-106 on
+    // 98f324ef).
+    struct Ends(std::cell::Cell<Vec<signal::Kept>>);
+    impl Drop for Ends {
+        fn drop(&mut self) {
+            for kept in self.0.take() {
+                kept.signal(libc::SIGKILL);
+            }
+        }
+    }
+    let ends = Ends(std::cell::Cell::new(Vec::new()));
+    // Each names one of this test's own folders.
+    let ours = [&place.tmp, &place.home, &place.root].map(|p| p.display().to_string());
+    let keep = |pid: u32| {
+        let seen = signal::started(pid).expect("a process kept that had gone");
+        let folder = (ours.iter())
+            .find(|folder| seen.contains(folder.as_str()))
+            .unwrap_or_else(|| panic!("kept a process not this test's: {seen}"));
+        let kept = signal::Kept::new(pid, folder);
+        let mut all = ends.0.take();
+        all.push(kept.clone());
+        ends.0.set(all);
+        kept
+    };
+
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    let pid = server_ls(&place)[0]["pid"].as_u64().unwrap() as u32;
+    let server = keep(pid);
+    type_into_notes(&mut client, &place, "zz");
+    // A shell in a host of its own, which runs on through the signal.
+    client.send(&ClientMsg::Command(WireCommand::StartAgent("shell".into())));
+    client.wait_for("Terminal");
+    client.send(&ClientMsg::Command(WireCommand::StartAgent(
+        command.clone(),
+    )));
+    wait_until("the ACP agent never started", || agent().is_some());
+    let acp = agent().unwrap();
+    keep(acp);
+    // It asks the person, and the ask waits.
+    for c in "please edit the notes".chars() {
+        client.key(c);
+    }
+    client.send(&ClientMsg::Input(Input::Key {
+        key: Key::Enter,
+        mods: Mods::default(),
+        repeat: false,
+    }));
+    client.wait_for("Allow");
+    // The shell's host: what runs under this test's folder that's neither the server nor
+    // the agent.
+    let hosts: Vec<u32> = {
+        let found = std::process::Command::new("pgrep")
+            .args(["-f", &place.tmp.display().to_string()])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&found.stdout)
+            .split_whitespace()
+            .filter_map(|pid| pid.parse::<u32>().ok())
+            .filter(|p| *p != pid && *p != acp)
+            .collect()
+    };
+    assert!(!hosts.is_empty(), "no host for the shell");
+    for host in &hosts {
+        keep(*host);
+    }
+    // An edit made just before the signal, which only the signal's write can keep: not on
+    // disk yet (claude-desk's review of 88b97a58, 2).
+    let path = place.root.join("notes.txt").display().to_string();
+    client.send(&ClientMsg::Command(WireCommand::OpenFile(path)));
+    for c in "yy".chars() {
+        client.key(c);
+    }
+    client.wait_for("zzyyone");
+    let before = std::fs::read_to_string(place.state()).unwrap_or_default();
+    assert!(
+        !before.contains("zzyyone"),
+        "written before the signal: {before}"
+    );
+
+    // The server this test started, while it's still the one kept.
+    assert!(
+        server.signal(libc::SIGTERM),
+        "{server:?} ended before its signal"
+    );
+    let signalled = Instant::now();
+    while alive(pid) && signalled.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let kept = std::fs::read_to_string(place.state()).unwrap_or_default();
+    assert!(kept.contains("zzyyone"), "the edit wasn't written: {kept}");
+    assert!(
+        !alive(pid),
+        "the server was still there 5 s after the signal"
+    );
+    wait_until("the ACP agent outlived its server", || !alive(acp));
+    let _ = client.detach();
+    assert!(
+        hosts.iter().any(|host| alive(*host)),
+        "the shell's host ended with the server"
+    );
+
+    // The next open has the edit, and says a conversation ended, and when; its row, in
+    // the agent's words, is in Notifications (`what_a_signal_ended_is_listed_once`).
+    let mut again = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    again.wait_for("1 agent conversation ended at");
+    let path = place.root.join("notes.txt").display().to_string();
+    again.send(&ClientMsg::Command(WireCommand::OpenFile(path)));
+    again.wait_for("zzyyone");
+    if let Some(new) = server_ls(&place).first().and_then(|s| s["pid"].as_u64()) {
+        keep(new as u32);
+    }
+    // The shell, kept, is back in its tab; its host ends with the test (`Ends`).
+    again.wait_for("Terminal");
+    again.send(&ClientMsg::Shutdown {
+        keep_sessions: true,
+        end_unheld: false,
+        expect: None,
+    });
+    again.wait_heard(|m| matches!(m, ServerMsg::Bye { .. }));
+    assert_eq!(again.detach(), 0);
 }
 
 /// How long a test reads a card before it presses one of its buttons, as a person does: a
@@ -2705,3 +2945,234 @@ done"#;
 #[cfg(test)]
 #[path = "../../test_env.rs"]
 mod test_env;
+
+/// Presses the first `[Allow]` on the screen, as a person allows an agent's start.
+fn press_allow(client: &mut Client) {
+    client.wait_for("[Allow]");
+    std::thread::sleep(READ);
+    let (x, y) = client
+        .text()
+        .lines()
+        .enumerate()
+        .find_map(|(y, row)| {
+            let (before, _) = row.split_once("[Allow]")?;
+            Some((before.chars().count() as f32 + 3.5, y as f32 + 0.5))
+        })
+        .unwrap();
+    press(client, x, y);
+}
+
+/// A left press and its release at `(x, y)`, in cells.
+fn press(client: &mut Client, x: f32, y: f32) {
+    for kind in [cellix_wire::MouseKind::Left, cellix_wire::MouseKind::Up] {
+        client.send(&ClientMsg::Input(Input::Mouse {
+            steps: 1,
+            kind,
+            x,
+            y,
+            mods: Mods::default(),
+        }));
+    }
+}
+
+/// Runs a command of the palette by its words, as a person does with F1.
+fn run_command(client: &mut Client, words: &str) {
+    client.send(&ClientMsg::Input(Input::Key {
+        key: Key::F(1),
+        mods: Mods::default(),
+        repeat: false,
+    }));
+    std::thread::sleep(READ);
+    for c in words.chars() {
+        client.key(c);
+    }
+    client.wait_for(words);
+    client.send(&ClientMsg::Input(Input::Key {
+        key: Key::Enter,
+        mods: Mods::default(),
+        repeat: false,
+    }));
+    std::thread::sleep(READ);
+}
+
+/// What `cellix agent read name` gives.
+fn agent_read(place: &Place, name: &str) -> String {
+    let out = place
+        .cellix()
+        .args(["agent", "read", name])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).to_string()
+}
+
+/// On a failure, the folder's server stopped and the helper ended, so a failed run leaves no
+/// host behind it, as the guard requires.
+struct EndsOnFailure<'a>(&'a Place, Option<u32>);
+
+impl Drop for EndsOnFailure<'_> {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            return;
+        }
+        let folder = dunce::canonicalize(&self.0.root).unwrap_or_else(|_| self.0.root.clone());
+        let _ = server(self.0, &["stop", &folder.display().to_string(), "--yes"]);
+        if let Some(pid) = self.1 {
+            let _ = std::process::Command::new("kill")
+                .arg(pid.to_string())
+                .status();
+        }
+    }
+}
+
+/// The Agents list as the person had it after a restart (#199): an agent another agent started
+/// to outlive it, its starter gone, held through a restart of the server, and the list in front
+/// in the maximized side pane as its only other tab. A press on its row opens it where it can
+/// be read and typed to: its words show, and what's typed reaches it.
+#[test]
+fn pty_an_outliving_helpers_row_opens_it_after_its_starter_and_the_server_have_gone() {
+    let place = Place::new();
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let cellix = env!("CARGO_BIN_EXE_cellix");
+    let mut ends = EndsOnFailure(&place, None);
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    // The lead starts the helper, made to outlive it, when told, and ends when told again. The
+    // helper says how it is as an agent's hooks would (OSC 7501).
+    let kid = r#"echo "kid-ready-$$"; printf '\033]7501;state=working\007'; while IFS= read -r l; do echo "kid-heard-$l"; done"#;
+    let lead = format!(
+        r#"echo "helper-ready-$$"
+read -r line
+'{cellix}' agent run --outlive-parent --name kid sh -c '{kid}' > "$PWD/kid.out" 2>&1 &
+read -r line
+exit 0"#,
+        kid = kid.replace('\'', r"'\''"),
+    );
+    start_program(&mut client, &place, "lead", &lead);
+    let tell = |words: &str| {
+        let out = place
+            .cellix()
+            .args(["agent", "send", "lead", words])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    // The lead's own card gone first, so the press is on the kid's.
+    client.wait_gone("[Allow]");
+    tell("start");
+    press_allow(&mut client);
+    let deadline = Instant::now() + WAIT;
+    while !agent_read(&place, "kid").contains("kid-ready") {
+        let said = std::fs::read_to_string(place.root.join("kid.out")).unwrap_or_default();
+        assert!(
+            Instant::now() < deadline,
+            "the kid never started; its start said {said:?}; the lead shows {:?}; the window:\n{}",
+            agent_read(&place, "lead"),
+            client.text()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let pid: u32 = agent_read(&place, "kid")
+        .split_once("kid-ready-")
+        .unwrap()
+        .1
+        .split(|c: char| !c.is_ascii_digit())
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    ends.1 = Some(pid);
+    // Its starter ends; the helper runs on.
+    tell("end");
+    wait_until("the lead never ended", || {
+        !agent_read(&place, "lead").contains("helper-ready") || !alive_named(&place, "lead")
+    });
+    assert!(alive(pid), "the helper ran on past its starter");
+
+    // The server restarts, and a window comes back with the list in front, the pane maximized.
+    let restarted = server(&place, &["restart", &folder.display().to_string()]);
+    assert!(restarted.status.success(), "{restarted:?}");
+    client.wait_heard(|m| {
+        matches!(
+            m,
+            ServerMsg::Bye {
+                reason: cellix_wire::ByeReason::Upgrading
+            }
+        )
+    });
+    assert_eq!(client.detach(), 0);
+    let mut again = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    // Its tab, if it has one, shows it; the workspace has no file to reopen.
+    again.wait_for("kid kept running");
+    run_command(&mut again, "List Agents");
+    run_command(&mut again, "Toggle Maximized Side Pane");
+    wait_until("the helper never came back", || alive(pid));
+    // The list in front, the helper's own screen isn't shown, and the pane maximized: the
+    // Explorer, which lists the lead's "kid.out", is gone.
+    again.wait_gone("kid-ready");
+    again.wait_for("WORKING");
+    again.wait_gone("kid.out");
+    // The palette closed and the pane over the welcome page, which says "kid is running" and
+    // that the person works on a file "together" with it (the list's own foot says "Click a
+    // file on the left" too).
+    again.wait_gone("Toggle Maximized");
+    again.wait_gone("work on it together");
+    // Its row, by the words the screen has there: below the tab row, and not the line at
+    // the foot that says it ran on.
+    let deadline = Instant::now() + WAIT;
+    let row = loop {
+        let text = again.text();
+        let found = text.lines().enumerate().skip(2).find_map(|(y, line)| {
+            // The word itself, not "kid.out" or the line that says it ran on.
+            let word = line.split_whitespace().any(|w| w == "kid");
+            let at = line
+                .find(" kid")
+                .filter(|_| word && !line.contains("kept running"))?
+                + 1;
+            Some((line[..at].chars().count() as f32 + 1.5, y as f32 + 0.5))
+        });
+        if let Some(found) = found {
+            break (found, text);
+        }
+        assert!(Instant::now() < deadline, "no row for the helper:\n{text}");
+        if let Err(why) = again.receive(deadline.saturating_duration_since(Instant::now())) {
+            panic!("no row for the helper: {why}\n{text}");
+        }
+    };
+    let (row, searched) = row;
+    press(&mut again, row.0, row.1);
+    // It shows, where it can be read...
+    let deadline = Instant::now() + WAIT;
+    while !again.text().contains("kid-ready") {
+        if Instant::now() >= deadline {
+            let listed = place.cellix().args(["agent", "ls"]).output().unwrap();
+            panic!(
+                "a press on its row at {row:?} opened nothing; agent ls says {}; the window it was \
+                 found on:\n{searched}\nthe window now:\n{}",
+                String::from_utf8_lossy(&listed.stdout),
+                again.text()
+            );
+        }
+        again.receive_quietly(Duration::from_millis(200));
+    }
+    // ... and typed to.
+    for c in "ping".chars() {
+        again.key(c);
+    }
+    again.send(&ClientMsg::Input(Input::Key {
+        key: Key::Enter,
+        mods: Mods::default(),
+        repeat: false,
+    }));
+    again.wait_for("kid-heard-ping");
+    assert_eq!(again.detach(), 0);
+    stop_server(&place, pid);
+}
+
+/// Whether `cellix agent ls` still lists `name` as running.
+fn alive_named(place: &Place, name: &str) -> bool {
+    let out = place.cellix().args(["agent", "ls"]).output().unwrap();
+    let listed: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    listed.as_array().is_some_and(|all| {
+        all.iter()
+            .any(|a| a["name"] == name && a["state"] != "exited")
+    })
+}

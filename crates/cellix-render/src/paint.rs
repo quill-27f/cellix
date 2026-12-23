@@ -382,7 +382,7 @@ impl Paint {
     }
 
     /// Paint units of the rows this touches, as (top, bottom).
-    pub(crate) fn span(&self) -> (i32, i32) {
+    pub fn span(&self) -> (i32, i32) {
         match self {
             Self::Panel { bounds, shadow, .. } => {
                 let reach = if *shadow { UNIT } else { 0 };
@@ -403,5 +403,236 @@ impl Paint {
             Self::Text { y, font, .. } if font.size > 100 => (*y - UNIT, *y + 2 * UNIT),
             Self::Text { y, .. } => (*y, *y + UNIT),
         }
+    }
+
+    /// Whether what this inks meets the open box from `(left, top)` to `(right, bottom)`, in
+    /// paint units: not `reach` and `span`, which overstate for tiles. A panel with no fill
+    /// inks only the four strips of its border, its inside open; corners ink the squares they
+    /// fill back in; a shadow inks a band outside its panel; a line, or a border's strip,
+    /// stands on its own place, one unit wide, so one lying along the box's edge, outside a
+    /// box shrunk by a unit, isn't in it; words ink their row, and past it only where their
+    /// size outgrows it; anything else its whole box. A card asks it of what's painted after
+    /// it (`CardShown` in cellix, #185).
+    pub fn inks_in(&self, (left, top, right, bottom): (i32, i32, i32, i32)) -> bool {
+        let meets =
+            |(l, t, r, b): (i32, i32, i32, i32)| l < right && r > left && t < bottom && b > top;
+        let whole = |b: &Bounds| (b.x, b.y, b.x + b.w.max(1), b.y + b.h.max(1));
+        // The four strips a unit wide just inside (l, t, r, b), or round it outside.
+        let ring = |(l, t, r, b): (i32, i32, i32, i32), out: (i32, i32)| {
+            let (across, down) = out;
+            let (ol, ot, or, ob) = (l - across, t - down, r + across, b + down);
+            if across == 0 && down == 0 {
+                meets((l, t, r, t + 1))
+                    || meets((l, b - 1, r, b))
+                    || meets((l, t, l + 1, b))
+                    || meets((r - 1, t, r, b))
+            } else {
+                meets((ol, ot, or, t))
+                    || meets((ol, b, or, ob))
+                    || meets((ol, t, l, b))
+                    || meets((r, t, or, b))
+            }
+        };
+        match self {
+            Self::Panel {
+                bounds,
+                fill,
+                border,
+                shadow,
+                ..
+            } => {
+                let at = whole(bounds);
+                let inside = match (fill, border) {
+                    (Some(_), _) => meets(at),
+                    (None, Some(_)) => ring(at, (0, 0)),
+                    (None, None) => false,
+                };
+                inside || *shadow && ring(at, (2 * UNIT, UNIT))
+            }
+            Self::Corners {
+                bounds,
+                radius,
+                which,
+                ..
+            } => {
+                // A corner's square is `radius` percent of a row high; across, as a row is
+                // never more than four cells wide, four times as many units.
+                let down = UNIT * i32::from(*radius) / 100;
+                let across = 4 * down;
+                let (l, t, r, b) = whole(bounds);
+                [
+                    (TOP_LEFT, l, t),
+                    (TOP_RIGHT, r - across, t),
+                    (BOTTOM_RIGHT, r - across, b - down),
+                    (BOTTOM_LEFT, l, b - down),
+                ]
+                .into_iter()
+                .any(|(flag, x, y)| which & flag != 0 && meets((x, y, x + across, y + down)))
+            }
+            // Along the top of its bounds, or down the left of an upright one.
+            Self::Hairline { bounds, .. } if bounds.h > bounds.w => {
+                meets((bounds.x, bounds.y, bounds.x + 1, bounds.y + bounds.h))
+            }
+            Self::Hairline { bounds, .. } => {
+                meets((bounds.x, bounds.y, bounds.x + bounds.w.max(1), bounds.y + 1))
+            }
+            Self::Text { y, font, .. } => {
+                // A glyph inks at most three quarters of its line, a row at the words' size:
+                // only words past a third larger reach out of their row.
+                let (l, r) = self.reach();
+                let line = UNIT * i32::from(font.size) / 100;
+                let over = (line * 3 / 4 - UNIT).max(0) / 2;
+                meets((l, y - over, r, y + UNIT + over))
+            }
+            Self::Image { .. } => {
+                let ((l, r), (t, b)) = (self.reach(), self.span());
+                meets((l, t, r, b))
+            }
+            Self::Wash { bounds, .. }
+            | Self::Icon { bounds, .. }
+            | Self::Monogram { bounds, .. }
+            | Self::Spinner { bounds, .. }
+            | Self::Strips { bounds, .. } => meets(whole(bounds)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod inks {
+    use super::*;
+
+    /// The box a card two cells in from the left and a row down, eight across and three
+    /// high, stands on, shrunk by a unit as `CardShown` asks.
+    const CARD: (i32, i32, i32, i32) = (2 * UNIT + 1, UNIT + 1, 10 * UNIT - 1, 4 * UNIT - 1);
+
+    fn panel(bounds: Bounds, fill: Option<Rgb>, border: Option<Rgb>, shadow: bool) -> Paint {
+        Paint::Panel {
+            bounds,
+            radius: 0,
+            fill,
+            border,
+            shadow,
+            dashed: false,
+            inset: false,
+        }
+    }
+
+    const INK: Option<Rgb> = Some(Rgb(1, 2, 3));
+
+    #[test]
+    fn a_filled_panel_inks_its_box() {
+        let over = panel(Bounds::cells(5.0, 2.0, 2.0, 1.0), INK, None, false);
+        assert!(over.inks_in(CARD));
+        let beside = panel(Bounds::cells(10.0, 1.0, 3.0, 3.0), INK, None, false);
+        assert!(!beside.inks_in(CARD));
+    }
+
+    #[test]
+    fn a_border_with_no_fill_inks_its_edges_only() {
+        // A sheet round the card: open over it.
+        let round = panel(Bounds::cells(0.0, 0.0, 20.0, 10.0), None, INK, false);
+        assert!(!round.inks_in(CARD));
+        // Its edges along the card's own: not in it.
+        let along = panel(Bounds::cells(2.0, 1.0, 8.0, 3.0), None, INK, false);
+        assert!(!along.inks_in(CARD));
+        // A strip of it across the card's rows.
+        let across = panel(Bounds::cells(0.0, 2.0, 20.0, 5.0), None, INK, false);
+        assert!(across.inks_in(CARD));
+        let neither = panel(Bounds::cells(5.0, 2.0, 2.0, 1.0), None, None, false);
+        assert!(!neither.inks_in(CARD));
+    }
+
+    #[test]
+    fn a_shadow_inks_round_its_panel() {
+        // A panel with no fill a cell right of the card, its shadow over the card's edge.
+        let near = panel(Bounds::cells(11.0, 1.0, 3.0, 3.0), None, None, true);
+        assert!(near.inks_in(CARD));
+        let far = panel(Bounds::cells(14.0, 1.0, 3.0, 3.0), None, None, true);
+        assert!(!far.inks_in(CARD));
+    }
+
+    #[test]
+    fn corners_ink_their_squares_only() {
+        let corners = |bounds, which| Paint::Corners {
+            bounds,
+            radius: 25,
+            color: Rgb(0, 0, 0),
+            which,
+        };
+        // The sheet's corners, far from the card.
+        let sheet = Bounds::cells(0.0, 0.0, 20.0, 10.0);
+        assert!(!corners(sheet, TOP_LEFT | TOP_RIGHT | BOTTOM_LEFT | BOTTOM_RIGHT).inks_in(CARD));
+        // The card's own lower right corner filled back in from a box ending with it.
+        let ending = Bounds::cells(0.0, 0.0, 10.0, 4.0);
+        assert!(corners(ending, BOTTOM_RIGHT).inks_in(CARD));
+        assert!(!corners(ending, TOP_LEFT).inks_in(CARD));
+    }
+
+    #[test]
+    fn a_line_on_the_cards_edge_is_not_in_it_and_one_across_it_is() {
+        let line = |bounds| Paint::Hairline {
+            bounds,
+            color: Rgb(0, 0, 0),
+        };
+        // A rule at the card's top row, and an edge down its left.
+        assert!(!line(Bounds::cells(0.0, 1.0, 20.0, 0.0)).inks_in(CARD));
+        assert!(!line(Bounds::cells(2.0, 0.0, 0.0, 6.0)).inks_in(CARD));
+        assert!(line(Bounds::cells(0.0, 2.0, 20.0, 0.0)).inks_in(CARD));
+        assert!(line(Bounds::cells(6.0, 0.0, 0.0, 6.0)).inks_in(CARD));
+    }
+
+    #[test]
+    fn words_ink_their_row_and_large_ones_past_it() {
+        let words = |y: f32, size: u8| Paint::Text {
+            x: units(3.0),
+            y: units(y),
+            max_width: units(4.0),
+            text: "+".into(),
+            color: Rgb(0, 0, 0),
+            font: Font {
+                size,
+                ..Font::default()
+            },
+            align_right: false,
+            centred: false,
+            underline: false,
+            span_centred: false,
+        };
+        assert!(words(2.0, 100).inks_in(CARD));
+        // On the row over the card: a group's heading at 125 stays in it.
+        assert!(!words(0.0, 100).inks_in(CARD));
+        assert!(!words(0.0, 125).inks_in(CARD));
+        assert!(words(0.0, 200).inks_in(CARD));
+    }
+
+    #[test]
+    fn a_picture_icons_and_washes_ink_their_box() {
+        let picture = Paint::Image {
+            bounds: Bounds::cells(4.0, 2.0, 2.0, 1.0),
+            clip: Bounds::cells(0.0, 0.0, 20.0, 10.0),
+            bitmap: Bitmap {
+                id: 1,
+                width: 1,
+                height: 1,
+                kind: Pixels::Coverage,
+                pixels: Arc::new(vec![255]),
+            },
+            color: Rgb(0, 0, 0),
+        };
+        assert!(picture.inks_in(CARD));
+        let icon = Paint::Icon {
+            bounds: Bounds::cells(9.5, 3.5, 1.0, 1.0),
+            icon: Icon::Close,
+            color: Rgb(0, 0, 0),
+        };
+        assert!(icon.inks_in(CARD));
+        let wash = Paint::Wash {
+            bounds: Bounds::cells(10.0, 0.0, 2.0, 1.0),
+            radius: 0,
+            color: Rgb(0, 0, 0),
+            alpha: 40,
+            border: None,
+        };
+        assert!(!wash.inks_in(CARD));
     }
 }

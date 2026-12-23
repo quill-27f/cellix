@@ -88,6 +88,12 @@ impl App {
         }
     }
 
+    /// Whether `view`'s window has seen the question up, for a test.
+    #[cfg(test)]
+    pub(crate) fn question_seen_by(&self, view: ViewId) -> bool {
+        self.question_seen.borrow().contains(&view)
+    }
+
     /// Whether this window's key or click may answer the question: one asked again only
     /// once this window has drawn it, so a key sent before it was shown, such as the second
     /// n of one "nn", never answers a question its sender didn't see (Codex's batch 3
@@ -100,10 +106,25 @@ impl App {
     /// Answers the question with its button at `index`, as the window that asked it would:
     /// under that window's view, with the file the question was about in front of it for
     /// that moment. Says why where it can't: the question asked again, or the file closed.
+    /// Only ever the person's (a key or press on the question, or a row of their list): a
+    /// question it asks again stands in front (`put_question`).
     pub(super) fn answer(&mut self, index: usize) -> Result<(), String> {
+        self.as_person(|app| app.answer_bidden(index))
+    }
+
+    fn answer_bidden(&mut self, index: usize) -> Result<(), String> {
         let count = self.asking.as_ref().map_or(0, |c| c.buttons.len());
         if index >= count {
             return Err("That question has no such answer".into());
+        }
+        // A start of a marked record is answered only where the window answering shows each
+        // machine it names whole, at its own size, before the answer goes to the window that
+        // asked (Codex's 68a866d2 review, 1).
+        if let Some(confirm) = self.asking.as_ref()
+            && matches!(confirm.buttons[index].1, Choice::ReviveMarked { .. })
+            && !self.marked_fits_here(confirm)
+        {
+            return Err(TOO_SMALL_TO_SAY.into());
         }
         let Some(raised) = self.raised.clone() else {
             // Asked before questions had askers (nothing does now): as it always was.

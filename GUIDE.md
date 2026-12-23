@@ -249,8 +249,10 @@ Its tab is a conversation Cellix draws rather than a terminal: type in the box a
 press Enter to send (Shift+Enter for a new line). Its reply streams in, with each tool call it
 makes, ✓ when done, and its plan. When it asks to edit a file or run a command, a card asks you,
 with a button for each answer the agent offers: Deny, Always Allow and Allow, or Always Deny where
-it offers only that. Allow never means always. Its row in Notifications opens this card; it
-doesn't answer it (0.39.2, until 0.40). Esc or Stop stops a turn; a message
+it offers only that. Allow never means always. The card shows the whole command, or each file an
+edit touches, with the folder and any other machine; page through it (Page Down, the wheel or its
+bar), as Allow works only once every row has been on screen long enough to read. Deny always
+works. In the terminal, its row in Notifications can deny it; Allow is on this card. Esc or Stop stops a turn; a message
 sent meanwhile waits for it. The files it reads and writes go through Cellix, so it sees what you
 haven't saved, its edits show in the open file, and Review lists each turn's changes under its
 name. If it ends, the tab says why, with Start Again. It stops when Cellix does and can't be
@@ -356,7 +358,7 @@ until you've answered, so it's never typed into a question. A script that starts
 such as one running Claude Code on another model, counts as that agent once its hooks report in,
 so what it's sent says who sent it and it can answer. An agent started by another is its helper: the one that started it hears when
 it needs you, fails or ends, and a helper ends with it. Helpers have no tabs: each stands under its
-agent in the Agents list, and a click opens it live over the pane, with Keep as Tab. Ctrl+click an
+agent in the Agents list, and a click opens it live over the pane, with Open in Tab. Ctrl+click an
 agent's name in a terminal does the same.
 
 Review with… in Review starts an agent on your changes as a reviewer. What it finds stands under
@@ -920,9 +922,9 @@ of the status bar opens **Notifications** above your workspaces, with every work
 needs you first, then finished turns and failed runs, each under its workspace, with chips to show only one kind
 or one workspace's, and **Clear finished**. A press on one goes to its workspace and opens it: an
 agent's question brings forward the very tab that asked (**Go to Tab**), and so does an agent's ask
-to start another, which Cellix itself asks: its card there has **Allow** and **Deny**. In 0.39.2 no
-row in Notifications answers a request itself; that comes back in 0.40, once Cellix can prove which
-request the row showed. A row or card that changed under the pointer just before a press is left
+to start another, which Cellix itself asks: its card there has **Allow** and **Deny**. In the
+terminal, a request's row has **Deny** too, for exactly the request it shows; Allow stays on the
+request's own card, where all of it is shown. Desktop's Notifications page has Go to Tab only. A row or card that changed under the pointer just before a press is left
 alone, and the status bar says so. What Compass has for you
 in a tracked project, an open decision or a note to confirm, is listed there too, under the
 project's name, and **Open in Compass** opens its page; it goes once you answer it there. What

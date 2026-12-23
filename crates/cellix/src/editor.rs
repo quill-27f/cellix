@@ -81,9 +81,10 @@ const MAX_PAGE_WIDTH: u16 = 512;
 pub const READING_WIDTH: u16 = 88;
 
 /// A new identity for an open document. The first numbers are the state protocol's own
-/// (`cellix_wire::state::SHELL`).
+/// (`cellix_wire::state::FIXED`).
 pub fn next_object() -> u64 {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(16);
+    static NEXT: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(cellix_wire::state::FIRST_DOCUMENT);
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 

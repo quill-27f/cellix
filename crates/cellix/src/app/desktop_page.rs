@@ -52,6 +52,7 @@ impl App {
             back: &root.file_name().unwrap_or_default().to_string_lossy(),
             untracked: untracked.as_slice(),
             now: std::time::Instant::now(),
+            said: None,
         };
         let (w, h) = self.size();
         crate::above::draw(
@@ -188,7 +189,27 @@ impl App {
                 page.choosing = false;
                 page.tops[2] = 0;
             }
-            Hit::ClearFinished => self.inbox.clear_finished(),
+            // Of what the page showed of this workspace, and nothing come since (#107, 8).
+            Hit::ClearFinished => {
+                let root = self.workspace.root().to_path_buf();
+                let shown: Vec<(String, u64)> = {
+                    let draws = self.view.draws.borrow();
+                    let mut rows = self.view.page_rows.borrow_mut();
+                    (rows.rows(&draws).into_iter())
+                        .flat_map(|(_, line, _)| line.iter())
+                        .filter_map(|(.., named, _)| match named {
+                            crate::above::Named::Note(row) if row.root == root => {
+                                Some((row.key.clone(), row.occurrence))
+                            }
+                            _ => None,
+                        })
+                        .collect()
+                };
+                let left = self.clear_shown(&shown);
+                if let Some(said) = crate::above::cleared(left) {
+                    self.say(said);
+                }
+            }
             Hit::Attend(ref named) | Hit::Answer(ref named, _) | Hit::Dismiss(ref named) => {
                 // The row the person saw, unchanged, or nothing: a row come or gone just
                 // before never takes a press meant for another (claude-5, for 0.39.2).
@@ -198,11 +219,25 @@ impl App {
                     return;
                 };
                 let own = row.root == self.workspace.root();
+                // Another workspace's row takes no press here: its key names something in that
+                // workspace, not this one, and Desktop can't yet go there (#172). Its row draws
+                // no button; a press that comes anyway does nothing.
+                if !own && row.item.kind != crate::inbox::Kind::Compass {
+                    return;
+                }
                 match hit {
                     // Another workspace's request is answered in its own, never here.
-                    Hit::Answer(_, allow) if own => self.answer_from_list(&row.item.key, allow),
+                    Hit::Answer(_, answer) if own => {
+                        self.answer_from_list(&row.item.key, answer.allow)
+                    }
                     Hit::Answer(..) => {}
-                    Hit::Dismiss(_) => self.dismiss_listed(&row.item.key),
+                    // Only this workspace's, and only the occurrence shown (#107, 8).
+                    Hit::Dismiss(_) if own => {
+                        if !self.dismiss_shown(&row.item.key, named.occurrence) {
+                            self.say(crate::above::CHANGED);
+                        }
+                    }
+                    Hit::Dismiss(_) => {}
                     _ => {
                         self.view.page = None;
                         if row.item.kind == crate::inbox::Kind::Compass {

@@ -22,13 +22,41 @@ pub(crate) fn fresh_id() -> io::Result<String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// An exclusive lock on a file beside what's written, released when it's dropped.
+/// An exclusive lock on a file beside what's written, released when it's dropped. While it's
+/// wanted or held, a save is under way (`saving`). Its file closes before that ends.
 pub(crate) struct Lock {
     _file: File,
+    _busy: Busy,
+}
+
+/// How many saves are under way in this process: waiting for the lock or holding it.
+static UNDER_WAY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// One save under way, for as long as it lives.
+struct Busy;
+
+impl Busy {
+    fn new() -> Self {
+        UNDER_WAY.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        UNDER_WAY.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Whether a save is under way in this process: a stop's watch lets it finish before it ends
+/// Cellix.
+pub(crate) fn saving() -> bool {
+    UNDER_WAY.load(std::sync::atomic::Ordering::SeqCst) > 0
 }
 
 /// Takes `path`'s lock, waiting for another writer to finish. Made private to this account.
 pub(crate) fn lock(path: &Path) -> io::Result<Lock> {
+    let busy = Busy::new();
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;
     }
@@ -55,7 +83,10 @@ pub(crate) fn lock(path: &Path) -> io::Result<Lock> {
             }
         }
     }
-    Ok(Lock { _file: file })
+    Ok(Lock {
+        _file: file,
+        _busy: busy,
+    })
 }
 
 /// The folder `path` is in, made if `make` and it isn't there, and only if it's a folder of its
@@ -120,6 +151,14 @@ pub(crate) fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
 /// held; after it, `path` may hold `bytes` without their being sure, which a caller reads to
 /// know (`read`).
 pub(crate) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    #[cfg(test)]
+    if FAIL_WRITES.with(|fail| fail.get() > 0) {
+        FAIL_WRITES.with(|fail| fail.set(fail.get() - 1));
+        return Err(io::Error::new(
+            io::ErrorKind::StorageFull,
+            "No space left on device (a test's)",
+        ));
+    }
     let folder = own_folder(path, true)?;
     let fresh = fresh_beside(path);
     let mut created = false;
@@ -167,6 +206,8 @@ thread_local! {
     pub(crate) static FAIL_AFTER_RENAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The next this many reads fail, as when the disk won't answer for a moment.
     pub(crate) static FAIL_READS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// The next this many writes fail before they write anything, as on a full disk.
+    pub(crate) static FAIL_WRITES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// As many reads as this fail after the write `FAIL_AFTER_RENAME` fails.
     pub(crate) static UNREAD_AFTER_RENAME: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
@@ -186,6 +227,46 @@ fn fresh_beside(path: &Path) -> PathBuf {
         std::process::id(),
         COUNT.fetch_add(1, Ordering::Relaxed)
     ))
+}
+
+/// Moves `from` beside itself as `{prefix}{when}.json`, under a name nothing has: linked there
+/// only where nothing is, then let go of where it was, and the folder synced. Says where it
+/// went. On a failure it's where it was, or under both names: never lost, and never put over
+/// another (codex-106 on 7a7f1727, 6).
+pub(crate) fn move_fresh(from: &Path, prefix: &str) -> io::Result<PathBuf> {
+    let folder = own_folder(from, false)?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    for n in 0..64u32 {
+        let tail = if n == 0 {
+            String::new()
+        } else {
+            format!("-{n}")
+        };
+        let to = folder.join(format!("{prefix}{nanos:x}{tail}.json"));
+        match std::fs::hard_link(from, &to) {
+            Ok(()) => {
+                std::fs::remove_file(from).map_err(|error| {
+                    io::Error::other(format!(
+                        "it's at {} too, but couldn't be let go of at {}: {error}",
+                        to.display(),
+                        from.display()
+                    ))
+                })?;
+                sync_folder(folder)?;
+                return Ok(to);
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::other("no name beside it is free"))
+}
+
+/// Syncs the folder `path` is in, a folder of its own, so a removal there is on disk.
+pub(crate) fn sync_folder_of(path: &Path) -> io::Result<()> {
+    sync_folder(own_folder(path, false)?)
 }
 
 /// Syncs the folder, so the rename itself is on disk. Where a folder can't be opened to

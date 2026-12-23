@@ -22,6 +22,9 @@ GUARD = os.path.join(HERE, "guard.sh")
 QUIET = os.path.join(HERE, "guard-fakes")
 # A `ps` that says one marked process is resident at a set size, whatever the machine paged out.
 RSS = os.path.join(QUIET, "rss")
+# A `ps` that says a process named in a file started on 1 January 1970: another given its number.
+RESTARTED = os.path.join(QUIET, "restarted")
+UNPERMITTED = os.path.join(QUIET, "unpermitted")
 
 
 def load_reap():
@@ -130,11 +133,13 @@ class Reap(unittest.TestCase):
         with open(self.pids) as f:
             return [int(p) for p in f.read().split()]
 
-    def guard(self, script, grace="3", timeout=300, path=None, own=None, guard=GUARD):
+    def guard(self, script, grace="3", timeout=300, path=None, own=None, guard=GUARD, more=None):
         env = {**os.environ, "CELLIX_GUARD_REAP_GRACE": grace, "CELLIX_GUARD_WAIT": "120",
                "CELLIX_GUARD_SLOTS": "1", "CELLIX_SCCACHE": "off",
                "PATH": f"{QUIET}:{os.environ['PATH']}"}
         env.pop("CELLIX_GUARD_OWN", None)
+        env.pop("CARGO_TARGET_DIR", None)
+        env.update(more or {})
         if own:
             env["CELLIX_GUARD_OWN"] = own
         if path:
@@ -242,6 +247,51 @@ class Reap(unittest.TestCase):
         host = os.path.join(self.repo, "target", "debug", "cellix")
         subprocess.run(["cc", "-o", host, source], check=True)
         return host
+
+    def test_a_program_built_where_the_target_folder_links_is_built_here(self):
+        # claude-desk's #107 verify (22 December): its worktree's target was a link to another
+        # worktree's, and a server a test left there wasn't counted, as the program's path,
+        # resolved, wasn't under the link's own path. The target folder is resolved now.
+        shared = os.path.join(self.repo, "shared-target")
+        os.rename(os.path.join(self.repo, "target"), shared)
+        os.symlink(shared, os.path.join(self.repo, "target"))
+        ran = self.guard(f"{self.program} 120")
+        self.assertEqual(ran.returncode, 70, ran.stderr)
+        [pid] = self.started()
+        self.assertTrue(alive(pid), "a leftover was signalled")
+        self.assertIn("leftover 120", self.logged())
+
+    def test_a_program_built_where_cargo_target_dir_points_is_built_here(self):
+        # The same verify built with CARGO_TARGET_DIR at the other worktree's target: what's
+        # built is where the job's cargo was told, which the guard has as the job does.
+        elsewhere = os.path.join(self.repo, "elsewhere")
+        os.makedirs(os.path.join(elsewhere, "debug"))
+        program = os.path.join(elsewhere, "debug", "leftover")
+        shutil.copy2(self.program, program)
+        ran = self.guard(f"{program} 120", more={"CARGO_TARGET_DIR": elsewhere})
+        self.assertEqual(ran.returncode, 70, ran.stderr)
+        self.assertIn(f"{program} 120", self.logged())
+        # Without it, a program there is nobody's build.
+        self.clean_up()
+        ran = self.guard(f"{program} 120")
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+
+    def test_the_runs_own_folder_counts_from_the_jobs_start_though_it_went_by_its_end(self):
+        # What names the run's own folder is the job's, read as the job starts as well as once
+        # it has ended: a folder taken away by its end, as a test takes its own, still names
+        # what was started in it.
+        host = self.fake_host()
+        own = os.path.join(self.repo, "own")
+        os.makedirs(own, mode=0o700)
+        mine = os.path.join(own, "cellix", "sessions", "ab", "1-2.sock")
+        apart = ("python3 -I -c 'import os, sys; os.setsid(); os.execv(sys.argv[1], sys.argv[1:])'")
+        ran = self.guard(f"{apart} {host} session-host {mine} & sleep 1; rm -rf {own}", own=own)
+        try:
+            self.assertEqual(ran.returncode, 70, ran.stderr)
+            self.assertRegex(self.logged(), rf"left running: pid \d+ [^\n]*: {host} session-host "
+                                            rf"{mine}; end it with: ")
+        finally:
+            self.clean_up()
 
     def test_a_host_whose_test_cache_went_is_still_named(self):
         # A Desktop test's own cache goes with the test, and everything beside the socket with
@@ -606,6 +656,82 @@ class Reap(unittest.TestCase):
         self.addCleanup(lambda: alive(member) and os.kill(member, signal.SIGKILL))
         self.assertEqual(ran.returncode, 124, said)
         self.assertTrue(gone_within(member), "the rest of the group ran on past its timeout")
+
+    def test_a_stop_signals_nothing_once_the_groups_number_is_anothers(self):
+        # Once all of the job's group has ended, and bash has taken its leader's exit, the
+        # group's number can go to another process that makes a group of its own, as another
+        # worktree's guard does for its job, and a stop then signalled that one (claude-2's
+        # 0.40 check). Here `ps` says the leader started at another time once the job has named
+        # it, as one given its number since would: the stop signals nothing and says so, and
+        # the job, really the test's, runs on to its end.
+        restarted = os.path.join(self.repo, "restarted")
+        done = os.path.join(self.repo, "done")
+        env = {**self.env(), "CELLIX_FAKE_RESTARTED": restarted}
+        env["PATH"] = f"{RESTARTED}:{env['PATH']}"
+        # Named a second in, once the guard has read when the leader really started.
+        job = f"sleep 1; echo $PPID > {restarted}; sleep 4; touch {done}"
+        with tempfile.TemporaryFile("w+") as err:
+            ran = subprocess.run([GUARD, "--timeout", "2", "--label", "reaptest", "--",
+                                  "sh", "-c", job], cwd=self.repo, stdout=subprocess.DEVNULL,
+                                 stderr=err, env=env, timeout=150)
+            err.seek(0)
+            said = err.read()
+        with open(restarted) as f:
+            leader = f.read().strip()
+        self.assertEqual(ran.returncode, 124, said)
+        self.assertIn(f"guard: process group {leader} is another process's now, started "
+                      "Thu Jan  1 00:00:00 1970 UTC: the job's had ended, and nothing was "
+                      "signalled", said)
+        self.assertTrue(os.path.exists(done), "the stop signalled the number's new holder")
+
+    def test_a_group_none_of_which_can_be_signalled_is_said_not_taken_as_gone(self):
+        # #188 (claude-gate, 22 December): a stop looked whether the job's group was there by
+        # signalling it 0, and took a failure as its having gone. A group whose every process
+        # left runs as another user, as a setuid program that took on its owner's does, fails
+        # that too, and was passed over in silence. Here the system's answer is the stand-in
+        # `kill`'s: the stop says the group is there and can't be signalled, and stops nothing.
+        done = os.path.join(self.repo, "done")
+        env = {**self.env(), "CELLIX_GUARD_KILL_FOR_TEST": os.path.join(UNPERMITTED, "kill")}
+        with tempfile.TemporaryFile("w+") as err:
+            ran = subprocess.run([GUARD, "--timeout", "2", "--label", "reaptest", "--",
+                                  "sh", "-c", f"sleep 5; touch {done}"], cwd=self.repo,
+                                 stdout=subprocess.DEVNULL, stderr=err, env=env, timeout=150)
+            err.seek(0)
+            said = err.read()
+        self.assertEqual(ran.returncode, 124, said)
+        self.assertRegex(said, r"guard: process group \d+ is still there, but none of it can be "
+                               r"signalled: [^\n]*nothing was stopped")
+        self.assertRegex(self.logged(), r"its process group couldn't be signalled")
+        self.assertTrue(os.path.exists(done), "the stop signalled it all the same")
+
+    def test_a_stop_once_the_job_has_ended_signals_nothing_it_left(self):
+        # The guard's stop, as its output is copied on once the job has ended, ended what the
+        # job left in its group, by a number that could be another's by then (claude-2's 0.40
+        # check). What the job left is listed, never signalled, and a stop then is no
+        # different. Its leftover writes on, and nobody reads the guard: the copying holds it
+        # there for as long as the test wants.
+        # It ends once the leftover has written more than a pipe holds, so the copying is held.
+        job = f"yes left-{os.getpid()} & echo $! >> {self.pids}; sleep 2; exit 0"
+        err = tempfile.TemporaryFile("w+")
+        self.addCleanup(err.close)
+        guard = subprocess.Popen([GUARD, "--label", "reaptest", "--", "sh", "-c", job],
+                                 cwd=self.repo, stdout=subprocess.PIPE, stderr=err,
+                                 env=self.env())
+        self.addCleanup(lambda: guard.poll() is None and guard.kill())
+        self.addCleanup(guard.stdout.close)
+        until = time.time() + 30
+        while not self.started() and time.time() < until:
+            time.sleep(0.1)
+        [left] = self.started()
+        self.addCleanup(lambda: alive(left) and os.kill(left, signal.SIGKILL))
+        # The job's leader ends after 2 s, which the guard sees within its half-second look.
+        time.sleep(10)
+        self.assertIsNone(guard.poll(), "the guard wasn't held copying the job's output")
+        guard.send_signal(signal.SIGTERM)
+        code = guard.wait(timeout=30)
+        err.seek(0)
+        self.assertEqual(code, 130, err.read())
+        self.assertTrue(alive(left), "a stop once the job had ended signalled what it left")
 
     def test_a_leftover_writing_on_once_the_guard_has_gone_finds_its_output_closed(self):
         # The job's output is a pipe of the guard's own: once the guard has looked and gone,
@@ -1171,6 +1297,38 @@ class Report(unittest.TestCase):
         self.assertNotIn(("unsure", 50), lines)
         self.assertIn(("unsure", 51), lines)
         self.assertIn(("unsure", 52), lines)
+
+    def test_one_of_which_nothing_could_be_read_outside_the_job_is_said_unread(self):
+        # Claude Code's own processes, started by an agent's session as two lint jobs ran:
+        # neither their program nor their folder could be read (errno 2), so each job said them
+        # as maybe its own and failed with 70 (claude-surfaces, 2026-12-22). Outside the job's
+        # group and under nothing proven the job's, nothing ties them to it: they're said as
+        # unread, which fails nothing. One read as little in the job's group, or under one of
+        # its own, still is unsure.
+        table = Table(self.reap, {50: proc(pgid=77), 52: proc(),
+                                  20: proc(), 21: proc(ppid=20, pgid=78, start=(151, 0))})
+        for pid in (50, 52, 21):
+            table.unreadable |= {("exe", pid), ("cwd", pid)}
+        lines = self.sweep(table)
+        self.assertIn(("unread", 50), lines)
+        self.assertNotIn(("unsure", 50), lines)
+        self.assertIn(("unsure", 52), lines)
+        # Under its parent, which is the job's, it's said in what that one left running.
+        self.assertNotIn(("unread", 21), lines)
+        self.assertIn("(running: ?)", lines[("left", 20)][4])
+
+    def test_one_unread_but_its_arguments_naming_the_runs_own_folder_is_unsure(self):
+        # Its program and its folder unread, as one whose folder its test took away may be, it
+        # was said as unread, which fails nothing, though its arguments name the run's own
+        # folder (claude-desk's #107 verify). Its arguments are read, and tie it: unsure. One
+        # whose arguments name nothing of the run's is unread as before.
+        table = Table(self.reap, {50: proc(pgid=77, argv=[BUILT, "serve", OWN + "/s.sock"]),
+                                  51: proc(pgid=78, argv=["/usr/bin/other", "/elsewhere"])})
+        for pid in (50, 51):
+            table.unreadable |= {("exe", pid), ("cwd", pid)}
+        lines = self.sweep(table)
+        self.assertIn(("unsure", 50), lines)
+        self.assertIn(("unread", 51), lines)
 
     def test_one_caught_mid_exec_in_the_jobs_group_is_still_looked_for(self):
         # Its program read as the shell it was, its arguments not read as it became one built

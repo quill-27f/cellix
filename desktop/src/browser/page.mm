@@ -847,8 +847,38 @@ class Tab final : public CefClient,
   bool autoSaveFixture = false;
 #endif
 
+  // The Web Store's own "Add to Chrome" button runs Chromium's installer, which downloads the
+  // extension's package through here: a save panel, then an install Cellix never reviewed.
+  // The package is never kept. The id goes to Cellix's own review, which shows the permissions
+  // and asks the person once; an agent's press, in a tab it drives, opens nothing.
+  static NSString *ExtensionPackage(CefRefPtr<CefDownloadItem> item, const CefString &name) {
+    NSString *url = Text(item->GetURL()), *file = Text(name).lowercaseString;
+    NSString *mime = Text(item->GetMimeType()).lowercaseString;
+    bool package = [mime isEqual:@"application/x-chrome-extension"] || [file hasSuffix:@".crx"] ||
+                   [url containsString:@"/service/update2/crx"];
+    if (!package) return nil;
+    NSString *plain = [url stringByRemovingPercentEncoding] ?: url;
+    NSRange found = [plain rangeOfString:@"[a-p]{32}" options:NSRegularExpressionSearch];
+    return found.location == NSNotFound ? @"" : [plain substringWithRange:found];
+  }
+  NSString *storeInstall = nil;
+
   bool OnBeforeDownload(Browser, CefRefPtr<CefDownloadItem> item, const CefString &name,
                         CefRefPtr<CefBeforeDownloadCallback> callback) override {
+    if (NSString *which = ExtensionPackage(item, name)) {
+      // Not continuing the callback cancels the download.
+      if (remote) {
+        download = @"Extensions install from a local workspace.";
+      } else if (driving && !human) {
+        download = @"An agent can't install extensions. Use Install in Extensions.";
+      } else if (which.length) {
+        storeInstall = which;
+        download = nil;
+      } else {
+        download = @"Cellix couldn't tell which extension this was. Paste its link in Extensions.";
+      }
+      return true;
+    }
     if (remote) {
       if (![macDownload isEqual:Text(item->GetURL())]) {
         download = @"This file could not be transferred to the remote machine.";
@@ -1352,6 +1382,7 @@ extern "C" char *cellix_page_read(Tab *p) {
       @"matches" : @(p->matches),
       @"ordinal" : @(p->ordinal),
       @"download" : p->download ?: @"",
+      @"install" : p->storeInstall ?: @"",
       @"diagnostics" : report,
       @"preview" : @(p->preview),
       @"url" : url,
@@ -1372,6 +1403,7 @@ extern "C" char *cellix_page_read(Tab *p) {
       @"resource" : p->resources.firstObject[@"origin"] ?: @""
     };
     p->human = false;
+    p->storeInstall = nil;
     p->icon = nil;
     p->shortcut = nil;
     p->failure = nil;
@@ -1536,6 +1568,29 @@ extern "C" void cellix_page_test_reject_cookies(Tab *p) {
     Array.from(document.querySelectorAll("button")).find(b => b.innerText.trim() === "Reject all")?.click();
   )JS", frame->GetURL(), 0);
 }
+// The Store page's own "Add to Chrome", pressed as a person's click is: with a user gesture,
+// through any shadow roots. True once the expression has been sent.
+extern "C" void cellix_page_test_store_button(Tab *p) {
+  p->Request(@"Runtime.evaluate", @{
+    @"userGesture" : @YES,
+    @"expression" : @R"JS((() => {
+      const find = (root) => {
+        for (const e of root.querySelectorAll("*")) {
+          if ((e.tagName === "BUTTON" || e.getAttribute("role") === "button") &&
+              /^\s*Add to Chrome\s*$/.test(e.innerText || e.textContent || "")) return e;
+          if (e.shadowRoot) { const f = find(e.shadowRoot); if (f) return f; }
+        }
+        return null;
+      };
+      const b = find(document);
+      if (b) b.click();
+      return !!b;
+    })())JS"
+  }, ^(NSDictionary *reply) {
+    printf("store-button: click found a button: %s\n", [[reply[@"result"][@"value"] description] UTF8String] ?: "no answer");
+    fflush(stdout);
+  });
+}
 extern "C" bool cellix_page_test_extension(Tab *p, bool start) {
   if (start) {
     p->storeScript = false;
@@ -1551,7 +1606,14 @@ extern "C" void cellix_page_test_place(Tab *p) {
                                                      backing:NSBackingStoreBuffered
                                                        defer:NO];
     window.releasedWhenClosed = NO;
-    [window orderFront:nil];
+    // CELLIX_FIXTURE_QUIET: behind every other window, never key, taking no pointer, so a
+    // check run while the person works neither shows nor takes their typing.
+    if (getenv("CELLIX_FIXTURE_QUIET")) {
+      window.ignoresMouseEvents = YES;
+      [window orderBack:nil];
+    } else {
+      [window orderFront:nil];
+    }
     Place(p, window.contentView, window.contentView.bounds);
     objc_setAssociatedObject(p->container, @selector(contentView), window, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   }

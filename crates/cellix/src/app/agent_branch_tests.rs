@@ -405,3 +405,84 @@ fn a_discard_takes_nothing_its_agent_wrote_as_it_stopped() {
     );
     assert!(!codex_runs(&app), "said stopped, it is");
 }
+
+/// A run's data the agent left beside its work, a new file too large for Review, would have
+/// gone into main's history unseen with a Merge, where it's hard to take out again. The Merge
+/// names it with its size first, and Leave It Out leaves it in the agent's worktree (#203).
+#[test]
+fn a_merge_names_new_files_too_large_for_review_and_can_leave_them() {
+    let (dir, root) = repository();
+    let mut app = App::new(root.clone(), (240, 50));
+    let work = "printf 'fn total() -> u8 { 1 }\\n' > cart.rs; \
+                head -c 11000000 /dev/zero > data.bin; touch done";
+    let folder = start_codex(&mut app, dir.path(), work, "done");
+    open_review(&mut app);
+    let list = app.main_area().x;
+    press(&mut app, "cart.rs", list);
+    press(&mut app, "done", list);
+    let before = git(&root, &["rev-parse", "HEAD"]);
+    press(&mut app, "Merge into main", list);
+    let words = asked(&app);
+    assert!(
+        words.contains("Codex's work has files too large for Review"),
+        "{words}"
+    );
+    assert!(
+        words.ends_with("\n\nNot shown in Review:\n  data.bin  10 MB\n"),
+        "{words}"
+    );
+    assert_eq!(
+        git(&root, &["rev-parse", "HEAD"]),
+        before,
+        "nothing merged yet"
+    );
+    app.press_button("Leave It Out");
+    assert_ne!(git(&root, &["rev-parse", "HEAD"]), before, "merged");
+    assert_eq!(
+        fs::read_to_string(root.join("cart.rs")).unwrap(),
+        "fn total() -> u8 { 1 }\n"
+    );
+    assert!(!root.join("data.bin").exists(), "not in the project");
+    let on_branch = git(&root, &["ls-tree", "-r", "--name-only", "agent/codex"]);
+    assert!(
+        on_branch.lines().all(|f| f != "data.bin"),
+        "nor on its branch: {on_branch}"
+    );
+    assert!(folder.join("data.bin").exists(), "it stays in its worktree");
+    let text = screen(&app).text();
+    assert!(text.contains("leaving data.bin in its worktree"), "{text}");
+}
+
+/// Include It takes it, as asked; where it changed after the question, nothing is merged
+/// and it says so (#203).
+#[test]
+fn a_merge_with_them_takes_them_as_asked_or_nothing() {
+    let (dir, root) = repository();
+    let mut app = App::new(root.clone(), (240, 50));
+    let work = "printf 'fn total() -> u8 { 1 }\\n' > cart.rs; \
+                head -c 11000000 /dev/zero > data.bin; touch done";
+    let folder = start_codex(&mut app, dir.path(), work, "done");
+    open_review(&mut app);
+    let list = app.main_area().x;
+    press(&mut app, "cart.rs", list);
+    press(&mut app, "done", list);
+    let before = git(&root, &["rev-parse", "HEAD"]);
+    press(&mut app, "Merge into main", list);
+    assert!(app.asking.is_some(), "{}", screen(&app).text());
+    fs::write(folder.join("data.bin"), vec![1u8; 12_000_000]).unwrap();
+    app.press_button("Include It");
+    assert_eq!(git(&root, &["rev-parse", "HEAD"]), before, "nothing merged");
+    let text = screen(&app).text();
+    assert!(
+        text.contains("Merged nothing: Codex's new files too large for Review changed"),
+        "{text}"
+    );
+    press(&mut app, "Merge into main", list);
+    assert!(asked(&app).contains("data.bin  11 MB"), "{}", asked(&app));
+    app.press_button("Include It");
+    assert_eq!(
+        fs::metadata(root.join("data.bin")).map(|m| m.len()).ok(),
+        Some(12_000_000),
+        "merged with it, as it was when asked"
+    );
+}

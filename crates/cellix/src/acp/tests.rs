@@ -191,6 +191,45 @@ fn an_answer_picks_exactly_its_option_and_each_ask_is_numbered_afresh() {
     assert_ne!(again.request(), first.request());
 }
 
+/// An ask is the request as a whole: what its tool call said before it, what the ask says
+/// over that, and each update after; the title and kind it's drawn by follow (codex-106 on
+/// 6aaa16f3, 2).
+#[test]
+fn an_ask_is_its_tool_call_as_announced_and_as_updated() {
+    let mut session = ready();
+    session.send("Go");
+    update(
+        &mut session,
+        json!({"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Run it",
+            "kind": "execute", "rawInput": {"command": "rm -rf build"}}),
+    );
+    session.receive(
+        json!({"jsonrpc": "2.0", "id": "p1", "method": "session/request_permission",
+        "params": {"sessionId": "sess-1", "toolCall": {"toolCallId": "t1"},
+            "options": [{"optionId": "ok", "name": "Allow", "kind": "allow_once"}]}}),
+    );
+    let ask = session.ask.clone().unwrap();
+    assert_eq!(
+        ask.field("rawInput"),
+        Some(&json!({"command": "rm -rf build"}))
+    );
+    assert_eq!(
+        (ask.title.as_str(), ask.kind.as_str()),
+        ("Run it", "execute")
+    );
+    update(
+        &mut session,
+        json!({"sessionUpdate": "tool_call_update", "toolCallId": "t1", "title": "Edit lib.rs",
+            "kind": "edit"}),
+    );
+    let ask = session.ask.clone().unwrap();
+    assert_eq!(
+        (ask.title.as_str(), ask.kind.as_str()),
+        ("Edit lib.rs", "edit")
+    );
+    assert_eq!(ask.changed(), 1);
+}
+
 #[test]
 fn stop_cancels_the_turn_and_any_ask() {
     let mut session = ready();

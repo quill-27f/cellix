@@ -198,6 +198,14 @@ impl Panel {
         m.request(id);
     }
 
+    /// The store page's own install button was pressed: its package was cancelled and its id
+    /// comes here, to the same review as Install, which shows the permissions and asks once.
+    pub(super) fn review_from_page(&mut self, id: &str) {
+        if store::valid_id(id) {
+            MARKET.with_borrow_mut(|m| self.request(m, id.to_owned()));
+        }
+    }
+
     pub(super) fn show(&mut self, ui: &mut Ui, area: &mut Rect, url: &str, web: &mac::Web) -> bool {
         if !self.open {
             let Some(id) = store::item(url) else {
@@ -719,4 +727,20 @@ pub(crate) fn check_link_box() {
         scene.ctx.memory(|m| m.has_focus(workspace)),
         "the workspace has them"
     );
+}
+
+/// The store page's own install button hands its extension id to Cellix's review, as Install
+/// does; an id that isn't one, or a pane that isn't the local profile's, opens nothing.
+#[cfg(test)]
+pub(crate) fn check_review_from_page() {
+    let id = "cbjddaobmdfhbfgdgjocbhklpmclcboe";
+    let mut panel = Panel::default();
+    panel.review_from_page("not an id");
+    panel.review_from_page("");
+    panel.review_from_page("../../etc/passwd");
+    assert!(panel.review.is_none() && !panel.open);
+    panel.review_from_page(id);
+    assert_eq!(panel.review.as_deref(), Some(id));
+    assert!(panel.open, "the review shows");
+    assert!(panel.removing.is_none());
 }

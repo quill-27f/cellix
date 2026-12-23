@@ -52,7 +52,11 @@ pub fn run(args: &[&str]) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(reason) => {
             eprintln!("cellix browser: {reason}");
-            ExitCode::FAILURE
+            if reason.contains(cellix_wire::browser::QUESTION_UP) {
+                ExitCode::from(cellix_wire::browser::QUESTION_UP_EXIT)
+            } else {
+                ExitCode::FAILURE
+            }
         }
     }
 }

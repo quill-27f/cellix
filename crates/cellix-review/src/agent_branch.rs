@@ -134,17 +134,38 @@ pub enum Merged {
 }
 
 /// Merges the agent's branch into the branch the project is on. What it hasn't committed in
-/// its worktree is committed there first, under `message`, so all that was reviewed goes.
+/// its worktree is committed there first, under `message`, so all that was reviewed goes; but
+/// not the files `leave` names, new files too large for Review that the person chose to leave
+/// out, which stay in the worktree uncommitted (#203).
 /// Where the two branches conflict, nothing is merged unless `through` says to go on, which
 /// leaves the conflicts marked in the project's files to resolve. The worktree and its branch
 /// are never touched beyond that commit.
-pub fn merge(root: &Path, record: &Record, message: &str, through: bool) -> Merged {
+pub fn merge(
+    root: &Path,
+    record: &Record,
+    message: &str,
+    through: bool,
+    leave: &[String],
+) -> Merged {
     let Some(into) = current_branch(root) else {
         return Merged::Refused("The project isn't on a branch to merge into".into());
     };
     if record.path.is_dir() && !changed_files(&record.path).is_empty() {
-        let added = run(&record.path, &["add", "-A"]);
-        let committed = added.and_then(|()| run(&record.path, &["commit", "-q", "-m", message]));
+        let mut added = run(&record.path, &["add", "-A"]);
+        if added.is_ok() && !leave.is_empty() {
+            let mut reset = vec!["reset", "-q", "--"];
+            reset.extend(leave.iter().map(String::as_str));
+            added = run(&record.path, &reset);
+        }
+        // Nothing staged once they're left out: what's committed already is what goes.
+        let staged = run(&record.path, &["diff", "--cached", "--quiet"]).is_err();
+        let committed = added.and_then(|()| {
+            if staged {
+                run(&record.path, &["commit", "-q", "-m", message])
+            } else {
+                Ok(())
+            }
+        });
         if let Err(why) = committed {
             return Merged::Refused(format!("Couldn't commit its work in its worktree: {why}"));
         }
@@ -365,7 +386,7 @@ mod tests {
         let codex = started(&root, "Codex");
         fs::write(codex.path.join("tax.rs"), "fn tax() {}\n").unwrap();
         assert_eq!(
-            merge(&root, &codex, "Codex's work", false),
+            merge(&root, &codex, "Codex's work", false, &[]),
             Merged::Done("main".into())
         );
         assert!(root.join("tax.rs").exists());
@@ -377,7 +398,7 @@ mod tests {
         git_in(&root, &["commit", "-qam", "Mine"]);
         let before = git_in(&root, &["rev-parse", "HEAD"]);
         assert_eq!(
-            merge(&root, &gemini, "Gemini's work", false),
+            merge(&root, &gemini, "Gemini's work", false, &[]),
             Merged::Conflicts(vec!["cart.rs".into()])
         );
         assert_eq!(
@@ -390,7 +411,7 @@ mod tests {
             "fn total() -> u16 { 2 }\n"
         );
         assert_eq!(
-            merge(&root, &gemini, "Gemini's work", true),
+            merge(&root, &gemini, "Gemini's work", true, &[]),
             Merged::Stopped(vec!["cart.rs".into()])
         );
         assert!(
@@ -408,7 +429,7 @@ mod tests {
         let codex = started(&root, "Codex");
         fs::write(codex.path.join("cart.rs"), "fn total() -> u8 { 1 }\n").unwrap();
         fs::write(root.join("cart.rs"), "fn total() { mine() }\n").unwrap();
-        let Merged::Refused(why) = merge(&root, &codex, "Codex's work", false) else {
+        let Merged::Refused(why) = merge(&root, &codex, "Codex's work", false, &[]) else {
             panic!("merged over the person's changes");
         };
         assert!(

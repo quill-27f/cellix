@@ -1114,7 +1114,7 @@ fn tokens_of(n: usize) -> String {
     tokens(n as u64)
 }
 
-fn ago(when: SystemTime) -> String {
+pub(crate) fn ago(when: SystemTime) -> String {
     let secs = SystemTime::now()
         .duration_since(when)
         .map_or(0, |d| d.as_secs());

@@ -1,0 +1,112 @@
+//! Go to Line in a state window (#134): its key (Ctrl+L) asks for a line in the box a frame
+//! window asks in, at the palette's place (`palette::prompt_bar`, `prompt_label`,
+//! `prompt_field`), and Enter puts the caret at the start of the line typed, counting from
+//! one, as the frame route's `Editor::go_to_line` does. It has every key and press while
+//! it's asked; Esc, or a press outside it, puts it away.
+
+use cellix_input::{Key as InputKey, KeyEvent};
+use cellix_render::{Grid, Measure, Rect};
+use cellix_wire::{Input, MouseKind};
+
+use super::Window;
+use crate::palette;
+use crate::state::replica::Replica;
+
+/// What it asks, as the frame route's prompt does.
+pub const ASKED: &str = "Go to line";
+
+impl Window {
+    /// Takes a key, typed text or a press while Go to Line is asked.
+    pub(super) fn go_to_input(&mut self, replica: &Replica, input: &Input, measure: &dyn Measure) {
+        let keys: Vec<KeyEvent> = match input {
+            Input::Key { key, mods, .. } => vec![cellix_wire::key_event(*key, *mods)],
+            Input::Text(text) => (text.chars())
+                .filter_map(|c| match c {
+                    '\n' | '\r' => Some(KeyEvent::plain(InputKey::Enter)),
+                    c if c.is_control() => None,
+                    c => Some(KeyEvent::plain(InputKey::Char(c))),
+                })
+                .collect(),
+            Input::Mouse { kind, x, y, .. } => {
+                self.go_to_press(*kind, (*x, *y), measure);
+                return;
+            }
+        };
+        for key in keys {
+            let Some(field) = &mut self.go_to else {
+                break;
+            };
+            match key.key {
+                InputKey::Esc => self.go_to = None,
+                InputKey::Enter => {
+                    let typed = field.text().trim().to_string();
+                    self.go_to = None;
+                    self.go_to_line(replica, &typed);
+                }
+                _ => {
+                    field.key(key);
+                }
+            }
+        }
+    }
+
+    /// A press on the field puts its caret there; one outside the box puts it away.
+    fn go_to_press(&mut self, kind: MouseKind, (x, y): (f32, f32), measure: &dyn Measure) {
+        if kind != MouseKind::Left {
+            return;
+        }
+        let (area, line) = palette::prompt_area(self.palette_screen(measure));
+        let at = (x.max(0.0) as u16, y.max(0.0) as u16);
+        if !area.contains(at.0, at.1) {
+            self.go_to = None;
+            return;
+        }
+        if let Some(field) = &mut self.go_to
+            && line.contains(at.0, at.1)
+        {
+            let shown = Self::go_to_field(field, self.theme.popup);
+            let place = palette::input_press(line, &shown, x, measure);
+            field.set_caret(place);
+        }
+    }
+
+    /// The caret to the start of line `typed`, counting from one, the last where it's past
+    /// the end, and into view; nothing for what isn't a number.
+    fn go_to_line(&mut self, replica: &Replica, typed: &str) {
+        let Ok(number) = typed.parse::<u32>() else {
+            return;
+        };
+        let Some(id) = self.active() else {
+            return;
+        };
+        let pane = self.focus;
+        let mut line = number.saturating_sub(1);
+        // One whose length isn't here yet takes the line as typed: the pane keeps the caret
+        // inside the file once it comes (`Pane::clamp`).
+        if let Some(doc) = self.shown(replica, id).filter(|d| d.known) {
+            line = line.min(doc.head.lines.saturating_sub(1));
+        }
+        self.panes[pane].place((line, 0), false);
+        self.panes[pane].show_caret();
+    }
+
+    fn go_to_field(
+        field: &crate::field::TextBox,
+        behind: cellix_render::Rgb,
+    ) -> palette::Input<'_> {
+        palette::Input::of(field, "", true, behind)
+    }
+
+    /// Draws the question, while it's asked, at the palette's place over `screen`.
+    pub(super) fn draw_go_to(&self, grid: &mut Grid, screen: Rect, measure: &dyn Measure) {
+        let Some(field) = &self.go_to else {
+            return;
+        };
+        let theme = &self.theme;
+        let (area, line) = palette::prompt_area(screen);
+        let parts = palette::prompt_bar(grid, area, theme);
+        palette::prompt_label(grid, area, ASKED, theme);
+        let shown = Self::go_to_field(field, theme.popup);
+        palette::prompt_field(grid, line, &shown, parts, (measure, theme));
+    }
+}

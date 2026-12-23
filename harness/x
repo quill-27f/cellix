@@ -28,6 +28,8 @@
 #                              harness/linux/build.sh); logs only, no window on the Mac
 #   harness/x scenes [scene]...  Desktop's own scenes as PNGs in target/desktop-scenes, then the
 #                              air check (opens windows: through the guard's --gpu)
+#   harness/x scenes-linux scene...  the same in the Linux container on a virtual screen, no
+#                              window here: desktop-<scene>-linux.png, then the air check
 #   harness/x mux              real tmux and Zellij tests (slower, ignored by check)
 #   harness/x tex              papers built by latexmk and pdflatex, with tectonic hidden
 #                              (needs TeX Live; ignored by check, run in CI)
@@ -51,6 +53,9 @@
 #                              focus, so only when asked, before a release; target/hand has
 #                              the report and pictures
 #   harness/x linux-check [revision]  staged tree or given revision in Linux Docker, logs only
+#   harness/x windows-check [revision]  staged tree or given revision compiled for Windows
+#                              (x86_64-pc-windows-gnu, MinGW) in Linux Docker: compiles only,
+#                              runs nothing, and gnu, not msvc as CI and the release are
 #   harness/x linux-keep       Keep Running on Linux under a real systemd: SSH logins and logouts
 #                              in an OrbStack machine, after building the Linux CLI in Docker
 set -u
@@ -58,6 +63,9 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root" || exit 1
 features=harness/features.json
 guard() { label=$1; shift; harness/guard.sh --label "$label" -- "$@"; }
+# CELLIX_CHECK_DRY=1 says each guarded job check would run, in order, and runs none: how the
+# order and that nothing is left out are tested (harness/test_check_parts.py).
+if [ "${CELLIX_CHECK_DRY:-}" = 1 ]; then guard() { shift; echo "would run: $*" | tr '\n' ' '; echo; }; fi
 
 # Tests never use the person's own cache. A Cellix a test starts keeps its sessions there, and
 # what it leaves behind (workspaces it had open, programs still held by their hosts) would reach
@@ -89,6 +97,8 @@ case $task in
     # Each part still has the guard's limit, which stops a hang and says what it was doing.
     # Together they run what `cargo test --workspace` does.
     own_cache
+    dry=${CELLIX_CHECK_DRY:-}
+    if [ -z "$dry" ]; then
     python3 -IB harness/test_gpu.py || exit $?
     python3 -IB harness/test_cef.py || exit $?
     python3 -IB harness/live/test_scene_home.py || exit $?
@@ -102,16 +112,42 @@ case $task in
     python3 -IB harness/test_guard_queue.py || exit $?
     python3 -IB harness/test_guard_sccache.py || exit $?
     python3 -IB harness/test_nextest_run.py || exit $?
+    python3 -IB harness/test_check_parts.py || exit $?
+    python3 -IB harness/test_prune_targets.py || exit $?
     bash harness/linux/test-check.sh || exit $?
     bash harness/linux/test-prune.sh || exit $?
+    # One slot from the first guarded part to the last, unless a series this runs under holds
+    # one already (#140): each part queued again, and other worktrees' jobs went in between, so
+    # 15 minutes of work took 40. Each part keeps its own limits and checks; the slot goes when
+    # check ends, passed or failed, or dies.
+    if [ -z "${CELLIX_GUARD_HELD:-}" ]; then
+      held=$(harness/guard.sh --label check --hold $$) || exit $?
+      if [ -n "$held" ]; then
+        export CELLIX_GUARD_HELD=$held
+        trap 'harness/guard.sh --release "$held"; rm -rf "$cache"' EXIT
+      fi
+    fi
+    fi
     guard lint sh -c 'cargo fmt --all --check &&
       cargo fmt --manifest-path harness/air/Cargo.toml --check &&
       cargo clippy --workspace --all-targets -- -D warnings &&
       cargo clippy --manifest-path harness/air/Cargo.toml --target-dir target/air --all-targets -- -D warnings' || exit $?
     timings=$cache/timings
-    for part in "--workspace --exclude cellix" "-p cellix --lib --bins" "-p cellix --test *" "-p cellix --doc" \
-      "--manifest-path harness/air/Cargo.toml --target-dir target/air"; do
+    # The quickest first, and what failed most often before what's long (#140): on 2026-12-23
+    # Desktop failed after an hour of cellix's tests. Desktop's comes among them when verify asks
+    # (CELLIX_CHECK_DESKTOP=1), so its failure comes early too; every part still runs and writes
+    # to the one log verify's proof reads.
+    for part in "-p cellix --doc" "--manifest-path harness/air/Cargo.toml --target-dir target/air" \
+      "--workspace --exclude cellix" desktop "-p cellix --test *" "-p cellix --lib --bins"; do
       start=$SECONDS
+      if [ "$part" = desktop ]; then
+        [ "${CELLIX_CHECK_DESKTOP:-}" = 1 ] || continue
+        "$0" desktop
+        code=$?
+        echo "$((SECONDS - start)) s  desktop" >> "$timings"
+        [ "$code" = 0 ] || { echo "check failed in: Desktop's fmt, Clippy or tests"; cat "$timings"; exit "$code"; }
+        continue
+      fi
       # Not quoted: each part is several arguments. The glob is cargo's, so none here.
       # Each test in a process of its own, by cargo-nextest, when it's installed (to-do #140);
       # the runner prints libtest's `test X ... ok` beside nextest's lines, so verify's proof
@@ -245,6 +281,9 @@ case $task in
     fi
     guard build cargo build -q --manifest-path desktop/Cargo.toml --locked --features visual || exit $?
     harness/guard.sh --gpu --label browser-store -- python3 -I harness/live/scene_home.py python3 -I harness/live/browser_store.py "$@" ;;
+  browser-store-button)
+    guard build cargo build -q --manifest-path desktop/Cargo.toml --locked --features visual || exit $?
+    harness/guard.sh --gpu --label browser-store-button -- python3 -I harness/live/scene_home.py python3 -I harness/live/browser_store_button.py ;;
   browser)
     guard build cargo build -q -p cellix || exit $?
     guard build cargo build -q --manifest-path desktop/Cargo.toml --locked --features visual || exit $?
@@ -259,9 +298,9 @@ case $task in
     mkdir -p "$out"
     guard build cargo build -q -p cellix || exit $?
     guard build cargo build -q --manifest-path desktop/Cargo.toml --locked --features visual || exit $?
-    scenes=${*:-launcher settings settings-font settings-notifications workspace-appearance scope-machine scope-workspace scope-window window-keyboard workspace-font-light profile shell cellix agents pair search split dock focus compass recovery native-menu native-dialog native-palette conversation conversation-ask
-      notifications inbox inbox-dark local-agents details close machine exit remove new-ssh new-machine
-      connecting reconnecting connect-failed ssh-stopped ssh-retried ssh-stopped-details
+    scenes=${*:-launcher settings settings-font settings-notifications workspace-appearance scope-machine scope-workspace scope-window window-keyboard workspace-font-light profile shell cellix agents pair search split split-menu split-menu-on split-chooser dock focus compass compass-research recovery native-menu native-dialog native-palette conversation conversation-ask conversation-ask-api
+      notifications inbox inbox-dark wants wants-light local-agents details close machine exit remove new-ssh new-machine
+      connecting reconnecting connect-failed long-wait ssh-stopped ssh-retried ssh-stopped-details
       notices-shell-light notices-shell-dark notices-cellix-light notices-cellix-dark
       restart-dark restart-light restart-menu restart-hung restart-ending restart-done restart-failed quit-window-jobs-dark quit-window-idle-light quit-workspace-jobs-light quit-machine-nokeep-dark machine-servers-light machine-servers-dark machine-servers-stop-light machine-servers-stop-dark bar-hover-light bar-hover-dark tree-header-tiny-light tree-header-narrow-light tree-header-wide-light tree-header-hover-light tree-header-hover-dark ports-dark ports-light upload-dark upload-light native-menu-light offer-dark offer-hover-light offer-narrow-dark offer-again-dark}
     if [ "$#" = 0 ] && [ "$(uname -s)" = Darwin ]; then scenes="$scenes browser browser-light browser-error browser-options browser-extensions browser-extensions-light browser-extensions-review browser-extensions-review-light browser-find-light browser-emulating browser-emulating-light browser-approval browser-approval-light browser-project-approval browser-project-approval-light browser-remote browser-remote-light saving-browser unsaved-browser-light offline-browser browser-inspect browser-network browser-elements"; fi
@@ -330,12 +369,10 @@ twice = sorted({i for i in ids if ids.count(i) > 1})
 if twice:
     sys.exit(f"repeated id {twice}")
 PY
-    "$0" check 2>&1 | tee "$log"
+    # Desktop's part runs inside check's order, in check's held slot, into the same log.
+    CELLIX_CHECK_DESKTOP=1 "$0" check 2>&1 | tee "$log"
     code=${PIPESTATUS[0]}
     [ "$code" = 0 ] || exit "$code"
-    "$0" desktop 2>&1 | tee -a "$log"
-    code=${PIPESTATUS[0]}
-    [ "$code" = 0 ] || { echo "verify failed: Desktop's fmt, Clippy or tests"; exit "$code"; }
     missing=0
     unproven=
     for t in $(jq -r '.[] | select(.passes) | .test' "$features"); do
@@ -385,6 +422,40 @@ PY
     esac
     echo "Checking Linux tree $tree"
     guard linux-check bash harness/linux/check.sh "$tree" ;;
+  scenes-linux)
+    # Desktop's scenes in the Linux container, on a virtual screen (harness/linux/scenes.sh):
+    # nothing opens on this Mac, so they need no one's yes. The tree is the index's, as the
+    # Linux check's is, or CELLIX_SCENES_TREE's revision. Pictures land in
+    # target/desktop-scenes as desktop-<scene>-linux.png, then go through the air check, whose
+    # baseline keeps them apart from the Mac's. SCENE+no-pyright takes it without Python's
+    # language server, so Desktop's offer to install it shows, as desktop-SCENE-no-pyright-linux.
+    [ "$#" -gt 0 ] || { echo "usage: harness/x scenes-linux SCENE[+no-pyright]..." >&2; exit 2; }
+    if [ -n "${CELLIX_SCENES_TREE:-}" ]; then
+      tree=$(git rev-parse --verify --end-of-options "$CELLIX_SCENES_TREE^{tree}") || exit 1
+    else
+      tree=$(git write-tree) || exit 1
+    fi
+    echo "Desktop scenes of Linux tree $tree"
+    guard scenes-linux bash harness/linux/scenes.sh "$tree" "$@"
+    status=$?
+    [ "$status" != 137 ] || exit 137
+    taken=$(for scene in "$@"; do f=$root/target/desktop-scenes/desktop-${scene/+/-}-linux.png; [ -f "$f" ] && echo "$f"; done)
+    # shellcheck disable=SC2086
+    [ -z "$taken" ] || "$0" air $taken || [ "$status" != 0 ] || status=1
+    exit $status ;;
+  windows-check)
+    # The workspace and Desktop, tests included, compiled for Windows in the Linux container
+    # (harness/linux/windows-check.sh): Windows breaks showed only on GitHub, after a push,
+    # since this Mac can't build zstd-sys's C for Windows. A green here says it compiles, for
+    # x86_64-pc-windows-gnu: nothing ran, and what differs on msvc, which CI and the release
+    # build, isn't seen.
+    case $# in
+      0) tree=$(git write-tree) || exit 1 ;;
+      1) tree=$(git rev-parse --verify --end-of-options "$1^{tree}") || exit 1 ;;
+      *) echo "usage: harness/x windows-check [revision]" >&2; exit 2 ;;
+    esac
+    echo "Compiling tree $tree for Windows (gnu; compiles only, runs nothing)"
+    guard windows-check bash harness/linux/windows-check.sh "$tree" ;;
   linux-keep)
     guard linux-build harness/linux/build.sh || exit $?
     harness/linux/keep.sh "$@" ;;

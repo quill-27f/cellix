@@ -63,6 +63,9 @@ pub struct Theme {
     pub find_match: Rgb,
     /// Behind code blocks on a rendered Markdown page.
     pub code_bg: Rgb,
+    /// Sunk into a floating panel, as a card's well of what will run: never the panel's own
+    /// ground (the light theme's text boxes are white, as its cards are: ui-expert on #185).
+    pub well: Rgb,
     /// The part of a minimap in view.
     pub minimap_view: Rgb,
     /// Hairlines between regions.
@@ -570,6 +573,7 @@ impl Theme {
             input: white,
             find_match: mix(base, wash_yellow, 0.45),
             code_bg: mantle,
+            well: mantle,
             minimap_view: crust,
             border: surface0,
             // The page's edge on the light sheet: 2.6 to 1 on white, where the border was
@@ -650,12 +654,17 @@ impl Theme {
         // button at all: Latte's base and a 14 step apart are 1.14:1, under the 1.3:1 a quiet
         // button needs.
         const WASH: i16 = 20;
-        // 30 steps: 1.32 to 1 on white. At 24 it was 1.26, under the 1.3 a quiet button needs,
-        // and the light cards' buttons read as plain words.
-        const LIGHT_WASH: i16 = 30;
-        let lighter = behind.0 < 128;
-        let by = if lighter { WASH } else { -LIGHT_WASH };
-        shifted(behind, (by, by, by))
+        // Light, a cool grey: 33, 30 and 23 steps down, 1.31 to 1 on white, about the 1.32 of
+        // the even 30 it was. An even grey stood as a neutral patch, (225, 225, 225) on white,
+        // in a theme whose grounds and lines are all blue-grey (#190, A on the canvas). At 24
+        // it was 1.26, under the 1.3 a quiet button needs, and the light cards' buttons read as
+        // plain words.
+        const LIGHT_WASH: (i16, i16, i16) = (-33, -30, -23);
+        if behind.0 < 128 {
+            shifted(behind, (WASH, WASH, WASH))
+        } else {
+            shifted(behind, LIGHT_WASH)
+        }
     }
 }
 
@@ -748,6 +757,7 @@ impl Default for Theme {
             find_match: mix(sheet, yellow, 0.45),
             // Keep inline code between the sheet and the frame, including on cards.
             code_bg: mix(frame, sheet, 0.4),
+            well: sunk,
             minimap_view: strong(sheet),
             border: Rgb(0x34, 0x37, 0x41),
             page_edge: strong(sheet),
@@ -1385,6 +1395,34 @@ mod tests {
         }
     }
 
+    /// The light theme's quiet buttons are the theme's cool grey, never an even one, and still
+    /// stand 1.3 to 1 off every light ground they're on, at rest and a step further under the
+    /// pointer (#190).
+    #[test]
+    fn a_light_quiet_button_is_a_cool_grey() {
+        let theme = Theme::named(Some("light"));
+        assert_eq!(theme.quiet_button(Rgb(255, 255, 255)), Rgb(222, 225, 232));
+        let suggested = mix(theme.popup, theme.accent, 0.06);
+        for (name, ground) in [
+            ("the frame", theme.activity.bg),
+            ("a sheet", theme.text.bg),
+            ("a menu or a card", theme.popup),
+            ("a suggestion's card", suggested),
+            ("the status bar", theme.bar.bg),
+        ] {
+            for hovered in [false, true] {
+                let fill = theme.secondary(ground, hovered);
+                let Rgb(r, g, b) = fill;
+                assert!(
+                    b > g && g > r,
+                    "{name}, pointed at {hovered}: {fill:?} is cool"
+                );
+                let off = contrast(fill, ground);
+                assert!(off >= 1.3, "{name}, pointed at {hovered}: {off:.2} to 1");
+            }
+        }
+    }
+
     /// Every action that isn't the main one is one quiet kind of button, on the frame, a sheet,
     /// a menu or a card: it stands off its ground, and under the pointer it moves a step
     /// further off as plainly. A hover that took the menu's wash was darker than the button
@@ -1485,5 +1523,26 @@ mod tests {
             "a warning stays yellow"
         );
         assert_eq!(light.warning(), light.attention, "and light, amber");
+    }
+}
+
+#[cfg(test)]
+mod well_tests {
+    use super::Theme;
+
+    /// A card's well stands apart from the card and from the pane in every theme: on the light
+    /// theme it was white on white, and what will run had nothing round it (ui-expert on #185).
+    #[test]
+    fn every_theme_sets_its_well_apart_from_its_panels() {
+        for (name, theme) in [("dark", Theme::default()), ("light", Theme::light())] {
+            assert_ne!(
+                theme.well, theme.popup,
+                "{name}: the well is the card's own ground"
+            );
+            assert_ne!(
+                theme.well, theme.text.bg,
+                "{name}: the well is the pane's own ground"
+            );
+        }
     }
 }

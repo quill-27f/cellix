@@ -1407,6 +1407,59 @@ pub fn input_with_air(
 /// quarter covered the tops of the code under the Find bar.
 const BAR_AIR: f32 = 0.1;
 
+/// Where a prompt stands, at the palette's place over `screen`, as VS Code's quick input
+/// asks: its two rows, and its field's line under its question.
+pub fn prompt_area(screen: Rect) -> (Rect, Rect) {
+    let top = area(screen);
+    let area = Rect::new(top.x, top.y, top.w, 2);
+    let line = Rect::new(area.x + 2, area.y + 1, area.w.saturating_sub(4), 1);
+    (area, line)
+}
+
+/// Opens a prompt's box, its raised bar, as both routes draw one; what's painted from here
+/// on is raised with its field (`prompt_field`).
+pub fn prompt_bar(grid: &mut Grid, area: Rect, theme: &Theme) -> usize {
+    raised_bar(grid, area, theme);
+    grid.painted_so_far()
+}
+
+/// A prompt's question, dim at its box's top left.
+pub fn prompt_label(grid: &mut Grid, area: Rect, label: &str, theme: &Theme) {
+    let dim = Style {
+        fg: theme.popup_dim,
+        bg: theme.popup,
+        ..theme.bar
+    };
+    let at = area.x + 2;
+    grid.label_at(f32::from(at), at, area.y, label, dim, area.right(), 90);
+}
+
+/// A prompt's field on `line`, and all painted since `parts` raised so the box's foot is as
+/// far from the bar's as the question's capitals are from its top: it stood 10 px from the
+/// foot and 19 from the top. The caret goes up with them.
+pub fn prompt_field(
+    grid: &mut Grid,
+    line: Rect,
+    field: &Input,
+    parts: usize,
+    (measure, theme): (&dyn Measure, &Theme),
+) {
+    input(grid, line, field, measure, theme);
+    if let (Some((caps, _)), Some((_, row))) = (
+        crate::measures::words_in_row(measure),
+        measure.cell_pixels(),
+    ) {
+        let row = row as f32;
+        let line = row / measure.row_air().max(1.0);
+        let (_, foot) = cellix_render::button_in_row(row, line);
+        let lift = ((caps - (row - foot)) / 2.0).max(0.0) / row;
+        grid.lift_since(parts, lift);
+        if let Some(caret) = grid.caret.as_mut() {
+            caret.y -= cellix_render::units(lift);
+        }
+    }
+}
+
 /// A floating bar around a text box or two, as the Find bar and a prompt are: `raised`, with
 /// a little air past its rows above and below, which only paint can show.
 pub fn raised_bar(grid: &mut Grid, area: Rect, theme: &Theme) {

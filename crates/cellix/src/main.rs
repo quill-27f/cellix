@@ -407,7 +407,7 @@ fn plan_send(machine: &str, rest: &[&str]) -> ExitCode {
     eprintln!("Sending the plan to {}…", link.machine.name);
     let answer = match link.send(&header, &[]) {
         Ok(answer) => answer,
-        Err(why) => return fail(why),
+        Err(why) => return fail(why.to_string()),
     };
     println!(
         "{name} is carrying out the plan on {}, in {}.",

@@ -104,6 +104,109 @@ impl Want {
     }
 }
 
+/// One thing that waits in a workspace, as its Notifications have it: what `line` reads.
+#[derive(Clone, Copy, Debug)]
+pub struct Waiting<'a> {
+    /// Its kind's name on the wire, as `of_kind` takes it.
+    pub kind: &'a str,
+    /// What it says, as its Notifications row says it.
+    pub title: &'a str,
+    /// The agent that asks, where it's known.
+    pub who: Option<&'a str>,
+    /// How long ago, in seconds.
+    pub age: u64,
+    /// Whether it still stands: an ask not yet answered, a run that hasn't passed since.
+    pub current: bool,
+    /// Whether the person has seen it: read, there or in its workspace.
+    pub seen: bool,
+}
+
+/// The one line under a workspace's name, in Desktop's sidebar and the terminal's strip
+/// (#171): what it wants, said long where there's room and short where there isn't, and
+/// whether its row is tinted while it does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Line {
+    pub want: Want,
+    pub long: String,
+    pub short: String,
+    /// Tinted while it waits on the person or failed; done is news, and stays calm.
+    pub tint: bool,
+}
+
+/// What a workspace's line says, the first that's true winning: an agent that needs the
+/// person, the oldest named; a run that failed; a turn finished and not seen. None where
+/// none is, and the row says what it said before. One function, so the sidebar, the bell
+/// and the Notifications page read one list and can't disagree.
+pub fn line(waiting: &[Waiting]) -> Option<Line> {
+    let wants = |w: &Waiting| Want::of_kind(w.kind);
+    let mut asking: Vec<&Waiting> = (waiting.iter())
+        .filter(|w| w.current && matches!(wants(w), Want::Approval | Want::Question))
+        .collect();
+    asking.sort_by_key(|w| std::cmp::Reverse(w.age));
+    if let Some(first) = asking.first() {
+        let more = asking.len() - 1;
+        let (long, short) = match (first.who, more) {
+            (Some(who), 0) => (first.title.to_string(), format!("{who} needs you")),
+            (None, 0) => (first.title.to_string(), "Needs you".to_string()),
+            (Some(who), more) => (
+                format!("{who} and {more} more need you"),
+                format!("{who} + {more} need you"),
+            ),
+            (None, more) => {
+                let all = format!("{} agents need you", more + 1);
+                (all.clone(), all)
+            }
+        };
+        return Some(Line {
+            want: wants(first),
+            long,
+            short,
+            tint: true,
+        });
+    }
+    if let Some(failed) = (waiting.iter()).find(|w| w.current && wants(w) == Want::Failed) {
+        return Some(Line {
+            want: Want::Failed,
+            long: failed.title.to_string(),
+            short: "Failed".to_string(),
+            tint: true,
+        });
+    }
+    let done = (waiting.iter())
+        .filter(|w| !w.seen && wants(w) == Want::Done)
+        .min_by_key(|w| w.age)?;
+    Some(Line {
+        want: Want::Done,
+        long: format!("{} · {}", done.title, ago(done.age)),
+        // "Done 4m ago": "4m" alone read as a duration (the tour's review).
+        short: match done.age {
+            0..60 => "Done just now".to_string(),
+            age => format!("Done {} ago", ago_short(age)),
+        },
+        tint: false,
+    })
+}
+
+/// How long ago, in words.
+fn ago(seconds: u64) -> String {
+    match seconds {
+        0..60 => "just now".into(),
+        60..3600 => format!("{} min ago", seconds / 60),
+        3600..86400 => format!("{} h ago", seconds / 3600),
+        _ => format!("{} d ago", seconds / 86400),
+    }
+}
+
+/// How long ago, as a chip has room for.
+fn ago_short(seconds: u64) -> String {
+    match seconds {
+        0..60 => "just now".into(),
+        60..3600 => format!("{}m", seconds / 60),
+        3600..86400 => format!("{}h", seconds / 3600),
+        _ => format!("{}d", seconds / 86400),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -169,5 +272,82 @@ mod tests {
         assert_eq!(Want::of_kind("Finished"), Want::Done);
         assert_eq!(Want::of_kind("Reply"), Want::Done);
         assert_eq!(Want::of_kind("Unknown"), Want::Done);
+    }
+
+    fn waiting<'a>(kind: &'a str, title: &'a str, who: Option<&'a str>, age: u64) -> Waiting<'a> {
+        Waiting {
+            kind,
+            title,
+            who,
+            age,
+            current: true,
+            seen: false,
+        }
+    }
+
+    /// The first that's true wins: needs you, then failed, then done and not seen; several
+    /// asks name the oldest; what's answered, passed or seen says nothing (#171).
+    #[test]
+    fn a_workspaces_line_says_the_first_thing_it_wants() {
+        let ask = waiting(
+            "Permission",
+            "Claude asks to run cargo publish",
+            Some("Claude 2"),
+            90,
+        );
+        let question = waiting(
+            "Question",
+            "Codex asks: keep the old schema?",
+            Some("Codex"),
+            30,
+        );
+        let failed = waiting("TestFailed", "1 of 14 tests failed", None, 60);
+        let done = waiting("Finished", "Claude 1 finished its turn", None, 240);
+        let all = [done, failed, question, ask];
+        let said = line(&all).unwrap();
+        assert_eq!(said.want, Want::Approval);
+        assert_eq!(said.long, "Claude 2 and 1 more need you");
+        assert_eq!(said.short, "Claude 2 + 1 need you");
+        assert!(said.tint);
+        let one = line(&[done, question]).unwrap();
+        assert_eq!(
+            (one.want, one.long.as_str(), one.short.as_str()),
+            (
+                Want::Question,
+                "Codex asks: keep the old schema?",
+                "Codex needs you"
+            )
+        );
+        let answered = Waiting {
+            current: false,
+            ..ask
+        };
+        let said = line(&[answered, done, failed]).unwrap();
+        assert_eq!(
+            (said.want, said.long.as_str(), said.tint),
+            (Want::Failed, "1 of 14 tests failed", true)
+        );
+        let passed = Waiting {
+            current: false,
+            ..failed
+        };
+        let said = line(&[answered, passed, done]).unwrap();
+        assert_eq!(
+            (
+                said.want,
+                said.long.as_str(),
+                said.short.as_str(),
+                said.tint
+            ),
+            (
+                Want::Done,
+                "Claude 1 finished its turn · 4 min ago",
+                "Done 4m ago",
+                false
+            )
+        );
+        let seen = Waiting { seen: true, ..done };
+        assert_eq!(line(&[answered, passed, seen]), None);
+        assert_eq!(line(&[]), None);
     }
 }

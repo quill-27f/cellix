@@ -193,6 +193,10 @@ pub struct Card {
     pub last: String,
     /// Its main button says Resume rather than Open: sessions wait to be resumed.
     pub resume: bool,
+    /// What its Stop would end, as Quit's question would be bound to it: each session by an
+    /// identity no other has had, jobs and helpers too, the server's other windows, and which
+    /// server. None for one not open here, or from a server before 1.34 (claude-5's 9).
+    pub stops: Option<String>,
 }
 
 /// What a card for a workspace open in this window is made from: the `App`'s own, or what
@@ -205,6 +209,8 @@ pub struct Open<'a> {
     pub compass: &'a Compass,
     /// How many of its sessions stopped with the machine.
     pub stopped: usize,
+    /// What its Stop would end (`Card::stops`).
+    pub stops: Option<String>,
 }
 
 impl Card {
@@ -303,6 +309,7 @@ impl Card {
             tracked: tracked(from.compass, &root),
             last,
             resume: from.stopped > 0,
+            stops: from.stops,
             root,
         }
     }
@@ -337,6 +344,7 @@ impl Card {
             tracked: tracked(compass, root),
             last,
             resume: !activity.stopped.is_empty(),
+            stops: None,
         }
     }
 }
@@ -382,6 +390,10 @@ pub struct Shown<'a> {
     /// The workspaces Compass doesn't track.
     pub untracked: &'a [PathBuf],
     pub now: Instant,
+    /// What came of the last row's answer pressed here, where it didn't answer: said in
+    /// Notifications' title, which never scrolls, in place of what it says, in the warning
+    /// colour (#172; codex-106 on e5e830bc, 3; claude-1).
+    pub said: Option<&'a str>,
 }
 
 /// What a press on the layer lands on.
@@ -406,11 +418,46 @@ pub enum Hit {
     /// A notification, by the row it was drawn on: go there and open it.
     Attend(Row),
     /// Allow (true) or Deny on Cellix's own question, answered on its row.
-    Answer(Row, bool),
+    Answer(Row, Answering),
     Dismiss(Row),
     Settings,
     StartAgent,
 }
+
+/// Allow or Deny on a row, with what the row was drawn from: the hash of the request's words
+/// and offers (`Asked::shown`), and whether the row showed all of its words (#172).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Answering {
+    pub allow: bool,
+    pub shown: u64,
+    pub whole: bool,
+}
+
+/// What a row's answer came to, as the status bar says it; nothing where it was answered and
+/// its row goes (#172).
+pub fn outcome_words(outcome: cellix_wire::ListOutcome) -> Option<&'static str> {
+    use cellix_wire::ListOutcome as Out;
+    match outcome {
+        Out::Answered => None,
+        Out::Changed => Some(CHANGED),
+        Out::TooSoon => Some(JUST_MOVED),
+        Out::NotWhole => Some(NOT_WHOLE),
+        Out::Refused | Out::Unknown => Some(NOT_FROM_HERE),
+    }
+}
+
+/// A row's answers, in the words of the request's card.
+const ALLOW: &str = "Allow";
+const DENY: &str = "Deny";
+
+/// Allow pressed on a row that didn't show all of what it allows.
+pub const NOT_WHOLE: &str =
+    "Nothing was done: not all of the request shows here. Go to its tab to read it all";
+/// An answer this request doesn't take from a list.
+pub const NOT_FROM_HERE: &str = "Nothing was done: answer that one in its tab";
+/// A row's answer sent, and the link lost before what came of it (claude-1's words, #172).
+pub const ANSWER_UNCONFIRMED: &str =
+    "Couldn't confirm that your answer arrived. Go to its tab to see.";
 
 impl Hit {
     /// Whether it's on one of the rows the layer lists: a notification or a card.
@@ -435,6 +482,8 @@ impl Hit {
 pub struct Row {
     pub root: PathBuf,
     pub key: String,
+    /// Which time it was noted (`Waiting::occurrence`): a press lets go of that one alone.
+    pub occurrence: u64,
     pub seen: u64,
 }
 
@@ -448,10 +497,18 @@ impl Row {
             &item.title,
             &item.detail,
             if row.answerable { "answerable" } else { "" },
+            &item.occurrence.to_string(),
+            // What the row was drawn from, where it answers: other words are another row.
+            &if row.asked.answers() {
+                row.asked.shown().to_string()
+            } else {
+                String::new()
+            },
         ]);
         Row {
             root: row.root.clone(),
             key: item.key.clone(),
+            occurrence: item.occurrence,
             seen,
         }
     }
@@ -463,8 +520,9 @@ impl Row {
 }
 
 /// A workspace's card as its Stop names it: by its folder, and by what Stop would do there
-/// and who it would stop, as drawn. What an agent is doing changes as it works, so it isn't
-/// part of it.
+/// and who it would stop, as drawn: each session by its identity, jobs and helpers too, where
+/// that's known, not only the agents its lines name (claude-5's 9). What an agent is doing
+/// changes as it works, so it isn't part of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CardRow {
     pub root: PathBuf,
@@ -478,6 +536,7 @@ impl CardRow {
             format!("{} {}", card.index.is_some(), card.resume),
         ];
         said.extend(card.agents.iter().map(|agent| agent.name.clone()));
+        said.extend(card.stops.clone());
         let said: Vec<&str> = said.iter().map(String::as_str).collect();
         CardRow {
             root: card.root.clone(),
@@ -510,6 +569,25 @@ pub const LISTS_ANSWER: bool = false;
 
 /// What the person is told when a press names a row that's gone or changed.
 pub const CHANGED: &str = "Nothing was done: that row changed just before the press";
+
+/// What a window older than its server is told when it dismisses or clears notifications:
+/// it names them by key alone, which can't say which of two under one key it showed, so
+/// nothing is done (#107, 8). A workspace's message shows in each of its windows, so it names
+/// none: it reads true in the one that asked and in the others. Short, for the narrowest
+/// status line.
+pub const OLDER_WINDOW: &str = "Nothing done: a window older than this Cellix asked; reopen it";
+
+/// What Clear finished says when it left `left` finished notifications: ones that came since
+/// the window drew, or weren't in view (#107, 8). Nothing when it left none.
+pub fn cleared(left: usize) -> Option<String> {
+    match left {
+        0 => None,
+        1 => Some("Cleared what was shown; 1 more stays, finished since or not in view".into()),
+        n => Some(format!(
+            "Cleared what was shown; {n} more stay, finished since or not in view"
+        )),
+    }
+}
 
 /// What the person is told when a press lands on a row that came under it too lately to have
 /// been read.
@@ -598,7 +676,9 @@ pub(crate) struct WantPill {
     /// Columns it takes, the title starting a column after.
     pub(crate) cells: u16,
     wide: f32,
-    /// How wide this want's own verb is, where the pill is painted.
+    /// What it says, its want's verb unless `saying` gave it another.
+    verb: &'static str,
+    /// How wide that verb is, where the pill is painted.
     verb_width: f32,
     in_cells: bool,
 }
@@ -616,6 +696,7 @@ pub(crate) fn want_pill(
             x,
             cells: most + 2,
             wide: f32::from(most + 2),
+            verb: want.verb(),
             verb_width: 0.0,
             in_cells: true,
         };
@@ -630,10 +711,24 @@ pub(crate) fn want_pill(
         x,
         cells: wide.ceil() as u16,
         wide,
+        verb: want.verb(),
         verb_width: measure.width(want.verb(), font(PILL_WORDS, false)),
         in_cells: false,
     }
 }
+
+/// What a Notifications row that would say APPROVE says while no row may Allow: nothing on
+/// the list approves (claude-1 on ui-expert's review of #172's scenes, for 0.40).
+const ASKS: &str = "ASKS";
+
+/// How far under its row's top a pointed row's band starts: a twentieth of a row, 2.8 px at the
+/// tour's 56 px rows, so a group's "you are here" pill over the first row stands 8 px off it
+/// (claude-1, the person's 8 px). Its foot is on the next row's top.
+const BAND_TOP: f32 = 0.05;
+
+/// What a row that asks says on its second line while no row may Allow: where its Allow is,
+/// beside the Go to Tab that takes the person there (claude-1, for 0.40).
+const ALLOW_ON_CARD: &str = "Allow it on its card";
 
 /// Columns of air either end of a pill, the shape's and the gap after it.
 const PILL_AIR: f32 = 0.7;
@@ -641,6 +736,21 @@ const PILL_SHAPE: f32 = 1.0;
 const PILL_GAP: f32 = 0.35;
 
 impl WantPill {
+    /// The pill saying `verb` in its want's place, no wider: the pill keeps the width the
+    /// longest verb needs, so titles stay in line.
+    fn saying(self, verb: &'static str, measure: &dyn Measure) -> Self {
+        let verb_width = if self.in_cells {
+            0.0
+        } else {
+            measure.width(verb, font(PILL_WORDS, false))
+        };
+        Self {
+            verb,
+            verb_width,
+            ..self
+        }
+    }
+
     pub(crate) fn draw(&self, grid: &mut Grid, y: u16, theme: &Theme, ground: Rgb) {
         let colour = self.want.colour(theme);
         let left = f32::from(self.x);
@@ -652,7 +762,7 @@ impl WantPill {
                 bold: true,
                 ..theme.text
             };
-            let said = format!("{} {}", self.want.mark(), self.want.verb());
+            let said = format!("{} {}", self.want.mark(), self.verb);
             grid.put_str(self.x, y, &said, style, self.x + self.cells);
             return;
         }
@@ -694,13 +804,21 @@ impl WantPill {
             words,
             words.floor() as u16,
             y,
-            self.want.verb(),
+            self.verb,
             style,
             self.x + self.cells,
             PILL_WORDS,
         );
     }
 }
+
+/// The code font, at a note's size: a request's command (#172).
+const CODE: Font = Font {
+    mono: true,
+    bold: false,
+    italic: false,
+    size: NOTE,
+};
 
 fn font(size: u8, bold: bool) -> Font {
     Font {
@@ -806,6 +924,28 @@ impl Ink<'_> {
         let style = self.style(fg, bold);
         if let Some(grid) = self.grid.as_deref_mut() {
             grid.label_at(at, x, y, &shown, style, right, size);
+        }
+        end
+    }
+
+    /// Words in the code font from `at` on row `r`, as far as `right`: in cells, as the
+    /// cells draw them. Gives where they end.
+    fn code_at(&mut self, (at, r): (f32, u16), text: &str, fg: Rgb, right: u16) -> f32 {
+        if self.cells() {
+            return self.words_at((at, at as u16, r), text, (fg, false, NOTE), right);
+        }
+        let end = at + self.measure.width(text, CODE);
+        let Some(y) = self.y(r) else {
+            return end;
+        };
+        if let Some(grid) = self.grid.as_deref_mut() {
+            grid.text_run(
+                (at, f32::from(y)),
+                f32::from(right),
+                text,
+                (fg, false),
+                CODE,
+            );
         }
         end
     }
@@ -996,10 +1136,35 @@ pub fn draw(
         );
         grid.hairline(rule, theme.border);
     }
-    // The tab in front, a margin in from either side.
-    let body = Rect::new(sheet.x, sheet.y + 2, sheet.w, sheet.h.saturating_sub(2));
     let x = (sheet.x + MARGIN).min(sheet.right());
     let right = sheet.right().saturating_sub(MARGIN).max(x + 10);
+    // Notifications' title is the layer's fixed part there: drawn where it stands unscrolled,
+    // and never scrolled, as what came of a row's answer stands in it (codex-106 on e5e830bc,
+    // 3; claude-1). What scrolls starts a row under it, measured from where it stood, so
+    // nothing moves.
+    let fixed = u16::from(layer.tab == Tab::Notifications).min(sheet.h.saturating_sub(2));
+    if fixed > 0 {
+        let mut ink = Ink {
+            grid: grid.as_deref_mut(),
+            theme,
+            measure,
+            hover: layer.hover,
+            ground: theme.text.bg,
+            area: Rect::new(sheet.x, sheet.y + 2, sheet.w, 1),
+            top: 0,
+            spots: Vec::new(),
+            marks: Vec::new(),
+        };
+        notifications_title(&mut ink, (x, right), shown);
+        spots.append(&mut ink.spots);
+    }
+    // The tab in front, a margin in from either side.
+    let body = Rect::new(
+        sheet.x,
+        sheet.y + 2 + fixed,
+        sheet.w,
+        sheet.h.saturating_sub(2 + fixed),
+    );
     let mut ink = Ink {
         grid: grid.as_deref_mut(),
         theme,
@@ -1007,7 +1172,7 @@ pub fn draw(
         hover: layer.hover.filter(|(hx, hy)| body.contains(*hx, *hy)),
         ground: theme.text.bg,
         area: body,
-        top: layer.top(),
+        top: layer.top() + fixed,
         spots: Vec::new(),
         marks: Vec::new(),
     };
@@ -1336,6 +1501,18 @@ fn title(
     (name, said): (&str, &str),
     button: Option<(&str, Hit)>,
 ) {
+    let quiet = ink.theme.secondary_words();
+    title_in(ink, (x, right), (name, said), button, quiet);
+}
+
+/// A layer page's title, with what it says after it in `said_fg`.
+fn title_in(
+    ink: &mut Ink,
+    (x, right): (u16, u16),
+    (name, said): (&str, &str),
+    button: Option<(&str, Hit)>,
+    said_fg: Rgb,
+) {
     let theme = ink.theme;
     let end_room = button
         .as_ref()
@@ -1345,7 +1522,7 @@ fn title(
     ink.words(
         (after, 0),
         said,
-        (theme.secondary_words(), false, 100),
+        (said_fg, false, 100),
         right.saturating_sub(end_room),
     );
     if let Some((label, hit)) = button {
@@ -1616,20 +1793,55 @@ fn needs(kind: Kind) -> bool {
 
 /// Notifications: what needs the person first, then finished turns, each grouped by
 /// workspace; chips to show one or the other, and one workspace's; and Clear finished.
+/// Notifications' title, in the layer's fixed part: what came of the last row's answer pressed
+/// here stands in place of what it says, in the warning colour.
+fn notifications_title(ink: &mut Ink, (x, right): (u16, u16), shown: &Shown) {
+    let finished = (shown.rows.iter())
+        .filter(|r| !r.item.kind.needs_you())
+        .count();
+    let clear = (finished > 0).then_some(("Clear finished", Hit::ClearFinished));
+    let Some(said) = shown.said else {
+        let what = "From every workspace, what needs you first";
+        return title(ink, (x, right), ("Notifications", what), clear);
+    };
+    // Where the row is short, the warning keeps its room first: Clear finished gives way, then
+    // the title, then the warning says itself shortly (codex-106 on a2c1443f, 3).
+    let warning = ink.theme.warning();
+    let room = f32::from(right.saturating_sub(x));
+    let name = ink.measure.width("Notifications", font(TITLE, true)) + 2.0;
+    let words = |text: &str| ink.measure.width(text, font(100, false));
+    let button = (clear.as_ref()).map_or(0.0, |(label, _)| f32::from(ink.button_width(label) + 2));
+    if name + words(said) + button <= room {
+        title_in(ink, (x, right), ("Notifications", said), clear, warning);
+    } else if name + words(said) <= room {
+        title_in(ink, (x, right), ("Notifications", said), None, warning);
+    } else {
+        let short = if words(said) <= room {
+            said
+        } else {
+            compact(said)
+        };
+        ink.words((x, 0), short, (warning, false, 100), right);
+    }
+}
+
+/// What came of a row's answer in fewer words, for a title too narrow for it whole.
+fn compact(said: &str) -> &str {
+    match said {
+        CHANGED => "Nothing done: it changed",
+        JUST_MOVED => "Nothing done: press again",
+        NOT_WHOLE | NOT_FROM_HERE => "Nothing done: see its tab",
+        ANSWER_UNCONFIRMED => "Unconfirmed: see its tab",
+        said => said,
+    }
+}
+
+/// Notifications' page under its title (`notifications_title`), which is in the layer's fixed
+/// part: its rows count from where the title stands.
 fn notifications(ink: &mut Ink, (x, right): (u16, u16), layer: &Layer, shown: &Shown) -> u16 {
     let theme = ink.theme;
     let rows = shown.rows;
     let finished = rows.iter().filter(|r| !r.item.kind.needs_you()).count();
-    let clear = (finished > 0).then_some(("Clear finished", Hit::ClearFinished));
-    title(
-        ink,
-        (x, right),
-        (
-            "Notifications",
-            "From every workspace, what needs you first",
-        ),
-        clear,
-    );
     if rows.is_empty() {
         return empty(ink, (x, right));
     }
@@ -1715,7 +1927,16 @@ fn notifications(ink: &mut Ink, (x, right): (u16, u16), layer: &Layer, shown: &S
             }
             r += 1;
             for (_, row) in group {
-                notification(ink, (x, r, right), row, shown.now);
+                // Desktop's page acts only on its own workspace's rows, and on Compass's,
+                // which open by their folder (#172).
+                let acts =
+                    !shown.desktop || row.root == shown.here || row.item.kind == Kind::Compass;
+                // Only the terminal's layer answers from its list: Desktop's page goes to the
+                // tab (#172).
+                // Nor while its list of workspaces is open over the rows: once it's shut, the
+                // buttons stand their time again (codex-106 on 6aaa16f3, 4).
+                let answers = !shown.desktop && !layer.choosing;
+                notification(ink, (x, r, right), row, shown.now, (acts, answers));
                 r += 2;
             }
             r += 1;
@@ -1793,15 +2014,29 @@ fn filter_chip(
 
 /// One notification: its mark, what happened and where, how long ago; under the pointer, the
 /// button that says what a press does, and an × to let it go.
-fn notification(ink: &mut Ink, (x, r, right): (u16, u16, u16), row: &Listed, now: Instant) {
+///
+/// A row that can't be acted on where it's drawn (`acts` false) takes no press, and says which
+/// workspace it's in instead of its button: another workspace's on Desktop's page, which can't
+/// yet go there, and whose key, pressed in this one, could name something else here (#172).
+///
+/// A row whose request it may answer (`answers`, and the request offering it) draws the request
+/// on its second line, every hidden character as an escape, and Deny and Allow beside its
+/// button under the pointer: Allow only where that line shows all of it (#172).
+fn notification(
+    ink: &mut Ink,
+    (x, r, right): (u16, u16, u16),
+    row: &Listed,
+    now: Instant,
+    (acts, answers): (bool, bool),
+) {
     use cellix_render::{RegionKind, region};
     let start = ink.grid.as_deref().map_or(0, Grid::painted_so_far);
     let theme = ink.theme;
     let item = &row.item;
     let named = Row::of(row);
-    let on = ink.spot((x, r), (right - x, 2), Hit::Attend(named.clone()));
+    let on = acts && ink.spot((x, r), (right - x, 2), Hit::Attend(named.clone()));
     ink.mark((x, r), (right - x, 2), &Named::Note(named.clone()));
-    if on && let Some((from, to)) = ink.rows(f32::from(r) - 0.12, f32::from(r) + 1.92) {
+    if on && let Some((from, to)) = ink.rows(f32::from(r) + BAND_TOP, f32::from(r) + 2.0) {
         let bounds = Bounds::cells(
             f32::from(x) - 1.0,
             from,
@@ -1815,14 +2050,58 @@ fn notification(ink: &mut Ink, (x, r, right): (u16, u16, u16), row: &Listed, now
     let ground = if on { theme.row_hover } else { ink.ground };
     let saved = ink.ground;
     ink.ground = ground;
-    // What it wants of the person, in a pill of its colour: its shape and its verb (#127).
-    let pill = want_pill(ink.measure, x, item.kind.want());
+    // Off, as a release may ship it, this window draws neither the request nor Allow, whatever
+    // its server offers; Deny still answers what the row was drawn from, as sent (claude-1).
+    let allows = crate::app::row_allows();
+    // What it wants of the person, in a pill of its colour: its shape and its verb (#127); off,
+    // a request says it asks, as nothing here approves.
+    let want = item.kind.want();
+    let pill = want_pill(ink.measure, x, want);
+    let pill = if allows || want != cellix_components::want::Want::Approval {
+        pill
+    } else {
+        pill.saying(ASKS, ink.measure)
+    };
     if let Some(y) = ink.y(r)
         && let Some(grid) = ink.grid.as_deref_mut()
     {
         pill.draw(grid, y, theme, ground);
     }
     let text_x = x + pill.cells + 1;
+    // The request it answers, as its card says it: its heading on the first line, and the
+    // command on the second, in the code font, each drawn as it is, and whether it shows whole
+    // there (claude-desk's #185; claude-1).
+    let answering = acts && answers && row.asked.answers();
+    let (heading, command) = match row.asked.words.as_slice() {
+        [heading, command] if answering && allows => {
+            (Some(heading.as_str()), Some(command.as_str()))
+        }
+        _ => (None, None),
+    };
+    let request = command.map(|command| {
+        let room = f32::from(right.saturating_sub(text_x));
+        cellix_components::whole::shown_whole(&[command], room, Some(1), ink.measure, CODE)
+    });
+    // Whole only as painted: every word within the room each line has, and both lines in
+    // view (codex-106 on 6aaa16f3, 1). The heading's room is what the buttons leave it.
+    let in_view = ink.y(r).is_some() && ink.y(r + 1).is_some();
+    let buttons: u16 = [
+        (row.asked.allow_once && allows, ALLOW),
+        (row.asked.reject_once, DENY),
+        (true, item.kind.action()),
+    ]
+    .into_iter()
+    .filter(|(offered, _)| *offered)
+    .map(|(_, label)| ink.button_width(label) + 1)
+    .sum();
+    let heading_room = right.saturating_sub(2 + buttons + 1 + text_x);
+    let heading_whole = heading.is_some_and(|heading| {
+        let room = f32::from(heading_room);
+        let font = font(100, false);
+        cellix_components::whole::shown_whole(&[heading], room, Some(1), ink.measure, font).whole
+    });
+    let whole = in_view && heading_whole && request.as_ref().is_some_and(|drawn| drawn.whole);
+    let shown = row.asked.shown();
     // At the end of the first line: how long ago, or under the pointer the button and the ×.
     let title_end = if on {
         // What Compass has for the person goes when it's answered there, so it has no ×: the
@@ -1845,61 +2124,99 @@ fn notification(ink: &mut Ink, (x, r, right): (u16, u16, u16), row: &Listed, now
             };
             grid.glyph(f32::from(close) + 0.5, y, Icon::Close, quiet.fg, "×", quiet);
         }
-        // Cellix's own question is answered here, Allow the accent as on its card; what an
-        // agent asks in its own dialog goes to its tab.
-        if row.answerable {
-            let deny = ink.button_width("Deny");
-            let deny_at = close.saturating_sub(deny + 1);
+        // Allow, the accent as on its card, then Deny, each only as the request offers it
+        // once, and Allow only where all of it shows; then its button, which goes to its tab,
+        // where the card asks it whole (#172).
+        let mut end = if lasting { right + 1 } else { close };
+        let answer = |allow| Answering {
+            allow,
+            shown,
+            whole,
+        };
+        if answering && row.asked.allow_once && allows && whole {
+            let wide = ink.button_width(ALLOW);
+            end = end.saturating_sub(wide + 1);
             ink.button(
-                (deny_at, r),
-                "Deny",
-                false,
-                Hit::Answer(named.clone(), false),
+                (end, r),
+                ALLOW,
+                true,
+                Hit::Answer(named.clone(), answer(true)),
             );
-            let allow = ink.button_width("Allow");
-            let at = deny_at.saturating_sub(allow + 1);
-            ink.button((at, r), "Allow", true, Hit::Answer(named.clone(), true));
-            at.saturating_sub(1)
-        } else {
-            let action = item.kind.action();
-            let wide = ink.button_width(action);
-            let end = if lasting { right + 1 } else { close };
-            let at = end.saturating_sub(wide + 1);
-            ink.button((at, r), action, false, Hit::Attend(named.clone()));
-            at.saturating_sub(1)
         }
+        if answering && row.asked.reject_once {
+            let wide = ink.button_width(DENY);
+            end = end.saturating_sub(wide + 1);
+            ink.button(
+                (end, r),
+                DENY,
+                false,
+                Hit::Answer(named.clone(), answer(false)),
+            );
+        }
+        let action = item.kind.action();
+        let wide = ink.button_width(action);
+        let at = end.saturating_sub(wide + 1);
+        ink.button((at, r), action, false, Hit::Attend(named.clone()));
+        at.saturating_sub(1)
     } else {
-        let when = crate::inbox::age(item.since, now);
+        let age = crate::inbox::age(item.since, now);
+        let when = if acts {
+            age
+        } else {
+            format!("in {} · {age}", row.place)
+        };
         ink.words_right((right, r), &when, (theme.secondary_words(), NOTE));
         let wide = ink.measure.width(&when, font(NOTE, false)).ceil() as u16;
         right.saturating_sub(wide + 2)
     };
     ink.words(
         (text_x, r),
-        &item.title,
+        heading.unwrap_or(&item.title),
         (theme.text.fg, false, 100),
         title_end,
     );
     // Who or where, under it and nearer it than the next one is: what only says again who the
     // title names is left out.
     let repeats = item.title.starts_with(&item.detail);
-    // Its cells keep the sheet's ground: the band under the pointer stops short of the row's
-    // foot, and cells in its colour showed under it as a strip.
+    // Its cells keep the sheet's ground, the band painted over them: cells in its colour showed
+    // as a strip where the band once stopped short of the row's foot.
     ink.ground = saved;
-    if !item.detail.is_empty() && !repeats {
+    // Its dim words read on the band under the pointer too: light, the quiet words' grey stood
+    // 4.15 to 1 on it, so there the done words' darker one, 4.94 (ui-expert on #172's scenes).
+    let dim = if on
+        && cellix_components::theme::contrast(theme.secondary_words(), theme.row_hover) < 4.5
+    {
+        theme.done_words()
+    } else {
+        theme.secondary_words()
+    };
+    if let Some(drawn) = &request {
+        // The command, its own words in the text's colour and what stands for a hidden
+        // character, or a cut, in the warning colour, so neither passes for the other.
+        let mut at = f32::from(text_x);
+        for span in drawn.lines.iter().flat_map(|line| &line.spans) {
+            let colour = match span.kind {
+                cellix_components::whole::SpanKind::Text => theme.text.fg,
+                _ => theme.warning(),
+            };
+            at = ink.code_at((at, r + 1), &span.text, colour, right);
+        }
+    } else if answering && !allows {
+        // Off: where its Allow is, dim, as a detail is, with Go to Tab beside it.
         let from = ink.grid.as_deref().map_or(0, Grid::painted_so_far);
-        ink.words(
-            (text_x, r + 1),
-            &item.detail,
-            (theme.secondary_words(), false, NOTE),
-            right,
-        );
+        ink.words((text_x, r + 1), ALLOW_ON_CARD, (dim, false, NOTE), right);
+        if let Some(grid) = ink.grid.as_deref_mut() {
+            grid.lift_since(from, 0.22);
+        }
+    } else if !item.detail.is_empty() && !repeats {
+        let from = ink.grid.as_deref().map_or(0, Grid::painted_so_far);
+        ink.words((text_x, r + 1), &item.detail, (dim, false, NOTE), right);
         if let Some(grid) = ink.grid.as_deref_mut() {
             grid.lift_since(from, 0.22);
         }
     }
     ink.ground = saved;
-    if let Some((from, to)) = ink.rows(f32::from(r) - 0.12, f32::from(r) + 1.92)
+    if let Some((from, to)) = ink.rows(f32::from(r) + BAND_TOP, f32::from(r) + 2.0)
         && let Some(grid) = ink.grid.as_deref_mut()
     {
         let bounds = Bounds::cells(

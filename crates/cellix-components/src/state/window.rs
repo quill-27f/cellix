@@ -11,6 +11,8 @@ mod chrome;
 mod clicks;
 mod compass;
 mod finding;
+mod foot;
+mod go_to_line;
 mod link_menu;
 mod moves;
 mod palette;
@@ -36,6 +38,7 @@ use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind, Pointer};
 pub use chrome::Chrome;
 pub use compass::CompassPart;
 pub use finding::Finding;
+pub use foot::{Foot, FootItem, Spots as FootSpots};
 pub use link_menu::LinkPick;
 pub use palette::Palette;
 pub use pane::{DocView, Pane, Place};
@@ -52,6 +55,23 @@ pub use tree::{Item, Pressed, Tree};
 use super::replica::{Applied, Doc, Replica};
 use crate::look::Look;
 use crate::theme::Theme;
+
+/// The name of a command a state window doesn't do yet and says so for, when its key is
+/// pressed (#192): where the problems are, which the wire doesn't send yet, and more than
+/// one caret, which a pane doesn't hold. Only on the key: the App suite's state route still
+/// finds them missing (`Window::command`).
+fn not_yet(command: cellix_input::Command) -> Option<&'static str> {
+    use cellix_input::Command::*;
+    Some(match command {
+        NextProblem => "Next Problem",
+        PreviousProblem => "Previous Problem",
+        SelectNextMatch => "Select the Next Match",
+        SelectAllMatches => "Select All Matches",
+        AddCursorAbove => "Add Cursor Above",
+        AddCursorBelow => "Add Cursor Below",
+        _ => return None,
+    })
+}
 
 /// What a pane says of a file it showed that the server, restarted, has no tab of.
 const GONE: &str = "was renamed or deleted while the server restarted";
@@ -108,6 +128,8 @@ pub enum Hit {
     Suggest,
     /// The Settings page, where the files stand (1.37).
     Settings,
+    /// An item of the status row (#153).
+    Foot(FootItem),
 }
 
 /// What the window hands its client.
@@ -180,6 +202,8 @@ pub struct Window {
     pub side: Side,
     /// The command palette, over the window while it's open.
     pub palette: Palette,
+    /// Go to Line's question, while it's asked: what's typed.
+    go_to: Option<crate::field::TextBox>,
     /// Compass's page, this window's own tab over the panes while it's open (1.32).
     pub compass: CompassPart,
     /// Find in the file in front, while its bar shows (1.33).
@@ -192,6 +216,14 @@ pub struct Window {
     pub suggesting: Option<Suggesting>,
     /// The Settings page, while it's open in this window (1.37).
     pub settings: Option<SettingsPart>,
+    /// What its client tells it of its foot: the bell, and whether it has Quit and a framed
+    /// window's items (#153).
+    pub foot: Foot,
+    /// Where the foot's items stood when it was last drawn.
+    foot_spots: FootSpots,
+    /// The status row's paint in the grid it was last drawn into, which a client raises
+    /// with its bar's, as it raises a frame window's (#153).
+    foot_paint: (usize, usize),
     /// What its keys do: the view's bindings the shell carries (1.38), over cellix-input's
     /// defaults, as the frame App reads its keys.
     pub bindings: crate::keys::Bindings,
@@ -284,12 +316,16 @@ impl Window {
             asking: Asking::default(),
             side: Side::default(),
             palette: Palette::default(),
+            go_to: None,
             compass: CompassPart::default(),
             finding: None,
             scrolling: None,
             pressed: None,
             suggesting: None,
             settings: None,
+            foot: Foot::default(),
+            foot_spots: FootSpots::default(),
+            foot_paint: (0, 0),
             bindings: crate::keys::Bindings::default(),
             bound: std::collections::BTreeMap::new(),
             menu: None,
@@ -919,14 +955,20 @@ impl Window {
             said.push("Waiting for the file's lines…");
         }
         let said = said.join("  ");
-        // Compass's button at the right end, which the words keep clear of.
-        let button = self.compass_button_width(replica, measure);
-        (self.chrome).draw_status(look, (&said, &caret, button), layout.status, grid);
-        if button > 0 {
-            let end = self.chrome.status_end(layout.status);
-            let row = (end, button, layout.status.y);
-            self.draw_compass_button(look, replica, row, grid);
-        }
+        // As the frame route's foot: the branch and the count of problems at its start, and
+        // Workspaces, Compass, the bell, Settings and Quit at its end, by the same pixels.
+        let y = layout.status.y;
+        self.place_foot(replica, measure);
+        let to = self.foot_words_to();
+        grid.fill(
+            Rect::new(layout.status.x, y, layout.status.w, 1),
+            theme.status,
+        );
+        let first = grid.painted_so_far();
+        let from = self.draw_foot_start(look, replica, (y, to.0), grid);
+        (self.chrome).draw_status(look, (&said, &caret), (from, to), y, grid);
+        self.draw_foot_end(look, replica, y, grid);
+        self.foot_paint = (first, grid.painted_so_far());
         // Over the file, as the frame route's, and pressed before what's under it; not over
         // Compass's page, which has the file's room while it's open.
         if !compass && let Some(area) = self.find_area() {
@@ -951,6 +993,7 @@ impl Window {
         let hover = self.hover.map(|(x, _)| (x, self.pointer.1));
         let screen = self.palette_screen(measure);
         (self.palette).draw(grid, screen, hover, (measure, &theme));
+        self.draw_go_to(grid, screen, measure);
         // The workspace's question, over all of it, as a frame window shows it.
         let pointer = self.hover.map(|_| self.pointer);
         (self.asking).draw(look, replica, Rect::new(0, 0, w, h), pointer, grid);
@@ -968,7 +1011,11 @@ impl Window {
         let Some((x, y)) = self.hover else {
             return Pointer::Default;
         };
-        if question::asked(replica).is_some() || self.palette.is_open() || self.menu.is_some() {
+        if question::asked(replica).is_some()
+            || self.palette.is_open()
+            || self.go_to.is_some()
+            || self.menu.is_some()
+        {
             return Pointer::Default;
         }
         let layout = self.layout();
@@ -1105,6 +1152,10 @@ impl Window {
             let mut out = self.palette_input(replica, input, measure);
             out.extend(self.watch(replica));
             return out;
+        }
+        if self.go_to.is_some() {
+            self.go_to_input(replica, input, measure);
+            return self.watch(replica);
         }
         // A link's menu takes every key and press while it's open.
         if let Some(mut out) = self.menu_input(replica, input) {
@@ -1412,10 +1463,15 @@ impl Window {
         // its keys: the person's first, then cellix-input's defaults unless they replaced them.
         if mods.ctrl || mods.cmd || mods.alt || matches!(key, Key::F(_)) {
             let event = cellix_wire::key_event(key, mods);
-            if let Some(command) = self.bindings.command(event)
-                && let Some(out) = self.key_command(replica, command)
-            {
-                return out;
+            if let Some(command) = self.bindings.command(event) {
+                if let Some(out) = self.key_command(replica, command) {
+                    return out;
+                }
+                // What waits for 0.41 says so rather than do nothing (#192).
+                if let Some(name) = not_yet(command) {
+                    self.said = Some(format!("{name} isn't in this window yet"));
+                    return Vec::new();
+                }
             }
         }
         if mods.ctrl || mods.cmd {
@@ -1469,6 +1525,10 @@ impl Window {
             Command::Save => self.act(replica, Action::Save),
             Command::CloseTab => self.act(replica, Action::Close),
             Command::Copy => self.copy(replica).into_iter().collect(),
+            Command::GoToLine => {
+                self.go_to = Some(crate::field::TextBox::default());
+                Vec::new()
+            }
             // By word and to the ends, as the frame editor's: the window holds the lines.
             Command::Move(
                 direction @ (cellix_input::Direction::WordLeft
@@ -1631,6 +1691,8 @@ impl Window {
                         _ => Vec::new(),
                     }
                 }
+                // The foot's, which its client didn't take first (#153).
+                Some(Hit::Foot(item)) => self.press_foot(replica, item),
                 // Compass's own, which `compass_input` took first.
                 Some(
                     Hit::CompassButton | Hit::CompassTab | Hit::CompassClose | Hit::Compass(_),

@@ -500,6 +500,18 @@ const BELL_CHIP: (f32, f32) = (0.23, 0.86);
 /// that foot (b13's foot fix, after #159).
 pub const ONE_ROW_CHIP: (f32, f32) = (0.12, 0.88);
 
+/// How far a "+" standing alone in its chip is raised, in rows: its ink stands on the font's
+/// math axis, under the middle of the line it's centred by, so alone in its chip it stood 3 px
+/// low, 16 px over it and 10 under (#190). Beside its words it stays level with their small
+/// letters. A twelfth of the words' line, and nothing on the terminal's line.
+pub fn lone_plus_lift(measure: &dyn Measure) -> f32 {
+    if roomy(measure) && !measure.in_cells() && measure.cell_pixels().is_some() {
+        1.0 / 12.0 / measure.row_air().max(1.0)
+    } else {
+        0.0
+    }
+}
+
 /// A chip in the foot on rows of this measure: `FOOT_CHIP` where the foot is two rows, the
 /// status bar's and the workspaces' under it, `ONE_ROW_CHIP` where it's one.
 pub fn foot_chip(measure: &dyn Measure, one_row: bool) -> (f32, f32) {

@@ -130,6 +130,7 @@ impl Grid {
     }
 
     pub(crate) fn remap_regions(&mut self, before: &[usize]) {
+        self.remap_marks(before);
         self.regions.retain_mut(|r| {
             let (start, end) = r.paint;
             let Some(&from) = before.get(start as usize) else {

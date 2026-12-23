@@ -528,6 +528,18 @@ results misquoted a function's signature (0.11.0's final review). A row of a lis
 it, Review's Compare-with or a Search result, is cut with a "…" clear of its band, never
 through a letter at the list's edge.
 
+A floating layer, a menu or a tip, covers the words and icons of Cellix's own furniture whole
+or clears them by 8 px (0.39's review, #157). It is told once, for every layer, by
+`Grid::layer_hazards` and `Grid::foot_ink`: a menu that has just opened slides by whole columns,
+at most three either way, to the first place that cuts or touches no label, icon, button, tab,
+heading or row (`App::settle_menu`), and stays where it opened where none does; a tip's box grows
+down to take in a heading row its foot would touch, with its words centred in the taller box, and
+slides along, over its control's middle, or widens, to clear or take in a name its edge would cut.
+It does not hold for text a person scrolls (a terminal, code, a page, a transcript): that is a
+surface a menu floats over, as in VS Code. Over dense text no place is free, so a menu would jump
+about and end far from the press, which is worse than a word cut under it. Such text is cells
+or one long run, and the rule counts only short runs of words, so it never moves a menu for it.
+
 Text is measured with the same fonts the rasterizer draws, through the `Measure` trait, so
 carets and wrapping use real glyph positions. The cell tier measures one column per
 character. Where the terminal offers mode 1016 the mouse reports pixels, because a cell
@@ -1685,7 +1697,10 @@ waits in a workspace's Inbox and no tab's mark shows, an agent's answer to a com
 tile the needs-you dot too, so the bar names where the next step is. A failed test run doesn't:
 it's news, listed with finished turns, since the agent that ran it works on and nothing waits on
 the person (11 December 2026, after a workspace said "needs you" for a run in an agent's own
-background that the person could do nothing about). Only agents the Agents list
+background that the person could do nothing about). So is what ended with the server on a
+signal, an ACP conversation or a terminal no host held: a row each on the next open, once, with
+the status line saying only how many and when (0.40; one sentence each there pushed a narrow
+bar's own words off, and cut the second short). Only agents the Agents list
 shows count anywhere, the tiles, the Inbox, the badge and the bell alike: one outside Cellix
 has nothing here a press could act on. The
 first screen, the workspaces to pick from, shows the same marks, a spinner where it had a
@@ -2458,7 +2473,10 @@ one, a tab's menu stood 7 px from it and the +'s on it), and one from a button 8
 the button's foot (`Menu::hang_under`); with no rules to take what whole rows leave over, a
 hung menu keeps the rows it would have had and the drop comes out of its air, where another
 whole row shared over and under gave Review with… 56 px to its words against every other
-menu's 40. Overlays sit on row lines: a menu
+menu's 40. What an overlay stands over is cleared of its paint first (`Grid::clear_paint_in`),
+words set to the right by where they end: judged by a guessed left end, four units a letter, a
+row's count at the right of the Agents list was taken to start outside peek's card and showed
+through it (#199). Overlays sit on row lines: a menu
 is whole rows, with half a row of air over its first row and under its last in every menu and
 half a row at least for each rule, its hover band clear of them; where whole rows leave half a
 row over, which an odd number of rules does, the rules share it, never the edges (they had a
@@ -3140,11 +3158,55 @@ whether or not it could be read back. Whose a copy is is read on its own: one th
 no one's to open here. The kept state is read only from a plain file; a pipe there is never
 waited on.
 
-The server ends one way, `Core::leave`, whatever asks: a stop, a step down, a signal, its route
+A copy names its folder by what lasts of it across a restart too, #163's identity, so a Mac
+giving the disk another number after a restart doesn't make it another folder's. Between a copy
+that is the folder's and one that's another's are those whose folder can't be proven the same:
+kept by 0.39 or older, which didn't name it, or before a restart renumbered the disk with nothing
+lasting recorded, or on a disk that can't be identified now. Such a copy opens without a word
+where each unsaved file that isn't already marked changed is on disk, by its hash, what its
+edits began from, and the next write names the folder. Otherwise it's moved aside first, as
+`state.unproven-*`, by a rename, so nothing is lost if Cellix ends there, and then asked about:
+the files with edits, what differs, then why the folder can't be proven the same. A file gone,
+one that can't be read, and one never saved prove nothing, and are asked about. Put Back opens
+the edits as a restore does, marked where the file changed under them, keeps them as this
+folder's, and only then removes the copy: cut short between, the edits are offered again, and
+any already open aren't opened twice. Keep Aside renames it `state.keptaside-*`. The status line
+then says so as the folder opens, as its message, which goes with the next, and a press there
+asks again, as does the palette's Put Back Kept Edits… while any copy waits. Esc, or a quit,
+leaves the copy to be asked about at the next open. The question is never put over another one
+already up as the folder opens: the copy waits, and the line says so.
+
+Put Back lets a copy go only once what it put back is on disk, read back: every record with
+edits is in the kept state written then, by its path and whole text, or kept aside there as it
+was. Where this window can't write the kept state at all, nothing is put back. A copy part of
+which can't be read is kept whole, as `state.unreadable-*`, whatever was put back from it, and
+one that can't be read at all is moved there before anything is asked. A press acts on the copy
+as it was asked about, in the folder it was asked in: one changed since is asked about again, and
+one that's another folder's, or can't say whose it is, is never put back and goes aside as
+`state.other-*`. Edits to a file open with edits of its own, or with another mark or Undo, are
+left in the copy, which stays and says so; a tab open on the file, unedited, takes them. With
+several copies aside, Keep Aside goes on to the next. Copies are read only as plain files in a
+folder of its own, never through a link or from a pipe, and a project file that can't be read as
+a plain file proves nothing. Every move of a copy takes a name nothing has, never over another.
+Always Allow Here comes back only with a copy proven this folder's by what lasts of it: tabs may
+come back from a copy proven only by its files, and the approval is asked for again.
+
+The server ends one way, `Core::leave`, whatever asks: a stop, a step down, its route
 letting go, its folder gone, the last client of a bridge. It ends only once what it holds is
 kept, as this process wrote it now, and nothing of its own would end with sessions kept; it
 says `Bye` only then. Otherwise it stays, says why once, and is asked again a second later; a
-refusal is never turned into an end. A folder gone ends what's idle in it, the server's own
+refusal is never turned into an end. A signal, SIGTERM or SIGINT, is the one exception
+(`Core::leave_signalled`, 0.40): it is the system or the person ending the process, as at a
+logout, and what follows a refusal there is SIGKILL, which loses more. So the server writes its
+edits and state first, so that even an end cut short keeps them, then ends what runs in it
+itself, an ACP agent's conversation or a terminal no host holds, each named with the time in
+`server.log` and on the next open ("Claude Code's conversation ended when Cellix's server was
+stopped at 07:12"), since its text isn't kept; hosted sessions run on; then it says `Bye` and
+goes, within launchd's few seconds. Where the write fails it stays and tries again, and a second
+signal ends it after the try. Nothing in Cellix sends a server SIGTERM with the person's agents
+in it unasked: `server stop` and restart ask it in words and are refused as above, and only a
+server that doesn't answer, once the person confirms, is signalled. Resuming such a
+conversation, by ACP's `session/load` where the agent can, is #218. A folder gone ends what's idle in it, the server's own
 agents too, and then the server, once its edits are kept. While unsaved edits aren't on disk it counts as running,
 so its route doesn't idle it out. An upgrade's retire asks a server to step down and leaves one
 that stays, or doesn't answer, running; only a broker from before servers, which its peer
@@ -3158,6 +3220,14 @@ written again with the rest and put back when the file opens, whole. A record na
 base as the file was read or last saved, and a change on disk under them stays a conflict across
 restarts until a reload or save succeeds. Undo is checked both ways from the text before it's
 put back, and one that branched past its save comes back too.
+
+`cellix server ls`, `stop` and `restart` only look at a sessions folder (`hold::look_running`):
+nothing there is put aside or taken away, as a host that doesn't answer may only be busy. What
+they couldn't see is said, never "nothing runs": `ls` lists, after the servers, each folder with
+no server where something runs, didn't answer, or couldn't be read whole, and a server's socket
+that didn't answer; a stop names what still runs in its folder that its server didn't hold, and
+a stop of a folder with no server names what runs there. Making a host whose folder was removed
+reachable again is 0.41's (#211).
 
 Stop ends only what was shown. The server tells its route what a stop ends, every program in
 its pane by an identity of its own and each window by its own, and `cellix server ls` gives a
@@ -3251,6 +3321,21 @@ without sccache the guard says so once. `harness/test_guard_sccache.py` holds it
 a process of its own, the same results, and libtest's `test X ... ok` printed beside nextest's lines so
 `harness/x verify` proves a feature's test the same way; `CELLIX_SHARDS=N` splits a part into guarded jobs.
 The Linux check's image has the same two tools, at the Mac's versions, and keeps its compile cache in its volume.
+
+`harness/x check` runs its guarded parts in one slot, held from the first part to the last (`guard.sh --hold`
+for the check's own shell, lent through `CELLIX_GUARD_HELD` to what runs under it). Each part keeps its own
+time limit, budgets and memory and disk checks; the slot goes when check ends, passed, failed or killed.
+`guard.log` names who holds it, and a job waiting on it says so. The parts run quickest and most often failing
+first: lint, doc tests, air, the workspace without cellix, then Desktop's when verify asks
+(`CELLIX_CHECK_DESKTOP=1`), cellix's integration tests and last its own. Verify reads one log, as before.
+
+A target is mostly what only its worktree can hold: of 22 GB, sccache gives back about 3, the third-party
+builds, and the rest is the workspace's incremental and linked builds. So while the disk is under a mark
+(40 GB, `CELLIX_GUARD_TARGETS_GB`), the guard removes other worktrees' whole targets left alone for three hours,
+the oldest first, until it is back over (`harness/prune_targets.py`): only Cargo's (`CACHEDIR.TAG`), never the main
+checkout's or the job's own, none a process runs from or a cargo or rustc works in, and none whose worktree has a
+guarded job running or queued. Each is named in `guard.log`. A worktree that comes back rebuilds in about 400 s of
+CPU. Every job also keeps only the newest build of each example, and any used within the hour.
 
 Hosts and the folder's broker start apart from the terminal or app that started Cellix
 (`apart.rs`), since a session of their own (setsid) stops a hang-up but not what the system does
@@ -3535,9 +3620,90 @@ plan under PLAN; Cellix's own notes ("Stopped.", why it ended) quiet or in red. 
 meaning each and stand centred on one line down their column: turning in the accent while under
 way, the accent's dot for the plan's step under way, ✓ in green, ✗ in red, a quiet dot for what
 hasn't begun or was left when the turn ended, and the attention colour's dot on the tool call the
-card asks about. A permission is a card over the status line, as the consent card is: "Codex wants
-to edit README.md" (the tool call's title, its first letter made small where it starts with a
-word; "wants to: `cargo test`" where it doesn't), a word on what it means, and Deny, Always Allow
+card asks about. A permission is a card over the status line, as the consent card is. Every
+card that can allow something names, from the call and never the agent's title, what it acts
+on and where, in one place in the code (`will_run`), so no kind goes without (claude-1, #185).
+An edit, a deletion or a move whose call holds nothing but its places and diffs has the compact
+card: its heading by kind ("Codex asks to edit a file"), each file whole as "file:", the
+workspace's rows below, and "change: +12 −3", or "change: the change isn't given" where it sent
+no diff. A press on the change shows the diffs in the well under those rows, and Allow doesn't
+wait for them: they're in Review too, and reading every diff before each edit would wear people
+down to Always Allow (claude-1). The kind is the agent's own word: an "edit" carrying a command,
+or a field the compact card doesn't show, goes through the well like the rest. Any other (#185,
+0.40) shows what will run, not what the agent calls it: its heading by kind ("Codex asks to run a
+command", `asked_heading`, as its row says), the agent's title under it where that isn't the
+command, quietly, as its claim ("It says: Run the cleanup"; one longer than two rows, or with a
+row wider than its room in the font or in cells, is read in the well, which wraps it as it wraps the command), and in a well in the code font everything the call carries that could change what
+runs, never a field left out (`will_run`, claude-1 after codex-106's review): the command with its
+arguments, a list quoted as a shell would need it, a string as a shell would read it; where it
+runs, in rows Cellix writes itself, named as fields are: "workspace:" with the workspace's folder
+whole, the home folder as ~ and nothing else shortened, so two checkouts named alike tell apart
+("on" the machine's name unless Cellix knows the server, the window and its terminal are all on
+this one: not over SSH, its files not remote, its link not unknown; codex-106 found a window
+over SSH holding its App on the far machine, whose files aren't remote; the card's own name for
+it, CELLIX_MACHINE where it's a label, else the host's name whole, of any length, its control
+and bidi characters left out, and where there's none, Deny alone and "Cellix can't tell which
+machine this is": "this machine" never stands in for a host it couldn't name, codex-106 and
+claude-1), and beside it "folder:"
+with the call's
+working folder where that isn't the workspace's (codex-106; claude-1); every other raw field as
+"name: value", nested values as JSON, its name dimmed up to its colon and never on the command's
+own rows, so a command that
+reads "folder: /tmp" can't pass for a field (an `execute`'s description is its words for the
+command and stays out, as the row leaves it, so the two never differ); a raw input that isn't an
+object as JSON; the places it names; each diff whole, its file and counts first, a line ending
+in CRLF (␍) and a last line with no line end (∅) marked in the gutter beside it, the marks named
+on the diff's first row, so no mark can be taken for the file's text; a diff sent alone, not in a
+list, as one; a place, a diff or any other content of a shape not known as its JSON, never left
+off (acp.rs keeps all of a call's content but its text and terminals' output). The well has a ground of its own (`Theme::well`), never the
+card's. Never cut:
+a row that goes on from the one before is marked ↪, a hidden character stands as its escape in
+the warning colour (`cellix_components::whole`). Up to six rows show whole; more show five and
+"… N more rows" with Show all at the well's right, and opened eight that scroll, by the wheel or
+the bar, with "N rows" and Show less, where Show all stood, under them. A command asked with nothing raw shows its title in the well and says
+"Codex didn't say exactly what it will run" ("do", for another kind); what doesn't read back as
+itself from a real grid (`cellix_components::whole`) can't be allowed. A row counts as read once
+it has stood whole, not cut, in a shown frame for `DIALOG_ARM`, where the person could see it: a
+window covered, behind another, or a workspace not in front or under the layer gives no row time,
+and every row's and button's time starts again once it's seen (#185). The promise is what the
+server knows: a cover that reaches it late can leave a row counted that was seen for less than its
+time (`CardShown::commit`, kept per
+request and by the well's rows as laid out, so a font, a zoom or a width that lays them out again
+starts the reading over (codex-106 on fb4f7872); the tick draws again once one has, in any
+window, so the count and Allow catch up); Allow
+answers only a press on a frame that drew it lit, and lit, stands its time again; lighting it
+restarts its own time and no other button's: a button whose question, place and answer stayed
+the same keeps the time it has stood while another part of its row changed
+(`RowsShown::before`), so a Deny pressed on the frame that lights Allow answers (claude-1, for
+0.39.2's promise). A card stands whole only as the frame goes to the window: its cells are taken
+once the pane has done with them (a Desktop window sets its own ground over the pane last, and
+taken before that, no card there ever stood whole, so nothing was read and no Allow answered),
+checked against the grid after everything drawn, and anything painted after it that inks it,
+a dragged tab or a tip on pixels, which changes no cell, covers it for that frame
+(`Grid::mark_paint`, `Paint::inks_in`); paint inking a button covers that button, Deny's
+included (codex-106 on #185). What inks is the paint's own: a sheet's border round the card is
+open over it, a line along its edge, a unit from its box, isn't in it, and so nothing every
+frame draws near it keeps Allow dark for good. Page Up and
+Page Down scroll the well, a shut well opening at its first page rather than a page on, past
+the rows "… N more" hid, and the wheel steps by no more than it shows, so a one-row well reaches
+every row. The bar goes by where the pointer is, not its row: a one-row well's runs from its
+first row to its last down that row, and a drag begun on it and gone past its ends, in its
+column, stops there; a drag begun elsewhere, a selection, crosses it as it would anything. Until every row is read, Allow and Always Allow are drawn with the dimmed words of a button that can't act yet, "Read N more
+rows to allow" stands beside them (or in place of the word on what it means, or under the opened well,
+where it doesn't fit), and a press on either allows nothing: the well opens at the first row
+unread and the bar says "Read the N rows left before allowing". Deny always answers. On a short
+pane the card first takes the row the conversation keeps clear at the top and, short of room for
+all it would show, the rows of the box to write in and its actions, which can't be used while it
+asks; then the word on what it means goes, then the claim, then the gap over the buttons, then
+the well shrinks and scrolls, to one row at least. The buttons are never pushed out, and a card
+with no room for one whole row offers Deny alone, saying beside it "Make this pane taller to read
+the command" ("what it asks", for another kind; "the window", where the pane is maximized), a
+press on which maximizes the pane; where not even its buttons have room, the line under it says
+the same, with the same press: never a card without what it asks or why (claude-1, after
+codex-106's #172 finding 3: 0.39.2's card said only "Fake ACP wants to run the cleanup" and its
+Allow let `make clean; rm -rf ~` run; and after claude-state's picture of Desktop's pane at the
+foot, 83 by 18, where the card showed a filled Deny alone, the box kept under it). Deny alone is
+never the filled main button. Then Deny, Always Allow
 (where the agent offers it) and Allow, Allow filled, each shown only where the agent offers
 exactly that option, and Always Deny in Deny's place where it offers only a permanent no: Allow
 never stands in for always (0.39.2). Its row in Notifications opens the tab, as an agent's own
@@ -3960,19 +4126,22 @@ colour (the spinner and "working" in the blue, a green dot and "done" once it ha
 turn or is ready for one, the attention colour's dot and "asking", the red's and "error"; its
 row in the Agents list has the same mark, where a ready helper had none under a heading that
 counted it, and "done" was grey words beside a working one's spinner, 0.11.0's recheck),
-"· from" its agent's tab, quieter, Keep as Tab and ×; a line under it, then the terminal, sized
-to the card, a column inside its panel. The header's parts are laid out by what each measures,
+"· from" its agent's tab, quieter, Open in Tab and ×; a line under it, a row of the card's
+ground, then the terminal, sized to the card, a column inside its panel (the terminal's cursor
+stood 2 px under the line, #199's tour). What it's doing is what its row says: an agent its
+hooks call idle said "starting", turning, in peek beside its row's IDLE. The header's parts are laid out by what each measures,
 from their ink: 16 px between the name and what it's doing, a mark 8 px from its word, and
 8 px either side of the "·" before who started it (it stood 20 px from the word and 8 from
 "from"; by cells, "from Claude…" was cut with 82 px to spare, and the gaps ran 10 to 21 px). Who
-started it is whole or not there: "· from Cl…" said nothing in a narrow pane. Keep as Tab is a quiet button, as the
+started it is whole or not there: "· from Cl…" said nothing in a narrow pane. Open in Tab, a row's menu's words for the same act (it said Keep
+as Tab, ui-expert's review of #199), is a quiet button, as the
 board has it, at its height on the terminal's line as a button on a pointed row is
 (`Grid::row_button`), which keeps 9 px from the card's edge and from the line under the header on
 a row with room. Its × is as far from the card's right edge, to its ink, as the helper's mark
 is from its left, about 24 px: four columns in, it stood 46 px from the edge (0.11.0's release
 check, 173-peek). The
 keyboard and pastes go to it while it's open; a press outside it or its × closes it, and the
-press does nothing else. Keep as Tab gives it a tab of its own, in front. A helper that outlives
+press does nothing else. Open in Tab gives it a tab of its own, in front. A helper that outlives
 its agent gets one too.
 
 A helper is listed whatever its hooks manage (to-do #128, 17 December 2026). Its own row stands
@@ -4130,6 +4299,23 @@ at 4.5 to 1 on a picked row, the sidebar's and a sheet's alike (Review's M on it
 and clear of the lavender accent. A warning, a check in
 Context that warns and the setup page's guess keep the yellow (`Theme::warning`).
 
+
+### What a workspace wants, under its name (#171)
+
+The line under a workspace's name in Desktop's sidebar says what it wants, from the rows its
+Notifications show, in words one function gives every surface (`want::line`): the first that's
+true wins. An agent that needs the person comes first, the oldest named, "Codex and 1 more need
+you" for several. Then a run that failed, then a finished turn not yet seen, with how long ago.
+The first two tint the whole row in their colour, amber or red, and a selected row keeps its
+edge (the person's pick A on the #171 canvas). Done is news, so it stays calm. A row under
+about twenty characters' room says it short, "Claude 2 needs you". A finished turn counts as
+seen once its workspace has been in front for two seconds, and leaves the line and the bell's
+count together. Connection trouble and its Retry are still said first, and the dot at the right
+is the connection's alone: green when connected, otherwise a hollow ring, never amber, as
+amber is for what needs the person. Not yet built: the canvas's "working" line, connection
+trouble moving up after 15 s with the last ask kept ("Offline · Claude 2 asked…"), and the
+terminal's strip and card in the same words.
+
 ### Several agents' changes, reviewed together
 
 Tools review one agent at a time, and nobody looks at what happens where two agents edit
@@ -4208,6 +4394,16 @@ sessions, written on the tick when they change and on exit, and opens them again
 dropped connection or a restart loses no typing; edits made before the file changed on disk come
 back marked as a conflict. Answering Don't Save on Quit keeps the tabs but not the edits it
 asked about: an edit made after the answer, in any file, before the workspace has gone, is kept.
+As Cellix ends, each workspace keeps what it must before the terminal is written to or its
+modes changed: a terminal that's gone or not read, or another job in front, whose mode change
+stops Cellix, can't come between the edits and the disk. A stop's watch, which ends a Cellix
+whose loop doesn't, waits up to 3 s for a save under way, and as long again for that keeping,
+before it touches the terminal or ends it. Which of the two ends Cellix is claimed once: the loop claims it as soon
+as it has seen the stop, and the watch only once no save is under way, so the loop never begins
+to keep what the watch then cuts short;
+until 0.40 it ended Cellix 2 s after the stop, during a save if one was under way. A window
+that holds its workspace itself (`--wait`, no server) kept nothing then; a server's workspace
+keeps its own.
 
 Save never writes over a change it hasn't asked about (#138). A buffer keeps the file on disk as
 it last read, wrote or was told of it (`OnDisk`): its modified time, length, inode and change
@@ -4612,7 +4808,8 @@ leaves the workspace available for the next window.
 
 On Unix the headless loop waits on a pipe. Input, agent requests, language server replies
 and termination signals wake it. SIGTERM and SIGINT let the loop write the workspace state,
-keep hosted sessions alive and tell each client why it is leaving. The loop ignores a hang-up.
+end what runs in the server itself, keep hosted sessions alive and tell each client why it is
+leaving. The loop ignores a hang-up.
 After ten minutes with no client the workspace releases its language servers. The next
 connection starts them again for open files.
 
@@ -4677,21 +4874,70 @@ workspace, with the bar at the foot still under it (approved in Claude Design, b
   question is answered in its own dialog, so its row goes to the very tab that asked, found by the
   session its news came from (two Claude Code tabs went to the first of that name); Cellix's own
   question, one agent's leave to start another, goes to its card the same way. In 0.39.2 no row
-  answers a request (`above::LISTS_ANSWER`): a list can't yet prove on the wire which request the
-  person saw, so a row that changed just before a press could approve another, and the server
-  refuses an Answer from any list, an older window's too. Answering from the lists comes back in
-  0.40 with the request's id, the frame shown and the time it stood, negotiated both ways. A press
+  answered a request (`above::LISTS_ANSWER`): a list couldn't prove on the wire which request
+  the person saw. From 0.40 (#172, wire 1.43) the terminal's layer answers an ACP agent's ask and
+  a consent card this workspace owns with Allow and Deny beside Go to Tab, each only where the
+  request offers it once; Desktop's page, an older window and a remote team's card (whose broker
+  could hear two windows each pass their own check) stay Go to Tab. A row's one id is its
+  occurrence, which the owner renews at every change to what an answer would allow (an ACP tool
+  call's title, kind, raw input, locations or diff, counted as each update comes, even one put
+  back), and never for a status, a progress line or time. The window sends back the occurrence,
+  `shown` (a length-prefixed hash of the words and offers it drew, made from the same source at
+  both ends), how long that button stood in a presented frame, in front and quiet, and whether
+  the row as painted showed every word; the owner checks and answers in one call, and tells that
+  window alone what came of it (`ListAnswered`), which the layer it was pressed in says in
+  Notifications' title, the layer's fixed part there, which never scrolls, in place of what it
+  says, in the warning colour, while it's up: never on the bar of the
+  workspace that answered, which another may be in front of. A link lost with an answer unheard
+  of says at once that it couldn't be confirmed, whether or not a link comes back, and drops every
+  row's offer with it: no button stands again until a summary on a new link offers it. A row's words are the request word for word or
+  there are none: its card's heading ("Claude Code asks to run a command", `asked_heading`,
+  shared with #185's card) and under it, in the code font, an ACP agent's command as it gave it,
+  where that's all it asks (`listed_command`: an `execute` whose raw input is the command and at
+  most its description; no paths, no diff); any
+  other request, a title alone, other arguments, a diff, or a start's card with its task and
+  place, has none, and takes Deny and Go to Tab from a list, never Allow (codex-106's review of
+  6aaa16f3, 3; claude-1). Allow needs every word shown, nothing cut, folded or drawn as other
+  than itself, a hidden character drawn as its escape (`cellix_components::whole`), no line
+  break in the words, both of the row's lines in view, and nothing over it: while Notifications'
+  list of workspaces is open no row answers, and a press anywhere but on it only shuts it.
+  The server takes a row's answer, and sends a request's words, only to a terminal window of
+  wire 1.43 or later that says it answers from its list. Occurrences belong to their owner and
+  connection: a reconnect drops every button shown. A limit: the owner can't check the time or the paint
+  itself, so a program running as the person that connects as a window with the cap could
+  answer as one; `cellix agent`, hooks and the CLI never send it. A press
   on a row or a card goes by the frame the window showed (`crate::rows_shown`): the line under the
   pointer must show the same row now, else nothing happens and the status bar says so, and Dismiss
-  and Stop wait `DIALOG_ARM` after another row came under them. A consent card's key carries the
+  and Stop wait `DIALOG_ARM` after another row came under them. A workspace card is the same card
+  only while what its Stop would end is: each session by an identity no other has had, jobs and
+  helpers too, the server's other windows and which server, the part of Quit's token that's always
+  known (`Card::stops`; a remote card cuts it from its Summary's token). A job started there
+  since the card was drawn takes no Stop; the question a Stop puts is bound to what it names, and
+  anything started while it's up is asked about again (#107, 9). A consent card's key carries the
   number its queue gave it (`start:name#N`), which the window's answer carries back and the broker
-  compares with the card in front (to-do 63; 0.39.2). An ask let go with its ×
-  stays out until that ask is over. A press on
+  compares with the card in front (to-do 63; 0.39.2). A notification names the time it was
+  noted (`Waiting::occurrence`), and × and Clear finished name what the window showed, key and
+  occurrence (`DismissShown`, `ClearShown`, wire 1.34): the same agent finishing again in the
+  same words between the draw and the press is another turn, and stays, and the row says it
+  changed; Clear finished lets go of the finished rows shown and says how many it left (#107,
+  8). A window older than that names a notification by its key alone, which can't tell the two
+  apart, so its Dismiss and Clear do nothing and the status bar says to reopen it. An ask let
+  go with its × stays out until that ask is over. A press on
   the row or its action puts the layer away and opens the thing in its workspace, as the inbox
   row did. Empty, it says what would come there, with Notification Settings and Start an Agent.
 - **Inside Claude Code's pane** there's no layer: there are no workspaces around Cellix there,
   and the pane hides the bell and Compass's item already. The three commands aren't offered in
-  the palette, and run by a key they say the layer opens over Cellix's own window.
+  the palette, and run by a key they say the layer opens over Cellix's own window. Whether a row may offer Allow at all is one switch, `app::ROW_ALLOWS`, held on both ends: off,
+  an owner offers no row Allow nor the words it would grant, and refuses a list's Allow from any
+  window; and a window draws neither and sends no Allow, whatever its server offers, its Deny
+  answering what the row was drawn from as sent. **0.40 ships it off** (claude-1, with the
+  person's agreement): Deny from the list, Allow on the card. A row's Allow comes back once the
+  row names its workspace's folder, told apart from any other of the same name, on the row itself:
+  two checkouts both called `api`, with the group heading scrolled away, left which one a command
+  would run in unsaid (codex-106; to-do #227). While it's off, a row that asks says where its
+  Allow is, dim on its second line, "Allow it on its card", beside the Go to Tab that takes the
+  person there; and a Notifications row whose badge would say APPROVE says ASKS, as nothing on
+  the list approves (claude-1 on ui-expert's review). Both go when Allow comes back.
 
 The side pane no longer has an Inbox tab (`Front::Inbox` is gone, and its count and menus with
 it); what the inbox kept per workspace is unchanged (`inbox.rs`), and so are the terminal's
@@ -6349,6 +6595,23 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   around its view only: Ctrl+End's last line, not held yet, ends where it ends once it comes
   (`Pane::clamp`, as Select All's), and a word move stops at a line's edge where the line
   past it isn't held, rather than wait for a line nobody asked for.
+- **The foot (#153).** A state window's status row has the frame route's items, drawn and
+  placed by the same code, `cellix_components::foot`: the branch and the count of problems at
+  its start, from the workspace's shell (1.16, 1.42), and at its end Workspaces, Compass's
+  item while anything is tracked, the bell, Settings and the button that quits, by the same
+  pixels (`foot::place`), and
+  on the cell tier by the same cells. The frame route's `App` draws its own with it, so the two
+  can't drift: the move was checked by drawing the frame's foot before and after at three
+  widths, dark and light, with a workspace that needs the person and one reconnecting, and
+  every cell and paint came out the same. What the bell counts, and whether the window has
+  Quit and a framed window's items, its client says (`Window::foot`), as it says the
+  workspaces' chips' room. Workspaces and the bell open the bar's layer through the terminal
+  client (`WorkspaceRequest::Above`, as a frame window's server asks), and Quit quits as
+  Ctrl+Q does; the window says where they stand (`Window::foot_at`) and the client reads
+  them as the bar's items, where a frame window's server sends `StatusItems`. Where nothing
+  opens the layer, the bell says what waits first and where. Settings is the palette's Open
+  Settings; the branch and the problems say they aren't in a state window yet. Desktop's
+  state route sets nothing, so its foot has the branch, the problems and Compass, as before.
 - **Opening what a program's output names (1.33).** A Ctrl or Cmd press on the side pane's
   program opens what its output names there, as a Ctrl+press does on frames, even in a
   program that takes the mouse. The window reads the words (`ProgramPart::named_at`) with
@@ -7397,8 +7660,46 @@ subscription, the program not on the PATH), and the same button tries again. Who
 recorded before anything that stops only this start (a model pin it can't check), so a lead
 opened by hand from the lead's role is given work all the same. A role already open says it's
 running instead (the lead by its `harness-lead-` tab or a tab opened from the lead's role in the
-Agents tab or the +, the others by the tabs Team opened, `Agents::team_tabs`),
+Agents tab or the +, the others by their member's role, whoever started them, and the tabs Team
+opened, `Agents::team_tabs`; see "A role is a label" below),
 so a press never opens one twice, and Assign gives work to the lead's tab in that order. Opening sessions assigns nothing.
+
+**A role is a label, never a right** (#198, decided 22 December 2026). The person started the
+lead alone and asked it to start the harness; it started the reviewer with `cellix agent run`,
+and the page didn't know it, as only Team's own Open recorded which tab was which role. The
+link now lives with the agent: `cellix agent run --role STEM` records the role in its member
+record (`hold::Member::role`, written with its host's notes once, as it starts), and
+`cellix agent role NAME STEM|--none` says it after, in a file of its own beside the socket
+(`hold::ROLE`, written whole then renamed, never the notes in place, which hold the host's
+token). `hold::role_of` reads the one linked since, else the one it started as; a restarted
+Cellix, a window joining a server and a resume (#199) take it with the member (`member_of`), and
+it goes aside with the notes when the host stops. Manage harness's Team, its Open and Give find
+a role's agents by it (`App::role_sessions`), helpers with no tab among them; two agents with one
+role are both shown, "2 agents · Give picks NAME", Give taking the newest. A role started with
+no task is given its role's words, as Team's Open gives them (`roles::role_words`). The lead is
+told how, with the roles listed, in its first turn rather than its file
+(`roles::starting_roles`), so a lead approved before is told it on its next start with no
+approval again, and the files approval wrote stay its own, which taking the harness off relies
+on. An agent that starts another without `--role`, where the harness has roles, is told them in
+the same call's answer (`note`), and the agent starts all the same; nothing is guessed from a
+name, so an agent nobody said is a role stays unlinked. The role is only what the page and
+Give show an agent as: nothing an agent may do depends on it, and no grant or approval follows
+from it. `--role` and `cellix agent role` refuse the lead's role (only Cellix starts the lead),
+the lead on the page is never found by a role, and a native worker's membership check leaves
+the role out, so a link made later never changes what it may do. The person links one on the page
+as well: a harness role nobody is offers **Link an agent…** beside its Open while an agent other
+than the lead runs. Its menu lists only agents a press links: each by its tab's name, as the
+person knows it, with what it's doing and who started it, or the role it is now. One that's another role
+moves, with no unlinking first, as a label needs none. The lead, ended agents and terminals
+aren't listed: a list shows only what a press acts on. A linked role's row has Unlink, and the
+agent runs on.
+Whoever links one, the folder's broker for every agent's call or a window for the page, it's
+kept only beside the host, so every Cellix and the broker read each agent's kept role again
+about once a second (`team_core::reread_roles`): a page open while the lead linked its roles
+showed nobody until the tab was joined again. A role Team opens itself is kept there too, so the
+broker lists it and a restart knows it. Before the harness is approved there are no roles:
+`--role` and `cellix agent role` refuse, saying to link it once it's approved and how; nothing
+links by itself on approval.
 
 The broker checks the native account before passing a lead start to the desk.
 Only a lead start allows for the bounded account check as well as the ordinary
@@ -7751,6 +8052,16 @@ read and dismissed state locally, labels stale sources and coalesces background
 system notifications without putting project content in a system banner. Returning
 to a workspace still requires a separate action to answer a prompt.
 
+Over the wire, a summary's rows carry their keys, which Desktop keeps but never draws
+or says. A row that still waits has Go to Tab: it brings its workspace forward and
+sends `Attend` with that key to that workspace's own server, which opens the tab in
+Desktop's view only. Pressed while the workspace is away, the key is held until it is
+back and a summary since the press still has it; otherwise the workspace opens and says
+the request has gone. A held key is dropped once the person goes to another tab or
+presses another row. A terminal's report has no keys, so its rows keep Open workspace.
+The App's own Notifications page in Desktop lists only its workspace's rows, because
+Desktop sends no `Chrome`, so it never routes another workspace's key.
+
 ## Side pane layouts
 
 A session belongs to one of at most four groups. Each group has a tab strip and a
@@ -7834,13 +8145,24 @@ The press's restart runs `cellix server restart --start`, which starts Desktop's
 folder before it asks the old one to step down. That server waits on the folder's broker lock
 and takes it as soon as the old one lets go. The old one is asked only once that server is in line for the
 folder. The restart waits up to 30 s for that, and says after 3 s that it's waiting. A new server
-that ends first, or isn't in line by then, is ended. The old one is left running, and the
+that ends first, or isn't in line by then, is ended. The time is read after each look, and
+goes first: a restart held up past the 30 s, as on a machine that gave it no time, takes
+nothing it finds then as in time, so a server in line only after them is ended too. Ended means
+seen gone within 10 s, its in-line file with it; one that can't be ended is named with the
+command that ends it. The old one is left running, and the
 restart fails with the reason, which Desktop's failure banner shows with the command to run. An older Cellix's window reconnecting only tries the
 lock, so it finds it taken and joins Desktop's server. Without `--start`, with nothing kept running,
 the first window to reconnect chose the version. If an older server still comes back after the
 offer's restart, the bar says "An older Cellix window started <version> again" in the offer's
 place, with nothing to press, since pressing again would only race that window again. Servers
 began in 0.38.0, able to step down, so a server reporting an older version gets no offer.
+
+A workspace's broker or server lets the folder go once it has had no window, nothing busy, for
+2 s (`IDLE`), but only after a window has reached it: one attached, or a view. Until then it
+waits for its first as long as the window that started it waits to reach it (`START_MOST`,
+60 s). A window held up past 2 s between the broker's bind and its hello found the socket gone,
+and waited its minute for nothing (claude-1's Linux check of batch 13). One nobody reaches, as a
+start that lost its window, goes after the minute.
 
 ### Desktop navigation
 
@@ -7935,6 +8257,44 @@ tries a command connection or SSH when available. It leaves other console
 owners alone. Esc cancels only the temporary picker. Home becomes a workspace
 only when chosen. Local and command-based pickers list folders separately
 and require an explicit action to create one.
+
+A connection that is being made and has gone 20 seconds without an answer says whom it waits for
+("Cellix on Linux hasn't answered for 20 s. It may still be starting.", the seconds counted in
+tens) beside a Cancel button, instead of sitting silent until its 150 s deadline. It keeps
+trying meanwhile and opens by itself when the answer comes; Cancel ends the attempt and the
+pane shows Retry, as after any ended attempt. `cellix attach` prints its 'starting' marker, with no line ending, when a server takes
+over a second to start; on a console's PTY the armored Welcome follows it on one line, and
+Desktop passed that line over and never opened the workspace. A new CLI prints the marker only
+where the stream is not armored, and Desktop takes the exact marker out of a console's stream,
+wherever a read ends inside it, for the CLIs already out.
+
+The same console carries pages. A helper that says `grid2` also opens a channel to a port on the
+guest's own loopback: Desktop asks for the port, and the helper connects to 127.0.0.1 and then
+::1 and to nothing else, whatever a message names. This is what the browser forwards over when a
+Vitrine workspace has no SSH process: forward.rs gives each forward a loopback listener of the
+window's own and carries each connection through a channel (`door.rs`), where SSH had `-O
+forward`. The rules above it are the same as over SSH: only loopback addresses, only ports a page
+or the person asked for, and the same approvals. The approval is Desktop's. The helper cannot
+check it, so nothing here claims it does.
+
+The shared line is fair by design. Terminals, workspace channels and the helper's own lines go
+ahead of port bytes, which wait their turn, and a port channel sends no more than its credit
+window (256 KiB), which Desktop renews as it writes to the page, so a stalled reader stops a
+download, never typing in another workspace on that machine. At most 32 sockets are live at once and
+the rest wait for a slot, as a page opens sixty. A guest's end is told in two ways, closed and lost:
+a lost connection, a refused port or a reset reaches the page as a reset, so a file that was cut off
+never looks whole. Each side can half-close. The helper ends its sockets when Desktop goes, and
+Desktop its listeners when the helper goes. Desktop also keeps each channel's credit itself: a helper that sends more than it was given has that connection ended as bad. A console carries at most 64 page connections (the next is reset at once), and the helper keeps at most 2 MiB in all of what waits for a socket. An older helper (`grid`) still draws the workspace and
+has no browser forwarding.
+
+The helper arrives in two steps because the typed bootstrap line must stay under 4000 characters
+(a longer one silently falls back to a launch with no console). `console.py` is a small loader on
+that line (about 2600 characters): it prints the greeting, then reads one frame, `#0:L` and the
+helper proper (`console_main.py`, zlib and base64), which Desktop sends right after the greeting
+and before any channel. Output goes through a writer thread with blocking writes, because a
+non-blocking write loop moved only about 115 KB/s on macOS. When Desktop itself knows why pages
+cannot be carried (no python3 on the guest, a helper older than `grid2`), it says so in a banner
+once per connection; the server's own words stay for everything else.
 
 Retry keeps the session identity. Direct Desktop connections remember the
 physical folder from the accepted Welcome together with that identity. Retry
@@ -8362,11 +8722,30 @@ forwards with `Forwards`, and Stop forwarding comes back to that window alone as
 `StopForward`, because forwards belong to the window and its machine, not the workspace. Both
 messages are sent only to a peer that has them (1.24). A row is `PortRow` in
 `cellix-components::ports`: the remote port is its id, and a press is (id, action), so a
-client that draws from state sends the same Acts. Open in browser is the browser's own open of
-`http://localhost:PORT`, which the window forwards where it must. Where the whole button
-words don't fit the pane they shorten to Open and Stop, and where even those would cover the
-number they appear only under the pointer.
+client that draws from state sends the same Acts. A row's address, `localhost:PORT` (where
+it's forwarded, the local port), is the link, as VS Code's Ports view has it: a press opens
+the browser's own open of it, which the window forwards where it must. Stop forwarding is a
+quiet stop square at the row's end, on a forwarded row only. Where the row is short the program
+and tab go first, then "localhost:", and the port is never cut; the stop square keeps its place.
+The tab's icon is a plug of its own (`Icon::Ports`), not the browser's globe.
 
 ### Opening happens on your computer (#106)
 
 A file's Open, Reveal and Download run where the person sits: the server offers the file, Desktop pulls it in 512 KiB chunks into a cache it cleans, then hands it to the system. Uploads go the other way, one at a time, private until Commit. The server only reads inside the workspace and never follows a link. Terminal clients are not offered any of it.
+
+#### Desktop: the split button's menu (#184)
+
+Decided 2026-12 (option A of the split board, after the 0.39 feedback that the icon's press took
+"the next tab" and gave the person a split they had not chosen). The workspace toolbar's split
+button is the split icon and a caret. With no split on, its press opens a menu: a header
+"Beside {name}", every other open workspace (its name, its machine and, for one that is not
+connected, "Retry first" with the row disabled), a rule, and "Open another…" (the Home picker).
+With one workspace open the menu says "No other workspace is open" and offers "Open another…".
+With a split on the menu says "Split" and offers "Change left side…", "Change right side…",
+"Swap sides" and "Close split"; a side's chooser lists the workspaces with a ✓ on the current
+one, and choosing the one on the other side swaps them. Esc leaves everything as it was. The
+icon's own press never picks a workspace: the first press (nothing remembered) opens the menu;
+with a split on it undoes it and remembers the pair; the next brings the last pair back. The
+pair is remembered by bookmark, not by tab place, so moving or closing tabs does not shift it,
+and it is forgotten when one of the two closes. The agents-from-all-workspaces row and page
+come with #148 (0.41). Tests: `split_menu.rs`.

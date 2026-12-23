@@ -6,11 +6,13 @@
 //   drive locked                        whether the screen is locked
 //   drive quit <pid>                    asks the app to quit, as the Dock's Quit does
 //   drive key <pid> cmd+q               the keys, to that app
+//   drive keycheck cmd+q                whether `key` can send that, sending nothing
 //   drive type <pid> <words>            types the words into that app
 //   drive find <pid> <words>            prints "x y w h" of the first element saying them
 //   drive press <pid> <words>           presses it
 //   drive window <pid>                  prints "x y w h" of the app's first window
 //   drive front <pid>                   brings the app to the front
+//   drive frontmost                     the pid of the app in front
 //   drive drag x0 y0 x1 y1 [ms]         a held drag, over ms milliseconds (300)
 //   drive move x y [ctrl|cmd]           the pointer to x y, with Ctrl or Command held
 //   drive click x y [ctrl|cmd|right]    a press there: with Ctrl or Command, or the right button
@@ -28,6 +30,27 @@ import Vision
 func fail(_ s: String) -> Never {
     FileHandle.standardError.write((s + "\n").data(using: .utf8)!)
     exit(1)
+}
+
+let keyCodes: [String: CGKeyCode] = [
+    "q": 12, "w": 13, "return": 36, "escape": 53, "n": 45, "p": 35, "`": 50, "b": 11, "v": 9,
+]
+
+/// The modifiers and key code of a combo such as cmd+shift+b, or exit saying which part is unknown.
+func combo(_ text: String) -> (CGEventFlags, CGKeyCode) {
+    let parts = text.lowercased().split(separator: "+")
+    var flags: CGEventFlags = []
+    for m in parts.dropLast() {
+        switch m {
+        case "cmd": flags.insert(.maskCommand)
+        case "shift": flags.insert(.maskShift)
+        case "alt", "option": flags.insert(.maskAlternate)
+        case "ctrl": flags.insert(.maskControl)
+        default: fail("drive: unknown modifier \(m)")
+        }
+    }
+    guard let key = parts.last, let code = keyCodes[String(key)] else { fail("drive: unknown key in \(text)") }
+    return (flags, code)
 }
 
 let args = CommandLine.arguments
@@ -129,26 +152,22 @@ case "quit":
         let running = NSRunningApplication(processIdentifier: p)
     else { fail("drive: no app with that pid") }
     print(running.terminate())
+case "frontmost":
+    // The pid of the app in front, so a check can stop rather than type into another one.
+    print(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0)
 case "front":
     guard args.count == 3, let p = Int32(args[2]),
         let running = NSRunningApplication(processIdentifier: p)
     else { fail("drive: no app with that pid") }
     print(running.activate())
+case "keycheck":
+    // Whether a combo is one `key` can send, with nothing sent: for a trial run with no window.
+    guard args.count == 3 else { fail("drive: keycheck cmd+q") }
+    _ = combo(args[2])
+    print("ok")
 case "key":
     guard args.count == 4, let p = Int32(args[2]) else { fail("drive: key <pid> cmd+q") }
-    let parts = args[3].lowercased().split(separator: "+")
-    var flags: CGEventFlags = []
-    for m in parts.dropLast() {
-        switch m {
-        case "cmd": flags.insert(.maskCommand)
-        case "shift": flags.insert(.maskShift)
-        case "alt", "option": flags.insert(.maskAlternate)
-        case "ctrl": flags.insert(.maskControl)
-        default: fail("drive: unknown modifier \(m)")
-        }
-    }
-    let codes: [String: CGKeyCode] = ["q": 12, "w": 13, "return": 36, "escape": 53, "n": 45, "p": 35, "`": 50]
-    guard let key = parts.last, let code = codes[String(key)] else { fail("drive: unknown key") }
+    let (flags, code) = combo(args[3])
     NSRunningApplication(processIdentifier: p)?.activate()
     usleep(300_000)
     for down in [true, false] {

@@ -202,12 +202,18 @@ pub fn run(args: &Args) -> u8 {
     };
     #[cfg(unix)]
     {
-        relay(&root, input, output, hello, runtime.as_deref())
+        relay(&root, input, output, hello, runtime.as_deref(), args.armor)
     }
     #[cfg(not(unix))]
     {
         in_process(&root, input, output, hello, runtime.as_deref())
     }
+}
+
+/// Whether the progress marker may be printed beside this stream: not where it is armored.
+#[cfg(unix)]
+fn starting_marker(armor: bool) -> bool {
+    !armor
 }
 
 #[cfg(unix)]
@@ -217,10 +223,17 @@ fn relay(
     mut output: Box<dyn Write + Send>,
     hello: Vec<u8>,
     runtime: Option<&str>,
+    armor: bool,
 ) -> u8 {
     use std::io::BufReader;
     // Desktop shows that the workspace's server is starting when it takes a moment.
-    let starting = || eprint!("\x1b]777;cellix;1;starting\x1b\\");
+    // Not into a stream of armored lines: a console's PTY carries this and the Welcome, which
+    // would follow it on one line and not be read as armor.
+    let starting = || {
+        if starting_marker(armor) {
+            eprint!("\x1b]777;cellix;1;starting\x1b\\");
+        }
+    };
     let reached = match crate::server::reach_saying(root, &hello, runtime, starting) {
         Ok(reached) => reached,
         Err(e) if runtime.is_some() && e.kind() == io::ErrorKind::NotFound => {
@@ -340,6 +353,15 @@ fn in_process(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn an_armored_stream_never_gets_the_progress_marker() {
+        // The console's PTY carries it and the Welcome together, which the armor reader
+        // would pass over as a line that does not begin with its prefix.
+        assert!(!starting_marker(true));
+        assert!(starting_marker(false));
+    }
+
     use super::*;
 
     #[test]

@@ -412,6 +412,141 @@ pub fn first_turn(root: &Path, revision: &str) -> io::Result<String> {
     Ok(first_turn_of(&stem, &text, &approved.proposal, revision))
 }
 
+/// A role of the approved harness that works in a session of its own: its file's name, its
+/// name as people read it, and the agent it opens in where the harness prefers one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionRole {
+    pub stem: String,
+    pub title: String,
+    pub program: &'static str,
+}
+
+/// The approved harness's roles, as an agent starting one names them (#198).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionRoles {
+    /// The lead's file name: only Cellix starts the lead, never `--role`.
+    pub lead: String,
+    pub roles: Vec<SessionRole>,
+}
+
+impl SessionRoles {
+    /// The approved harness's, in `proposal`.
+    pub fn of(proposal: &Proposal) -> Self {
+        let Some(workflow) = &proposal.strategy.workflow else {
+            return Self {
+                lead: LEAD.to_string(),
+                roles: Vec::new(),
+            };
+        };
+        let lead = (workflow.roles.iter())
+            .find(|r| r.execution == Execution::Lead)
+            .map_or(LEAD.to_string(), |r| r.id.clone());
+        let roles = (workflow.roles.iter())
+            .filter(|r| r.execution == Execution::SeparateSession)
+            .map(|r| SessionRole {
+                stem: r.id.clone(),
+                title: roles::title(&r.id),
+                program: (r.preferred_providers.iter())
+                    .find_map(|p| crate::ask::Cli::from_setting(p).map(|c| c.program()))
+                    .unwrap_or(""),
+            })
+            .collect();
+        Self { lead, roles }
+    }
+
+    /// The roles by file name, with the agent each prefers: "reviewer (codex), designer".
+    pub fn listed(&self) -> String {
+        (self.roles.iter())
+            .map(|r| match r.program {
+                "" => r.stem.clone(),
+                program => format!("{} ({program})", r.stem),
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    /// Whether `role` may be given with `--role`: one of these, never the lead's. What's
+    /// refused says which may.
+    pub fn check(&self, role: &str) -> Result<(), String> {
+        if role == self.lead {
+            return Err(format!(
+                "{role} is this harness's lead, which only Cellix starts, from Manage harness or \
+                 Start the lead: a role is a label, and naming it gives no agent the lead's part"
+            ));
+        }
+        if self.roles.iter().any(|r| r.stem == role) {
+            return Ok(());
+        }
+        Err(match self.roles.is_empty() {
+            true => {
+                format!("this workspace's harness has no role {role}, and no roles but its lead")
+            }
+            false => format!(
+                "this workspace's harness has no role {role}: its roles are {}",
+                self.listed()
+            ),
+        })
+    }
+}
+
+/// The roles of `root`'s approved harness; None where none is approved, or its record can't
+/// be used.
+pub fn session_roles(root: &Path) -> Option<SessionRoles> {
+    let history = History::read(root).ok()?;
+    let head = history.head()?.to_string();
+    let revision = history.revision(&head).ok()?;
+    Some(SessionRoles::of(&revision.proposal))
+}
+
+/// The words a role of `root`'s approved harness starts with, as Team's Open gives them: its
+/// file's, the person's where they changed it, put right where approval wrote them before.
+/// None for the lead, which `first_turn` starts, or a role the harness hasn't.
+pub fn role_words(root: &Path, stem: &str) -> Option<String> {
+    let history = History::read(root).ok()?;
+    let head = history.head()?.to_string();
+    let approved = history.revision(&head).ok()?;
+    let roles = SessionRoles::of(&approved.proposal);
+    roles.roles.iter().find(|r| r.stem == stem)?;
+    let lead = leadership::status(history.coordination())
+        .lead
+        .map(str::to_owned)
+        .or_else(|| approved.proposal.strategy.preferred_lead.clone());
+    let written = files(&approved.proposal, &head, lead.as_deref())
+        .into_iter()
+        .find(|(s, _)| s == stem)?
+        .1;
+    let path = roles::project_folder(root).join(format!("{stem}.md"));
+    let text = std::fs::read_to_string(&path).unwrap_or(written);
+    let role = roles::Role::parse(stem, &text, roles::Source::Project);
+    Some(prompt_first(
+        role.prompt.trim(),
+        false,
+        &approved.proposal,
+        &head,
+    ))
+}
+
+/// What the lead is told of starting the other roles, where the harness has any: with their
+/// role named, so Manage harness and Give know them whoever started them. Told on every start
+/// of the lead, so a lead approved before is told it too, with no approval again (#198).
+fn starting_roles(proposal: &Proposal) -> String {
+    let roles = SessionRoles::of(proposal);
+    let Some(first) = roles.roles.first() else {
+        return String::new();
+    };
+    let agent = match first.program {
+        "" => "claude",
+        program => program,
+    };
+    format!(
+        "\n\nTo start one of this harness's roles that isn't open, name it with --role: \
+         `cellix agent run --role {stem} {agent}` starts it with its role's words, and Manage \
+         harness and Give then show it as that role. Its roles: {}.",
+        roles.listed(),
+        stem = first.stem,
+    )
+}
+
 /// The lead's first turn from its role file's text.
 fn first_turn_of(stem: &str, text: &str, proposal: &Proposal, revision: &str) -> String {
     let role = roles::Role::parse(stem, text, roles::Source::Project);
@@ -425,6 +560,7 @@ fn first_turn_of(stem: &str, text: &str, proposal: &Proposal, revision: &str) ->
          first, and ask the person what to work on: they can tell you here, or assign you a \
          to-do in Manage harness.",
     );
+    out.push_str(&starting_roles(proposal));
     out
 }
 

@@ -4,11 +4,23 @@
 //! isn't touched until the merge. Kept apart from `app.rs`, which reaches here through a
 //! handful of calls; the git of it is `cellix_review::agent_branch`.
 
-use super::worktree::{STOP_WAIT, not_kept, unkept_since};
+use super::worktree::{STOP_WAIT, listed, not_kept, unkept_since};
+
 use super::*;
 use crate::review::{BranchWork, Fixed};
 use cellix_review::agent_branch::{self, Merged, Record};
 use cellix_review::unkept::{self, Unkept};
+
+/// What a Merge knows of the new files in the agent's worktree too large for Review, which a
+/// commit of all its changes would take into the project's history unseen (#203).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Large {
+    /// Not asked yet: the Merge looks, and asks where there are any.
+    Unasked,
+    /// Asked, with these as they were then, none where there were none: merge with them, or
+    /// leave them in its worktree. Checked again before anything is merged.
+    Answered { seen: Unkept, with: bool },
+}
 
 impl App {
     /// Reads the project's word on worktrees for the Agents tab's box: None outside a
@@ -174,7 +186,7 @@ impl App {
     /// Merge, on the agent's work in Review: merges its branch into the project's, once git
     /// says it goes in cleanly. Its worktree must still be as it was read, or it's read again
     /// first; a conflict is said, file by file, before anything changes.
-    pub(super) fn merge_branch_work(&mut self, through: bool) {
+    pub(super) fn merge_branch_work(&mut self, through: bool, large: Large) {
         let Some(work) = self.shown_branch_work() else {
             return;
         };
@@ -192,11 +204,48 @@ impl App {
             ));
             return;
         }
+        // New files too large for Review would go in unseen: named first, and left out if
+        // the person says so (#203).
+        let (seen, with) = match large {
+            Large::Unasked => {
+                let Some(large) = unkept::too_large(&record.path) else {
+                    self.say(format!(
+                        "Merged nothing: what's in {}'s worktree couldn't be read",
+                        record.agent
+                    ));
+                    return;
+                };
+                if !large.outside.is_empty() {
+                    return self.ask_merge_large(&record, &work.into, large);
+                }
+                (large, true)
+            }
+            Large::Answered { seen, with } => {
+                let now = unkept::too_large(&record.path);
+                if now.as_ref().map(|now| &now.outside) != Some(&seen.outside) {
+                    self.say(format!(
+                        "Merged nothing: {}'s new files too large for Review changed since you \
+                         were asked. Look again, then Merge",
+                        record.agent
+                    ));
+                    return;
+                }
+                (seen, with)
+            }
+        };
+        let leave: Vec<String> = match with {
+            true => Vec::new(),
+            false => (seen.outside.iter()).map(|o| o.name.clone()).collect(),
+        };
         let message = format!("{}'s work in its worktree", record.agent);
-        match agent_branch::merge(&root, &record, &message, through) {
+        match agent_branch::merge(&root, &record, &message, through, &leave) {
             Merged::Done(into) => {
                 self.review = Some(self.new_review(root));
-                self.say(format!("Merged {}'s work into {into}", record.agent));
+                let left = match leave.as_slice() {
+                    [] => String::new(),
+                    names => format!(", leaving {} in its worktree", named(names)),
+                };
+                self.say(format!("Merged {}'s work into {into}{left}", record.agent));
             }
             Merged::Conflicts(files) => {
                 self.put_question(Confirm {
@@ -210,7 +259,11 @@ impl App {
                         ("Cancel", Choice::Cancel),
                         (
                             "Merge and Resolve",
-                            Choice::Worktree(WorktreeChoice::MergeThrough(record.path.clone())),
+                            Choice::Worktree(WorktreeChoice::MergeThrough(
+                                record.path.clone(),
+                                seen,
+                                with,
+                            )),
                         ),
                     ],
                     selected: 0,
@@ -232,6 +285,52 @@ impl App {
             }
             Merged::Refused(why) => self.say(why),
         }
+    }
+
+    /// Asks before a Merge that would commit new files too large for Review into `into`'s
+    /// history, where one is hard to take out again: Cancel, as picked; merge leaving them in
+    /// the agent's worktree; or with them (#203).
+    fn ask_merge_large(&mut self, record: &Record, into: &str, large: Unkept) {
+        let one = large.outside.len() == 1;
+        let them = if one { "it" } else { "them" };
+        let (goes, stays) = if one {
+            ("it goes", "it stays")
+        } else {
+            ("they go", "they stay")
+        };
+        self.put_question(Confirm {
+            title: format!("{}'s work has files too large for Review", record.agent),
+            detail: format!(
+                "If merged, {goes} into {into}'s history, where a file this large is hard to \
+                 take out again. If left out, {stays} in its worktree.{}",
+                listed(&large, "Not shown in Review:")
+            ),
+            buttons: vec![
+                ("Cancel", Choice::Cancel),
+                (
+                    // Each says what becomes of them, not a word apart (ui-expert on scene 316).
+                    if them == "it" {
+                        "Leave It Out"
+                    } else {
+                        "Leave Them Out"
+                    },
+                    Choice::Worktree(WorktreeChoice::MergeLarge(
+                        record.path.clone(),
+                        large.clone(),
+                        false,
+                    )),
+                ),
+                (
+                    if them == "it" {
+                        "Include It"
+                    } else {
+                        "Include Them"
+                    },
+                    Choice::Worktree(WorktreeChoice::MergeLarge(record.path.clone(), large, true)),
+                ),
+            ],
+            selected: 0,
+        });
     }
 
     /// Discard…, on the agent's work in Review: asks before its worktree and branch go.

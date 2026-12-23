@@ -65,6 +65,19 @@ impl App {
         self.team_effects();
     }
 
+    /// Each agent's role as its host keeps it, read again about once a second: the folder's
+    /// broker serves every agent's `cellix agent role` and keeps the link only there, so a
+    /// Manage harness page open all the while said nobody was the role, and Give didn't offer
+    /// it (#198). True when one changed.
+    pub(super) fn reread_roles(&mut self) -> bool {
+        const EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+        if self.roles_read.is_some_and(|at| at.elapsed() < EVERY) {
+            return false;
+        }
+        self.roles_read = Some(Instant::now());
+        crate::team_core::reread_roles(&mut self.dock.sessions)
+    }
+
     /// Whether a call, a card or a note is under way, or an agent was just given a message:
     /// what moves those on is timed, so the loop keeps looking as often as it did.
     pub(super) fn team_soon(&self) -> bool {
@@ -76,6 +89,9 @@ impl App {
     pub(super) fn poll_team(&mut self) -> bool {
         let gone = std::mem::take(&mut self.dock.gone);
         let changed = self.team.poll_team(&mut self.dock.sessions, gone);
+        for (name, key) in std::mem::take(&mut self.dock.ended_after_close) {
+            self.team.ended_after_close(&name, key.as_deref());
+        }
         self.team_effects();
         changed
     }
@@ -106,6 +122,8 @@ impl App {
 
     /// Tells the folder's broker, where this app is attached to one.
     pub(super) fn tell_broker(&self, word: cellix_agent::route::Word) {
+        #[cfg(test)]
+        TOLD_BROKER.with(|told| told.borrow_mut().push(word.clone()));
         #[cfg(unix)]
         if let Some(words) = &self.broker {
             words.tell(word);
@@ -144,6 +162,7 @@ impl App {
                     return;
                 };
                 self.inbox.note(Waiting {
+                    occurrence: 0,
                     kind: Waits::Permission,
                     key: key.clone(),
                     title,
@@ -186,9 +205,10 @@ impl App {
         };
         let size = self.session_size().unwrap_or((80, 24));
         if let Ok(mut session) = Session::join(&job.name, held, size, self.cell_size()) {
-            session.member = job.member;
+            session.member = crate::hold::member_of(socket, &job);
             session.tabbed = session.member.as_ref().is_none_or(|m| m.parent.is_none());
             self.dock.sessions.push(session);
+            self.tab_orphans();
         }
     }
 
@@ -243,6 +263,7 @@ impl App {
                         detail,
                         since: Instant::now(),
                         target: WaitTarget::Session(session),
+                        occurrence: 0,
                     }),
                     Effect::Answered(key) => self.inbox.drop_key(&key),
                     Effect::KeepAlways => {
@@ -287,6 +308,11 @@ impl App {
             parent: start.parent.clone(),
             outlive: start.outlive,
             away: None,
+            role: start.role.clone(),
+            parent_key: (start.parent.as_deref())
+                .and_then(|parent| crate::team_core::member_index(&self.dock.sessions, parent))
+                .map(|index| self.dock.sessions[index].tab_key()),
+            formerly: Vec::new(),
         };
         let index = self.spawn_session(&display, &argv, &env, &start.folder, Some(member))?;
         // A helper has no tab of its own: it stands under its agent in the Agents list, and
@@ -309,9 +335,10 @@ impl App {
 
     /// The row a helper stands under in the Agents list: the agent that started it.
     pub(super) fn parent_row(&self, session: &Session) -> Option<String> {
-        let parent = session.member.as_ref()?.parent.as_deref()?;
-        let index = self.member_index(parent)?;
-        Self::row_key(&self.dock.sessions[index])
+        let sessions = &self.dock.sessions;
+        let own = sessions.iter().position(|s| std::ptr::eq(s, session));
+        let index = crate::team_core::parent_for(sessions, session.member.as_ref()?, own)?;
+        Self::row_key(&sessions[index])
     }
 
     /// Rows for helpers that haven't said anything through hooks yet, or never will, as a
@@ -319,10 +346,11 @@ impl App {
     /// belong all the same, doing what Cellix knows.
     pub(super) fn helper_rows(&self) -> Vec<crate::agents::Row> {
         use crate::agents::Row;
+        let sessions = &self.dock.sessions;
         let has_helpers = |s: &Session| {
-            let called = s.called();
-            let mut members = self.dock.sessions.iter().filter_map(|c| c.member.as_ref());
-            called.is_some_and(|name| members.any(|m| m.parent.as_deref() == Some(name)))
+            let mut children = (0..sessions.len())
+                .filter_map(|i| crate::team_core::parent_index(sessions, i).map(|p| &sessions[p]));
+            children.any(|p| std::ptr::eq(p, s))
         };
         // Its own row stands for it once its hooks have said something. Linked to its
         // conversation by what Claude Code writes of its process isn't that: from a linked
@@ -333,7 +361,12 @@ impl App {
             id.is_some_and(|id| self.agents.running.iter().any(|e| e.session == id))
         };
         let helpers = self.dock.sessions.iter().enumerate().filter(|(_, s)| {
-            let placed = self.parent_row(s).is_some() || has_helpers(s);
+            // One kept as the agent that started it can't be reached stands on its own, to say
+            // so; one sent to the background has its row here too, as what brings it back.
+            let placed = self.parent_row(s).is_some()
+                || has_helpers(s)
+                || s.parent_unreached
+                || (!s.tabbed && s.member.is_some());
             !s.exited && !reported(s) && placed
         });
         helpers
@@ -345,20 +378,20 @@ impl App {
                 } else {
                     urgency(&doing)
                 };
+                let (name, title) =
+                    name_and_title(session.called(), (&session.label(), session.titled()));
                 Some(Row {
                     icon: session.icon(),
-                    // A helper by the name it was given; its agent by its tab's.
-                    name: match self.parent_row(session) {
-                        Some(_) => session.called()?.to_string(),
-                        None => session.label(),
-                    },
+                    name,
                     urgency,
                     since: None,
-                    detail: doing.detail().to_string(),
+                    detail: (session.unreached_line())
+                        .unwrap_or_else(|| doing.detail().to_string()),
                     session: Self::row_key(session)?,
                     parent: self.parent_row(session),
                     usage: session.usage.clone(),
-                    warn: false,
+                    warn: session.parent_unreached,
+                    title,
                 })
             })
             .collect()
@@ -595,6 +628,7 @@ impl App {
                 grid,
                 (area, &card, words_whole),
                 (y, nudge, shown),
+                None,
             );
         }
     }
@@ -644,11 +678,25 @@ impl App {
             CardPress::Changed(shown) if shown || on_one => self.say(CARD_CHANGED),
             CardPress::JustMoved => self.say(CARD_JUST_CAME),
             CardPress::Hidden => self.say(CARD_HIDDEN),
-            CardPress::Changed(_) | CardPress::Missed => {}
+            // The consent card keeps no reading: nothing on it waits to be read.
+            CardPress::Changed(_)
+            | CardPress::Missed
+            | CardPress::Unread { .. }
+            | CardPress::Ready => {}
         }
         true
     }
 }
+
+#[cfg(test)]
+thread_local! {
+    /// What this thread's apps told their brokers, for a test to read what an answer sent.
+    pub(super) static TOLD_BROKER: std::cell::RefCell<Vec<cellix_agent::route::Word>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// What a press on Allow drawn dimmed says, its rows all read since.
+pub(super) const CARD_READY: &str = "Nothing was done: Allow wasn't lit yet. Press it again";
 
 /// What the person is told when they answer a card a broker of before 0.39.2 asked.
 pub(super) const OLD_BROKER: &str = "Nothing was done: an older Cellix runs this folder and can't tell this question from another for the same name. Restart it to answer";
@@ -679,6 +727,25 @@ pub(super) struct CardShown<B = usize> {
     /// The draw going on, by its number, and the cards it has drawn so far: several may be
     /// drawn in one.
     drawing: (u64, Vec<CardDrawn<B>>),
+    /// The rows of what a card asks that have stood in view, whole, on a frame shown long
+    /// enough to be read, by what it asks at its width (`Reading::key`): the latest few.
+    read: Vec<(String, std::collections::BTreeSet<usize>)>,
+}
+
+/// How many cards' reading is remembered: one per agent tab asking, and some.
+const READ_KEPT: usize = 8;
+
+/// The rows of what a card asks that a draw had in view, whole, of how many (#185): a card
+/// whose request is longer than it shows grants nothing until each row has stood in view on a
+/// frame shown long enough to be read. A change to the request or to the card's width, which
+/// lays its rows out again, is another `key`, and starts the reading over.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Reading {
+    pub(super) key: String,
+    pub(super) rows: Vec<usize>,
+    pub(super) total: usize,
+    /// Allow and Always Allow were drawn lit: every row read before this draw.
+    pub(super) lit: bool,
 }
 
 /// A card as one draw showed it, on each of its lines.
@@ -693,6 +760,8 @@ pub(super) struct CardSeen<B> {
     /// Its buttons' row, how far right of their cells they were painted, and each button as
     /// (which, column, width, whether its own cells stood whole on the frame).
     buttons: ButtonsSeen<B>,
+    /// The rows of a long request it had in view, where it reads one out in rows.
+    reading: Option<Reading>,
 }
 
 /// A card's buttons' row, how far right of their cells they were painted, and each button as
@@ -709,8 +778,12 @@ struct CardDrawn<B> {
     buttons: (u16, f32, Vec<(B, u16, u16)>),
     /// All it asks stood in the grid as it drew it, whole or marked where cut.
     words_whole: bool,
+    reading: Option<Reading>,
     /// Its cells as it drew them, row by row; None for one off the grid.
     cells: Vec<Option<cellix_render::Cell>>,
+    /// Where the grid's paint stood once it was drawn (`Grid::mark_paint`): what's painted
+    /// after, a dragged tab or a tip on pixels, covers it without changing a cell of it.
+    mark: usize,
 }
 
 impl<B> Default for CardShown<B> {
@@ -718,6 +791,7 @@ impl<B> Default for CardShown<B> {
         Self {
             rows: crate::rows_shown::RowsShown::default(),
             drawing: (0, Vec::new()),
+            read: Vec::new(),
         }
     }
 }
@@ -737,6 +811,12 @@ pub(super) enum CardPress<B> {
     /// It showed this button, but not all of what it answers: cut short by the window's edge,
     /// or under something else.
     Hidden,
+    /// It showed this button, whole, on a request some rows of which never stood in view long
+    /// enough to be read: the first of them, and how many (#185).
+    Unread { first: usize, left: usize },
+    /// It showed this button dimmed, its rows unread then, though all are read by now: it
+    /// answers only a press on a frame that drew it lit (claude-1, codex-106 on #185, 4).
+    Ready,
 }
 
 impl<B: Copy + PartialEq> CardShown<B> {
@@ -746,9 +826,10 @@ impl<B: Copy + PartialEq> CardShown<B> {
     pub(super) fn drew(
         &mut self,
         draws: &crate::rows_shown::Draws,
-        grid: &Grid,
+        grid: &mut Grid,
         (area, what, words_whole): (Rect, &str, bool),
         (y, nudge, buttons): (u16, f32, Vec<(B, u16, String)>),
+        reading: Option<Reading>,
     ) {
         let number = draws.number();
         if self.drawing.0 != number {
@@ -770,7 +851,9 @@ impl<B: Copy + PartialEq> CardShown<B> {
             what: what.to_string(),
             buttons: (y, nudge, buttons),
             words_whole,
+            reading,
             cells,
+            mark: grid.mark_paint(),
         });
         // Recorded once the draw is done (`check`), when what was drawn over it is known: a
         // record of it now, not yet whole, would start its time again in a window that shows
@@ -809,23 +892,42 @@ impl<B: Copy + PartialEq> CardShown<B> {
                             && *grid.cell(column, row) == drawn
                     })
             };
+            // Whether anything painted after the card inks the box from (left, top) to (right,
+            // bottom), in cells, shrunk by a unit: paint over it covers it, though no cell of it
+            // changed; a line along its edge, or a sheet's border round it, doesn't
+            // (`Paint::inks_in`).
+            let later = grid.paint_since(card.mark);
+            let painted_over = |(left, top): (f32, f32), (right, bottom): (f32, f32)| {
+                let (left, right) = (cellix_render::units(left), cellix_render::units(right));
+                let (top, bottom) = (cellix_render::units(top), cellix_render::units(bottom));
+                let inside = (left + 1, top + 1, right - 1, bottom - 1);
+                later.iter().any(|paint| paint.inks_in(inside))
+            };
             let (y, nudge, drawn) = &card.buttons;
             let buttons: Vec<(B, u16, u16, bool)> = (drawn.iter())
                 .map(|(b, x, w)| {
                     let whole = (*x..x + w).all(|column| stands(column, *y));
-                    (*b, *x, *w, whole && *w > 0)
+                    let from = (f32::from(*x) + nudge, f32::from(*y));
+                    let to = (f32::from(x + w) + nudge, f32::from(*y) + 1.0);
+                    (*b, *x, *w, whole && *w > 0 && !painted_over(from, to))
                 })
                 .collect();
             let every_cell = (area.y..area.bottom())
                 .all(|row| (area.x..area.right()).all(|column| stands(column, row)));
+            let covered = painted_over(
+                (f32::from(area.x), f32::from(area.y)),
+                (f32::from(area.right()), f32::from(area.bottom())),
+            );
             let whole = card.words_whole
                 && every_cell
+                && !covered
                 && !buttons.is_empty()
                 && buttons.iter().all(|(_, _, _, whole)| *whole);
             let seen = CardSeen {
                 what: card.what.clone(),
                 whole,
                 buttons: (*y, *nudge, buttons),
+                reading: card.reading.clone(),
             };
             let rows = area.bottom().min(grid.height());
             for row in area.y..rows {
@@ -838,7 +940,64 @@ impl<B: Copy + PartialEq> CardShown<B> {
     /// Forgets what the window was shown: drawn at another size, it stands elsewhere now, so
     /// a press waits for a frame shown at the new one.
     pub(super) fn forget(&mut self) {
+        // What was read stays read: a width that changes lays the rows out again, which is
+        // another key, and a height alone changes nothing that was shown.
+        let read = std::mem::take(&mut self.read);
         *self = Self::default();
+        self.read = read;
+    }
+
+    /// Takes as read the rows of each card the window shows that stood, whole, long enough by
+    /// `now` to have been read (#185).
+    pub(super) fn commit(
+        &mut self,
+        draws: &crate::rows_shown::Draws,
+        (now, arm): (Instant, std::time::Duration),
+        drawing: u64,
+    ) {
+        let stood: Vec<Reading> = (self.rows.rows_before(draws, drawing).into_iter())
+            .filter(|(_, seen, since)| seen.whole && crate::rows_shown::stood(*since, now, arm))
+            .filter_map(|(_, seen, _)| seen.reading.clone())
+            .collect();
+        for reading in stood {
+            let at = self.read.iter().position(|(key, _)| *key == reading.key);
+            let mut rows = at.map_or_else(Default::default, |at| self.read.remove(at).1);
+            rows.extend(reading.rows);
+            self.read.push((reading.key, rows));
+            if self.read.len() > READ_KEPT {
+                self.read.remove(0);
+            }
+        }
+    }
+
+    /// Whether a row of a card the window shows has stood long enough by `now` to be read and
+    /// isn't counted yet: the tick draws again then, so the count and Allow catch up without a
+    /// key or a move (the tour's long card said "15 rows unread" with eight in view).
+    pub(super) fn reads_waiting(
+        &mut self,
+        draws: &crate::rows_shown::Draws,
+        (now, arm): (Instant, std::time::Duration),
+    ) -> bool {
+        let stood: Vec<Reading> = (self.rows.rows(draws).into_iter())
+            .filter(|(_, seen, since)| seen.whole && crate::rows_shown::stood(*since, now, arm))
+            .filter_map(|(_, seen, _)| seen.reading.clone())
+            .collect();
+        stood.iter().any(|reading| {
+            let unread = self.unread(&reading.key, reading.total);
+            reading.rows.iter().any(|row| unread.contains(row))
+        })
+    }
+
+    /// The rows of the request `key`, of `total`, not yet read.
+    pub(super) fn unread(&self, key: &str, total: usize) -> Vec<usize> {
+        let read = self
+            .read
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, rows)| rows);
+        (0..total)
+            .filter(|row| read.is_none_or(|read| !read.contains(row)))
+            .collect()
     }
 
     /// How a press on row `y`, at `fine` on the window, on a card asking `asks` now goes, by
@@ -853,9 +1012,12 @@ impl<B: Copy + PartialEq> CardShown<B> {
         (now, arm): (Instant, std::time::Duration),
         grants: impl Fn(B) -> bool,
     ) -> CardPress<B> {
-        let Some((seen, since)) = self.rows.at(draws, y) else {
+        let Some((seen, since)) = self.rows.at(draws, y).map(|(s, t)| (s.clone(), t)) else {
             return CardPress::Changed(false);
         };
+        let earlier: Vec<(CardSeen<B>, Instant)> = (self.rows.before(draws, y).into_iter())
+            .map(|(was, at)| (was.clone(), at))
+            .collect();
         let (row, nudge, buttons) = &seen.buttons;
         let hit = (buttons.iter())
             .find(|(_, x, w, _)| on_large_button((*x, *row), *w, (fine.0 - *nudge, fine.1)));
@@ -868,11 +1030,45 @@ impl<B: Copy + PartialEq> CardShown<B> {
         if !whole || grants(*button) && !seen.whole {
             return CardPress::Hidden;
         }
-        if crate::rows_shown::stood(since, now, arm) {
-            CardPress::Act(*button)
-        } else {
-            CardPress::JustMoved
+        let this = *hit.expect("hit");
+        let button = this.0;
+        // A button keeps the time it has stood where the question, its place and its answer
+        // stayed the same while another part of its row changed: lighting Allow restarts
+        // Allow's time alone, and Deny pressed on that frame answers (claude-1, for 0.39.2's
+        // promise). A button that grants counts only frames where the card stood whole and
+        // it was lit or dimmed as now.
+        let lit = |seen: &CardSeen<B>| seen.reading.as_ref().map(|r| r.lit);
+        let mut stood_since = since;
+        for (was, at) in &earlier {
+            let same = was.what == seen.what
+                && was.buttons.0 == *row
+                && was.buttons.1 == *nudge
+                && was.buttons.2.contains(&this)
+                && (!grants(button) || (was.whole && lit(was) == lit(&seen)));
+            if !same {
+                break;
+            }
+            stood_since = *at;
         }
+        if !crate::rows_shown::stood(stood_since, now, arm) {
+            return CardPress::JustMoved;
+        }
+        if grants(button)
+            && let Some(reading) = &seen.reading
+        {
+            self.commit(draws, (now, arm), u64::MAX);
+            let left = self.unread(&reading.key, reading.total);
+            if let Some(first) = left.first() {
+                return CardPress::Unread {
+                    first: *first,
+                    left: left.len(),
+                };
+            }
+            if !reading.lit {
+                return CardPress::Ready;
+            }
+        }
+        CardPress::Act(button)
     }
 }
 
@@ -1015,6 +1211,20 @@ fn cellix_on_path() -> Option<String> {
     path_with(&folder, &std::env::var_os("PATH")?)
 }
 
+/// An agent's row's name and its quiet second part: the name other agents reach it by, then
+/// what its tab is called where that says more than which program it is (`titled`) and isn't
+/// the name again; with no such name, its tab's (#199).
+pub(super) fn name_and_title(
+    called: Option<&str>,
+    (label, titled): (&str, bool),
+) -> (String, String) {
+    match called {
+        Some(called) if titled && label != called => (called.to_string(), label.to_string()),
+        Some(called) => (called.to_string(), String::new()),
+        None => (label.to_string(), String::new()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1044,6 +1254,8 @@ mod tests {
         let fake = fake.display().to_string();
         app.agent_program = Some(fake.clone());
         app.team.quiet = Duration::from_millis(100);
+        // Every card test again as Desktop's window draws (claude-1 for 0.40).
+        app.view.direct_desktop = std::env::var_os("CELLIX_TEST_DIRECT_DESKTOP").is_some();
         (dir, app, fake)
     }
 
@@ -1154,6 +1366,7 @@ mod tests {
             task_arg: false,
             outlive_parent: false,
             env: Vec::new(),
+            role: None,
         }
     }
 
@@ -1176,6 +1389,79 @@ mod tests {
             name: Some("claude-1".into()),
             held: None,
             agent: true,
+        }
+    }
+
+    /// A start's card says more than a row can (the task, where it runs, its program by
+    /// name): its row takes Deny and Go to Tab, never Allow (codex-106 on 6aaa16f3, 3).
+    #[test]
+    fn a_starts_row_takes_deny_but_not_allow() {
+        // The on state, which 0.40 ships off (`ROW_ALLOWS`).
+        let _on = crate::app::RowAllows::set(true);
+        use cellix_wire::ListOutcome;
+        let (dir, mut app, fake) = project();
+        let lead = lead(&mut app, &fake);
+        let reviewer = run(dir.path(), "reviewer", "codex", Some("Review alpha.txt"));
+        let _started = call(&mut app, &lead, reviewer);
+        let key = (app.inbox.items.iter())
+            .find(|w| w.key.starts_with("start:reviewer#"))
+            .map(|w| (w.key.clone(), w.occurrence));
+        let (key, occurrence) = key.expect("it waits in the inbox");
+        let listed = app.listed_key(&key);
+        let asked = app.list_asked(&listed);
+        assert!(
+            asked.words.is_empty() && asked.allow_once && asked.reject_once,
+            "{asked:?}"
+        );
+        let shown = asked.shown();
+        let answer = app.answer_shown(&listed, occurrence, true, shown, 400, true);
+        assert_eq!(answer, ListOutcome::NotWhole);
+        assert!(app.team.front_card().is_some(), "it still asks");
+    }
+
+    /// Two windows of a team whose broker owns a start each mirror its card: neither row
+    /// answers it, so two can't both pass their own checks (codex-106 on 6aaa16f3, 8).
+    #[test]
+    fn two_broker_mirrors_of_a_start_both_refuse_a_rows_answer() {
+        use cellix_wire::ListOutcome;
+        for _ in 0..2 {
+            let (_dir, mut app, _fake) = project();
+            // A window whose folder's broker runs the team keeps only what it shows.
+            app.team.remote = true;
+            let start = Start {
+                name: "helper".into(),
+                kind: "codex".into(),
+                program: vec!["codex".into()],
+                folder: app.workspace.root().to_path_buf(),
+                task: None,
+                task_arg: false,
+                parent: None,
+                outlive: false,
+                by: "Claude Code".into(),
+                tab: None,
+                place: None,
+                env: Vec::new(),
+                note: None,
+                role: None,
+            };
+            app.broker_note(cellix_agent::route::Note::Consent {
+                key: "start:helper#1".into(),
+                title: "wants to start helper".into(),
+                detail: String::new(),
+                session: "claude-1".into(),
+                caller: None,
+                start: serde_json::to_value(&start).unwrap(),
+            });
+            let listed = app.listed_key("start:helper#1");
+            let asked = app.list_asked(&listed);
+            assert!(!asked.answers(), "{asked:?}");
+            let occurrence = (app.inbox.items.iter())
+                .find(|w| w.key == "start:helper#1")
+                .map_or(0, |w| w.occurrence);
+            for allow in [true, false] {
+                let answer = app.answer_shown(&listed, occurrence, allow, asked.shown(), 400, true);
+                assert_eq!(answer, ListOutcome::Refused);
+            }
         }
     }
 
@@ -1472,7 +1758,7 @@ mod tests {
         // a step in, with a line bent round from its agent's mark and the word for what it is.
         app.run(Command::ListAgents);
         let grid = screen(&app);
-        let agent = row_after(&grid, "WORKING", "Claude Code");
+        let agent = row_after(&grid, "WORKING", "claude-1");
         let helper = row_after(&grid, "WORKING", "reviewer");
         assert_eq!(helper, agent + 1, "{}", grid.text());
         let row = grid.row_text(helper);
@@ -1486,7 +1772,7 @@ mod tests {
         says(&mut app, "reviewer", AgentState::NeedsYou, "Allow Bash?");
         app.poll();
         let grid = screen(&app);
-        let agent = row_after(&grid, "NEEDS YOU 1", "Claude Code");
+        let agent = row_after(&grid, "NEEDS YOU 1", "claude-1");
         let helper = row_after(&grid, "NEEDS YOU 1", "reviewer");
         assert_eq!(helper, agent + 1, "{}", grid.text());
         let row = grid.row_text(helper);
@@ -1498,7 +1784,7 @@ mod tests {
         // Working again, it's under its agent in "WORKING 1".
         says(&mut app, "reviewer", AgentState::Working, "Working");
         let grid = screen(&app);
-        let agent = row_after(&grid, "WORKING 1", "Claude Code");
+        let agent = row_after(&grid, "WORKING 1", "claude-1");
         let helper = row_after(&grid, "WORKING 1", "reviewer");
         assert_eq!(helper, agent + 1, "{}", grid.text());
         assert!(!grid.text().contains("NEEDS YOU"), "{}", grid.text());
@@ -1542,7 +1828,7 @@ mod tests {
         app.dock.sessions[index].hold_conversation("conv-2");
         app.run(Command::ListAgents);
         let grid = screen(&app);
-        let agent = row_after(&grid, "WORKING", "Claude Code");
+        let agent = row_after(&grid, "WORKING", "claude-1");
         let helper = row_after(&grid, "WORKING", "claude-2");
         assert_eq!(helper, agent + 1, "{}", grid.text());
         assert!(grid.row_text(helper).contains('└'), "{}", grid.text());
@@ -1552,7 +1838,7 @@ mod tests {
         let row = |y: &u16| grid.row_text(*y).contains("claude-2 helper");
         assert_eq!((0..grid.height()).filter(row).count(), 1, "{}", grid.text());
         let helper = row_after(&grid, "WORKING", "claude-2");
-        assert_eq!(helper, row_after(&grid, "WORKING", "Claude Code") + 1);
+        assert_eq!(helper, row_after(&grid, "WORKING", "claude-1") + 1);
         // A press on it shows its screen, and what's typed reaches it.
         let x = grid.row_text(helper).find("claude-2").unwrap();
         let x = grid.row_text(helper)[..x].chars().count() as u16;
@@ -1585,7 +1871,7 @@ mod tests {
         assert_eq!(answered(&mut app, &started).code, code::OK);
         app.run(Command::ListAgents);
         let grid = screen(&app);
-        let agent = row_after(&grid, "WORKING 1", "Claude Code");
+        let agent = row_after(&grid, "WORKING 1", "claude-1");
         let helper = row_after(&grid, "WORKING 1", "reviewer");
         assert_eq!(helper, agent + 1, "{}", grid.text());
         let row = grid.row_text(helper);
@@ -1689,7 +1975,7 @@ mod tests {
         assert_eq!(grid.cell(dot, y).style.fg, app.view.theme.approval);
         // And its row in the Agents list.
         let rows = app.agent_rows();
-        let row = rows.iter().find(|r| r.name == "Claude Code");
+        let row = rows.iter().find(|r| r.name == "claude-1");
         let row = row.unwrap_or_else(|| panic!("its row: {rows:?}"));
         assert_eq!(row.urgency, crate::agents::Urgency::NeedsYou, "{rows:?}");
         // Answered, it's working again: its tab turns.
@@ -2217,6 +2503,8 @@ mod tests {
             tab: tab.map(str::to_string),
             place: None,
             env: Vec::new(),
+            role: None,
+            note: None,
         };
         let whole = format!("Claude Code wants to start {}", start.what());
         app.broker_note(cellix_agent::route::Note::Consent {
@@ -2367,6 +2655,8 @@ mod tests {
             tab: Some("helper".into()),
             place: None,
             env: Vec::new(),
+            role: None,
+            note: None,
         };
         app.broker_note(cellix_agent::route::Note::Consent {
             key: "start:helper#1".into(),
@@ -2440,6 +2730,8 @@ mod tests {
             tab: None,
             place: None,
             env: Vec::new(),
+            role: None,
+            note: None,
         };
         app.broker_note(cellix_agent::route::Note::Consent {
             key: "start:helper#1".into(),
@@ -2454,6 +2746,7 @@ mod tests {
         clock.advance(crate::app::DIALOG_ARM);
         assert!(grid.text().contains("echo⇥ok"), "{}", grid.text());
         let allow = find(&grid, "[Allow]");
+        TOLD_BROKER.with(|told| told.borrow_mut().clear());
         press_cell(&mut app, (allow.0 + 2, allow.1));
         let said = app.message.borrow().clone();
         assert!(
@@ -2461,6 +2754,13 @@ mod tests {
             "{said}\n{}",
             grid.text()
         );
+        // The exact answer: Allow, for this card, told to the broker (codex-106's to-do).
+        let told = TOLD_BROKER.with(|told| told.borrow().clone());
+        let allowed = told.iter().any(|word| {
+            matches!(word, cellix_agent::route::Word::Consent { key, choice }
+                if key == "start:helper#1" && choice == "Allow")
+        });
+        assert!(allowed, "{told:?}");
     }
 
     /// The count of a title's hidden lines is never cut: shortened to "+2" where its words
@@ -2655,7 +2955,7 @@ mod tests {
     /// both sides, where they stood 6 px from it on the left and 15 on the right. On the
     /// asking card only Allow is filled, Deny and Always Allow Here quiet buttons alike.
     /// Peek's header has its parts 8 px apart and nothing cut while there's room, the state
-    /// a mark and a word in its colour, and Keep as Tab a quiet button.
+    /// a mark and a word in its colour, and Open in Tab a quiet button.
     #[test]
     #[cfg(unix)]
     fn cards_over_the_side_pane_stand_alike_on_both_sides() {
@@ -2770,8 +3070,8 @@ mod tests {
             .into_iter()
             .find(|(b, fill, _)| card_row(b) && *fill == Some(quiet))
             .map(|(bounds, ..)| bounds)
-            .expect("Keep as Tab, a quiet button");
-        assert!(from < keep.x, "who started it stops short of Keep as Tab");
+            .expect("Open in Tab, a quiet button");
+        assert!(from < keep.x, "who started it stops short of Open in Tab");
         // Its × as far from the card's right edge as the helper's mark is from its left, to
         // their ink: it stood 46 px in against the mark's 24 (0.11.0's release check, 173).
         let icon = |which: Icon| {
@@ -2851,7 +3151,7 @@ mod tests {
     /// helper a step in under its agent. The person saw four panes and no way to their agents
     /// (to-do #129), and a press on a helper's row opened peek where nothing drew it, so a
     /// helper asking for permission couldn't be answered (#128). Its screen shows over the
-    /// panes, what's typed reaches it, and Keep as Tab gives it a pane of its own.
+    /// panes, what's typed reaches it, and Open in Tab gives it a pane of its own.
     #[test]
     #[cfg(unix)]
     fn desktop_lists_agents_and_their_helpers_beside_the_panes_and_opens_a_helper() {
@@ -2882,7 +3182,8 @@ mod tests {
                 .take(rail.into())
                 .collect::<String>()
         };
-        let agent = (1..grid.height()).find(|y| list(&grid, *y).contains("Claude Code"));
+        // By the name other agents reach it by (#199).
+        let agent = (1..grid.height()).find(|y| list(&grid, *y).contains("claude-1"));
         let agent = agent.unwrap_or_else(|| panic!("no agent in the list:\n{}", grid.text()));
         let helper = list(&grid, agent + 1);
         assert!(
@@ -2898,7 +3199,7 @@ mod tests {
         assert_eq!(app.peek.as_deref(), Some("codex-1"));
         let text = screen(&app).text();
         assert!(
-            text.contains("fake agent up") && text.contains("[Keep as Tab]"),
+            text.contains("fake agent up") && text.contains("[Open in Tab]"),
             "{text}"
         );
         for c in "yes".chars() {
@@ -2907,8 +3208,8 @@ mod tests {
         app.handle(Event::Key(KeyEvent::plain(Key::Enter)));
         shows_in(&mut app, "codex-1", "got: yes");
 
-        // Keep as Tab: a pane of its own, counted as a session.
-        let at = find(&screen(&app), "[Keep as Tab]");
+        // Open in Tab: a pane of its own, counted as a session.
+        let at = find(&screen(&app), "[Open in Tab]");
         click(&mut app, (at.0 + 1, at.1));
         let index = app.member_index("codex-1").unwrap();
         assert!(app.dock.sessions[index].tabbed);
@@ -3018,13 +3319,13 @@ mod tests {
         );
 
         // A press on its row opens it over the pane: who it is, what it's doing, who started
-        // it, Keep as Tab and ×, and its terminal, live.
+        // it, Open in Tab and ×, and its terminal, live.
         let row = row_after(&grid, "WORKING", "reviewer");
         let x = grid.row_text(row).find("reviewer").unwrap() as u16;
         click(&mut app, (x, row));
         let text = screen(&app).text();
         assert!(text.contains("· from Claude Code"), "{text}");
-        assert!(text.contains("[Keep as Tab]"), "{text}");
+        assert!(text.contains("[Open in Tab]"), "{text}");
         assert!(text.contains("working"), "{text}");
         assert!(text.contains("fake agent up"), "{text}");
         // The keyboard is its while it's open.
@@ -3043,7 +3344,7 @@ mod tests {
         // A press outside it closes it, and nothing else happens.
         click(&mut app, (2, 20));
         assert!(app.peek.is_none());
-        assert!(!screen(&app).text().contains("Keep as Tab"));
+        assert!(!screen(&app).text().contains("Open in Tab"));
 
         // It opened over its agent's tab, which stays in front. Kept as a tab from there, it
         // has one, in front.
@@ -3053,7 +3354,7 @@ mod tests {
         let row = row_after(&grid, "WORKING", "reviewer");
         click(&mut app, (x, row));
         assert!(app.peek.is_some());
-        let at = find(&screen(&app), "[Keep as Tab]");
+        let at = find(&screen(&app), "[Open in Tab]");
         click(&mut app, at);
         assert!(app.peek.is_none());
         let index = app.member_index("reviewer").unwrap();
@@ -3159,6 +3460,7 @@ mod tests {
                 task_arg: false,
                 outlive_parent,
                 env: Vec::new(),
+                role: None,
             };
             let started = call(app, &lead, child);
             shows_in(app, name, "fake agent up");
@@ -3236,8 +3538,21 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(running(&app, "kept"));
+        // On its own now, with a tab of its own. What started it stays recorded, as its job
+        // has it, so its starter brought back would have it under it again (#199).
         let index = app.member_index("kept").unwrap();
-        let member = app.dock.sessions[index].member.as_ref().unwrap();
-        assert_eq!(member.parent, None, "on its own now");
+        let sessions = &app.dock.sessions;
+        assert_eq!(
+            crate::team_core::parent_index(sessions, index),
+            None,
+            "on its own now"
+        );
+        assert!(sessions[index].tabbed, "with a tab of its own");
+        let member = sessions[index].member.as_ref().unwrap();
+        assert_eq!(
+            member.parent.as_deref(),
+            Some("claude-1"),
+            "its record unchanged"
+        );
     }
 }

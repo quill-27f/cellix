@@ -21,6 +21,8 @@ pub(crate) use page::{emulation_summary, pretend_emulating};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Decision {
     Deny,
+    /// Not asked, as another question was up: no button gives it (`QUESTION_UP`).
+    Busy,
     Once,
     Always,
     Project,
@@ -31,7 +33,13 @@ pub(crate) enum Decision {
 impl Driver {
     #[cfg(test)]
     pub(crate) fn pretend_driving(&mut self) {
-        self.status = "Claude Code is driving · Take over".into();
+        self.pretend_saying("Claude Code is driving · Take over");
+    }
+
+    /// An agent's action under way, the bar saying `status`.
+    #[cfg(test)]
+    pub(crate) fn pretend_saying(&mut self, status: &str) {
+        self.status = status.into();
         self.running = Some(Job {
             pane: 0,
             notices: std::sync::mpsc::channel().1,
@@ -157,6 +165,7 @@ impl Work {
                 grant.save(scope)?;
                 Ok(false)
             }
+            Decision::Busy => Err(cellix_wire::browser::QUESTION_UP.into()),
             _ => Err("The person declined site access. Do not retry".into()),
         }
     }
@@ -385,6 +394,27 @@ impl App {
         decided
     }
 
+    /// An agent's browser action asking for a site's access, as the poll takes its notice: the
+    /// decision it's answered.
+    #[cfg(test)]
+    pub(crate) fn site_notice(&mut self) -> Receiver<Decision> {
+        let (_, notices) = mpsc::channel();
+        let (reply, _) = mpsc::channel();
+        self.terminal_driver.running = Some(Job {
+            pane: 0,
+            reply,
+            notices,
+            cancelled: Arc::new(AtomicBool::new(false)),
+            permission: None,
+            previous: String::new(),
+            deadline: Instant::now() + Duration::from_secs(600),
+        });
+        let (sender, decided) = mpsc::channel();
+        let detail = "https://example.com\nAn agent wants to click.";
+        self.site_asked(detail.into(), false, sender);
+        decided
+    }
+
     pub(crate) fn poll_terminal_action(&mut self) -> bool {
         let state = &mut self.terminal_driver;
         if state.running.is_none() {
@@ -424,21 +454,7 @@ impl App {
             }
         };
         match notice {
-            Notice::Ask(detail, project, sender) => {
-                if self.asking.is_some() {
-                    let _ = sender.send(Decision::Deny);
-                } else {
-                    let question = site_question(detail, project);
-                    // Never ask for a decision on a cut-off origin.
-                    if self.confirm_area(&question).h > self.view.size.1 || self.view.size.0 < 44 {
-                        let _ = sender.send(Decision::Deny);
-                        self.say("Widen the window to review site access");
-                    } else {
-                        self.terminal_driver.running.as_mut().unwrap().permission = Some(sender);
-                        self.put_question(question);
-                    }
-                }
-            }
+            Notice::Ask(detail, project, sender) => self.site_asked(detail, project, sender),
             Notice::Driving(status) => state.status = status,
             Notice::Emulating(port, what) => state.note_emulation(port, &what),
             Notice::Done(result, once) => {
@@ -461,6 +477,31 @@ impl App {
             }
         }
         true
+    }
+
+    /// An agent's browser action asks for a site's access: asked of the person, unless another
+    /// question is up or the window can't show it whole.
+    fn site_asked(&mut self, detail: String, project: bool, sender: Sender<Decision>) {
+        if self.asking.is_some() {
+            // Not asked, and not declined: the agent is told to try again, and the
+            // person that it asked (`put_question`).
+            let _ = sender.send(Decision::Busy);
+            self.say_unasked(
+                "An agent asked for a site's access while a question was up: not \
+                 asked, and it was told to try again"
+                    .into(),
+            );
+        } else {
+            let question = site_question(detail, project);
+            // Never ask for a decision on a cut-off origin.
+            if self.confirm_area(&question).h > self.view.size.1 || self.view.size.0 < 44 {
+                let _ = sender.send(Decision::Deny);
+                self.say("Widen the window to review site access");
+            } else {
+                self.terminal_driver.running.as_mut().unwrap().permission = Some(sender);
+                self.put_question(question);
+            }
+        }
     }
 }
 

@@ -162,6 +162,8 @@ pub enum Icon {
     MarkQuestion = 108,
     MarkFailed = 109,
     MarkDone = 110,
+    /// Lucide's plug: what the Ports view is, apart from the browser's globe.
+    Ports = 111,
 }
 
 /// One cell of an icon that is `width` by `height` cells.
@@ -728,7 +730,9 @@ pub fn inked(icon: Icon, u: f32, v: f32) -> bool {
             p,
             &[(12.0, 5.5), (21.0, 12.0), (12.0, 18.5), (12.0, 5.5)],
         )),
-        Icon::Stop => rounded(p, (6.0, 6.0), (18.0, 18.0), 1.5),
+        // Filled, as VS Code's stops are: an outline read as a checkbox (the ui-expert's
+        // review of #156's Ports rows).
+        Icon::Stop => solid(p, (7.5, 7.5), (16.5, 16.5), 1.5),
         Icon::Restart => {
             // A circle with a gap at the top right, and an arrowhead closing it.
             let angle = (p.1 - 12.0).atan2(p.0 - 12.0);
@@ -955,6 +959,18 @@ pub fn inked(icon: Icon, u: f32, v: f32) -> bool {
             segment(p, (9.9, 9.9), (14.1, 14.1)).min(segment(p, (14.1, 9.9), (9.9, 14.1))),
             0.75,
         ),
+        // Two prongs, a body rounded at its foot and a lead: a plug.
+        Icon::Ports => {
+            let body = if p.1 >= 8.0 {
+                rounded(p, (6.0, 4.0), (18.0, 17.0), 4.0)
+            } else {
+                f32::MAX
+            };
+            body.min(segment(p, (6.0, 8.0), (18.0, 8.0)))
+                .min(segment(p, (9.0, 2.0), (9.0, 8.0)))
+                .min(segment(p, (15.0, 2.0), (15.0, 8.0)))
+                .min(segment(p, (12.0, 17.0), (12.0, 22.0)))
+        }
         Icon::MarkDone => cut(
             disc(p, (12.0, 12.0), 5.6),
             path(p, &[(9.4, 12.2), (11.2, 14.0), (14.7, 10.3)]),
@@ -1277,6 +1293,7 @@ mod tests {
             Icon::MarkQuestion,
             Icon::MarkFailed,
             Icon::MarkDone,
+            Icon::Ports,
             Icon::HidePane,
             Icon::HidePanel,
             Icon::ShowPane,

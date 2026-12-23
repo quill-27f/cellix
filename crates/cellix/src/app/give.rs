@@ -245,23 +245,10 @@ impl App {
     /// name, their name and the agent they'd open in; None where no harness is approved.
     #[cfg(unix)]
     fn harness_roles(&self) -> Option<Vec<(String, String, &'static str)>> {
-        use crate::harness::workflow::Execution;
-        let root = self.workspace.root();
-        let history = crate::harness_revisions::History::read(root).ok()?;
-        let head = history.head()?.to_string();
-        let revision = history.revision(&head).ok()?;
-        let workflow = revision.proposal.strategy.workflow.as_ref();
-        let roles = workflow.map_or_else(Vec::new, |w| {
-            (w.roles.iter())
-                .filter(|r| r.execution == Execution::SeparateSession)
-                .map(|r| {
-                    let program = (r.preferred_providers.iter())
-                        .find_map(|p| crate::ask::Cli::from_setting(p).map(|c| c.program()))
-                        .unwrap_or("");
-                    (r.id.clone(), crate::roles::title(&r.id), program)
-                })
-                .collect()
-        });
+        let roles = crate::harness_revisions::roles::session_roles(self.workspace.root())?;
+        let roles = (roles.roles.into_iter())
+            .map(|r| (r.stem, r.title, r.program))
+            .collect();
         Some(roles)
     }
 

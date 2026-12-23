@@ -93,6 +93,9 @@ impl App {
             }
             C::Unfold | C::UnfoldAll => editor.is_some_and(|e| !e.rendered && e.any_folded()),
 
+            // Edits kept for this folder that wait aside for an answer.
+            C::PutBackKeptEdits => !self.kept_waiting.is_empty(),
+
             // Tabs, panes and places.
             C::CloseTab => editor.is_some() || self.settings_page.is_some() || self.task_shown(),
             C::NextTab | C::PreviousTab => {

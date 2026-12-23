@@ -1,0 +1,1025 @@
+//! The Agents list's rows act on their agents (#199): a press on any row, under Usage too,
+//! opens that agent where it can be read and typed to, after a restart and in a maximized pane
+//! too; each row shows the name other agents reach it by, then its conversation's title; and a
+//! right click offers Open, Open in Tab, Send to Background, Rename and Stop.
+
+use std::fs;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use cellix_agent::{AgentEvent, AgentState, Request};
+use cellix_input::{Command, Event, Mods, MouseEvent, MouseKind};
+use cellix_render::Grid;
+use tempfile::TempDir;
+
+use super::App;
+use crate::dock::Front;
+
+fn project() -> (TempDir, App) {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("alpha.txt"), "first line\n").unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (131, 30));
+    app.restore_state();
+    (dir, app)
+}
+
+fn screen(app: &App) -> Grid {
+    let mut grid = Grid::new(app.size().0, app.size().1, app.background());
+    app.draw(&mut grid);
+    grid
+}
+
+fn mouse(kind: MouseKind, x: u16, y: u16) -> Event {
+    Event::Mouse(MouseEvent {
+        kind,
+        x,
+        y,
+        fine_x: x as f32,
+        fine_y: y as f32 + 0.5,
+        mods: Mods::default(),
+    })
+}
+
+fn press(app: &mut App, kind: MouseKind, (x, y): (u16, u16)) {
+    app.handle(mouse(kind, x, y));
+    if kind == MouseKind::Left {
+        app.handle(mouse(MouseKind::Up, x, y));
+    }
+}
+
+/// Where `words` start on the screen: the last row that has them, as the list is lower down
+/// than anything else that may say them.
+fn at(app: &App, words: &str) -> Option<(u16, u16)> {
+    let grid = screen(app);
+    (0..grid.height()).rev().find_map(|y| {
+        let row = grid.row_text(y);
+        let before = row.find(words)?;
+        Some((row[..before].chars().count() as u16 + 1, y))
+    })
+}
+
+/// Where `words` start, as `at` finds them, or a failure that shows the screen.
+fn row_at(app: &App, words: &str) -> (u16, u16) {
+    at(app, words).unwrap_or_else(|| panic!("no row says {words:?}:\n{}", screen(app).text()))
+}
+
+/// A stand-in for an agent's program: it names itself in its terminal's title as Claude Code
+/// does, says `words`, and writes what it's sent to `heard`.
+fn stand_in(dir: &Path, title: &str, words: &str, heard: &Path) -> String {
+    let fake = dir.join(format!("fake-{words}"));
+    let script = format!(
+        "#!/bin/sh\nprintf '\\033]0;{title}\\007'\necho {words}\nstty raw -echo 2>/dev/null\nexec cat > '{}'\n",
+        heard.display()
+    );
+    crate::test_program::write_program(&fake, script).unwrap();
+    fake.display().to_string()
+}
+
+/// Starts the stand-in as Claude Code in the side pane, as an agent called `name` that `parent`
+/// started, linked to the conversation `session` as its hooks link it.
+fn start(
+    dir: &Path,
+    app: &mut App,
+    (name, parent, session): (&str, Option<&str>, &str),
+    (title, words): (&str, &str),
+) -> usize {
+    let heard = dir.join(format!("{name}.heard"));
+    app.agent_program = Some(stand_in(dir, title, words, &heard));
+    app.open_agent("claude");
+    let index = app.dock.sessions.len() - 1;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let shown = |app: &App| {
+        let session = &app.dock.sessions[index];
+        session.title.is_some() && session.lines().iter().any(|l| l.contains(words))
+    };
+    while !shown(app) {
+        assert!(Instant::now() < deadline, "the stand-in never started");
+        app.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let tab = &mut app.dock.sessions[index];
+    tab.member = Some(crate::hold::Member {
+        name: name.into(),
+        kind: "claude".into(),
+        parent: parent.map(str::to_string),
+        outlive: true,
+        away: None,
+        role: None,
+        parent_key: None,
+        formerly: Vec::new(),
+    });
+    tab.tabbed = parent.is_none();
+    tab.agent_session = Some(session.to_string());
+    app.serve(said(session.to_string(), AgentState::Working));
+    index
+}
+
+fn said(session: String, state: AgentState) -> Request {
+    Request::Agent(AgentEvent {
+        session,
+        agent: "Claude Code".into(),
+        state,
+        detail: String::new(),
+        folder: "/w".into(),
+        pid: None,
+        transcript: String::new(),
+        name: String::new(),
+        prompt: String::new(),
+        by: None,
+    })
+}
+
+/// What the stand-in heard, once it has `words`.
+fn heard(dir: &Path, name: &str, words: &str) {
+    let file = dir.join(format!("{name}.heard"));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !fs::read_to_string(&file)
+        .unwrap_or_default()
+        .contains(words)
+    {
+        assert!(Instant::now() < deadline, "{name} never heard {words:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A few turns of the app's loop, as between the person's presses: what the agents here are
+/// to one another is worked out again, a helper whose starter has gone included.
+fn settle(app: &mut App) {
+    for _ in 0..3 {
+        app.poll();
+        app.handle(Event::Tick);
+    }
+}
+
+/// Whether the agent's own words show on the screen, where the person can read them.
+fn shows(app: &App, words: &str) -> bool {
+    screen(app).text().contains(words)
+}
+
+/// The person's case (#199): agents another agent started to outlive it, that agent gone, and
+/// the Agents list in front in the maximized side pane beside the one tab left. A press on a
+/// row, in Working and in Usage, opens that agent where its words show and what's typed
+/// reaches it.
+#[test]
+#[cfg(unix)]
+fn a_row_whose_starter_is_gone_opens_its_agent_in_a_maximized_pane() {
+    let (dir, mut app) = project();
+    start(
+        dir.path(),
+        &mut app,
+        ("claude-1", None, "lead"),
+        ("✳ Release autonomously", "lead-ready"),
+    );
+    start(
+        dir.path(),
+        &mut app,
+        ("claude-gate", Some("claude-2"), "gate"),
+        ("✳ Cellix terminal restart handover", "gate-ready"),
+    );
+    settle(&mut app);
+    app.run(Command::ListAgents);
+    app.run(Command::MaximizePane);
+    settle(&mut app);
+    assert!(!shows(&app, "gate-ready"), "not shown before the press");
+
+    let row = row_at(&app, "Cellix terminal restart handover");
+    press(&mut app, MouseKind::Left, row);
+    settle(&mut app);
+    assert!(
+        shows(&app, "gate-ready"),
+        "a press on its row shows it:\n{}",
+        screen(&app).text()
+    );
+    for c in "ping".chars() {
+        app.handle(Event::Key(cellix_input::KeyEvent::plain(
+            cellix_input::Key::Char(c),
+        )));
+    }
+    heard(dir.path(), "claude-gate", "ping");
+
+    // Back to the list, its row in Usage opens it the same way.
+    app.close_peek();
+    app.dock.show_list();
+    settle(&mut app);
+    // What its transcript would say it used, which each turn of the app reads again: set
+    // after them, as the stand-in has none.
+    app.dock.sessions[1].usage = Some(crate::transcript::Usage {
+        context: 150_000,
+        window: 1_000_000,
+        input: 559_000_000,
+        output: 1_700_000,
+        model: "claude-opus-5-5".to_string(),
+    });
+    let usage = row_at(&app, "559");
+    press(&mut app, MouseKind::Left, usage);
+    settle(&mut app);
+    assert!(
+        shows(&app, "gate-ready"),
+        "a press on its usage row shows it:\n{}",
+        screen(&app).text()
+    );
+}
+
+/// As the person had it after a restart (#199): the helper's starter gone and the Agents list
+/// the pane's only tab, maximized. A press on its row opens it where its words show.
+#[test]
+#[cfg(unix)]
+fn a_row_opens_its_agent_when_the_list_is_the_pane_s_only_tab() {
+    // As wide as the PTY test's window, too narrow for the agents layout: the pane filling the
+    // window drew its tabs, the bar and any card, but not peek, so the press opened peek and
+    // nothing showed it (#199).
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("alpha.txt"), "first line\n").unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (100, 30));
+    app.restore_state();
+    start(
+        dir.path(),
+        &mut app,
+        ("kid", Some("lead"), "kid"),
+        ("✳ Kid at work", "kid-ready"),
+    );
+    settle(&mut app);
+    // As it comes back after a restart: its starter ended before, so nothing ends now that
+    // would give it a tab, and only peek can show it.
+    app.dock.sessions[0].tabbed = false;
+    settle(&mut app);
+    assert!(!app.dock.sessions[0].tabbed, "no tab of its own");
+    app.run(Command::ListAgents);
+    app.run(Command::MaximizePane);
+    settle(&mut app);
+    assert!(!app.agents_layout(), "the side pane, not the agents layout");
+    assert_eq!(app.view.maximized, Some(super::Maximized::Pane));
+    assert!(!shows(&app, "kid-ready"), "not shown before the press");
+    let row = row_at(&app, "kid ");
+    press(&mut app, MouseKind::Left, row);
+    settle(&mut app);
+    assert_eq!(app.peek.as_deref(), Some("kid"), "it opens in peek");
+    assert!(
+        shows(&app, "kid-ready"),
+        "a press on its row shows it: {:?}, peek {:?}\n{}",
+        row,
+        app.peek,
+        screen(&app).text()
+    );
+}
+
+/// What's drawn over the window, in a picture's paint as well as its cells.
+fn painted(app: &App) -> String {
+    let grid = screen(app);
+    let mut text = grid.text();
+    for paint in &grid.paint {
+        if let cellix_render::Paint::Text { text: words, .. } = paint {
+            text.push('\n');
+            text.push_str(words);
+        }
+    }
+    text
+}
+
+/// A window of `size` with a helper, "kid", untabbed as after a restart, and the list of
+/// agents in the side pane, laid out by `lay`.
+fn with_the_list(size: (u16, u16), lay: impl FnOnce(&mut App)) -> (TempDir, App) {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("alpha.txt"), "first line\n").unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), size);
+    app.restore_state();
+    start(
+        dir.path(),
+        &mut app,
+        ("kid", Some("lead"), "kid"),
+        ("✳ Kid at work", "kid-ready"),
+    );
+    settle(&mut app);
+    app.dock.sessions[0].tabbed = false;
+    app.run(Command::ListAgents);
+    lay(&mut app);
+    settle(&mut app);
+    (dir, app)
+}
+
+/// Goes through what stands over the window where `app` is laid out as `place` says: a row's
+/// menu, the question one of its items asks, peek, a tip, and the card saying agents stop at
+/// logout. Desktop's rail, which has no menu, goes from the question.
+fn stands_over(app: &mut App, place: &str) {
+    // Under a drawer a press beside it puts it away, as it should, so there the question and
+    // peek are opened as the row's press and its menu's item open them.
+    let drawer = app.in_drawer();
+    if app.own_rail() || drawer {
+        // Desktop's rail has no menu on its rows: the question as its item would ask it.
+        app.ask_stop_session(0);
+    } else {
+        let at = row_at(app, "kid ");
+        press(app, MouseKind::Right, at);
+        let menu = painted(app);
+        assert!(
+            menu.contains("Open in Tab") && !menu.contains("Send to Background"),
+            "{place}, the menu:\n{menu}"
+        );
+        let at = row_at(app, "Stop…");
+        press(app, MouseKind::Left, at);
+    }
+    assert_eq!(
+        app.in_drawer(),
+        drawer,
+        "{place}, laid out the same as it asks"
+    );
+    let asked = painted(app);
+    assert!(
+        asked.contains("Stop kid?") && asked.contains("Cancel"),
+        "{place}, the question:\n{asked}"
+    );
+    let at = row_at(app, "Cancel");
+    press(app, MouseKind::Left, at);
+    assert!(!painted(app).contains("Stop kid?"), "{place}, answered");
+    assert_eq!(
+        app.in_drawer(),
+        drawer,
+        "{place}, laid out the same after the question"
+    );
+
+    if drawer {
+        app.look_at_agent("kid");
+    } else {
+        let at = row_at(app, "kid ");
+        press(app, MouseKind::Left, at);
+    }
+    settle(app);
+    assert_eq!(app.peek.as_deref(), Some("kid"), "{place}, peek is open");
+    assert!(
+        shows(app, "kid-ready"),
+        "{place}, peek:\n{}",
+        screen(app).text()
+    );
+    app.close_peek();
+    assert_eq!(
+        app.in_drawer(),
+        drawer,
+        "{place}, laid out the same after peek"
+    );
+
+    // The tip on the button that maximizes the pane or restores it, or in the agents layout,
+    // which has none, on its layouts' button.
+    let full = app.dock_area().expect("the pane");
+    let (at, says) = if app.agents_layout() {
+        let button = app.layouts_button();
+        ((button.x, button.y), "Layouts (")
+    } else {
+        (
+            (app.dock.maximize_button(full) + 1, full.y),
+            "double-click the tab",
+        )
+    };
+    app.handle(mouse(MouseKind::Move, at.0, at.1));
+    let tip = painted(app);
+    assert!(tip.contains(says), "{place}, the tip:\n{tip}");
+    assert_eq!(
+        app.in_drawer(),
+        drawer,
+        "{place}, laid out the same with the tip"
+    );
+    app.handle(mouse(MouseKind::Move, 1, full.bottom().saturating_sub(2)));
+
+    app.linger = super::Linger::Offered;
+    let card = painted(app);
+    assert!(
+        card.contains("Agents here stop when you disconnect"),
+        "{place}, the card:\n{card}"
+    );
+    app.linger = super::Linger::Settled;
+    assert_eq!(
+        app.in_drawer(),
+        drawer,
+        "{place}, laid out the same all through"
+    );
+}
+
+/// Asks, as the folder's broker asks a window it's attached to, whether an agent may start
+/// another, where `app` is laid out as `place` says, and answers it: the card shows whole, a
+/// press before it can have been read does nothing, and Allow once it has, tells the broker so,
+/// with the window laid out as it was. Card `card` of this window's.
+fn consent_over(app: &mut App, place: &str, card: u32) {
+    use super::team::TOLD_BROKER;
+    use cellix_agent::route::Word;
+    let clock = app.stop_clock();
+    app.arm_dialogs();
+    app.team.remote = true;
+    app.shown_on_ack = true;
+    let drawer = app.in_drawer();
+    let start = crate::team_core::Start {
+        name: "helper".into(),
+        kind: "codex".into(),
+        program: vec!["codex".into()],
+        folder: app.workspace.root().to_path_buf(),
+        task: Some("Read the queue".into()),
+        task_arg: false,
+        parent: None,
+        outlive: false,
+        by: "Claude Code".into(),
+        tab: None,
+        place: None,
+        env: Vec::new(),
+        role: None,
+        note: None,
+    };
+    let key = format!("start:helper#{card}");
+    app.broker_note(cellix_agent::route::Note::Consent {
+        key: key.clone(),
+        title: "wants to start helper".into(),
+        detail: String::new(),
+        session: "claude-1".into(),
+        caller: None,
+        start: serde_json::to_value(&start).unwrap(),
+    });
+    // Drawn, and that draw shown: the press goes by what the window showed.
+    let grid = screen(app);
+    let number = app.draw_number();
+    app.draw_made(number, true);
+    app.draw_shown(app.views.current, number);
+    let text = grid.text();
+    assert!(
+        text.contains("as helper") && text.contains("[Always Allow"),
+        "{place}, the card:\n{text}"
+    );
+    let allow = (0..grid.height())
+        .rev()
+        .find_map(|y| {
+            let row = grid.row_text(y);
+            let at = row.find("[Allow]")?;
+            Some((row[..at].chars().count() as u16 + 2, y))
+        })
+        .unwrap_or_else(|| panic!("{place}, no Allow:\n{text}"));
+    let told = || TOLD_BROKER.with(|told| told.borrow().clone());
+    TOLD_BROKER.with(|told| told.borrow_mut().clear());
+    let press = |app: &mut App| {
+        for kind in [MouseKind::Left, MouseKind::Up] {
+            app.handle(Event::Mouse(MouseEvent {
+                kind,
+                x: allow.0,
+                y: allow.1,
+                fine_x: f32::from(allow.0) + 0.5,
+                fine_y: f32::from(allow.1) + 0.5,
+                mods: Mods::default(),
+            }));
+        }
+    };
+    // Too soon to have been read: nothing, and the card stays.
+    press(app);
+    assert!(
+        told().is_empty(),
+        "{place}, answered too soon: {:?}",
+        told()
+    );
+    assert_eq!(
+        app.message.borrow().as_str(),
+        super::team::CARD_JUST_CAME,
+        "{place}, the press too soon"
+    );
+    assert!(
+        app.asking_consent(),
+        "{place}, the card went at a press too soon"
+    );
+    assert_eq!(
+        app.in_drawer(),
+        drawer,
+        "{place}, laid out the same after it"
+    );
+    // Read now.
+    clock.advance(super::DIALOG_ARM);
+    press(app);
+    let allowed = told().iter().any(
+        |word| matches!(word, Word::Consent { key: k, choice } if *k == key && choice == "Allow"),
+    );
+    assert!(
+        allowed,
+        "{place}, Allow told the broker nothing: {:?}",
+        told()
+    );
+    assert_eq!(
+        app.in_drawer(),
+        drawer,
+        "{place}, laid out the same when answered"
+    );
+}
+
+/// What stands over the window shows over every way the window is laid out: a row's menu, a
+/// question, peek, a tip, the card saying agents stop at logout, the card asking to start an
+/// agent, which answers a press once it can have been read, and Notifications. Peek wasn't
+/// drawn over the pane filling the window, and the person's press on a row opened nothing they
+/// could see (#199); the agents layout had no corner card, and a drawer over the page no peek,
+/// card or tip. One function draws them all now, and every way `draw` goes ends in it.
+#[test]
+#[cfg(unix)]
+fn what_stands_over_the_window_shows_over_every_layout() {
+    let (_dir, mut app) = with_the_list((140, 40), |_| {});
+    assert!(app.view.maximized.is_none() && !app.in_drawer());
+    stands_over(&mut app, "beside the file");
+    consent_over(&mut app, "beside the file", 1);
+
+    // Its list is Desktop's, the rail beside the panes.
+    let (_dir, mut app) = with_the_list((140, 40), |app| {
+        app.view.desktop = true;
+        app.view.direct_desktop = true;
+        app.run(Command::Layout(2));
+    });
+    assert!(app.agents_layout() && app.own_rail(), "the agents layout");
+    stands_over(&mut app, "in the agents layout");
+    consent_over(&mut app, "in the agents layout", 1);
+
+    let (_dir, mut app) = with_the_list((110, 40), |app| app.run(Command::ToggleSidebar));
+    assert!(app.in_drawer(), "a drawer over the page");
+    stands_over(&mut app, "under a drawer over the page");
+    consent_over(&mut app, "under a drawer over the page", 1);
+
+    let (_dir, mut app) = with_the_list((100, 30), |app| app.run(Command::MaximizePane));
+    assert_eq!(app.view.maximized, Some(super::Maximized::Pane));
+    assert!(!app.agents_layout());
+    stands_over(&mut app, "with the pane filling the window");
+    consent_over(&mut app, "with the pane filling the window", 1);
+
+    // Notifications, on Desktop, over the pane filling the window.
+    app.view.desktop = true;
+    app.desktop_page(crate::above::Tab::Notifications);
+    let mut grid = Grid::new(1, 1, app.background());
+    let current = app.views.current;
+    app.draw_view(current, &mut grid);
+    assert!(
+        grid.text().contains("Notifications"),
+        "Notifications:\n{}",
+        grid.text()
+    );
+}
+
+/// The card asking whether an agent may start another shows over every page that takes the
+/// window, and answers there: Manage harness drew its page and returned before the card, so a
+/// lead asked from it to start the harness waited on a card the person couldn't see
+/// (claude-harness, #198). Settings, Compass, the harness's page, Review and the task page each end
+/// in what stands over the window now, as the layouts do.
+#[test]
+#[cfg(unix)]
+fn the_card_asking_to_start_an_agent_answers_over_every_page() {
+    type Open = fn(&mut App);
+    type Shown = fn(&App) -> bool;
+    let pages: [(&str, Open, Shown); 5] = [
+        (
+            "over Settings",
+            |app| app.run(Command::OpenSettings),
+            |app| app.settings_page.is_some(),
+        ),
+        (
+            "over Compass",
+            |app| app.compass_page = Some(crate::compass_view::Page::all(Default::default())),
+            |app| app.compass_page.is_some(),
+        ),
+        // The harness's page, as Set up opens it in a folder with none: Manage harness draws
+        // the same page (`draw_setup_page`), which role_link_tests proves with a harness.
+        (
+            "over the harness's page",
+            |app| app.open_setup_page(false),
+            |app| app.setup_page.is_some(),
+        ),
+        (
+            "over Review",
+            |app| app.review = Some(app.new_review(app.workspace.root().to_path_buf())),
+            |app| app.review.is_some(),
+        ),
+        (
+            "over the task page",
+            |app| app.show_task_page(),
+            |app| app.task_shown(),
+        ),
+    ];
+    for (place, open, shown) in pages {
+        let (_dir, mut app) = with_the_list((140, 40), |_| {});
+        open(&mut app);
+        settle(&mut app);
+        assert!(shown(&app), "{place}: not open\n{}", screen(&app).text());
+        consent_over(&mut app, place, 1);
+        assert!(shown(&app), "{place}: closed by the answer");
+    }
+}
+
+/// Each row shows the name other agents reach it by, which `cellix agent send` takes, then
+/// its conversation's title, quieter: the rows said only the title, and after a restart no row
+/// said which agent was which (#199).
+#[test]
+#[cfg(unix)]
+fn each_row_shows_the_name_agents_reach_it_by_then_its_title() {
+    let (dir, mut app) = project();
+    start(
+        dir.path(),
+        &mut app,
+        ("claude-1", None, "lead"),
+        ("✳ Release autonomously", "lead-ready"),
+    );
+    start(
+        dir.path(),
+        &mut app,
+        ("claude-gate", Some("claude-2"), "gate"),
+        ("✳ Cellix terminal restart handover", "gate-ready"),
+    );
+    settle(&mut app);
+    app.run(Command::ListAgents);
+    let grid = screen(&app);
+    let row = (0..grid.height())
+        .map(|y| grid.row_text(y))
+        .find(|row| row.contains("claude-gate "))
+        .unwrap_or_else(|| {
+            let rows: Vec<_> = (app.agent_rows().iter())
+                .map(|r| (r.name.clone(), r.title.clone(), r.session.clone()))
+                .collect();
+            let labels: Vec<_> = (0..app.dock.sessions.len())
+                .map(|i| {
+                    (
+                        app.dock.session_label(i),
+                        app.dock.sessions[i].title.clone(),
+                    )
+                })
+                .collect();
+            panic!(
+                "no row says its name: rows {rows:?}, tabs {labels:?}\n{}",
+                grid.text()
+            )
+        });
+    // Its title is cut to the room there is, its start kept. The name is followed by a space,
+    // which tells its row from the stand-ins' files the Explorer lists, "claude-1.heard".
+    let (name, title) = (row.find("claude-gate "), row.find("Cellix"));
+    assert!(
+        matches!((name, title), (Some(n), Some(t)) if n < t),
+        "the name, then the title: {row:?}"
+    );
+    let lead = (0..grid.height())
+        .map(|y| grid.row_text(y))
+        .find(|row| row.contains("claude-1 "))
+        .unwrap_or_default();
+    assert!(lead.contains("Release"), "the lead's row too: {lead:?}");
+}
+
+/// A right click on a row offers what can be done with that agent; Send to Background takes
+/// its tab away while it runs on and its row stays, says where it went, and a press on the
+/// row brings it back: over the pane, as peek, whose × puts it back. Given a tab again, Send to
+/// Background on that tab's menu takes it away again, and the row still opens it (#199).
+#[test]
+#[cfg(unix)]
+fn send_to_background_takes_its_tab_away_and_its_row_brings_it_back() {
+    // Its row, by its name and the title after it: the line saying where it went names it too.
+    const ROW: &str = "claude-gate Cellix";
+    let (dir, mut app) = project();
+    start(
+        dir.path(),
+        &mut app,
+        ("claude-gate", None, "gate"),
+        ("✳ Cellix terminal restart handover", "gate-ready"),
+    );
+    settle(&mut app);
+    app.run(Command::ListAgents);
+    let row = row_at(&app, ROW);
+    press(&mut app, MouseKind::Right, row);
+    let text = screen(&app).text();
+    for item in ["Open", "Send to Background", "Rename…", "Stop…"] {
+        assert!(text.contains(item), "{item}: {text}");
+    }
+    // Open in Tab is for one with no tab, and isn't there for one that has one.
+    assert!(
+        !text.contains("Open in Tab"),
+        "it has a tab already: {text}"
+    );
+    // The row its menu is for stays lit while the menu is open, as under the pointer.
+    let lit = |app: &App, y: u16| {
+        let band = app.theme().row_hover;
+        super::strip_tests::picture(&screen(app), y)[9].contains(&band)
+    };
+    assert!(lit(&app, row.1), "the row its menu is for is lit");
+    let item = row_at(&app, "Send to Background");
+    press(&mut app, MouseKind::Left, item);
+    settle(&mut app);
+    let index = (app.dock.sessions.iter())
+        .position(|s| s.called() == Some("claude-gate"))
+        .expect("it runs on");
+    assert!(!app.dock.sessions[index].tabbed, "its tab went");
+    let text = screen(&app).text();
+    assert!(
+        text.contains("claude-gate runs on; it's in Agents"),
+        "it says where it went: {text}"
+    );
+    assert!(at(&app, ROW).is_some(), "its row stays: {text}");
+    // Its row opens it over the pane, with no tab: peek. The × puts it back, running.
+    let row = row_at(&app, ROW);
+    press(&mut app, MouseKind::Left, row);
+    settle(&mut app);
+    assert_eq!(
+        app.peek.as_deref(),
+        Some("claude-gate"),
+        "{}",
+        screen(&app).text()
+    );
+    assert!(shows(&app, "gate-ready"), "{}", screen(&app).text());
+    let card = app.peek_card().expect("peek's card");
+    let close = app.peek_buttons(card).1;
+    press(&mut app, MouseKind::Left, (close, card.y));
+    settle(&mut app);
+    let back = |app: &App| {
+        let session = &app.dock.sessions[index];
+        app.peek.is_none() && !session.tabbed && !session.exited
+    };
+    assert!(back(&app), "back where it was, running with no tab");
+    // Open in Tab, from its row, gives it a tab; Send to Background on that tab's own menu
+    // takes it away again, and its row still opens it (the person's "sending them to
+    // background again").
+    let row = row_at(&app, ROW);
+    press(&mut app, MouseKind::Right, row);
+    let text = screen(&app).text();
+    assert!(
+        !text.contains("Send to Background"),
+        "it has no tab to take away: {text}"
+    );
+    let item = row_at(&app, "Open in Tab");
+    press(&mut app, MouseKind::Left, item);
+    settle(&mut app);
+    assert!(app.dock.sessions[index].tabbed, "a tab of its own");
+    let area = app.dock_area().expect("the pane");
+    let tabs = screen(&app).row_text(area.y);
+    let on_tab = (tabs.find("Cellix term")).unwrap_or_else(|| panic!("its tab: {tabs}"));
+    let on_tab = tabs[..on_tab].chars().count() as u16;
+    press(&mut app, MouseKind::Right, (on_tab + 1, area.y));
+    let item = row_at(&app, "Send to Background");
+    press(&mut app, MouseKind::Left, item);
+    settle(&mut app);
+    assert!(back(&app), "sent to the background again");
+    // With no tab left the list shows; closed, the pane doesn't show the one sent away.
+    assert!(app.dock.showing(Front::Agents), "the list in its place");
+    app.run(Command::ListAgents);
+    assert_ne!(
+        app.dock.active,
+        Some(index),
+        "its screen came back with no tab"
+    );
+    app.run(Command::ListAgents);
+    let row = row_at(&app, ROW);
+    press(&mut app, MouseKind::Left, row);
+    settle(&mut app);
+    assert!(
+        shows(&app, "gate-ready"),
+        "its row opens it still: {}",
+        screen(&app).text()
+    );
+}
+
+/// Sets the job the session at `index` runs in, as joining its host does, and what it is
+/// among the agents here.
+fn as_job(app: &mut App, index: usize, job: &str, edit: impl FnOnce(&mut crate::hold::Member)) {
+    let session = &mut app.dock.sessions[index];
+    session.kept_for_test = Some(job.to_string());
+    edit(session.member.as_mut().expect("a member"));
+}
+
+fn parent_name(app: &App, index: usize) -> Option<String> {
+    let parent = crate::team_core::parent_index(&app.dock.sessions, index)?;
+    app.dock.sessions[parent].called().map(str::to_string)
+}
+
+/// A lead that starts another conversation in the same job, with /clear, keeps its helpers:
+/// while its job runs, the job is what they stand under, whatever it holds (#199).
+#[test]
+#[cfg(unix)]
+fn a_lead_that_clears_its_conversation_keeps_its_helpers() {
+    let (dir, mut app) = project();
+    let lead = start(
+        dir.path(),
+        &mut app,
+        ("claude-1", None, "first"),
+        ("✳ Lead", "lead-ready"),
+    );
+    let helper = start(
+        dir.path(),
+        &mut app,
+        ("claude-gate", Some("claude-1"), "gate"),
+        ("✳ Gate", "gate-ready"),
+    );
+    as_job(&mut app, lead, "1-1", |_| {});
+    as_job(&mut app, helper, "2-2", |m| {
+        m.parent_key = Some("1-1".into())
+    });
+    assert_eq!(parent_name(&app, helper).as_deref(), Some("claude-1"));
+    // /clear: its hooks say another conversation, in the same job.
+    app.dock.sessions[lead].agent_session = Some("second".into());
+    app.serve(said("second".into(), AgentState::Working));
+    settle(&mut app);
+    assert_eq!(parent_name(&app, helper).as_deref(), Some("claude-1"));
+    assert!(
+        !app.dock.sessions[helper].tabbed,
+        "still its helper, with no tab of its own"
+    );
+}
+
+/// An agent that takes the name of a lead that has gone doesn't take its helpers: they were
+/// started by that lead's job, which it isn't (#199).
+#[test]
+#[cfg(unix)]
+fn a_stranger_taking_a_gone_leads_name_gets_none_of_its_helpers() {
+    let (dir, mut app) = project();
+    let helper = start(
+        dir.path(),
+        &mut app,
+        ("claude-gate", Some("claude-2"), "gate"),
+        ("✳ Gate", "gate-ready"),
+    );
+    let stranger = start(
+        dir.path(),
+        &mut app,
+        ("claude-2", None, "other"),
+        ("✳ Other", "other-ready"),
+    );
+    as_job(&mut app, helper, "2-2", |m| {
+        m.parent_key = Some("1-1".into())
+    });
+    as_job(&mut app, stranger, "3-3", |_| {});
+    settle(&mut app);
+    assert_eq!(parent_name(&app, helper), None);
+    assert!(app.dock.sessions[helper].tabbed, "on its own, with a tab");
+}
+
+/// A lead brought back, in a job of its own and under another name, has its helpers back:
+/// it remembers the job it was. Where two were resumed from it, they stand under the one
+/// resumed first, always that one (#199).
+#[test]
+#[cfg(unix)]
+fn a_lead_resumed_under_a_new_name_has_its_own_helpers_back() {
+    let (dir, mut app) = project();
+    let helper = start(
+        dir.path(),
+        &mut app,
+        ("claude-gate", Some("claude-2"), "gate"),
+        ("✳ Gate", "gate-ready"),
+    );
+    let first = start(
+        dir.path(),
+        &mut app,
+        ("claude-7", None, "lead"),
+        ("✳ Lead", "lead-ready"),
+    );
+    let second = start(
+        dir.path(),
+        &mut app,
+        ("claude-8", None, "lead2"),
+        ("✳ Lead again", "again-ready"),
+    );
+    as_job(&mut app, helper, "2-2", |m| {
+        m.parent_key = Some("1-1".into())
+    });
+    as_job(&mut app, first, "4-4", |m| m.formerly = vec!["1-1".into()]);
+    as_job(&mut app, second, "5-5", |m| m.formerly = vec!["1-1".into()]);
+    settle(&mut app);
+    for _ in 0..3 {
+        assert_eq!(parent_name(&app, helper).as_deref(), Some("claude-7"));
+    }
+    let list = app.team.team_list(&app.dock.sessions);
+    let gate = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["name"] == "claude-gate");
+    assert_eq!(
+        gate.map(|a| a["parent"].clone()),
+        Some("claude-7".into()),
+        "{list}"
+    );
+    // #137's rule finds it the same way: its starter stands, so it isn't said to be out of
+    // reach. (Its tab, given while it had no key to be found by, stays: it's given once.)
+    assert!(
+        !app.dock.sessions[helper].parent_unreached,
+        "its starter was found"
+    );
+}
+
+/// A helper whose starter was resumed, and that one then closed by the person, ends with
+/// it as with the starter itself: the record of an agent gone is found by the job it was
+/// resumed from too (#199, with #137's rule).
+#[test]
+#[cfg(unix)]
+fn a_helper_ends_with_its_starter_resumed_then_closed() {
+    let (dir, mut app) = project();
+    let helper = start(
+        dir.path(),
+        &mut app,
+        ("claude-gate", Some("claude-2"), "gate"),
+        ("✳ Gate", "gate-ready"),
+    );
+    as_job(&mut app, helper, "2-2", |m| {
+        m.parent_key = Some("1-1".into());
+        m.outlive = false;
+    });
+    settle(&mut app);
+    assert!(
+        !app.dock.sessions[helper].exited,
+        "its starter's end isn't proven yet"
+    );
+    let resumed = crate::hold::Member {
+        name: "claude-7".into(),
+        kind: "claude".into(),
+        parent: None,
+        outlive: false,
+        away: None,
+        role: None,
+        parent_key: None,
+        formerly: vec!["1-1".into()],
+    };
+    let gone = crate::dock::Gone {
+        member: resumed,
+        lines: Vec::new(),
+        transcript: None,
+        exited: false,
+        ended: true,
+        key: Some("4-4".into()),
+    };
+    app.team.gone.insert("claude-7".into(), gone);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !app.dock.sessions[helper].exited {
+        assert!(
+            Instant::now() < deadline,
+            "it didn't end with its starter resumed"
+        );
+        settle(&mut app);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A helper from an older job, which names its starter only by name, stands under an agent
+/// of that name only if that one started first; otherwise it's on its own, and its row
+/// still opens it (#199).
+#[test]
+#[cfg(unix)]
+fn a_helper_from_an_older_job_still_opens() {
+    let (dir, mut app) = project();
+    let helper = start(
+        dir.path(),
+        &mut app,
+        ("claude-gate", Some("claude-2"), "gate"),
+        ("✳ Cellix terminal restart handover", "gate-ready"),
+    );
+    std::thread::sleep(Duration::from_millis(20));
+    start(
+        dir.path(),
+        &mut app,
+        ("claude-2", None, "other"),
+        ("✳ Other", "other-ready"),
+    );
+    settle(&mut app);
+    assert_eq!(
+        parent_name(&app, helper),
+        None,
+        "the later claude-2 isn't its starter"
+    );
+    app.send_to_background(helper);
+    app.dock.show_list();
+    settle(&mut app);
+    let row = row_at(&app, "claude-gate");
+    press(&mut app, MouseKind::Left, row);
+    settle(&mut app);
+    assert!(shows(&app, "gate-ready"), "{}", screen(&app).text());
+}
+
+/// A row that needs the person opens on what it asks, though its screen had been scrolled
+/// back through what it said before (#199).
+#[test]
+#[cfg(unix)]
+fn a_row_that_needs_you_opens_on_its_question() {
+    let (dir, mut app) = project();
+    // Lines enough to scroll back through, then the question at the foot.
+    let fake = dir.path().join("fake-asks");
+    let script = "#!/bin/sh\nprintf '\\033]0;\u{2733} Cellix terminal restart handover\\007'\n\
+                  i=0; while [ $i -lt 200 ]; do echo line $i; i=$((i+1)); done\n\
+                  printf 'gate-ready\\nAllow Bash: rm -rf target? (y/n)'\nexec sleep 30\n";
+    crate::test_program::write_program(&fake, script).unwrap();
+    app.agent_program = Some(fake.display().to_string());
+    app.open_agent("claude");
+    let index = app.dock.sessions.len() - 1;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !app.dock.sessions[index]
+        .lines()
+        .iter()
+        .any(|l| l.contains("rm -rf target"))
+    {
+        assert!(Instant::now() < deadline, "the stand-in never asked");
+        app.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let tab = &mut app.dock.sessions[index];
+    tab.member = Some(crate::hold::Member {
+        name: "claude-gate".into(),
+        kind: "claude".into(),
+        ..Default::default()
+    });
+    tab.agent_session = Some("gate".into());
+    tab.scroll_lines(-150);
+    app.serve(said("gate".into(), AgentState::NeedsYou));
+    app.dock.show_list();
+    settle(&mut app);
+    let row = row_at(&app, "claude-gate");
+    press(&mut app, MouseKind::Left, row);
+    settle(&mut app);
+    assert!(
+        shows(&app, "Allow Bash: rm -rf target?"),
+        "{}",
+        screen(&app).text()
+    );
+}

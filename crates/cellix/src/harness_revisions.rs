@@ -66,9 +66,7 @@ impl Workspace {
     }
 }
 
-/// What a person does about an approval record that can't be matched to its folder.
-pub(crate) const SET_ASIDE: &str = "`cellix harness set-aside` keeps the old record aside, then approve the \
-                         harness again";
+pub(crate) use crate::harness_setup::SET_ASIDE;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

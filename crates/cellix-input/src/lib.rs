@@ -287,6 +287,9 @@ pub enum Command {
     /// Starts the workspace's server again from the Cellix installed now, keeping unsaved
     /// edits and running agents: its windows follow it.
     RestartServer,
+    /// Asks about unsaved edits kept for this folder that Cellix couldn't prove were made on it,
+    /// set aside until the person chooses (#107).
+    PutBackKeptEdits,
     /// Shows the document's headings in the sidebar.
     ShowOutline,
     /// Shows what's changed, to stage and commit, in the sidebar.

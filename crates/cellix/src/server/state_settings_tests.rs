@@ -335,15 +335,21 @@ fn a_layouts_delete_in_a_state_window_acts_on_the_layout_it_painted() {
         text_of(&c[0].grid).contains("Delete the layout One?")
     });
     // Its Delete in the error colour, as the frame route's: what it does can't be had back.
+    // As dark or light as reads at 4.5 to 1 on its own ground (#197), and not a plain
+    // button's words.
     let text = text_of(&a.grid);
     let (y, line) = (text.lines().enumerate())
         .find(|(_, line)| line.contains("[Delete]"))
         .expect("the question's Delete");
     let x = line[..line.find("[Delete]").unwrap()].chars().count() as u16 + 1;
+    let cell = a.grid.cell(x, y as u16);
+    let theme = a.state.window.theme;
     assert_eq!(
-        a.grid.cell(x, y as u16).style.fg,
-        a.state.window.theme.error
+        cell.style.fg,
+        crate::theme::readable(theme.error, cell.style.bg, 4.5),
+        "the error's red, readable on its ground"
     );
+    assert_ne!(cell.style.fg, theme.text.fg, "not a plain button's words");
     click_words(&mut a, "[Delete]");
     settle(&mut core, &mut [&mut a]);
     let library = saved_layouts(&core);

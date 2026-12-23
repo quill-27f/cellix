@@ -1,0 +1,10 @@
+#!/bin/sh
+# The guard's `ps`, saying the process whose number is in the file CELLIX_FAKE_RESTARTED, once
+# that file has one, started on 1 January 1970: another process given that number since the
+# guard looked. Any other call goes to the real ps.
+if [ -n "${CELLIX_FAKE_RESTARTED:-}" ] && [ "$*" = "-o lstart= -p $4" ] &&
+  [ "$4" = "$(cat "$CELLIX_FAKE_RESTARTED" 2>/dev/null)" ]; then
+  echo "Thu Jan  1 00:00:00 1970"
+  exit 0
+fi
+exec /bin/ps "$@"

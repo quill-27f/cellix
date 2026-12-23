@@ -108,6 +108,14 @@ impl Action {
     }
 }
 
+/// What a browser action that needed the person's answer is told when another question was
+/// up in Cellix, so none was asked: unlike a refusal, it may try again.
+pub const QUESTION_UP: &str =
+    "A question is up in Cellix, so site access wasn't asked. Try again once it's answered";
+
+/// The exit status of `cellix browser` then: 75, a temporary failure (sysexits' EX_TEMPFAIL).
+pub const QUESTION_UP_EXIT: u8 = 75;
+
 /// A grant covers one scheme, host and effective port. Compute this on the
 /// original workspace URL, before any SSH loopback substitution.
 pub fn site(address: &str) -> Result<String, &'static str> {

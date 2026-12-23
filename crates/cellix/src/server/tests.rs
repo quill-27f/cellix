@@ -18,6 +18,7 @@ fn hello(major: u16, runtime: Option<&str>, size: (u16, u16)) -> ClientMsg {
         caps: Caps {
             regions: true,
             acks_shown: true,
+            list_answers: false,
             ..Caps::default()
         },
     })
@@ -748,6 +749,74 @@ fn edits_that_couldnt_be_written_keep_the_server_and_the_question() {
     assert!(app.active_text().unwrap().contains("abone"));
 }
 
+/// A signal whose write fails ends nothing: the server stays, says why, and what runs in it
+/// itself runs on, to be tried again; a second signal ends it after the try, ending what runs
+/// in it and naming it for the next open (claude-1's ruling for 0.40; claude-desk's review of
+/// 88b97a58, 3).
+#[test]
+#[cfg(unix)]
+fn a_signal_whose_write_fails_stays_until_a_second() {
+    let (dir, mut core) = core();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    // A name in this test's own fresh folder, which only its job's command line holds: what
+    // finds it and ends it can be no other program's (codex-106 on 98f324ef), as a number
+    // shared with another run could be.
+    let marked = root.join("the-signalled-job").display().to_string();
+    // Whatever becomes of the test, the job ends with it (claude-desk's review of 9a70fb60).
+    struct Ends(String);
+    impl Drop for Ends {
+        fn drop(&mut self) {
+            let _ = std::process::Command::new("pkill")
+                .args(["-f", &self.0])
+                .status();
+        }
+    }
+    let _ends = Ends(marked.clone());
+    // A shell named by it that sleeps a second at a time, so it ends within one of its end.
+    let job = [
+        "sh".to_string(),
+        "-c".into(),
+        "while sleep 1; do :; done".into(),
+        marked.clone(),
+    ];
+    core.app_mut().start_session("job", &job, &[], &root);
+    assert_eq!(core.app().unhosted(), vec!["job".to_string()]);
+    let runs = || {
+        let found = std::process::Command::new("pgrep")
+            .args(["-f", &marked])
+            .output()
+            .unwrap();
+        !String::from_utf8_lossy(&found.stdout).trim().is_empty()
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !runs() {
+        assert!(Instant::now() < deadline, "the job never started");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let ran_on = crate::hold::folder_of(&root).join("ran-on");
+
+    crate::durable::FAIL_WRITES.with(|fail| fail.set(1000));
+    let first = core.leave_signalled(false);
+    let second = {
+        let why = first.as_ref().err().cloned().unwrap_or_default();
+        assert!(why.contains("couldn't be kept on disk"), "{first:?}");
+        assert!(!core.ended(), "ended though what it holds wasn't written");
+        assert!(runs(), "the job ended on a signal that was refused");
+        assert!(!ran_on.exists(), "named as ended though it runs");
+        core.leave_signalled(true)
+    };
+    crate::durable::FAIL_WRITES.with(|fail| fail.set(0));
+    assert!(second.is_ok(), "{second:?}");
+    assert!(core.ended(), "a second signal didn't end it");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while runs() {
+        assert!(Instant::now() < deadline, "the job outlived its server");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let said = std::fs::read_to_string(&ran_on).unwrap_or_default();
+    assert!(said.contains("when Cellix's server stopped"), "{said}");
+}
+
 /// Two windows quitting at once: the second is the last, so it keeps the edits on disk
 /// before it lets go, rather than both letting go of edits only memory holds (Codex on #107,
 /// 3).
@@ -1450,6 +1519,65 @@ fn a_stop_never_stops_what_came_after_it_was_agreed() {
     core.app_mut().stop_sessions();
 }
 
+/// The window a Desktop quit was asked from belongs to that quit alone: let go by the server's
+/// `settle_quit`, or ended as its window lets go, it's taken, so no later quit is looked at
+/// from it (claude-desk on batch 14's fix 3; their second look found the test before stood in
+/// for `settle_quit` by hand, and this one found a window letting go kept it).
+#[cfg(unix)]
+#[test]
+fn a_settled_desktop_quit_leaves_no_claim_on_the_next() {
+    let (dir, mut core) = core();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let argv = ["sh", "-c", "sleep 30"].map(String::from);
+    core.app_mut().start_session("first", &argv, &[], &root);
+    let mut desk = attach_desktop(&mut core);
+    let mut held = Held::default();
+    let mut now = Instant::now();
+    now += TICK;
+    core.step(now);
+    held.take(&mut desk, true);
+    let (token, _) = stop_shown(&held).expect("Desktop is told what Stop ends");
+    let view = core.clients[0].view;
+    // A Stop that no longer holds when it's settled: let go.
+    assert!(
+        core.app_mut()
+            .with_view(view, |app| app.request_desktop_quit(false, Some(&token)))
+    );
+    core.app_mut().start_session("joined", &argv, &[], &root);
+    now += TICK;
+    assert!(!core.step(now).ended);
+    held.take(&mut desk, true);
+    assert!(cancelled_saying(&held, "changed since"), "let go");
+    assert_eq!(
+        core.app_mut().take_stop_by(),
+        None,
+        "let go, no claim is left"
+    );
+    // Keep Running with nothing running: the window lets go of the workspace, and the quit
+    // ends there, its claim with it. What runs here can't outlive the server, so it's ended
+    // first, as Keep Running is refused for it.
+    core.app_mut().stop_sessions();
+    assert_eq!(running_after_a_while(&mut core), Vec::<String>::new());
+    assert!(
+        core.app_mut()
+            .with_view(view, |app| app.request_desktop_quit(true, None))
+    );
+    now += TICK;
+    core.step(now);
+    held.take(&mut desk, true);
+    assert!(
+        held.said
+            .iter()
+            .any(|m| matches!(m, ServerMsg::Summary(s) if s.quit.result == QuitResult::Kept)),
+        "kept running"
+    );
+    assert_eq!(
+        core.app_mut().take_stop_by(),
+        None,
+        "kept running, no claim is left"
+    );
+}
+
 /// A Stop whose workspace can't be written stops nothing: the edits stay where they are, the
 /// windows are told it didn't happen, and it isn't tried again by itself, which would stop
 /// what runs with no one asked again (Codex's fourth look at #107, 3).
@@ -1609,6 +1737,7 @@ fn the_age_of_an_inbox_item_alone_sends_no_summary() {
     let mut client = attach(&mut core, (80, 24));
     let now = Instant::now();
     core.app_mut().inbox.note(Waiting {
+        occurrence: 0,
         kind: Kind::TestFailed,
         key: "test-result".to_owned(),
         title: "Test failed".to_owned(),
@@ -1631,10 +1760,13 @@ fn the_age_of_an_inbox_item_alone_sends_no_summary() {
         !held.said.iter().any(|m| matches!(m, ServerMsg::Summary(_))),
         "only time passed"
     );
+    // As a window of 1.34 lets go of it: by the occurrence it showed (#107, 8).
+    let occurrence = core.app().inbox.items[0].occurrence;
     client
-        .send(&ClientMsg::Command(WireCommand::Dismiss(
-            "test-result".to_owned(),
-        )))
+        .send(&ClientMsg::Command(WireCommand::DismissShown {
+            key: "test-result".to_owned(),
+            occurrence,
+        }))
         .unwrap();
     core.step(now + TICK * 2);
     held.take(&mut client, true);
@@ -1643,6 +1775,133 @@ fn the_age_of_an_inbox_item_alone_sends_no_summary() {
             .iter()
             .any(|m| matches!(m, ServerMsg::Summary(s) if s.inbox.is_empty()))
     );
+}
+
+/// A window older than its server dismisses and clears by key alone, which can't say which of
+/// two notifications under one key it showed: nothing is done, and its own status line says
+/// why, in words any window draws (codex-106's review of 0.39.2, 8; claude-1 for #107).
+#[test]
+fn an_older_windows_dismiss_or_clear_does_nothing_and_says_why() {
+    use crate::inbox::{Kind, Target, Waiting};
+    let (_dir, mut core) = core();
+    let (server, mut older) = Pipe::pair();
+    let mut said = hello(cellix_wire::MAJOR, None, (100, 24));
+    let ClientMsg::Hello(h) = &mut said else {
+        unreachable!()
+    };
+    h.minor = super::STAYING_MINOR;
+    older.send(&said).unwrap();
+    core.connect(server).unwrap();
+    let mut here = attach(&mut core, (100, 24));
+    let now = Instant::now();
+    for (key, kind, target) in [
+        ("test-result", Kind::TestFailed, Target::Tests),
+        ("done:a", Kind::Finished, Target::Session("Codex".into())),
+    ] {
+        core.app_mut().inbox.note(Waiting {
+            occurrence: 0,
+            kind,
+            key: key.to_owned(),
+            title: format!("{key} said"),
+            detail: String::new(),
+            since: now,
+            target,
+        });
+    }
+    let (mut held, mut held_here) = (Held::default(), Held::default());
+    core.step(now);
+    held.take(&mut older, true);
+    for command in [
+        WireCommand::Dismiss("test-result".to_owned()),
+        WireCommand::ClearFinished,
+    ] {
+        older.send(&ClientMsg::Command(command)).unwrap();
+    }
+    core.step(now + FRAME_GAP);
+    core.step(now + FRAME_GAP * 2);
+    held.take(&mut older, true);
+    held_here.take(&mut here, true);
+    assert!(core.app_mut().inbox.has("test-result"), "not dismissed");
+    assert!(core.app_mut().inbox.has("done:a"), "not cleared");
+    let screen = text_of(held.mirror.grid());
+    assert!(screen.contains(crate::above::OLDER_WINDOW), "{screen}");
+    // A workspace's message shows in each of its windows: the words name none, so they read
+    // true here too.
+    let elsewhere = text_of(held_here.mirror.grid());
+    assert!(
+        elsewhere.contains(crate::above::OLDER_WINDOW),
+        "{elsewhere}"
+    );
+}
+
+/// A window of 1.34 lets go only of the occurrence it showed: one noted again under the same
+/// key since, in the same words, stays, and the window is told the row changed. Clear finished
+/// lets go of the turns named, and of none come since (#107, 8).
+#[test]
+fn a_windows_dismiss_and_clear_let_go_only_of_what_it_showed() {
+    use crate::inbox::{Kind, Target, Waiting};
+    let (_dir, mut core) = core();
+    let mut window = attach(&mut core, (100, 24));
+    let now = Instant::now();
+    let finished = |key: &str| Waiting {
+        occurrence: 0,
+        kind: Kind::Finished,
+        key: key.to_owned(),
+        title: "Codex finished: long links".into(),
+        detail: String::new(),
+        since: now,
+        target: Target::Session("Codex".into()),
+    };
+    let shown = |core: &Core, key: &str| {
+        (core.app().inbox.items.iter())
+            .find(|w| w.key == key)
+            .map(|w| w.occurrence)
+            .unwrap()
+    };
+    core.app_mut().inbox.note(finished("done:a"));
+    core.app_mut().inbox.note(finished("done:b"));
+    let (a, b) = (shown(&core, "done:a"), shown(&core, "done:b"));
+    // Both finish again, in the same words, before the window's press arrives.
+    core.app_mut().inbox.note(finished("done:a"));
+    let mut held = Held::default();
+    core.step(now);
+    held.take(&mut window, true);
+    window
+        .send(&ClientMsg::Command(WireCommand::DismissShown {
+            key: "done:a".into(),
+            occurrence: a,
+        }))
+        .unwrap();
+    core.step(now + FRAME_GAP);
+    core.step(now + FRAME_GAP * 2);
+    held.take(&mut window, true);
+    assert!(
+        core.app().inbox.has("done:a"),
+        "noted again since: it stays"
+    );
+    let screen = text_of(held.mirror.grid());
+    assert!(screen.contains(crate::above::CHANGED), "{screen}");
+    // Clear finished, of what it showed: done:b as shown, done:a as it was before.
+    let c = shown(&core, "done:a");
+    assert_ne!(a, c);
+    window
+        .send(&ClientMsg::Command(WireCommand::ClearShown(vec![
+            ("done:a".into(), a),
+            ("done:b".into(), b),
+        ])))
+        .unwrap();
+    core.step(now + FRAME_GAP * 3);
+    assert!(!core.app().inbox.has("done:b"), "shown, so cleared");
+    assert!(core.app().inbox.has("done:a"), "come since, so kept");
+    // Named as it is now, it goes.
+    window
+        .send(&ClientMsg::Command(WireCommand::DismissShown {
+            key: "done:a".into(),
+            occurrence: c,
+        }))
+        .unwrap();
+    core.step(now + FRAME_GAP * 4);
+    assert!(!core.app().inbox.has("done:a"), "let go");
 }
 
 #[test]
@@ -2091,6 +2350,7 @@ fn only_the_last_window_to_act_hears_a_notification_and_a_disconnect_falls_back(
     let mut now = Instant::now();
     let mut news = |core: &mut Core, key: &str| {
         core.app_mut().inbox.note(Waiting {
+            occurrence: 0,
             kind: Kind::Finished,
             key: key.into(),
             title: key.into(),
@@ -2615,6 +2875,7 @@ fn a_question_reaches_an_older_client_as_a_request_for_leave() {
     core.connect(server).unwrap();
     let mut new = attach(&mut core, (100, 30));
     core.app_mut().inbox.note(crate::inbox::Waiting {
+        occurrence: 0,
         kind: crate::inbox::Kind::Question,
         key: "question:1".to_string(),
         title: "Claude Code asks: which table first?".to_string(),
@@ -2637,6 +2898,76 @@ fn a_question_reaches_an_older_client_as_a_request_for_leave() {
     };
     assert_eq!(kinds(&mut new), vec![cellix_wire::InboxKind::Question]);
     assert_eq!(kinds(&mut old), vec![cellix_wire::InboxKind::Permission]);
+}
+
+/// Go to Tab, as Desktop's Notifications send it over the wire for a row of this workspace,
+/// opens what waits in the window that sent it: its side pane comes up there on the agent's
+/// tab, and the other window on the workspace stays as it was. Where the agent's tab has
+/// closed since, the side pane lists the agents and says so (batch 14).
+#[test]
+#[cfg_attr(not(unix), ignore = "the stand-in agent runs in a shell")]
+fn go_to_tab_from_one_window_opens_the_agent_in_that_window_only() {
+    #[cfg(unix)]
+    {
+        let (_dir, mut core) = core();
+        core.app_mut().start_stand_in("Claude Code", "exec cat");
+        let _terminal = attach(&mut core, (120, 35));
+        let mut desktop = attach_desktop(&mut core);
+        let mut now = Instant::now();
+        core.step(now);
+        let views = [core.clients[0].view, core.clients[1].view];
+        for view in views {
+            core.app.with_view(view, |app| {
+                let dock = app.dock_for_test();
+                dock.open = false;
+                dock.focused = false;
+            });
+        }
+        let asks = |core: &mut Core, key: &str| {
+            core.app_mut().inbox.note(crate::inbox::Waiting {
+                kind: crate::inbox::Kind::Permission,
+                key: key.to_string(),
+                title: "Claude Code asks to run a command".to_string(),
+                detail: "Claude Code".to_string(),
+                since: Instant::now(),
+                target: crate::inbox::Target::Session("Claude Code".to_string()),
+                occurrence: 0,
+            });
+        };
+        asks(&mut core, "permission:claude");
+        desktop
+            .send(&ClientMsg::Command(WireCommand::Attend(
+                "permission:claude".into(),
+            )))
+            .unwrap();
+        now += FRAME_GAP;
+        core.step(now);
+        let dock = |core: &mut Core, view| {
+            core.app.with_view(view, |app| {
+                let dock = app.dock_for_test();
+                (dock.open, dock.focused)
+            })
+        };
+        assert_eq!(dock(&mut core, views[1]), (true, true), "Desktop's window");
+        assert_eq!(
+            dock(&mut core, views[0]),
+            (false, false),
+            "the other window"
+        );
+        // Its tab closed since: the list of agents, said so.
+        for session in &mut core.app_mut().dock_for_test().sessions {
+            session.exited = true;
+        }
+        asks(&mut core, "permission:gone");
+        desktop
+            .send(&ClientMsg::Command(WireCommand::Attend(
+                "permission:gone".into(),
+            )))
+            .unwrap();
+        now += FRAME_GAP;
+        core.step(now);
+        assert_eq!(core.app().message_for_test(), crate::inbox::TAB_GONE);
+    }
 }
 
 /// A press counts against the dialog as the window shows it, the last drawn with a frame
@@ -3573,4 +3904,635 @@ fn a_stop_another_window_came_before_is_told_it_runs_on() {
     }
     assert_eq!(running_after_a_while(&mut core), ["first"]);
     core.app_mut().stop_sessions();
+}
+
+/// A window that answers from its list, as the terminal's layer does from 0.40 (#172).
+fn attach_answering(core: &mut Core, size: (u16, u16)) -> ClientConn {
+    let (server, mut client) = Pipe::pair();
+    let ClientMsg::Hello(mut said) = hello(cellix_wire::MAJOR, None, size) else {
+        unreachable!()
+    };
+    said.caps.list_answers = true;
+    said.client = ClientKind::Terminal;
+    client.send(&ClientMsg::Hello(said)).unwrap();
+    core.connect(server).unwrap();
+    client
+}
+
+fn answer(press: u64) -> ClientMsg {
+    ClientMsg::Command(WireCommand::AnswerShown {
+        press,
+        key: "start:helper#9".into(),
+        occurrence: 1,
+        allow: true,
+        shown: 0,
+        ms: 1000,
+        whole: true,
+    })
+}
+
+fn outcomes(held: &Held) -> Vec<(u64, cellix_wire::ListOutcome)> {
+    (held.said.iter())
+        .filter_map(|said| match said {
+            ServerMsg::ListAnswered { press, outcome } => Some((*press, *outcome)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A row's answer is taken only from a window that keeps its buttons' time itself, and what
+/// came of it goes to that window alone, by its own number for the press (#172; codex-106).
+#[test]
+fn a_rows_answer_comes_back_to_the_window_that_pressed() {
+    // The on state, which 0.40 ships off (`ROW_ALLOWS`).
+    let _on = crate::app::RowAllows::set(true);
+    use cellix_wire::ListOutcome;
+    let (_dir, mut core) = core();
+    let mut plain = attach(&mut core, (100, 24));
+    let mut answering = attach_answering(&mut core, (100, 24));
+    let now = Instant::now();
+    core.step(now);
+    let (mut held_plain, mut held_answering) = (Held::default(), Held::default());
+    held_plain.take(&mut plain, true);
+    held_answering.take(&mut answering, true);
+    plain.send(&answer(1)).unwrap();
+    answering.send(&answer(2)).unwrap();
+    core.step(now + FRAME_GAP);
+    held_plain.take(&mut plain, true);
+    held_answering.take(&mut answering, true);
+    assert_eq!(outcomes(&held_plain), [(1, ListOutcome::Refused)]);
+    // Nothing waits under that key: it isn't the request the row showed.
+    assert_eq!(outcomes(&held_answering), [(2, ListOutcome::Changed)]);
+}
+
+/// A window that says it answers from its list is taken at its word only as a terminal of a
+/// minor that has it: another kind, or an older minor, gets the words of no request and is
+/// refused, as is an answer naming no occurrence (codex-106 on 6aaa16f3, 8).
+#[test]
+fn a_row_answers_only_from_a_terminal_of_the_minor_that_has_it() {
+    use cellix_wire::ListOutcome;
+    let (_dir, mut core) = core();
+    let mut said = |kind: ClientKind, minor: u16| {
+        let (server, client) = Pipe::pair();
+        let ClientMsg::Hello(mut hello) = hello(cellix_wire::MAJOR, None, (100, 24)) else {
+            unreachable!()
+        };
+        hello.caps.list_answers = true;
+        hello.client = kind;
+        hello.minor = minor;
+        let mut client = client;
+        client.send(&ClientMsg::Hello(hello)).unwrap();
+        core.connect(server).unwrap();
+        client
+    };
+    let mut unknown = said(ClientKind::Unknown, cellix_wire::MINOR);
+    let mut older = said(ClientKind::Terminal, cellix_wire::LIST_ANSWERS_SINCE - 1);
+    let mut terminal = attach_answering(&mut core, (100, 24));
+    let now = Instant::now();
+    core.step(now);
+    let mut held = [Held::default(), Held::default(), Held::default()];
+    for (held, conn) in held
+        .iter_mut()
+        .zip([&mut unknown, &mut older, &mut terminal])
+    {
+        held.take(conn, true);
+    }
+    unknown.send(&answer(1)).unwrap();
+    older.send(&answer(2)).unwrap();
+    let mut none = answer(3);
+    if let ClientMsg::Command(WireCommand::AnswerShown { occurrence, .. }) = &mut none {
+        *occurrence = 0;
+    }
+    terminal.send(&none).unwrap();
+    core.step(now + FRAME_GAP);
+    for (held, conn) in held
+        .iter_mut()
+        .zip([&mut unknown, &mut older, &mut terminal])
+    {
+        held.take(conn, true);
+    }
+    assert_eq!(outcomes(&held[0]), [(1, ListOutcome::Refused)]);
+    assert_eq!(outcomes(&held[1]), [(2, ListOutcome::Refused)]);
+    assert_eq!(outcomes(&held[2]), [(3, ListOutcome::Refused)]);
+}
+
+/// A card asking in Desktop's pane at the foot, as Desktop has it through a server: a window
+/// that acknowledges each frame it's sent, at Desktop's cell and type row, its pane about ten
+/// rows under a file, the folder's row wrapped.
+struct DesktopCard {
+    _dir: tempfile::TempDir,
+    root: std::path::PathBuf,
+    core: Core,
+    client: ClientConn,
+    held: Held,
+    index: usize,
+    trace: Vec<String>,
+}
+
+impl DesktopCard {
+    fn asked(rows: u16) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path())
+            .unwrap()
+            .join("northwind-orchards/checkouts/winter-release-2026/one/api");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("harvest.py"), "def ready():\n    pass\n").unwrap();
+        std::fs::write(root.join("notes.txt"), "one\n").unwrap();
+        let plan = r#"{"call": {"kind": "execute", "title": "Deploy the harvest API",
+            "rawInput": {"command": "make deploy"}, "locations": []}}"#;
+        std::fs::write(root.join("fake_acp_plan.json"), plan).unwrap();
+        let mut app = App::new(root.clone(), (83, rows));
+        app.restore_state();
+        let mut core = Core::new(app, None);
+        core.app_mut().open(&root.join("harvest.py")).unwrap();
+        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_acp.py");
+        core.app_mut()
+            .start_acp("Fake ACP", &format!("python3 -I {fake}"));
+        let index = core.app_mut().tabs_for_test() - 1;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut prompted = false;
+        while !core.app().acp_ask_for_test(index).1 {
+            assert!(Instant::now() < deadline, "the ask never came");
+            if !prompted {
+                prompted = core
+                    .app_mut()
+                    .acp_prompt_for_test(index, "please edit and deploy");
+            }
+            core.app_mut().poll();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // Desktop's window: its cell, type row and tier.
+        let (server, mut client) = Pipe::pair();
+        let ClientMsg::Hello(mut said) = hello(cellix_wire::MAJOR, None, (83, rows)) else {
+            unreachable!()
+        };
+        said.client = ClientKind::Desktop;
+        said.display.tier = cellix_wire::Tier::Desktop;
+        said.display.cell = Some((17, 50));
+        said.display.rows_tall = 50.0 / 36.0;
+        said.display.scale = 1.0;
+        said.display.interface_size = 100;
+        client.send(&ClientMsg::Hello(said)).unwrap();
+        core.connect(server).unwrap();
+        let mut card = Self {
+            _dir: dir,
+            root,
+            core,
+            client,
+            held: Held::default(),
+            index,
+            trace: Vec::new(),
+        };
+        card.until("the command", |text| text.contains("make deploy"));
+        card
+    }
+
+    /// The window's screen now, frames taken and acknowledged as they come.
+    fn screen(&mut self) -> String {
+        self.core.step(Instant::now());
+        self.held.take(&mut self.client, true);
+        self.core.app_mut().poll();
+        let text = text_of(self.held.mirror.grid());
+        let said = (text.lines()).find_map(|row| {
+            row.find("Read ")
+                .map(|at| row[at..].split("  ").next().unwrap().to_string())
+        });
+        let now = format!("{said:?}");
+        if self.trace.last().is_none_or(|t| !t.ends_with(&now)) {
+            self.trace.push(now);
+        }
+        text
+    }
+
+    fn until(&mut self, what: &str, done: impl Fn(&str) -> bool) -> String {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let text = self.screen();
+            if done(&text) {
+                return text;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "never {what}: {:#?}\n{text}",
+                self.trace
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Lets the screen stand `time`, as it's shown.
+    fn stand(&mut self, time: Duration) {
+        let until = Instant::now() + time;
+        while Instant::now() < until {
+            self.screen();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Reads it through by Page Down, a page once each has had time to be read, until no
+    /// row is left unread.
+    fn read_through(&mut self) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            self.stand(Duration::from_millis(900));
+            let text = self.screen();
+            if !text.contains(" to allow") {
+                // Lit: it stands its time again before a press.
+                self.stand(Duration::from_millis(600));
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "never lit: {:#?}\n{text}",
+                self.trace
+            );
+            let key = cellix_wire::Input::Key {
+                key: cellix_wire::Key::PageDown,
+                mods: cellix_wire::Mods::default(),
+                repeat: false,
+            };
+            self.client.send(&ClientMsg::Input(key)).unwrap();
+        }
+    }
+
+    /// Presses `label` on the card's buttons' row, as the window shows it.
+    fn press(&mut self, label: &str) {
+        let grid = self.held.mirror.grid();
+        let y = (0..grid.height())
+            .find(|&y| {
+                grid.row_text(y).contains("Deny") && grid.row_text(y).contains("Always Allow")
+            })
+            .expect("the buttons' row");
+        let row = grid.row_text(y);
+        let at = match label {
+            "Allow" => row.rfind("Allow"),
+            _ => row.find(label),
+        }
+        .expect("the button");
+        let x = row[..at].chars().count() as u16 + 1;
+        for kind in [cellix_wire::MouseKind::Left, cellix_wire::MouseKind::Up] {
+            self.client
+                .send(&ClientMsg::Input(cellix_wire::Input::Mouse {
+                    steps: 1,
+                    kind,
+                    x: f32::from(x) + 0.5,
+                    y: f32::from(y) + 0.5,
+                    mods: cellix_wire::Mods::default(),
+                }))
+                .unwrap();
+        }
+    }
+
+    fn asks(&self) -> bool {
+        self.core.app().acp_ask_for_test(self.index).1
+    }
+
+    fn notes(&self) -> String {
+        std::fs::read_to_string(self.root.join("notes.txt")).unwrap_or_default()
+    }
+
+    fn answered(&mut self) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while self.asks() {
+            let text = self.screen();
+            assert!(
+                Instant::now() < deadline,
+                "the press answered nothing: {:#?}\n{text}",
+                self.trace
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+/// In Desktop's pane at the foot, through a server, at three heights: the card is read through
+/// by Page Down, Allow lights, and a press on it allows the command. Desktop's window set its
+/// own fill over the pane after the card took its cells, so the card never stood whole there:
+/// not a row was read, and no Allow answered (the conversation-ask-api scene, claude-1).
+#[test]
+#[cfg(unix)]
+fn a_card_read_through_a_server_in_a_small_foot_pane_lights_allow() {
+    for rows in [20u16, 22, 24] {
+        let mut card = DesktopCard::asked(rows);
+        card.read_through();
+        card.press("Allow");
+        card.answered();
+        card.until("the edit", |_| true);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !card.notes().contains("edited by the fake agent") {
+            assert!(Instant::now() < deadline, "{rows} rows: not allowed");
+            card.screen();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+/// The same card's Always Allow allows, and its Deny denies, through a server in Desktop's pane.
+#[test]
+#[cfg(unix)]
+fn a_cards_always_allow_and_deny_answer_through_a_server_in_desktops_pane() {
+    let mut card = DesktopCard::asked(22);
+    card.read_through();
+    card.press("Always Allow");
+    card.answered();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !card.notes().contains("edited by the fake agent") {
+        assert!(Instant::now() < deadline, "not allowed always");
+        card.screen();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut card = DesktopCard::asked(22);
+    card.stand(Duration::from_millis(600));
+    card.press("Deny");
+    card.answered();
+    card.until("the denial", |text| text.contains("Not allowed"));
+    assert_eq!(card.notes(), "one\n");
+}
+
+/// Allow pressed before the card's last row was read does nothing, through a server in
+/// Desktop's pane; read through, the next press allows.
+#[test]
+#[cfg(unix)]
+fn an_allow_before_the_last_row_is_read_does_nothing_through_a_server() {
+    let mut card = DesktopCard::asked(20);
+    card.stand(Duration::from_millis(1200));
+    assert!(card.screen().contains(" to allow"), "{}", card.screen());
+    card.press("Allow");
+    card.stand(Duration::from_millis(1000));
+    assert!(card.asks(), "an Allow before the reading answered");
+    assert_eq!(card.notes(), "one\n");
+    card.read_through();
+    card.press("Allow");
+    card.answered();
+}
+
+/// Two windows that answer from their lists press Deny on one agent's real request: one
+/// answers it, and the other's press, come after, answers nothing (codex-106 on 6aaa16f3, 8).
+#[test]
+#[cfg(unix)]
+fn two_windows_pressing_one_request_answer_it_once() {
+    use cellix_wire::ListOutcome;
+    let (dir, mut core) = core();
+    let plan = r#"{"call": {"kind": "execute", "title": "Run the cleanup",
+        "rawInput": {"command": "make clean"}, "locations": []}}"#;
+    std::fs::write(dir.path().join("fake_acp_plan.json"), plan).unwrap();
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_acp.py");
+    core.app_mut()
+        .start_acp("Fake ACP", &format!("python3 -I {fake}"));
+    let index = core.app_mut().tabs_for_test() - 1;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut prompted = false;
+    while !core.app().acp_ask_for_test(index).1 {
+        assert!(Instant::now() < deadline, "the ask never came");
+        if !prompted {
+            prompted = core
+                .app_mut()
+                .acp_prompt_for_test(index, "please edit the notes");
+        }
+        core.app_mut().poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut first = attach_answering(&mut core, (100, 24));
+    let mut second = attach_answering(&mut core, (100, 24));
+    let now = Instant::now();
+    core.step(now);
+    let (key, _) = core.app().acp_ask_for_test(index);
+    let item = (core.app().summary_at(now).inbox.into_iter())
+        .find(|item| item.key.starts_with(&key))
+        .expect("its row");
+    let deny = |press| {
+        ClientMsg::Command(WireCommand::AnswerShown {
+            press,
+            key: core.app().listed_key(&key),
+            occurrence: item.occurrence,
+            allow: false,
+            shown: item.shown(),
+            ms: 1000,
+            whole: true,
+        })
+    };
+    let (one, two) = (deny(1), deny(2));
+    let (mut held_first, mut held_second) = (Held::default(), Held::default());
+    held_first.take(&mut first, true);
+    held_second.take(&mut second, true);
+    first.send(&one).unwrap();
+    second.send(&two).unwrap();
+    core.step(now + FRAME_GAP);
+    held_first.take(&mut first, true);
+    held_second.take(&mut second, true);
+    let said: Vec<ListOutcome> = (outcomes(&held_first).into_iter())
+        .chain(outcomes(&held_second))
+        .map(|(_, outcome)| outcome)
+        .collect();
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert_eq!(
+        said.iter().filter(|o| **o == ListOutcome::Answered).count(),
+        1,
+        "{said:?}"
+    );
+}
+
+/// A request's words and offers go only to a window that answers from its list (#172).
+#[test]
+fn a_requests_words_go_only_to_a_window_that_answers_from_its_list() {
+    let item = cellix_wire::InboxItem {
+        kind: cellix_wire::InboxKind::Permission,
+        key: "ask:a".into(),
+        title: "Codex wants to run make".into(),
+        detail: String::new(),
+        ago_ms: 0,
+        target: cellix_wire::InboxTarget::Session("Codex".into()),
+        answerable: false,
+        folder: String::new(),
+        place: "api".into(),
+        here: true,
+        occurrence: 3,
+        words: vec!["Codex wants to run make".into()],
+        allow_once: true,
+        reject_once: true,
+    };
+    let mut summary = Summary {
+        inbox: vec![item.clone()],
+        ..Summary::default()
+    };
+    for_answers(&mut summary, true);
+    assert_eq!(summary.inbox[0], item);
+    for_answers(&mut summary, false);
+    let kept = &summary.inbox[0];
+    assert!(kept.words.is_empty() && !kept.allow_once && !kept.reject_once);
+    assert_eq!(kept.occurrence, 3, "Go to Tab and × still name it");
+}
+
+/// A client of `core` at `size` that says when it's covered (1.44), attached: covered until
+/// it says it isn't.
+fn attach_covering(core: &mut Core, size: (u16, u16)) -> ClientConn {
+    let (server, mut client) = Pipe::pair();
+    let ClientMsg::Hello(mut said) = hello(cellix_wire::MAJOR, None, size) else {
+        unreachable!("a hello");
+    };
+    said.caps.covers = true;
+    client.send(&ClientMsg::Hello(said)).unwrap();
+    core.connect(server).unwrap();
+    client
+}
+
+/// The view a client was welcomed into.
+fn welcomed(held: &Held) -> ViewId {
+    held.said
+        .iter()
+        .find_map(|said| match said {
+            ServerMsg::Welcome(welcome) => Some(welcome.view),
+            _ => None,
+        })
+        .expect("welcomed")
+}
+
+/// A question asked while its window is covered isn't seen there, however long its frames were
+/// acknowledged; once the window is shown again and takes the frame after, it is (#185).
+#[test]
+fn a_question_asked_while_its_window_is_covered_is_seen_only_once_shown() {
+    let (_dir, mut core) = core();
+    let mut client = attach_covering(&mut core, (80, 24));
+    let mut held = Held::default();
+    let mut now = Instant::now();
+    client.send(&ClientMsg::Covered(false)).unwrap();
+    client
+        .send(&ClientMsg::Command(WireCommand::OpenFile(
+            "notes.txt".into(),
+        )))
+        .unwrap();
+    client
+        .send(&ClientMsg::Input(cellix_wire::Input::Text("abc".into())))
+        .unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    let view = welcomed(&held);
+    client.send(&ClientMsg::Covered(true)).unwrap();
+    client.send(&ctrl('w', false)).unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    settle(&mut core, &mut client, &mut held, &mut now);
+    assert!(core.app().asking(), "asked");
+    assert!(text_of(held.mirror.grid()).contains("Save changes"));
+    assert!(!core.app().question_seen_by(view), "seen while covered");
+    client.send(&ClientMsg::Covered(false)).unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    assert!(core.app().question_seen_by(view), "seen once shown");
+}
+
+/// A dialog drawn while its window is covered takes no press there, its frames acknowledged
+/// all along; shown again, once the frame after is taken, Cancel as drawn cancels (#185).
+#[test]
+fn a_dialog_drawn_while_its_window_is_covered_takes_no_press_until_shown() {
+    let (_dir, mut core) = core();
+    let mut client = attach_covering(&mut core, (80, 24));
+    let mut held = Held::default();
+    let mut now = Instant::now();
+    client.send(&ClientMsg::Covered(false)).unwrap();
+    client
+        .send(&ClientMsg::Command(WireCommand::OpenFile(
+            "notes.txt".into(),
+        )))
+        .unwrap();
+    client
+        .send(&ClientMsg::Input(cellix_wire::Input::Text("abc".into())))
+        .unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    client.send(&ClientMsg::Covered(true)).unwrap();
+    client.send(&ctrl('w', false)).unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    settle(&mut core, &mut client, &mut held, &mut now);
+    fn cancel(held: &Held) -> ClientMsg {
+        let text = text_of(held.mirror.grid());
+        let (y, row) = (text.lines().enumerate())
+            .find(|(_, row)| row.contains("[Cancel]"))
+            .unwrap_or_else(|| panic!("Cancel not shown:\n{text}"));
+        let x = row[..row.find("[Cancel]").unwrap()].chars().count() as f32;
+        ClientMsg::Input(cellix_wire::Input::Mouse {
+            steps: 1,
+            kind: cellix_wire::MouseKind::Left,
+            x: x + 2.5,
+            y: y as f32 + 0.5,
+            mods: cellix_wire::Mods::default(),
+        })
+    }
+    let press = cancel(&held);
+    client.send(&press).unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    assert!(core.app().asking(), "a press while covered took nothing");
+    client.send(&ClientMsg::Covered(false)).unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    let press = cancel(&held);
+    client.send(&press).unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    assert!(!core.app().asking(), "Cancel as shown cancels");
+}
+
+/// A window from before 1.27, which doesn't stamp its inputs, shown a dialog whose answer
+/// loses work, which stood there; then Cellix goes behind another window, and a press on Don't
+/// Save comes before any frame shows it again: it discards nothing, as what the window had of
+/// the dialog went with the cover. Shown again and stood, Don't Save answers (codex-106 5).
+#[test]
+fn a_dialog_shown_before_its_window_went_behind_takes_no_answer_till_shown_again() {
+    let (dir, mut core) = armed_core();
+    let (server, mut client) = Pipe::pair();
+    let ClientMsg::Hello(mut said) = hello(cellix_wire::MAJOR, None, (80, 24)) else {
+        unreachable!("a hello");
+    };
+    said.caps.acks_shown = false;
+    client.send(&ClientMsg::Hello(said)).unwrap();
+    core.connect(server).unwrap();
+    let mut held = Held::default();
+    let mut now = Instant::now();
+    client
+        .send(&ClientMsg::Command(WireCommand::OpenFile(
+            "notes.txt".into(),
+        )))
+        .unwrap();
+    client
+        .send(&ClientMsg::Input(cellix_wire::Input::Text("abc".into())))
+        .unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    client.send(&ctrl('w', false)).unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    stand(&mut core);
+    fn dont_save(held: &Held) -> ClientMsg {
+        let text = text_of(held.mirror.grid());
+        let (y, row) = (text.lines().enumerate())
+            .find(|(_, row)| row.contains("[Don't Save]"))
+            .unwrap_or_else(|| panic!("Don't Save not shown:\n{text}"));
+        let x = row[..row.find("[Don't Save]").unwrap()].chars().count() as f32;
+        ClientMsg::Input(cellix_wire::Input::Mouse {
+            steps: 1,
+            kind: cellix_wire::MouseKind::Left,
+            x: x + 2.5,
+            y: y as f32 + 0.5,
+            mods: cellix_wire::Mods::default(),
+        })
+    }
+    let press = dont_save(&held);
+    client.send(&ClientMsg::Focus(false)).unwrap();
+    now += FRAME_GAP * 2;
+    core.step(now);
+    stand(&mut core);
+    client.send(&ClientMsg::Focus(true)).unwrap();
+    client.send(&press).unwrap();
+    now += FRAME_GAP * 2;
+    core.step(now);
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    assert!(
+        core.app().asking(),
+        "the press before it was shown again discarded"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("notes.txt")).unwrap(),
+        "one\n"
+    );
+    settle(&mut core, &mut client, &mut held, &mut now);
+    stand(&mut core);
+    let press = dont_save(&held);
+    client.send(&press).unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    assert!(
+        !core.app().asking(),
+        "Don't Save, shown again and stood, answers"
+    );
 }

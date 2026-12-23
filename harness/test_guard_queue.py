@@ -4,6 +4,7 @@ On 2026-12-17 heavy runs (CELLIX_GUARD_SLOTS=1) waited over an hour: jobs allowe
 another retried as often and moved into the first slot the moment it freed.
 """
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -64,6 +65,100 @@ class Queue(unittest.TestCase):
         while name not in self.started():
             self.assertLess(time.monotonic(), deadline, f"{name} never started: {self.started()}")
             time.sleep(0.1)
+
+    # A series of parts, as `harness/x check` runs them, holding the slot from one to the next:
+    # each part queued again and other worktrees' jobs went in between, so verify's 15 minutes of
+    # work took 40 on 2026-12-23 (#140). The parts still each have their own limits and checks.
+    def series(self, body, name="series", **extra):
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith("CELLIX_GUARD") and k != "CI"}
+        env["CELLIX_SCCACHE"] = "off"
+        env.update(CELLIX_GUARD_SLOTS="1", CELLIX_GUARD_WAIT="120", CELLIX_GUARD_PRUNE_GB="0")
+        env["PATH"] = QUIET + os.pathsep + env.get("PATH", "")
+        env.update(extra)
+        script = os.path.join(self.root, f"{name}.sh")
+        with open(script, "w") as f:
+            f.write(f"""G="bash {GUARD}"; O={self.order}
+part() {{ $G --label "$1" -- sh -c 'echo "$1" >> "$0"; sleep "$2"' "$O" "$1" "${{2:-0}}"; }}
+held=$($G --label {name} --hold $$) || exit 75
+echo "$held" > {self.root}/held
+export CELLIX_GUARD_HELD=$held
+{body}
+""")
+        job = subprocess.Popen(["bash", script], cwd=self.root, env=env, start_new_session=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.jobs.append(job)
+        return job
+
+    def logged(self):
+        log = os.path.join(self.root, ".git", "cellix-guard", "guard.log")
+        return open(log).read() if os.path.exists(log) else ""
+
+    def test_a_held_slot_runs_the_parts_one_after_another_and_others_wait_for_its_release(self):
+        holder = self.series("part part1 1\necho between >> $O; sleep 3\npart part2\n"
+                             "$G --release \"$held\"\necho released >> $O; sleep 30")
+        self.until_started("part1")
+        self.start("outsider", 1, 0)
+        self.until_started("between")
+        # Between parts the slot is still the series', and the part's group isn't left in it
+        # for a peer's look to take as a running job's.
+        with open(os.path.join(self.root, "held")) as f:
+            held = f.read().strip()
+        with open(os.path.join(held, "pid")) as f:
+            self.assertEqual(int(f.read()), holder.pid)
+        self.assertFalse(os.path.exists(os.path.join(held, "group")))
+        self.until_started("outsider", within=30)
+        order = self.started()
+        self.assertEqual(order[:4], ["part1", "between", "part2", "released"], order)
+        self.assertIn("outsider", order[4:], order)
+        self.assertIsNone(holder.poll(), "the slot went only when the series ended, not at its release")
+        log = self.logged()
+        self.assertRegex(log, r"\tseries\t\S+\tholding the first slot between its parts for pid "
+                              rf"{holder.pid}")
+        self.assertRegex(log, r"\toutsider\t\S+\twaiting: the first slot is held by series in \S+ "
+                              rf"between its parts \(pid {holder.pid}, since ")
+        self.assertRegex(log, r"\tseries\t\S+\tlet the first slot go")
+
+    def test_a_held_slot_goes_at_once_when_a_part_fails_and_the_series_ends(self):
+        self.series("part part1 1\nsh -c 'exit 3' || exit 3\nsleep 60")
+        self.until_started("part1")
+        self.start("outsider", 1, 0)
+        self.until_started("outsider", within=15)
+
+    def test_a_held_slot_goes_with_a_series_that_dies(self):
+        holder = self.series("part part1 1\necho between >> $O; sleep 60")
+        self.until_started("between")
+        self.start("outsider", 1, 0)
+        time.sleep(3)
+        self.assertNotIn("outsider", self.started(), "it went in while the slot was held")
+        os.killpg(holder.pid, signal.SIGKILL)
+        self.until_started("outsider", within=15)
+
+    def test_a_job_outside_the_series_named_its_hold_still_waits(self):
+        # The hold is lent only to what the series runs: a job given its folder in a leaked
+        # environment, not under the series, waits as any other.
+        self.series("echo between >> $O; sleep 6")
+        self.until_started("between")
+        with open(os.path.join(self.root, "held")) as f:
+            held = f.read().strip()
+        self.start("stranger", 1, 0, CELLIX_GUARD_HELD=held)
+        time.sleep(3)
+        self.assertNotIn("stranger", self.started(), "a job outside the series used its hold")
+        self.until_started("stranger", within=30)
+
+    def test_a_part_under_the_hold_still_waits_for_memory(self):
+        # The checks each part had stay between parts: only the queue is skipped.
+        low = os.path.join(self.root, "low")
+        os.makedirs(low)
+        with open(os.path.join(low, "memory_pressure"), "w") as f:
+            f.write("#!/bin/sh\necho 'System-wide memory free percentage: 5%'\n")
+        os.chmod(os.path.join(low, "memory_pressure"), 0o755)
+        holder = self.series(f"PATH={low}:$PATH CELLIX_GUARD_WAIT=2 part part1\n"
+                             "echo \"code $?\" >> $O")
+        holder.wait(timeout=60)
+        self.assertEqual(self.started(), ["code", "75"])
+        self.assertRegex(self.logged(), r"\tpart1\t\S+\twaiting: memory free 5%")
+
 
     def test_a_heavy_run_takes_the_first_slot_before_later_jobs_beside_another(self):
         self.start("first", 2, 3)
@@ -338,6 +433,70 @@ class Queue(unittest.TestCase):
             self.assertTrue(os.path.lexists(p), f"{os.path.basename(p)} went")
         log = open(os.path.join(self.root, ".git", "cellix-guard", "guard.log")).read()
         self.assertIn(f"pruned {len(replaced)} stale incremental sessions and artifacts", log)
+
+    def test_every_job_keeps_only_the_newest_build_of_each_example(self):
+        # Every tour built the console example again, and one worktree kept 865 builds of it,
+        # 3.8 GB, on 2026-12-23 (#140): examples go at every job, not only on a low disk.
+        debug = os.path.join(self.root, "target", "debug")
+        examples = os.path.join(debug, "examples")
+        os.makedirs(examples)
+        open(os.path.join(debug, ".cargo-lock"), "w").close()
+        older, old, recent = time.time() - 5 * 86400, time.time() - 3 * 3600, time.time() - 600
+
+        def make(names, when):
+            paths = [os.path.join(examples, n) for n in names]
+            for p in paths:
+                open(p, "w").close()
+                os.utime(p, (when, when))
+            return paths
+
+        a, b, c, d = "a" * 16, "b" * 16, "c" * 16, "d" * 16
+        gone = make([f"console-{a}", f"console-{a}.d", f"libconsole-{a}.rmeta"], older)
+        gone += make([f"console-{b}", f"console-{b}.d"], old)
+        gone += make([f"spin-{c}", f"spin-{c}.d"], older)
+        # One used lately stays, as does the newest of a name however long ago it was used, the
+        # only one of a name, and what isn't a build (the link cargo makes to the newest).
+        kept = make([f"console-{'e' * 16}", f"console-{'e' * 16}.d"], recent)
+        kept += make([f"spin-{'f' * 16}", f"spin-{'f' * 16}.d", "console"], old)
+        kept += make([f"wheel-{d}", f"wheel-{d}.d"], older)
+        self.start("job", 2, 0)
+        self.until_started("job")
+        self.jobs[-1].wait()
+        for p in gone:
+            self.assertFalse(os.path.lexists(p), f"{os.path.basename(p)} stayed")
+        for p in kept:
+            self.assertTrue(os.path.lexists(p), f"{os.path.basename(p)} went")
+        log = open(os.path.join(self.root, ".git", "cellix-guard", "guard.log")).read()
+        self.assertIn(f"pruned {len(gone)} older example builds", log)
+
+    def test_under_the_mark_another_worktrees_idle_target_goes_whole(self):
+        # One target per worktree cost 120 GB in an evening on 2026-12-23 (#140); which ones may
+        # go is harness/test_prune_targets.py's. The guard prunes them only under its mark.
+        beside = tempfile.TemporaryDirectory()
+        self.addCleanup(beside.cleanup)
+        other = os.path.join(beside.name, "other")
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", self.root,
+                        "commit", "-q", "--allow-empty", "-m", "a"], check=True)
+        subprocess.run(["git", "-C", self.root, "worktree", "add", "-q", "--detach", other],
+                       check=True)
+        target = os.path.realpath(os.path.join(other, "target"))
+        os.makedirs(os.path.join(target, "debug"))
+        with open(os.path.join(target, "CACHEDIR.TAG"), "w") as f:
+            f.write("Signature: 8a477f597d28d172789f06886806bc55\n")
+        when = time.time() - 9 * 3600
+        for p in (os.path.join(target, "debug"), os.path.join(target, "CACHEDIR.TAG"), target):
+            os.utime(p, (when, when))
+        self.start("above", 2, 0)
+        self.until_started("above")
+        self.jobs[-1].wait()
+        self.assertTrue(os.path.isdir(target), "it went with the disk over the mark")
+        self.start("under", 2, 0, CELLIX_GUARD_TARGETS_GB="100000")
+        self.until_started("under")
+        self.jobs[-1].wait()
+        self.assertFalse(os.path.lexists(target))
+        log = open(os.path.join(self.root, ".git", "cellix-guard", "guard.log")).read()
+        self.assertIn(f"\tunder\t", log)
+        self.assertRegex(log, rf"\tremoved {target}: 0 MB, left alone 9 h")
 
     def test_low_disk_never_prunes_a_worktree_another_job_is_building_in(self):
         # Codex's batch 7 review, 1: a second slot's guard pruned the first job's build.

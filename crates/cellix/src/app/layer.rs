@@ -50,38 +50,27 @@ impl App {
         y: u16,
     ) -> Bounds {
         let theme = &self.view.theme;
-        let bar = theme.status;
         let hovered = self
             .view
             .hover
             .is_some_and(|h| h.1 == y && h.0 >= at && h.0 < end);
         let showing = self.view.above.get() == Some(Tab::Workspaces);
-        let icon = status_icon(self.view.measure.as_ref());
-        let side = icon + STATUS_PAD;
-        // Where there are pixels, as the bar's items at its end are placed.
-        let placed = self.end_items().and_then(|e| e.workspaces);
-        let (left, right) = placed.unwrap_or_else(|| {
-            let middle = at as f32 + f32::from(BELL_WIDTH) - side;
-            (middle - side, middle + side)
-        });
-        let middle = (left + right) / 2.0;
-        let (top, bottom) =
-            super::status_end::item_chip(self.view.measure.as_ref(), self.one_row_foot());
-        let level = y as f32 + (top + bottom) / 2.0;
-        let chip = Bounds::cells(left, y as f32 + top, right - left, bottom - top);
-        if let Some(fill) = self.status_fill(hovered, showing) {
-            grid.panel(chip, 22, Some(fill), None);
-        }
-        let color = if hovered || showing {
-            theme.text.fg
-        } else {
-            bar.fg
+        let item = cellix_components::foot::IconItem {
+            icon: Icon::Workspaces,
+            fallback: "⊞",
+            cell_x: 0.0,
+            width: BELL_WIDTH,
+            placed: self.end_items().and_then(|e| e.workspaces),
+            fill: self.status_fill(hovered, showing),
+            color: if hovered || showing {
+                theme.text.fg
+            } else {
+                theme.status.fg
+            },
+            cell_colored: false,
         };
-        grid.glyph(at as f32, y, Icon::Workspaces, color, "⊞", bar);
-        if let Some(Paint::Icon { bounds, .. }) = grid.paint.last_mut() {
-            *bounds = Bounds::cells(middle - icon, level - icon / 2.0, icon * 2.0, icon);
-        }
-        chip
+        let look = (theme, self.view.measure.as_ref(), self.one_row_foot());
+        cellix_components::foot::draw_icon_item(grid, (at, end), y, &item, look)
     }
 
     /// The pointer has gone where this workspace isn't drawn: nothing here stays lit.
@@ -117,6 +106,7 @@ impl App {
                 branch: self.branch.as_deref(),
                 compass: &self.compass,
                 stopped: self.stopped_count(),
+                stops: Some(self.stop_ends()),
             },
             index,
             here,

@@ -478,6 +478,9 @@ pub struct Session {
     pub usage: Option<crate::transcript::Usage>,
     /// When it started here, or was joined.
     pub born: std::time::Instant,
+    /// What a test has it kept as, standing in for a host's socket (`kept_as`).
+    #[cfg(test)]
+    pub kept_for_test: Option<String>,
     /// What Find found here, each as its line counting from the top of the scrollback, its
     /// first column and how many it takes, and which of them Find is on.
     found: Vec<(usize, u16, u16)>,
@@ -542,6 +545,10 @@ pub struct Session {
     /// Whether it has a tab of its own. A helper an agent started has none: it's looked at
     /// from the Agents list, over the pane, until the person keeps it as a tab.
     pub tabbed: bool,
+    /// Whether it's kept only because the agent that started it can't be reached: not seen to
+    /// end, nor stopped by the person, so it runs on, said so on its row, for the person to
+    /// stop (#137, A1 and A2).
+    pub parent_unreached: bool,
     /// The folder it was started in, as a worktree is for an agent working in one: where the
     /// paths its output names are from, when they aren't from the project's own folder.
     folder: Option<std::path::PathBuf>,
@@ -796,7 +803,7 @@ fn view_icon(view: Front) -> Icon {
         Front::Comments => Icon::Comment,
         Front::Pdf => Icon::Picture,
         Front::Problems => Icon::CircleX,
-        Front::Ports => Icon::Globe,
+        Front::Ports => Icon::Ports,
         _ => Icon::Log,
     }
 }
@@ -1006,6 +1013,8 @@ impl Session {
             finished,
             exited: false,
             born: std::time::Instant::now(),
+            #[cfg(test)]
+            kept_for_test: None,
             found: Vec::new(),
             found_at: None,
             wrote: None,
@@ -1049,6 +1058,7 @@ impl Session {
             typed: Typed::default(),
             prompted: None,
             tabbed: true,
+            parent_unreached: false,
             folder: None,
             branch: None,
             running: None,
@@ -1085,6 +1095,14 @@ impl Session {
     pub fn label(&self) -> String {
         let (whole, fallback) = self.named();
         self.with_machine(if fallback { short_name(&whole) } else { whole })
+    }
+
+    /// Whether its tab says more than which program it is: a name the person gave it, its
+    /// conversation's title or what it was asked. Its row in Agents shows that after the name
+    /// other agents reach it by; "Codex" there said only what its icon does (#199).
+    pub fn titled(&self) -> bool {
+        let program = self.agent_in_front().unwrap_or(&self.name);
+        !only_program(&self.named().0, program)
     }
 
     /// Its tab's name uncut, which its tip shows where the tab shows less.
@@ -1578,6 +1596,10 @@ impl Session {
     /// What names it among the sessions here from one run to the next: its host's socket,
     /// or the record it left when it stopped, which is named the same.
     pub fn kept_as(&self) -> Option<String> {
+        #[cfg(test)]
+        if let Some(kept) = &self.kept_for_test {
+            return Some(kept.clone());
+        }
         match &self.stopped {
             Some(stopped) => stopped.key(),
             None => Some(self.socket()?.file_stem()?.to_string_lossy().into_owned()),
@@ -2059,6 +2081,13 @@ impl Session {
                 self.pictures.clear();
             }
             self.exited = true;
+            // Its end seen here is what settles a move's word that it may still run here, and
+            // the one thing that does (#137).
+            if self.seen_to_end()
+                && let Some(socket) = self.socket()
+            {
+                crate::hold::seen_ended(socket);
+            }
             changed = true;
         }
         changed | self.follow_foreground()
@@ -2267,6 +2296,18 @@ impl Session {
         self.prompted = Some(std::time::Instant::now());
     }
 
+    /// What its row says while it's kept only because the agent that started it can't be
+    /// reached, and how to stop it (#137, A2).
+    pub fn unreached_line(&self) -> Option<String> {
+        if !self.parent_unreached {
+            return None;
+        }
+        let parent = self.member.as_ref()?.parent.as_deref()?;
+        Some(format!(
+            "{parent}, which started it, can't be reached: close its tab to stop it"
+        ))
+    }
+
     /// The process its program runs as, where that can be known: what a hook's report names
     /// to say which session it's about.
     pub fn program_pid(&self) -> Option<u32> {
@@ -2392,6 +2433,11 @@ impl Session {
             _ => {}
         }
         None
+    }
+
+    /// Shows its live screen, where an agent asks what it asks, wherever the scrollback was.
+    pub fn show_live(&mut self) {
+        self.term.scroll_display(Scroll::Bottom);
     }
 
     /// Moves what's shown down the scrollback by `lines`, up it when negative, as a selection
@@ -3393,6 +3439,10 @@ pub struct Dock {
     /// (d810645c review). One whose end can't be seen any more stays until the person says to
     /// run its task anyway (claude-review of c743ea6c).
     pub ending: Vec<Session>,
+    /// Agents the person closed while they ran, by name and what each was kept as, seen to end
+    /// since their record went to the team: what they started ends with them now
+    /// (`Team::ended_after_close`).
+    pub ended_after_close: Vec<(String, Option<String>)>,
     pub splits: crate::app::layouts::Splits,
     pub open: bool,
     pub focused: bool,
@@ -3469,6 +3519,16 @@ pub struct Gone {
     pub transcript: Option<std::path::PathBuf>,
     /// Whether its program had ended, rather than being closed.
     pub exited: bool,
+    /// Whether it's ended, so what it started ends with it: its program seen to end
+    /// (`Session::seen_to_end`), or its tab closed by the person while it ran, which ends it
+    /// and what it started by their say, whether or not its end is then seen. A host's
+    /// connection that only went says nothing of it, so what it started isn't ended with it
+    /// (9502151b review, 4; Codex's 68ef337a review, 6). The person's close counts only once
+    /// it reached the program (Codex's 0efc280e review, 3).
+    pub ended: bool,
+    /// What named its session (`Session::tab_key`), so that only its own children are ended
+    /// with it.
+    pub key: Option<String>,
 }
 
 /// What each session's tab says, and its whole name, told apart from any that would read
@@ -3592,10 +3652,23 @@ impl Dock {
     /// the tick, which brings what's drawn from it (its tab, the workspaces' tiles) up to
     /// date; its ending closes its tab, which is seen at once.
     pub fn poll(&mut self, theme: &Theme, shown: &[Option<usize>]) -> Polled {
+        let mut late = Vec::new();
         self.ending.retain_mut(|session| {
             session.poll(theme);
-            !session.seen_to_end()
+            let ended = session.seen_to_end();
+            if ended && let Some(member) = &session.member {
+                late.push((member.name.clone(), Some(session.tab_key())));
+            }
+            // An agent's whose connection went can't be seen to end any more.
+            !ended && !(session.exited && !session.task())
         });
+        for (name, key) in late {
+            let record = (self.gone.iter_mut()).find(|g| g.member.name == name && g.key == key);
+            match record {
+                Some(record) => record.ended = true,
+                None => self.ended_after_close.push((name, key)),
+            }
+        }
         let mut changed = self.pdf.as_mut().is_some_and(PdfView::poll);
         let mut behind = false;
         for (index, session) in self.sessions.iter_mut().enumerate() {
@@ -3680,6 +3753,9 @@ impl Dock {
         }
         let mut session = self.sessions.remove(index);
         self.splits.remove(&session);
+        // One running as it's closed is watched until its end is seen: only then are its
+        // children ended with it, by the person's say (`ended_after_close`).
+        let running = !session.exited && session.member.is_some();
         // Other agents may still ask what it said, and its children end with it.
         if let Some(member) = session.member.clone() {
             let mut lines = session.lines();
@@ -3692,10 +3768,17 @@ impl Dock {
                 lines,
                 transcript: session.transcript.as_ref().map(|(_, path)| path.clone()),
                 exited: session.exited,
+                // Closed on purpose, it's ended by the person, and what it started with it:
+                // that's their say, not a proof its program ended, which a parent whose
+                // connection only went still needs (Codex's 68ef337a review, 6). Only once
+                // their stop is seen to have ended it: a host that takes the word and never
+                // answers ends nothing (Codex's 0efc280e review, 3).
+                ended: session.seen_to_end(),
+                key: Some(session.tab_key()),
             });
         }
         let _ = session.stop();
-        if session.task() && !session.seen_to_end() {
+        if (session.task() || running) && !session.seen_to_end() {
             self.ending.push(session);
         }
         self.active = match self.active {
@@ -5722,6 +5805,14 @@ pub fn pasteable(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// The Ports view has an icon of its own, not the browser's globe the pane's toolbar has
+    /// for the browser tab (#156).
+    #[test]
+    fn the_ports_view_has_an_icon_of_its_own() {
+        assert_ne!(view_icon(Front::Ports), Icon::Globe);
+        assert_eq!(view_icon(Front::Ports), Icon::Ports);
+    }
+
     /// A program that has ended, whose number may be another's by now, and that says whether
     /// it was signalled since.
     #[derive(Debug)]
@@ -5762,6 +5853,12 @@ mod tests {
 
         fn process_id(&self) -> Option<u32> {
             Some(1)
+        }
+
+        // portable-pty asks for it on Windows only; a stand-in has no handle.
+        #[cfg(windows)]
+        fn as_raw_handle(&self) -> Option<std::os::windows::io::RawHandle> {
+            None
         }
     }
 

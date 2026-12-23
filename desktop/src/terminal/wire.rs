@@ -350,10 +350,16 @@ mod tests {
     }
 
     fn read(mut server: &UnixStream) -> ClientMsg {
-        let cellix_wire::Incoming::Msg(bytes) = cellix_wire::read(&mut server).unwrap() else {
-            panic!("message")
-        };
-        cellix_wire::decode(&bytes).unwrap()
+        loop {
+            let cellix_wire::Incoming::Msg(bytes) = cellix_wire::read(&mut server).unwrap() else {
+                panic!("message")
+            };
+            // What it said of being covered (#185) is not these tests'.
+            match cellix_wire::decode(&bytes).unwrap() {
+                ClientMsg::Covered(_) => {}
+                msg => return msg,
+            }
+        }
     }
 
     #[test]

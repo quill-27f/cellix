@@ -47,10 +47,12 @@ Run `cellix` in your project folder or `cellix src/main.rs` to open a file.
 
 An agent that asks says what in a line at the top of its pane, and each agent's tab tip says
 Running, Needs you, Done or Failed. The bell opens **Notifications**, where every count of what needs you agrees,
-a question goes to the exact tab that asked, and Cellix's own asks take **Allow** or **Deny**. Each
+a question goes to the exact tab that asked, and in the terminal a request's row can deny it;
+Allow is on the request's own card, where all of it shows. Each
 notification wears a pill that says what it wants: amber **APPROVE** or **ANSWER**, red **FAILED**,
-green **DONE**. Whatever needs you is amber and red means a failure only. Every agent's helpers
-have their own rows in the Agents list, in the terminal and in Desktop, and a press opens one. The
+green **DONE**. Whatever needs you is amber and red means a failure only. Each agent has a row in the
+Agents list, named as other agents reach it, with its helpers under it, in the terminal and in Desktop.
+A press opens it wherever you are, and **Send to Background** lets it run on without a tab. The
 Agents list shows each agent's context and tokens, Cellix warns before a context compacts, and Blame
 and the Timeline name the agent that made a change.
 
@@ -83,14 +85,16 @@ merged back through Review once you've read it. Cellix names two agents that wan
 or write the same database before it shows as a strange failure. **Approve on…** sends an
 approved plan to another of your machines to carry out, and moving an agent between a terminal,
 Desktop or another machine keeps its conversation. Any agent that speaks the
-[Agent Client Protocol](GUIDE.md#any-agent-that-speaks-acp) runs in a tab Cellix draws.
+[Agent Client Protocol](GUIDE.md#any-agent-that-speaks-acp) runs in a tab Cellix draws, and its permission card
+shows exactly what will run.
 
 Cellix runs each folder as a server that every window attaches to: two terminal windows on one
 folder share unsaved edits and agents, and closing or losing a window leaves the workspace
-running for the next one. After an update, `cellix server restart` (or **Server: Restart Workspace
+running for the next one. Quitting the last window keeps your unsaved edits and their undo; only
+**Stop and Quit**, offered where agents run, ends the workspace. After an update, `cellix server restart` (or **Server: Restart Workspace
 Server** in the palette) moves a folder to the new Cellix and keeps its agents and unsaved edits;
 `cellix server ls` shows what runs on the machine, and a hung server is replaced once you confirm.
-The state route, where a window draws from the workspace's data, is opt-in in 0.39 with
+The state route, where a window draws from the workspace's data, is opt-in in 0.40 with
 `CELLIX_STATE=on`.
 
 Use **Ctrl+Shift+P** to find commands. In supported graphical terminals,
@@ -111,7 +115,9 @@ The gear beside a machine opens its Cellix preferences. The window gear controls
 Click the terminal icon beside a machine for a shell without a workspace.
 Use the trash icon on a closed workspace to remove it from Desktop and keep its files.
 Select **Terminal** in the window bar to dock a shell below the editor. Use **Split** to work in two projects
-at once, or **Focus** to give the current workspace the whole window.
+at once, and its menu to pick the other workspace or swap sides, or **Focus** to give the current
+workspace the whole window. Each workspace's row says what waits there: who needs you, a failed run or a
+finished turn. The terminal button beside a machine opens as many terminals there as you like. A machine's page lists its workspace servers, with what runs, **Restart** and **Stop**.
 
 ![Running the Orchard project in the workspace terminal](docs/images/desktop-shell.png)
 
@@ -131,13 +137,14 @@ Desktop draws workspaces itself, on this Mac and over SSH, with native buttons, 
 dialogs. On a Mac, Desktop has a Chromium browser beside your file (**Cmd+Shift+B**): tabs, sign-ins that persist,
 find, zoom, downloads and Chrome extensions in local workspaces, on an SSH machine's `localhost` too, where its sign-ins and downloads stay on
 that machine. Chromium needs a fresh sign-in the first time, and extensions are off in remote workspaces. Comment on an element and send it to an agent, or attach a
-screenshot as evidence; agents open, read and click through pages with `cellix browser` once you approve the site, and can
+screenshot as evidence; agents open, read and click through pages with `cellix browser` once you approve the site, check them
+at phone, tablet and desktop sizes with audits for errors, layout and accessibility, and can
 emulate a device and capture a whole page or one element while you watch their cursor and can interrupt it. An ACP agent's conversation can sit beside the
 file, with its edits shown inline to keep or discard.
 Desktop checks for updates on launch and, after one, offers to restart with your workspaces and agents still running. Manage updates in **Settings**.
 
-**Ports.** For an SSH workspace, the **Ports** tab lists what it forwards to this Mac, with **Open** (dimmed, with
-its reason, until something listens) and **Stop** on each.
+**Ports.** For an SSH workspace, the **Ports** tab lists what it forwards to this Mac. Each address is a link
+(dimmed, with its reason, until something listens), and a stop square ends the forward.
 
 **Files on your computer.** In a workspace on another machine, right-click a file or folder in the Explorer for
 **Reveal in Finder**, **Open with Default App**, **Open in Browser** or **Download…**. Cellix copies it here with a progress

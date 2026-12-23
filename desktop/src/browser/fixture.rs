@@ -22,6 +22,8 @@ unsafe extern "C" {
     ) -> bool;
     fn cellix_page_test_press(page: *mut c_void) -> bool;
     fn cellix_page_test_zoom(tab: *mut c_void) -> f64;
+    fn cellix_page_test_store_button(tab: *mut c_void);
+    fn cellix_page_test_reject_cookies(tab: *mut c_void);
 }
 
 pub(super) fn until(web: &Web, label: &str, mut check: impl FnMut(&State) -> bool) -> State {
@@ -471,6 +473,8 @@ fn close_private(page: Web, url: &str, slow: bool) {
 }
 
 pub(crate) fn check(args: &[String]) {
+    // The window's first moment, for a fixture that promises how long it stays.
+    let shown = Instant::now();
     let root = CString::new(args[0].as_str()).unwrap();
     let profile =
         if args[2].starts_with("private-") || matches!(args[2].as_str(), "ports" | "isolation") {
@@ -497,7 +501,7 @@ pub(crate) fn check(args: &[String]) {
     }
     if matches!(
         args[2].as_str(),
-        "install" | "restart" | "disable" | "isolation" | "store"
+        "install" | "restart" | "disable" | "isolation" | "store" | "store-button"
     ) || args.get(3).is_some_and(|s| s == "action-toolbar")
     {
         page.act("action-toolbar", "");
@@ -505,6 +509,11 @@ pub(crate) fn check(args: &[String]) {
     // SAFETY: the page and the test window live through all callbacks.
     unsafe {
         cellix_page_test_place(page.handle());
+    }
+    if args[2] == "store-button" {
+        store_button(page, std::path::Path::new(&args[0]), &args[1], shown);
+        super::shutdown();
+        return;
     }
     if args[2] == "store" {
         super::market::proof::run(
@@ -535,4 +544,104 @@ pub(crate) fn check(args: &[String]) {
         }
     }
     super::shutdown();
+}
+
+/// #181: the Store page's own "Add to Chrome", pressed with a user gesture in a temporary
+/// profile. Prints what happened and exits nonzero if Chromium put the extension in the profile
+/// by its own installer, or left a package on disk, or didn't hand Cellix the id.
+fn store_button(page: Web, profile: &std::path::Path, local: &str, shown: Instant) {
+    const LINK: &str =
+        "https://chromewebstore.google.com/detail/word-counter/cbjddaobmdfhbfgdgjocbhklpmclcboe";
+    const ID: &str = "cbjddaobmdfhbfgdgjocbhklpmclcboe";
+    let started = Instant::now();
+    // A page of the script's own on 127.0.0.1 with the same button, to prove the script before the
+    // real Store: its button navigates to a package URL the way the Store's installer fetches one.
+    let target = if local.contains("/detail/") {
+        local
+    } else {
+        LINK
+    };
+    page.act("go", target);
+    let mut pressed = Instant::now() - Duration::from_secs(5);
+    // The window shows for 20 s at most, whatever has happened, and closes the moment the id is
+    // heard. The profile is looked at after it has closed.
+    let end = shown + Duration::from_secs(20);
+    let mut heard = None;
+    let mut message = String::new();
+    while Instant::now() < end {
+        // SAFETY: this fixture runs on the main AppKit thread.
+        unsafe { cellix_page_test_pump() }
+        let state = page.read();
+        if state.url.starts_with("https://consent.google.com/") {
+            unsafe { cellix_page_test_reject_cookies(page.handle()) }
+        }
+        if !state.download.is_empty() {
+            message = state.download.clone();
+        }
+        if !state.install.is_empty() {
+            heard = Some((state.install.clone(), started.elapsed()));
+            break;
+        }
+        if !state.busy
+            && state.url.contains("/detail/")
+            && pressed.elapsed() > Duration::from_secs(2)
+        {
+            pressed = Instant::now();
+            println!(
+                "store-button: pressing on {} ({:?})",
+                state.url, state.title
+            );
+            unsafe { cellix_page_test_store_button(page.handle()) }
+        }
+    }
+    let open_for = shown.elapsed();
+    drop(page);
+    let closing = Instant::now() + Duration::from_secs(2);
+    // SAFETY: pump the same AppKit thread until the last close callback.
+    unsafe {
+        while cellix_page_live() != 0 && Instant::now() < closing {
+            cellix_page_test_pump();
+        }
+    }
+    // Chromium's own installer, if it ran, finishes within moments of the download, in the
+    // browser process, which lives on without the window.
+    let looked = Instant::now();
+    let settle = looked + Duration::from_secs(10);
+    while Instant::now() < settle {
+        unsafe { cellix_page_test_pump() }
+    }
+    println!(
+        "store-button: window open {:.1} s, then the profile looked at for {:.1} s",
+        open_for.as_secs_f32(),
+        looked.elapsed().as_secs_f32()
+    );
+    let mut found = Vec::new();
+    let mut stack = vec![(profile.to_path_buf(), 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let path = e.path();
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name == ID || name.ends_with(".crx") {
+                found.push(path.clone());
+            }
+            if depth < 6 && e.file_type().is_ok_and(|t| t.is_dir()) {
+                stack.push((path, depth + 1));
+            }
+        }
+    }
+    println!(
+        "store-button: id heard {:?}; bar says {:?}; extension or package in the profile: {:?}",
+        heard, message, found
+    );
+    assert!(
+        heard.as_ref().is_some_and(|(id, _)| id == ID),
+        "the button's id never reached Cellix"
+    );
+    assert!(
+        found.is_empty(),
+        "Chromium installed or kept the package itself: {found:?}"
+    );
 }

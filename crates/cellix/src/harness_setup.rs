@@ -220,6 +220,12 @@ pub fn copy(proposal: &Proposal) -> Proposal {
 /// A role's agent when it names none of its own: the lead's.
 pub const AS_LEAD: &str = "lead";
 
+/// What a person does about an approval record that can't be matched to its folder. Here, not
+/// in `harness_revisions`, which is built only on unix: the harness page says it on every system,
+/// and Windows didn't compile with it there.
+pub(crate) const SET_ASIDE: &str = "`cellix harness set-aside` keeps the old record aside, then approve the \
+                         harness again";
+
 /// The kinds of work a person picks among, as the catalog names them.
 pub const KINDS: [&str; 5] = ["engineering", "ui", "science", "publication", "production"];
 

@@ -1,6 +1,8 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+#[cfg(unix)]
+use std::sync::atomic::AtomicU8;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -161,13 +163,25 @@ fn catch_stops(left: Left) {
         // ends this thread with it.
         crate::wake::poke();
         std::thread::sleep(Duration::from_secs(2));
-        // In case the terminal is still there after all, it gets itself back.
-        let _ = disable_raw_mode();
-        let _ = write!(io::stdout(), "\x1b[?1049l\x1b[?25h");
-        if cellix_term::cursor_styled() {
-            let _ = write!(io::stdout(), "{}", cellix_term::CURSOR_DEFAULT);
+        // A save under way, or what the loop keeps as it ends, isn't cut short: the watch
+        // waits for it, for a few seconds at most, before it touches the terminal or ends
+        // Cellix. Which of the two ends Cellix is claimed once, so the loop never begins to
+        // keep what the watch then cuts short. Where the loop never sees the stop, the watch
+        // claims the end and doesn't wait. Once kept, the loop gives the terminal back
+        // itself, so the watch doesn't do it a second time, and it ends Cellix itself, which
+        // the watch waits a moment more for.
+        let kept = keeping_done(KEEPING);
+        if kept {
+            let _ = waited(&ENDED, KEEPING);
+        } else {
+            // In case the terminal is still there after all, it gets itself back.
+            let _ = disable_raw_mode();
+            let _ = write!(io::stdout(), "\x1b[?1049l\x1b[?25h");
+            if cellix_term::cursor_styled() {
+                let _ = write!(io::stdout(), "{}", cellix_term::CURSOR_DEFAULT);
+            }
+            let _ = io::stdout().flush();
         }
-        let _ = io::stdout().flush();
         if let Ok(left) = left.lock() {
             for path in &left.paths {
                 let _ = std::fs::remove_file(path);
@@ -181,6 +195,77 @@ fn catch_stops(left: Left) {
         cellix_review::end_helpers();
         std::process::exit(0);
     });
+}
+
+/// Set once each workspace has kept what it must, as Cellix ends: a stop's watch waits for it
+/// rather than end Cellix during a save.
+#[cfg(unix)]
+static KEPT: AtomicBool = AtomicBool::new(false);
+
+/// Who ends Cellix after a stop, claimed once: no one yet, the loop, which keeps each
+/// workspace first, or the stop's watch, which doesn't. Two flags left a moment, between the
+/// loop seeing the stop and beginning to keep, where the watch ended Cellix during the keeping
+/// (claude-desk's review of 45627b4c).
+#[cfg(unix)]
+static CLAIM: AtomicU8 = AtomicU8::new(UNCLAIMED);
+#[cfg(unix)]
+const UNCLAIMED: u8 = 0;
+#[cfg(unix)]
+const LOOP_KEEPS: u8 = 1;
+#[cfg(unix)]
+const WATCH_ENDS: u8 = 2;
+
+/// Claims the end for the loop, as soon as it has seen the stop or the quit. Whether it's the
+/// loop's: not where the stop's watch has claimed it, and is ending Cellix.
+#[cfg(unix)]
+fn loop_keeps() -> bool {
+    match CLAIM.compare_exchange(UNCLAIMED, LOOP_KEEPS, Ordering::SeqCst, Ordering::SeqCst) {
+        Ok(_) => true,
+        Err(claimed) => claimed == LOOP_KEEPS,
+    }
+}
+
+/// The stop's watch, its 2 s up: lets a save under way finish, then claims the end, unless
+/// the loop has, and then waits for the loop's keeping; `most` at most for each, so a long
+/// save leaves the keeping its own time. Whether the loop kept what it must.
+#[cfg(unix)]
+fn keeping_done(most: Duration) -> bool {
+    let wait_while = |busy: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + most;
+        while busy() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    wait_while(&crate::durable::saving);
+    let claimed = CLAIM.compare_exchange(UNCLAIMED, WATCH_ENDS, Ordering::SeqCst, Ordering::SeqCst);
+    if claimed.is_ok() {
+        // A save the loop begins from here on is written aside and renamed over the last,
+        // so one cut short leaves what was kept before it.
+        return false;
+    }
+    wait_while(&|| !KEPT.load(Ordering::SeqCst));
+    KEPT.load(Ordering::SeqCst)
+}
+
+/// Set once the loop has given the terminal back, as it ends after keeping what it must.
+#[cfg(unix)]
+static ENDED: AtomicBool = AtomicBool::new(false);
+
+/// How long a stop's watch waits for the loop to keep what it must, and again for it to end.
+#[cfg(unix)]
+const KEEPING: Duration = Duration::from_secs(3);
+
+/// Whether `flag` was set within `most`, looking every 10 ms.
+#[cfg(unix)]
+fn waited(flag: &AtomicBool, most: Duration) -> bool {
+    let deadline = Instant::now() + most;
+    while !flag.load(Ordering::SeqCst) {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    true
 }
 
 /// Set once Cellix has kept what it must and cleared what it leaves, so a closing console
@@ -1792,6 +1877,7 @@ fn desktop_inbox_updates_and_clears_without_repeating_prompts() {
     let mut inbox = DesktopInbox::default();
     let mut bytes = Vec::new();
     let item = Waiting {
+        occurrence: 0,
         key: "secret-key".into(),
         kind: Kind::Permission,
         target: Target::Session("codex".into()),
@@ -2984,22 +3070,45 @@ pub fn run(options: Options) -> io::Result<()> {
                 }
             }
         }
+        // The end is the loop's from here, before a write to a terminal that isn't read can
+        // hold it on its way to keeping each workspace.
+        #[cfg(unix)]
+        let _ = loop_keeps();
+        // A test's stand-in for the loop being slow on its way from the stop to keeping, as
+        // a write to a terminal that isn't read would make it.
+        if let Some(ms) = std::env::var("CELLIX_LEAVE_DELAY_FOR_TEST")
+            .ok()
+            .and_then(|ms| ms.parse().ok())
+        {
+            std::thread::sleep(Duration::from_millis(ms));
+        }
         if spaces.quit && desktop_quit.pending_keep.is_some() {
             desktop_quit.sync(&mut out, &mut spaces)?;
         }
         Ok(())
     })();
-    // After a hang-up there's no terminal to tell, and the rest must still happen.
-    let _ = write!(out, "\x1b]22;default\x1b\\");
-    let _ = out.flush();
-    drop(_session);
-    // What the terminal hasn't taken, and the folder. Nothing's drawn after this.
-    if let Some(files) = &display.files {
-        files.clear();
-    }
-    // Each workspace keeps what it must: comments, tabs and unsaved edits.
+    // Each workspace keeps what it must first: comments, tabs and unsaved edits. Then the
+    // terminal: a write to one that's gone or not read, or a change of its modes from behind
+    // another job, which stops Cellix, comes after them, never before. What a failed keep
+    // says goes out after the terminal is given back, on standard error.
     let mut finished = Ok(());
-    for mut workspace in spaces.list.drain(..) {
+    // Claimed again, as an error can leave the loop before its own claim. Where the stop's
+    // watch has claimed the end, it's ending Cellix with what the last save kept, and keeping
+    // now could be cut half-way: the loop gives it time, and keeps nothing.
+    #[cfg(unix)]
+    let keeps = loop_keeps();
+    #[cfg(not(unix))]
+    let keeps = true;
+    #[cfg(unix)]
+    if !keeps {
+        std::thread::sleep(KEEPING * 2);
+    }
+    let kept = if keeps {
+        std::mem::take(&mut spaces.list)
+    } else {
+        Vec::new()
+    };
+    for mut workspace in kept {
         // Hung up rather than quit: every workspace still here opens again next time.
         if spaces.bar {
             crate::hold::remember_open(workspace.space.root());
@@ -3012,6 +3121,18 @@ pub fn run(options: Options) -> io::Result<()> {
         workspace.space.close_ide();
         drop(workspace.server);
     }
+    #[cfg(unix)]
+    KEPT.store(true, Ordering::SeqCst);
+    // After a hang-up there's no terminal to tell, and the rest must still happen.
+    let _ = write!(out, "\x1b]22;default\x1b\\");
+    let _ = out.flush();
+    drop(_session);
+    // What the terminal hasn't taken, and the folder. Nothing's drawn after this.
+    if let Some(files) = &display.files {
+        files.clear();
+    }
+    #[cfg(unix)]
+    ENDED.store(true, Ordering::SeqCst);
     #[cfg(windows)]
     FINISHED.store(true, Ordering::Relaxed);
     ended.and(finished)

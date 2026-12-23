@@ -123,6 +123,9 @@
     "'onsumer.' left of a line": 2,
     "'onsumer.' right of a line": 2
   },
+  "108-frame-go-to-line": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
+  },
   "108-frame-replace": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
     "'use std::collections::Ve' left of a line": 4
@@ -132,6 +135,12 @@
     "'limit' below a line": 6,
     "'word' above a line": 0,
     "'word' below a line": 6
+  },
+  "108-state-go-to-line": {
+    "'outrun its consumer.' right of a line": 2
+  },
+  "108-state-go-to-line-light": {
+    "'outrun its consumer.' right of a line": 2
   },
   "108-state-replace": {
     "'Self { items: VecDeque::new(), limit }' left of a line": 4,
@@ -323,6 +332,9 @@
     "'ewer' right of a line": 0,
     "'nch of its own, merged back af' right of a line": 2
   },
+  "14-worktree-remove-ask-light": {
+    "'nch of its own, merged back af' right of a line": 2
+  },
   "145-bell-news": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
   },
@@ -334,6 +346,9 @@
   },
   "146-bell-needs-you-light": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 1
+  },
+  "147-settings-foot-one-row": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
   },
   "147-settings-foot-workspaces": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
@@ -451,13 +466,11 @@
     "'☐#6 ! Add the export' left of a line": 6
   },
   "172-todo-delete-ask": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2,
-    "'Read the sort' left of a line": 0,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
     "'☐#6 ! Add the export' left of a line": 6
   },
   "172-todo-delete-ask-light": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1,
-    "'Read the sort' left of a line": 0,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1,
     "'☐#6 ! Add the export' left of a line": 6
   },
   "172-todo-delete-ask-narrow": {
@@ -477,15 +490,6 @@
     "'on papers/scanned-figure.pdf, page 1' right of a line": 2,
     "ink at 576x2400 above a line": 1
   },
-  "175-ports-wide": {
-    "'Stop forwarding' above a line": 3
-  },
-  "175-ports-wide-hover": {
-    "'Stop forwarding' above a line": 3
-  },
-  "175-ports-wide-light": {
-    "'Stop forwarding' above a line": 3
-  },
   "176-review-suggested": {
     "'/// Returned when the queue is full.' left of a line": 0,
     "'/// Returned when the queue is full.' right of a line": 0,
@@ -501,7 +505,31 @@
   },
   "19-dialog": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
-    "'Full> {' right of a line": 2
+    "'ull> {' right of a line": 2
+  },
+  "19-dialog-80x24": {
+    "'▪ Cargo.to' left of a line": 0,
+    "'▪ README.' left of a line": 3
+  },
+  "19-dialog-light": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1,
+    "'ull> {' right of a line": 2
+  },
+  "199-agents-maximized-menu": {
+    "'HA' left of a line": 1,
+    "'STA' left of a line": 0,
+    "'here and finish tasks' right of a line": 1
+  },
+  "199-agents-row-menu": {
+    "'HA' left of a line": 1,
+    "'STA' left of a line": 0
+  },
+  "199-agents-stop-asks": {
+    "'12' left of a line": 4,
+    "'13' left of a line": 4,
+    "'14' left of a line": 5,
+    "'15' left of a line": 4,
+    "'anch of its own, merged back af' right of a line": 2
   },
   "200-compass-side-untracked": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
@@ -781,9 +809,30 @@
   "34-hover-header": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
   },
+  "351-harness-approval-refused-72": {
+    "'led×er' above a line": 5
+  },
+  "353-harness-set-aside-ask-72": {
+    "'led×er' above a line": 5
+  },
+  "360-manage-harness-link-nobody": {
+    "'› HARNESS SETTINGS' below a line": 0
+  },
+  "361-manage-harness-link-menu": {
+    "'› HARNESS SETTINGS' below a line": 0
+  },
+  "362-manage-harness-linked": {
+    "'› HARNESS SETTINGS' below a line": 0
+  },
+  "363-manage-harness-link-two": {
+    "'› HARNESS SETTINGS' below a line": 0
+  },
+  "364-manage-harness-link-open": {
+    "'› HARNESS SETTINGS' below a line": 0
+  },
   "38-hover-dialog": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
-    "'Full> {' right of a line": 2
+    "'ull> {' right of a line": 2
   },
   "40-hover-find": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
@@ -3952,6 +4001,9 @@
     "ink at 1312x448 above a line": 0,
     "ink at 992x832 below a line": 6
   },
+  "desktop-compass-research-linux": {
+    "ink at 1216x800 left of a line": 0
+  },
   "desktop-details": {
     "ink at 1024x928 below a line": 0,
     "ink at 1504x448 right of a line": 3,
@@ -3971,6 +4023,10 @@
   "desktop-launcher": {
     "ink at 864x192 right of a line": 0,
     "ink at 928x256 above a line": 1
+  },
+  "desktop-launcher-linux": {
+    "ink at 864x224 right of a line": 0,
+    "ink at 928x256 above a line": 2
   },
   "desktop-native-dialog": {
     "ink at 1984x192 left of a line": 5
@@ -4008,9 +4064,38 @@
   "desktop-remove": {
     "ink at 1472x448 right of a line": 0
   },
+  "desktop-restart-dark": {
+    "ink at 1024x448 above a line": 2,
+    "ink at 1024x832 below a line": 4,
+    "ink at 1216x448 above a line": 0,
+    "ink at 1216x832 below a line": 4,
+    "ink at 1312x448 above a line": 0,
+    "ink at 992x832 below a line": 4
+  },
   "desktop-restart-hung": {
     "ink at 1280x832 below a line": 0,
     "ink at 1376x832 below a line": 0
+  },
+  "desktop-restart-light": {
+    "ink at 1024x448 above a line": 2,
+    "ink at 1024x832 below a line": 4,
+    "ink at 1216x448 above a line": 0,
+    "ink at 1216x832 below a line": 4,
+    "ink at 1312x448 above a line": 0
+  },
+  "desktop-split-chooser-linux": {
+    "ink at 1280x160 left of a line": 0,
+    "ink at 1280x96 left of a line": 0,
+    "ink at 384x992 above a line": 7
+  },
+  "desktop-split-menu-linux": {
+    "ink at 1280x224 left of a line": 0,
+    "ink at 1440x992 above a line": 6
+  },
+  "desktop-split-menu-on-linux": {
+    "ink at 1280x160 left of a line": 0,
+    "ink at 1280x96 left of a line": 0,
+    "ink at 384x992 above a line": 7
   },
   "font-picker": {
     "ink at 2144x672 below a line": 0,

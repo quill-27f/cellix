@@ -46,14 +46,6 @@ impl PortAction {
             Self::Stop => "Stop forwarding",
         }
     }
-
-    /// What a narrow list says instead.
-    pub fn short(self) -> &'static str {
-        match self {
-            Self::Open => "Open",
-            Self::Stop => "Stop",
-        }
-    }
 }
 
 impl PortRow {
@@ -75,18 +67,28 @@ impl PortRow {
         }
     }
 
-    /// Where it's forwarded, then who listens: what stands after its number.
-    pub fn parts(&self) -> (String, String) {
-        let forward = self
-            .local
-            .map(|local| format!("  \u{2192} localhost:{local}"))
-            .unwrap_or_default();
-        // Who listens; a port nothing listens on says so on a line of its own (`reason`).
-        let who = match &self.listener {
+    /// The address the row's page is at on this computer: where it's forwarded, else the
+    /// port itself (VS Code's Local Address). It is what a press opens.
+    pub fn address(&self) -> String {
+        format!("localhost:{}", self.local.unwrap_or(self.id))
+    }
+
+    /// What stands before the address: an arrow where the port goes somewhere else.
+    pub fn lead(&self) -> &'static str {
+        if self.local.is_some() {
+            "  \u{2192} "
+        } else {
+            "  "
+        }
+    }
+
+    /// Who listens, after the address; a port nothing listens on says so on a line of its own
+    /// (`reason`).
+    pub fn who(&self) -> String {
+        match &self.listener {
             Some(l) => format!("  {} \u{b7} {}", l.command, l.tab),
             None => String::new(),
-        };
-        (forward, who)
+        }
     }
 
     /// Why Open is dimmed, for the quiet line under a row nothing listens behind: it stays in
@@ -102,12 +104,10 @@ impl PortRow {
         1 + u16::from(self.listener.is_none())
     }
 
-    /// The forward with nothing but its port, for a list too narrow for "localhost:": a port is
-    /// never cut, so this is the least a row says of where it goes.
-    pub fn forward_least(&self) -> String {
-        self.local
-            .map(|local| format!("  \u{2192} {local}"))
-            .unwrap_or_default()
+    /// The address with nothing but its port, for a list too narrow for "localhost:": a port
+    /// is never cut, so this is the least a row says of where it goes.
+    pub fn address_least(&self) -> String {
+        self.local.unwrap_or(self.id).to_string()
     }
 }
 
@@ -143,26 +143,37 @@ pub const HEADER_ROWS: u16 = 1;
 /// what they say in the same column.
 const PORT_COLUMN: u16 = 5;
 
-/// Where a row's buttons stand, first to last, and whether they say the short words.
-pub struct PortButtons(pub Vec<(PortAction, Rect)>, pub bool);
+/// Cells a row's Stop takes at its end: a quiet stop square with a cell of air either side.
+const STOP_WIDTH: u16 = 3;
+
+/// Where a row's places that take a press stand, first to last: its address, which opens the
+/// page (VS Code's Ports view makes the address the link), and, where this window forwards
+/// it, the stop square at the row's end that stops forwarding.
+pub struct PortButtons(pub Vec<(PortAction, Rect)>);
 
 impl PortButtons {
-    /// What a button says: the short word where the list is narrow.
-    pub fn say(&self, action: PortAction) -> &'static str {
-        if self.1 {
-            action.short()
-        } else {
-            action.label()
-        }
-    }
-
-    /// The action whose button holds the cell, if one does.
+    /// The action whose place holds the cell, if one does.
     pub fn at(&self, x: u16, y: u16) -> Option<PortAction> {
         self.0
             .iter()
-            .find(|(_, chip)| chip.contains(x, y))
+            .find(|(_, place)| place.contains(x, y))
             .map(|(action, _)| *action)
     }
+}
+
+/// What a row says after its number, as the room allows.
+struct Shown {
+    lead: &'static str,
+    address: String,
+    who: String,
+}
+
+/// A row as laid out: what it says, where it can be pressed, and where its words end.
+struct Placed {
+    shown: Shown,
+    places: PortButtons,
+    /// Where the words stop: before the stop square when there is one.
+    end: u16,
 }
 
 /// The list as a window draws and presses it: the rows, how far they're scrolled, where they
@@ -204,62 +215,74 @@ impl PortsView<'_> {
         slots
     }
 
-    /// The row at `y` and where its buttons stand, the last at the row's end. The number
-    /// always keeps its place: a button that would cover it isn't drawn, the last button
-    /// (Stop forwarding) the last to go. Where the whole words don't fit, the short ones go
-    /// in; where even those would leave too little for the number and where it goes, they
-    /// wait for the pointer, since what a row says outranks what it can do.
-    pub fn buttons_at(&self, y: u16, measure: &dyn Measure) -> Option<(&PortRow, PortButtons)> {
+    /// What the row says in `room` columns: the program and tab go first when it's short, then
+    /// "localhost:". The port is never cut, so what's left of the address is its number.
+    fn shown(row: &PortRow, room: f32, measure: &dyn Measure) -> Shown {
+        let (lead, address, who) = (row.lead(), row.address(), row.who());
+        let font = Font::default();
+        let wide = |text: &str| measure.width(text, font);
+        let forward = wide(lead) + wide(&address);
+        if forward > room {
+            let least = row.address_least();
+            let fits = wide(lead) + wide(&least) <= room;
+            return Shown {
+                lead,
+                address: if fits { least } else { String::new() },
+                who: String::new(),
+            };
+        }
+        // What room is left after the address goes to who listens, if it's enough to read.
+        let left = room - forward;
+        let who = if wide(&who) <= left {
+            who
+        } else if left >= 8.0 {
+            measures::elide(&who, left, measure)
+        } else {
+            String::new()
+        };
+        Shown { lead, address, who }
+    }
+
+    /// The row at `y` laid out: the stop square keeps its place at the end, the address stands after
+    /// the number, and a press on either does what it says.
+    fn place(&self, row: &PortRow, y: u16, measure: &dyn Measure) -> Placed {
         let screen = self.body();
+        let next = screen.x + 2 + PORT_COLUMN;
+        let mut end = screen.right().saturating_sub(2);
+        let mut places = Vec::new();
+        let mut stop = None;
+        if row.local.is_some() {
+            end = end.saturating_sub(STOP_WIDTH);
+            stop = Some(Rect::new(end, y, STOP_WIDTH, 1));
+            end = end.saturating_sub(1);
+        }
+        let room = f32::from(end.saturating_sub(next));
+        let shown = Self::shown(row, room, measure);
+        if !shown.address.is_empty() {
+            let font = Font::default();
+            let from = f32::from(next) + measure.width(shown.lead, font);
+            let to = from + measure.width(&shown.address, font);
+            let x = from.floor() as u16;
+            places.push((
+                PortAction::Open,
+                Rect::new(x, y, (to.ceil() as u16).saturating_sub(x).max(1), 1),
+            ));
+        }
+        if let Some(stop) = stop {
+            places.push((PortAction::Stop, stop));
+        }
+        Placed {
+            shown,
+            places: PortButtons(places),
+            end,
+        }
+    }
+
+    /// The row at `y` and where its places that take a press stand.
+    pub fn buttons_at(&self, y: u16, measure: &dyn Measure) -> Option<(&PortRow, PortButtons)> {
         let (index, _) = self.slots().into_iter().find(|(_, at)| *at == y)?;
         let row = self.rows.get(index)?;
-        let least = screen.x + 2 + PORT_COLUMN + 2;
-        let lay = |short: bool| {
-            let mut right = screen.right().saturating_sub(2);
-            let mut placed = Vec::new();
-            let mut all = true;
-            for action in row.actions().into_iter().rev() {
-                let words = if short {
-                    action.short()
-                } else {
-                    action.label()
-                };
-                let w = measures::button_cells(words, measure).chars().count() as u16;
-                if right.saturating_sub(w) < least {
-                    all = false;
-                    break;
-                }
-                right = right.saturating_sub(w);
-                placed.push((action, Rect::new(right, y, w, 1)));
-                right = right.saturating_sub(2);
-            }
-            placed.reverse();
-            (placed, all)
-        };
-        // The whole words where they and the forward both fit, else the short ones where those
-        // do; where neither leaves the forward room, the buttons wait for the pointer, whole
-        // where they fit the row at all, else short and as many as fit.
-        let forward = row.forward_least();
-        let said = format!("{:<1$}{forward}", row.id, PORT_COLUMN as usize);
-        let leaves_room = |placed: &[(PortAction, Rect)]| {
-            let first = placed.first().map_or(screen.right(), |(_, r)| r.x);
-            let room = f32::from(first.saturating_sub(2).saturating_sub(screen.x + 2));
-            measures::elide(&said, room, measure) == said
-        };
-        let (whole, whole_all) = lay(false);
-        let (short, short_all) = lay(true);
-        let (placed, short) = if whole_all && leaves_room(&whole) {
-            (whole, false)
-        } else if short_all && leaves_room(&short) {
-            (short, true)
-        } else if !self.pointed(y) {
-            (Vec::new(), false)
-        } else if whole_all {
-            (whole, false)
-        } else {
-            (short, true)
-        };
-        Some((row, PortButtons(placed, short)))
+        Some((row, self.place(row, y, measure).places))
     }
 
     /// Whether the pointer is on the row whose first line is `y`, on either of its lines.
@@ -274,10 +297,10 @@ impl PortsView<'_> {
             .is_some_and(|h| Rect::new(self.screen.x, y, self.screen.w, lines).contains(h.0, h.1))
     }
 
-    /// What a press at the cell does: the row's id and the action of the button pressed.
+    /// What a press at the cell does: the row's id and the action of the place pressed.
     pub fn press(&self, x: u16, y: u16, measure: &dyn Measure) -> Option<(u16, PortAction)> {
-        let (row, buttons) = self.buttons_at(y, measure)?;
-        buttons
+        let (row, places) = self.buttons_at(y, measure)?;
+        places
             .at(x, y)
             .filter(|action| row.can(*action))
             .map(|action| (row.id, action))
@@ -314,7 +337,7 @@ impl PortsView<'_> {
             for (line, words) in [
                 "No ports yet.",
                 "Start a dev server in a terminal and it appears here,",
-                "with a button to open it in a browser.",
+                "with its address as a link to open.",
             ]
             .into_iter()
             .enumerate()
@@ -338,14 +361,18 @@ impl PortsView<'_> {
             }
             return;
         }
+        let font = Font::default();
         for (_, y) in self.slots() {
-            let Some((row, buttons)) = self.buttons_at(y, measure) else {
+            let Some(row) = self
+                .slots()
+                .into_iter()
+                .find(|(_, at)| *at == y)
+                .and_then(|(index, _)| self.rows.get(index))
+            else {
                 continue;
             };
-            let end = buttons
-                .0
-                .first()
-                .map_or(screen.right(), |(_, r)| r.x.saturating_sub(2));
+            let placed = self.place(row, y, measure);
+            let end = placed.end;
             let pointed = self.pointed(y);
             if pointed {
                 let pane = self.pane;
@@ -354,6 +381,11 @@ impl PortsView<'_> {
                 let band = measures::band(whole, self.edge, 0.0, measure);
                 grid.panel(band, 12, Some(theme.row_hover), None);
             }
+            let ground = if pointed {
+                theme.row_hover
+            } else {
+                theme.sidebar.bg
+            };
             let words = Style {
                 fg: if pointed {
                     readable(theme.gutter.fg, theme.row_hover, 5.0)
@@ -368,34 +400,46 @@ impl PortsView<'_> {
             };
             grid.label(screen.x + 2, y, &row.id.to_string(), number, end);
             let next = screen.x + 2 + PORT_COLUMN;
-            let (forward, who) = row.parts();
-            let room = f32::from(end.saturating_sub(next));
-            // Where it's forwarded outranks who listens: the program goes first when short.
-            let both = format!("{forward}{who}");
-            // What goes first when the room is short: the program and tab, then "localhost:".
-            // A port number is never cut.
-            let mut said = measures::elide(&both, room, measure);
-            if said != both && !forward.is_empty() {
-                said = if measures::elide(&forward, room, measure) == forward {
-                    forward.clone()
-                } else {
-                    let least = row.forward_least();
-                    if measures::elide(&least, room, measure) == least {
-                        least
-                    } else {
-                        String::new()
-                    }
+            let Shown { lead, address, who } = &placed.shown;
+            let on_link =
+                |action| {
+                    placed.places.0.iter().any(|(a, r)| {
+                        *a == action && self.hover.is_some_and(|h| r.contains(h.0, h.1))
+                    })
                 };
+            // The address is the link where the page can be opened: in the accent, underlined
+            // under the pointer; where nothing listens it is plain words.
+            let link = row.can(PortAction::Open);
+            let address_style = if link {
+                Style {
+                    fg: readable(theme.accent, ground, 4.5),
+                    underline: on_link(PortAction::Open),
+                    ..theme.sidebar
+                }
+            } else {
+                words
+            };
+            let mut x = f32::from(next);
+            let mut cell = next;
+            for (text, style) in [
+                (lead.to_string(), words),
+                (address.clone(), address_style),
+                (who.clone(), words),
+            ] {
+                if text.is_empty() {
+                    continue;
+                }
+                cell = grid.label_at(x, cell, y, &text, style, end, 100);
+                x += measure.width(&text, font);
             }
-            grid.label(next, y, &said, words, end);
-            // Why Open is dimmed, on the line under, standing where the forward's address does
-            // (the arrow and a space come before it), so it reads as the row's own.
+            // Why the page can't be opened, on the line under, standing where the address does
+            // (after its lead, the arrow and a space), so it reads as the row's own. Measured:
+            // with pictures the arrow and its spaces are not four cells wide, and four cells in
+            // stood 27 px past "localhost" (0.39's release fix).
             if let Some(reason) = row.reason()
                 && y + 1 < screen.bottom()
             {
-                // Where its words stand is measured: with pictures the arrow and its spaces are
-                // not four cells wide, and four cells in stood 27 px past "localhost".
-                let at = f32::from(next) + measure.width("  \u{2192} ", Font::default());
+                let at = f32::from(next) + measure.width(lead, font);
                 grid.label_at(
                     at,
                     at.floor() as u16,
@@ -406,54 +450,61 @@ impl PortsView<'_> {
                     100,
                 );
             }
-            for &(action, chip) in &buttons.0 {
-                self.draw_button(
-                    grid,
-                    theme,
-                    measure,
-                    chip,
-                    buttons.say(action),
-                    row.can(action),
-                );
+            if let Some((_, stop)) = placed.places.0.iter().find(|(a, _)| *a == PortAction::Stop) {
+                self.draw_stop(grid, theme, measure, *stop, on_link(PortAction::Stop));
             }
         }
     }
 
-    /// A quiet button at the end of a row, lighter under the pointer, as Problems' Ask Agent.
-    fn draw_button(
+    /// The quiet stop square at a forwarded row's end, lighter under the pointer: it stops forwarding.
+    fn draw_stop(
         &self,
         grid: &mut Grid,
         theme: &Theme,
         measure: &dyn Measure,
-        chip: Rect,
-        words: &str,
-        enabled: bool,
+        place: Rect,
+        on_it: bool,
     ) {
-        let quiet = theme.quiet_button(theme.row_hover);
-        let on_it = enabled && self.hover.is_some_and(|h| chip.contains(h.0, h.1));
-        let fill = if on_it {
-            theme.quiet_button(quiet)
-        } else {
-            quiet
-        };
-        let cells = measures::button_cells(words, measure);
+        let fill = theme.quiet_button(theme.row_hover);
+        // Dimmer than the words at rest, so it recedes, yet 3:1 against the pane as a control
+        // needs (it was 2.99:1 in the light theme), and in the text's colour under the pointer.
+        // A stop square, not a ×: the pane's own tab close is a × (the ui-expert's review of
+        // #156).
         let style = Style {
-            // A button that does nothing now is dimmed; the row says why.
-            fg: if enabled {
+            fg: if on_it {
                 theme.text.fg
             } else {
-                theme.gutter.fg
+                readable(
+                    crate::theme::mix(theme.gutter.fg, theme.sidebar.bg, 0.3),
+                    theme.sidebar.bg,
+                    3.0,
+                )
             },
-            bg: if measure.in_cells() {
-                fill
-            } else {
-                theme.sidebar.bg
-            },
+            bg: if on_it { fill } else { theme.sidebar.bg },
             ..theme.sidebar
         };
-        let from = grid.painted_so_far();
-        grid.row_button((chip.x, chip.y), &cells, words, fill, style);
-        grid.lift_since(from, measures::row_button_foot_lift(measure));
+        if on_it && !measure.in_cells() {
+            let chip = cellix_render::Bounds::cells(
+                f32::from(place.x),
+                f32::from(place.y) + 0.1,
+                f32::from(place.w),
+                0.8,
+            );
+            grid.panel(chip, 22, Some(fill), None);
+        }
+        // In the middle of its box: an icon stands two columns wide from `GLYPH_LEAD` before
+        // where it's put (it stood 5 px right of the middle). On the cell tier, the middle cell.
+        let middle = f32::from(place.x) + f32::from(place.w) / 2.0;
+        grid.glyph_in(
+            (
+                middle - 1.0 + cellix_render::GLYPH_LEAD,
+                place.x + place.w / 2,
+            ),
+            place.y,
+            (cellix_render::Icon::Stop, style.fg),
+            "\u{25a0}",
+            style,
+        );
     }
 }
 
@@ -482,7 +533,7 @@ mod tests {
         assert_eq!(rows[2].listener, None);
         assert_eq!(rows[0].actions(), [PortAction::Open]);
         assert_eq!(rows[1].actions(), [PortAction::Open, PortAction::Stop]);
-        assert_eq!(rows[2].parts().1, "", "the reason has a line of its own");
+        assert_eq!(rows[2].who(), "", "the reason has a line of its own");
         assert_eq!(
             rows[2].reason(),
             Some("nothing listens on 8080 yet".to_string())

@@ -43,6 +43,7 @@ struct State {
     matches: u32,
     ordinal: u32,
     download: String,
+    install: String,
     popup: bool,
     closed: bool,
     cleared: bool,
@@ -268,11 +269,45 @@ impl Browser {
         self.ssh.as_mut().and_then(forward::Tunnel::stop_error)
     }
 
+    /// The forward for a page's address as the browser's own navigation asks for it.
+    #[cfg(all(test, unix, feature = "cli-smoke"))]
+    pub(crate) fn forward_for_test(&mut self, address: &str) -> Result<Option<String>, String> {
+        self.ssh.as_mut().expect("a tunnel").poll(address)
+    }
+
     pub fn uses_ssh(&self) -> bool {
         self.ssh.is_some()
     }
 
     pub fn attach_ssh(&mut self, command: &mut std::process::Command) {
+        let args: Vec<_> = command.get_args().collect();
+        let destination = args
+            .get(args.len().saturating_sub(2))
+            .copied()
+            .unwrap_or_default()
+            .to_owned();
+        let label = destination
+            .to_string_lossy()
+            .rsplit('@')
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+        self.attach_to(&destination, &label, || forward::Tunnel::attach(command));
+    }
+
+    /// A workspace reached over its Vitrine console alone: its forwards are served through the
+    /// console's door (#179), with cookies kept apart per machine as over SSH.
+    pub fn attach_console(&mut self, machine: &str, door: crate::door::Door) {
+        let destination = std::ffi::OsString::from(format!("vitrine-console:{machine}"));
+        self.attach_to(&destination, machine, || forward::Tunnel::console(door));
+    }
+
+    fn attach_to(
+        &mut self,
+        destination: &std::ffi::OsStr,
+        label: &str,
+        tunnel: impl FnOnce() -> forward::Tunnel,
+    ) {
         self.detach_profile();
         // Old loopback listeners belonged to the previous SSH process.
         // Never reuse its history against some other Mac service.
@@ -289,11 +324,6 @@ impl Browser {
         }
         // Keep localhost cookies from different machines in separate stores.
         use sha2::{Digest, Sha256};
-        let args: Vec<_> = command.get_args().collect();
-        let destination = args
-            .get(args.len().saturating_sub(2))
-            .copied()
-            .unwrap_or_default();
         let hash = format!("{:x}", Sha256::digest(destination.as_encoded_bytes()));
         self.profile = format!(
             "{}-{}-4{}-8{}-{}",
@@ -303,9 +333,8 @@ impl Browser {
             &hash[17..20],
             &hash[20..32]
         );
-        let machine = destination.to_string_lossy();
-        self.use_remote_profile(machine.rsplit('@').next().unwrap_or(&machine));
-        self.ssh = Some(forward::Tunnel::attach(command));
+        self.use_remote_profile(label);
+        self.ssh = Some(tunnel());
     }
 
     fn use_remote_profile(&mut self, machine: &str) {
@@ -596,6 +625,12 @@ impl Browser {
             self.navigate(&web);
         }
         let mut state = web.read();
+        // The store page's own install button: its package was cancelled in page.mm, and the
+        // person gets Cellix's review of that extension, as for Install.
+        if !state.install.is_empty() && self.profile.is_empty() {
+            self.extensions.review_from_page(&state.install);
+            self.extensions.open = true;
+        }
         // An auth popup belongs to the engine that owns its opener,
         // even if an extension was added while the page was open.
         self.actions = state.native_actions;
@@ -1088,12 +1123,16 @@ pub(crate) mod tests {
                 .write_all(&fake::bytes(&[fake::frame(&fake::grid("code"), 1)]))
                 .unwrap();
             fake::until(&mut view, &ctx, |v, _| !v.stale());
-            let mut next = || {
+            // What it said of being covered (#185) is not this test's.
+            let mut next = || loop {
                 let cellix_wire::Incoming::Msg(bytes) = cellix_wire::read(&mut server).unwrap()
                 else {
                     panic!("expected a message")
                 };
-                cellix_wire::decode::<ClientMsg>(&bytes).unwrap()
+                match cellix_wire::decode::<ClientMsg>(&bytes).unwrap() {
+                    ClientMsg::Covered(_) => {}
+                    msg => break msg,
+                }
             };
             assert!(matches!(next(),ClientMsg::Hello(hello) if hello.caps.browser));
             if generation == 1 {

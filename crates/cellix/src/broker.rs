@@ -313,10 +313,12 @@ mod desk {
                 };
                 if let Ok(mut session) = Session::watch(&name, held) {
                     session.tabbed = job.member.as_ref().is_none_or(|m| m.parent.is_none());
-                    session.member = job.member;
+                    session.member = crate::hold::member_of(&socket, &job);
                     self.sessions.push(session);
                 }
             }
+            // A role a window linked, or one Team opened, is kept beside its host (#198).
+            crate::team_core::reread_roles(&mut self.sessions);
         }
 
         fn poll(&mut self) {
@@ -357,6 +359,8 @@ mod desk {
                         lines,
                         transcript: session.transcript.as_ref().map(|(_, p)| p.clone()),
                         exited: true,
+                        ended: session.seen_to_end(),
+                        key: Some(session.tab_key()),
                     });
                 }
             }
@@ -446,6 +450,8 @@ mod desk {
                 tab: None,
                 place: None,
                 env: vec![format!("CELLIX_HARNESS_REVISION={revision}")],
+                role: None,
+                note: None,
             };
             if let Err(e) = transition(&self.root, revision, token, State::Checking, State::Opening)
             {
@@ -545,6 +551,11 @@ mod desk {
                 parent: start.parent.clone(),
                 outlive: start.outlive,
                 away: None,
+                role: start.role.clone(),
+                parent_key: (start.parent.as_deref())
+                    .and_then(|parent| crate::team_core::member_index(&self.sessions, parent))
+                    .map(|index| self.sessions[index].tab_key()),
+                formerly: Vec::new(),
             };
             let job = Job {
                 name: display.clone(),

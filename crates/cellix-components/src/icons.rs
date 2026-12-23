@@ -96,6 +96,7 @@ pub fn fallback(icon: Icon) -> &'static str {
         Icon::MarkQuestion => "?",
         Icon::MarkFailed => "✗",
         Icon::MarkDone => "✓",
+        Icon::Ports => "⏚",
         Icon::Picture => "▣",
         Icon::Rule => "─",
         Icon::Comment => "◆",

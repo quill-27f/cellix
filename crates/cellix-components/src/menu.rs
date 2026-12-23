@@ -115,7 +115,7 @@ impl<A: Choice> Item<A> {
     }
 
     /// A heading over the rows after it.
-    pub fn heading(label: &'static str) -> Self {
+    pub fn heading(label: impl Into<Cow<'static, str>>) -> Self {
         Self {
             heading: true,
             action: None,
@@ -232,6 +232,9 @@ pub struct Menu<A> {
     /// the pointer, so nothing under it is lit by it: the app's own place for the pointer is
     /// cleared while one is open, and the menu keeps this one for itself.
     pub pointer: Option<(u16, f32)>,
+    /// Whether the app has looked at the words it stands over and moved it clear of them, once
+    /// it was placed (`App::settle_menu`).
+    pub settled: bool,
 }
 
 impl<A: Choice> Menu<A> {
@@ -298,6 +301,7 @@ impl<A: Choice> Menu<A> {
             open: None,
             from: None,
             pointer: None,
+            settled: false,
         };
         menu.subs = (0..menu.items.len())
             .map(|row| menu.place_submenu(row, measure, screen))
@@ -591,7 +595,8 @@ impl<A: Choice> Menu<A> {
         }
     }
 
-    fn width(items: &[Item<A>], measure: &dyn Measure) -> u16 {
+    /// How wide a menu of `items` stands, so one can be placed by its right edge.
+    pub fn width(items: &[Item<A>], measure: &dyn Measure) -> u16 {
         let plain = Font::default();
         let small = Font {
             size: KEYS_SIZE,

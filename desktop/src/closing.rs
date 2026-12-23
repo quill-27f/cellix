@@ -997,6 +997,71 @@ fn desktop_stops_only_what_its_question_named() {
     app.back();
 }
 
+/// Closing a workspace, or a machine's, names what its Stop ends as quitting does, each
+/// agent and job by name under its workspace, and says where nothing runs (#151).
+#[test]
+#[cfg(unix)]
+fn closing_a_workspace_or_a_machine_names_what_runs() {
+    use cellix_wire::{QuitState, Summary};
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    for (name, ends) in [
+        (
+            "orchard",
+            vec!["claude-1", "npm run watch:integration-tests"],
+        ),
+        ("meadow", vec![]),
+    ] {
+        let summary = Summary {
+            quit: QuitState {
+                has_jobs: !ends.is_empty(),
+                ends: ends.into_iter().map(String::from).collect(),
+                stop: Some(format!("t-{name}")),
+                ..QuitState::default()
+            },
+            ..Summary::default()
+        };
+        let mut workspace = shell_tab(dir.path(), name);
+        workspace.entry.kind = Kind::Local;
+        workspace.client.pretend_workspace(&summary);
+        app.tabs.push(workspace);
+    }
+    app.select(0);
+    let asked = |app: &mut Desktop, scope| {
+        app.ask_close(scope);
+        crate::tests::frame(app, &ctx, None);
+        let text = crate::tests::frame(app, &ctx, None);
+        app.back();
+        // The dialog alone, from its title: the sidebar beside it lists every workspace.
+        let start = (text.find("Close workspace?"))
+            .or_else(|| text.find("Close machine workspaces?"))
+            .unwrap_or_else(|| panic!("no close question: {text}"));
+        text[start..].to_string()
+    };
+
+    let workspace = asked(&mut app, Scope::Workspace);
+    assert!(workspace.contains("Close workspace?"), "{workspace}");
+    assert!(
+        workspace.contains("Stop and Close ends")
+            && workspace.contains("claude-1")
+            && workspace.contains("npm run watch:integration-tests"),
+        "{workspace}"
+    );
+    assert!(!workspace.contains("meadow"), "only its own: {workspace}");
+
+    let machine = asked(&mut app, Scope::Machine);
+    assert!(machine.contains("Close machine workspaces?"), "{machine}");
+    assert!(
+        machine.contains("claude-1") && machine.contains("npm run watch:integration-tests"),
+        "{machine}"
+    );
+    assert!(
+        machine.contains("nothing running"),
+        "the other said: {machine}"
+    );
+}
+
 /// The system's quit never stops what a workspace named without keeping it: a prompt shell
 /// with no host, no job running and nothing to keep it, is listed by Stop, so the quit asks a
 /// person and tells the system no. A workspace with nothing named, as a plain terminal, ends

@@ -48,6 +48,8 @@ PALETTE_UP = "Type to search"
 # A place named by what the screen says there: term.py finds it, so a step still lands when
 # the layout moves. [words, columns right of their first letter, rows down, which row].
 ON = lambda words, right=1, down=0, which=0: [[words, right, down, which]]
+# The branch on Source Control's heading: the second branch mark, after the activity bar's.
+BRANCH_ON_HEADING = ON("⎇", 2, 0, 1)
 # In the bar at the foot, where words can be on a row over it too: the last row that says them.
 FOOT = lambda words, right=1: ON(words, right, 0, -1)
 # Settings' button on the bar at the foot, which the screen's text has as a gear.
@@ -116,6 +118,9 @@ EXPECT = {
     "108-state-layout-delete": "Delete the layout Review day?",
     "108-state-layout-delete-light": "Delete the layout Review day?",
     "108-frame-layout-delete": "Delete the layout Review day?",
+    "108-state-go-to-line": "Go to line",
+    "108-state-go-to-line-light": "Go to line",
+    "108-frame-go-to-line": "Go to line",
     "108-frame-layout-changed": "changed since they were drawn",
     "108-state-replace": " of ",
     "108-state-replace-light": " of ",
@@ -196,6 +201,8 @@ EXPECT = {
     "17-settings-integrations": "Connect agents and your terminal",
     "18-settings-keyboard": "command's keys",
     "19-dialog": "Save changes",
+    "19-dialog-80x24": "Save changes",
+    "19-dialog-light": "Save changes",
     "25-light-open-file": "queue.rs",
     "26-light-settings": "Changes apply",
     "30-hover-menu": "Rename Symbol",
@@ -315,7 +322,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 650 if CELLS else 666
+SCENES_IN_ALL = 686 if CELLS else 702
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1062,11 +1069,12 @@ def workspaces(scratch):
     # passed.
     # Every later scene here stands on what these three leave, and they run for any of them.
     group = ["145-bell-news", "145-bell-news-light", "100-workspaces", "146-bell-needs-you",
-             "146-bell-needs-you-light", "105-new-workspace-hover", "106-folder-finder", "107-folder-path",
+             "146-bell-needs-you-light", "146-state-bell-needs-you", "146-state-bell-needs-you-light",
+             "105-new-workspace-hover", "106-folder-finder", "107-folder-path",
              "107-folder-create", "107-folder-create-light", "107-folder-cant",
              "101-workspace-hover", "140-notifications", "141-notifications-hover",
              "142-notifications-filter", "143-workspaces", "143-workspaces-light", "144-workspaces-narrow",
-             "147-settings-foot-workspaces", "147-settings-foot-two-rows",
+             "147-settings-foot-workspaces", "147-settings-foot-two-rows", "147-settings-foot-one-row",
              "102-stopped-card", "103-running-here", "104-logout-card"]
     # Notes had a terminal when the machine went down.
     shoot("w0-notes", [*terminal, ["keys", "echo building the index\r"], ["wait", 0.5]],
@@ -1101,6 +1109,12 @@ def workspaces(scratch):
     shoot("100-workspaces", told, CODE_FILE, size="150x44", **space)
     shoot("146-bell-needs-you", told, CODE_FILE, size="150x44", **space)
     shoot("146-bell-needs-you-light", told, CODE_FILE, size="150x44", background="eff1f5", **space)
+    # The same in a window on the state route, whose foot is drawn by the frame's code: the
+    # branch, Workspaces, the bell red with the ask, Settings and Quit (#153).
+    on_state = {"env": {**space["env"], "CELLIX_STATE": "on"}}
+    shoot("146-state-bell-needs-you", told, CODE_FILE, size="150x44", **on_state)
+    shoot("146-state-bell-needs-you-light", told, CODE_FILE, size="150x44", background="eff1f5",
+          **on_state)
     # New Workspace stands after the four tiles. Where the tiles lead the status bar's row it's
     # a + alone, its words in its tip, so it's found by the + with a space after it: the
     # words were looked for, and the scenes never reached it.
@@ -1147,6 +1161,9 @@ def workspaces(scratch):
     gear = [*told, ["move", *FOOT(SETTINGS_MARK, 0)], ["wait", 0.6]]
     shoot("147-settings-foot-workspaces", gear, CODE_FILE, size="170x44", **space)
     shoot("147-settings-foot-two-rows", gear, CODE_FILE, size="100x40", **space)
+    # Wide enough that the tiles share the status bar's row: a foot of one row, with the lit
+    # chip at its right end, which stands 6 px clear of the window's foot (#190, after #159).
+    shoot("147-settings-foot-one-row", gear, CODE_FILE, size="240x44", **space)
     # Its tile brings back what stopped, with what it last showed.
     # Click the stopped tile directly. Repeated PageDown lands in a live
     # shell when focus follows the first switch.
@@ -1385,8 +1402,10 @@ def install_card(scratch):
         long_host = [*access_prompt(
             "https://preview-4821.feature-branch.staging.orchard-example.internal.example:8443/"),
             ["resize", 64, 40], ["wait", 0.6], ["until", "Allow browser access?"]]
-        connecting = [*asking, ["click", ["Allow once", 4, -0.5, -1]], ["gone", "Allow browser access?"]]
-        takeover = [*connecting, ["click", ["Connecting"]], ["until", "You control this page"]]
+        connecting = [*asking, ["click", ["Allow once", 4, 0, -1, True]], ["gone", "Allow browser access?"]]
+        # The status's action is a chip of its own that takes the press, its words none,
+        # painted sooner than its cells: found where it's painted (#190).
+        takeover = [*connecting, ["click", ["Cancel", 1, 0, -1, True]], ["until", "You control this page"]]
         shoot("browser-site-approval-narrow", long_host, "notes.txt", size="170x44", cwd=browser,
               env={"PATH": tools + ":/usr/bin:/bin"}, expect="Allow browser access?")
         for name, steps, words, background in [
@@ -1396,7 +1415,7 @@ def install_card(scratch):
             ("browser-site-approval-light", asking, "https://orchard.example", "eff1f5"),
             ("browser-connecting", connecting, "Connecting to the browser", DARK),
             ("browser-takeover", takeover, "Site access", DARK),
-            ("browser-resume", [*takeover, ["click", ["You control"]]], "Let agent drive", DARK),
+            ("browser-resume", [*takeover, ["click", ["Site access", 1, 0, -1, True]]], "Let agent drive", DARK),
         ]:
             shoot(name, steps, "notes.txt", size="170x44", cwd=browser,
                   env={"PATH": tools + ":/usr/bin:/bin"}, expect=words, background=background)
@@ -1817,6 +1836,7 @@ def acp_scenes(scratch):
     program = tools / "fake-acp"
     program.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} -I {shlex.quote(fake)}\n")
     program.chmod(0o755)
+
     kept["agents"] = [{"name": "Fake ACP", "command": "fake-acp", "like": "acp"}]
     with open(settings, "w") as f:
         json.dump(kept, f)
@@ -1831,7 +1851,7 @@ def acp_scenes(scratch):
         ("253-acp-turn-cells", asked, {"env": {**env, "CELLIX_TIER": "cells"}}),
         ("253-acp-working", [*start, ["keys", "a slow one\r"], ["until", "Think for a long"],
                              ["wait", 0.4]], {}),
-        ("253-acp-asking", [*start, ["keys", "please edit it\r"], ["until", "wants to"],
+        ("253-acp-asking", [*start, ["keys", "please edit it\r"], ["until", "asks to edit"],
                             ["wait", 0.4]], {}),
         ("253-acp-context", [*start, ["click", ["+ File"]], ["until", "queue.rs ×"], ["wait", 0.4]], {}),
         ("253-acp-review", [*start, ["keys", "please edit it\r"], ["until", "Always Allow"],
@@ -1839,15 +1859,91 @@ def acp_scenes(scratch):
         ("253-acp-ended", [*start, ["keys", "die\r"], ["until", "Start Again"], ["wait", 0.4]], {}),
         ("253-acp-narrow", asked, {"size": "96x40"}),
     ]
+    # #185: a card asking to run a command shows what will run, and Allow waits until every row
+    # of it was read. The stand-in's plan, in the folder, makes its ask a command.
+    def command(title, lines):
+        return {"call": {"kind": "execute", "title": title, "locations": [],
+                         "rawInput": {"command": "\n".join(lines)}}}
+    setup = [f"./scripts/setup.sh --step {n:02}" for n in range(1, 21)]
+    run = [*start, ["keys", "please edit it\r"], ["until", "asks to run a command"]]
+    scenes += [
+        ("254-acp-command-short", [*run, ["wait", 1.2]],
+         {"plan": command("cargo test -p cellix --lib", ["cargo test -p cellix --lib"])}),
+        ("254-acp-command-claim", [*run, ["wait", 1.2]],
+         {"plan": command("Run the cleanup", ["make clean; rm -rf ~"])}),
+        ("254-acp-command-claim-light", [*run, ["wait", 1.2]],
+         {"plan": command("Run the cleanup", ["make clean; rm -rf ~"]), "background": "eff1f5"}),
+        ("254-acp-command-long", [*run, ["until", "Show all"], ["wait", 1.2]],
+         {"plan": command("Run the setup script", setup)}),
+        ("254-acp-command-long-open", [*run, ["until", "Show all"], ["click", ["Show all"]],
+                                       ["until", "Show less"], ["wait", 1.2]],
+         {"plan": command("Run the setup script", setup)}),
+        # claude-1: the long card shut and opened in light, and at 80 columns.
+        ("254-acp-command-long-light", [*run, ["until", "Show all"], ["wait", 1.2]],
+         {"plan": command("Run the setup script", setup), "background": "eff1f5"}),
+        ("254-acp-command-long-open-light", [*run, ["until", "Show all"], ["click", ["Show all"]],
+                                             ["until", "Show less"], ["wait", 1.2]],
+         {"plan": command("Run the setup script", setup), "background": "eff1f5"}),
+        ("254-acp-command-long-80", [*run, ["until", "Show all"], ["wait", 1.2]],
+         {"plan": command("Run the setup script", setup), "size": "80x44"}),
+        ("254-acp-command-long-open-80", [*run, ["until", "Show all"], ["click", ["Show all"]],
+                                          ["until", "Show less"], ["wait", 1.2]],
+         {"plan": command("Run the setup script", setup), "size": "80x44"}),
+        ("254-acp-command-fields", [*run, ["wait", 1.2]],
+         {"plan": {"call": {"kind": "execute", "title": "Build it", "locations": [],
+                            "rawInput": {"command": "cargo build", "args": ["--release", "-p", "cellix"],
+                                         "cwd": "/tmp/build  here", "timeout": 600,
+                                         "env": {"RUSTFLAGS": "-D warnings"}}}}}),
+    ]
     for name, steps, extra in scenes:
         # Allow really edits the file. Other scenes expect the original sample.
         page = Path(ROOT, PAGE_FILE)
         original = page.read_bytes() if name == "253-acp-review" else None
+        # A plan is given to the fake in FAKE_ACP_PLAN: a file in the project would stand in
+        # the pictures' Explorer.
+        shown = dict(extra.get("env", env))
+        if "plan" in extra:
+            shown["FAKE_ACP_PLAN"] = json.dumps(extra["plan"])
         try:
             shoot(name, steps, CODE_FILE, size=extra.get("size", "150x44"),
-                  env=extra.get("env", env), background=extra.get("background", DARK))
+                  env=shown, background=extra.get("background", DARK))
         finally:
             if original is not None and page.read_bytes() != original:
+                page.write_bytes(original)
+    # What it asks, as a row of Notifications answers it in 0.40 (#172, the row's Allow
+    # switched off): Deny and Go to Tab only, for a short command, one too long for the row and
+    # an edit alike, with no gap where Allow was, its badge saying ASKS and its second line
+    # where Allow is, "Allow it on its card"; and Deny pressed before its button has
+    # stood, which does nothing and says so in the title, the layer's fixed part. The plan goes
+    # in the environment: a file in the project would show in the Explorer.
+    def plan(call):
+        return {**env, "FAKE_ACP_PLAN": json.dumps({"call": {"locations": [], **call}})}
+    command_call = {"kind": "execute", "title": "Run the cleanup",
+                    "rawInput": {"command": "make clean"}}
+    long_call = {"kind": "execute", "title": "Run the release build",
+                 "rawInput": {"command": "cargo build --release --workspace --all-features "
+                              "--target aarch64-apple-darwin --target-dir /tmp/cellix-release "
+                              "&& strip target/release/cellix && tar czf cellix.tar.gz "
+                              "target/release/cellix && shasum -a 256 cellix.tar.gz"}}
+    row = [*start, ["keys", "please edit it\r"], ["until", "Always Allow"], ["wait", 0.4],
+           ["click", *FOOT("◬", 0)], ["until", "NEEDS YOU"], ["move", *ON("Fake ACP")],
+           ["wait", 1.2]]
+    for name, call, steps, expect, background in [
+        ("172-row-command", command_call, row, "Allow it on its card", DARK),
+        ("172-row-long-light", long_call, row, "Deny", "eff1f5"),
+        ("172-row-edit", None, row, "Deny", DARK),
+        ("172-row-too-soon-light", command_call,
+         [*row[:-1], ["click", *ON("Deny")], ["until", "Nothing was done"], ["wait", 0.4]],
+         "Nothing was done", "eff1f5"),
+    ]:
+        # Kept as it was, whatever a press did.
+        page = Path(ROOT, PAGE_FILE)
+        original = page.read_bytes()
+        try:
+            shoot(name, steps, CODE_FILE, size="150x44", env=plan(call) if call else env,
+                  background=background, expect=expect)
+        finally:
+            if page.read_bytes() != original:
                 page.write_bytes(original)
     # Its Edit in Settings › Integrations: the dialog with ACP agent picked, and what that means.
     edit = [*command("Open Settings", F1), ["until", "Changes apply"], ["click", ["Integrations"]],
@@ -2259,16 +2355,16 @@ def team_scenes(scratch):
                                  ["until", "wants to start"], ["wait", 0.6]], {}),
         ("171-agent-started", allowed, {}),
         ("172-agents-helper", [*allowed, *LIST_AGENTS, ["until", "reviewer"], ["wait", 0.6]], {}),
-        ("173-peek", [*allowed, *LIST_AGENTS, ["until", "reviewer"], ["click", *ON("reviewer")], ["until", "Keep as Tab"], ["wait", 0.8]], {}),
-        ("173-peek-light", [*allowed, *LIST_AGENTS, ["until", "reviewer"], ["click", *ON("reviewer")], ["until", "Keep as Tab"], ["wait", 0.8]], {"background": "eff1f5"}),
-        ("173-peek-narrow", [*allowed, *LIST_AGENTS, ["until", "reviewer"], ["click", *ON("reviewer")], ["until", "Keep as Tab"], ["wait", 0.8]], {"size": "100x40"}),
+        ("173-peek", [*allowed, *LIST_AGENTS, ["until", "reviewer"], ["click", *ON("reviewer")], ["until", "Open in Tab"], ["wait", 0.8]], {}),
+        ("173-peek-light", [*allowed, *LIST_AGENTS, ["until", "reviewer"], ["click", *ON("reviewer")], ["until", "Open in Tab"], ["wait", 0.8]], {"background": "eff1f5"}),
+        ("173-peek-narrow", [*allowed, *LIST_AGENTS, ["until", "reviewer"], ["click", *ON("reviewer")], ["until", "Open in Tab"], ["wait", 0.8]], {"size": "100x40"}),
         # Ctrl+click on the helper's name in the lead's own words opens it the same way.
-        ("174-name-peek", [*allowed, ["until", "Asked reviewer"], ["ctrl", *ON("Asked reviewer", 7)], ["until", "Keep as Tab"], ["wait", 0.8]], {}),
+        ("174-name-peek", [*allowed, ["until", "Asked reviewer"], ["ctrl", *ON("Asked reviewer", 7)], ["until", "Open in Tab"], ["wait", 0.8]], {}),
         # The agents layout's list keeps the helper right under its agent, and a press on it
         # shows it over the panes, where nothing drew it (to-do #128).
         ("175-layout-helper", [*allowed, *command("Layout: Agents", F1), ["until", "reviewer"], ["wait", 0.8]], {"size": "180x44"}),
         # The list's row, the last that says it: the lead's own words say "reviewer" first.
-        ("176-layout-peek", [*allowed, *command("Layout: Agents", F1), ["until", "reviewer"], ["click", *ON("reviewer", 1, 0, -1)], ["until", "Keep as Tab"], ["wait", 0.8]], {"size": "180x44"}),
+        ("176-layout-peek", [*allowed, *command("Layout: Agents", F1), ["until", "reviewer"], ["click", *ON("reviewer", 1, 0, -1)], ["until", "Open in Tab"], ["wait", 0.8]], {"size": "180x44"}),
     ]
     # The broker socket is keyed by workspace path under TMPDIR. Separate
     # caches alone cannot keep a previous scene's helper out of this one.
@@ -3294,6 +3390,8 @@ def compass_scenes(scratch):
              "332-manage-harness-reported", "333-manage-harness-reported-72",
              "334-manage-harness-pace", "335-manage-harness-pace-72",
              "310-plan-steps-fan-out", "311-manage-harness-plan-steps", "312-manage-harness-assign-team",
+             "360-manage-harness-link-nobody", "361-manage-harness-link-menu", "362-manage-harness-linked",
+             "363-manage-harness-link-two", "364-manage-harness-link-open",
              "235-compass-brief-engineering", "236-compass-brief-science", "237-compass-brief-narrow",
              *SUMMARY_SCENES,
              "250-compass-configured-architecture", "251-compass-configured-architecture-cells",
@@ -3508,7 +3606,9 @@ def compass_scenes(scratch):
                                               "332-manage-harness-reported", "333-manage-harness-reported-72",
                                               "334-manage-harness-pace", "335-manage-harness-pace-72",
                                               "310-plan-steps-fan-out", "311-manage-harness-plan-steps",
-                                              "312-manage-harness-assign-team"}:
+                                              "312-manage-harness-assign-team",
+                                              "360-manage-harness-link-nobody", "361-manage-harness-link-menu", "362-manage-harness-linked",
+                                              "363-manage-harness-link-two", "364-manage-harness-link-open"}:
         approved_brief_scene(scratch, brief)
     if not only or "236-compass-brief-science" in only.split(","):
         science_brief_scene(scratch, brief)
@@ -3690,6 +3790,7 @@ def approved_brief_scene(scratch, brief):
            ["until", "Step 1 · Tester tab"], ["wait", 0.4]],
           cwd=root, size="150x44", env={"PATH": f"{idle}:{os.environ['PATH']}"},
           expect="started together")
+    role_link_scenes(scratch)
     # Start the lead with a Codex that can't say how it's signed in: the lead doesn't start,
     # and Now says so, with why, Retry and the other agent to start it in.
     failing = f"{scratch}/lead-fails-bin"
@@ -3753,6 +3854,88 @@ def approved_brief_scene(scratch, brief):
               cwd=root, size=size, expect="Give to")
 
 
+def role_link_scenes(scratch):
+    """Team's Link an agent… (#198), on a project whose approved harness has a Reviewer of its
+    own (only the harness's roles can be linked): a role nobody is while an agent here has no
+    role; its menu, the agent under the press; linked, by its tab, with Unlink and Open; two
+    agents of one role; and Open showing the linked agent. The agents are stand-ins that only
+    sleep; the lead isn't running, so only the person's own Claude Code tabs are listed."""
+    import pty
+    import threading
+    root = f"{scratch}/orders"
+    os.makedirs(f"{root}/.cellix", exist_ok=True)
+    with open(f"{root}/README.md", "w") as f:
+        f.write("# Orders\n\nTotals for each order.\n")
+    cli = [os.path.abspath(binary), "harness"]
+    home = {**os.environ, "HOME": HOME}
+    with open(f"{root}/.cellix/harness.json", "wb") as target:
+        subprocess.run([*cli, "preview", "--objective", "Correct the order totals",
+                        "--strategy", "independent-review", "--lead", "codex"],
+                       cwd=root, env=home, stdout=target, check=True)
+    # The preview it prints can fill the PTY's buffer: drained while it reads the answer.
+    master, slave = pty.openpty()
+
+    def drain():
+        try:
+            while os.read(master, 8192):
+                pass
+        except OSError:
+            pass
+
+    reader = threading.Thread(target=drain, daemon=True)
+    reader.start()
+    try:
+        os.write(master, b"approve\n")
+        result = subprocess.run([*cli, "approve"], cwd=root, env=home, stdin=slave, stderr=slave,
+                                stdout=subprocess.PIPE, timeout=15)
+    finally:
+        os.close(slave)
+        reader.join()
+        os.close(master)
+    if result.returncode:
+        raise RuntimeError("the tour's harness wasn't approved")
+    tools = f"{scratch}/link-bin"
+    os.makedirs(tools, exist_ok=True)
+    for program in ("claude", "codex"):
+        with open(f"{tools}/{program}", "w") as f:
+            f.write("#!/bin/sh\nstty -echo\nexec sleep 60\n")
+        os.chmod(f"{tools}/{program}", 0o755)
+    env = {"PATH": f"{tools}:{os.environ['PATH']}"}
+    manage = [*command("Harness: Manage project"), ["until", "Manage orders"], ["until", "HOW IT'S GOING"]]
+    opened = [*command("Open Claude Code"), ["wait", 1.5], *manage, ["until", "Link an agent…"]]
+    shoot("360-manage-harness-link-nobody", [*opened, ["wait", 0.4]], cwd=root, size="150x44",
+          env=env, expect="Link an agent…")
+    menu = [*opened, ["click", *ON("Link an agent…")], ["until", "LINK TO REVIEWER"]]
+    # The menu ends where its button ends, on the page (the ui-expert's review of #198).
+    shoot("361-manage-harness-link-menu", [*menu, ["until", "Claude Code free"], ["wait", 0.4]],
+          cwd=root, size="150x44", env=env, expect="Claude Code free")
+    linked = [*menu, ["click", *ON("Claude Code free")], ["until", "is the Reviewer now"]]
+    shoot("362-manage-harness-linked", [*linked, ["wait", 0.4]], cwd=root, size="150x44", env=env,
+          expect="Unlink")
+    # Open, the row's last button, three columns past Unlink: the Reviewer's tab back in front
+    # of the side pane, over Ports put there first, and with the keyboard. (Waiting for "typing
+    # goes to Claude Code" leaned on the first start's note, said by the scene's own Open
+    # Claude Code; the agent's tab was in front already, so Open showed nothing new.)
+    shoot("364-manage-harness-link-open",
+          [*linked, *command("Show Ports"), ["until", "No ports yet"],
+           ["click", *ON("Unlink", len("Unlink") + 3)], ["gone", "No ports yet"],
+           ["wait", 0.4]],
+          cwd=root, size="150x44", env=env, expect="Unlink")
+    # Two agents of one role: two of the person's Claude Code tabs, both linked to the Reviewer by
+    # `cellix agent role`, as an agent would, from beside the scene's Cellix.
+    cache = tempfile.mkdtemp(prefix="cx")
+    exe = shlex.quote(os.path.abspath(binary))
+    pick = ("import json, sys; d = json.load(sys.stdin); d = d.get('agents', d) "
+            "if isinstance(d, dict) else d; print(' '.join(a['name'] for a in d "
+            "if a.get('kind') == 'claude' and not a.get('role')))")
+    link = (f"cd {shlex.quote(root)} && export XDG_CACHE_HOME={cache} TMPDIR={cache} "
+            f"HOME={shlex.quote(HOME)} && for n in $({exe} agent ls | python3 -c {shlex.quote(pick)}); "
+            f"do {exe} agent role \"$n\" reviewer; done >/dev/null")
+    shoot("363-manage-harness-link-two",
+          [*command("Open Claude Code"), ["wait", 1.5], *command("Open Claude Code"), ["wait", 1.5],
+           *manage, ["until", "Link an agent…"], ["run", link], ["until", "2 agents"], ["wait", 0.4]],
+          cwd=root, size="150x44", env={**env, "XDG_CACHE_HOME": cache}, expect="2 agents")
+
 def agent_worktrees(scratch):
     """An agent in a worktree of its own: the Agents tab's box under START, ticked; Codex
     started from START on `agent/codex`, its tab and its row saying so (its hook, run from the
@@ -3769,6 +3952,8 @@ def agent_worktrees(scratch):
                 # What git doesn't keep, which Discard's question names (#194).
                 "mkdir -p runs; for n in 1 2 3; do printf 'a,b\\n' > runs/out$n.csv; done\n"
                 "printf 'KEY=1\\n' > .env\n"
+                # A run's data too large for Review, which Merge names (#203).
+                "[ -z \"$CELLIX_TOUR_LARGE\" ] || head -c 11000000 /dev/zero > data.bin\n"
                 "printf '{\"session_id\":\"cx-wt\",\"cwd\":\"%s\"}' \"$PWD\" | "
                 f"'{binary}' hook --agent Codex session-start > /dev/null 2>&1\n"
                 "printf 'Codex is working on the tax rules\\n'\nexec sleep 300\n")
@@ -3814,6 +3999,10 @@ def agent_worktrees(scratch):
           cwd=fresh(5), env=env, size="150x44")
     shoot("315-agent-worktree-discard", [*read, ["click", *ON("Discard…")], ["until", "Discard Codex"],
                                          ["wait", 0.4]], "cart.py", cwd=fresh(6), env=env, size="150x44")
+    # Merge, where the agent left a file too large for Review: named before it goes (#203).
+    shoot("316-agent-worktree-merge-large", [*read, ["click", *ON("Merge into main")],
+                                             ["until", "too large for Review"], ["wait", 0.4]], "cart.py",
+          cwd=fresh(8), env={**env, "CELLIX_TOUR_LARGE": "1"}, size="150x44")
     # The worktree's count of what changed, in the light theme's blue.
     shoot("311-agent-worktree-tab-light", [*started, *LIST_AGENTS, ["until", "IDLE"], ["wait", 0.4]], "cart.py",
           cwd=fresh(7), env=env, size="150x44", background="eff1f5")
@@ -4498,14 +4687,16 @@ with scene_home.tour_root(binary) as made:
     shoot("13-source-control", [["click", *REVIEW], ["wait", 0.8]], CODE_FILE)
     shoot("13-source-control-light", [["click", *REVIEW], ["wait", 0.8]], CODE_FILE, background="eff1f5")
     # The branch on Source Control's heading as on the Explorer's (to-do 155): the mark, the
-    # name and the chevron after the title, narrow and wide, pointed at, and pressed.
+    # name and the chevron after the title, narrow and wide, pointed at, and pressed. Pointed
+    # at by its mark, the second "⎇" on the screen after the activity bar's: the cells say
+    # only "ma" there, and "main" found the Changes list's main.tex.
     shoot("13-source-control-narrow", [["click", *REVIEW], ["wait", 0.8]], CODE_FILE, size="80x40")
     shoot("13-source-control-narrow-light", [["click", *REVIEW], ["wait", 0.8]], CODE_FILE,
           size="80x40", background="eff1f5")
     shoot("13-source-control-wide", [["click", *REVIEW], ["wait", 0.8]], CODE_FILE, size="170x44")
-    shoot("13-source-branch-hover", [["click", *REVIEW], ["wait", 0.8], ["move", *ON("main")],
+    shoot("13-source-branch-hover", [["click", *REVIEW], ["wait", 0.8], ["move", *BRANCH_ON_HEADING],
                                      ["wait", 0.4]], CODE_FILE)
-    shoot("13-source-branches", [["click", *REVIEW], ["wait", 0.8], ["click", *ON("main")],
+    shoot("13-source-branches", [["click", *REVIEW], ["wait", 0.8], ["click", *BRANCH_ON_HEADING],
                                  ["until", "Switch branch"], ["wait", 0.4]], CODE_FILE)
     # A line changed and not saved: what changed is blue in the gutter, the tree and the tab.
     for scene, extra in [("320-changed-marks", {}), ("320-changed-marks-light", {"background": "eff1f5"})]:
@@ -4529,6 +4720,54 @@ with scene_home.tour_root(binary) as made:
     shoot("14-agents", [*command("Open Claude Code", F1), ["until", "pricing"], ["wait", 0.4],
                         *LIST_AGENTS, ["until", "IDLE"], ["wait", 0.5]], CODE_FILE,
           env={"PATH": f"{agents_bin}:{os.environ['PATH']}"})
+    # An agent's row names it by what other agents reach it by, then its title, quieter; a right
+    # click offers what can be done to it, Stop asks first, and the same over the pane filling
+    # the window, where peek and every card stand too (#199).
+    agents_env = {"PATH": f"{agents_bin}:{os.environ['PATH']}"}
+    named = [*command("Open Claude Code", F1), ["until", "pricing"], ["wait", 0.4],
+             *LIST_AGENTS, ["until", "claude-1"], ["wait", 0.5]]
+    shoot("199-agents-named", named, CODE_FILE, env=agents_env)
+    shoot("199-agents-named-light", named, CODE_FILE, env=agents_env, background="eff1f5")
+    shoot("199-agents-named-narrow", named, CODE_FILE, env=agents_env, size="80x40")
+    shoot("199-agents-named-wide", named, CODE_FILE, env=agents_env, size="170x44")
+    menu = [*named, ["right", *ON("claude-1")], ["until", "Send to Background"], ["wait", 0.4]]
+    shoot("199-agents-row-menu", menu, CODE_FILE, env=agents_env)
+    shoot("199-agents-stop-asks", [*menu, ["click", *ON("Stop…")], ["until", "Stop claude-1?"],
+                                   ["wait", 0.4]], CODE_FILE, env=agents_env)
+    full = [*named, *command("View: Toggle Maximized Side Pane"), ["wait", 1.0],
+            ["wait", 0.6], ["move", 80, 20]]
+    shoot("199-agents-maximized", full, CODE_FILE, env=agents_env)
+    shoot("199-agents-maximized-menu", [*full, ["right", *ON("claude-1")],
+                                        ["until", "Send to Background"], ["wait", 0.4]],
+          CODE_FILE, env=agents_env)
+    shoot("199-agents-maximized-light", full, CODE_FILE, env=agents_env, background="eff1f5")
+    # Over words set to the right, a menu, a dialog and the palette: what's under each is
+    # cleared from where those words end, and none of them shows through (#199's peek had the
+    # Worktrees row's "7 changed" over its card). The menu from the row's end, so it stands
+    # over the column of words at the list's right; the dialog and the palette in a window as
+    # narrow as they are, over the whole list.
+    shoot("199-over-right-menu", [*named, ["right", *ON("<1m")], ["until", "Send to Background"],
+                                  ["wait", 0.4]], CODE_FILE, env=agents_env)
+    shoot("199-over-right-dialog", [*full, ["right", *ON("claude-1")], ["until", "Stop…"],
+                                    ["click", *ON("Stop…")], ["until", "Stop claude-1?"],
+                                    ["wait", 0.4]], CODE_FILE, env=agents_env, size="60x40")
+    shoot("199-over-right-palette", [*full, ["keys", F1], ["until", PALETTE_UP], ["wait", 0.4]],
+          CODE_FILE, env=agents_env, size="60x40")
+    # Sent to the background: its tab goes, it runs on, and its row stays; pressed, the row
+    # opens it over the pane with no tab, peek, whose × puts it back: beside the file, and over
+    # the pane filling the window.
+    background = [*menu, ["click", *ON("Send to Background")], ["gone", "Send to Background"],
+                  ["wait", 0.4]]
+    shoot("199-agents-background", background, CODE_FILE, env=agents_env)
+    shoot("199-agents-peek", [*background, ["click", *ON("claude-1 pricing")],
+                              ["until", "Open in Tab"], ["wait", 0.4]], CODE_FILE, env=agents_env)
+    shoot("199-agents-maximized-peek", [*full, ["right", *ON("claude-1")],
+                                        ["until", "Send to Background"],
+                                        ["click", *ON("Send to Background")],
+                                        ["gone", "Send to Background"],
+                                        ["click", *ON("claude-1 pricing")],
+                                        ["until", "Open in Tab"], ["wait", 0.4]],
+          CODE_FILE, env=agents_env)
     # No agent on PATH, and the login shell's PATH couldn't be read: Start says what it looked
     # for and where, and why the list may be short. 0.36.0 said "No agents turned on" in
     # Desktop opened from the Dock, where the terminal ran Claude Code and Codex.
@@ -4598,10 +4837,13 @@ with scene_home.tour_root(binary) as made:
     for n in range(12):
         with open(f"{scratch}/shop.worktrees/fix-pop-order/target/debug/part{n}.o", "wb") as f:
             f.write(b"\0" * (n + 1) * 300_000)
-    shoot("14-worktree-remove-ask", [*LIST_AGENTS, ["wait", 0.5], ["right", *ON("fix/pop-order")],
-                                     ["until", "Remove Worktree"], ["click", *ON("Remove Worktree")],
-                                     ["until", "Remove the worktree"], ["wait", 0.4]],
-          "README.md", cwd=shop)
+    remove_ask = [*LIST_AGENTS, ["wait", 0.5], ["right", *ON("fix/pop-order")],
+                  ["until", "Remove Worktree"], ["click", *ON("Remove Worktree")],
+                  ["until", "Remove the worktree"], ["wait", 0.4]]
+    shoot("14-worktree-remove-ask", remove_ask, "README.md", cwd=shop)
+    # The same question in the light theme: its list's air over the buttons and the picked
+    # button's ring, seen on white too (#190).
+    shoot("14-worktree-remove-ask-light", remove_ask, "README.md", cwd=shop, background="eff1f5")
     agent_worktrees(scratch)
     agent_clashes(scratch)
     agents_roles(binary, scratch, CODE_FILE, NOTE_FILE)
@@ -4739,6 +4981,10 @@ with scene_home.tour_root(binary) as made:
     shoot("18-settings-keyboard", [*settings, ["click", *ON("Keyboard")]], CODE_FILE)
     # Closing an edited file asks; quitting lets the workspace go on with the edit (#107).
     shoot("19-dialog", [["keys", "x"], ["keys", CTRL("w")]], CODE_FILE)
+    # In an 80 by 24 window, centred where a third of the way down would stand it low, with
+    # the default button's focus ring (#190).
+    shoot("19-dialog-80x24", [["keys", "x"], ["keys", CTRL("w")]], CODE_FILE, size="80x24")
+    shoot("19-dialog-light", [["keys", "x"], ["keys", CTRL("w")]], CODE_FILE, background="eff1f5")
     # Workflow: tasks, Open Recent, and Settings' Editor and Keyboard sections, reached through
     # the palette so they don't hang on where the gear is.
     palette = lambda words: [*command(words, F1), ["wait", 0.5]]
@@ -5200,6 +5446,24 @@ with scene_home.tour_root(binary) as made:
     asks = [*LIST_AGENTS, ["click", *ON("Copilot CLI", 1, 0, -1)], ["until", "Allow cargo publish? (y/n)"],
             *LIST_AGENTS, ["wait", 1.0]]
     shoot("51-agent-copilot-asks", asks, NOTE_FILE, size="150x44", env=more, expect="needs you")
+    # A narrow pane beside the file: each row keeps its name whole and its title gives way
+    # first, before the "needs you" chip, here with Copilot asking and Claude Code's long
+    # title (#199, ui-expert).
+    longbin = f"{scratch}/agents-long"
+    said_long = json.dumps({"session_id": "s-long", "cwd": ROOT})
+    os.makedirs(longbin, exist_ok=True)
+    with open(f"{longbin}/claude", "w") as f:
+        f.write("#!/bin/sh\nprintf '\\033]0;pricing page for the enterprise plan and its yearly discount\\007'\n"
+                f"printf '%s' '{said_long}' | '{binary}' hook session-start >/dev/null\nexec sleep 300\n")
+    os.chmod(f"{longbin}/claude", 0o755)
+    narrow_env = {"PATH": f"{longbin}:{standins}:{os.environ['PATH']}"}
+    narrow = [*command("Open Claude Code", F1), ["until", "pricing"], ["wait", 0.4], *LIST_AGENTS,
+              ["click", *ON("Copilot CLI", 1, 0, -1)], ["until", "Allow cargo publish? (y/n)"],
+              *LIST_AGENTS, ["until", "needs you"], ["wait", 1.0]]
+    shoot("199-agents-narrow-needs-you", narrow, NOTE_FILE, size="100x40", env=narrow_env,
+          expect="needs you")
+    shoot("199-agents-narrow-needs-you-wider", narrow, NOTE_FILE, size="124x40", env=narrow_env,
+          expect="needs you")
     # Kiro CLI, installed: the + menu lists it with its key, and Settings › Integrations has
     # its card, its hooks not yet installed. Pointed at, never pressed.
     shoot("51-start-menu-more", [*START_MENU, ["move", *ON("Kiro CLI")], ["wait", 0.4]], NOTE_FILE,
@@ -5754,6 +6018,16 @@ with scene_home.tour_root(binary) as made:
             shoot(name, replace, CODE_FILE, env={**in_shell(cache), "CELLIX_STATE": "on"}, **light)
     with tempfile.TemporaryDirectory(prefix="cx") as cache:
         shoot("108-frame-replace", replace, CODE_FILE, env=in_shell(cache))
+    # Go to Line (#134): Ctrl+L asks at the palette's place, in the box both routes draw
+    # (`palette::prompt_bar`), the line's number typed, on the state route as on frames.
+    go_to_line = [["until", "VecDeque"], ["wait", 0.3], ["keys", CTRL("l")], ["until", "Go to line"],
+                  ["keys", "12"], ["wait", 0.5]]
+    for name, light in (("108-state-go-to-line", {}),
+                        ("108-state-go-to-line-light", {"background": "eff1f5"})):
+        with tempfile.TemporaryDirectory(prefix="cx") as cache:
+            shoot(name, go_to_line, CODE_FILE, env={**in_shell(cache), "CELLIX_STATE": "on"}, **light)
+    with tempfile.TemporaryDirectory(prefix="cx") as cache:
+        shoot("108-frame-go-to-line", go_to_line, CODE_FILE, env=in_shell(cache))
     # A secondary press on a web address a terminal printed: the link's menu under the
     # pointer, Open Link and Copy Link, on the state route as on frames. The command spells
     # the address apart, so only the output names it whole.
@@ -5813,9 +6087,8 @@ with scene_home.tour_root(binary) as made:
         shutil.rmtree(cache, ignore_errors=True)
     # The Ports tab: a dev server the workspace's terminal started, listed with the program and
     # tab that hold its port, and a forward of another port, as a window on an SSH machine has
-    # (CELLIX_TEST_FORWARDS stands in: this terminal client forwards nothing). A wide pane says
-    # it all with whole words on its buttons; a narrow one the short words; the narrowest, where
-    # even those would cover the number, shows them under the pointer.
+    # (CELLIX_TEST_FORWARDS stands in: this terminal client forwards nothing). Each width as
+    # it is, then with the pointer on a stop square, and in the light theme.
     forwards = "CELLIX_TEST_FORWARDS"
     for width, kind in (("170x44", "wide"), ("100x34", "narrow"), ("84x34", "narrowest")):
         for variant, look, pointer in (("", {}, False), ("-hover", {}, True),
@@ -5827,8 +6100,10 @@ with scene_home.tour_root(binary) as made:
             serve = f"python3 -m http.server {port} --bind 127.0.0.1 >/dev/null 2>&1 &\r"
             listed = [["keys", CTRL("j")], ["wait", 1.5], ["keys", serve], ["wait", 1.0],
                       *command("Show Ports"), ["until", str(port)]]
+            # The pointer on the first row's stop square, which says what it does in a tip.
             if pointer:
-                listed.append(["move", *ON(str(port), 1)])
+                # The tip is painted, not in the screen's text.
+                listed += [["move", *ON("\u25a0", 0)], ["until-painted", "Stop forwarding"]]
             listed.append(["wait", 0.6])
             env = {**in_shell(caches[-1]), forwards: f"{port}:51173,8080:51080"}
             shoot(f"175-ports-{kind}{variant}", listed, CODE_FILE, size=width, env=env,

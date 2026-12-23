@@ -354,28 +354,37 @@ impl App {
             // It stops first, so the transcript that goes has all it said, and it's kept here
             // to resume should what follows fail. Only once it's seen to end: else it runs on
             // here, as it was, and nothing goes.
-            if let Err(why) = stop_kept(&socket, &folder) {
-                return Box::new(move |app: &mut App| {
-                    app.say(format!("{name} didn't move, and goes on here: {why}"));
-                });
-            }
+            // Whether it goes on here, or may, is said: one that may still run after it was
+            // told to end doesn't (Codex's 68ef337a review, 5).
+            let claim = match stop_kept(&socket, &folder, &there) {
+                Ok(claim) => claim,
+                Err(why) => {
+                    return Box::new(move |app: &mut App| {
+                        app.say(format!("{name} didn't move: {why}."));
+                    });
+                }
+            };
             let carried = handoff::carry(program, &transcript, &root, &base).unwrap_or_default();
             header.files = carried.iter().map(|(c, _)| c.clone()).collect();
             let files: Vec<PathBuf> = carried.into_iter().map(|(_, file)| file).collect();
-            let sent = link.send(&header, &files);
-            Box::new(move |app: &mut App| app.moved_away(&key, &name, program, &link, sent))
+            let sent = send_moving(&socket, &link, &header, &files);
+            // Its claim is let go only once what came of it is taken in here.
+            Box::new(move |app: &mut App| {
+                app.moved_away(&key, &name, program, &link, sent);
+                drop(claim);
+            })
         });
     }
 
     /// The end of a move to another machine: the tab here shows the agent there, and nothing
     /// is kept here to resume; or, where it failed, the tab offers to resume it here.
-    fn moved_away(
+    pub(super) fn moved_away(
         &mut self,
         key: &str,
         name: &str,
         program: &'static str,
         link: &Link,
-        sent: Result<Answer, String>,
+        sent: Result<Answer, handoff::Unsent>,
     ) {
         let folder = crate::hold::folder_of(self.workspace.root());
         let record = crate::hold::stopped(&folder)
@@ -395,13 +404,27 @@ impl App {
                 self.say(format!("{name} moved to {there}, with its conversation"));
             }
             Err(why) => {
+                // Its answer never came: it may have started there, so its record here says
+                // so, and isn't offered as though nothing had (9502151b review, 5).
+                let lost = matches!(why, handoff::Unsent::Lost(_));
+                let mut record = record;
+                if lost && let Some(record) = &mut record {
+                    record.may_run_on(there);
+                }
                 if let (Some(index), Some(record)) = (index, record) {
                     let size = self.session_size().unwrap_or((80, 24));
                     self.dock.sessions[index] = Session::stopped(record, size, self.cell_size());
                 }
-                self.say(format!(
-                    "{why} {name} stopped here, and Resume picks its conversation up again."
-                ));
+                if lost {
+                    self.say(format!(
+                        "{why} {name} stopped here, and may have started on {there}: look there \
+                         before resuming it here."
+                    ));
+                } else {
+                    self.say(format!(
+                        "{why} {name} stopped here, and Resume picks its conversation up again."
+                    ));
+                }
             }
         }
     }
@@ -510,39 +533,101 @@ impl App {
     }
 }
 
+/// Sends the move of the agent `stop_kept` kept aside at `socket`, its record marked first as
+/// moving to `link`'s machine, so that until the answer comes nothing resumes it here as
+/// though nothing had started there, even a Cellix started again meanwhile. Only a refusal
+/// takes the mark away; one that can't be made sends nothing (Codex's 68ef337a review, 3).
+pub(super) fn send_moving(
+    socket: &Path,
+    link: &Link,
+    header: &handoff::Header,
+    files: &[PathBuf],
+) -> Result<Answer, handoff::Unsent> {
+    if let Err(e) = crate::hold::mark_moving(socket, &link.machine.name) {
+        return Err(handoff::Unsent::Refused(format!(
+            "Cellix couldn't note here where it was going ({e}), so nothing went."
+        )));
+    }
+    let sent = link.send(header, files);
+    if matches!(sent, Err(handoff::Unsent::Refused(_))) {
+        crate::hold::unmark_moving(socket);
+    }
+    sent
+}
+
+/// What's said of an agent whose host may still run after it was told to end.
+#[cfg(unix)]
+const UNSURE: &str =
+    "Its conversation is kept: once you've looked for it, its card can resume it here anyway";
+
 /// Stops the program a host holds, keeping its record to resume as Stop and Quit does, and
-/// waits for the host to be seen to end, by the connection it was told on closing. The host is
+/// waits for the host to say its program ended, on the connection it was told on: one that only
+/// let that connection go, as a host does a viewer it drops, may still run (9502151b review,
+/// 3). The host is
 /// reached first, as the one the notes beside it name, in the workspace's own `folder`, and
 /// only then is anything kept aside: the notes are what prove it's the one, and kept aside
 /// first, it couldn't be reached, so it was never stopped and ran on while the move started it
 /// again elsewhere (972979ce review, 4). Says why if it couldn't be stopped, and then it runs
-/// on, with everything put back as it was.
-pub(super) fn stop_kept(socket: &Path, folder: &Path) -> Result<(), String> {
+/// on, with everything put back as it was. A host told to end that didn't say it had may still
+/// run, or end a moment later: what was kept aside stays there, offered only once that host is
+/// gone (`hold::keep_unsure`). One move of it at a time: the claim it gives is held until it's
+/// sent (Codex's 68ef337a review, 4 and 5).
+pub(super) fn stop_kept(
+    socket: &Path,
+    folder: &Path,
+    there: &str,
+) -> Result<crate::hold::Moving, String> {
     #[cfg(unix)]
     {
-        let held = crate::hold::Held::connect_in(socket, folder)
-            .map_err(|e| format!("Cellix couldn't reach its host ({e})"))?;
+        // Said with this machine's name, as the far side's words name its own (#137, B).
+        let machine = crate::app::machine_name();
+        let claim = crate::hold::claim_move(socket).ok_or_else(|| {
+            format!("it's already moving, so it wasn't moved again, and stays on {machine}")
+        })?;
+        let held = crate::hold::Held::connect_in(socket, folder).map_err(|e| {
+            format!("Cellix couldn't reach its host ({e}), so it stays on {machine}")
+        })?;
         let (gone, over) = std::sync::mpsc::channel();
         // What it says as it goes is taken, and kept until it has gone.
         let (said, _taken) = std::sync::mpsc::channel::<Vec<u8>>();
         held.listen(said, move || {
             let _ = gone.send(());
         })
-        .map_err(|e| format!("Cellix couldn't hear its host ({e})"))?;
-        crate::hold::keep_to_resume(socket);
+        .map_err(|e| format!("Cellix couldn't hear its host ({e}), so it stays on {machine}"))?;
+        // Marked as moving, and as may still run here, before it's kept aside (Codex's
+        // 0efc280e review, 5).
+        if let Err(why) = crate::hold::keep_to_move(socket, there) {
+            return Err(format!(
+                "Cellix {why}, which keeps what resumes it, so it wasn't stopped, and stays \
+                 on {machine}"
+            ));
+        }
         held.kill();
         if over
             .recv_timeout(std::time::Duration::from_secs(10))
             .is_err()
         {
-            crate::hold::bring_back(socket);
-            return Err("its host didn't end when told to".into());
+            // Nothing went there, so it isn't moving; it may still run here.
+            crate::hold::keep_unsure(socket);
+            crate::hold::unmark_moving(socket);
+            return Err(format!(
+                "its host didn't end when told to, so it may still run on {machine}. {UNSURE}"
+            ));
         }
-        Ok(())
+        if !held.program_ended() {
+            crate::hold::keep_unsure(socket);
+            crate::hold::unmark_moving(socket);
+            return Err(format!(
+                "its host let Cellix go without saying it ended, so it may still run on \
+                 {machine}. {UNSURE}"
+            ));
+        }
+        crate::hold::seen_ended(socket);
+        Ok(claim)
     }
     #[cfg(not(unix))]
     {
-        let _ = (socket, folder);
+        let _ = (socket, folder, there);
         Err("only a host on Unix can be stopped to move".into())
     }
 }

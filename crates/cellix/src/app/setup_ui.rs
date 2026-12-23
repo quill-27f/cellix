@@ -262,6 +262,12 @@ impl App {
         let Some(index) = self.role_tab(&lead.stem.clone(), true) else {
             return;
         };
+        self.show_role_session(index);
+    }
+
+    /// Brings the session at `index` to the front of the side pane: what Open on a role's row
+    /// does for a role that's open, a helper without a tab of its own among them.
+    pub(super) fn show_role_session(&mut self, index: usize) {
         self.dock.open = true;
         self.dock.active = Some(index);
         self.dock.front = Front::Session;
@@ -713,6 +719,9 @@ impl App {
                     ticked: true,
                     running: false,
                     word: "",
+                    open: Vec::new(),
+                    called: None,
+                    linkable: false,
                     harness: true,
                     // A file approval wrote before work started from a prompt is told the
                     // new words: its reviewer refused the lead's review as not assigned.
@@ -745,6 +754,9 @@ impl App {
                 ticked: false,
                 running: false,
                 word: "",
+                open: Vec::new(),
+                called: None,
+                linkable: false,
                 harness: false,
                 prompt: role.prompt.clone(),
             });
@@ -794,13 +806,32 @@ impl App {
         let found: Vec<Option<usize>> = (page.team.iter())
             .map(|role| self.role_tab(&role.stem, role.lead))
             .collect();
+        // Where more than one agent is a role, each by name, so the page says which Give picks.
+        let names: Vec<Vec<String>> = (page.team.iter())
+            .map(|role| match role.lead {
+                true => Vec::new(),
+                false => (self.role_sessions(&role.stem).into_iter())
+                    .map(|i| self.session_shown(i))
+                    .collect(),
+            })
+            .collect();
+        // Whether Link an agent… has anyone to offer: the same agents for every role.
+        let linkable = !self.link_candidates().is_empty();
         let sessions = &self.dock.sessions;
         let tabs = &self.agents.team_tabs;
         let Some(page) = &mut self.setup_page else {
             return false;
         };
         let mut changed = false;
-        for (role, index) in page.team.iter_mut().zip(found) {
+        for ((role, index), mut names) in page.team.iter_mut().zip(found).zip(names) {
+            // The one agent that is it by name; two or more, each, as Give picks the last.
+            let called = (names.len() == 1).then(|| names.remove(0));
+            if names != role.open || called != role.called || linkable != role.linkable {
+                role.open = names;
+                role.called = called;
+                role.linkable = linkable;
+                changed = true;
+            }
             let running = index.is_some();
             let word = index.map_or("", |i| tab_word(&sessions[i]));
             if running != role.running || word != role.word {
@@ -814,6 +845,14 @@ impl App {
                     *stem == role.stem && sessions.iter().any(|s| s.serial() == *serial)
                 })
             {
+                role.agent = Some(agent);
+            } else if !role.lead
+                && let Some(kind) = index.and_then(|i| sessions[i].member.as_ref())
+                && let Some(agent) = ["claude", "codex", "gemini"]
+                    .into_iter()
+                    .find(|a| *a == kind.kind)
+            {
+                // One an agent started is shown in the agent it runs.
                 role.agent = Some(agent);
             }
         }
@@ -830,12 +869,217 @@ impl App {
         if lead && let Some(index) = sessions.iter().position(harness_lead) {
             return Some(index);
         }
+        if lead {
+            // The lead is the broker's, or one the person opened from its role: never one an
+            // agent named the lead's role, which `cellix agent run` refuses (#198).
+            let tabs = &self.agents.team_tabs;
+            return tabs.iter().rev().find_map(|(at, serial, _)| {
+                (at == stem)
+                    .then(|| (sessions.iter()).position(|s| s.serial() == *serial && !s.exited))
+                    .flatten()
+            });
+        }
+        self.role_sessions(stem).last().copied()
+    }
+
+    /// The session at `index` as the person knows it, its tab's name, never the name Cellix
+    /// gave it for agents to reach it by: what Team, Link an agent… and Give say.
+    fn session_shown(&self, index: usize) -> String {
+        self.dock.session_label(index)
+    }
+
+    /// The role of the harness the session at `index` is, by its file's name: as its start or
+    /// a link since named it, or as Team opened it.
+    fn role_of_session(&self, index: usize) -> Option<String> {
+        let session = &self.dock.sessions[index];
+        if let Some(role) = session.member.as_ref().and_then(|m| m.role.clone()) {
+            return Some(role);
+        }
         let tabs = &self.agents.team_tabs;
-        tabs.iter().rev().find_map(|(at, serial, _)| {
-            (at == stem)
-                .then(|| (sessions.iter()).position(|s| s.serial() == *serial && !s.exited))
-                .flatten()
-        })
+        (tabs.iter().rev())
+            .find(|(_, serial, _)| *serial == session.serial())
+            .map(|(stem, _, _)| stem.clone())
+    }
+
+    /// The agents here Link an agent… offers, in the order of their tabs: each running agent
+    /// but the lead, which is no other role. One that's another role is offered too, and
+    /// moves: a role is only a label (#198). Terminals aren't agents, and ended ones do nothing.
+    pub(super) fn link_candidates(&self) -> Vec<usize> {
+        let lead = (self.setup_page.as_ref())
+            .and_then(|page| page.team.iter().find(|role| role.lead))
+            .and_then(|role| self.role_tab(&role.stem, true));
+        let sessions = &self.dock.sessions;
+        (0..sessions.len())
+            .filter(|i| {
+                let s = &sessions[*i];
+                !s.exited
+                    && Some(*i) != lead
+                    && s.member.is_some()
+                    && !s.called().is_some_and(|id| id.starts_with("harness-lead-"))
+            })
+            .collect()
+    }
+
+    /// Link an agent…'s menu, for the role `stem`: each agent it offers by its tab's name, with what it's doing and who started it, or the role it is now.
+    pub(super) fn role_link_items(&self, stem: &str) -> Vec<crate::menu::Item> {
+        let names: Vec<(String, String)> = (self.setup_page.as_ref())
+            .map(|page| {
+                (page.team.iter())
+                    .map(|role| (role.stem.clone(), role.name.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let name_of = |stem: &str| {
+            (names.iter())
+                .find(|(s, _)| s == stem)
+                .map_or_else(|| stem.to_string(), |(_, name)| name.clone())
+        };
+        let mut items = vec![crate::menu::Item::heading(format!(
+            "Link to {}",
+            name_of(stem)
+        ))];
+        for index in self.link_candidates() {
+            let session = &self.dock.sessions[index];
+            let Some(member) = session.member.as_ref() else {
+                continue;
+            };
+            let word = match tab_word(session) {
+                "" => "free",
+                word => word,
+            };
+            let whose = match self.role_of_session(index) {
+                Some(role) if role != stem => format!("now the {}", name_of(&role)),
+                _ => match &member.parent {
+                    // Its parent as the person knows it, while it's here.
+                    Some(parent) => match self.member_index(parent) {
+                        Some(at) => format!("started by {}", self.session_shown(at)),
+                        None => format!("started by {parent}"),
+                    },
+                    None => "started by you".to_string(),
+                },
+            };
+            let (icon, colour) = crate::agents::mark(&member.kind, &self.view.theme);
+            items.push(
+                crate::menu::Item::new(
+                    self.session_shown(index),
+                    crate::menu::Action::LinkRole(stem.to_string(), session.serial()),
+                )
+                .icon(icon, colour)
+                .detail(format!("{word} · {whose}")),
+            );
+        }
+        items
+    }
+
+    /// Makes the agent in the tab `serial` the role `stem`, moving it from any other, as
+    /// `cellix agent role` does, kept with its host so it outlasts a restart; and says so
+    /// under Team. A label, never a right (#198).
+    pub(crate) fn link_role(&mut self, stem: &str, serial: u64) {
+        let index = (self.dock.sessions.iter()).position(|s| s.serial() == serial && !s.exited);
+        let said = match index {
+            None => ("That agent has ended.".to_string(), true),
+            Some(index) => {
+                let before = self.role_of_session(index);
+                self.set_session_role(index, Some(stem)).map_or_else(
+                    |e| (e, true),
+                    |name| {
+                        let role = self.role_name(stem);
+                        let said = match before.filter(|b| b != stem) {
+                            Some(b) => {
+                                format!("{name} is the {role} now, not the {}.", self.role_name(&b))
+                            }
+                            None => format!("{name} is the {role} now."),
+                        };
+                        (
+                            format!(
+                                "{said} A role is only a label: it gives {name} no new rights."
+                            ),
+                            false,
+                        )
+                    },
+                )
+            }
+        };
+        self.say_team(said);
+    }
+
+    /// Unlink on a role's row: the one agent that is `stem` no longer is; it runs on.
+    fn unlink_role(&mut self, stem: &str) {
+        let found = self.role_sessions(stem);
+        let said = match found.as_slice() {
+            [index] => {
+                let index = *index;
+                self.set_session_role(index, None).map_or_else(
+                    |e| (e, true),
+                    |name| {
+                        (
+                            format!("{name} isn't the {} now.", self.role_name(stem)),
+                            false,
+                        )
+                    },
+                )
+            }
+            _ => return,
+        };
+        self.say_team(said);
+    }
+
+    /// Names the session at `index` the role `role`, or none: with its host, where its later
+    /// Cellix reads it, and out of Team's own tabs. Gives its tab's name.
+    fn set_session_role(&mut self, index: usize, role: Option<&str>) -> Result<String, String> {
+        let shown = self.session_shown(index);
+        let serial = self.dock.sessions[index].serial();
+        // By the name agents reach it by, as `cellix agent role` names it; one with none is
+        // only Team's own tab.
+        if let Some(called) = self.dock.sessions[index].called().map(str::to_string) {
+            let root = self.workspace.root().to_path_buf();
+            let answer = crate::team_core::set_role(
+                &mut self.dock.sessions,
+                &root,
+                &called,
+                role.map(str::to_string),
+            );
+            if answer.code != cellix_agent::team::code::OK {
+                return Err(answer.error);
+            }
+        }
+        self.agents.team_tabs.retain(|(_, s, _)| *s != serial);
+        Ok(shown)
+    }
+
+    /// The role `stem`'s name as Team shows it.
+    fn role_name(&self, stem: &str) -> String {
+        (self.setup_page.as_ref())
+            .and_then(|page| page.team.iter().find(|role| role.stem == stem))
+            .map_or_else(|| stem.to_string(), |role| role.name.clone())
+    }
+
+    /// Says what a press on Team came to, under it.
+    fn say_team(&mut self, said: (String, bool)) {
+        if let Some(page) = &mut self.setup_page {
+            page.team_note = Some(said);
+        }
+        self.see_team_running();
+    }
+
+    /// Every session here that is the harness's role `stem`, oldest first: those its start
+    /// or a link since named that role, whoever started them, helpers with no tab among them,
+    /// and those Team opened for it. A label for the page and Give, never a right (#198).
+    pub(super) fn role_sessions(&self, stem: &str) -> Vec<usize> {
+        let sessions = &self.dock.sessions;
+        let tabs = &self.agents.team_tabs;
+        let mut found: Vec<usize> = (0..sessions.len())
+            .filter(|i| {
+                let s = &sessions[*i];
+                !s.exited
+                    && ((s.member.as_ref()).is_some_and(|m| m.role.as_deref() == Some(stem))
+                        || tabs
+                            .iter()
+                            .any(|(at, serial, _)| at == stem && *serial == s.serial()))
+            })
+            .collect();
+        found.sort_by_key(|i| sessions[*i].serial());
+        found
     }
 
     /// Picks the agent a role opens in, kept for every session on the machine.
@@ -979,11 +1223,22 @@ impl App {
             let count = self.dock.sessions.len();
             self.start_role(program, &role.prompt);
             if self.dock.sessions.len() > count
-                && let Some(session) = self.dock.sessions.last()
+                && let Some(session) = self.dock.sessions.last_mut()
             {
                 self.agents
                     .team_tabs
                     .push((role.stem.clone(), session.serial(), program));
+                // One of the approved harness's roles is kept beside its host, as a link is:
+                // Team's own list was all that knew it, so the folder's broker listed the
+                // agent as no role, and a Cellix after a restart forgot it was (#198).
+                if role.harness && !role.lead {
+                    if let Some(socket) = session.socket() {
+                        let _ = crate::hold::set_role(socket, Some(&role.stem));
+                    }
+                    if let Some(member) = &mut session.member {
+                        member.role = Some(role.stem.clone());
+                    }
+                }
                 opened.push(format!("{} in {}", role.name, setup::agent_name(program)));
             }
         }
@@ -1512,9 +1767,27 @@ impl App {
                     page.start_after_move = true;
                 }
             }
+            SetupHit::LinkRole(stem) => {
+                let items = self.role_link_items(&stem);
+                // Under its button and ending where it ends, so it stays on the page: from its
+                // left, it ran over the side pane (the ui-expert's review of #198).
+                let wide = crate::menu::Menu::width(&items, &*self.view.measure);
+                let at = self
+                    .setup_laid()
+                    .and_then(|laid| laid.rect(&SetupHit::LinkRole(stem.clone())))
+                    .map_or(
+                        (self.view.pointer.0 as u16, self.view.pointer.1 as u16 + 1),
+                        |rect| (rect.right().saturating_sub(wide), rect.y + 1),
+                    );
+                self.show_menu(at, items);
+            }
+            SetupHit::UnlinkRole(stem) => self.unlink_role(&stem),
             SetupHit::OpenRole(stem) => {
                 let role = page.team.iter().find(|r| r.stem == stem).cloned();
-                if let Some(role) = role {
+                // A role open already is shown, whoever started it; one that isn't, opened.
+                if let Some(index) = role.as_ref().and_then(|r| self.role_tab(&r.stem, r.lead)) {
+                    self.show_role_session(index);
+                } else if let Some(role) = role {
                     self.open_roles(vec![role], String::new());
                 }
             }

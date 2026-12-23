@@ -318,7 +318,8 @@ impl Windows {
                 Err(std::sync::TryLockError::Poisoned(_)) => return None,
                 Err(std::sync::TryLockError::WouldBlock) if Instant::now() >= by => return None,
                 Err(std::sync::TryLockError::WouldBlock) => {
-                    thread::sleep(Duration::from_millis(2));
+                    // `std::thread`: the `use` above is Unix's, and this runs everywhere.
+                    std::thread::sleep(Duration::from_millis(2));
                 }
             }
         }
@@ -334,12 +335,36 @@ impl Windows {
     #[cfg(test)]
     fn held_for(&self, hold: Duration) {
         let _state = self.0.lock();
-        thread::sleep(hold);
+        std::thread::sleep(hold);
     }
 }
 
 /// How long a look at the windows showing a folder waits, on a socket or in this process.
 const LOOK: Duration = Duration::from_millis(300);
+
+/// In debug builds, for tests: a broker that answers `WINDOWS` past a window's `LOOK`, as one
+/// on a loaded machine can. The file `CELLIX_WINDOWS_LATE_FOR_TEST` names says how many answers
+/// are still to come late, and each takes one. A release build never reads it.
+fn late_for_test() {
+    #[cfg(debug_assertions)]
+    {
+        static COUNTED: Mutex<()> = Mutex::new(());
+        let Some(path) = std::env::var_os("CELLIX_WINDOWS_LATE_FOR_TEST") else {
+            return;
+        };
+        let late = {
+            let _counted = COUNTED.lock();
+            let left = (std::fs::read_to_string(&path).ok())
+                .and_then(|left| left.trim().parse::<u32>().ok())
+                .unwrap_or(0);
+            left > 0 && std::fs::write(&path, (left - 1).to_string()).is_ok()
+        };
+        if late {
+            // `std::thread`: the `use` above is Unix's, as `within` says.
+            std::thread::sleep(LOOK * 2);
+        }
+    }
+}
 
 /// What `WINDOWS` answers of `state`, with the server's own `views`.
 fn showing_named_in(state: &State, views: Showing) -> (Showing, String) {
@@ -459,6 +484,10 @@ pub struct State {
     busy: usize,
     /// When it last had anything to do.
     idle_since: Option<Instant>,
+    /// A window other than the server's own has attached, or a view has come: until one has,
+    /// the broker waits `START_MOST` for it rather than `IDLE`, as the window that started it
+    /// waits that long to reach it (claude-1's Linux check of batch 13).
+    reached: bool,
     /// It's ending, having had nothing to do: a window that comes now isn't welcomed into it,
     /// and starts another.
     ending: bool,
@@ -636,7 +665,11 @@ pub fn serve_after(
                     // Decided and done under the lock a window attaches under: one accepted
                     // as this ended was welcomed into a broker that was going, and found its
                     // socket gone at its next request. (`end`, done here as the lock is held.)
-                    let quiet = since.elapsed() >= IDLE;
+                    // Its first window is given as long to come as it gives itself to reach
+                    // the broker it started: one held up past `IDLE` between the bind and its
+                    // hello found the socket gone, and waited for nothing.
+                    let idle = if state.reached { IDLE } else { START_MOST };
+                    let quiet = since.elapsed() >= idle;
                     if quiet {
                         state.ending = true;
                         let _ = std::fs::remove_file(&path);
@@ -720,8 +753,12 @@ fn connection(
     let line = line.trim_end().to_string();
     if line == VIEW {
         // Handed to the server's own listener, with what was read past this line, and the
-        // binary protocol begins. A broker with no server closes it unanswered.
+        // binary protocol begins. A broker with no server closes it unanswered. A view is a
+        // window come too: from here, the server ends `IDLE` after its last.
         if let Some(views) = desk.as_ref().and_then(|desk| desk.views.as_ref()) {
+            if let Ok(mut state) = state.lock() {
+                state.reached = true;
+            }
             out.set_write_timeout(Some(START_TIME))?;
             views(Box::new(reader), Box::new(ViewWriter(out)));
         }
@@ -767,6 +804,7 @@ fn request(
         return writeln!(out, "{}", serde_json::to_string(&facts)?);
     }
     if line == WINDOWS {
+        late_for_test();
         let views = views();
         let (showing, named) = (state.lock())
             .map(|state| showing_named_in(&state, views))
@@ -924,6 +962,7 @@ fn attached(
             took,
             error: String::new(),
         })?;
+        state.reached |= !own;
         state.windows.push(Window {
             id,
             own,
@@ -1734,6 +1773,53 @@ mod tests {
             "{:?}",
             began.elapsed()
         );
+    }
+
+    /// A broker no window has reached yet waits for its first for as long as a window waits
+    /// for a broker it started (`START_MOST`), not `IDLE`: a window held up past 2 s between
+    /// the broker's bind and its hello found the socket gone, and waited for nothing
+    /// (claude-1's Linux check of batch 13). Once a window has come and gone, `IDLE` holds.
+    #[test]
+    fn a_broker_waits_for_its_first_window_longer_than_it_idles() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let (bound, ready) = channel();
+        let served = root.clone();
+        let route = thread::spawn(move || {
+            serve(
+                &served,
+                || false,
+                None,
+                move |windows| {
+                    let _ = bound.send(windows);
+                },
+            )
+        });
+        ready.recv_timeout(Duration::from_secs(10)).unwrap();
+        let path = crate::socket_path(&root);
+        let attach = Attach {
+            protocol: PROTOCOL,
+            version: env!("CARGO_PKG_VERSION").into(),
+            passive: false,
+            always: false,
+            pane: false,
+            desktop: false,
+        };
+        // The window comes only once the broker would have idled.
+        thread::sleep(IDLE + Duration::from_millis(750));
+        let window = greet(&path, &attach, None);
+        assert!(
+            window.is_ok(),
+            "the socket went before its first window came: {:?}",
+            window.err()
+        );
+        drop(window);
+        // Come and gone: it lets the folder go after `IDLE`, as before.
+        let over = Instant::now() + IDLE + Duration::from_secs(5);
+        while !route.is_finished() && Instant::now() < over {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(route.is_finished(), "it stayed once its window had gone");
     }
 
     /// A server reads the windows showing its folder in its own process, and what it reads is
