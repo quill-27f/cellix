@@ -10472,7 +10472,11 @@ fn a_lead_that_failed_to_start_is_retried_and_its_review_reaches_the_reviewer() 
     screen.wait_for("Opened Reviewer in Codex.");
     let until = Instant::now() + WAIT;
     let (lead, reviewer) = loop {
-        if let (Ok(lead), Ok(reviewer)) = (opened("lead"), opened("reviewer")) {
+        // Its whole line: the shell makes the file a moment before it writes the name in it.
+        if let (Ok(lead), Ok(reviewer)) = (opened("lead"), opened("reviewer"))
+            && lead.ends_with('\n')
+            && reviewer.ends_with('\n')
+        {
             break (lead.trim().to_string(), reviewer.trim().to_string());
         }
         assert!(Instant::now() < until, "the lead and reviewer never ran");

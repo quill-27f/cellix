@@ -9265,3 +9265,12 @@ Unproven: no test looks at the card's fill (the pictures did); Linux; the tour (
   compressed, and the job never measured over its budget.
 - Version, plugins and lock files at 0.40.0; CHANGELOG dated.
 - Unverified: what batch 14's entry lists. For 0.41: #238, #239, #241, #242, #243.
+
+## 2026-12-23: The server window's card tests press Allow once it's lit
+
+- The Linux check of 0.40.0's commit failed `an_ask_that_came_while_its_window_was_covered_stands_its_time_once_uncovered`: "the call was never allowed". Its sibling for a terminal that was behind failed the same way when repeated.
+- The tests' timing, not Cellix. Once a card's rows are read, the server's half-second tick draws Allow lit, and lit it stands its time again. The tests gave that 0.36 s of the wall's time and pressed whatever stood there. In the check's container 16 of 48 staggered runs failed, and each failing screen said why: "Allow wasn't lit yet" (3) or "that question just came up" (13).
+- `Window::tick` now moves the server's time to its next tick, and the tests check that the window's own picture shows Allow lit before they press it once: 198 of 198 runs pass. Two tests about "a lit Allow that stood" had passed without it being lit, and now check that it is.
+- Nothing of Cellix changed. A person can still see Allow lit up to half a second after the rows are read (#238).
+- The check's `docker run --rm` loses its logs when the guard stops it at 30 minutes, so the failed test's name was lost with the first run. Its parts, run as separate jobs that write their logs to the Mac, kept them.
+- The next verify failed `a_lead_that_failed_to_start_is_retried_and_its_review_reaches_the_reviewer` with an empty name: the stand-in's `echo … >> file` makes the file before it writes the line, and the test took the empty file. It waits for the whole line now. The other tests that wait on a file wait for a line or for a file moved into place.

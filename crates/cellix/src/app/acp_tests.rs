@@ -3366,7 +3366,12 @@ struct Window {
     conn: cellix_wire::ClientConn,
     mirror: cellix_wire::grid::Mirror,
     held: cellix_wire::ledger::Held,
+    /// How far the server's time is moved on past the wall's (`tick`).
+    ahead: Duration,
 }
+
+/// How often a server ticks (`server::TICK`).
+const SERVER_TICK: Duration = Duration::from_millis(500);
 
 impl Window {
     /// A window of `core` that says when it's covered, as Desktop does from 1.44.
@@ -3406,14 +3411,29 @@ impl Window {
             conn,
             mirror: cellix_wire::grid::Mirror::default(),
             held: cellix_wire::ledger::Held::default(),
+            ahead: Duration::ZERO,
         }
+    }
+
+    /// Moves the server's time on so it ticks at its next step. A card's rows once read light
+    /// Allow at a tick, which a few turns of the wall's time may or may not reach: Allow was
+    /// then pressed still dimmed, one run in four on Linux.
+    fn tick(&mut self) {
+        self.ahead += SERVER_TICK;
+    }
+
+    /// Whether the card this window shows draws Allow lit: dimmed, it says how many rows are
+    /// left to read "to allow".
+    fn lit(&self) -> bool {
+        let text = self.mirror.grid().text();
+        text.contains("[Allow]") && !text.contains(" to allow")
     }
 
     /// Lets the server run a few turns, taking and acknowledging every frame that comes.
     fn turns(&mut self, core: &mut crate::server::Core) {
         for _ in 0..6 {
             core.app_mut().poll();
-            core.step(Instant::now());
+            core.step(Instant::now() + self.ahead);
             while let Some(msg) = self.conn.try_recv() {
                 match msg {
                     cellix_wire::ServerMsg::Frame(frame) => {
@@ -3473,6 +3493,7 @@ fn an_ask_that_came_while_its_window_was_covered_stands_its_time_once_uncovered(
     for _ in 0..4 {
         window.turns(&mut core);
         clock.advance(super::DIALOG_ARM);
+        window.tick();
     }
     window.turns(&mut core);
     let text = window.mirror.grid().text();
@@ -3485,16 +3506,7 @@ fn an_ask_that_came_while_its_window_was_covered_stands_its_time_once_uncovered(
         "Allow at once took nothing"
     );
     assert_eq!(notes_of(dir.path()), MILK);
-    for _ in 0..3 {
-        clock.advance(super::DIALOG_ARM);
-        window.turns(&mut core);
-    }
-    window.press(&mut core, "Allow");
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while notes_of(dir.path()) == MILK {
-        assert!(Instant::now() < deadline, "the call was never allowed");
-        window.turns(&mut core);
-    }
+    allowed(dir.path(), &mut core, &mut window, &clock);
 }
 
 /// Lets `window`'s card stand three times its time, its frames taken: its rows read and Allow
@@ -3502,6 +3514,7 @@ fn an_ask_that_came_while_its_window_was_covered_stands_its_time_once_uncovered(
 fn stands(window: &mut Window, core: &mut crate::server::Core, clock: &crate::clock::Clock) {
     for _ in 0..3 {
         clock.advance(super::DIALOG_ARM);
+        window.tick();
         window.turns(core);
     }
 }
@@ -3545,10 +3558,15 @@ fn allowed(
     clock: &crate::clock::Clock,
 ) {
     stands(window, core, clock);
+    assert!(window.lit(), "{}", window.mirror.grid().text());
     window.press(core, "Allow");
     let deadline = Instant::now() + Duration::from_secs(30);
     while notes_of(dir) == MILK {
-        assert!(Instant::now() < deadline, "the call was never allowed");
+        let text = window.mirror.grid().text();
+        assert!(
+            Instant::now() < deadline,
+            "the call was never allowed:\n{text}"
+        );
         window.turns(core);
     }
 }
@@ -3628,6 +3646,7 @@ fn a_press_from_a_servers_terminal_that_lost_its_focus_in_grants_nothing() {
 fn a_lit_allow_that_stood_takes_no_press_once_its_terminal_went_behind() {
     let (dir, mut core, mut window, clock, index) = served(false);
     stands(&mut window, &mut core, &clock);
+    assert!(window.lit(), "{}", window.mirror.grid().text());
     window.send(cellix_wire::ClientMsg::Focus(false));
     window.turns(&mut core);
     window.press(&mut core, "Allow");
@@ -3658,6 +3677,7 @@ fn a_lit_allow_that_stood_takes_no_press_once_its_terminal_went_behind() {
 fn a_lit_allow_that_stood_takes_no_press_while_its_window_is_covered() {
     let (dir, mut core, mut window, clock, index) = served(true);
     stands(&mut window, &mut core, &clock);
+    assert!(window.lit(), "{}", window.mirror.grid().text());
     window.send(cellix_wire::ClientMsg::Covered(true));
     window.turns(&mut core);
     window.press(&mut core, "Allow");
