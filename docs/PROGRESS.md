@@ -9383,3 +9383,15 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - In it: a new size reaches a running program (#257, #259), helpers under their lead in its colour with folding and Put Under (#154, #250, #251), and words in the middle of their boxes.
 - Not in it: a waiting change put aside rather than lost (#267) and an unreadable session record kept (#265), which are for 0.41.1; the state route's Review (#134), for 0.42; Chrome's icons beside the address (#182), which wait for a look on a real screen.
 - Not tried: a live window older than wire 1.46 on this server, and attach over a real SSH connection.
+## 2026-12-23 · Wire 1.47: a state window is sent Review's diff page (#134, claude-surfaces)
+
+- The server keeps one diff page per window for the file the App's Review shows, and sends its head
+  (`Change::DiffHead`) to a window at 1.47 or over (`REVIEW_SINCE`); a window before 1.47 is sent
+  none, and `a_window_before_1_47_is_never_sent_a_diff_page` holds it. Rows go only to a watch at
+  the page's revision, at most 512 a batch; a watch of an older revision gets none.
+- A change is the rows kept before it, then a Truncate and an Append of up to 256 rows, or else an
+  Invalidate, which keeps the IDs of the rows after the change for the window's anchor. A change
+  only to the head's facts (a hunk kept, a label) goes as the head at the same revision.
+- The 1.44 golden is unchanged; 1.47's adds the page's conversation. Comments and the foot's
+  facts build on it.
+- Unverified: colours (`DiffColours`) are never sent yet; `is_accepted` reads git's index each poll.

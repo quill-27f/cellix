@@ -20436,5 +20436,12 @@
     "title": "Review's view draws a page of rows as the frame route draws the diff, and a row not yet held as one empty line (#134)",
     "test": "a_page_of_rows_draws_as_the_frame_routes_diff_and_a_hole_as_an_empty_line",
     "passes": true
+  },
+  {
+    "id": "review-page-older-window",
+    "milestone": 17,
+    "title": "A state window before 1.47 is never sent Review's diff page, and one at 1.47 is offered it (wire 1.47, #134)",
+    "test": "a_window_before_1_47_is_never_sent_a_diff_page",
+    "passes": true
   }
 ]

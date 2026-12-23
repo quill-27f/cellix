@@ -1,0 +1,273 @@
+//! Review on the state route (#134): a window that reads diff pages is sent the file its view's
+//! Review shows as a page, its head first, then the rows it watches by ranges at the head's
+//! revision. Each window has its own page, numbered as documents are, whose rows keep their
+//! identities while they're unchanged and never reuse one.
+//!
+//! A change to the rows goes as edits from the revision the window holds, before any rows at
+//! the revision they make: the rows before the first that changed stay, and the rest are cut
+//! and added again, or, where that's more than a window would watch, everything held goes and
+//! the window watches again. Every edit since the window's head went to it, in order, so a
+//! watch naming an older revision is one sent before those edits came: it's answered by
+//! nothing, and the window watches again once it has them. A change only to what the head
+//! says of the hunks goes as the head, at the same revision.
+
+use cellix_wire::page::{Edit, Edits, Fill, Head, RowId};
+use cellix_wire::review::{DiffHead, Row};
+use cellix_wire::state::{Change, Lines, Object, ObjectId, Watch};
+
+use crate::App;
+
+/// The most rows sent added at a page's end, past which it's sent as gone instead and the
+/// window asks for what it shows.
+const APPEND_MOST: usize = 256;
+/// The most rows one batch carries of a page; the rest of what's owed goes in the next.
+const ROWS_MOST: u32 = 512;
+
+/// What one window was sent of the diff page its view's Review shows.
+#[derive(Debug)]
+struct Sent {
+    id: ObjectId,
+    revision: u64,
+    head: DiffHead,
+    rows: Vec<(RowId, Row)>,
+    /// The next row identity.
+    next: RowId,
+    /// The window's newest watch: its generation, what it looks at and what's owed.
+    generation: u32,
+    ranges: Vec<Lines>,
+    need: Vec<Lines>,
+}
+
+impl Sent {
+    fn head(&self) -> Head<DiffHead> {
+        Head {
+            id: self.id,
+            revision: self.revision,
+            rows: self.rows.len() as u32,
+            of: self.head.clone(),
+        }
+    }
+
+    /// The rows of `ranges` at the revision held, as fills for the newest watch: each range
+    /// its own, while `budget` lasts; what it doesn't reach stays owed.
+    fn fills(&self, ranges: &[Lines], budget: &mut u32) -> (Vec<Fill<Row>>, Vec<Lines>) {
+        let len = self.rows.len() as u32;
+        let mut fills = Vec::new();
+        let mut left = Vec::new();
+        for r in ranges {
+            let (start, end) = (r.start.min(len), r.end.min(len));
+            if start >= end {
+                continue;
+            }
+            let stop = end.min(start + *budget);
+            if stop > start {
+                fills.push(Fill {
+                    id: self.id,
+                    revision: self.revision,
+                    generation: self.generation,
+                    first: start,
+                    rows: self.rows[start as usize..stop as usize].to_vec(),
+                });
+                *budget -= stop - start;
+            }
+            if stop < end {
+                left.push(Lines::new(stop, end));
+            }
+        }
+        (fills, left)
+    }
+}
+
+/// What a state window was sent of Review.
+#[derive(Debug, Default)]
+pub(crate) struct ReviewLink {
+    on: bool,
+    sent: Option<Sent>,
+}
+
+impl ReviewLink {
+    pub fn new(on: bool) -> Self {
+        Self { on, sent: None }
+    }
+
+    pub fn on(&self) -> bool {
+        self.on
+    }
+
+    /// The page and the rows the window watches, for a snapshot, which starts the window again
+    /// at its head: the page as it stands now, the window's watch kept.
+    pub fn object(&mut self, app: &App) -> Option<Object> {
+        if !self.on {
+            return None;
+        }
+        // Whatever changed is in the head and rows the snapshot sends.
+        let _ = self.changes(app);
+        let sent = self.sent.as_mut()?;
+        sent.need.clear();
+        let mut budget = ROWS_MOST;
+        let (fills, left) = sent.fills(&sent.ranges.clone(), &mut budget);
+        sent.need = left;
+        Some(Object::Diff {
+            head: Box::new(sent.head()),
+            fills,
+        })
+    }
+
+    /// A window's watch of its page: false when it isn't one, for the caller to take. One at
+    /// the revision held asks for rows; one at another was sent before edits it hasn't applied
+    /// yet, and gets none.
+    pub fn watch(&mut self, watch: &Watch) -> bool {
+        let Some(sent) = self.sent.as_mut().filter(|s| s.id == watch.id) else {
+            return false;
+        };
+        if watch.generation < sent.generation {
+            return true;
+        }
+        sent.generation = watch.generation;
+        sent.ranges = watch.ranges.clone();
+        if watch.revision != sent.revision {
+            sent.need.clear();
+            return true;
+        }
+        // Rows still owed go only where this watch still looks, with what it asks for.
+        let mut need: Vec<Lines> = (sent.need.iter())
+            .flat_map(|n| {
+                (watch.ranges.iter()).filter_map(|r| {
+                    let (start, end) = (n.start.max(r.start), n.end.min(r.end));
+                    (start < end).then(|| Lines::new(start, end))
+                })
+            })
+            .collect();
+        need.extend(watch.need.iter().copied());
+        need.sort_by_key(|n| n.start);
+        let mut merged: Vec<Lines> = Vec::with_capacity(need.len());
+        for n in need {
+            match merged.last_mut() {
+                Some(last) if n.start <= last.end => last.end = last.end.max(n.end),
+                _ => merged.push(n),
+            }
+        }
+        sent.need = merged;
+        true
+    }
+
+    /// What changed since the last batch: the page offered, its edits or head, gone, and the
+    /// rows owed after them.
+    pub fn changes(&mut self, app: &App) -> Vec<Change> {
+        if !self.on {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let same = |sent: &Sent, head: &DiffHead| {
+            sent.head.path == head.path && sent.head.basis == head.basis
+        };
+        match app.state_review() {
+            // The same file against the same: what changed in it.
+            Some((head, rows)) if self.sent.as_ref().is_some_and(|s| same(s, &head)) => {
+                if let Some(sent) = &mut self.sent {
+                    out.extend(sent.change(head, rows));
+                }
+            }
+            // Another file, or none: the page before goes, and another is offered.
+            now => {
+                if let Some(old) = self.sent.take() {
+                    out.push(Change::Gone(old.id));
+                }
+                if let Some((head, rows)) = now {
+                    let rows: Vec<(RowId, Row)> = (1..).zip(rows).collect();
+                    let new = self.sent.insert(Sent {
+                        id: crate::editor::next_object(),
+                        revision: 1,
+                        head,
+                        next: rows.len() as RowId + 1,
+                        rows,
+                        generation: 0,
+                        ranges: Vec::new(),
+                        need: Vec::new(),
+                    });
+                    out.push(Change::DiffHead(Box::new(new.head())));
+                }
+            }
+        }
+        if let Some(sent) = &mut self.sent
+            && !sent.need.is_empty()
+        {
+            let mut budget = ROWS_MOST;
+            let (fills, left) = sent.fills(&sent.need.clone(), &mut budget);
+            sent.need = left;
+            out.extend(fills.into_iter().map(Change::DiffRows));
+        }
+        out
+    }
+
+    /// Whether rows are still owed past a batch's budget.
+    pub fn owed(&self) -> bool {
+        self.sent.as_ref().is_some_and(|s| !s.need.is_empty())
+    }
+}
+
+impl Sent {
+    /// The page as it is now, against what was sent: its edits and the head they make, or the
+    /// head alone where only it changed.
+    fn change(&mut self, head: DiffHead, rows: Vec<Row>) -> Option<Change> {
+        let same = |(held, now): (&(RowId, Row), &Row)| held.1 == *now;
+        let kept = self.rows.iter().zip(&rows).take_while(|p| same(*p)).count();
+        if kept == self.rows.len() && kept == rows.len() {
+            if head == self.head {
+                return None;
+            }
+            self.head = head;
+            return Some(Change::DiffHead(Box::new(self.head())));
+        }
+        let from = self.revision;
+        let added = rows.len() - kept;
+        let edits = if added <= APPEND_MOST {
+            let mut fresh = Vec::with_capacity(added);
+            for row in rows.into_iter().skip(kept) {
+                fresh.push((self.next, row));
+                self.next += 1;
+            }
+            let mut edits = Vec::new();
+            if kept < self.rows.len() {
+                edits.push(Edit::Truncate { rows: kept as u32 });
+            }
+            self.rows.truncate(kept);
+            self.rows.extend(fresh.iter().cloned());
+            if !fresh.is_empty() {
+                edits.push(Edit::Append(fresh));
+            }
+            edits
+        } else {
+            // Rows at the end that didn't change keep who they are, as those before do, so a
+            // window's anchor finds its row once it has watched again.
+            let old = std::mem::take(&mut self.rows);
+            let tail = (old.iter().rev())
+                .zip(rows.iter().rev())
+                .take(old.len().min(rows.len()) - kept)
+                .take_while(|(held, now)| held.1 == **now)
+                .count();
+            let total = rows.len();
+            for (i, row) in rows.into_iter().enumerate() {
+                let id = if i < kept {
+                    old[i].0
+                } else if i >= total - tail {
+                    old[old.len() - (total - i)].0
+                } else {
+                    self.next += 1;
+                    self.next - 1
+                };
+                self.rows.push((id, row));
+            }
+            vec![Edit::Invalidate]
+        };
+        self.revision += 1;
+        self.head = head;
+        // What was owed was of the revision before: the window asks again.
+        self.need.clear();
+        Some(Change::DiffEdits(Box::new(Edits {
+            from,
+            edits,
+            head: self.head(),
+        })))
+    }
+}

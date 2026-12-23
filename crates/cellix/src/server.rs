@@ -37,6 +37,7 @@ mod serve;
 mod state;
 mod state_compass;
 mod state_program;
+mod state_review;
 mod state_settings;
 mod state_tree;
 #[cfg(unix)]
@@ -2537,6 +2538,8 @@ mod state_palette_tests;
 mod state_program_tests;
 #[cfg(test)]
 mod state_question_tests;
+#[cfg(test)]
+mod state_review_tests;
 #[cfg(test)]
 mod state_settings_tests;
 #[cfg(test)]

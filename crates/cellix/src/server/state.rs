@@ -17,6 +17,7 @@ use cellix_wire::state::{
 
 use super::state_compass::CompassLink;
 use super::state_program::ProgramLink;
+use super::state_review::ReviewLink;
 use super::state_settings::SettingsLink;
 use super::state_tree::{Asking, Folders, TreeLink};
 use crate::App;
@@ -122,6 +123,8 @@ pub(super) struct Link {
     pub compass: CompassLink,
     /// The Settings page open in this window (1.37).
     pub settings: SettingsLink,
+    /// The diff page of the file its view's Review shows (#134).
+    pub review: ReviewLink,
     /// Its client reads its view's key bindings in the shell (1.38).
     pub bindings: bool,
     /// Its client reads the workspace's problems in the shell (1.42).
@@ -399,6 +402,7 @@ impl Link {
             display,
         );
         new.settings = SettingsLink::new(minor >= SETTINGS_MINOR);
+        new.review = ReviewLink::new(minor >= cellix_wire::state::REVIEW_SINCE);
         new.rows_checked = minor >= cellix_wire::settings::ROWS_CHECKED_MINOR;
         new
     }
@@ -420,6 +424,7 @@ impl Link {
             programs: ProgramLink::default(),
             compass: CompassLink::default(),
             settings: SettingsLink::default(),
+            review: ReviewLink::default(),
             bindings: false,
             problems: false,
             rows_checked: false,
@@ -447,6 +452,9 @@ impl Link {
         }
         if self.settings.on() {
             kinds.push("Settings".into());
+        }
+        if self.review.on() {
+            kinds.push("Diff".into());
         }
         Start {
             version: VERSION,
@@ -551,6 +559,7 @@ impl Link {
         objects.extend(self.programs.objects(app, &mut budget));
         objects.extend(self.compass.object(app, Instant::now()));
         objects.extend(self.settings.object(app));
+        objects.extend(self.review.object(app));
         self.seq += 1;
         // A snapshot starts the count again: nothing sent before it is waited for.
         self.acked = self.seq - 1;
@@ -572,6 +581,9 @@ impl Link {
             .flat_map(|s| s.programs.iter().map(|p| p.id))
             .collect();
         if self.programs.watch(&programs, &watch) {
+            return;
+        }
+        if self.review.watch(&watch) {
             return;
         }
         if watch.ranges.is_empty() {
@@ -652,7 +664,9 @@ impl Link {
         out.splice(0..0, pictures);
         out.extend(self.replies.drain(..).map(ServerMsg::Reply));
         // Lines past a batch's budget are still owed.
-        let owed = self.watched.values().any(|w| !w.need.is_empty()) || self.programs.owed();
+        let owed = self.watched.values().any(|w| !w.need.is_empty())
+            || self.programs.owed()
+            || self.review.owed();
         (out, owed)
     }
 
@@ -802,6 +816,7 @@ impl Link {
         changes.extend(self.symbols_came(app));
         changes.extend(self.compass.change(app, Instant::now()));
         changes.extend(self.settings.change(app));
+        changes.extend(self.review.changes(app));
         if changes.is_empty() && self.through == self.told_through {
             return None;
         }

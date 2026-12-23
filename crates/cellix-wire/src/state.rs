@@ -50,8 +50,8 @@ pub const FIXED: [ObjectId; 6] = [SHELL, TREE, COMPASS, SETTINGS, REVIEW, COMMEN
 pub const BINDINGS_MINOR: u16 = 38;
 /// The first minor whose shell counts the workspace's problems.
 pub const PROBLEMS_MINOR: u16 = 42;
-/// The first minor whose window is sent Review's diff pages (#134). Nothing sends it yet: a
-/// window is sent one only once `MINOR` reaches it.
+/// The first minor whose window is sent Review's diff pages (#134). A window before it is
+/// sent none.
 pub const REVIEW_SINCE: u16 = 47;
 
 /// The server's choice of the state route, after Welcome. Binds what follows to its runtime
