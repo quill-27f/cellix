@@ -9235,3 +9235,33 @@ Unproven: no test looks at the card's fill (the pictures did); Linux; the tour (
   SSH. The start-an-agent card still cuts a long command (#239). A `Covered` that reaches the server late
   can leave a row counted that was seen for less than its time (#238).
 - Next: a whole Linux run, the upgrade from 0.39.2, Windows' compile, then 0.40.0.
+
+## 2026-12-23 · The roles PTY test's window is held by the folder's server, as the other restart tests' are
+
+- int-040's Linux check failed `pty_roles_the_lead_starts_and_links_show_on_the_open_page_and_after_a_restart` once, in its second run with `CELLIX_SERVER=inproc`: "the window never came back" (windows 0, server alive). It passed in the ordinary run.
+- It wasn't load. The test left `CELLIX_SERVER` to its surroundings, and under `inproc` the window keeps its workspace in its own process and is the folder's server's window only through its agent connection (`attach_broker`). After `cellix server restart`, that connection was counted again in 1 of 5 runs in the check's container; in the other 4 the new server listed no window for the 60 s the test waits. A terminal window on Linux or macOS is the folder server's own client (`process`) unless `CELLIX_SERVER` or `CELLIX_NO_BROKER` says otherwise, and that's what the test is about.
+- The test now sets `CELLIX_SERVER=process` for its window, as `server_window` does for the other restart tests. In the check's container with `inproc`, five runs each: int-040 as it was failed 4 (each at the 60 s wait) and passed 1; with the pin, 5 passed in 3–9 s.
+- Not fixed: whether a window that keeps its own workspace (inproc, `--wait`, Desktop's client) gets its agent connection back after a server restart. That's a question for 0.41, not this test.
+
+## 2026-12-23 · Desktop's card tests open a file no server is offered for (claude-desk)
+
+- Changed tests: `DesktopCard` in `server/tests.rs` (the three Desktop card tests through a server) opened
+  `harvest.py`. With no Python server on the machine, as in the Linux container, the corner card offering
+  Python support stood over the asking card, and Allow rightly stayed dark. They open `notes.txt` now. No
+  other card test opened a file a server is offered for.
+- Found by reading: once Install is pressed, a language's corner card draws no buttons and takes every
+  press until the install ends, with no Cancel, so it can cover an asking card with nothing to press (#242,
+  0.41).
+
+## 2026-12-23: Release 0.40.0
+
+- The first whole Linux run on batch 14 (6839a58f): six tests failed, each by how the test was set up, and
+  each fixed here with nothing of Cellix changed. Three card tests opened a Python file where no Python
+  server is; the roles test left its window to `CELLIX_SERVER=inproc`; the console helper's two "refused"
+  tests closed a listener that Linux keeps open while its thread is in `accept()`; and one waited for an
+  error only macOS gives.
+- Windows' compile found one test calling the Unix-only signal helper; it ends its child there as portable-pty does.
+- The guard's over-memory test uses its memory each round: on a Mac short of memory, pages left alone were
+  compressed, and the job never measured over its budget.
+- Version, plugins and lock files at 0.40.0; CHANGELOG dated.
+- Unverified: what batch 14's entry lists. For 0.41: #238, #239, #241, #242, #243.

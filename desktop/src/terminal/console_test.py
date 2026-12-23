@@ -104,6 +104,15 @@ class Console:
         except OSError:
             pass
 
+def closed_port():
+    """A port nothing listens on. Not a server() closed again: on Linux its thread, still in
+    accept(), keeps the socket listening after close(), so a connection to it is taken."""
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
 def server(family=socket.AF_INET, host="127.0.0.1", handler=None):
     s = socket.socket(family)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -161,8 +170,7 @@ class Tests(unittest.TestCase):
         self.con.wait_words(b"7", b"!closed")
 
     def test_a_port_nothing_listens_on_is_refused(self):
-        s, port = server(handler=echo)
-        s.close()
+        port = closed_port()
         open_port(self.con, b"7", port)
         self.con.wait_words(b"7", b"!refused")
 
@@ -487,8 +495,7 @@ class Ordering(unittest.TestCase):
     def test_the_first_open_that_arrives_with_the_loader_is_handled_at_once(self):
         con = Console(helper=False)
         self.addCleanup(con.close)
-        s, port = server(handler=echo)
-        s.close()
+        port = closed_port()
         helper = b64(zlib.compress(open(os.path.join(HERE, "console_main.py"), "rb").read()))
         # One write holds the loader's frame and a whole open: nothing else follows.
         os.write(con.fd, b"#0:L" + helper + b"\n#7:t" + b64({"port": port}) + b"\n")

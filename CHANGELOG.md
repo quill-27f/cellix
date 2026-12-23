@@ -2,7 +2,7 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
-## [0.40.0] - Unreleased
+## [0.40.0] - 2026-12-23
 
 Before you update:
 - **Security: in 0.39.2 and earlier, an ACP agent's permission card didn't show the command.** When an agent Cellix runs over the Agent Client Protocol asked to run a command, its card showed only the agent's own title for the request, and a title could describe something other than the command. In 0.40 the card shows the command itself, whole. Until you update, press Allow on an ACP agent's card only when you know what it would run. Agents in a terminal tab (Claude Code, Codex, Gemini CLI) ask in their own terminal and aren't affected.

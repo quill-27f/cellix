@@ -1059,14 +1059,23 @@ mod tests {
     #[test]
     fn a_console_whose_start_fails_leaves_no_bridge_and_lets_a_retry_start() {
         let console = Console::default();
-        // A child that is gone takes its input channel with it.
+        // A child that is gone, and a writer that has ended with it. What a write to a terminal
+        // whose child has gone does is the system's to say (macOS answers EIO, so its writer
+        // ends; Linux takes the bytes, so it does not), so the test does not wait on it: it sees
+        // the child end by its own exit, then ends the writer by dropping what it reads from.
         let gone = std::process::Command::new("true");
-        let pty = Pty::start(gone, 1, PtySize::default(), false).unwrap();
+        let mut pty = Pty::start(gone, 1, PtySize::default(), false).unwrap();
         let until = Instant::now() + Duration::from_secs(10);
-        while pty.input.try_send(Zeroizing::new(vec![b'x'])).is_ok() {
-            assert!(Instant::now() < until, "the writer never ended");
-            thread::sleep(Duration::from_millis(20));
+        loop {
+            match pty.output.recv_timeout(Duration::from_millis(50)) {
+                Ok(Output::Exit(_)) => break,
+                Ok(_) => {}
+                Err(_) => assert!(Instant::now() < until, "the child never ended"),
+            }
         }
+        let (input, writer) = mpsc::sync_channel::<Zeroizing<Vec<u8>>>(1);
+        drop(writer);
+        pty.input = input;
         assert!(console.start(pty, PtySize::default(), true, &[]).is_err());
         assert!(!console.active(), "a failed start is no console");
         let mut idle = std::process::Command::new("sleep");

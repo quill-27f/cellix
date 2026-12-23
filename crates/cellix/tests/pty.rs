@@ -2080,7 +2080,10 @@ fn pty_follows_a_resize() {
         })
         .unwrap();
     wait("Ctrl+Q quit");
+    #[cfg(unix)]
     signal::end_child(&mut *child);
+    #[cfg(not(unix))]
+    let _ = child.kill();
 }
 
 /// Keys typed just after the window is resized all arrive. On macOS crossterm's input source
@@ -13195,6 +13198,11 @@ fn pty_roles_the_lead_starts_and_links_show_on_the_open_page_and_after_a_restart
         ("CELLIX_AGENT", Path::new("")),
         ("CELLIX_HELD", Path::new("")),
         ("CLAUDE_CONFIG_DIR", Path::new("")),
+        // Held by the folder's server, as `server_window`'s are: the restart it ends with is
+        // that server's. The Linux check's second run sets CELLIX_SERVER=inproc, where the
+        // window holds its workspace itself and is never the restarted server's window, so it
+        // waited for one that never came (int-040's check, 2026-12-23).
+        ("CELLIX_SERVER", Path::new("process")),
     ];
     for key in [
         "ANTHROPIC_API_KEY",

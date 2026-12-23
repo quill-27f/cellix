@@ -949,6 +949,10 @@ class Reap(unittest.TestCase):
                   "        page = bytearray(8 << 20)\n"
                   "        page[::4096] = b'x' * len(range(0, len(page), 4096))\n"
                   "        held.append(page)\n"
+                  # Used again each round: on a Mac short of memory, pages left alone are
+                  # compressed at once, and the job never measures over its budget.
+                  "    for page in held:\n"
+                  "        page[::4096] = b'x' * len(range(0, len(page), 4096))\n"
                   "    time.sleep(0.1)\n")
         return termed, ["python3", "-I", "-c", script]
 

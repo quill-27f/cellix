@@ -4036,7 +4036,6 @@ impl DesktopCard {
             .unwrap()
             .join("northwind-orchards/checkouts/winter-release-2026/one/api");
         std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join("harvest.py"), "def ready():\n    pass\n").unwrap();
         std::fs::write(root.join("notes.txt"), "one\n").unwrap();
         let plan = r#"{"call": {"kind": "execute", "title": "Deploy the harvest API",
             "rawInput": {"command": "make deploy"}, "locations": []}}"#;
@@ -4044,7 +4043,10 @@ impl DesktopCard {
         let mut app = App::new(root.clone(), (83, rows));
         app.restore_state();
         let mut core = Core::new(app, None);
-        core.app_mut().open(&root.join("harvest.py")).unwrap();
+        // A file no language server is offered for: with none for Python on the machine (the
+        // Linux container), the corner card offering Python support stood over this card, and
+        // Allow rightly stayed dark under it (0.40's Linux run, claude-1).
+        core.app_mut().open(&root.join("notes.txt")).unwrap();
         let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_acp.py");
         core.app_mut()
             .start_acp("Fake ACP", &format!("python3 -I {fake}"));
