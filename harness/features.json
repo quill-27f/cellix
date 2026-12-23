@@ -20443,5 +20443,26 @@
     "title": "A state window before 1.47 is never sent Review's diff page, and one at 1.47 is offered it (wire 1.47, #134)",
     "test": "a_window_before_1_47_is_never_sent_a_diff_page",
     "passes": true
+  },
+  {
+    "id": "review-state-window-draws",
+    "milestone": 17,
+    "title": "A state window at 1.47 draws Review from its diff page at 40 and 88 columns, the changed lines where the frame route has them (#134)",
+    "test": "a_state_window_draws_review_from_its_page_at_40_and_88_columns",
+    "passes": true
+  },
+  {
+    "id": "review-state-window-scroll",
+    "milestone": 17,
+    "title": "Scrolling a long diff in a state window reaches its end and keeps the cache to the rows around what's shown (#134)",
+    "test": "scrolling_a_long_diff_end_to_end_keeps_the_cache_to_its_ranges",
+    "passes": true
+  },
+  {
+    "id": "review-state-window-stale-watch",
+    "milestone": 17,
+    "title": "A state window's watch of an older diff revision gets no rows, and the window fills again at the new one with no holes (#134)",
+    "test": "a_watch_of_an_older_revision_gets_no_rows_and_the_window_refills_at_the_new_one",
+    "passes": true
   }
 ]

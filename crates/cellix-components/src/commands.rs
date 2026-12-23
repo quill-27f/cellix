@@ -528,6 +528,12 @@ pub fn on_workspace(command: Command) -> bool {
     )
 }
 
+/// What opens Review over the workspace's changes: a state window from 1.47 sends it to the
+/// shell, as it does what works on the workspace, and draws Review from its page (#134).
+pub fn on_review(command: Command) -> bool {
+    command == Command::OpenDiff
+}
+
 /// What opens in the window rather than in a file: Settings (1.37). A state window sends it
 /// to the shell, as it does what works on the workspace.
 pub fn on_window(command: Command) -> bool {

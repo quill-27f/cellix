@@ -1,9 +1,15 @@
-//! Review on the state route (#134, wire 1.47): a window at 47 is offered the diff page of the
-//! file the App's Review shows; one before 47 is never sent a page.
+//! Review on the state route (#134, wire 1.47): a window at 47 is offered the diff page
+//! of the file its view's Review shows, watches its rows around what it shows and draws them
+//! as the frame route's view does; one before 47 is never sent a page. A page's rows change
+//! by edits from the revision the window holds, and a watch of an older one gets no rows.
 
 use super::state::{Link, Shared};
+use super::state_harness::*;
 use super::*;
-use cellix_wire::state::{Change, Object, REVIEW_SINCE};
+use cellix_components::state::Client;
+use cellix_render::CellMeasure;
+use cellix_wire::state::{Change, Lines, Object, REVIEW_SINCE, Watch};
+use cellix_wire::{Input, Mods, MouseKind};
 
 fn git(dir: &Path, args: &[&str]) {
     let done = std::process::Command::new("git")
@@ -33,6 +39,45 @@ fn repo(rows: usize, every: usize) -> (tempfile::TempDir, Core, String) {
     std::fs::write(root.join("long.txt"), &new).unwrap();
     let app = App::new(root, (100, 30));
     (dir, Core::new(app, None), new)
+}
+
+/// Opens Review from the window's palette, as the person does, and waits for its page.
+fn open_review(core: &mut Core, client: &mut StateClient) {
+    client.input(Input::Key {
+        key: Key::Char('p'),
+        mods: Mods {
+            ctrl: true,
+            shift: true,
+            ..Default::default()
+        },
+        repeat: false,
+    });
+    client.typed("Git: Review Changes");
+    client.key(Key::Enter, false);
+    settle_until(core, &mut [client], |c| {
+        let window = &c[0].state.window;
+        (window.review.id).is_some_and(|id| c[0].state.replica.diff(id).is_some())
+            && text_of(&c[0].grid).contains("changed")
+    });
+}
+
+fn page(client: &StateClient) -> &cellix_components::state::replica::Diff {
+    let id = client.state.window.review.id.expect("a page shown");
+    client.state.replica.diff(id).expect("held")
+}
+
+/// Takes what came as `StateClient::take` does, and says what it was.
+fn take_noting(client: &mut StateClient) -> Vec<ServerMsg> {
+    let mut seen = Vec::new();
+    while let Some(msg) = client.conn.try_recv() {
+        seen.push(msg.clone());
+        if Client::wants(&msg) {
+            let out = client.state.take(msg);
+            client.out(out);
+        }
+    }
+    client.state.draw(&mut client.grid, &CellMeasure);
+    seen
 }
 
 fn diff_changes(msgs: &[ServerMsg]) -> Vec<Change> {
@@ -91,4 +136,136 @@ fn a_window_before_1_47_is_never_sent_a_diff_page() {
         }
         assert_eq!(sent > 0, offered, "at minor {minor}");
     }
+}
+
+/// #134's slice, test 3: rows come unwrapped and a window draws Review's cards from them at
+/// both widths, the changed lines where the frame route has them; the cards' rows it hasn't
+/// been sent draw empty, never as rows of another revision.
+#[test]
+fn a_state_window_draws_review_from_its_page_at_40_and_88_columns() {
+    for width in [40, 88] {
+        let (_dir, mut core, _) = repo(60, 15);
+        let mut client = StateClient::attach_at(&mut core, (width, 30), REVIEW_SINCE);
+        settle(&mut core, &mut [&mut client]);
+        open_review(&mut core, &mut client);
+        let shown = text_of(&client.grid);
+        assert!(shown.contains("long.txt"), "{width}: {shown}");
+        assert!(shown.contains("row 000 changed"), "{width}: {shown}");
+        assert!(shown.contains("row 015 changed"), "{width}: {shown}");
+        let diff = page(&client);
+        assert_eq!(diff.head.hunks.len(), 4, "{width}");
+        assert!(!diff.rows.is_empty());
+        // What it holds is what it watches: no more than a screen either side of a screen.
+        assert!(diff.rows.held().count() <= 3 * 30, "{width}");
+    }
+}
+
+/// #134's slice, test 2b: scrolling a long diff end to end keeps what's held to the rows
+/// around what's shown and the anchor, and every row shown has come by the time it settles.
+#[test]
+fn scrolling_a_long_diff_end_to_end_keeps_the_cache_to_its_ranges() {
+    let (_dir, mut core, _) = repo(400, 8);
+    let rows = 24;
+    let mut client = StateClient::attach_at(&mut core, (88, rows), REVIEW_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    open_review(&mut core, &mut client);
+    let total = page(&client).rows.len();
+    assert!(
+        total > 3 * u32::from(rows),
+        "a page longer than the cache: {total}"
+    );
+    let area = client.state.window.review.area;
+    let wheel = Input::Mouse {
+        kind: MouseKind::ScrollDown,
+        steps: 4,
+        x: f32::from(area.x + area.w / 2),
+        y: f32::from(area.y + area.h / 2),
+        mods: Mods::default(),
+    };
+    let mut most = 0;
+    for _ in 0..400 {
+        client.input(wheel.clone());
+        settle(&mut core, &mut [&mut client]);
+        most = most.max(page(&client).rows.held().count());
+        if text_of(&client.grid).contains("every change") {
+            break;
+        }
+    }
+    let shown = text_of(&client.grid);
+    assert!(
+        shown.contains("every change"),
+        "never reached the end:\n{shown}"
+    );
+    assert!(shown.contains("row 392 changed"), "{shown}");
+    assert!(
+        most <= 3 * usize::from(rows) + 1,
+        "held {most} rows of {total}: the cache grew with the scroll"
+    );
+}
+
+/// #134's slice, tests 1 and 2a over the server: the file changes under a window, and its
+/// page moves on by edits from the revision it holds; a watch naming the revision before,
+/// sent before those edits came, gets no rows, and the window's own watch after them fills
+/// what it shows at the new revision, so it never draws a row of one beside the other.
+#[test]
+fn a_watch_of_an_older_revision_gets_no_rows_and_the_window_refills_at_the_new_one() {
+    let (dir, mut core, new) = repo(60, 15);
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let mut client = StateClient::attach_at(&mut core, (88, 30), REVIEW_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    open_review(&mut core, &mut client);
+    let id = client.state.window.review.id.unwrap();
+    let before = page(&client).rows.revision();
+
+    // A change in the first card: the rows from it on are cut and added again.
+    let edited = new.replace("row 001\n", "row 001 edited\n");
+    std::fs::write(root.join("long.txt"), edited).unwrap();
+    let mut edits = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while page(&client).rows.revision() == before {
+        assert!(Instant::now() < deadline, "the page never moved on");
+        core.step(Instant::now());
+        edits.extend(diff_changes(&take_noting(&mut client)));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        edits
+            .iter()
+            .any(|c| matches!(c, Change::DiffEdits(e) if e.from == before)),
+        "{edits:?}"
+    );
+    settle_until(&mut core, &mut [&mut client], |c| {
+        text_of(&c[0].grid).contains("row 001 edited")
+    });
+
+    // A watch made before those edits came: it names the revision before.
+    let generation = page(&client).rows.generation() + 1;
+    client.send(&ClientMsg::Watch(Watch {
+        id,
+        generation,
+        ranges: vec![Lines::new(0, 40)],
+        need: vec![Lines::new(0, 40)],
+        resolution: 0,
+        revision: before,
+    }));
+    let mut late = Vec::new();
+    for _ in 0..6 {
+        core.step(Instant::now());
+        late.extend(diff_changes(&take_noting(&mut client)));
+    }
+    assert!(
+        !late
+            .iter()
+            .any(|c| matches!(c, Change::DiffRows(f) if f.generation == generation)),
+        "rows for a watch of revision {before}: {late:?}"
+    );
+    let shown = text_of(&client.grid);
+    assert!(shown.contains("row 001 edited"), "{shown}");
+    let diff = page(&client);
+    let holes = (0..diff.rows.len().min(20)).filter(|i| diff.rows.row(*i).is_none());
+    assert_eq!(
+        holes.count(),
+        0,
+        "what's shown came at the new revision:\n{shown}"
+    );
 }

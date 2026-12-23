@@ -1,0 +1,303 @@
+//! Review in a state window (#134): the file the view's Review shows, drawn from its diff page
+//! by the view the frame route draws it with, over the panes as Compass's page is. The window
+//! watches the page's rows around what it shows, a screen either side, keeps its scroll on a
+//! row as rows come and change, and asks again for rows that edits left it without. What a
+//! press on the page does comes with wire 1.47: until then it does nothing.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+
+use cellix_render::{Bounds, Grid, Icon, Rect};
+use cellix_wire::review::{Change, Row};
+use cellix_wire::state::{Lines, ObjectId, Run, Token};
+use cellix_wire::{ClientMsg, Input, MouseKind};
+
+use super::super::replica::{Applied, Diff, Replica};
+use super::{Layout, Out, Window, token_colour};
+use crate::look::Look;
+use crate::review::{LineTokens, Page, View};
+use crate::tabs;
+
+/// Lines the wheel moves the cards a step.
+const WHEEL_LINES: usize = 3;
+
+/// The window's Review: the page it shows and where it stands on it.
+pub struct ReviewPart {
+    /// The page shown, once one is offered.
+    pub id: Option<ObjectId>,
+    /// What draws it: the frame route's view, given the page in place of the files.
+    pub view: View<Token>,
+    /// The row the cards' top line stands on, by its place, and how many drawn lines into it:
+    /// the replica's rows find the row again by its identity as rows change before it.
+    anchor: Option<(u32, usize)>,
+    /// The rows asked for last.
+    asked: Vec<Lines>,
+    /// Where the cards were drawn.
+    pub area: Rect,
+}
+
+impl std::fmt::Debug for ReviewPart {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReviewPart")
+            .field("id", &self.id)
+            .field("top", &self.view.top)
+            .field("anchor", &self.anchor)
+            .field("asked", &self.asked)
+            .finish()
+    }
+}
+
+impl Default for ReviewPart {
+    fn default() -> Self {
+        Self {
+            id: None,
+            // A state window is told what's kept, and never reads git's index.
+            view: View::new(PathBuf::new(), token_colour, |_, _| String::new()),
+            anchor: None,
+            asked: Vec::new(),
+            area: Rect::default(),
+        }
+    }
+}
+
+/// A side's runs, by byte within its text, as tokens by char, as the view draws them.
+fn tokens(text: &str, runs: &[Run]) -> LineTokens<Token> {
+    let at = |byte: u32| text.get(..byte as usize).map(|t| t.chars().count());
+    (runs.iter())
+        .filter_map(|r| Some((at(r.start)?, at(r.end)?, r.token)))
+        .collect()
+}
+
+/// What the view draws of a page: its rows held, with holes, and its head's facts.
+fn page_of(diff: &Diff) -> Page<Token> {
+    let mut rows = BTreeMap::new();
+    let (mut old, mut new) = (HashMap::new(), HashMap::new());
+    for index in diff.rows.held() {
+        let Some((id, row)) = diff.rows.row(index) else {
+            continue;
+        };
+        if let (Row::Line { left, right, .. }, Some((was, now))) = (row, diff.colours(*id)) {
+            if let Some(side) = left {
+                old.insert(side.number, tokens(&side.text, was));
+            }
+            if let Some(side) = right {
+                new.insert(side.number, tokens(&side.text, now));
+            }
+        }
+        rows.insert(index as usize, row.clone());
+    }
+    Page {
+        len: diff.rows.len() as usize,
+        rows,
+        hunks: diff.head.hunks.clone(),
+        new_lines: diff.head.new_lines as usize,
+        tokens: (old, new),
+    }
+}
+
+impl ReviewPart {
+    /// The drawn lines each row starts at, by its place: what the scroll goes by.
+    fn starts(&self) -> Vec<(usize, u32)> {
+        let mut starts = Vec::new();
+        for (line, from) in self.view.rows_at(&[]).into_iter().enumerate() {
+            if let Some(row) = from
+                && starts.last().is_none_or(|(_, last)| *last != row as u32)
+            {
+                starts.push((line, row as u32));
+            }
+        }
+        starts
+    }
+
+    /// Puts the cards' top where the anchor's row is now.
+    fn place(&mut self, replica: &Replica) {
+        let (Some(id), Some((at, within))) = (self.id, self.anchor) else {
+            return;
+        };
+        let row = (replica.diff(id))
+            .and_then(|d| d.rows.anchor_index())
+            .unwrap_or(at);
+        let starts = self.starts();
+        let found = starts.iter().position(|(_, r)| *r >= row);
+        let top = match found {
+            Some(i) => {
+                let (line, at) = starts[i];
+                let next = starts.get(i + 1).map_or(line + 1, |(l, _)| *l);
+                // Into the row as far as it was, where it's still that tall.
+                if at == row {
+                    (line + within).min(next.saturating_sub(1))
+                } else {
+                    line
+                }
+            }
+            None => starts.last().map_or(0, |(line, _)| *line),
+        };
+        self.view.scroll_to(top);
+    }
+
+    /// Anchors the scroll to the row at the cards' top, as it stands now.
+    fn anchor_here(&mut self, replica: &mut Replica) {
+        let Some(id) = self.id else {
+            return;
+        };
+        let top = self.view.top;
+        let starts = self.starts();
+        let Some((line, row)) = starts.iter().rev().find(|(line, _)| *line <= top).copied() else {
+            self.anchor = None;
+            return;
+        };
+        self.anchor = Some((row, top - line));
+        if let Some(diff) = replica.diff_mut(id)
+            && let Some((held, _)) = diff.rows.row(row).cloned()
+        {
+            diff.rows.anchor(held, row);
+        }
+    }
+}
+
+impl Window {
+    /// Takes in a batch's pages: the one offered, or the one shown changed or gone.
+    pub(super) fn take_review(&mut self, replica: &mut Replica, applied: &Applied) {
+        if let Some(id) = self.review.id
+            && replica.diff(id).is_none()
+        {
+            let area = self.review.area;
+            self.review = ReviewPart {
+                area,
+                ..ReviewPart::default()
+            };
+        }
+        for id in &applied.pages {
+            if self.review.id != Some(*id) && replica.diff(*id).is_some() {
+                self.review.id = Some(*id);
+                self.review.anchor = None;
+                self.review.asked.clear();
+                self.review.view.top = 0;
+            }
+        }
+        let Some(id) = self.review.id else {
+            return;
+        };
+        if applied.dropped.contains(&id) {
+            // What was asked for won't come: ask again for what's shown.
+            self.review.asked.clear();
+        }
+        if !applied.pages.contains(&id) {
+            return;
+        }
+        let Some(diff) = replica.diff(id) else {
+            return;
+        };
+        self.review.view.changes = vec![Change {
+            path: PathBuf::from(&diff.head.path),
+            status: 'M',
+        }];
+        self.review.view.selected = 0;
+        self.review.view.page = Some(page_of(diff));
+        self.review.place(replica);
+    }
+
+    /// Asks for the page's rows around what the cards show, a screen either side, once what's
+    /// shown is past what was asked for or rows in it are missing and not on their way.
+    pub(super) fn watch_review(&mut self, replica: &mut Replica) -> Vec<Out> {
+        let Some(id) = self.review.id else {
+            return Vec::new();
+        };
+        let Some(diff) = replica.diff(id) else {
+            return Vec::new();
+        };
+        let len = diff.rows.len();
+        let screen = u32::from(self.review.area.h.max(1));
+        let from = self.review.view.rows_at(&[]);
+        let top = self.review.view.top;
+        let shown = (from.iter().skip(top).take(screen as usize)).flatten();
+        let want = match (shown.clone().min(), shown.max()) {
+            (Some(first), Some(last)) => Lines::new(*first as u32, *last as u32 + 1),
+            _ => Lines::new(0, len.min(screen)),
+        };
+        let within = (self.review.asked.iter()).any(|a| a.start <= want.start && want.end <= a.end);
+        let lacking = (diff.rows.missing(&[want]).iter())
+            .any(|m| (m.start..m.end).any(|i| !diff.rows.coming(i)));
+        if within && !lacking {
+            return Vec::new();
+        }
+        // A screen further either way, so a run of wheel steps asks once a screen.
+        let ranges = vec![Lines::new(
+            want.start.saturating_sub(screen),
+            (want.end + screen).min(len),
+        )];
+        self.review.asked = ranges.clone();
+        (replica.watch_diff(id, ranges))
+            .map(|w| Out::Send(ClientMsg::Watch(w)))
+            .into_iter()
+            .collect()
+    }
+
+    /// Draws the page's tab on the tab row and the cards over the panes, while a page is
+    /// shown. False when none is, for the panes to draw.
+    pub(super) fn draw_review(
+        &mut self,
+        look: Look,
+        replica: &Replica,
+        layout: &Layout,
+        grid: &mut Grid,
+    ) -> bool {
+        let Some(id) = self.review.id else {
+            return false;
+        };
+        if replica.diff(id).is_none() {
+            return false;
+        }
+        let Some(area) = Self::compass_area(layout) else {
+            return false;
+        };
+        let row = layout.tabs;
+        grid.fill(row, look.theme.tab);
+        grid.hairline(
+            Bounds::cells(
+                f32::from(row.x),
+                f32::from(row.y) + 1.0,
+                f32::from(row.w),
+                0.0,
+            ),
+            look.theme.border,
+        );
+        tabs::draw_page(grid, look, row, "Review", Icon::Git);
+        self.review.area = area;
+        let hover = self.hover.filter(|(x, y)| area.contains(*x, *y));
+        (self.review.view).draw(grid, area, hover, look.theme, &[]);
+        true
+    }
+
+    /// The wheel over the cards scrolls them; the scroll stays on the row at their top as the
+    /// page changes. A press on them does nothing yet (1.47). None for the window.
+    pub(super) fn review_input(
+        &mut self,
+        replica: &mut Replica,
+        input: &Input,
+    ) -> Option<Vec<Out>> {
+        self.review.id?;
+        let area = self.review.area;
+        match input {
+            Input::Mouse {
+                kind: kind @ (MouseKind::ScrollDown | MouseKind::ScrollUp),
+                x,
+                y,
+                steps,
+                ..
+            } if area.contains(x.max(0.0) as u16, y.max(0.0) as u16) => {
+                let lines = (WHEEL_LINES * usize::from((*steps).max(1))) as isize;
+                let down = *kind == MouseKind::ScrollDown;
+                self.review
+                    .view
+                    .scroll_by(if down { lines } else { -lines });
+                self.review.anchor_here(replica);
+                Some(Vec::new())
+            }
+            Input::Mouse { x, y, .. } if area.contains(x.max(0.0) as u16, y.max(0.0) as u16) => {
+                Some(Vec::new())
+            }
+            _ => None,
+        }
+    }
+}

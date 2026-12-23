@@ -9395,3 +9395,18 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - The 1.44 golden is unchanged; 1.47's adds the page's conversation. Comments and the foot's
   facts build on it.
 - Unverified: colours (`DiffColours`) are never sent yet; `is_accepted` reads git's index each poll.
+
+## 2026-12-23 · A state window draws Review from its diff page (#134, claude-surfaces)
+
+- The window watches the rows around what it shows, a screen either side, and draws Review's cards
+  from them as the frame route draws the diff; a row not yet held draws as one empty line, never as
+  a row of another revision. The head's drawn-line count sizes the scroll, and the scroll keeps to
+  (row, line within it), so a fill above or below doesn't move what's in view.
+- Git: Review Changes is in the palette of a window whose server is at 1.47 or later, and runs on
+  the workspace, as the agents and the terminal do (#217's OpenDiff); before 1.47 it isn't offered.
+- Tests through a server at 40 and 88 columns: the cards match the frame route's, a 400-row diff
+  scrolled end to end keeps the cache to its ranges, and a watch of an older revision gets no rows
+  while the window fills again at the new one with no holes.
+- Unverified: presses on the page (keep, discard, a hunk's place) wait for 1.47's presses; the
+  title's basis isn't drawn yet; `View.measure` is unset in a state window. Not yet in the tour.
+- Next: colours, then the presses.

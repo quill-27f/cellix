@@ -126,9 +126,10 @@ impl App {
             .map_or(id, |(title, _)| title);
         if target == cellix_wire::state::SHELL {
             // The agents and the terminal work on the workspace, with no file open as well,
-            // and Settings opens in the window.
+            // Settings opens in the window, and Review over the workspace's changes (1.47).
             if !cellix_components::commands::on_workspace(command)
                 && !cellix_components::commands::on_window(command)
+                && !cellix_components::commands::on_review(command)
             {
                 return Err(format!("{title} works on a file: send it to the file"));
             }

@@ -20,6 +20,7 @@ mod pane;
 mod prediction;
 mod program;
 mod question;
+mod review;
 mod scrollbar;
 mod settings;
 mod side;
@@ -46,6 +47,7 @@ pub use prediction::{Pending, Prediction};
 pub use program::{Named, ProgramPart, Said};
 pub use question::Asking;
 pub use question::WAIT as QUESTION_WAIT;
+pub use review::ReviewPart;
 pub use settings::SettingsPart;
 
 pub use side::{Side, SideArea};
@@ -216,6 +218,8 @@ pub struct Window {
     pub suggesting: Option<Suggesting>,
     /// The Settings page, while it's open in this window (1.37).
     pub settings: Option<SettingsPart>,
+    /// Review's page, while the view's Review shows a file (#134).
+    pub review: ReviewPart,
     /// What its client tells it of its foot: the bell, and whether it has Quit and a framed
     /// window's items (#153).
     pub foot: Foot,
@@ -323,6 +327,7 @@ impl Window {
             pressed: None,
             suggesting: None,
             settings: None,
+            review: ReviewPart::default(),
             foot: Foot::default(),
             foot_spots: FootSpots::default(),
             foot_paint: (0, 0),
@@ -597,6 +602,7 @@ impl Window {
         if applied.settings {
             self.take_settings(replica);
         }
+        self.take_review(replica, applied);
         self.go(replica);
         self.found(replica, applied);
         self.suggested(replica, applied);
@@ -728,6 +734,7 @@ impl Window {
             out.push(Out::Send(ClientMsg::Watch(replica.watch(id, ranges))));
         }
         out.extend(self.watch_programs(replica));
+        out.extend(self.watch_review(replica));
         // After the watches, so the server has the file when its search comes.
         out.extend(self.follow_find(replica));
         out
@@ -871,7 +878,9 @@ impl Window {
         let settings = self.draw_settings(look, replica, layout.tabs, grid);
         // Compass's page, while it's open, is the tab in front and has the panes' room.
         let compass = !settings && self.draw_compass(look, replica, &layout, grid);
-        let page = settings || compass;
+        // Review's page, while the view's Review shows a file (#134), where no other page is.
+        let review = !settings && !compass && self.draw_review(look, replica, &layout, grid);
+        let page = settings || compass || review;
         if !page {
             (self.chrome).draw_tabs(
                 look,
@@ -1170,6 +1179,11 @@ impl Window {
         }
         // Compass's page's, while it's open: its keys never edit the file under it.
         if let Some(mut out) = self.compass_input(replica, input, measure) {
+            out.extend(self.watch(replica));
+            return out;
+        }
+        // Review's page's: the wheel over it (#134).
+        if let Some(mut out) = self.review_input(replica, input) {
             out.extend(self.watch(replica));
             return out;
         }
@@ -1516,6 +1530,7 @@ impl Window {
         Some(match command {
             Command::CommandPalette => {
                 self.palette.settings = replica.minor >= SETTINGS_MINOR;
+                self.palette.review = replica.minor >= cellix_wire::state::REVIEW_SINCE;
                 self.palette.open();
                 Vec::new()
             }
