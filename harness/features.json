@@ -20429,5 +20429,12 @@
     "title": "A snapshot restarts a diff page, and a fill from before it lands nowhere (#134)",
     "test": "a_snapshot_restarts_the_page_and_an_older_fill_after_it_lands_nowhere",
     "passes": true
+  },
+  {
+    "id": "review-view-from-page",
+    "milestone": 17,
+    "title": "Review's view draws a page of rows as the frame route draws the diff, and a row not yet held as one empty line (#134)",
+    "test": "a_page_of_rows_draws_as_the_frame_routes_diff_and_a_hole_as_an_empty_line",
+    "passes": true
   }
 ]

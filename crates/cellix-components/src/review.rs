@@ -3,7 +3,7 @@
 //! says where a press lands.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use cellix_render::{
@@ -174,6 +174,8 @@ pub enum Stacked<'a> {
     Discarded,
     /// Over the cards: which agents changed this file, where more than one did.
     Shared,
+    /// A row of a page that hasn't come yet (#134): an empty line of its card.
+    Hole,
 }
 
 /// A hunk the person discarded, kept so Undo can put it back: the file, its text before and
@@ -265,6 +267,21 @@ impl Fixed {
 /// Colour spans for one line: start, end and kind, in chars.
 pub type LineTokens<K> = Vec<(usize, usize, K)>;
 
+/// Review's diff as a state window holds it (#134): the rows that have come, by their place,
+/// with holes between, and what the page's head says of its hunks. Where it's set the view
+/// draws from it in place of `diff`, `old`, `new` and `tokens`, which a state window never
+/// has; the frame route leaves it unset.
+pub struct Page<K> {
+    /// Rows the page has, come or not.
+    pub len: usize,
+    pub rows: BTreeMap<usize, Row>,
+    pub hunks: Vec<cellix_wire::review::HunkHead>,
+    /// Lines in the new side.
+    pub new_lines: usize,
+    /// Each side's tokens by its line number: the old side's, then the new side's.
+    pub tokens: (HashMap<usize, LineTokens<K>>, HashMap<usize, LineTokens<K>>),
+}
+
 /// A hunk as the person saw it: its file, its place in both versions (old start and length, new
 /// start and length), the lines it takes out and puts in, and whether it's a proposed edit's.
 /// A press or an answer acts on the hunk that still matches it, unchanged, or on none: a list
@@ -320,6 +337,8 @@ pub struct View<K> {
     pub diff: FileDiff,
     pub old: String,
     pub new: String,
+    /// The diff as a state window holds it, drawn in place of the four above (#134).
+    pub page: Option<Page<K>>,
     pub top: usize,
     pub turns: Vec<Turn>,
     /// The index into `turns` being compared against, or None for HEAD.
@@ -433,6 +452,7 @@ impl<K> View<K> {
             diff: FileDiff::default(),
             old: String::new(),
             new: String::new(),
+            page: None,
             top: 0,
             turns: Vec::new(),
             base: None,
@@ -468,6 +488,11 @@ impl<K: Copy> View<K> {
     /// Hunk `hunk` of the file shown as the person sees it: what a press on its buttons, and
     /// an answer to what they ask, act on.
     pub fn hunk_seen(&self, hunk: usize) -> Option<HunkSeen> {
+        // A state window has neither side's text: its presses name the page's revision
+        // instead, from wire 1.47.
+        if self.page.is_some() {
+            return None;
+        }
         let h = self.diff.hunks.get(hunk)?;
         let lines = |text: &str, start: usize, len: usize| -> String {
             text.split_inclusive('\n').skip(start).take(len).collect()
@@ -585,6 +610,10 @@ impl<K: Copy> View<K> {
         }
         if let Some(kept) = &self.proposal {
             return kept.get(hunk).copied().unwrap_or(false);
+        }
+        // A state window is told, never reads the index.
+        if let Some(page) = &self.page {
+            return page.hunks.get(hunk).is_some_and(|h| h.kept);
         }
         let (Some(path), Some(h)) = (self.current_path(), self.diff.hunks.get(hunk)) else {
             return false;
@@ -907,6 +936,22 @@ impl<K: Copy> View<K> {
     /// The diff as cards, one to a hunk: an old line, then its replacement under it, and
     /// any comment after the line it's on.
     pub fn stacked<'a>(&'a self, comments: &'a [Comment]) -> Vec<Stacked<'a>> {
+        self.stack(comments, None)
+    }
+
+    /// Which of the diff's rows each line of `stacked` comes from, by its place; None for a
+    /// line that isn't one of them, as the gap and the end words after the last card.
+    pub fn rows_at(&self, comments: &[Comment]) -> Vec<Option<usize>> {
+        let mut from = Vec::new();
+        self.stack(comments, Some(&mut from));
+        from
+    }
+
+    fn stack<'a>(
+        &'a self,
+        comments: &'a [Comment],
+        mut from: Option<&mut Vec<Option<usize>>>,
+    ) -> Vec<Stacked<'a>> {
         let file = self
             .current_path()
             .map(|p| p.to_string_lossy().into_owned());
@@ -932,7 +977,22 @@ impl<K: Copy> View<K> {
             let found = suggested.iter().enumerate().filter(theirs);
             rows.extend(found.map(|(i, _)| Stacked::Suggested(i)));
         };
-        for row in &self.diff.rows {
+        let len = self.page.as_ref().map_or(self.diff.rows.len(), |p| p.len);
+        for index in 0..len {
+            let row = match &self.page {
+                Some(page) => page.rows.get(&index),
+                None => self.diff.rows.get(index),
+            };
+            if let Some(from) = from.as_deref_mut() {
+                from.resize(rows.len(), None);
+            }
+            let Some(row) = row else {
+                rows.push(Stacked::Hole);
+                if let Some(from) = from.as_deref_mut() {
+                    from.push(Some(index));
+                }
+                continue;
+            };
             match row {
                 // A gap before every card, the first too: the card's top edge reaches into it,
                 // so its header has air above as well as below.
@@ -960,10 +1020,17 @@ impl<K: Copy> View<K> {
                     }
                 }
             }
+            // Its lines, the notes under it too, are the row's.
+            if let Some(from) = from.as_deref_mut() {
+                from.resize(rows.len(), Some(index));
+            }
         }
-        if !self.diff.rows.is_empty() {
+        if len > 0 {
             rows.push(Stacked::Gap);
             rows.push(Stacked::End);
+        }
+        if let Some(from) = from {
+            from.resize(rows.len(), None);
         }
         rows
     }
@@ -998,6 +1065,9 @@ impl<K: Copy> View<K> {
     /// What code surrounds a hunk: the nearest line above that sits further out.
     pub fn hunk_label(&self, hunk: usize) -> String {
         let fallback = format!("Change {}", hunk + 1);
+        if let Some(page) = &self.page {
+            return page.hunks.get(hunk).map_or(fallback, |h| h.label.clone());
+        }
         let Some(h) = self.diff.hunks.get(hunk) else {
             return fallback;
         };
@@ -1147,7 +1217,7 @@ impl<K: Copy> View<K> {
                 let (cells, at) = self.undo_button(body);
                 (x >= at && x < at + cells.chars().count() as u16).then_some(Hit::UndoDiscard)
             }
-            Stacked::Gap | Stacked::Note(_) | Stacked::Shared => None,
+            Stacked::Gap | Stacked::Note(_) | Stacked::Shared | Stacked::Hole => None,
         }
     }
 
@@ -1713,6 +1783,7 @@ impl<K: Copy> View<K> {
                 Stacked::Discarded => self.draw_discarded(grid, body, (y, y == top), theme),
                 Stacked::Shared => self.draw_shared(grid, body, (y, y == top), theme),
                 Stacked::Suggested(index) => self.draw_suggested(grid, body, y, *index, theme),
+                Stacked::Hole => grid.fill(row, theme.text),
                 Stacked::Line(side, kind) => {
                     let bg = match kind {
                         RowKind::Removed => theme.removed,
@@ -1722,12 +1793,13 @@ impl<K: Copy> View<K> {
                     // Readable on the line's own tint: on the added green the gutter's grey
                     // was 3.6 to 1 (the ui-expert, 28 November).
                     let number_fg = crate::theme::readable(theme.gutter.fg, bg, 5.0);
-                    let lines = if *kind == RowKind::Removed {
-                        &self.tokens.0
-                    } else {
-                        &self.tokens.1
+                    let removed = *kind == RowKind::Removed;
+                    let tokens = match &self.page {
+                        Some(page) if removed => page.tokens.0.get(&side.number),
+                        Some(page) => page.tokens.1.get(&side.number),
+                        None if removed => self.tokens.0.get(side.number - 1),
+                        None => self.tokens.1.get(side.number - 1),
                     };
-                    let tokens = lines.get(side.number - 1);
                     let wrapped = Some((*side).clone());
                     let look = self.side_style(&wrapped, bg, tokens, number_fg, theme);
                     draw_side(grid, body, y, Some(side), look, theme);
@@ -1785,7 +1857,10 @@ impl<K: Copy> View<K> {
                     _ => None,
                 });
                 let at = match next_new {
-                    Some(usize::MAX) | None => self.new.lines().count(),
+                    Some(usize::MAX) | None => match &self.page {
+                        Some(page) => page.new_lines,
+                        None => self.new.lines().count(),
+                    },
                     Some(at) => at,
                 };
                 let undo = LineUndo::Removed {
@@ -2280,5 +2355,143 @@ mod tests {
         let x = row[..row.find(ACCEPT_HUNK).unwrap()].chars().count() as u16;
         let pressed = view.hit(area, x + 1, y as u16, &[]);
         assert_eq!(pressed, Some(Hit::AcceptProposal), "{text}");
+    }
+
+    fn side(number: usize, text: &str) -> Side {
+        Side {
+            number,
+            text: text.to_string(),
+            changed: Vec::new(),
+            moved: false,
+        }
+    }
+
+    /// A file with two changes, shown against the tree as the frame route has it: both texts,
+    /// the diff and each side's tokens.
+    fn framed() -> View<u8> {
+        let colour = |theme: &Theme, kind: u8| {
+            if kind == 1 {
+                theme.accent
+            } else {
+                theme.text.fg
+            }
+        };
+        let mut view = View::new(PathBuf::from("/nowhere"), colour, |_, _| String::new());
+        view.changes = vec![Change {
+            path: PathBuf::from("src/a.rs"),
+            status: 'M',
+        }];
+        view.old = "fn a() {\n    one();\n}\nfn b() {\n    two();\n}\n".to_string();
+        view.new = "fn a() {\n    uno();\n}\nfn b() {\n    two();\n    three();\n}\n".to_string();
+        view.diff = FileDiff {
+            rows: vec![
+                Row::Header(0),
+                Row::Line {
+                    left: Some(side(2, "    one();")),
+                    right: Some(side(2, "    uno();")),
+                    kind: RowKind::Changed,
+                },
+                Row::Header(1),
+                Row::Line {
+                    left: Some(side(5, "    two();")),
+                    right: Some(side(5, "    two();")),
+                    kind: RowKind::Same,
+                },
+                Row::Line {
+                    left: None,
+                    right: Some(side(6, "    three();")),
+                    kind: RowKind::Added,
+                },
+            ],
+            hunks: vec![
+                cellix_wire::review::Hunk {
+                    old_start: 1,
+                    old_len: 1,
+                    new_start: 1,
+                    new_len: 1,
+                },
+                cellix_wire::review::Hunk {
+                    old_start: 4,
+                    old_len: 1,
+                    new_start: 4,
+                    new_len: 2,
+                },
+            ],
+        };
+        let lines = |text: &str| -> Vec<LineTokens<u8>> {
+            text.lines().map(|l| vec![(0, l.len().min(6), 1)]).collect()
+        };
+        view.tokens = (lines(&view.old), lines(&view.new));
+        view
+    }
+
+    /// The same diff as a state window holds it: rows by place, the hunks' labels and kept
+    /// flags from the page's head, tokens by line number, and no text.
+    fn paged(framed: &View<u8>, missing: &[usize]) -> View<u8> {
+        let mut view = View::new(PathBuf::from("/nowhere"), framed.colour, |_, _| {
+            panic!("a state window never reads git's index")
+        });
+        view.changes = framed.changes.clone();
+        let by_number = |tokens: &[LineTokens<u8>]| -> HashMap<usize, LineTokens<u8>> {
+            (tokens.iter().enumerate())
+                .map(|(i, t)| (i + 1, t.clone()))
+                .collect()
+        };
+        view.page = Some(Page {
+            len: framed.diff.rows.len(),
+            rows: (framed.diff.rows.iter().cloned().enumerate())
+                .filter(|(i, _)| !missing.contains(i))
+                .collect(),
+            hunks: (0..framed.diff.hunks.len())
+                .map(|h| cellix_wire::review::HunkHead {
+                    hunk: framed.diff.hunks[h],
+                    label: framed.hunk_label(h),
+                    kept: false,
+                })
+                .collect(),
+            new_lines: framed.new.lines().count(),
+            tokens: (by_number(&framed.tokens.0), by_number(&framed.tokens.1)),
+        });
+        view
+    }
+
+    fn drawn(view: &View<u8>, width: u16) -> Grid {
+        let area = Rect::new(0, 0, width, 16);
+        let mut grid = Grid::new(width, 16, Style::default());
+        view.draw(&mut grid, area, None, &Theme::default(), &[]);
+        grid
+    }
+
+    /// #134: rows arrive unwrapped, and a window draws them as the frame route does, at both
+    /// widths; a row that hasn't come is an empty line of its card, not a row of another.
+    #[test]
+    fn a_page_of_rows_draws_as_the_frame_routes_diff_and_a_hole_as_an_empty_line() {
+        let framed = framed();
+        for width in [40, 88] {
+            let page = paged(&framed, &[]);
+            assert_eq!(
+                drawn(&page, width),
+                drawn(&framed, width),
+                "at {width} columns"
+            );
+            let holed = paged(&framed, &[4]);
+            let text = drawn(&holed, width).text();
+            assert!(!text.contains("three();"), "{text}");
+            let whole = drawn(&framed, width).text();
+            let at = |text: &str, words: &str| text.lines().position(|l| l.contains(words));
+            assert_eq!(at(&text, "two();"), at(&whole, "two();"), "{text}");
+            assert!(at(&whole, "every change").is_some(), "{whole}");
+            assert_eq!(
+                at(&text, "every change"),
+                at(&whole, "every change"),
+                "the card keeps its height"
+            );
+            let hole = at(&whole, "three();").unwrap();
+            let line = text.lines().nth(hole).unwrap();
+            assert!(
+                line.trim().is_empty(),
+                "an empty line where the row goes: {line:?}"
+            );
+        }
     }
 }
