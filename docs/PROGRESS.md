@@ -9318,3 +9318,9 @@ Unproven: no test looks at the card's fill (the pictures did); Linux; the tour (
 - Not from 0.40.1: its diff doesn't touch the host, and the rule is older.
 - Unverified: that a look is what met the zoom on GitHub. The trace doesn't record the hosts' connections; the failure is the same and no other cause was found. A host started by an older Cellix keeps the old rule until its program ends.
 - Seen, not changed: `cellix attach` sends later sizes on a second connection, which its first, having asked for a size, holds back; typing then gives the first's old size.
+
+## 2026-12-24: `cellix attach` passes on its terminal's new size (#259, claude-zoom)
+
+- `cellix attach`, which a tab on another machine runs over SSH, typed on one connection to the program's host and sent later sizes on a second. The host took them for two windows and held the second's size back, so the program stayed at the size the terminal had when it was attached, and typing gave it that size again. It all goes on one connection now.
+- Test: `an_attached_terminals_new_size_reaches_the_program_and_typing_keeps_it` runs the real `cellix attach` in a terminal, resizes it, then types. Red before: the program never heard of the new size.
+- Unverified: over a real SSH connection. Targeted tests only; claude-1 verifies the batch.

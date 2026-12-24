@@ -656,6 +656,78 @@ fn a_window_left_alone_with_a_program_gives_it_its_size() {
     read_until(&seen, "30 100");
 }
 
+/// `cellix attach` running, its terminal and what it shows.
+type Attached = (
+    Box<dyn portable_pty::Child + Send + Sync>,
+    Box<dyn portable_pty::MasterPty + Send>,
+    Receiver<Vec<u8>>,
+);
+
+/// `cellix attach` on `socket` in a terminal of `cols` by `rows`.
+fn attached(socket: &Path, (cols, rows): (u16, u16)) -> Attached {
+    let pty = portable_pty::native_pty_system()
+        .openpty(cells(cols, rows))
+        .unwrap();
+    let mut command = portable_pty::CommandBuilder::new(env!("CARGO_BIN_EXE_cellix"));
+    command.arg("attach");
+    command.arg(socket);
+    let child = pty.slave.spawn_command(command).unwrap();
+    let mut reader = pty.master.try_clone_reader().unwrap();
+    let (output, seen) = channel();
+    std::thread::spawn(move || {
+        let mut buffer = [0; 4096];
+        while let Ok(read) = std::io::Read::read(&mut reader, &mut buffer) {
+            if read == 0 || output.send(buffer[..read].to_vec()).is_err() {
+                break;
+            }
+        }
+    });
+    (child, pty.master, seen)
+}
+
+fn cells(cols: u16, rows: u16) -> portable_pty::PtySize {
+    portable_pty::PtySize {
+        rows,
+        cols,
+        pixel_width: 0,
+        pixel_height: 0,
+    }
+}
+
+/// `cellix attach`, which a tab on another machine runs over SSH, gives the program its
+/// terminal's size as it changes, with nobody typing, and typing keeps it.
+#[test]
+fn an_attached_terminals_new_size_reaches_the_program_and_typing_keeps_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("held");
+    let script = r#"exec python3 -I -c "
+import os, signal, sys
+def size():
+    cols, rows = os.get_terminal_size(0)
+    return f'{rows} {cols}'
+signal.signal(signal.SIGWINCH, lambda *_: print('now', size(), flush=True))
+print('ready', flush=True)
+for line in sys.stdin:
+    print('got', line.strip(), 'at', size(), flush=True)
+""#;
+    let held = start(&folder, &job("Attached", script, dir.path()));
+    let _ends = Ends(held.stopper());
+    let (ready, _) = attach(&held);
+    read_until(&ready, "ready");
+
+    let (mut child, terminal, seen) = attached(&held.socket, (100, 30));
+    read_until(&seen, "now 30 100");
+    terminal.resize(cells(90, 20)).unwrap();
+    read_until(&seen, "now 20 90");
+    let mut keys = terminal.take_writer().unwrap();
+    keys.write_all(b"one\n").unwrap();
+    read_until(&seen, "got one at 20 90");
+
+    // `attach` ends as the program does.
+    held.kill();
+    child.wait().unwrap();
+}
+
 /// A program that asked to hear of focus (DECSET 1004), as Claude Code does as it starts, is
 /// still known to have asked by a Cellix that joins after the asking has gone from what the
 /// host keeps: it's asked again ahead of what's kept, so that Cellix tells the program where the

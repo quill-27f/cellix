@@ -20114,5 +20114,12 @@
     "title": "A window left alone with a held program gives it its size, with nobody typing",
     "test": "a_window_left_alone_with_a_program_gives_it_its_size",
     "passes": true
+  },
+  {
+    "id": "attach-live-resize",
+    "milestone": 17,
+    "title": "cellix attach gives the program its terminal's size as it changes, and typing keeps it (#259)",
+    "test": "an_attached_terminals_new_size_reaches_the_program_and_typing_keeps_it",
+    "passes": true
   }
 ]

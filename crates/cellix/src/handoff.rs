@@ -1332,24 +1332,24 @@ pub fn attach(socket: &Path) -> i32 {
     if let Some((size, pixels)) = size {
         held.resize(size, pixels);
     }
-    // A new size reaches the program as the terminal changes.
-    let sizing = crate::hold::Held::connect(socket).ok();
+    let Ok(mut keys) = held.keys() else {
+        return 1;
+    };
+    // A new size reaches the program as the terminal changes, on the connection that types: the
+    // host takes two for two windows, and held one's size back for the other's (#259).
     std::thread::spawn(move || {
         let mut last = size;
         loop {
             std::thread::sleep(std::time::Duration::from_millis(200));
             let now = terminal_size();
             if now != last
-                && let (Some((size, pixels)), Some(held)) = (now, sizing.as_ref())
+                && let Some((size, pixels)) = now
             {
                 held.resize(size, pixels);
             }
             last = now;
         }
     });
-    let Ok(mut keys) = held.keys() else {
-        return 1;
-    };
     std::thread::spawn(move || {
         let mut buffer = [0u8; 4096];
         let mut input = io::stdin().lock();
