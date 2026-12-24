@@ -1526,9 +1526,9 @@ impl App {
             if path.exists() {
                 let _: Library = serde_json::from_slice(&std::fs::read(&path)?)?;
             }
-            std::fs::create_dir_all(path.parent().unwrap())?;
+            crate::private::parent(&path)?;
             let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-            std::fs::write(&tmp, serde_json::to_vec_pretty(lib)?)?;
+            serde_json::to_writer_pretty(crate::private::create(&tmp)?, lib)?;
             std::fs::rename(tmp, path)
         };
         if let Err(e) = write() {

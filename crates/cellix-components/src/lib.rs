@@ -20,6 +20,7 @@ pub mod measures;
 pub mod menu;
 pub mod palette;
 pub mod ports;
+pub mod private;
 pub mod remote;
 pub mod review;
 pub mod servers;

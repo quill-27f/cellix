@@ -68,16 +68,34 @@ pub fn path_for(root: &Path) -> PathBuf {
     cellix_agent::socket_path(root).with_extension("browser.sock")
 }
 
+/// `path_for`, where the sockets' folder is this user's own and closed: another account could
+/// have made it first, and answered there (0.40.1).
+pub fn trusted_path(root: &Path) -> Option<PathBuf> {
+    let path = path_for(root);
+    cellix_agent::private_beside(path.parent()?).ok()?;
+    Some(path)
+}
+
 /// How often a window looks for its socket's file.
 const RECHECK: Duration = Duration::from_secs(1);
 
 /// Binds `path` and answers on it from a thread, sending what's asked to `sender`.
 fn serve(path: &Path, sender: &crate::wake::Sender<Asked>) -> io::Result<(u64, u64)> {
+    // Only in the sockets' folder seen to be this user's own and closed: in the shared
+    // temporary one another account could have made it first, and answered (0.40.1).
+    if let Some(folder) = path.parent() {
+        cellix_agent::private_beside(folder)?;
+    }
     let listener = UnixListener::bind(path)?;
+    // Closed itself too, should its folder come open while it's answered.
+    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
     let made = stamp(path)?;
     let sender = sender.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
+            if !cellix_agent::route::same_user(&stream) {
+                continue;
+            }
             let sender = sender.clone();
             std::thread::spawn(move || answer(stream, &sender));
         }
@@ -96,6 +114,10 @@ impl Listener {
     /// Answers on `path`, in place of anything there: the window opened last on a folder is
     /// the one in front of the person.
     pub fn bind(path: &Path) -> io::Result<Self> {
+        // Before anything at `path` is removed, as `serve` looks before it binds.
+        if let Some(folder) = path.parent() {
+            cellix_agent::private_beside(folder)?;
+        }
         let _ = std::fs::remove_file(path);
         let (sender, calls) = crate::wake::channel();
         let made = serve(path, &sender)?;
@@ -258,9 +280,9 @@ mod tests {
 
     #[test]
     fn a_window_whose_socket_file_went_takes_it_back_and_leaves_another_windows() {
-        let dir = std::env::temp_dir().join(format!("cellix-bs-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("x.browser.sock");
+        // Beside the sockets, the only place one is answered (0.40.1).
+        let dir = tempfile::tempdir().unwrap();
+        let path = path_for(dir.path());
         let hello = |path: &Path| -> bool {
             let Ok(mut stream) = UnixStream::connect(path) else {
                 return false;
@@ -281,9 +303,11 @@ mod tests {
         first.checked -= RECHECK * 2;
         assert!(first.restore());
         assert!(hello(&path));
+        let mode = std::fs::metadata(&path).unwrap().permissions();
+        let mode = std::os::unix::fs::PermissionsExt::mode(&mode);
+        assert_eq!(mode & 0o777, 0o600, "for this user alone (0.40.1)");
         drop(first);
         assert!(!path.exists());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

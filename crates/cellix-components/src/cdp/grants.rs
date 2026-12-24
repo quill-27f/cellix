@@ -78,8 +78,13 @@ impl SiteGrant {
             .key(scope)
             .ok_or("Cannot store browser permissions here")?;
         let parent = path.parent().ok_or("Missing permissions folder")?;
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        match std::fs::File::create_new(path) {
+        // Which sites the person approved is theirs alone (0.40.1).
+        crate::private::make(parent).map_err(|e| e.to_string())?;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        match options.open(path) {
             Ok(_) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && path.is_file() => Ok(()),
             Err(e) => Err(e.to_string()),
@@ -125,5 +130,30 @@ mod tests {
         }
         assert!(!SiteGrant::new(Some(base), Path::new(""), "http://localhost").project_available());
         assert!(!base.join("one").exists());
+    }
+
+    /// Which sites the person approved is theirs alone to read, under the usual umask (0.40.1).
+    #[test]
+    #[cfg(unix)]
+    fn a_browser_grant_is_readable_by_the_person_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        // SAFETY: umask only sets this process's mask.
+        unsafe { libc::umask(0o022) };
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().join("browser-sites");
+        let grant = SiteGrant::new(Some(&base), Path::new("/work"), "http://localhost:3000");
+        grant.save(Scope::Project).unwrap();
+        grant.save(Scope::Project).unwrap();
+        assert!(grant.allowed());
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let kept = grant.key(Scope::Project).unwrap();
+        assert_eq!(mode(kept), 0o600);
+        for folder in kept
+            .ancestors()
+            .skip(1)
+            .take_while(|at| at.starts_with(&base))
+        {
+            assert_eq!(mode(folder), 0o700, "{}", folder.display());
+        }
     }
 }

@@ -264,33 +264,34 @@ fn bytes_at(root: &Path, commit: &str, path: &Path) -> Result<Option<Vec<u8>>, S
 /// `ours` with what `base` to `theirs` did put on it, as git's three-way file merge does, or
 /// None where the two change the same lines.
 fn merged(ours: &[u8], base: &[u8], theirs: &[u8]) -> Option<Vec<u8>> {
-    let dir = tempfile_dir()?;
+    let dir = scratch()?;
     let files = [("ours", ours), ("base", base), ("theirs", theirs)];
     for (name, bytes) in files {
-        fs::write(dir.join(name), bytes).ok()?;
+        fs::write(dir.path().join(name), bytes).ok()?;
     }
     let output = Command::new("git")
-        .current_dir(&dir)
+        .current_dir(dir.path())
         .args(["merge-file", "-p", "--quiet", "ours", "base", "theirs"])
         .output()
-        .ok();
-    let _ = fs::remove_dir_all(&dir);
-    let output = output?;
+        .ok()?;
     // The exit code is how many conflicts there were.
     output.status.success().then_some(output.stdout)
 }
 
-/// A folder of its own under the system's temporary one, for a merge's three files.
-fn tempfile_dir() -> Option<PathBuf> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "cellix-undo-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::create_dir_all(&dir).ok()?;
-    Some(dir)
+/// A folder of its own under the system's temporary one, for a merge's three files, which are
+/// the person's: made new, at a name nobody could have taken first, closed to everyone else, and
+/// gone when dropped. `tempfile` alone leaves a folder as open as the umask does. One named for the process, as it was, in the shared temporary folder on
+/// Linux, could be one another account made first, or a link, and the files went into it
+/// (0.40.1).
+fn scratch() -> Option<tempfile::TempDir> {
+    let mut made = tempfile::Builder::new();
+    made.prefix("cellix-undo-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        made.permissions(fs::Permissions::from_mode(0o700));
+    }
+    made.tempdir().ok()
 }
 
 /// Takes back what one turn wrote, and nothing else: each file it changed between its
@@ -344,6 +345,33 @@ pub fn undo_turn(root: &Path, before: &str, after: Option<&str>) -> Result<TurnU
 mod tests {
     use super::*;
     use crate::git::tests::repo;
+
+    /// The three files an undo merges are the person's: written in a folder closed to everyone
+    /// else, and never where another account could have been waiting. The folder was named for
+    /// the process and a count, so a link put at that name took the files (0.40.1).
+    #[test]
+    #[cfg(unix)]
+    fn an_undos_merge_is_the_persons_alone_and_never_written_through_a_link() {
+        use std::os::unix::fs::PermissionsExt;
+        // SAFETY: umask only sets this process's mask.
+        unsafe { libc::umask(0o022) };
+        let elsewhere = tempfile::tempdir().unwrap();
+        let planted: Vec<_> = (0..256)
+            .map(|n| std::env::temp_dir().join(format!("cellix-undo-{}-{n}", std::process::id())))
+            .filter(|at| std::os::unix::fs::symlink(elsewhere.path(), at).is_ok())
+            .collect();
+        let put = merged(b"a\nb\n", b"a\n", b"a\n");
+        for at in planted {
+            let _ = fs::remove_file(at);
+        }
+        assert_eq!(put.as_deref(), Some(&b"a\nb\n"[..]));
+        let taken = fs::read_dir(elsewhere.path()).unwrap().count();
+        assert_eq!(taken, 0, "written through a link");
+        let made = scratch().unwrap();
+        let folder: &Path = made.as_ref();
+        let mode = fs::symlink_metadata(folder).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+    }
 
     /// Undoing a turn takes back what it wrote and keeps what came after: another file a
     /// later turn changed, and the later turn's lines in a file both changed. Where the later

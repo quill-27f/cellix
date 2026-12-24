@@ -71,7 +71,7 @@ pub fn remember(held: &Path, agent: &str, session: &str, transcript: &str) {
         return;
     }
     if let Ok(json) = serde_json::to_vec(&word) {
-        let _ = std::fs::write(path, json);
+        let _ = crate::ide::write_private(&path, &json);
     }
 }
 /// What an agent reports while its plan is with the reviewer.
@@ -898,9 +898,10 @@ fn review_plan(roots: &[PathBuf], input: &Value, plan: &str) -> Option<(String, 
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
         .collect();
-    // Beside the socket, because that folder is private and /tmp on a server isn't.
+    // Beside the socket, because that folder is private and /tmp on a server isn't: only once
+    // it's been seen to be, as another account could have made it first (0.40.1).
     let folder = socket.with_extension("").join(session);
-    std::fs::create_dir_all(&folder).ok()?;
+    crate::private_beside(&folder).ok()?;
     let path = keep_versions(&folder, plan).ok()?;
     tell(roots, input, AgentState::NeedsYou, PLAN_WAITING);
     let file = path.display().to_string();
@@ -994,9 +995,9 @@ pub fn keep_versions(folder: &Path, plan: &str) -> std::io::Result<PathBuf> {
         while folder.join(format!("Plan v{version}.md")).exists() {
             version += 1;
         }
-        std::fs::write(folder.join(format!("Plan v{version}.md")), old)?;
+        crate::ide::write_private(&folder.join(format!("Plan v{version}.md")), old.as_bytes())?;
     }
-    std::fs::write(&path, plan)?;
+    crate::ide::write_private(&path, plan.as_bytes())?;
     Ok(path)
 }
 
@@ -3533,5 +3534,46 @@ mod tests {
         assert!(is_test_command("pytest -q tests/"));
         assert!(is_test_command("npm test"));
         assert!(is_test_command("time go test ./..."));
+    }
+
+    /// A plan isn't written, nor asked about, where another account could have made the folder
+    /// the sockets are in: here a link stands in its place (claude-check on 0.40.1, 1).
+    #[cfg(unix)]
+    #[test]
+    fn a_plan_is_never_written_through_a_link_to_the_sockets() {
+        const CHILD: &str = "CELLIX_TEST_SOCKETS_OF_ITS_OWN";
+        // In a process of its own, as every test here shares one sockets' folder otherwise.
+        if std::env::var_os(CHILD).is_none() {
+            let tmp = tempfile::Builder::new()
+                .prefix("cxf-")
+                .tempdir_in("/tmp")
+                .unwrap();
+            let test = std::thread::current();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", test.name().unwrap()])
+                .env(CHILD, "1")
+                .env("TMPDIR", tmp.path())
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && said.contains("1 passed"),
+                "{said}"
+            );
+            return;
+        }
+        let root = std::env::temp_dir().join("work");
+        let theirs = std::env::temp_dir().join("theirs");
+        std::fs::create_dir(&theirs).unwrap();
+        let socket = crate::socket_path(&root);
+        std::os::unix::fs::symlink(&theirs, socket.parent().unwrap()).unwrap();
+        std::fs::write(&socket, "").unwrap();
+        // And the plan's own folder made there first, so nothing but the check stops it.
+        let plans = socket.with_extension("").join("s1");
+        std::fs::create_dir_all(&plans).unwrap();
+        let input = serde_json::json!({"session_id": "s1"});
+        assert_eq!(super::review_plan(&[root], &input, "# Plan\n"), None);
+        let kept = std::fs::read_dir(&plans).unwrap().count();
+        assert_eq!(kept, 0, "the plan went through a link");
     }
 }

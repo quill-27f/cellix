@@ -205,7 +205,7 @@ pub fn template(name: &str, agent: Option<&str>) -> String {
 /// outside the project.
 pub fn make_folder(folder: &Path, inside: Option<&Path>) -> io::Result<()> {
     let Some(root) = inside else {
-        return std::fs::create_dir_all(folder);
+        return crate::private::parent(&folder.join("role.md"));
     };
     let below = folder
         .strip_prefix(root)

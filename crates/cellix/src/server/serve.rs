@@ -260,7 +260,11 @@ pub const AFTER: Duration = Duration::from_secs(30);
 /// should that take past `IN_LINE_SAID`.
 pub fn launch_after(root: &Path, mut waiting: impl FnMut()) -> io::Result<()> {
     let program = crate::hold::own_program()?;
-    let _ = std::fs::remove_file(cellix_agent::socket_path(root).with_extension("after"));
+    let after = cellix_agent::socket_path(root).with_extension("after");
+    if let Some(sockets) = after.parent() {
+        cellix_agent::private_beside(sockets)?;
+    }
+    let _ = std::fs::remove_file(after);
     let (_, started) = crate::apart::start_watched(
         &program,
         &[
@@ -388,7 +392,7 @@ const IN_LINE_SAID: Duration = Duration::from_secs(3);
 /// protocol from there. Gives the two halves, for a `Stream` or a bridge.
 pub fn connect(root: &Path) -> io::Result<(UnixStream, UnixStream)> {
     let path = cellix_agent::socket_path(root);
-    let mut stream = UnixStream::connect(path)?;
+    let mut stream = cellix_agent::connect(&path)?;
     writeln!(stream, "{}", cellix_wire::GREETING)?;
     let reader = stream.try_clone()?;
     Ok((reader, stream))
@@ -502,7 +506,7 @@ fn greet((mut reader, mut writer): (UnixStream, UnixStream), hello: &[u8]) -> io
 /// from before servers: it has no `App`, so nothing is lost, and the sessions it watched run
 /// on in their hosts for the server to watch.
 fn retire_broker(root: &Path) {
-    let Ok(stream) = UnixStream::connect(cellix_agent::socket_path(root)) else {
+    let Ok(stream) = cellix_agent::connect(&cellix_agent::socket_path(root)) else {
         return;
     };
     let Some(pid) = cellix_agent::route::legacy_broker_pid(&stream) else {
@@ -551,6 +555,11 @@ pub fn reach_saying(
         }
         Err(e) if e.kind() == io::ErrorKind::InvalidData => retire_broker(root),
         Err(_) => {}
+    }
+    // The folder a server started here would answer in, closed where it's this user's own.
+    // Another account's is said at once, with what to do: a server could never answer there.
+    if let Some(sockets) = cellix_agent::socket_path(root).parent() {
+        cellix_agent::private_beside(sockets)?;
     }
     let began = Instant::now();
     let mut started = None;
@@ -1276,5 +1285,89 @@ mod tests {
             !folder_gone(&project, on.wrapping_add(1)),
             "under a mount point left as an empty folder"
         );
+    }
+
+    /// Nothing here uses a sockets' folder another account could have put something in: a
+    /// window's own connection, which carries all that's typed, is refused where others can write
+    /// to the folder, and made where they can only look; and through a link standing in the
+    /// folder's place nothing is connected to, bound, removed or written. Each place that does so
+    /// is tried itself, not only the check they share (claude-check on 0.40.1, 1 and 7).
+    #[test]
+    fn no_place_here_uses_a_sockets_folder_others_can_write_to() {
+        use std::os::unix::net::UnixListener;
+        const CHILD: &str = "CELLIX_TEST_SOCKETS_OF_ITS_OWN";
+        // In a process of its own, as every test here shares one sockets' folder otherwise.
+        if std::env::var_os(CHILD).is_none() {
+            let tmp = tempfile::Builder::new()
+                .prefix("cxf-")
+                .tempdir_in("/tmp")
+                .unwrap();
+            let test = std::thread::current();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", test.name().unwrap()])
+                .env(CHILD, "1")
+                .env("TMPDIR", tmp.path())
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && said.contains("1 passed"),
+                "{said}"
+            );
+            return;
+        }
+        let root = std::env::temp_dir().join("work");
+        let socket = cellix_agent::socket_path(&root);
+        let sockets = socket.parent().unwrap();
+        std::fs::create_dir(sockets).unwrap();
+        let listener = UnixListener::bind(&socket).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let open = |mode| {
+            std::fs::set_permissions(sockets, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let mut wrong = Vec::new();
+        let refused = |made: std::io::Result<()>| {
+            made.is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
+        };
+        open(0o777);
+        if !refused(super::connect(&root).map(drop)) || listener.accept().is_ok() {
+            wrong.push("a window connected where others can write");
+        }
+        open(0o755);
+        if super::connect(&root).is_err() || listener.accept().is_err() {
+            wrong.push("a window's own server was lost where others can only look");
+        }
+        // Now a link another account could have put there, to a folder of its own.
+        let theirs = std::env::temp_dir().join("theirs");
+        std::fs::rename(sockets, &theirs).unwrap();
+        std::os::unix::fs::symlink(&theirs, sockets).unwrap();
+        let browsers = crate::browser_socket::path_for(&root);
+        std::fs::write(&browsers, "kept").unwrap();
+        if !refused(super::connect(&root).map(drop)) || listener.accept().is_ok() {
+            wrong.push("a window connected through a link");
+        }
+        if !refused(crate::browser_socket::Listener::bind(&browsers).map(drop)) {
+            wrong.push("terminal-browser was answered through a link");
+        }
+        if std::fs::read(&browsers).ok().as_deref() != Some(b"kept") {
+            wrong.push("what stood at terminal-browser's socket was removed");
+        }
+        if crate::browser_socket::trusted_path(&root).is_some() {
+            wrong.push("an agent was told of a terminal-browser socket through a link");
+        }
+        if !refused(crate::pane::frames_folder(&root).map(drop))
+            || theirs
+                .join(
+                    browsers
+                        .with_extension("")
+                        .with_extension("pane")
+                        .file_name()
+                        .unwrap(),
+                )
+                .exists()
+        {
+            wrong.push("the pane's pictures went through a link");
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 }

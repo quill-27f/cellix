@@ -1541,6 +1541,7 @@ impl App {
         if !here {
             self.open_compass_project(root, CompassView::Brief, None);
         }
+        self.search.focus = None;
         if let Some(page) = &mut self.compass_page {
             page.brief.typing = true;
             page.top = 0;

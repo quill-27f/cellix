@@ -280,7 +280,7 @@ impl<R: Rasterizer> Frames<R> {
         let (rgb, width, height) = self.pixels(grid);
         self.count += 1;
         let path = self.folder.join(format!("frame-{}.rgb", self.count % 2));
-        fs::write(&path, &rgb)?;
+        io::Write::write_all(&mut cellix_components::private::file(&path)?, &rgb)?;
         let line = format!("frame {} {width} {height} {}", path.display(), self.count);
         Ok(Some(line))
     }
@@ -691,8 +691,7 @@ pub fn run(root: &Path) -> io::Result<()> {
             let rasterizer = SoftwareRasterizer::new(cell.0, cell.1)
                 .ok_or_else(|| io::Error::other("no fonts"))?;
             if pictures_show(var) {
-                let folder = cellix_agent::socket_path(root).with_extension("pane");
-                fs::create_dir_all(&folder)?;
+                let folder = frames_folder(root)?;
                 Output::File(Frames {
                     rasterizer,
                     cell,
@@ -891,6 +890,14 @@ enum Output {
     Rows(RowPictures<SoftwareRasterizer>),
     /// Text, where pictures can't show.
     Cells,
+}
+
+/// Where pictures of the pane go: they're the person's, so beside the sockets only once that
+/// folder is seen to be theirs and closed (0.40.1).
+pub(crate) fn frames_folder(root: &Path) -> io::Result<PathBuf> {
+    let folder = cellix_agent::socket_path(root).with_extension("pane");
+    cellix_agent::private_beside(&folder)?;
+    Ok(folder)
 }
 
 #[cfg(test)]

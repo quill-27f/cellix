@@ -94,13 +94,20 @@ impl Spell {
         let word = word.to_lowercase();
         let _ = self.jobs.send(Job::Learn(word.clone()));
         if let Some(file) = &self.words {
-            let mut text = std::fs::read_to_string(file).unwrap_or_default();
+            let mut text = match std::fs::read_to_string(file) {
+                Ok(text) => text,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+                // The list is there and can't be read: never written over with one word.
+                Err(_) => return,
+            };
             text.push_str(&word);
             text.push('\n');
-            if let Some(folder) = file.parent() {
-                let _ = std::fs::create_dir_all(folder);
-            }
-            let _ = std::fs::write(file, text);
+            // A list the person linked from elsewhere is written where it is.
+            let _ = if file.is_symlink() {
+                std::fs::write(file, text)
+            } else {
+                crate::private::write(file, text.as_bytes())
+            };
         }
     }
 

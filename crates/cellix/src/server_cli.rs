@@ -265,6 +265,7 @@ fn ls_text() -> String {
 /// socket that didn't answer. Looked at only: nothing there is changed.
 #[cfg(unix)]
 fn unseen(servers: &[Server]) -> Vec<String> {
+    let refused = cellix_agent::sockets_refused();
     let folders = match crate::hold::sessions_folders() {
         Ok(folders) => folders,
         Err(e) => {
@@ -274,13 +275,17 @@ fn unseen(servers: &[Server]) -> Vec<String> {
             )];
         }
     };
-    let mut said = Vec::new();
+    let mut said: Vec<String> = (refused.iter())
+        .map(|why| format!("any server can't be asked: {why}"))
+        .collect();
     for (folder, project) in folders {
         if (project.as_ref()).is_some_and(|p| servers.iter().any(|s| s.folder == *p)) {
             continue;
         }
         let mut parts = Vec::new();
-        let socket = project.as_deref().map(cellix_agent::socket_path);
+        let socket = (project.as_deref())
+            .filter(|_| refused.is_none())
+            .map(cellix_agent::socket_path);
         if socket.is_some_and(|socket| std::fs::symlink_metadata(socket).is_ok()) {
             parts.push(format!(
                 "its server's socket is there but didn't answer within {} s",
@@ -500,6 +505,14 @@ fn running_here(folder: &Path) -> Result<(), (u8, String)> {
 fn not_running(folder: &Path) -> (u8, String) {
     let look = crate::hold::look_running(&crate::hold::folder_of(folder));
     let more = elsewhere(&look, &[]).map_or_else(String::new, |more| format!("; {more}"));
+    // One may run and not be asked: never said to be none (0.40.1).
+    if let Some(why) = cellix_agent::sockets_refused() {
+        let folder = folder.display();
+        return (
+            code::FAILED,
+            format!("the server for {folder} can't be asked: {why}{more}"),
+        );
+    }
     (
         code::NOT_RUNNING,
         format!("no workspace server runs for {}{more}", folder.display()),
@@ -781,6 +794,9 @@ fn restart(
     let before = match ending::target_of(listener, answering, said) {
         Ok(target) => Some(target),
         Err(ending::TargetError::NotRunning) => return Err(not_running(folder)),
+        Err(ending::TargetError::Unknown(_)) if cellix_agent::sockets_refused().is_some() => {
+            return Err(not_running(folder));
+        }
         Err(ending::TargetError::Unknown(why)) => {
             return Err((
                 code::FAILED,

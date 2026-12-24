@@ -539,12 +539,13 @@ mod desk {
             env.push(format!("{}={}", cellix_agent::team::NAME_VAR, start.name));
             env.extend(start.env.iter().cloned());
             // The folder's window answers terminal-browser for the side pane it shows this in.
-            let browsers = crate::browser_socket::path_for(&self.root);
-            env.push(format!(
-                "{}={}",
-                crate::browser_socket::VAR,
-                browsers.display()
-            ));
+            if let Some(browsers) = crate::browser_socket::trusted_path(&self.root) {
+                env.push(format!(
+                    "{}={}",
+                    crate::browser_socket::VAR,
+                    browsers.display()
+                ));
+            }
             let member = crate::hold::Member {
                 name: start.name.clone(),
                 kind: start.kind.clone(),

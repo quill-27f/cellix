@@ -550,7 +550,16 @@ pub fn serve(
 /// before it does.
 #[cfg(unix)]
 pub fn waiting(root: &Path) -> bool {
-    crate::socket_path(root).with_extension("after").exists()
+    let marker = crate::socket_path(root).with_extension("after");
+    in_private(&marker) && marker.exists()
+}
+
+/// Whether `path` is in the sockets' folder, seen to be this user's own with nobody else able to
+/// write to it: what's in one another account made first says nothing of this user's servers
+/// (0.40.1).
+#[cfg(unix)]
+fn in_private(path: &Path) -> bool {
+    crate::ours(path).is_ok()
 }
 
 /// `serve`, but where another broker holds the folder, it waits up to `wait` for it to let go,
@@ -1031,6 +1040,9 @@ fn attached(
 pub fn held(root: &Path) -> bool {
     use std::os::unix::io::AsRawFd;
     let path = crate::socket_path(root).with_extension("broker");
+    if !in_private(&path) {
+        return false;
+    }
     let Ok(file) = std::fs::OpenOptions::new().read(true).open(&path) else {
         return false;
     };
@@ -1203,7 +1215,7 @@ fn peer_uid(stream: &std::os::unix::net::UnixStream) -> Option<u32> {
 
 /// Check the socket peer before accepting any requests.
 #[cfg(unix)]
-fn same_user(stream: &std::os::unix::net::UnixStream) -> bool {
+pub fn same_user(stream: &std::os::unix::net::UnixStream) -> bool {
     // SAFETY: getuid has no preconditions and cannot fail.
     let own = unsafe { libc::getuid() };
     peer_uid(stream) == Some(own)
@@ -1278,7 +1290,7 @@ fn retire(pid: Option<i32>, root: &Path) -> bool {
     };
     let asked = STEP_DOWN.get().is_some_and(|step_down| step_down(root));
     let legacy = || {
-        std::os::unix::net::UnixStream::connect(crate::socket_path(root))
+        crate::connect(&crate::socket_path(root))
             .ok()
             .and_then(|stream| legacy_broker_pid(&stream))
             == Some(pid)
@@ -1490,9 +1502,11 @@ pub(crate) fn attach<L: Launched>(
 
 /// Connects to `path`, giving up after `wait`. A connection is made at once, or refused, except
 /// on Linux to a server that's hung with its backlog full: connect then waits for room that
-/// never comes, and `cellix server restart` hung with it.
+/// never comes, and `cellix server restart` hung with it. Beside the sockets, only as
+/// `crate::connect` does.
 #[cfg(unix)]
 pub fn connect_within(path: &Path, wait: Duration) -> io::Result<std::os::unix::net::UnixStream> {
+    crate::ours(path)?;
     let (send, connected) = channel();
     let path = path.to_path_buf();
     // Left waiting if it doesn't finish: it ends with the connection, or the process.
@@ -1690,8 +1704,8 @@ type Greeted = (
 
 /// Connects and attaches. `AddrInUse` if what answers isn't a broker.
 #[cfg(unix)]
-fn greet(path: &PathBuf, attach: &Attach, expected: Option<&str>) -> io::Result<Greeted> {
-    let mut stream = std::os::unix::net::UnixStream::connect(path)?;
+fn greet(path: &Path, attach: &Attach, expected: Option<&str>) -> io::Result<Greeted> {
+    let mut stream = crate::connect(path)?;
     stream.set_read_timeout(Some(WELCOME_TIME))?;
     let message = serde_json::to_string(attach)?;
     if let Some(id) = expected {

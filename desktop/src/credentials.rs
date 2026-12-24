@@ -134,7 +134,7 @@ fn store_login(
         return Err("Use a password without control characters.".into());
     }
     let dir = path.parent().ok_or("No settings directory")?;
-    std::fs::create_dir_all(dir).map_err(|_| "Cannot create login directory.")?;
+    cellix_components::private::make(dir).map_err(|_| "Cannot create login directory.")?;
     let error = "Could not save the login preference.";
     let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|_| error)?;
     file.write_all(binding.as_bytes()).map_err(|_| error)?;

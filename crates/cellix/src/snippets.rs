@@ -77,8 +77,7 @@ pub fn cannot(folder: &Path, snippet: &Snippet, why: &str) -> bool {
     if state(folder, snippet.key) != State::Missing {
         return false;
     }
-    let _ = std::fs::create_dir_all(folder);
-    std::fs::write(stopped_of(folder, snippet.key), why).is_ok()
+    crate::private::write(&stopped_of(folder, snippet.key), why.as_bytes()).is_ok()
 }
 
 /// Where pieces are kept between runs.
@@ -131,7 +130,7 @@ fn said(limit: Duration) -> String {
 /// can't hold it up, and stops it, and whatever it started, once `limit` has passed by `clock`.
 fn run(engine: &[String], room: &Path, limit: Duration, clock: &Clock) -> Outcome {
     let said_by = room.join("snippet.log");
-    let Ok(log) = std::fs::File::create(&said_by) else {
+    let Ok(log) = cellix_components::private::file(&said_by) else {
         return Outcome::Refused("Couldn't write the picture's file".to_string());
     };
     let mut command = std::process::Command::new(&engine[0]);
@@ -190,22 +189,29 @@ fn build(engine: &[String], folder: &Path, snippet: &Snippet, limit: Duration, c
         let pdf = room.join("snippet.pdf");
         match outcome {
             Outcome::Made if pdf.is_file() => {
+                // LaTeX makes it as open as the umask does, and it's the person's paper.
+                #[cfg(unix)]
+                let _ = std::fs::set_permissions(
+                    &pdf,
+                    std::os::unix::fs::PermissionsExt::from_mode(0o600),
+                );
                 let _ = std::fs::rename(&pdf, pdf_of(folder, snippet.key));
             }
             Outcome::Made => {
-                let _ = std::fs::write(error_of(folder, snippet.key), "LaTeX made no picture");
+                let said = b"LaTeX made no picture";
+                let _ = crate::private::write(&error_of(folder, snippet.key), said);
             }
             Outcome::Refused(reason) => {
-                let _ = std::fs::write(error_of(folder, snippet.key), reason);
+                let _ = crate::private::write(&error_of(folder, snippet.key), reason.as_bytes());
             }
             Outcome::Stopped(reason) => {
-                let _ = std::fs::write(stopped_of(folder, snippet.key), reason);
+                let _ = crate::private::write(&stopped_of(folder, snippet.key), reason.as_bytes());
             }
         }
         let _ = std::fs::remove_dir_all(&room);
     };
-    if std::fs::create_dir_all(&room).is_err()
-        || std::fs::write(room.join("snippet.tex"), &snippet.tex).is_err()
+    if crate::private::folder(folder).is_err()
+        || crate::private::write(&room.join("snippet.tex"), snippet.tex.as_bytes()).is_err()
     {
         finish(Outcome::Refused(
             "Couldn't write the picture's file".to_string(),
@@ -230,7 +236,6 @@ impl Worker {
         let (finished, done) = crate::wake::channel();
         std::thread::spawn(move || {
             while let Ok(snippet) = inbox.recv() {
-                let _ = std::fs::create_dir_all(&folder);
                 build(&engine, &folder, &snippet, limit, &clock);
                 if finished.send(snippet.key).is_err() {
                     break;
@@ -277,5 +282,40 @@ mod tests {
     fn a_piece_is_known_by_its_content() {
         assert_eq!(Snippet::new("a".into()).key, Snippet::new("a".into()).key);
         assert_ne!(Snippet::new("a".into()).key, Snippet::new("b".into()).key);
+    }
+
+    /// A figure built from the person's paper, and what LaTeX said of one it couldn't build,
+    /// which can quote it, are theirs alone, in a folder of theirs alone, under the usual umask
+    /// of 022: they were readable by the machine's other accounts (0.40.1).
+    #[test]
+    #[cfg(unix)]
+    fn a_figure_and_what_latex_said_of_one_are_the_persons_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        // SAFETY: umask only sets this process's mask.
+        unsafe { libc::umask(0o022) };
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("figures");
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let engine = |script: &str| ["sh", "-c", script, "sh"].map(String::from);
+        let limit = Duration::from_secs(20);
+        let figure = Snippet::new("\\fbox{harvest}".into());
+        build(
+            &engine("echo made > snippet.pdf"),
+            &folder,
+            &figure,
+            limit,
+            &Clock::default(),
+        );
+        assert!(matches!(state(&folder, figure.key), State::Ready(_)));
+        assert_eq!(mode(&pdf_of(&folder, figure.key)), 0o600, "the figure");
+        assert_eq!(mode(&folder), 0o700, "the figures' folder");
+        let wrong = Snippet::new("\\harvest".into());
+        let refuses = engine("echo '! Undefined control sequence \\harvest.'; exit 1");
+        build(&refuses, &folder, &wrong, limit, &Clock::default());
+        assert_eq!(
+            mode(&error_of(&folder, wrong.key)),
+            0o600,
+            "what LaTeX said"
+        );
     }
 }

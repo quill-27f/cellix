@@ -48,8 +48,25 @@ fn app_icon() -> egui::IconData {
         .expect("bundled Cellix icon")
 }
 
+/// Desktop's own folders are the person's alone, as the CLI's are, before anything is kept in
+/// them: they hold copies of files opened from other machines, the names signed in with, the
+/// sites approved and, on a Mac, the browser's profile (0.40.1). One that can't be closed stops
+/// nothing.
+fn close_own_folders() {
+    let Some(own) = directories::ProjectDirs::from("dev", "Cellix", "Cellix Desktop") else {
+        return;
+    };
+    for folder in [own.config_dir(), own.data_dir(), own.cache_dir()] {
+        if let Err(e) = cellix_components::private::close(folder) {
+            let folder = folder.display();
+            eprintln!("cellix-desktop: {folder} couldn't be closed to other accounts: {e}");
+        }
+    }
+}
+
 fn main() -> eframe::Result {
     credentials::askpass();
+    close_own_folders();
     // Before the development bundle, which it doesn't need.
     #[cfg(target_os = "macos")]
     if std::env::args_os()

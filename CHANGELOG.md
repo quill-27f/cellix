@@ -2,6 +2,27 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.40.1] - 2026-12-24
+
+Before you update:
+- **Security, on Linux machines you share with other accounts: they could read a page you opened in the browser, and stand in for your Cellix.** Three things were kept in the temporary folder every account shares, without checking who had made the place first.
+  - In 0.40.0 and every version since 0.1.0, **Open in Browser** on a Markdown file wrote the page to a fixed folder there. Other accounts could read it, and one could prepare the place so that your Cellix wrote the page over a file of yours.
+  - In 0.36.0 to 0.40.0, undoing an agent's turn could leave copies of the file there, for a moment, where other accounts could read them.
+  - In 0.38.0 to 0.40.0, a window could connect to a server another account had put where yours belongs, which would then see what you type. In versions since 0.1.0, a plan sent for review and pictures of the side pane could be written to a folder another account had made.
+
+  0.40.1 keeps pages in Cellix's own cache, readable only by you. It uses its shared folder only where you made it and nobody else can write to it, and otherwise says what's wrong and what to do. A server running when you update is still reached.
+
+  Until you update, stop the servers that run (`cellix server stop --all`), as they aren't found from the new place, and start Cellix with `TMPDIR` set to a folder only you can enter: `mkdir -p -m 700 ~/.cellix-tmp && export TMPDIR=~/.cellix-tmp`, in every terminal you use it from. Desktop started from its icon doesn't see what a terminal sets. A Mac gives each account its own temporary folder and isn't affected.
+- **A container that runs as another user** and mounts `~/.local/share/cellix` can't read Cellix's plugins there any more. Run it as your own user, or give it a copy of the folder.
+
+### Fixed
+- **A page over a file no longer lets keys change that file.** In 0.40.0 and earlier, with Settings, Compass, Review, Project setup or Task open, some keys still reached the file behind it: Backspace and Delete in Settings, and plain letters, undo and a paste in Compass. With autosave on, the change was saved. Nothing typed, pasted or run on a page changes the file behind it now, and Save there says the file isn't saved. If you have used those pages with a file open, look over your latest changes with `git diff`.
+- **Ctrl+F in Settings stays with Settings' own filter**, and the project search and Ask Compass's question never take each other's typing.
+- **What Cellix keeps is readable only by you.** Since 0.1.0, much of what Cellix keeps in `~/.cache/cellix`, `~/.local/share/cellix` and `~/.config/cellix` could be read by other accounts on the same machine, Macs too, where your home folder let them in: review comments not yet sent, figures typeset from your documents and what LaTeX said of them, side conversations, the files you opened lately, your spelling words. Cellix now closes its own folders to everyone else each time it starts, and Desktop closes its own. What earlier versions left inside isn't changed, but nobody else can reach it. A folder you linked elsewhere yourself is left as it is, so close that one yourself (`chmod 700`).
+- **A conversation moved from another machine is readable only by you** where it's kept.
+- **Open in Browser says why** when a file's page can't be written, rather than that there's nothing to open.
+- **Your word list, recent files and unsent comments aren't written over when they can't be read**, as after running Cellix with `sudo`.
+
 ## [0.40.0] - 2026-12-23
 
 Before you update:

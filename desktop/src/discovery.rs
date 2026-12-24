@@ -141,7 +141,7 @@ mod local {
             return;
         }
         let sockets = std::env::temp_dir().join(format!("cellix-{}", meta.uid()));
-        discover(&cache, &sockets, found);
+        discover(&cache, &sockets, meta.uid(), found);
     }
 
     // Same keys as hold::folder_of and cellix_agent::socket_path in the CLI.
@@ -158,7 +158,17 @@ mod local {
         format!("{hash:016x}.sock")
     }
 
-    fn discover(cache: &Path, sockets: &Path, mut found: impl FnMut(Session)) {
+    /// Whether the sockets' folder is a real one of `uid`'s own that nobody else can write to, as
+    /// the CLI asks (`cellix_agent::connect`). It's in the shared temporary folder, where another account could have
+    /// made it first and answered for a workspace (0.40.1).
+    fn sockets_are_private(sockets: &Path, uid: u32) -> bool {
+        sockets
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_dir() && m.uid() == uid && m.mode() & 0o022 == 0)
+    }
+
+    fn discover(cache: &Path, sockets: &Path, uid: u32, mut found: impl FnMut(Session)) {
+        let private = sockets_are_private(sockets, uid);
         for entry in fs::read_dir(cache).into_iter().flatten().flatten() {
             if !entry.file_type().is_ok_and(|t| t.is_dir()) {
                 continue;
@@ -184,7 +194,7 @@ mod local {
                 continue;
             }
             let socket = sockets.join(route(&path));
-            if let Ok(stream) = UnixStream::connect(&socket) {
+            if let Some(stream) = private.then(|| UnixStream::connect(&socket).ok()).flatten() {
                 if let Some(runtime) = broker(stream) {
                     found(Session { path, runtime });
                 }
@@ -265,7 +275,11 @@ mod local {
 
         #[test]
         fn discovery_preserves_full_paths_and_probes_passively() {
+            use std::os::unix::fs::PermissionsExt;
             let temp = tempfile::tempdir().unwrap();
+            // Closed, as the CLI makes the sockets' folder: a temporary one is as open as the
+            // umask leaves it, and one others can write to is never asked (0.40.1).
+            fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o700)).unwrap();
             let cache = temp.path().join("cache");
             let project = temp
                 .path()
@@ -278,10 +292,24 @@ mod local {
             fs::create_dir_all(&dir).unwrap();
             fs::write(dir.join("project"), path).unwrap();
             fs::write(dir.join("open"), "").unwrap();
-            discover(&cache, temp.path(), |_| panic!("stale marker"));
+            let me = temp.path().symlink_metadata().unwrap().uid();
+            discover(&cache, temp.path(), me, |_| panic!("stale marker"));
             let listener = UnixListener::bind(temp.path().join(route(path))).unwrap();
+            listener.set_nonblocking(true).unwrap();
             let server = std::thread::spawn(move || {
-                let (mut client, _) = listener.accept().unwrap();
+                // Never waited on for good: a look that never came hung the run.
+                let until = std::time::Instant::now() + Duration::from_secs(10);
+                let mut client = loop {
+                    match listener.accept() {
+                        Ok((client, _)) => break client,
+                        Err(e) if std::time::Instant::now() > until => panic!("never asked: {e}"),
+                        Err(_) => std::thread::sleep(Duration::from_millis(5)),
+                    }
+                };
+                client.set_nonblocking(false).unwrap();
+                client
+                    .set_read_timeout(Some(Duration::from_secs(10)))
+                    .unwrap();
                 let mut line = String::new();
                 BufReader::new(&client).read_line(&mut line).unwrap();
                 let request: serde_json::Value =
@@ -295,11 +323,47 @@ mod local {
                 .unwrap();
             });
             let mut rows = vec![];
-            discover(&cache, temp.path(), |s| rows.push(s));
+            discover(&cache, temp.path(), me, |s| rows.push(s));
             server.join().unwrap();
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].path, path);
             assert_eq!(rows[0].runtime, Some("a".repeat(32)));
+        }
+
+        /// A sockets' folder another account made first, or one others can write to, is never
+        /// asked who answers for a workspace (0.40.1).
+        #[test]
+        fn a_sockets_folder_not_the_persons_own_and_closed_is_never_asked() {
+            use std::os::unix::fs::PermissionsExt;
+            let temp = tempfile::tempdir().unwrap();
+            let cache = temp.path().join("cache");
+            let sockets = temp.path().join("sockets");
+            fs::create_dir(&sockets).unwrap();
+            fs::set_permissions(&sockets, fs::Permissions::from_mode(0o700)).unwrap();
+            let project = temp.path().canonicalize().unwrap().join("project");
+            fs::create_dir(&project).unwrap();
+            let path = project.to_str().unwrap();
+            let dir = cache.join(folder(&project));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("project"), path).unwrap();
+            let listener = UnixListener::bind(sockets.join(route(path))).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let me = sockets.symlink_metadata().unwrap().uid();
+            // Another account's, as the one standing in for it sees it.
+            discover(&cache, &sockets, me + 1, |_| {
+                panic!("another's folder asked")
+            });
+            // The person's own, but others could have put a socket there.
+            fs::set_permissions(&sockets, fs::Permissions::from_mode(0o777)).unwrap();
+            discover(&cache, &sockets, me, |_| panic!("an open folder asked"));
+            assert!(listener.accept().is_err(), "asked");
+            // Closed, or only readable by others, it's asked, so it was the folder that kept it
+            // from being.
+            for mode in [0o700, 0o755] {
+                fs::set_permissions(&sockets, fs::Permissions::from_mode(mode)).unwrap();
+                discover(&cache, &sockets, me, |_| panic!("nothing answered"));
+                assert!(listener.accept().is_ok(), "never asked at {mode:o}");
+            }
         }
     }
 }

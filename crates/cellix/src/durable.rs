@@ -58,17 +58,17 @@ pub(crate) fn saving() -> bool {
 pub(crate) fn lock(path: &Path) -> io::Result<Lock> {
     let busy = Busy::new();
     if let Some(folder) = path.parent() {
-        std::fs::create_dir_all(folder)?;
+        crate::private::folder(folder)?;
     }
     let mut options = std::fs::OpenOptions::new();
-    options.read(true).write(true).create(true).truncate(false);
+    options.read(true).write(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         // Never through a link someone left there.
         options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
-    let file = options.open(path)?;
+    let file = cellix_components::private::open_or_make(&mut options, path)?;
     #[cfg(unix)]
     {
         use std::os::fd::AsRawFd;
@@ -89,14 +89,14 @@ pub(crate) fn lock(path: &Path) -> io::Result<Lock> {
     })
 }
 
-/// The folder `path` is in, made if `make` and it isn't there, and only if it's a folder of its
-/// own: never a link to another, as to another workspace's (Codex's recheck of #107, 8).
+/// The folder `path` is in, made closed to everyone else if `make` and it isn't there, and only
+/// if it's a folder of its own: never a link to another, as to another workspace's (Codex's recheck of #107, 8).
 fn own_folder(path: &Path, make: bool) -> io::Result<&Path> {
     let folder = path
         .parent()
         .ok_or_else(|| io::Error::other("no folder to write in"))?;
     if make {
-        std::fs::create_dir_all(folder)?;
+        crate::private::folder(folder)?;
     }
     let meta = std::fs::symlink_metadata(folder)?;
     if meta.file_type().is_symlink() || !meta.is_dir() {
@@ -172,6 +172,7 @@ pub(crate) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
         }
         let mut file = options.open(&fresh)?;
         created = true;
+        cellix_components::private::give(&file, folder)?;
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);

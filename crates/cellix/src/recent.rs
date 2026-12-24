@@ -59,15 +59,9 @@ impl Recent {
         let Some(file) = &self.file else {
             return;
         };
-        if let Some(parent) = file.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
         if let Ok(text) = serde_json::to_string_pretty(&self.lists) {
             // Beside it and renamed, so another Cellix never reads half a file.
-            let tmp = file.with_extension("json.tmp");
-            if std::fs::write(&tmp, text).is_ok() {
-                let _ = std::fs::rename(&tmp, file);
-            }
+            let _ = crate::private::rewrite(file, text.as_bytes());
         }
     }
 

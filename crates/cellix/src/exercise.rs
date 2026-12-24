@@ -70,9 +70,10 @@ pub fn create(at: &Path) -> io::Result<()> {
     if at.exists() {
         fs::remove_dir_all(at)?;
     }
-    fs::create_dir_all(at.join(".cellix"))?;
-    fs::write(at.join("methods.md"), METHODS)?;
-    fs::write(at.join("table-1.md"), TABLE)?;
+    crate::private::folder(at)?;
+    crate::private::folder(&at.join(".cellix"))?;
+    crate::private::write(&at.join("methods.md"), METHODS.as_bytes())?;
+    crate::private::write(&at.join("table-1.md"), TABLE.as_bytes())?;
     let line = METHODS
         .lines()
         .position(|line| line.contains(SENTENCE))
@@ -100,9 +101,9 @@ pub fn create(at: &Path) -> io::Result<()> {
         threads: 0,
     };
     cellix_review::tasks::record(at, &prompt)?;
-    fs::write(
-        at.join(".cellix").join("exercise.json"),
-        format!("{{\"thread\": {THREAD}}}\n"),
+    crate::private::write(
+        &at.join(".cellix").join("exercise.json"),
+        format!("{{\"thread\": {THREAD}}}\n").as_bytes(),
     )?;
     Ok(())
 }

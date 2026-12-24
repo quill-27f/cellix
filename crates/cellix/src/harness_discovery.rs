@@ -568,7 +568,7 @@ fn initial_report(cli: Cli, limits: bool) -> io::Result<Value> {
 }
 
 fn probe_directory(excluded: Option<&Path>) -> io::Result<tempfile::TempDir> {
-    let isolated = tempfile::tempdir()?;
+    let isolated = crate::private::scratch()?;
     let probe_dir = dunce::canonicalize(isolated.path())?;
     if excluded.is_some_and(|p| probe_dir.starts_with(p)) || project_ancestor(&probe_dir).is_some()
     {

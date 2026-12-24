@@ -667,7 +667,9 @@ impl Drop for Server {
     }
 }
 
-/// Makes the folder the sockets live in, which only this user can enter.
+/// Makes the folder the sockets live in, which only this user can enter. One that's there is
+/// closed only where it's a real folder of this user's own: never through a link, whose target
+/// was changed before the link was refused (0.40.1).
 fn private_folder(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -675,7 +677,10 @@ fn private_folder(dir: &Path) -> io::Result<()> {
             .recursive(true)
             .mode(0o700)
             .create(dir)?;
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+        let meta = fs::symlink_metadata(dir)?;
+        if meta.file_type().is_dir() && owned_by(&meta, user()) {
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+        }
         check_private(dir)
     }
     // Inside the user's own local app data, which only they and administrators can read.
@@ -690,26 +695,143 @@ fn private_folder(dir: &Path) -> io::Result<()> {
 #[cfg(unix)]
 fn check_private(dir: &Path) -> io::Result<()> {
     let meta = fs::symlink_metadata(dir)?;
-    // SAFETY: getuid has no preconditions and cannot fail.
-    let uid = unsafe { libc::getuid() };
-    if owned_privately(&meta, uid) {
+    if owned_privately(&meta, user()) {
         Ok(())
     } else {
-        Err(io::Error::new(
-            ErrorKind::PermissionDenied,
-            format!(
-                "{} belongs to someone else or others can enter it, so it isn't used",
-                dir.display()
-            ),
-        ))
+        Err(refusal(dir, &meta))
     }
+}
+
+/// Why the sockets' folder isn't used, and what to do about it.
+#[cfg(unix)]
+fn refusal(dir: &Path, meta: &fs::Metadata) -> io::Error {
+    let at = dir.display();
+    let said = if meta.file_type().is_dir() && owned_by(meta, user()) {
+        format!(
+            "other accounts can get into {at}, where Cellix's connections are, so it isn't used. \
+             Close it with `chmod 700 {at}`, then try again"
+        )
+    } else {
+        format!(
+            "{at}, where Cellix's connections go, belongs to someone else or isn't a folder, so \
+             it isn't used. Have it removed, or start Cellix with TMPDIR set to a folder only you \
+             can enter"
+        )
+    };
+    io::Error::new(ErrorKind::PermissionDenied, said)
+}
+
+/// Why nothing is asked of any server here, and what to do about it: the sockets' folder is one
+/// another account made or could have put a socket in. None where it's fine, or isn't there.
+#[cfg(unix)]
+pub fn sockets_refused() -> Option<String> {
+    let refused = asked(&sockets_folder()).err()?;
+    (refused.kind() == ErrorKind::PermissionDenied).then(|| refused.to_string())
+}
+
+/// Refuses to ask what's in a sockets folder another account could have put there: it must be a
+/// real one of this user's own that nobody else can write to. One others can only look into
+/// holds nothing of theirs, so a server running in it is still reached, and closes it when next
+/// one starts.
+#[cfg(unix)]
+fn asked(dir: &Path) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = fs::symlink_metadata(dir)?;
+    if meta.file_type().is_dir() && owned_by(&meta, user()) && meta.mode() & 0o022 == 0 {
+        Ok(())
+    } else {
+        Err(refusal(dir, &meta))
+    }
+}
+
+/// Connects to the socket at `path`: to one beside the sockets only where their folder is this
+/// user's own and nobody else can write to it (`asked`). In one another account made first, what
+/// answers isn't this user's Cellix, and a window there would send it all that's typed (0.40.1).
+#[cfg(unix)]
+pub fn connect(path: &Path) -> io::Result<UnixStream> {
+    ours(path)?;
+    UnixStream::connect(path)
+}
+
+/// Refuses a path beside the sockets where their folder isn't to be asked. A path anywhere else
+/// is its caller's to know.
+#[cfg(unix)]
+fn ours(path: &Path) -> io::Result<()> {
+    let sockets = sockets_folder();
+    if path.parent() == Some(sockets.as_path()) {
+        asked(&sockets)?;
+    }
+    Ok(())
 }
 
 /// Whether a folder is a real one, owned by `uid`, that only its owner can enter.
 #[cfg(unix)]
 fn owned_privately(meta: &fs::Metadata, uid: u32) -> bool {
     use std::os::unix::fs::MetadataExt;
-    meta.file_type().is_dir() && meta.uid() == uid && meta.mode() & 0o077 == 0
+    owned_by(meta, uid) && meta.file_type().is_dir() && meta.mode() & 0o077 == 0
+}
+
+#[cfg(unix)]
+fn owned_by(meta: &fs::Metadata, uid: u32) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    meta.uid() == uid
+}
+
+/// This process's user, or in a test, the one it stands in for, so a folder of this one's is
+/// another account's to it.
+#[cfg(unix)]
+fn user() -> u32 {
+    #[cfg(test)]
+    if let Some(uid) = AS_USER.with(std::cell::Cell::get) {
+        return uid;
+    }
+    // SAFETY: getuid has no preconditions and cannot fail.
+    unsafe { libc::getuid() }
+}
+
+#[cfg(all(test, unix))]
+thread_local! {
+    static AS_USER: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// Makes `folder`, beside the sockets, closed to everyone else: only once the sockets' folder is
+/// this user's own, real and closed, and each folder from it down too. What's kept there, a
+/// plan, a picture of the pane, is the person's, and the sockets' folder is in the shared
+/// temporary one, where another account could have made it first (0.40.1).
+pub fn private_beside(folder: &Path) -> io::Result<()> {
+    private_within(&sockets_folder(), folder)
+}
+
+fn private_within(sockets: &Path, folder: &Path) -> io::Result<()> {
+    let below = folder.strip_prefix(sockets).map_err(|_| {
+        io::Error::new(
+            ErrorKind::InvalidInput,
+            format!("{} isn't beside the sockets", folder.display()),
+        )
+    })?;
+    private_folder(sockets)?;
+    #[cfg(unix)]
+    {
+        let mut at = sockets.to_path_buf();
+        for part in below.components() {
+            let std::path::Component::Normal(name) = part else {
+                return Err(io::Error::new(ErrorKind::InvalidInput, "not a plain path"));
+            };
+            at.push(name);
+            match fs::DirBuilder::new().mode(0o700).create(&at) {
+                Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(e),
+                _ => {}
+            }
+            let meta = fs::symlink_metadata(&at)?;
+            if meta.file_type().is_dir() && owned_by(&meta, user()) {
+                fs::set_permissions(&at, fs::Permissions::from_mode(0o700))?;
+            }
+            check_private(&at)?;
+        }
+    }
+    #[cfg(not(unix))]
+    fs::create_dir_all(sockets.join(below))?;
+    Ok(())
 }
 
 /// Binds the workspace socket. Fails if another Cellix already serves this workspace.
@@ -765,6 +887,10 @@ fn bind(
             let made = stamp(&fs::symlink_metadata(&path)?);
             thread::spawn(move || {
                 for stream in listener.incoming().flatten() {
+                    // Whatever became of the folder since, only this user is answered.
+                    if !route::same_user(&stream) {
+                        continue;
+                    }
                     // One thread each, because a plan holds its connection open for as long as
                     // the reviewer takes.
                     let (comments, sender) = (comments.clone(), sender.clone());
@@ -925,9 +1051,7 @@ fn patience(line: &str) -> Option<Duration> {
 pub fn request_with(root: &Path, line: &str, transport: Transport) -> io::Result<String> {
     // Only a socket in this user's own folder is this user's Cellix.
     #[cfg(unix)]
-    if let Some(dir) = socket_path(root).parent() {
-        check_private(dir)?;
-    }
+    ours(&socket_path(root))?;
     let mut reply = String::new();
     match transport {
         #[cfg(unix)]
@@ -1010,6 +1134,81 @@ mod tests {
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
         assert!(check_private(&folder).is_ok());
         assert!(check_private(&link).is_err());
+    }
+
+    /// What's kept beside the sockets, a plan or a picture of the pane, goes only in a sockets'
+    /// folder that's the person's own and closed; never one another account made first, nor a
+    /// link, whose target isn't changed either (0.40.1).
+    #[cfg(unix)]
+    #[test]
+    fn nothing_is_kept_beside_sockets_another_account_made_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let sockets = dir.path().join("cellix-x");
+        fs::create_dir(&sockets).unwrap();
+        fs::set_permissions(&sockets, fs::Permissions::from_mode(0o777)).unwrap();
+        let plan = sockets.join("0123").join("session");
+        // SAFETY: getuid has no preconditions and cannot fail.
+        let me = unsafe { libc::getuid() };
+        AS_USER.with(|user| user.set(Some(me + 1)));
+        let taken = private_within(&sockets, &plan);
+        AS_USER.with(|user| user.set(None));
+        assert!(taken.is_err(), "kept in another's folder");
+        assert!(!plan.exists());
+        assert_eq!(
+            fs::metadata(&sockets).unwrap().permissions().mode() & 0o777,
+            0o777
+        );
+        // A link to a folder of the person's: neither used nor closed.
+        let elsewhere = dir.path().join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        fs::set_permissions(&elsewhere, fs::Permissions::from_mode(0o755)).unwrap();
+        let link = dir.path().join("cellix-link");
+        std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+        assert!(private_within(&link, &link.join("0123")).is_err());
+        assert!(private_folder(&link).is_err());
+        assert_eq!(
+            fs::metadata(&elsewhere).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+        assert!(!elsewhere.join("0123").exists());
+        // The person's own, left open by someone's umask: closed, and used.
+        fs::set_permissions(&sockets, fs::Permissions::from_mode(0o755)).unwrap();
+        private_within(&sockets, &plan).unwrap();
+        for folder in [&sockets, &sockets.join("0123"), &plan] {
+            let mode = fs::metadata(folder).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "{}", folder.display());
+        }
+    }
+
+    /// A sockets' folder another account made first is never connected into: what answers there
+    /// isn't this user's Cellix, and nothing in it says a server of theirs waits or runs
+    /// (0.40.1).
+    #[cfg(unix)]
+    #[test]
+    fn nothing_connects_to_a_socket_in_another_accounts_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let _server = start(root, SharedComments::default()).unwrap();
+        let path = socket_path(root);
+        let wait = Duration::from_secs(5);
+        fs::write(path.with_extension("after"), "").unwrap();
+        assert!(connect(&path).is_ok(), "the person's own");
+        assert!(route::connect_within(&path, wait).is_ok());
+        assert!(route::waiting(root));
+        // SAFETY: getuid has no preconditions and cannot fail.
+        let me = unsafe { libc::getuid() };
+        AS_USER.with(|user| user.set(Some(me + 1)));
+        let once = connect(&path).map(drop);
+        let within = route::connect_within(&path, wait).map(drop);
+        let peer = route::listener_pid(root, wait);
+        let waiting = route::waiting(root);
+        AS_USER.with(|user| user.set(None));
+        let _ = fs::remove_file(path.with_extension("after"));
+        for refused in [once, within, peer.map(drop)] {
+            let kind = refused.expect_err("another's was connected to").kind();
+            assert_eq!(kind, ErrorKind::PermissionDenied);
+        }
+        assert!(!waiting, "another's marker was believed");
     }
 
     fn comment() -> Comment {

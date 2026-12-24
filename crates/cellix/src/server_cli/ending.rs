@@ -302,6 +302,8 @@ pub(super) fn listener(
     let pid = match cellix_agent::route::listener_pid(folder, wait) {
         Ok(pid) => pid,
         Err(e) if e.kind() == ErrorKind::NotFound => None,
+        // In a folder another account could have put it in, who holds the socket says nothing.
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => return Err(e.to_string()),
         Err(e) => {
             let socket = cellix_agent::socket_path(folder);
             match holding(&socket)?[..] {

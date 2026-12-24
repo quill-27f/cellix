@@ -64,12 +64,10 @@ pub(crate) fn with_settings_lock<T>(
     path: &Path,
     write: impl FnOnce() -> io::Result<T>,
 ) -> io::Result<T> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
+    crate::private::parent(path)?;
     let lock_path = path.with_extension("lock");
     let mut options = fs::OpenOptions::new();
-    options.create(true).truncate(false).write(true);
+    options.write(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -77,7 +75,9 @@ pub(crate) fn with_settings_lock<T>(
             .mode(0o600)
             .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
     }
-    let lock = options.open(&lock_path)?;
+    // Made under `sudo`, it and the settings are the folder's owner's, or they could no longer
+    // read or save their own.
+    let lock = cellix_components::private::open_or_make(&mut options, &lock_path)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -100,7 +100,9 @@ pub(crate) fn write_settings_raw(path: &Path, settings: &Map<String, Value>) -> 
     let text = serde_json::to_string_pretty(settings).map_err(io::Error::other)?;
     // Workspace settings can live in a checkout with an existing draft or symlink.
     use std::io::Write;
-    let mut draft = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
+    let folder = path.parent().unwrap_or(Path::new("."));
+    let mut draft = tempfile::NamedTempFile::new_in(folder)?;
+    cellix_components::private::give(draft.as_file(), folder)?;
     writeln!(draft, "{text}")?;
     draft.persist(path).map_err(|e| e.error)?;
     Ok(())

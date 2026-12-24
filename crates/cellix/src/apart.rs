@@ -497,12 +497,7 @@ mod launchd {
     }
 
     fn private_folder(folder: &Path) -> io::Result<()> {
-        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(folder)?;
-        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))
+        crate::private::folder(folder)
     }
 
     /// It holds the environment, which can hold keys, so only the person reads it.

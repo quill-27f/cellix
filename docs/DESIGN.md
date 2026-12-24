@@ -7984,6 +7984,47 @@ the person keeps every approval they had (plans, accepting outcomes, pinned mode
 - **Measured**: `harness/eval` runs real Claude Code sessions on the words before and now, on
   the same tasks, and its results are in `docs/PROGRESS.md`.
 
+### A page keeps the file behind it from being edited (0.40.1)
+
+Settings, Compass, Review, Project setup and Task stand over the file, which can't be seen while
+one does (`App::file_hidden`). Until the page closes, nothing typed, pasted, pressed or run changes
+that file, saves it or runs its code, and the palette and the Comments pane offer nothing that
+would. What the person asked for before the page opened still finishes, and Review's own Undo and
+building a PDF work, as they are asked for there. One place has the keyboard at a time: a page
+opened over the project search takes it.
+
+### What Cellix keeps is the person's alone (0.40.1)
+
+A machine can have other accounts. None of them may read what Cellix keeps for the person, or
+choose where it's written.
+
+- **The fence.** Every `cellix` process first closes Cellix's own folders (`cache`, `data` and
+  `config`'s `cellix`, both config folders where XDG names another) to 0700, making those whose
+  parent is there. The parent, `~/.cache` and the like, is the person's and is never changed. Only
+  permissions are taken away, only from a real folder of this user's; one that can't be closed, as
+  on a disk that keeps no permissions, is still used, and noted once in `server.log`. Desktop does the same with its own. Because the
+  folders are closed, files an earlier version left at 0644 in them aren't swept.
+- **One way in.** `private::folder` makes and `private::write` writes what goes below: 0700 and
+  0600 whatever the umask, a file as a new one renamed into place. `private::create` is for what's
+  written as it goes, as a log. A link below is followed only where this user made it, to a folder
+  of this user's, and what it leads to is never changed: a cache on another disk still works.
+  Another account's folder or link is refused.
+- **The shared temporary folder.** On Linux `/tmp` is every account's. Nothing goes there at a name
+  that can be known beforehand, but for `cellix-<uid>`, where the sockets are. Whoever makes that
+  first owns it, so it's used only where it's a real folder of this user's. Cellix closes it to 0700 before
+  it binds or writes there (`private_beside`), and asks a server in it only where nobody else can
+  write to it (`cellix_agent::connect`, and Desktop's own check): one others can only look into
+  holds no socket of theirs, so a running server isn't lost for it. A refusal says why and what to
+  do (`sockets_refused`), never that no server runs. A scratch folder is `private::scratch`, as `tempfile` alone leaves a folder
+  as open as the umask does (0755), unlike its files.
+- **Under `sudo`** with the person's home, their folders are used as before, and what's made in them
+  is given to their owner, by the open file: left root's and closed, their own Cellix could never
+  use it. The start makes no folder there. In a folder everyone can write to, whose they are still
+  counts.
+- **What can't be read isn't nothing**: a list that's read, changed and written back
+  (`private::rewrite`) is left alone where reading it failed.
+- **Windows** keeps all of it in the person's profile, which is theirs already: nothing here applies.
+
 ## Desktop host
 
 The Rust desktop package is a separate Cargo workspace for macOS, Linux and Windows.

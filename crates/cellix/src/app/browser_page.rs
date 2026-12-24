@@ -77,7 +77,8 @@ impl App {
             return;
         }
         let save = || -> std::io::Result<_> {
-            let dir = tempfile::tempdir()?;
+            // The person's page, so nobody else's to read while it's here (0.40.1).
+            let dir = crate::private::scratch()?;
             let path = dir.path().join("browser.png");
             std::fs::write(&path, png)?;
             cellix_review::tasks::attach_evidence(self.workspace.root(), &path, "Desktop", &page)

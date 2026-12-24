@@ -4248,3 +4248,28 @@ fn the_store_pages_own_install_button_opens_cellixs_review_for_that_extension_on
     #[cfg(target_os = "macos")]
     crate::browser::market::check_review_from_page();
 }
+
+/// Desktop's own folders, left open by an earlier version, are closed at start, and what they're
+/// in, the person's own, is as it was (0.40.1).
+#[test]
+#[cfg(unix)]
+fn desktops_own_folders_are_the_persons_alone_from_start() {
+    use std::os::unix::fs::PermissionsExt;
+    let own = directories::ProjectDirs::from("dev", "Cellix", "Cellix Desktop").unwrap();
+    let mode = |path: &std::path::Path| {
+        let meta = std::fs::symlink_metadata(path).unwrap();
+        meta.permissions().mode() & 0o777
+    };
+    let folders = [own.config_dir(), own.data_dir(), own.cache_dir()];
+    let mut before = Vec::new();
+    for folder in folders {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+        before.push(mode(folder.parent().unwrap()));
+    }
+    close_own_folders();
+    for (folder, before) in folders.into_iter().zip(before) {
+        assert_eq!(mode(folder), 0o700, "{}", folder.display());
+        assert_eq!(mode(folder.parent().unwrap()), before, "what it's in");
+    }
+}

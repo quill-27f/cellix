@@ -133,9 +133,7 @@ pub(crate) fn kiro_hooks(asks: bool) -> String {
 
 /// Writes one file, and its folder, leaving it alone when it already says that.
 pub(crate) fn write_file(path: &Path, text: &str) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
+    crate::private::parent(path)?;
     if fs::read_to_string(path).is_ok_and(|now| now == text) {
         return Ok(());
     }
@@ -178,9 +176,7 @@ fn write_files_for(folder: &Path, files: &[(&str, &str)], windows: bool) -> io::
     crate::kept_apart_in_tests(folder);
     for (name, text) in files {
         let path = folder.join(name);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
+        crate::private::parent(&path)?;
         let text = for_platform(name, text, windows);
         // Left alone when it's the same, so whatever watches the folder sees no change.
         if fs::read_to_string(&path).is_ok_and(|now| now == text.as_ref()) {

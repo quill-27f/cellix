@@ -141,9 +141,7 @@ pub fn mint_whatever(root: &std::path::Path) -> io::Result<String> {
     use std::os::unix::fs::OpenOptionsExt;
     let key = new_runtime();
     let path = whatever_key(root);
-    if let Some(folder) = path.parent() {
-        std::fs::create_dir_all(folder)?;
-    }
+    crate::private::parent(&path)?;
     let fresh = path.with_extension(std::process::id().to_string());
     let _ = std::fs::remove_file(&fresh);
     let mut file = std::fs::OpenOptions::new()
@@ -151,6 +149,9 @@ pub fn mint_whatever(root: &std::path::Path) -> io::Result<String> {
         .create_new(true)
         .mode(0o600)
         .open(&fresh)?;
+    if let Some(folder) = path.parent() {
+        cellix_components::private::give(&file, folder)?;
+    }
     file.write_all(key.as_bytes())?;
     drop(file);
     std::fs::rename(&fresh, &path)?;

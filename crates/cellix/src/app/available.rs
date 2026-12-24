@@ -29,6 +29,53 @@ impl GitNow {
     }
 }
 
+/// Whether `command` changes the words of the file in front, or opens what would: refused
+/// while a page stands over that file (`App::file_hidden`). Cut and Paste aren't here, as
+/// they serve the box with the keyboard too, and look for themselves.
+pub(super) fn changes_file(command: Command) -> bool {
+    use Command as C;
+    matches!(
+        command,
+        C::Newline
+            | C::Type(_)
+            | C::Indent
+            | C::Outdent
+            | C::DeleteBackward
+            | C::DeleteForward
+            | C::DeleteWordLeft
+            | C::DeleteWordRight
+            | C::DeleteToLineStart
+            | C::DeleteToLineEnd
+            | C::DeleteLine
+            | C::Undo
+            | C::Redo
+            | C::ToggleComment
+            | C::MoveLineUp
+            | C::MoveLineDown
+            | C::DuplicateLine
+            | C::InsertLineBelow
+            | C::InsertLineAbove
+            | C::PasteLine
+            | C::ReplaceInFile
+            | C::Format(_)
+            | C::FormatDocument
+            | C::RenameSymbol
+            | C::QuickFix
+            | C::Complete
+            | C::AcceptChange
+            | C::RejectChange
+            | C::AcceptAllChanges
+            | C::RejectAllChanges
+            | C::AcceptCurrent
+            | C::AcceptIncoming
+            | C::AcceptBoth
+            | C::RunCell
+            | C::RunAllCells
+            | C::ClearOutputs
+            | C::ToggleTracking
+    )
+}
+
 impl App {
     /// Whether `command` has something to act on as things stand. Each arm is the test its
     /// handler makes before it does anything, or what the menus grey it by. The keys of a
@@ -40,6 +87,15 @@ impl App {
             return false;
         }
         use Command as C;
+        // Undo in Review puts a discarded hunk back, and a comment's last action is undone
+        // from any page: those aren't the file's.
+        let elsewhere = command == C::Undo
+            && (self.comments_have_undo()
+                || self.review.as_ref().is_some_and(|r| r.discarded.is_some()));
+        let files = changes_file(command) || matches!(command, C::Save | C::ShowContextMenu);
+        if files && !elsewhere && self.file_hidden() {
+            return false;
+        }
         let editor = self.editors.get(self.active());
         let path = editor.and_then(|e| e.buffer.path());
         // What kind of page the file opens as, if it does: Markdown, a notebook, a paper, a
@@ -70,6 +126,7 @@ impl App {
         match command {
             // The file in front, whatever it is.
             C::Save | C::SelectAll | C::GoToLine | C::GoToSymbol => editor.is_some(),
+            C::Undo if elsewhere => true,
             C::Undo | C::Redo | C::DuplicateLine | C::MoveLineUp | C::Complete => edits,
             C::ToggleComment => edits && path.and_then(Registry::line_comment).is_some(),
             // A page lays itself out: wrapping and folding are for code.

@@ -716,11 +716,8 @@ pub fn load(root: &Path) -> Conversations {
 
 pub fn save(root: &Path, kept: &Conversations) {
     let file = kept_file(root);
-    if let Some(folder) = file.parent() {
-        let _ = std::fs::create_dir_all(folder);
-    }
     if let Ok(json) = serde_json::to_vec_pretty(kept) {
-        let _ = std::fs::write(file, json);
+        let _ = crate::private::rewrite(&file, &json);
     }
 }
 

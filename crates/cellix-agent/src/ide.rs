@@ -136,11 +136,11 @@ fn private_folder(folder: &Path) -> io::Result<()> {
 }
 
 /// Writes a file only this user can read.
-fn write_private(file: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn write_private(file: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
-    options.mode(0o600);
+    options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     io::Write::write_all(&mut options.open(file)?, bytes)
 }
 

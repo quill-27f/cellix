@@ -111,7 +111,8 @@ impl Pulls {
             )];
         }
         let home = self.cache.join(format!("{}-{id}", unique()));
-        if let Err(e) = fs::create_dir_all(&home) {
+        // Closed itself: on a first run nothing around it was there to be closed at start.
+        if let Err(e) = cellix_components::private::make(&home) {
             return vec![Step::Failed(format!("Can't copy {name} here: {e}"))];
         }
         let item = home.join(&name);
@@ -611,10 +612,53 @@ fn move_into(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Where copies are kept, and where a download goes: this computer's own.
 pub fn cache() -> PathBuf {
-    directories::ProjectDirs::from("dev", "Cellix", "Cellix Desktop").map_or_else(
-        || std::env::temp_dir().join("cellix-opened"),
-        |dirs| dirs.cache_dir().join("opened"),
-    )
+    directories::ProjectDirs::from("dev", "Cellix", "Cellix Desktop")
+        .map_or_else(one_homeless, |dirs| dirs.cache_dir().join("opened"))
+}
+
+/// The one folder this process keeps copies in with no home: each view made its own.
+fn one_homeless() -> PathBuf {
+    static MADE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    MADE.get_or_init(homeless).clone()
+}
+
+/// Where copies are kept with no home to keep them in: a folder made new in the temporary one,
+/// closed to everyone else, which `tempfile` alone leaves to the umask. A fixed name there, as
+/// it was, could be one another account made first (0.40.1). Copies over a day old in those an
+/// earlier Desktop of this user's made go now, as they do from the cache at home.
+fn homeless() -> PathBuf {
+    let mut made = tempfile::Builder::new();
+    made.prefix("cellix-opened-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        made.permissions(fs::Permissions::from_mode(0o700));
+    }
+    // None at all: a place nothing can be made in, so a copy fails rather than go somewhere
+    // shared.
+    let made = made
+        .tempdir()
+        .map_or_else(|_| PathBuf::from("/dev/null/cellix-opened"), |d| d.keep());
+    #[cfg(unix)]
+    if let Ok(me) = fs::symlink_metadata(&made).map(|m| std::os::unix::fs::MetadataExt::uid(&m)) {
+        for entry in fs::read_dir(std::env::temp_dir())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            use std::os::unix::fs::MetadataExt;
+            let ours = entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("cellix-opened-")
+                && fs::symlink_metadata(entry.path())
+                    .is_ok_and(|m| m.is_dir() && m.uid() == me && m.mode() & 0o077 == 0);
+            if ours {
+                clean(&entry.path(), KEEP);
+            }
+        }
+    }
+    made
 }
 
 pub fn downloads() -> io::Result<PathBuf> {
@@ -781,6 +825,32 @@ mod tests {
         (dir, pulls)
     }
 
+    /// With no home, copies of the person's files go in a new folder closed to everyone else,
+    /// never at a name another account could have taken first (0.40.1).
+    #[test]
+    #[cfg(unix)]
+    fn copies_with_no_home_are_the_persons_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(one_homeless(), one_homeless(), "one for this process");
+        let one = homeless();
+        // A copy an earlier Desktop left there goes after a day, and a newer one stays.
+        let (old, new) = (one.join("old.txt"), one.join("new.txt"));
+        fs::write(&new, "new").unwrap();
+        fs::write(&old, "old").unwrap();
+        let long_ago = std::time::SystemTime::now() - KEEP - Duration::from_secs(60);
+        let file = fs::File::options().write(true).open(&old).unwrap();
+        file.set_modified(long_ago).unwrap();
+        let two = homeless();
+        assert_ne!(one, two, "a name anyone could have taken first");
+        assert!(!old.exists() && new.exists());
+        fs::remove_file(new).unwrap();
+        for folder in [one, two] {
+            let mode = fs::symlink_metadata(&folder).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+            fs::remove_dir(folder).unwrap();
+        }
+    }
+
     fn only(mut steps: Vec<Step>) -> Step {
         assert_eq!(steps.len(), 1, "{steps:?}");
         steps.remove(0)
@@ -801,6 +871,18 @@ mod tests {
             Step::Send(Request::Next { id: 1 })
         );
         assert_eq!(pulls.busy(), Some("été 1.txt"));
+        // On a first run nothing there was closed at start, so what's made is closed itself
+        // (claude-check on 0.40.1, E).
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let cache = dir.path().join("cache");
+            let home = fs::read_dir(&cache).unwrap().next().unwrap().unwrap();
+            for folder in [cache, home.path()] {
+                let mode = fs::metadata(&folder).unwrap().permissions().mode();
+                assert_eq!(mode & 0o777, 0o700, "{}", folder.display());
+            }
+        }
         let entry = Reply::Entry {
             id: 1,
             path: String::new(),

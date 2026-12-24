@@ -60,8 +60,7 @@ A `.tex` file opens as a page too. The play button at the top right builds the P
 
 /// Writes the guide somewhere it can be opened, and says where.
 pub fn write(folder: &Path) -> io::Result<PathBuf> {
-    std::fs::create_dir_all(folder)?;
     let path = folder.join("Getting Started.md");
-    std::fs::write(&path, GUIDE)?;
+    crate::private::write(&path, GUIDE.as_bytes())?;
     Ok(path)
 }

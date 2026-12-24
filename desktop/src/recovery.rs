@@ -172,7 +172,9 @@ impl State {
                 }
                 Failure::Folder => "Folder unavailable · check the path and access on the guest",
                 Failure::Startup => "Couldn’t open the workspace · check the guest’s Cellix server",
-                Failure::Permission => "Permission denied · check folder and cache access",
+                Failure::Permission => {
+                    "Permission denied · run `cellix server ls` there to see why"
+                }
                 Failure::OlderBroker => {
                     "An older Cellix holds this folder · check its running sessions"
                 }

@@ -1,7 +1,7 @@
 //! Notes any frame slow enough to feel, with where the time went, so a stall on a real terminal
 //! can be read afterwards. It holds timings and nothing else, and starts afresh each run.
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -55,10 +55,7 @@ pub struct Log {
 
 impl Log {
     pub fn start() -> Self {
-        let file = log_path().and_then(|path| {
-            fs::create_dir_all(path.parent()?).ok()?;
-            File::create(path).ok()
-        });
+        let file = log_path().and_then(|path| crate::private::create(&path).ok());
         Self { file, written: 0 }
     }
 
@@ -110,6 +107,6 @@ mod tests {
         };
         log.note(&slow);
         log.note(&slow);
-        assert_eq!(fs::read_to_string(path).unwrap().lines().count(), 1);
+        assert_eq!(std::fs::read_to_string(path).unwrap().lines().count(), 1);
     }
 }

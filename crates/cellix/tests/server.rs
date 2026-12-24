@@ -3195,3 +3195,193 @@ fn alive_named(place: &Place, name: &str) -> bool {
             .any(|a| a["name"] == name && a["state"] != "exited")
     })
 }
+
+/// A folder's or a file's permissions, as `ls` shows them in octal.
+fn mode_of(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+/// Cellix's own folders for `place`: its cache, data and config.
+fn cellix_folders(place: &Place) -> [PathBuf; 3] {
+    [
+        place.cache().join("cellix"),
+        place.home.join(".local/share/cellix"),
+        place.home.join(".config/cellix"),
+    ]
+}
+
+/// A server for `place` that has kept an edit: the tabs and edits are on disk.
+fn a_server_keeping_an_edit(place: &Place) -> Client {
+    let mut client = Client::attach(place, &[], &[], cellix_wire::MAJOR);
+    client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    type_into_notes(&mut client, place, "zz");
+    wait_until("the tick never kept the edit", || {
+        std::fs::read_to_string(place.state()).is_ok_and(|s| s.contains("zzone"))
+    });
+    client
+}
+
+/// Ends `place`'s server and waits for its process to go: found through its socket, as `server
+/// ls` lists none whose cache is reached through a link.
+fn end_server(place: &Place, client: Client) {
+    let pid = cellix_agent::route::socket_peer(&socket_of(place), Duration::from_secs(5))
+        .unwrap()
+        .expect("the server's process");
+    // SAFETY: a signal to the server this test started, which its socket names.
+    unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+    wait_until("the server outlived its signal", || !alive(pid));
+    drop(client);
+}
+
+/// Cellix's cache, data and config folders are the person's alone from a fresh start, under the
+/// usual umask of 022, whichever of its writers comes first: on a Mac the home is open to every
+/// account in the staff group, and a figure built from their paper, or a command line, was
+/// readable by the machine's other accounts (0.40.1).
+#[test]
+fn a_fresh_start_keeps_cellixs_folders_to_the_person() {
+    // SAFETY: umask only sets this process's mask, which its children start with.
+    unsafe { libc::umask(0o022) };
+    let place = Place::new();
+    // As on a person's machine: the folders XDG names are there, Cellix's in them aren't.
+    for parent in [".local/share", ".config"] {
+        std::fs::create_dir_all(place.home.join(parent)).unwrap();
+    }
+    let client = a_server_keeping_an_edit(&place);
+    for folder in cellix_folders(&place) {
+        assert_eq!(mode_of(&folder), 0o700, "{}", folder.display());
+    }
+    let sessions = place.cache().join("cellix/sessions");
+    assert_eq!(mode_of(&sessions), 0o700, "sessions");
+    assert_eq!(
+        mode_of(place.state().parent().unwrap()),
+        0o700,
+        "the folder's own"
+    );
+    assert_eq!(mode_of(&place.state()), 0o600, "the kept edits");
+    end_server(&place, client);
+}
+
+/// Cellix's folders already there open to others, as earlier versions made them, are closed at
+/// the next start, and so is the sessions folder in the cache as the edits are kept in it
+/// (0.40.1).
+#[test]
+fn cellixs_folders_left_open_by_an_earlier_version_are_closed_at_start() {
+    use std::os::unix::fs::PermissionsExt;
+    // SAFETY: as above.
+    unsafe { libc::umask(0o022) };
+    let place = Place::new();
+    let sessions = place.cache().join("cellix/sessions");
+    let open = cellix_folders(&place).into_iter().chain([sessions.clone()]);
+    for folder in open {
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let client = a_server_keeping_an_edit(&place);
+    for folder in cellix_folders(&place) {
+        assert_eq!(mode_of(&folder), 0o700, "{}", folder.display());
+    }
+    assert_eq!(mode_of(&sessions), 0o700, "sessions");
+    end_server(&place, client);
+}
+
+/// A cache folder the person made a link to another place is theirs to have: Cellix changes
+/// nothing through it, and keeps the edits there as before (0.40.1).
+#[test]
+fn a_linked_cache_folder_is_left_as_it_is() {
+    use std::os::unix::fs::PermissionsExt;
+    // SAFETY: as above.
+    unsafe { libc::umask(0o022) };
+    let place = Place::new();
+    let elsewhere = place.home.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::set_permissions(&elsewhere, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::create_dir_all(place.cache()).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, place.cache().join("cellix")).unwrap();
+    let client = a_server_keeping_an_edit(&place);
+    assert_eq!(mode_of(&elsewhere), 0o755, "changed through the link");
+    let link = std::fs::symlink_metadata(place.cache().join("cellix")).unwrap();
+    assert!(link.file_type().is_symlink(), "the link was replaced");
+    end_server(&place, client);
+}
+
+/// A server that runs while its sockets' folder came open to others is still reached where they
+/// can only look in, as no other account can have put a socket there. Where they can write to
+/// it, it isn't asked, and what's wrong and what to do is said, never that no server runs; a
+/// window closes the folder and goes on (0.40.1, claude-1's question on upgrading).
+#[test]
+fn a_server_whose_sockets_folder_came_open_is_reached_or_what_to_do_is_said() {
+    use std::os::unix::fs::PermissionsExt;
+    let place = Place::new();
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    let pid = server_ls(&place)[0]["pid"].clone();
+    let socket = place.socket();
+    let sockets = socket.parent().unwrap();
+    let open = |mode| {
+        std::fs::set_permissions(sockets, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let folder = folder.display().to_string();
+
+    open(0o755);
+    assert_eq!(server_ls(&place)[0]["pid"], pid, "one others can look into");
+
+    open(0o777);
+    let close = format!("chmod 700 {}", sockets.display());
+    let ls = server(&place, &["ls"]);
+    let said = String::from_utf8_lossy(&ls.stdout).into_owned();
+    assert!(said.contains(&close), "{said}");
+    let stop = server(&place, &["stop", &folder, "--yes"]);
+    let said = String::from_utf8_lossy(&stop.stderr).into_owned();
+    assert_eq!(stop.status.code(), Some(1), "{said}");
+    assert!(said.contains(&close), "{said}");
+    assert!(!said.contains("no workspace server"), "{said}");
+
+    // Nor is it taken for one that hangs, by who holds its socket, which here could be anyone.
+    let restart = server(&place, &["restart", &folder]);
+    let said = String::from_utf8_lossy(&restart.stderr).into_owned();
+    assert_eq!(restart.status.code(), Some(1), "{said}");
+    assert!(said.contains(&close), "{said}");
+
+    // A window closes the folder, this user's own, and reaches the same server.
+    let mut second = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    second.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    let mode = std::fs::metadata(sockets).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+    assert_eq!(server_ls(&place)[0]["pid"], pid);
+    drop(second);
+    end_server(&place, client);
+}
+
+/// Where something that isn't this user's folder stands where the sockets go, a window says so
+/// at once, with what to do, rather than start a server that could never answer (0.40.1).
+#[test]
+fn a_window_whose_sockets_folder_is_not_the_persons_says_what_to_do() {
+    let place = Place::new();
+    let elsewhere = place.tmp.join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    let socket = place.socket();
+    std::os::unix::fs::symlink(&elsewhere, socket.parent().unwrap()).unwrap();
+    let mut bridge = place
+        .cellix()
+        .args(["attach", "--stdio"])
+        .arg(&place.root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = bridge.stdin.take().unwrap();
+    let hello = hello_minor((100, 30), cellix_wire::MAJOR, cellix_wire::MINOR);
+    cellix_wire::write(&mut input, &hello, false).unwrap();
+    input.flush().unwrap();
+    let output = bridge.wait_with_output().unwrap();
+    drop(input);
+    let said = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(!output.status.success(), "{said}");
+    // The word Desktop reads, then the person's.
+    assert!(said.contains("cellix;1;permission"), "{said}");
+    assert!(said.contains("TMPDIR"), "{said}");
+    assert!(std::fs::read_dir(&elsewhere).unwrap().next().is_none());
+}

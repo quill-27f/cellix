@@ -2365,6 +2365,8 @@ pub struct App {
     rail_top: usize,
     /// A `Z` typed in Neovim's normal mode, waiting to see if it's `ZZ` or `ZQ`.
     neovim_z: bool,
+    /// The page that was in front when the project search took the keyboard.
+    search_over: Option<&'static str>,
     /// A review check waiting for an agent to be started.
     pending_review: Option<(String, Vec<u32>)>,
     /// The walk under way while Quick Open is open.
@@ -2581,6 +2583,7 @@ impl App {
             rail_top: 0,
             pending_review: None,
             neovim_z: false,
+            search_over: None,
             finding: None,
             finding_wait: if cfg!(test) {
                 std::time::Duration::from_secs(10)
@@ -5452,6 +5455,11 @@ impl App {
                     }
                 }
             }
+            // They come late, and the file they'd fix may be behind a page by now, where
+            // Enter would take the first unseen.
+            LspEvent::Actions(_) if self.file_hidden() => {
+                self.code_actions_asked = None;
+            }
             LspEvent::Actions(found) => {
                 if found.is_empty() {
                     self.say("No quick fixes here");
@@ -5906,6 +5914,9 @@ impl App {
     }
 
     fn suggest_area(&self) -> Option<Rect> {
+        if self.file_hidden() {
+            return None;
+        }
         let suggest = self.view.suggest.as_ref()?;
         let editor = self.editors.get(self.active())?;
         let (x, y) = editor.caret_cell(self.focused_area())?;
@@ -5971,6 +5982,19 @@ impl App {
             || self.settings_page.is_some()
             || self.setup_page.is_some()
             || self.compass_page.is_some()
+    }
+
+    /// Whether the file in front is behind a page (`on_page_view`, or the Task page): nothing
+    /// typed, pasted or run then may change it, since the person can't see it change.
+    pub(crate) fn file_hidden(&self) -> bool {
+        self.on_page_view() || self.task_shown()
+    }
+
+    /// Whether a question is being written in Ask Compass's box, on its page.
+    fn asking_compass(&self) -> bool {
+        self.compass_page
+            .as_ref()
+            .is_some_and(|page| page.view == crate::compass_view::View::Brief && page.brief.typing)
     }
 
     /// Whether the window is laid out to be docked, about as wide as Claude Code leaves it.
@@ -6793,16 +6817,18 @@ impl App {
     /// Brings up the pane's browser, on the page in view if it hasn't got one yet.
     fn show_browser(&mut self) {
         if let Support::Unavailable(reason) = self.client().command(Command::ShowBrowser) {
-            if let Some(target) = self.browser_target() {
-                self.open_page(target);
-            } else {
-                self.say(reason);
+            match self.browser_target() {
+                Ok(Some(target)) => self.open_page(target),
+                Ok(None) => self.say(reason),
+                Err(why) => self.say(why),
             }
             return;
         }
         if self.view.native_browser && self.settings.browser.is_none() {
             let target = self
                 .browser_target()
+                .ok()
+                .flatten()
                 .filter(|url| is_web_address(Path::new(url)))
                 .unwrap_or_else(|| "about:blank".into());
             self.view.page_request = Some((target, None));
@@ -6823,13 +6849,18 @@ impl App {
                 self.dock.focused = true;
             }
             None if self.pane_browser().is_some() => {
-                let target = self
-                    .failed_browser_target()
-                    .or_else(|| self.browser_target())
-                    .unwrap_or_else(|| "about:blank".into());
-                self.launch_browser_tab(&target);
+                let target = match self.failed_browser_target() {
+                    Some(failed) => Ok(Some(failed)),
+                    None => self.browser_target(),
+                };
+                match target {
+                    Ok(target) => {
+                        self.launch_browser_tab(&target.unwrap_or_else(|| "about:blank".into()));
+                    }
+                    Err(why) => self.say(why),
+                }
             }
-            None if self.browser_target().is_some() => self.open_in_browser(),
+            None if !matches!(self.browser_target(), Ok(None)) => self.open_in_browser(),
             None if self.open_in_pane("about:blank") => {}
             None if self.offer_browser(browser_installed(&self.machine)) => {}
             None => self.say("There's no browser that can run in the pane here"),
@@ -7209,11 +7240,23 @@ impl App {
             page.focus = None;
             return;
         }
-        if self.sidebar_area().is_some()
+        // Ask Compass has it while a question is being written, in one line.
+        if self.asking_compass()
+            && let Some(page) = &mut self.compass_page
+        {
+            let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            page.brief.question.insert(&line);
+            return;
+        }
+        if self.search_has_keys()
             && let Some(field) = self.search.field_mut()
         {
             field.insert(text);
             self.search_edited();
+            return;
+        }
+        // On any other page there's nowhere for it: the file behind isn't what's looked at.
+        if self.file_hidden() {
             return;
         }
         // A file dropped on a terminal arrives as its path.
@@ -7414,6 +7457,9 @@ impl App {
     }
 
     fn tick(&mut self) {
+        for line in crate::private::unfenced() {
+            self.log(&line);
+        }
         // A terminal that never answered Paste from Clipboard isn't waited for.
         if self
             .view
@@ -8586,8 +8632,7 @@ impl App {
     /// None while something is selected, since the selection's own buttons stand there then.
     fn chips_change(&self) -> Option<Change> {
         let idle = self.nothing_over() && self.view.drag == Drag::None;
-        let plain = self.review.is_none() && self.settings_page.is_none();
-        if !idle || !plain || self.dock.draft.is_some() || self.task_shown() {
+        if !idle || self.dock.draft.is_some() || self.file_hidden() {
             return None;
         }
         let editor = self.editors.get(self.active()).filter(|e| e.rendered)?;
@@ -9684,6 +9729,11 @@ impl App {
             self.comment_on_view();
             return true;
         }
+        // The rest are the file's own, which aren't drawn while a page stands over it: a press
+        // where one was is the page's.
+        if self.file_hidden() {
+            return false;
+        }
         if let Some((chip, line)) = self.run_button().filter(|(chip, _)| chip.contains(x, y)) {
             let _ = chip;
             let area = self.focused_area();
@@ -9911,6 +9961,7 @@ impl App {
         // Jupyter's keys, for a notebook: Shift+Enter runs and moves on, Ctrl+Enter stays.
         let in_notebook = !self.dock.focused
             && self.nothing_over()
+            && !self.file_hidden()
             && self
                 .editors
                 .get(self.active())
@@ -9991,7 +10042,9 @@ impl App {
         if self.settings_page.is_some() && self.settings_key(key) {
             return;
         }
-        if self.settings_page.is_none() && self.compass_key(key) {
+        // Whichever was pressed last has the keys, the search beside the page or its question.
+        let searching = !self.asking_compass() && self.search_has_keys();
+        if self.settings_page.is_none() && !searching && self.compass_key(key) {
             return;
         }
         if self.settings_page.is_none() && self.compass_page.is_none() && self.setup_key(key) {
@@ -10001,19 +10054,19 @@ impl App {
         if self.peek_key(key) {
             return;
         }
+        if searching && self.search_key(key) {
+            return;
+        }
         if self.task_key(key) {
             return;
         }
-        if self.search.focus.is_some() && self.sidebar_area().is_some() && self.search_key(key) {
+        let hidden = self.file_hidden();
+        if !hidden && (self.suggest_key(key) || self.neovim_key(key)) {
             return;
         }
-        if self.suggest_key(key) {
-            return;
-        }
-        if self.neovim_key(key) {
-            return;
-        }
-        if let Some(vim) = &mut self.vim {
+        // A key pressed on a page is no half of a Vim command for the file, left waiting till
+        // the page closes.
+        if let Some(vim) = self.vim.as_mut().filter(|_| !hidden) {
             match vim.key(key) {
                 VimAction::Commands(commands) => {
                     self.neovim_line = vim.command_line().unwrap_or_default().to_string();
@@ -10041,6 +10094,7 @@ impl App {
         } else if let Key::Char(c) = key.key
             && !key.mods.ctrl
             && !key.mods.alt
+            && !hidden
         {
             let area = self.focused_area();
             if let Some(editor) = self.editor_mut() {
@@ -11609,6 +11663,9 @@ impl App {
 
     /// Replaces the match in view and moves to the next, or replaces every one, as one edit.
     fn replace_in_file(&mut self, all: bool) {
+        if self.file_hidden() {
+            return;
+        }
         let Overlay::Find(find) = &self.view.overlay else {
             return;
         };
@@ -12192,7 +12249,16 @@ impl App {
                 }
             }
         }
-        if self.review.is_some() || self.active() >= self.editors.len() {
+        // Settings' own filter has what's typed there already, and Project setup's boxes what's
+        // typed on it: a search opened beside either would get no key.
+        if let Some(page) = &mut self.settings_page {
+            page.focus = None;
+            return;
+        }
+        if self.setup_page.is_some() && self.compass_page.is_none() {
+            return;
+        }
+        if self.file_hidden() || self.active() >= self.editors.len() {
             self.show_search(Field::Query);
             return;
         }
@@ -13221,6 +13287,13 @@ impl App {
             self.undo_discard();
             return;
         }
+        // Tab and Shift+Tab are Compass's own on its Runs view, where they walk the runs.
+        let runs = (self.compass_page.as_ref())
+            .is_some_and(|p| p.view == crate::compass_view::View::Runs)
+            && matches!(command, Command::Indent | Command::Outdent);
+        if !runs && available::changes_file(command) && self.file_hidden() {
+            return;
+        }
         if matches!(
             command,
             Command::LargerInterface | Command::SmallerInterface | Command::ResetInterfaceSize
@@ -13752,6 +13825,7 @@ impl App {
                 let caret = self
                     .editors
                     .get(self.active())
+                    .filter(|_| !self.file_hidden())
                     .and_then(|e| e.caret_cell(area));
                 if let Some((x, y)) = caret {
                     self.open_editor_menu(x as u16, y, None);
@@ -13831,6 +13905,15 @@ impl App {
                 self.view.drawer = self.view_drawer();
             }
             Command::SplitPane if self.compact() => self.say("Not enough room to split"),
+            // Saving can lay the file out again, and it isn't what's looked at.
+            Command::Save if self.file_hidden() => {
+                let front = self.editors.get(self.active());
+                if front.is_some_and(|e| e.buffer.is_dirty()) {
+                    let name = front.and_then(|e| e.buffer.path()?.file_name());
+                    let name = name.map_or("the file".into(), |n| n.to_string_lossy().into_owned());
+                    self.say(format!("Not saved: go back to {name} to save it"));
+                }
+            }
             Command::Save => self.save(),
             Command::CloseTab => self.close_tab(),
             Command::NextTab => self.cycle_tab(1),
@@ -13849,7 +13932,8 @@ impl App {
             Command::PasteLine => self.paste_line(),
             Command::Cut => {
                 self.copy();
-                if let Some(editor) = self.editor_mut()
+                if !self.file_hidden()
+                    && let Some(editor) = self.editor_mut()
                     && editor.selected_text().is_some()
                 {
                     editor.cut_selection();
@@ -13875,7 +13959,11 @@ impl App {
         }
     }
 
-    /// A Markdown file as a page of its own, written beside nothing the user owns.
+    /// A Markdown file as a page of its own, written beside nothing the user owns: in Cellix's
+    /// own cache, readable by this user alone, and never through what's at its place. It was a
+    /// fixed folder in the shared temporary one, where on Linux every account could read the
+    /// page, and another could have made the folder first, or put a link at the page's place
+    /// (0.40.1).
     fn write_web_page(&self, path: &Path) -> std::io::Result<PathBuf> {
         let editor = &self.editors[self.active()];
         let name = path.file_stem().map(|n| n.to_string_lossy().into_owned());
@@ -13889,31 +13977,37 @@ impl App {
             base.as_deref().unwrap_or_default(),
             &picture,
         );
-        let folder = std::env::temp_dir().join("cellix-pages");
-        std::fs::create_dir_all(&folder)?;
-        let out = folder.join(format!("{title}.html"));
-        std::fs::write(&out, page)?;
+        let out = crate::private::pages().join(format!("{title}.html"));
+        crate::private::write(&out, page.as_bytes())?;
         Ok(out)
     }
 
     /// What "open in browser" means here: the link at the cursor, or this file as a page.
-    fn browser_target(&self) -> Option<String> {
-        let editor = self.editors.get(self.active())?;
+    /// None where there's nothing to open; the reason, for the person, where this file's page
+    /// couldn't be written.
+    fn browser_target(&self) -> Result<Option<String>, String> {
+        let Some(editor) = self.editors.get(self.active()) else {
+            return Ok(None);
+        };
         let rope = editor.buffer.rope();
         let head = editor.selections.primary().head;
         let line = rope.char_to_line(head);
         let text = rope.line(line).to_string();
-        rendered::link_at(text.trim_end(), head - rope.line_to_char(line)).or_else(|| {
-            let path = editor.buffer.path()?;
-            match path.extension()?.to_str()? {
-                "html" | "htm" => Some(path.display().to_string()),
-                "md" | "markdown" | "mdx" => {
-                    let page = self.write_web_page(path).ok()?;
-                    Some(page.display().to_string())
-                }
-                _ => None,
-            }
-        })
+        let link = rendered::link_at(text.trim_end(), head - rope.line_to_char(line));
+        if link.is_some() {
+            return Ok(link);
+        }
+        let Some(path) = editor.buffer.path() else {
+            return Ok(None);
+        };
+        match path.extension().and_then(|e| e.to_str()) {
+            Some("html" | "htm") => Ok(Some(path.display().to_string())),
+            Some("md" | "markdown" | "mdx") => match self.write_web_page(path) {
+                Ok(page) => Ok(Some(page.display().to_string())),
+                Err(e) => Err(format!("This file's page couldn't be written: {e}")),
+            },
+            _ => Ok(None),
+        }
     }
 
     /// The command that shows a page inside Cellix, if this terminal can show one. A browser
@@ -14062,7 +14156,11 @@ impl App {
     }
 
     fn open_in_browser(&mut self) {
-        let Some(target) = self.browser_target() else {
+        let target = match self.browser_target() {
+            Ok(target) => target,
+            Err(why) => return self.say(why),
+        };
+        let Some(target) = target else {
             if let Support::Unavailable(reason) = self.client().command(Command::ShowBrowser) {
                 self.say(reason);
                 return;
@@ -15767,6 +15865,9 @@ impl App {
             self.dock.front = Front::Session;
             self.fit_dock();
             self.report_running(names);
+        }
+        for line in crate::private::unfenced() {
+            self.log(&line);
         }
         self.say_ran_on(&folder);
         self.say_unread(&folder);
@@ -19343,6 +19444,39 @@ impl App {
         self.view.show_sidebar = true;
         self.view.drawer = self.view_drawer();
         self.search.focus = Some(field);
+        self.leave_question();
+    }
+
+    /// The page over the files, if one is.
+    fn page_in_front(&self) -> Option<&'static str> {
+        [
+            ("settings", self.settings_page.is_some()),
+            ("compass", self.compass_page.is_some()),
+            ("setup", self.setup_page.is_some()),
+            ("review", self.review.is_some()),
+            ("task", self.task_shown()),
+        ]
+        .into_iter()
+        .find_map(|(page, shown)| shown.then_some(page))
+    }
+
+    /// Whether what's typed and pasted is the project search's. A page opened since it took
+    /// the keyboard has it instead: Enter there would replace through the project.
+    fn search_has_keys(&mut self) -> bool {
+        let page = self.page_in_front();
+        if page.is_some() && page != self.search_over {
+            self.search.focus = None;
+        }
+        self.search.focus.is_some() && self.sidebar_area().is_some()
+    }
+
+    /// The search has the keyboard, and not a question being written to Ask Compass: one box
+    /// has it at a time, for what's typed and what's pasted.
+    fn leave_question(&mut self) {
+        self.search_over = self.page_in_front();
+        if let Some(page) = &mut self.compass_page {
+            page.brief.typing = false;
+        }
     }
 
     /// The headings of the document in view, and which one the caret is under.
@@ -19582,6 +19716,7 @@ impl App {
         match self.search.hit(area, x, y) {
             // The box has the keyboard, with the caret at the letter pressed.
             Some(search::Hit::Field(field)) => {
+                self.leave_question();
                 let pressed = (field, mouse.fine_x);
                 self.search
                     .press_field(area, pressed, &*self.view.measure, &self.view.theme);
@@ -20275,7 +20410,11 @@ impl App {
     }
 
     /// How many suggestions the document in front holds, and which of them the caret is in.
+    /// None while a page stands over it: the row would settle them unseen.
     fn suggestions_counted(&self) -> Option<(usize, Option<usize>)> {
+        if self.file_hidden() {
+            return None;
+        }
         let editor = self.editors.get(self.active())?;
         let found = editor.suggestions();
         let head = editor.selections.primary().head;
@@ -23484,14 +23623,13 @@ impl App {
     fn keep_tracked_files(&self, tracked: &[String]) {
         let file = self.tracked_file();
         if tracked.is_empty() {
-            let _ = std::fs::remove_file(&file);
+            if crate::private::known(&file).is_ok() {
+                let _ = std::fs::remove_file(&file);
+            }
             return;
         }
-        if let Some(folder) = file.parent() {
-            let _ = std::fs::create_dir_all(folder);
-        }
         if let Ok(json) = serde_json::to_string(tracked) {
-            let _ = std::fs::write(file, json);
+            let _ = crate::private::rewrite(&file, json.as_bytes());
         }
     }
 
@@ -23518,16 +23656,15 @@ impl App {
         );
         let file = self.unsent_file();
         if unsent.is_empty() {
-            let _ = std::fs::remove_file(&file);
+            if crate::private::known(&file).is_ok() {
+                let _ = std::fs::remove_file(&file);
+            }
             return;
         }
         let Ok(json) = serde_json::to_string(&unsent) else {
             return;
         };
-        if let Some(folder) = file.parent() {
-            let _ = std::fs::create_dir_all(folder);
-        }
-        let _ = std::fs::write(file, json);
+        let _ = crate::private::rewrite(&file, json.as_bytes());
     }
 
     /// Takes back the comments the last run left unsent. Only the Cellix that serves the
@@ -24579,6 +24716,11 @@ impl App {
             self.drag_tab(mouse);
             return;
         }
+        // A press in the search's box is the search taking the keyboard, also where a page
+        // opened since had it.
+        if mouse.kind == MouseKind::Left {
+            self.search_has_keys();
+        }
         if self.box_mouse(mouse) {
             return;
         }
@@ -24807,6 +24949,15 @@ impl App {
             let on = matches!(mouse.kind, MouseKind::ScrollDown | MouseKind::ScrollRight);
             self.turn_tab_strip(on);
             return;
+        }
+        // A press on a page takes the keyboard from the search beside it, so the next Enter is
+        // the page's and replaces nothing in the project.
+        if mouse.kind == MouseKind::Left && !in_sidebar && self.file_hidden() {
+            self.search.focus = None;
+        }
+        // A picture being sized when a page opened over it is let go as it was.
+        if matches!(self.view.drag, Drag::Image(_)) && self.file_hidden() {
+            self.view.drag = Drag::None;
         }
         if self.settings_page.is_none() && !in_sidebar && self.compass_mouse(mouse) {
             return;
@@ -30410,7 +30561,7 @@ impl App {
     /// Whether the keyboard is on a document's page.
     fn on_page(&self) -> bool {
         let page = self.editors.get(self.active()).is_some_and(|e| e.rendered);
-        page && self.review.is_none() && self.settings_page.is_none() && self.search.focus.is_none()
+        page && !self.file_hidden() && self.search.focus.is_none()
     }
 
     fn page_bar(&self) -> Bar {
@@ -34265,6 +34416,8 @@ mod foot_settings_tests;
 mod give_tests;
 #[cfg(test)]
 mod glance_tests;
+#[cfg(test)]
+mod hidden_file_tests;
 #[cfg(test)]
 mod icon_names_tests;
 mod installed;
@@ -39328,6 +39481,104 @@ mod tests {
         assert!(page.contains("<svg"), "the formula is typeset");
     }
 
+    /// A document written as a page is the person's: in Cellix's own cache, readable by them
+    /// alone, and never written through a link someone put where it goes. It was a fixed folder
+    /// in the shared temporary one, where on Linux every account could read it (0.40.1).
+    #[test]
+    #[cfg(unix)]
+    fn a_page_is_the_persons_alone_and_never_written_through_a_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, mut app, log) = browser_app("# Planted\n\nWords\n", "planted.md");
+        let victim = dir.path().join("theirs.txt");
+        fs::write(&victim, "kept").unwrap();
+        let cache = crate::hold::sessions_base();
+        let pages = [
+            std::env::temp_dir().join("cellix-pages"),
+            cache.parent().unwrap().join("pages"),
+        ];
+        for folder in &pages {
+            fs::create_dir_all(folder).unwrap();
+            fs::set_permissions(folder, fs::Permissions::from_mode(0o755)).unwrap();
+            let _ = fs::remove_file(folder.join("planted.html"));
+            std::os::unix::fs::symlink(&victim, folder.join("planted.html")).unwrap();
+        }
+        app.run(Command::OpenInBrowser);
+        let opened = PathBuf::from(wait_for_file(&log));
+        assert_eq!(
+            fs::read_to_string(&victim).unwrap(),
+            "kept",
+            "written through"
+        );
+        assert_eq!(opened, pages[1].join("planted.html"));
+        let page = fs::symlink_metadata(&opened).unwrap();
+        assert!(page.is_file(), "a link");
+        assert_eq!(page.permissions().mode() & 0o777, 0o600);
+        let folder = fs::symlink_metadata(&pages[1]).unwrap();
+        assert_eq!(folder.permissions().mode() & 0o777, 0o700);
+        assert!(fs::read_to_string(&opened).unwrap().contains("Planted"));
+    }
+
+    /// A folder of Cellix's that can't be closed at start stops nothing, and is said once in
+    /// `server.log` (claude-check on 0.40.1, F). In a process of its own, as what's noted is the
+    /// whole process's.
+    #[test]
+    #[cfg(unix)]
+    fn a_folder_that_cant_be_closed_at_start_is_logged_once_and_stops_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        const CHILD: &str = "CELLIX_TEST_FOLDERS_OF_ITS_OWN";
+        if std::env::var_os(CHILD).is_none() {
+            let home = tempfile::tempdir().unwrap();
+            let test = std::thread::current();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", test.name().unwrap()])
+                .env(CHILD, "1")
+                .env("HOME", home.path())
+                .env("XDG_CONFIG_HOME", home.path().join(".config"))
+                .env("XDG_CACHE_HOME", home.path().join(".cache"))
+                .env("XDG_DATA_HOME", home.path().join(".local/share"))
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && said.contains("1 passed"),
+                "{said}"
+            );
+            return;
+        }
+        let (_dir, mut app, _log) = browser_app("words\n", "a.txt");
+        let kept = crate::hold::folder_of(app.workspace.root());
+        fs::create_dir_all(&kept).unwrap();
+        let cache = crate::hold::sessions_base().parent().unwrap().to_path_buf();
+        fs::set_permissions(&cache, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::private::FAIL_CHMOD.with(|fail| fail.set(true));
+        crate::private::fence();
+        crate::private::fence();
+        app.tick();
+        app.tick();
+        let said = fs::read_to_string(kept.join("server.log")).unwrap();
+        let line = format!("{} couldn't be closed", cache.display());
+        assert_eq!(said.matches(&line).count(), 1, "{said}");
+        crate::ask::save(app.workspace.root(), &crate::ask::Conversations::default());
+        assert!(kept.join("asks.json").is_file(), "it stopped a save");
+    }
+
+    /// A page that can't be written says why, never that there's nothing to open with a
+    /// Markdown file open (claude-check on 0.40.1, 2). A folder stands at the page's place.
+    #[test]
+    #[cfg(unix)]
+    fn a_page_that_cant_be_written_says_why() {
+        let (_dir, mut app, _log) = browser_app("# Words\n", "in-the-way-0401.md");
+        let place = crate::private::pages().join("in-the-way-0401.html");
+        fs::create_dir_all(place.join("full")).unwrap();
+        for command in [Command::OpenInBrowser, Command::ShowBrowser] {
+            app.say("");
+            app.run(command);
+            let said = app.message.borrow().clone();
+            assert!(said.contains("page couldn't be written"), "{said}");
+        }
+        let _ = fs::remove_dir_all(place);
+    }
+
     /// A page and a stand-in for the browser that draws one, which says what it was asked
     /// to open and then shows a frame the way the real one does.
     #[cfg(unix)]
@@ -39513,7 +39764,8 @@ mod tests {
     #[cfg(unix)]
     fn terminal_browser_opens_its_split_in_the_side_panes_browser() {
         let (dir, mut app) = pane_browser_app();
-        let socket = dir.path().join("browser.sock");
+        // Beside the sockets, the only place one is answered (0.40.1).
+        let socket = crate::browser_socket::path_for(dir.path());
         app.answer_terminal_browser(&socket).unwrap();
         // terminal-browser's launcher, as its split asks for it: it says what it opened, and
         // whether it was told where to find Cellix.

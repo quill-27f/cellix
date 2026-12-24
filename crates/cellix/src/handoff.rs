@@ -681,7 +681,7 @@ pub fn receive_with(header: Header, input: &mut impl Read, folder: Option<&Path>
         }
         let into = base.join(&relative);
         let written = private_parent(&into)
-            .and_then(|()| std::fs::File::create(&into))
+            .and_then(|()| cellix_components::private::file(&into))
             .and_then(|mut file| copy_swapping(input, &mut file, carried.len, &swaps));
         if let Err(e) = written {
             return Answer::failed(format!("The conversation couldn't be kept here: {e}."));
@@ -1765,5 +1765,46 @@ mod tests {
         let remote = argv.last().unwrap();
         assert!(remote.ends_with("cellix 'attach' '/home/me/.cache/cellix/sessions/1/2.sock'"));
         assert!(!FIND_CELLIX.contains('\''), "it goes inside single quotes");
+    }
+
+    /// A conversation that comes with an agent is the person's alone to read where it's kept
+    /// here, under the usual umask (0.40.1).
+    #[cfg(unix)]
+    #[test]
+    fn a_conversation_that_comes_with_an_agent_is_the_persons_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        // SAFETY: umask only sets this process's mask.
+        unsafe { libc::umask(0o022) };
+        let home = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        crate::settings::TEST_HOME.with(|at| *at.borrow_mut() = Some(home.path().to_owned()));
+        let header = Header {
+            version: VERSION,
+            name: "Claude Code".into(),
+            program: "git".into(),
+            files: vec![Carried {
+                under: "gemini".into(),
+                path: "tmp/x/talk.jsonl".into(),
+                len: 5,
+            }],
+            ..Header::default()
+        };
+        let answer = receive_with(header, &mut &b"apple"[..], Some(project.path()));
+        crate::settings::TEST_HOME.with(|at| *at.borrow_mut() = None);
+        assert!(answer.ok, "{answer:?}");
+        let mut found = vec![home.path().to_owned()];
+        let mut talk = None;
+        while let Some(at) = found.pop() {
+            for entry in std::fs::read_dir(at).unwrap().flatten() {
+                match entry.path() {
+                    path if path.is_dir() => found.push(path),
+                    path => talk = Some(path),
+                }
+            }
+        }
+        let talk = talk.expect("the conversation");
+        assert_eq!(std::fs::read(&talk).unwrap(), b"apple");
+        let mode = std::fs::metadata(&talk).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 }

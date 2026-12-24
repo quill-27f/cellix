@@ -19811,5 +19811,294 @@
     "title": "Over a server, after the layer, Cellix behind and a return with no FocusIn, the returning press grants nothing and Allow answers once it has stood on the still screen (#185, claude-1 on a4eb92de)",
     "test": "over_a_server_allow_answers_after_a_lost_return_once_it_has_stood",
     "passes": true
+  },
+  {
+    "id": "typing-over-a-page-leaves-the-file",
+    "milestone": 17,
+    "title": "Nothing typed, pasted or pressed over Settings, Compass, Review, Project setup or Task changes the file behind it (codex-review and claude-1, 0.40.1)",
+    "test": "nothing_typed_or_pasted_over_a_page_changes_the_file_behind_it",
+    "passes": true
+  },
+  {
+    "id": "commands-over-a-page-leave-the-file",
+    "milestone": 17,
+    "title": "The palette offers no edit of the file behind a page, and one run there does nothing (0.40.1)",
+    "test": "no_command_over_a_page_changes_the_file_behind_it",
+    "passes": true
+  },
+  {
+    "id": "a-closed-page-gives-the-file-back",
+    "milestone": 17,
+    "title": "The page closed, the file takes edits again (0.40.1)",
+    "test": "the_file_takes_edits_again_once_the_page_is_closed",
+    "passes": true
+  },
+  {
+    "id": "ask-compass-takes-a-paste",
+    "milestone": 17,
+    "title": "What's pasted while a question is written to Ask Compass goes into the question (0.40.1)",
+    "test": "a_paste_into_ask_compass_is_the_questions",
+    "passes": true
+  },
+  {
+    "id": "no-cell-runs-behind-a-page",
+    "milestone": 17,
+    "title": "Shift+Enter and Ctrl+Enter over a page run no cell of the notebook behind it (codex-review, 0.40.1)",
+    "test": "no_notebook_cell_runs_from_behind_a_page",
+    "passes": true
+  },
+  {
+    "id": "a-save-over-a-page-says-so",
+    "milestone": 17,
+    "title": "Ctrl+S over a page saves nothing and says so (codex-review, 0.40.1)",
+    "test": "a_save_over_a_page_says_the_file_isnt_saved",
+    "passes": true
+  },
+  {
+    "id": "nothing-of-the-file-shows-over-a-page",
+    "milestone": 17,
+    "title": "No suggestion, quick fix or menu of the file shows over a page (codex-review, 0.40.1)",
+    "test": "no_suggestion_fix_or_menu_of_the_file_shows_over_a_page",
+    "passes": true
+  },
+  {
+    "id": "a-press-over-a-page-is-the-pages",
+    "milestone": 17,
+    "title": "A press where the hidden file's Accept and Reject were settles nothing (codex-review, 0.40.1)",
+    "test": "a_press_where_the_files_buttons_were_is_the_pages",
+    "passes": true
+  },
+  {
+    "id": "ctrl-f-in-settings-is-its-filters",
+    "milestone": 17,
+    "title": "Ctrl+F in Settings stays with its filter (codex-review, 0.40.1)",
+    "test": "ctrl_f_in_settings_is_its_filters",
+    "passes": true
+  },
+  {
+    "id": "vim-over-a-page-leaves-nothing-waiting",
+    "milestone": 17,
+    "title": "A Vim key over a page is no half of a command for the file (codex-review, 0.40.1)",
+    "test": "vims_keys_over_a_page_wait_for_nothing_in_the_file",
+    "passes": true
+  },
+  {
+    "id": "ctrl-f-from-ask-compass-moves-the-keyboard",
+    "milestone": 17,
+    "title": "Ctrl+F from Ask Compass gives the search both what's typed and what's pasted (codex-review, 0.40.1)",
+    "test": "ctrl_f_from_ask_compass_takes_the_keys_and_the_pastes",
+    "passes": true
+  },
+  {
+    "id": "comments-settle-no-hidden-file",
+    "milestone": 17,
+    "title": "The Comments pane offers no Accept All or Reject All for a file behind a page (codex-review, 0.40.1)",
+    "test": "the_comments_pane_settles_no_file_behind_a_page",
+    "passes": true
+  },
+  {
+    "id": "enter-on-a-page-replaces-nothing",
+    "milestone": 17,
+    "title": "Enter after a press on a page isn't the search's beside it, and replaces nothing in the project (codex-review, 0.40.1)",
+    "test": "enter_on_a_page_replaces_nothing_in_the_project",
+    "passes": true
+  },
+  {
+    "id": "search-and-question-share-no-keyboard",
+    "milestone": 17,
+    "title": "The project search and Ask Compass never have the keyboard together (codex-review, 0.40.1)",
+    "test": "the_search_and_ask_compass_never_share_the_keyboard",
+    "passes": true
+  },
+  {
+    "id": "search-box-press-takes-the-keyboard-at-once",
+    "milestone": 17,
+    "title": "A press in the search box takes the keyboard back from a page from the first key (codex-review, 0.40.1)",
+    "test": "a_press_in_the_search_box_takes_it_back_from_a_page_at_once",
+    "passes": true
+  },
+  {
+    "id": "page-export-private",
+    "milestone": 17,
+    "title": "A Markdown file opened in the browser is written in Cellix's own cache, readable by the person alone, never through a link at its place (0.40.1)",
+    "test": "a_page_is_the_persons_alone_and_never_written_through_a_link",
+    "passes": true
+  },
+  {
+    "id": "sockets-folder-not-ours-not-connected",
+    "milestone": 17,
+    "title": "No window, server look or agent connects to a socket in a sockets' folder another account made (0.40.1)",
+    "test": "nothing_connects_to_a_socket_in_another_accounts_folder",
+    "passes": true
+  },
+  {
+    "id": "beside-sockets-only-in-ours",
+    "milestone": 17,
+    "title": "A plan or a picture of the pane is kept beside the sockets only where that folder is the person's own and closed (0.40.1)",
+    "test": "nothing_is_kept_beside_sockets_another_account_made_first",
+    "passes": true
+  },
+  {
+    "id": "undo-merge-private",
+    "milestone": 17,
+    "title": "An undo's merge writes its files in a new folder closed to everyone else, never through a link (0.40.1)",
+    "test": "an_undos_merge_is_the_persons_alone_and_never_written_through_a_link",
+    "passes": true
+  },
+  {
+    "id": "desktop-asks-only-our-sockets",
+    "milestone": 17,
+    "title": "Desktop never asks a sockets' folder that isn't the person's own and closed who answers for a workspace (0.40.1)",
+    "test": "a_sockets_folder_not_the_persons_own_and_closed_is_never_asked",
+    "where": "desktop",
+    "passes": true
+  },
+  {
+    "id": "own-folders-closed-from-start",
+    "milestone": 17,
+    "title": "Cellix's cache, data and config folders are the person's alone from a fresh start, whichever writes first (0.40.1)",
+    "test": "a_fresh_start_keeps_cellixs_folders_to_the_person",
+    "passes": true
+  },
+  {
+    "id": "own-folders-left-open-closed",
+    "milestone": 17,
+    "title": "Cellix's folders an earlier version left open are closed at the next start (0.40.1)",
+    "test": "cellixs_folders_left_open_by_an_earlier_version_are_closed_at_start",
+    "passes": true
+  },
+  {
+    "id": "own-folder-linked-left",
+    "milestone": 17,
+    "title": "A cache folder the person linked elsewhere is used and never changed (0.40.1)",
+    "test": "a_linked_cache_folder_is_left_as_it_is",
+    "passes": true
+  },
+  {
+    "id": "links-in-own-folders",
+    "milestone": 17,
+    "title": "In Cellix's own folders a link is followed only where the person made it (0.40.1)",
+    "test": "a_link_in_cellixs_own_folders_is_followed_only_where_the_person_made_it",
+    "passes": true
+  },
+  {
+    "id": "figures-private",
+    "milestone": 17,
+    "title": "A figure from the person's paper, and what LaTeX said of one, are readable by them alone (0.40.1)",
+    "test": "a_figure_and_what_latex_said_of_one_are_the_persons_alone",
+    "passes": true
+  },
+  {
+    "id": "kept-for-a-folder-private",
+    "milestone": 17,
+    "title": "What Cellix keeps for a folder is readable by the person alone, in folders of theirs alone (0.40.1)",
+    "test": "what_cellix_keeps_for_a_folder_is_the_persons_alone",
+    "passes": true
+  },
+  {
+    "id": "browser-grants-private",
+    "milestone": 17,
+    "title": "Which sites the person approved is readable by them alone (0.40.1)",
+    "test": "a_browser_grant_is_readable_by_the_person_alone",
+    "passes": true
+  },
+  {
+    "id": "moved-conversation-private",
+    "milestone": 17,
+    "title": "A conversation that comes with a moved agent is readable by the person alone (0.40.1)",
+    "test": "a_conversation_that_comes_with_an_agent_is_the_persons_alone",
+    "passes": true
+  },
+  {
+    "id": "desktop-own-folders-closed",
+    "milestone": 17,
+    "title": "Desktop's own folders are the person's alone from start, and what they're in is unchanged (0.40.1)",
+    "test": "desktops_own_folders_are_the_persons_alone_from_start",
+    "where": "desktop",
+    "passes": true
+  },
+  {
+    "id": "sockets-folder-came-open",
+    "milestone": 17,
+    "title": "A server whose sockets folder came open to others is still reached where that's safe, else what's wrong and what to do is said (0.40.1)",
+    "test": "a_server_whose_sockets_folder_came_open_is_reached_or_what_to_do_is_said",
+    "passes": true
+  },
+  {
+    "id": "sockets-folder-not-the-persons-said",
+    "milestone": 17,
+    "title": "A window whose sockets folder isn't the person's says so at once, and what to do (0.40.1)",
+    "test": "a_window_whose_sockets_folder_is_not_the_persons_says_what_to_do",
+    "passes": true
+  },
+  {
+    "id": "sockets-folder-each-place",
+    "milestone": 17,
+    "title": "Each place that uses the sockets folder refuses one others can write to, the window's own connection first (0.40.1)",
+    "test": "no_place_here_uses_a_sockets_folder_others_can_write_to",
+    "passes": true
+  },
+  {
+    "id": "plan-not-through-a-link",
+    "milestone": 17,
+    "title": "A plan sent for review is never written through a link standing where the sockets go (0.40.1)",
+    "test": "a_plan_is_never_written_through_a_link_to_the_sockets",
+    "passes": true
+  },
+  {
+    "id": "page-not-written-says-why",
+    "milestone": 17,
+    "title": "Open in Browser says why a file's page couldn't be written (0.40.1)",
+    "test": "a_page_that_cant_be_written_says_why",
+    "passes": true
+  },
+  {
+    "id": "private-write-long-name",
+    "milestone": 17,
+    "title": "A file with a name as long as fits is still written privately (0.40.1)",
+    "test": "a_name_as_long_as_fits_is_written",
+    "passes": true
+  },
+  {
+    "id": "folder-not-closed-used-noted",
+    "milestone": 17,
+    "title": "Where permissions can't be changed, what Cellix keeps is still kept and that is noted once (0.40.1)",
+    "test": "a_folder_that_cant_be_closed_is_used_and_noted_once",
+    "passes": true
+  },
+  {
+    "id": "folder-not-closed-logged",
+    "milestone": 17,
+    "title": "A folder of Cellix's that can't be closed at start stops nothing and is logged once (0.40.1)",
+    "test": "a_folder_that_cant_be_closed_at_start_is_logged_once_and_stops_nothing",
+    "passes": true
+  },
+  {
+    "id": "unreadable-never-written-over",
+    "milestone": 17,
+    "title": "A list that can't be read is never written over (0.40.1)",
+    "test": "what_cant_be_read_is_never_written_over",
+    "passes": true
+  },
+  {
+    "id": "nothing-made-in-anothers-folder",
+    "milestone": 17,
+    "title": "Nothing is made in another account's folder at start, as under sudo, and another's folder is said to be one (0.40.1)",
+    "test": "nothing_is_made_in_anothers_folder_and_anothers_is_said",
+    "passes": true
+  },
+  {
+    "id": "found-file-never-given-away",
+    "milestone": 17,
+    "title": "A file found where Cellix writes is never given to the folder's owner, and one with two names is refused (0.40.1)",
+    "test": "a_file_found_there_is_never_given_away_and_one_with_two_names_is_refused",
+    "passes": true
+  },
+  {
+    "id": "only-empty-folder-given",
+    "milestone": 17,
+    "title": "Only an empty folder, as one just made is, is given to its surroundings' owner (0.40.1)",
+    "test": "a_folder_with_something_in_it_isnt_taken_for_one_just_made",
+    "passes": true
   }
 ]

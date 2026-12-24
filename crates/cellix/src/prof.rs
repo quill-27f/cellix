@@ -147,10 +147,7 @@ impl Prof {
     /// The counters, if `CELLIX_PROF` asks for them and the file can be made.
     pub fn start() -> Option<Self> {
         let path = asked(std::env::var("CELLIX_PROF").ok(), cache_folder())?;
-        if let Some(folder) = path.parent() {
-            std::fs::create_dir_all(folder).ok()?;
-        }
-        let file = File::create(path).ok()?;
+        let file = crate::private::create(&path).ok()?;
         Some(Self::to(Box::new(file), Instant::now()))
     }
 

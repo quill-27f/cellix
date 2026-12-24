@@ -65,6 +65,7 @@ mod panels;
 pub mod pdf_anchors;
 mod pdfview;
 pub mod plugin;
+pub mod private;
 mod prof;
 mod program;
 mod recent;
