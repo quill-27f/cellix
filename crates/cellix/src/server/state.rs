@@ -746,6 +746,7 @@ impl Link {
         crate::app::Behalf {
             over: self.shows.over(),
             reviews: self.review.on(),
+            running: false,
         }
     }
 

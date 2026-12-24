@@ -540,6 +540,223 @@ pub fn on_window(command: Command) -> bool {
     command == Command::OpenSettings
 }
 
+/// What a command acts on when a state window sends it, by its id, its title or a key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Runs {
+    /// What that window shows: the page it opens, or the one in front that it closes.
+    Window,
+    /// A file, which the window names with the revision it has of it (`Action::Command`).
+    /// Close Tab is one too where no page is in front.
+    File,
+    /// The workspace, whatever any window shows.
+    Workspace,
+    /// Nothing the server does: the window does it itself, or can't yet.
+    Nowhere,
+    /// Something only another window may be showing: an agent's proposal, a plan, an agent's
+    /// work. It isn't settled from here until an act names it and this window showed it.
+    Unseen,
+}
+
+/// The one table of what a state window's commands may do. There's no arm for the rest, so a
+/// new command doesn't build until it's said here what it acts on.
+pub fn runs(command: Command) -> Runs {
+    use Command::*;
+    match command {
+        OpenDiff | OpenSettings | CloseTab => Runs::Window,
+        Save
+        | Undo
+        | Redo
+        | ToggleComment
+        | DuplicateLine
+        | MoveLineUp
+        | FormatDocument
+        | AcceptChange
+        | RejectChange
+        | AcceptAllChanges
+        | RejectAllChanges
+        | AcceptCurrent
+        | AcceptIncoming
+        | AcceptBoth
+        | Command::Format(_) => Runs::File,
+        OpenClaude | OpenCodex | OpenGemini | NewTerminal | ToggleTerminal | ListAgents
+        | OpenWorkspace | SetupProjectHarness | AdoptProjectHarness | ManageProjectHarness
+        | ImportVsCode | Quit => Runs::Workspace,
+        AcceptProposal | RejectProposal | ApprovePlan | SendBackPlan | MergeAgentWork
+        | DiscardAgentWork => Runs::Unseen,
+        Move(..)
+        | Newline
+        | Type(..)
+        | Indent
+        | Outdent
+        | DeleteBackward
+        | DeleteForward
+        | Copy
+        | Cut
+        | Paste
+        | SelectAll
+        | SelectNextMatch
+        | NextTab
+        | PreviousTab
+        | ShowTab(..)
+        | SplitPane
+        | FocusNextPane
+        | ToggleSidebar
+        | QuickOpen
+        | GoToSymbol
+        | GoToWorkspaceSymbol
+        | CommandPalette
+        | ShowContextMenu
+        | FindInProject
+        | AddComment
+        | AskAgent
+        | BlameLine
+        | ReplaceInProject
+        | MarkdownPreview
+        | OpenInBrowser
+        | FocusAgent
+        | BuildPdf
+        | ExportPdf
+        | ExportWord
+        | ComparePlanVersions
+        | ShowInPdf
+        | MaximizePane
+        | MaximizeEditor
+        | ToggleWordWrap
+        | Fold
+        | Unfold
+        | FoldAll
+        | UnfoldAll
+        | MoveLineDown
+        | DeleteLine
+        | InsertLineBelow
+        | InsertLineAbove
+        | SelectAllMatches
+        | AddCursorAbove
+        | AddCursorBelow
+        | NextChange
+        | PreviousChange
+        | NextComment
+        | PreviousComment
+        | CheckReview
+        | NextProblem
+        | PreviousProblem
+        | GoToLine
+        | DeleteWordLeft
+        | DeleteWordRight
+        | DeleteToLineStart
+        | DeleteToLineEnd
+        | FindInFile
+        | ReplaceInFile
+        | SendToAgent
+        | CopyReview
+        | SaveReview
+        | CopyFile
+        | CutFile
+        | PasteFiles
+        | SaveToLocal
+        | ReceiveFiles
+        | MentionSelection
+        | ShowAgents
+        | CloseDock
+        | TogglePanel
+        | RestartServer
+        | PutBackKeptEdits
+        | ShowOutline
+        | ShowSourceControl
+        | ShowAgentContext
+        | ShowTodos
+        | OpenTodoList
+        | ShowCompass
+        | CompassAllProjects
+        | CompassTrack
+        | CompassUntrack
+        | CompassCatchUp
+        | CompassAsk
+        | CompassWhyFile
+        | TogglePageLineNumbers
+        | ZoomIn
+        | ZoomOut
+        | ResetZoom
+        | LargerInterface
+        | SmallerInterface
+        | ResetInterfaceSize
+        | ShowComments
+        | ShowInbox
+        | ShowWorkspaces
+        | ShowBrowser
+        | ShowPorts
+        | RunCell
+        | ClearOutputs
+        | RunAllCells
+        | InterruptKernel
+        | RestartKernel
+        | ShowGuide
+        | TryReview
+        | DocumentNotes
+        | CommentPage
+        | AskPage
+        | AnchorNext
+        | AnchorPrevious
+        | NewDocument
+        | ToggleTracking
+        | ToggleSpelling
+        | ReviewPreviousTurn
+        | ReviewWith
+        | ReviewPass
+        | ReviewWaiting
+        | ReviewRemoteDoc
+        | UndoTurn
+        | ShowAgentTask
+        | Commit
+        | NextWorkspace
+        | PreviousWorkspace
+        | NewWorktree
+        | OpenTranscript
+        | ShowAllTurns
+        | FindAllTurns
+        | RenamePaneTab
+        | SplitSideRight
+        | SplitSideDown
+        | ZoomSplit
+        | LayoutMenu
+        | Layout(..)
+        | SaveLayout
+        | ManageLayouts
+        | NextLayout
+        | PreviousLayout
+        | SwitchBranch
+        | OpenRecent
+        | RunTask
+        | RunBuildTask
+        | RerunLastTask
+        | GoToDefinition
+        | QuickFix
+        | ShowHover
+        | GoBack
+        | GoForward
+        | GoToReferences
+        | Complete
+        | RenameSymbol
+        | SelectLines(..)
+        | PasteLine
+        | Stash
+        | StashUntracked
+        | StashStaged
+        | PopStash
+        | ApplyStash
+        | PickStashToPop
+        | DropStash
+        | CompareWith
+        | ShowHistory
+        | FileHistory
+        | CompareConflict
+        | NextConflict
+        | PreviousConflict
+        | AbortMerge
+        | Cancel => Runs::Nowhere,
+    }
+}
+
 /// A palette command's id on the state route.
 pub fn id_of(command: Command) -> Option<&'static str> {
     IDS.iter().find(|(_, c)| *c == command).map(|(id, _)| *id)
@@ -572,5 +789,25 @@ mod tests {
             assert!(!IDS[..i].iter().any(|(other, _)| other == id), "{id} twice");
         }
         assert_eq!(by_id("no_such_command"), None);
+    }
+
+    /// Every command has its place in the table of what a state window may run: `runs` has no
+    /// arm for the rest, so one left out doesn't build. What works on the workspace, opens a
+    /// page or answers something unseen is there as such, and the rest of the lists agree.
+    #[test]
+    fn every_command_says_what_a_state_window_may_run_it_on() {
+        for (title, command) in COMMANDS {
+            let runs = runs(command);
+            if on_workspace(command) {
+                assert_eq!(runs, Runs::Workspace, "{title}");
+            }
+            if on_window(command) || on_review(command) {
+                assert_eq!(runs, Runs::Window, "{title}");
+            }
+        }
+        for settles in ["accept_proposal", "reject_proposal", "approve_plan"] {
+            assert_eq!(by_id(settles).map(runs), Some(Runs::Unseen), "{settles}");
+        }
+        assert_eq!(runs(Command::DeleteBackward), Runs::Nowhere);
     }
 }

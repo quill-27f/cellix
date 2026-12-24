@@ -16,6 +16,9 @@ pub(crate) struct Behalf {
     pub over: Option<Over>,
     /// It reads Review's page (1.47), so Review opens in it.
     pub reviews: bool,
+    /// A command of its own is under way, let through by the table (`App::window_may_run`):
+    /// what that runs in turn is the App's.
+    pub running: bool,
 }
 
 /// A page a state window stands over its files.
@@ -37,6 +40,73 @@ impl App {
             &mut parked.find(|(id, _)| *id == view)?.1
         };
         std::mem::replace(&mut held.behalf, behalf)
+    }
+
+    /// Whether this state window may run `command`, by the one table of what its commands act
+    /// on (`commands::runs`), or why not, in words. `named` is whether it named the file, at
+    /// the revision it has of it.
+    pub(super) fn window_may_run(&self, command: Command, named: bool) -> Result<(), String> {
+        use cellix_components::commands::{COMMANDS, Runs, bare, runs};
+        let title = (COMMANDS.iter().find(|(_, c)| *c == command)).map(|(title, _)| bare(title));
+        let title = title.unwrap_or("That");
+        match runs(command) {
+            Runs::Workspace => Ok(()),
+            Runs::Window if command != Command::CloseTab || self.state_front().is_some() => Ok(()),
+            Runs::Window | Runs::File if named => Ok(()),
+            Runs::Window | Runs::File => {
+                Err(format!("{title} works on a file: send it to the file"))
+            }
+            Runs::Unseen => Err(format!(
+                "{title} is for the window that shows it, so nothing was answered"
+            )),
+            Runs::Nowhere => Err(format!("{title} isn't something this window can do yet")),
+        }
+    }
+
+    /// The page in front in the state window acted for.
+    pub(super) fn state_front(&self) -> Option<Over> {
+        self.view.behalf.and_then(|window| window.over)
+    }
+
+    /// Does `run` as a command of a state window's that the table lets through.
+    pub(super) fn as_let_through<R>(&mut self, run: impl FnOnce(&mut App) -> R) -> R {
+        let set = |app: &mut App, running| {
+            (app.view.behalf.as_mut()).is_some_and(|w| std::mem::replace(&mut w.running, running))
+        };
+        let was = set(self, true);
+        let done = run(self);
+        set(self, was);
+        done
+    }
+
+    /// Runs a command a state window sent by its title or a key, or that a key or press of its
+    /// raw input came to, as the table says. Close Tab closes its page in front.
+    pub(super) fn run_from_window(&mut self, command: Command) {
+        if let Err(why) = self.window_may_run(command, false) {
+            self.say(why);
+            return;
+        }
+        if command == Command::CloseTab {
+            if let Err(why) = self.state_close_front() {
+                self.say(why);
+            }
+            return;
+        }
+        self.as_let_through(|app| app.run_here(command));
+    }
+
+    /// Closes the page in front in the state window acted for. The window counts as showing it
+    /// till it has applied that, as with any page the server takes away.
+    pub(super) fn state_close_front(&mut self) -> Result<(), String> {
+        match self.state_front() {
+            Some(Over::Settings) => self.state_settings_close(),
+            Some(Over::Review) => self.state_close_review(),
+            // Desktop's follows the server's view; a terminal's is its window's alone.
+            Some(Over::Compass) if self.projects_visible() => self.set_compass_visible(false),
+            Some(Over::Compass) => return Err("Close Compass with its ×".into()),
+            None => return Err("No page is open here".into()),
+        }
+        Ok(())
     }
 
     /// Whether Undo now takes back the last action on the comments: they had the keyboard, in

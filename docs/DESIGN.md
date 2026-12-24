@@ -6385,6 +6385,13 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   is of its file, never a frame Review's discarded hunk or the comments' last action.
   `Action::Discard` throws a changed file away only as the answer to the question put to that
   window about that file at that revision; with nothing unsaved it closes, as Close does.
+- **A state window's commands go through one table (#134).** `commands::runs` says what each acts
+  on: what that window shows, a file it names at a revision, or the workspace. The rest is
+  refused in words: what the window does itself or can't yet, and what settles something only
+  another window may show, as an agent's proposal, a plan or an agent's work. The table has no
+  arm for the rest, so a new command doesn't build without its place. `App::run_here` reads it for
+  a state window's title, shortcut, raw key or menu alike, and `App::state_command` for its acts.
+  Close Tab closes the page in front in that window before any file.
 - **Wire 1.47: Review's page (#134).** Review is each state window's own: opening it never
   toggles and answers no proposal, and Esc, its tab's ×, Ctrl+W or opening a file from the tree
   closes it there alone. Leaving a proposal is to be an act of its own that names the proposal.

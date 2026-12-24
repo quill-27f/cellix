@@ -1844,6 +1844,9 @@ impl Core {
                     .find(|(label, _)| *label == name)
                 {
                     self.app.with_view(view, |app| app.run(*cmd));
+                } else if self.clients[index].state.is_some() {
+                    let unknown = format!("This workspace doesn't know the command {name}");
+                    self.app.with_view(view, |app| app.say(unknown));
                 }
             }
             WireCommand::OpenWorkspace => self

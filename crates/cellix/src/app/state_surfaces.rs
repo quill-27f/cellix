@@ -124,6 +124,11 @@ impl App {
         let title = (cellix_components::commands::COMMANDS.iter())
             .find(|(_, c)| *c == command)
             .map_or(id, |(title, _)| title);
+        self.window_may_run(command, target != cellix_wire::state::SHELL)?;
+        // Close Tab closes what's in front in that window, so its page before any file.
+        if command == Command::CloseTab && self.state_front().is_some() {
+            return self.state_close_front();
+        }
         // Review opens in this window, whatever the workspace's own shows and whatever the
         // window aimed it at: it never toggles, so asking twice doesn't close it, and it
         // answers no proposal.
@@ -141,7 +146,7 @@ impl App {
             }
             return self.in_front(None, |app| {
                 if app.can_run(command) {
-                    app.run_here(command);
+                    app.as_let_through(|app| app.run_here(command));
                     Ok(())
                 } else {
                     Err(format!("{title} can't run here now"))
@@ -165,7 +170,7 @@ impl App {
         }
         self.in_front(Some(index), |app| {
             if app.can_run(command) {
-                app.run(command);
+                app.as_let_through(|app| app.run(command));
                 Ok(())
             } else {
                 Err(format!("{title} can't run here now"))

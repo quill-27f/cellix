@@ -903,3 +903,79 @@ fn no_order_of_pages_and_batches_opens_a_hidden_file_or_shuts_one_for_good() {
         );
     }
 }
+
+/// An agent's proposal waiting in a frame window is never settled from a state window, by a
+/// command's name, its shortcut or an act on another file, whatever that window shows
+/// (codex-review on f0a1f1907, 19), and the refusal says why.
+#[test]
+fn a_state_window_never_answers_a_proposal() {
+    let mut wrong = Vec::new();
+    for (id_of, name) in [
+        ("accept_proposal", "Agent: Accept Proposed Change"),
+        ("reject_proposal", "Agent: Reject Proposed Change"),
+    ] {
+        for by in ["Run", "Shortcut", "Act"] {
+            for shown in [false, true] {
+                let (dir, mut core, mut client, id) = edited();
+                std::fs::write(dir.path().join("other.txt"), "theirs\n").unwrap();
+                let answer = (core.app_mut()).propose_to(Path::new("other.txt"), "changed\n");
+                if shown {
+                    put_over(&mut core, &mut client, "Review");
+                }
+                settle(&mut core, &mut [&mut client]);
+                client.state.window.said = None;
+                match by {
+                    "Run" => client.send(&ClientMsg::Command(WireCommand::Run(name.into()))),
+                    "Shortcut" => {
+                        client.send(&ClientMsg::Command(WireCommand::Shortcut(name.into())));
+                    }
+                    _ => send(&mut client, id, Action::Command(id_of.into())),
+                }
+                settle(&mut core, &mut [&mut client]);
+                let settled = answer.try_recv();
+                let waits = settled == Err(std::sync::mpsc::TryRecvError::Empty);
+                let said = client.state.window.said.clone();
+                // A shortcut no key has is nothing at all, so there's nothing to say of it.
+                if !waits || (said.is_none() && by != "Shortcut") {
+                    wrong.push(format!("{by} {name}, shown {shown}: {settled:?}, {said:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Close Tab closes what's in front in that window: the page, however it's asked for, and the
+/// file behind it is neither closed nor asked about, changed or not (19).
+#[test]
+fn close_tab_from_a_state_window_closes_its_page_not_the_file_behind() {
+    let mut wrong = Vec::new();
+    for page in ["Settings", "Review"] {
+        for changed in [true, false] {
+            for by in ["Run", "Act"] {
+                let (_dir, mut core, mut client, id) = edited();
+                if !changed {
+                    send(&mut client, id, Action::Save);
+                    settle(&mut core, &mut [&mut client]);
+                }
+                put_over(&mut core, &mut client, page);
+                match by {
+                    "Run" => client.send(&ClientMsg::Command(WireCommand::Run(
+                        "View: Close Tab".into(),
+                    ))),
+                    _ => send(&mut client, id, Action::Command("close_tab".into())),
+                }
+                settle(&mut core, &mut [&mut client]);
+                let open = core.app().state_buffer(id).is_some();
+                let asked = !client.state.replica.questions.is_empty();
+                let over = client.state.window.over();
+                if !open || asked || over.is_some() {
+                    wrong.push(format!(
+                        "{by} over {page}, changed {changed}: open {open}, asked {asked}, {over:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

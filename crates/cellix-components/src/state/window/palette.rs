@@ -446,3 +446,25 @@ impl Window {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::{Runs, runs};
+
+    /// What the palette lists, the window does itself or the server's table lets through: one
+    /// listed that the server refuses would be a row that never works.
+    #[test]
+    fn the_server_takes_every_command_a_state_window_lists() {
+        use Command::*;
+        for (title, command) in COMMANDS.iter().filter(|(_, c)| offered(*c, true, true)) {
+            let itself = matches!(
+                command,
+                FindInFile | ReplaceInFile | SelectAll | NextTab | PreviousTab
+            );
+            let runs = runs(*command);
+            assert_eq!(itself, runs == Runs::Nowhere, "{title}");
+            assert_ne!(runs, Runs::Unseen, "{title}");
+        }
+    }
+}

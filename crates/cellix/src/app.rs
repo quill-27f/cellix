@@ -13287,6 +13287,11 @@ impl App {
     }
 
     fn run_here(&mut self, command: Command) {
+        // A state window's own command, however it came: what it may do is in one table.
+        if self.view.behalf.is_some_and(|window| !window.running) {
+            self.run_from_window(command);
+            return;
+        }
         // Quit from a key, menu or palette belongs to this window while others remain.
         if command == Command::Quit {
             if self.detach_if_shared() {

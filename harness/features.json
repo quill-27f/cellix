@@ -20716,5 +20716,33 @@
     "title": "No order of pages, lost batches and snapshots opens a hidden file to edits or shuts one for good (#134)",
     "test": "no_order_of_pages_and_batches_opens_a_hidden_file_or_shuts_one_for_good",
     "passes": true
+  },
+  {
+    "id": "state-proposal-unseen",
+    "milestone": 17,
+    "title": "A state window never answers an agent's proposal by a command (#134)",
+    "test": "a_state_window_never_answers_a_proposal",
+    "passes": true
+  },
+  {
+    "id": "state-close-tab-page",
+    "milestone": 17,
+    "title": "Close Tab from a state window closes its page, not the file behind (#134)",
+    "test": "close_tab_from_a_state_window_closes_its_page_not_the_file_behind",
+    "passes": true
+  },
+  {
+    "id": "state-command-table",
+    "milestone": 17,
+    "title": "Every command says what a state window may run it on (#134)",
+    "test": "every_command_says_what_a_state_window_may_run_it_on",
+    "passes": true
+  },
+  {
+    "id": "state-palette-table",
+    "milestone": 17,
+    "title": "The server takes every command a state window lists (#134)",
+    "test": "the_server_takes_every_command_a_state_window_lists",
+    "passes": true
   }
 ]
