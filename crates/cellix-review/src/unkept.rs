@@ -4,10 +4,10 @@
 //! that asks, and again on its answer, so nothing that came in between goes unseen (#194).
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::git::git;
+use crate::git::{fields, git, git_bytes, path_of, status};
 use crate::history::LARGEST_UNTRACKED;
 
 /// How long the files git doesn't keep are read for, in all: past it, what's left is named
@@ -17,8 +17,10 @@ pub const READ_FOR: Duration = Duration::from_secs(2);
 /// Something git doesn't keep: an ignored file or folder, or a new file too big for Review.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Outside {
-    /// As git names it from the worktree, a folder ending in `/`.
+    /// As git names it from the worktree, a folder ending in `/`, to show.
     pub name: String,
+    /// The same, to the byte.
+    pub path: PathBuf,
     /// Its size and how many files it holds, or None where it couldn't be read in time.
     pub bytes: Option<u64>,
     pub files: Option<usize>,
@@ -70,32 +72,24 @@ fn read_with(worktree: &Path, base: Option<&str>, ignored: bool) -> Option<Unkep
         None => 0,
     };
     // Changes and new files, one by one: a new file over the limit is one Review leaves out.
-    let status = git(
-        worktree,
-        &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
-    )?;
     let mut changed = 0;
     let mut outside = Vec::new();
-    let mut entries = status.split('\0').filter(|e| e.len() > 3);
-    while let Some(entry) = entries.next() {
-        let (code, name) = entry.split_at(3);
-        if code.starts_with('R') || code.starts_with('C') {
-            // A rename's old name follows it.
-            entries.next();
-        }
-        let too_big = code == "?? "
-            && fs::symlink_metadata(worktree.join(name)).is_ok_and(|m| m.len() > LARGEST_UNTRACKED);
+    for file in status(worktree, false)? {
+        // One that can't be looked at could be over the limit: then nothing is said of any.
+        let path = path_of(&file.name)?;
+        let too_big = file.index == '?'
+            && fs::symlink_metadata(worktree.join(&path)).ok()?.len() > LARGEST_UNTRACKED;
         if too_big {
-            outside.push((name.to_string(), true));
+            outside.push((path, true));
         } else {
             changed += 1;
         }
     }
     // Ignored files, an ignored folder as one.
     let ignored = if !ignored {
-        String::new()
+        Vec::new()
     } else {
-        git(
+        git_bytes(
             worktree,
             &[
                 "ls-files",
@@ -107,24 +101,22 @@ fn read_with(worktree: &Path, base: Option<&str>, ignored: bool) -> Option<Unkep
             ],
         )?
     };
-    outside.extend(
-        ignored
-            .split('\0')
-            .filter(|n| !n.is_empty())
-            .map(|n| (n.to_string(), false)),
-    );
+    for name in fields(&ignored) {
+        outside.push((path_of(name)?, false));
+    }
     let until = Instant::now() + READ_FOR;
     let mut partial = false;
     let mut outside: Vec<Outside> = (outside.into_iter())
-        .map(|(name, too_large)| {
-            let read = measure(&worktree.join(&name), until);
+        .map(|(path, too_large)| {
+            let read = measure(&worktree.join(&path), until);
             partial |= read.is_none();
             let (bytes, files, newest) = match read {
                 Some((bytes, files, newest)) => (Some(bytes), Some(files), newest),
                 None => (None, None, None),
             };
             Outside {
-                name,
+                name: path.display().to_string(),
+                path,
                 bytes,
                 files,
                 newest,
@@ -312,6 +304,7 @@ mod tests {
     fn what_couldnt_be_read_in_time_is_named_first() {
         let of = |name: &str, bytes: Option<u64>| Outside {
             name: name.to_string(),
+            path: name.into(),
             bytes,
             files: bytes.map(|_| 1),
             newest: None,
@@ -336,6 +329,47 @@ mod tests {
                 "These couldn't be listed in full."
             ]
         );
+    }
+
+    /// A new file too large for Review is told whatever stands before it in git's answer: a
+    /// rename's old name is as long as it is, and a copy's too (codex-review).
+    #[test]
+    fn a_large_new_file_is_told_after_a_rename_from_any_name() {
+        for old in ["a", "a.c", "a longer name.txt"] {
+            for copied in [false, true] {
+                for staged in [true, false] {
+                    let dir = tempfile::tempdir().unwrap();
+                    let root = dir.path();
+                    git_in(root, &["init", "-q", "-b", "main"]);
+                    git_in(root, &["config", "user.name", "t"]);
+                    git_in(root, &["config", "user.email", "t@example.com"]);
+                    git_in(root, &["config", "status.renames", "copies"]);
+                    let text = "a line to know it by\nand another\n";
+                    fs::write(root.join(old), text).unwrap();
+                    git_in(root, &["add", "-A"]);
+                    git_in(root, &["commit", "-qm", "First"]);
+                    if copied {
+                        fs::write(root.join("anew"), text).unwrap();
+                        fs::write(root.join(old), format!("{text}more\n")).unwrap();
+                    } else {
+                        fs::rename(root.join(old), root.join("anew")).unwrap();
+                    }
+                    // All of it with -N would stage the old name's removal: no rename then.
+                    let add = if staged { ["-A", "."] } else { ["-N", "anew"] };
+                    git_in(root, &["add", add[0], add[1]]);
+                    let big = fs::File::create(root.join("big.bin")).unwrap();
+                    big.set_len(LARGEST_UNTRACKED + 1).unwrap();
+                    let said = status(root, false).unwrap();
+                    let codes: String = said.iter().flat_map(|f| [f.index, f.worktree]).collect();
+                    assert!(codes.contains(if copied { 'C' } else { 'R' }), "{codes}");
+                    let large = super::too_large(root).expect("read");
+                    let named: Vec<_> = large.outside.iter().map(|o| o.name.as_str()).collect();
+                    assert_eq!(named, ["big.bin"], "{old} {codes}");
+                    let read = super::read(root, None).expect("read");
+                    assert_eq!(read.changed, if copied { 2 } else { 1 }, "{old} {codes}");
+                }
+            }
+        }
     }
 
     /// An ignored folder is named once with how many files it holds, a new file over Review's

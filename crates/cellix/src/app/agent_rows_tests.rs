@@ -405,7 +405,7 @@ fn consent_over(app: &mut App, place: &str, card: u32) {
     let clock = app.stop_clock();
     app.arm_dialogs();
     app.team.remote = true;
-    app.shown_on_ack = true;
+    app.client_windows = true;
     let drawer = app.in_drawer();
     let start = crate::team_core::Start {
         name: "helper".into(),
@@ -581,7 +581,7 @@ fn the_card_asking_to_start_an_agent_answers_over_every_page() {
         ),
         (
             "over Review",
-            |app| app.review = Some(app.new_review(app.workspace.root().to_path_buf())),
+            |app| app.show_review(app.new_review(app.workspace.root().to_path_buf())),
             |app| app.review.is_some(),
         ),
         (

@@ -15,6 +15,9 @@ use std::time::{Duration, Instant};
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
 type Input = Arc<Mutex<Box<dyn Write + Send>>>;
+/// Held, the "terminal" reads no more, so what Cellix writes past the system's own room for it
+/// waits.
+type Gate = Arc<Mutex<()>>;
 /// The start of what Cellix wrote, to show when a test fails.
 type Raw = Arc<Mutex<Vec<u8>>>;
 /// The background colour the "terminal" says it has when asked, as `rrrr/gggg/bbbb`.
@@ -90,6 +93,7 @@ fn pump(
     (input, raw): (Input, Raw),
     (colour, answers): (Colour, Answers),
     all: Raw,
+    gate: Gate,
 ) {
     let started = Instant::now();
     let seen = Arc::new(Mutex::new(0usize));
@@ -150,6 +154,7 @@ fn pump(
             }
             all.lock().unwrap().extend_from_slice(&buf[..n]);
             updates.feed(&mut parser.lock().unwrap(), &buf[..n]);
+            drop(gate.lock().unwrap());
         }
     });
 }
@@ -161,6 +166,8 @@ struct Screen {
     /// Everything Cellix wrote, for what never shows on screen, such as a notification.
     #[cfg_attr(not(unix), allow(dead_code))]
     all: Raw,
+    #[cfg_attr(not(unix), allow(dead_code))]
+    gate: Gate,
     child: Box<dyn portable_pty::Child + Send + Sync>,
     /// Kept for as long as the screen: on Windows, dropping the master closes the console.
     pty: Option<portable_pty::PtyPair>,
@@ -244,18 +251,21 @@ impl Screen {
         let parser = Arc::new(Mutex::new(vt100::Parser::new(rows, cols, 0)));
         let raw = Raw::default();
         let all = Raw::default();
+        let gate = Gate::default();
         pump(
             reader,
             parser.clone(),
             (input.clone(), raw.clone()),
             (colour, answers),
             all.clone(),
+            gate.clone(),
         );
         Self {
             parser,
             input,
             raw,
             all,
+            gate,
             child,
             pty: Some(pty),
         }
@@ -1720,6 +1730,358 @@ fn place_of(screen: &Screen, words: &str) -> (usize, usize) {
         .unwrap_or_else(|| panic!("{words:?} isn't on screen:\n{contents}"))
 }
 
+/// Cellix as an agent's `/ide` finds it, by the note it leaves in `home`.
+#[cfg(unix)]
+fn ide_of(
+    home: &Path,
+) -> tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>> {
+    use tungstenite::client::IntoClientRequest;
+    let folder = home.join(".claude/ide");
+    let deadline = Instant::now() + WAIT;
+    let (port, token) = loop {
+        let note = std::fs::read_dir(&folder).ok().and_then(|notes| {
+            notes.flatten().find_map(|note| {
+                let path = note.path();
+                let port: u16 = path.file_stem()?.to_str()?.parse().ok()?;
+                let said = std::fs::read_to_string(&path).ok()?;
+                let said: serde_json::Value = serde_json::from_str(&said).ok()?;
+                Some((port, said["authToken"].as_str()?.to_string()))
+            })
+        });
+        if let Some(note) = note {
+            break note;
+        }
+        assert!(Instant::now() < deadline, "no note in {folder:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let mut request = format!("ws://127.0.0.1:{port}")
+        .into_client_request()
+        .unwrap();
+    let headers = request.headers_mut();
+    headers.insert("x-claude-code-ide-authorization", token.parse().unwrap());
+    headers.insert("sec-websocket-protocol", "mcp".parse().unwrap());
+    tungstenite::connect(request).unwrap().0
+}
+
+/// A press on a change's Accept that comes while the next one is being written takes neither:
+/// it's found by the look at the input after that write, so the new one isn't acknowledged
+/// before it. On Linux that look was given no time, read nothing, and the press accepted a
+/// change nobody had seen (codex-review on ada17e45f, 6).
+#[test]
+#[cfg(unix)]
+fn a_press_that_comes_as_a_change_is_written_accepts_nothing() {
+    press_as_a_change_is_written(None);
+}
+
+/// Nor does one cut inside its own sequence, its start come during that write and its end only
+/// once the new change is on the screen: the look at the input finds no press yet, and the
+/// parser says one has begun (codex-review on 33769ec8a, 2).
+#[test]
+#[cfg(unix)]
+fn a_press_cut_in_two_as_a_change_is_written_accepts_nothing() {
+    press_as_a_change_is_written(Some(Cut::AfterAMove));
+    press_as_a_change_is_written(Some(Cut::BeforeItsEnd));
+    press_as_a_change_is_written(Some(Cut::AfterEsc));
+}
+
+/// The rest of a press that comes more than a second late is dropped, the window having gone on
+/// by itself meanwhile; a resize between doesn't take its place, and a fresh press answers.
+#[test]
+#[cfg(unix)]
+fn the_rest_of_a_press_that_comes_too_late_is_dropped() {
+    press_as_a_change_is_written(Some(Cut::Late));
+}
+
+/// Only what's cut inside a sequence waits, and only for a second: a paste that comes in pieces
+/// is taken whole however slow, as is a letter of two bytes, Esc acts at once, and what's typed after Alt+[ or Alt+] comes as
+/// it did.
+#[test]
+#[cfg(unix)]
+fn a_slow_paste_and_keys_that_look_unfinished_come_as_before() {
+    let dir = project();
+    let path = dir.path().join("typed.txt");
+    std::fs::write(&path, "").unwrap();
+    let mut screen = Screen::start(dir.path(), &["typed.txt"]);
+    screen.wait_for("typed.txt");
+    screen.wait_for("Ln 1");
+    let late = || std::thread::sleep(Duration::from_millis(1500));
+    screen.send(b"\x1b[200~one ");
+    late();
+    screen.send(b"two\x1b[201~");
+    screen.wait_for("one two");
+    screen.send(b"\x1b]");
+    late();
+    screen.send(b" three");
+    screen.wait_for("one two three");
+    // The first letter after Alt+[ ends a sequence, as it always has.
+    screen.send(b"\x1b[");
+    late();
+    screen.send(b"x four");
+    screen.wait_for("one two three four");
+    // A letter's own bytes, cut in two behind whole ones, are no sequence: it's typed text.
+    screen.send(b" caf\xc3");
+    late();
+    screen.send(b"\xa9!");
+    screen.wait_for("four caf\u{e9}!");
+    screen.send(b"\x13"); // Ctrl+S
+    let deadline = Instant::now() + WAIT;
+    while !std::fs::read_to_string(&path).is_ok_and(|text| text.contains("four caf\u{e9}!")) {
+        assert!(Instant::now() < deadline, "not saved whole");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    screen.send(b"\x06"); // Ctrl+F
+    screen.wait_for("Find");
+    let asked = Instant::now();
+    screen.send(b"\x1b");
+    screen.wait_gone("Find");
+    assert!(asked.elapsed() < Duration::from_secs(1), "Esc waited");
+}
+
+/// What's cut in two and ends more than a second late is dropped only where it could answer
+/// something: a key pressed or repeated, and a button going down. All else comes as it ends, by
+/// what it turns out to be: macOS and Linux each read with a source of their own, and this is
+/// both.
+#[test]
+#[cfg(unix)]
+fn only_a_late_press_is_dropped_of_all_that_comes_late() {
+    let dir = project();
+    let trace = dir.path().join("trace.txt");
+    let env = [("CELLIX_INPUT_TRACE", trace.as_path())];
+    let mut screen = Screen::start_with(dir.path(), &["hello.txt"], &env);
+    screen.wait_for("hello from a file");
+    let traced = || std::fs::read_to_string(&trace).unwrap_or_default();
+    let after = |from: usize, words: &str| {
+        let deadline = Instant::now() + WAIT;
+        while !traced()[from..].contains(words) {
+            let since = traced()[from..].to_string();
+            assert!(Instant::now() < deadline, "no {words:?}:\n{since}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let (dropped, given) = (false, true);
+    for (start, end, read, comes) in [
+        ("[1;2", "A", "Up Press", dropped),
+        ("[1;1:2", "A", "Up Repeat", dropped),
+        ("[1;1:3", "A", "Up Release", given),
+        ("[97;1", "u", "char Press", dropped),
+        ("[<0;50;15", "M", "mouse Down(Left)", dropped),
+        ("[<2;50;15", "M", "mouse Down(Right)", dropped),
+        ("[<0;50;15", "m", "mouse Up(Left)", given),
+        ("[<32;50;15", "M", "mouse Drag(Left)", given),
+        ("[<35;50;15", "M", "mouse Moved", given),
+        ("[<65;50;15", "M", "mouse ScrollDown", given),
+        ("[", "O", "focus lost", given),
+        ("[20", "0~x\x1b[201~", "paste of 1 chars", given),
+        // Last: back in front, Cellix asks the terminal its colour, and what comes while it
+        // waits for that is lost, which is another matter.
+        ("[", "I", "focus gained", given),
+    ] {
+        let from = traced().len();
+        // Behind something whole, so the read that takes it returns.
+        screen.send(format!("\x1b[<35;40;15M\x1b{start}").as_bytes());
+        after(from, "gives up on");
+        let from = traced().len();
+        // And a key after it, which comes whatever became of it.
+        screen.send(format!("{end}\x1b[6~").as_bytes());
+        after(from, "PageDown Press");
+        let came = traced()[from..].contains(read);
+        assert_eq!(came, comes, "{read}:\n{}", &traced()[from..]);
+    }
+    screen.close();
+    let _ = screen.wait_end();
+}
+
+/// Where a press is cut in two.
+#[cfg(unix)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cut {
+    /// All but the letter that ends it, in one write after a pointer's move, which is whole.
+    AfterAMove,
+    /// The same with no move before it.
+    BeforeItsEnd,
+    /// Its first byte alone, which is Esc.
+    AfterEsc,
+    /// As the first, and the rest comes more than a second later, after a resize.
+    Late,
+}
+
+#[cfg(unix)]
+fn press_as_a_change_is_written(cut: Option<Cut>) {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+    use tungstenite::Message;
+    let dir = project();
+    let home = dir.path().join("agents-home");
+    std::fs::create_dir(&home).unwrap();
+    let path = dir.path().join("wide.rs");
+    std::fs::write(&path, "fn main() {}\n").unwrap();
+    // More than a terminal holds unread: 64 KB on Linux, with each number in a colour.
+    let page = |tag: &str| {
+        let line = |n: usize| {
+            let numbers: String = (0..50).map(|m| format!("{}, ", (n + m) % 10)).collect();
+            format!(
+                "const {}_{n}: [u8; 50] = [{numbers}];\n",
+                tag.to_uppercase()
+            )
+        };
+        (0..120).map(line).collect::<String>()
+    };
+    let trace = dir.path().join("trace");
+    let env: [(&str, &Path); 3] = [
+        ("HOME", &home),
+        ("CLAUDE_CONFIG_DIR", Path::new("")),
+        ("CELLIX_INPUT_TRACE", &trace),
+    ];
+    // What came and went, in order, for a failure to show.
+    let traced = || {
+        let all = std::fs::read_to_string(&trace).unwrap_or_default();
+        let lines: Vec<&str> = all.lines().collect();
+        lines[lines.len().saturating_sub(60)..].join("\n")
+    };
+    let said = (Colour::default(), Answers::default());
+    let mut screen = Screen::start_at(dir.path(), &["wide.rs"], &env, said, (240, 110));
+    screen.wait_for("fn main");
+    let mut agent = ide_of(&home);
+    let (reply, replies) = std::sync::mpsc::channel();
+    let ask = |id: u32, text: &str| {
+        let call = serde_json::json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {"name": "openDiff", "arguments": {
+                "old_file_path": path, "new_file_path": path, "new_file_contents": text,
+                "tab_name": "a"}}});
+        Message::text(call.to_string())
+    };
+    agent.send(ask(1, &page("first"))).unwrap();
+    screen.wait_for("FIRST_9");
+    screen.wait_for("[Accept]");
+    std::thread::sleep(Duration::from_secs(1));
+    // The title's own, which answers at once: a hunk's waits to have stood a moment.
+    let press_on_accept = |screen: &Screen| {
+        let parser = screen.parser.lock().unwrap();
+        let shown = parser.screen();
+        let at = |row: u16, column: u16| {
+            (column..column + 8)
+                .filter_map(|x| shown.cell(row, x))
+                .map(vt100::Cell::contents)
+                .collect::<String>()
+        };
+        let (x, y) = (0..110)
+            .flat_map(|row| (0..232).map(move |column| (column, row)))
+            .find(|&(column, row)| at(row, column) == "[Accept]")
+            .expect("the title's Accept");
+        format!("\x1b[<0;{0};{1}M\x1b[<0;{0};{1}m", x + 3, y + 1)
+    };
+    let press = press_on_accept(&screen);
+    let (first, rest) = press.split_at(match cut {
+        None => press.len(),
+        Some(Cut::AfterEsc) => 1,
+        Some(_) => press.find('M').unwrap(),
+    });
+    let first = match cut {
+        Some(Cut::AfterAMove | Cut::Late) => format!("\x1b[<35;120;60M{first}"),
+        _ => first.to_string(),
+    };
+    // The terminal stops reading, the next change comes, and its write waits.
+    let gate = screen.gate.clone();
+    let shut = gate.lock().unwrap();
+    agent.send(ask(2, &page("second"))).unwrap();
+    std::thread::spawn(move || {
+        while let Ok(Message::Text(text)) = agent.read() {
+            let said: serde_json::Value = serde_json::from_str(&text).unwrap();
+            let _ = reply.send((said["id"].as_u64(), text.to_string()));
+        }
+    });
+    // No more room for a second: the change is being written, and waits.
+    let name = (screen.pty.as_ref().unwrap().master.tty_name()).expect("the terminal's name");
+    let terminal = std::fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NOCTTY)
+        .open(name)
+        .unwrap();
+    let full = || {
+        let mut look = libc::pollfd {
+            fd: terminal.as_raw_fd(),
+            events: libc::POLLOUT,
+            revents: 0,
+        };
+        // SAFETY: one descriptor, open, in a struct that outlives the call, and no waiting.
+        unsafe { libc::poll(&raw mut look, 1, 0) == 0 }
+    };
+    let deadline = Instant::now() + WAIT;
+    let mut since = None;
+    while since.is_none_or(|at: Instant| at.elapsed() < Duration::from_secs(1)) {
+        since = full().then(|| since.unwrap_or_else(Instant::now));
+        assert!(Instant::now() < deadline, "the terminal never filled");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    screen.send(first.as_bytes());
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(
+        !screen.contents().contains("SECOND_"),
+        "still being written"
+    );
+    drop(shut);
+    screen.wait_for("SECOND_9");
+    if cut == Some(Cut::Late) {
+        // The window gives up on it with nothing more coming in, and acknowledges what it shows.
+        let deadline = Instant::now() + WAIT;
+        while !(traced().split_once("gives up on"))
+            .is_some_and(|(_, after)| after.contains("window sends Ack"))
+        {
+            assert!(Instant::now() < deadline, "held for good:\n{}", traced());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // It slept meanwhile rather than ask over and over.
+        let turns = traced().matches("more for an input's end").count();
+        assert!((1..200).contains(&turns), "{turns} turns in a second");
+        screen.resize((236, 110));
+        std::thread::sleep(Duration::from_millis(500));
+    } else {
+        // Past the look that comes after the write, and well within the second.
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let mut rest = rest;
+    if cut == Some(Cut::Late) {
+        // Its end alone gives nothing, and the window goes on without waiting for more.
+        let (end, release) = rest.split_at(1);
+        screen.send(end.as_bytes());
+        std::thread::sleep(Duration::from_millis(300));
+        let drawn = || traced().matches("window presented").count();
+        let (before, deadline) = (drawn(), Instant::now() + WAIT);
+        while drawn() == before {
+            assert!(Instant::now() < deadline, "stands still:\n{}", traced());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        rest = release;
+    }
+    if !rest.is_empty() {
+        screen.send(rest.as_bytes());
+    }
+    let second = |wait: Duration| {
+        let until = Instant::now() + wait;
+        while let Ok((id, text)) =
+            replies.recv_timeout(until.saturating_duration_since(Instant::now()))
+        {
+            if id == Some(2) {
+                return Some(text);
+            }
+        }
+        None
+    };
+    let answered = second(Duration::from_secs(2));
+    assert!(answered.is_none(), "accepted unseen:\n{}", traced());
+    if cut == Some(Cut::AfterEsc) {
+        // Esc was a key, and the rest were letters.
+        return;
+    }
+    let shown = screen.contents();
+    let refused = shown.contains("was replaced");
+    assert_eq!(refused, cut != Some(Cut::Late), "{shown}\n{}", traced());
+    let press = press_on_accept(&screen);
+    screen.send(press.as_bytes());
+    let answered = second(WAIT).unwrap_or_else(|| panic!("no answer:\n{}", screen.contents()));
+    assert!(answered.contains("FILE_SAVED"), "{answered}");
+}
+
 /// Ghostty and xterm keep a Shift+click for their own selection unless the program asks for
 /// it with XTSHIFTESCAPE, so Cellix asks as it starts and hands it back as it ends; a
 /// Shift+click on a page then selects from the click before it, with the buttons for a
@@ -2069,6 +2431,7 @@ fn pty_follows_a_resize() {
         (input, raw.clone()),
         (Colour::default(), Answers::default()),
         Raw::default(),
+        Gate::default(),
     );
     let wait = |text: &str| {
         let deadline = Instant::now() + WAIT;
@@ -2143,6 +2506,82 @@ fn wait_blocks_until_closed() {
     screen.wait_exit();
     let text = std::fs::read_to_string(plan).unwrap();
     assert!(text.ends_with("- Line 1: nice\n"), "{text}");
+}
+
+/// Comments on a page that's read only can't go back in it, so they're said where Cellix ends,
+/// on the screen it leaves, and it ends as a failure (#208).
+#[test]
+fn a_waited_read_only_pages_comments_are_said_as_cellix_ends() {
+    let dir = project();
+    let folder = dir.path().join(".cellix/transcripts");
+    std::fs::create_dir_all(&folder).unwrap();
+    let page = folder.join("claude-1.md");
+    std::fs::write(&page, "# Chat\nstep\n").unwrap();
+    let mut screen = Screen::start(dir.path(), &["--wait", ".cellix/transcripts/claude-1.md"]);
+    screen.wait_for("step");
+    screen.send(b"\x1bc"); // Alt+C on line 1
+    screen.wait_for("Comment on line 1");
+    screen.send(b"nice\r");
+    screen.wait_for("\u{25c6}");
+    screen.send(b"\x11");
+    screen.wait_for("- Line 1: nice");
+    assert!(!screen.wait_end().success());
+    assert_eq!(std::fs::read_to_string(&page).unwrap(), "# Chat\nstep\n");
+}
+
+/// A file outside the folder Cellix was started in gets its comments too, as a prompt an agent
+/// keeps in /tmp does, and one of the project's own by the same name isn't touched: they were
+/// kept under the bare name, looked for under the whole path and lost, with nothing said.
+#[test]
+fn a_waited_file_outside_the_project_gets_its_comments() {
+    for same_name_here in [false, true] {
+        let (dir, other) = (project(), project());
+        let (plan, ours) = (other.path().join("plan.md"), dir.path().join("plan.md"));
+        std::fs::write(&plan, "# Plan\nstep\n").unwrap();
+        if same_name_here {
+            std::fs::write(&ours, "# Ours\n").unwrap();
+        }
+        let mut screen = Screen::start(dir.path(), &["--wait", plan.to_str().unwrap()]);
+        screen.wait_for("step");
+        screen.send(b"\x1bc"); // Alt+C on line 1
+        screen.wait_for("Comment on line 1");
+        screen.send(b"nice\r");
+        screen.wait_for("\u{25c6}");
+        screen.send(b"\x11");
+        assert!(screen.wait_end().success());
+        let text = std::fs::read_to_string(&plan).unwrap();
+        assert!(
+            text.starts_with("# Plan\nstep\n") && text.contains("nice"),
+            "{text}"
+        );
+        if same_name_here {
+            assert_eq!(std::fs::read_to_string(&ours).unwrap(), "# Ours\n");
+        }
+    }
+}
+
+/// Comments that can't be written into the file another program waits on are said where Cellix
+/// ends, with why, and it ends as a failure: they were lost, and nothing said so (#308).
+#[test]
+fn a_waited_files_comments_that_cant_be_written_are_said() {
+    for outside in [false, true] {
+        let (dir, other) = (project(), project());
+        let folder = if outside { &other } else { &dir };
+        let plan = folder.path().join("plan.md");
+        std::fs::write(&plan, "# Plan\nstep\n").unwrap();
+        let mut screen = Screen::start(dir.path(), &["--wait", plan.to_str().unwrap()]);
+        screen.wait_for("step");
+        screen.send(b"\x1bc"); // Alt+C on line 1
+        screen.wait_for("Comment on line 1");
+        screen.send(b"nice\r");
+        screen.wait_for("\u{25c6}");
+        std::fs::remove_file(&plan).unwrap();
+        screen.send(b"\x11");
+        screen.wait_for("plan.md couldn't be written");
+        screen.wait_for("- Line 1: nice");
+        assert!(!screen.wait_end().success());
+        assert!(!plan.exists());
+    }
 }
 
 /// Windows has no hang-up signal.
@@ -11384,6 +11823,86 @@ fn pty_an_acp_agent_is_started_asked_and_allowed_in_its_tab() {
     assert!(screen.contents().contains("Edit notes.txt"));
     // The editor took the agent's write in, as it takes any agent's.
     screen.wait_for("edited by the fake agent");
+    screen.close();
+    let _ = screen.wait_end();
+}
+
+/// The terminal's word that it went behind another window, cut in two and more than a second
+/// late, still counts: a card that comes meanwhile hasn't been seen, so the press that brings
+/// the window back doesn't allow it, however long it stood (codex-review on a262b2b98, 2).
+#[test]
+#[cfg(unix)]
+fn a_card_that_came_behind_isnt_allowed_by_the_press_that_comes_back() {
+    let dir = project();
+    let file = dir.path().join("notes.txt");
+    std::fs::write(&file, "remember the milk\n").unwrap();
+    std::fs::write(dir.path().join("fake_acp_plan.json"), r#"{"after": 4}"#).unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join(".config");
+    std::fs::create_dir_all(config.join("cellix")).unwrap();
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_acp.py");
+    let settings = serde_json::json!({"agents": [{
+        "name": "Fake ACP",
+        "command": format!("python3 -I {fake}"),
+        "like": "acp",
+    }]});
+    std::fs::write(config.join("cellix/settings.json"), settings.to_string()).unwrap();
+    let trace = home.path().join("trace.txt");
+    let env = [
+        ("HOME", home.path()),
+        ("XDG_CONFIG_HOME", config.as_path()),
+        ("CELLIX_INPUT_TRACE", trace.as_path()),
+    ];
+    let _stop = StopServer::new(dir.path(), &env);
+    let mut screen = Screen::start_with(dir.path(), &["notes.txt"], &env);
+    screen.wait_for("remember the milk");
+    screen.send(b"\x0a"); // Ctrl+J, a terminal in the side pane, with its + after the tab
+    let deadline = Instant::now() + WAIT;
+    let top = |screen: &Screen| screen.contents().lines().next().unwrap_or("").to_string();
+    while !top(&screen).contains(" + ") {
+        assert!(Instant::now() < deadline, "no +: {}", screen.contents());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let line = top(&screen);
+    let column = line[..line.rfind(" + ").unwrap()].chars().count() + 2;
+    screen.send(format!("\x1b[<0;{column};1M\x1b[<0;{column};1m").as_bytes());
+    click_on(&mut screen, "Fake ACP");
+    screen.wait_for("Enter to send");
+    screen.send(b"please edit the notes\r");
+    std::thread::sleep(READ);
+    // It goes behind, half said, and the rest late. Then the agent asks.
+    screen.send(b"\x1b[<35;40;15M\x1b[");
+    let deadline = Instant::now() + WAIT;
+    while !std::fs::read_to_string(&trace).is_ok_and(|t| t.contains("gives up on")) {
+        assert!(Instant::now() < deadline, "never gave up on it");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    screen.send(b"O");
+    assert!(
+        !screen.contents().contains("asks to edit a file"),
+        "too early"
+    );
+    screen.wait_for("asks to edit a file");
+    std::thread::sleep(READ * 5);
+    let allow = |screen: &Screen| {
+        let contents = screen.contents();
+        let (row, line) = (contents.lines().enumerate())
+            .find(|(_, line)| line.contains("Deny"))
+            .unwrap_or_else(|| panic!("no Deny:\n{contents}"));
+        let column = line[..line.rfind("Allow").unwrap()].chars().count() + 2;
+        format!("\x1b[<0;{column};{0}M\x1b[<0;{column};{0}m", row + 1)
+    };
+    let press = allow(&screen);
+    screen.send(format!("\x1b[I{press}").as_bytes());
+    std::thread::sleep(READ * 3);
+    let notes = || std::fs::read_to_string(&file).unwrap();
+    let shown = screen.contents();
+    assert_eq!(notes(), "remember the milk\n", "allowed unseen:\n{shown}");
+    assert!(!shown.contains("Done."), "allowed unseen:\n{shown}");
+    // In front and read, it's allowed.
+    let press = allow(&screen);
+    screen.send(press.as_bytes());
+    screen.wait_for("Done.");
     screen.close();
     let _ = screen.wait_end();
 }

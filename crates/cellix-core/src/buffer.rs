@@ -256,6 +256,9 @@ pub struct Buffer {
     /// Shown, never changed: edits do nothing, as on a copy of an agent's transcript. It can
     /// still be read again from disk.
     pub read_only: bool,
+    /// Holds none of the file's contents, as the tab of a PDF doesn't: never written, whoever
+    /// asks. Set as it's made, and never unset.
+    stands_in: bool,
 }
 
 /// A hash of a file's bytes, to tell later whether it still holds them: FNV-1a, as unsaved
@@ -331,6 +334,16 @@ impl Buffer {
             }
         }
         Ok(true)
+    }
+
+    /// An empty buffer for a file shown some other way than as text, so its tab works as any
+    /// file's does.
+    pub fn stand_in(path: &Path) -> io::Result<Self> {
+        Ok(Self {
+            read_only: true,
+            stands_in: true,
+            ..Self::open_as(path, "")?
+        })
     }
 
     /// Opens a file through something that reads it into other text, like a notebook.
@@ -441,10 +454,31 @@ impl Buffer {
         self.seen.or(self.disk)
     }
 
+    /// Whether this buffer may be written to its file at all, or why not: one that stands in
+    /// for the file holds none of it, and a read-only one is never changed from here.
+    pub fn writable(&self) -> io::Result<()> {
+        if self.stands_in {
+            return Err(io::Error::other(
+                "it isn't open as text, so it's never written",
+            ));
+        }
+        if self.read_only {
+            return Err(io::Error::other("it's read only here"));
+        }
+        Ok(())
+    }
+
+    /// Whether this holds none of its file's contents (`stand_in`).
+    pub fn stands_in(&self) -> bool {
+        self.stands_in
+    }
+
     fn write(&mut self, text: &str, known: Option<OnDisk>) -> io::Result<()> {
         if self.incomplete() {
             return Err(io::Error::other("The file hasn't finished loading"));
         }
+        // Here, where every save comes, and not left to those that ask for one.
+        self.writable()?;
         let path = self
             .path
             .as_ref()

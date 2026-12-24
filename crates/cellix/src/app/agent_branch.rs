@@ -143,7 +143,7 @@ impl App {
     pub(super) fn review_worktree(&mut self, path: PathBuf) {
         match agent_branch::record_at(self.workspace.root(), &path) {
             Some(record) => self.show_branch_work(record, None),
-            None => self.review = Some(self.new_review(path)),
+            None => self.show_review(self.new_review(path)),
         }
     }
 
@@ -172,7 +172,7 @@ impl App {
         review.list_width.set(self.sidebar_width() - 1);
         review.measure = Some(self.view.measure.clone());
         self.settings_page = None;
-        self.review = Some(review);
+        self.show_review(review);
     }
 
     /// The agent's work Review shows, if it shows one.
@@ -233,15 +233,14 @@ impl App {
                 (seen, with)
             }
         };
-        let leave: Vec<String> = match with {
-            true => Vec::new(),
-            false => (seen.outside.iter()).map(|o| o.name.clone()).collect(),
-        };
+        let left_out = if with { &[][..] } else { &seen.outside[..] };
+        let leave: Vec<PathBuf> = left_out.iter().map(|o| o.path.clone()).collect();
+        let named_out: Vec<String> = left_out.iter().map(|o| o.name.clone()).collect();
         let message = format!("{}'s work in its worktree", record.agent);
         match agent_branch::merge(&root, &record, &message, through, &leave) {
             Merged::Done(into) => {
-                self.review = Some(self.new_review(root));
-                let left = match leave.as_slice() {
+                self.show_review(self.new_review(root));
+                let left = match named_out.as_slice() {
                     [] => String::new(),
                     names => format!(", leaving {} in its worktree", named(names)),
                 };
@@ -274,7 +273,7 @@ impl App {
                 if !self.source_showing() {
                     self.run_here(Command::ShowSourceControl);
                 }
-                self.review = None;
+                self.leave_review(super::Until::Page);
                 if let Some(first) = files.first() {
                     let _ = self.open(&root.join(first));
                 }
@@ -407,7 +406,7 @@ impl App {
                 "Nothing discarded from {}'s worktree: {why}. Look again, then Discard",
                 record.agent
             ));
-            self.review = Some(self.new_review(root));
+            self.show_review(self.new_review(root));
             return;
         }
         let running = self.running_in(&record.path);
@@ -428,7 +427,7 @@ impl App {
                      Discard",
                     and_list(names.iter().map(String::as_str))
                 ));
-                self.review = Some(self.new_review(root));
+                self.show_review(self.new_review(root));
                 return;
             }
         }
@@ -439,7 +438,7 @@ impl App {
             Ok(()) => {
                 store.agents.remove(at);
                 let _ = agent_branch::save(&root, &store);
-                self.review = Some(self.new_review(root.clone()));
+                self.show_review(self.new_review(root.clone()));
                 self.agents.list_worktrees(&root);
                 self.say(format!(
                     "Discarded {}'s worktree and its branch {}",

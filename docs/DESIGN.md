@@ -1449,7 +1449,9 @@ A standalone PDF opens as a document tab of the main editor, as Markdown and TeX
 decision, 28 November 2026, built the same day). The tab shows the reader with its own page, zoom
 and scroll; reopening the file brings that tab forward; two papers have a tab each, their pages and
 annotations independent; closing, reopening and restoring a workspace follow any file. The tab's
-buffer is an empty read-only stand-in, never read or saved, and its status bar says its page ("PDF
+buffer is an empty read-only stand-in, never read, and refused where every save is written
+(`Buffer::write`), whoever asks for one; an ACP agent's read or write of it is refused too, and
+Replace All leaves every PDF; its status bar says its page ("PDF
 Page n of m") rather than a text buffer's counts. The reader stays read-only, its notes and comments
 outside the PDF. The side pane shows a PDF only when a build or an explicit Preview asks for one,
 with SyncTeX to its source, not as a second way a PDF file opens. Ask, Document Notes and a jump
@@ -5326,7 +5328,8 @@ or why it couldn't. The file comes out from behind Review, a maximized pane or t
 drawer, as it does for Claude Code's IDE `openFile`.
 Comments reach an agent through `cellix comments [--take]` as JSON. With `--wait` they are
 also appended to the file as a "Review comments" section, because `$VISUAL` only returns
-the file. `cellix comments` lists the review's comments on code alone; `cellix comments
+the file. `--wait` hands back
+text files only: a PDF, a notebook, a picture or a file that isn't UTF-8 among them is refused before anything opens. `cellix comments` lists the review's comments on code alone; `cellix comments
 --waiting` lists everything an agent hasn't had, a document's comments and kept suggestions
 too, and takes nothing, so the prompt hook still hands each over once. The Claude Code mod
 counts "N comments waiting", and /cellix-send and Send start a turn, by `--waiting` (falling
@@ -6178,11 +6181,11 @@ them again, decoded for the new one. The server refuses a root that isn't a trac
 | `cellix-doc` | Typeset math, PDF pages, HTML and LaTeX export, table editing |
 | `cellix-review` | Plans, diffs, comments, threads |
 | `cellix-agent` | Socket, hooks, IDE server |
-| `cellix-crossterm` | crossterm 0.29.0 with one fix, carried until upstream has it (below) |
+| `cellix-crossterm` | crossterm 0.29.0 with one fix and one question added, carried until upstream has them (below) |
 | `cellix` | Binary and app views |
 
 **We carry a fork of crossterm.** `cellix-crossterm` is crossterm 0.29.0 under another name;
-`cellix` depends on it as `crossterm`, so no code names it. Its only change is to the input
+`cellix` depends on it as `crossterm`, so no code names it. Its first change is to the input
 source macOS uses (`src/event/source/unix/mio.rs`, marked at each change; `NOTICE` says what and
 why): that source returned a Resize as soon as it saw SIGWINCH, and dropped the tty's readiness
 that came in the same batch. kqueue's readiness is edge-triggered, so keys typed just after a
@@ -6191,7 +6194,12 @@ while the loop spun on a stdin its own `poll()` saw readable. Now every token of
 taken before an event is returned. It's a crate of the workspace rather than a `[patch]`,
 because crates.io installs ignore `[patch]` and are one of the ways Cellix is installed, and it
 is published with the other crates at Cellix's version. Linux already reads through crossterm's
-`use-dev-tty` source, which polls and has no edge to lose. When crossterm releases the fix,
+`use-dev-tty` source, which polls and has no edge to lose. Its second is a question to both Unix
+sources, `event::partial`: whether part of a sequence has been read, of which `poll` says
+nothing. A frame isn't acknowledged while a key or a press has begun and not ended, for a second
+at most; a key pressed or a button going down that ends later is dropped by the parser
+(`event::expire_partial`), as nobody can say which screen it was for; anything else comes, such as
+the word that the window went behind another. A paste, or a letter of several bytes, is neither waited for nor dropped. When crossterm has both,
 `cellix` goes back to it and the crate is deleted.
 
 ## Clients draw the workspace (#115)

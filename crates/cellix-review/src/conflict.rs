@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::git::git;
+use crate::git::{git, git_bytes, path_of, path_said};
 
 /// One conflict in a file. Lines count from 0 and name the marker lines themselves.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -170,7 +170,7 @@ pub struct Underway {
 }
 
 fn git_path(root: &Path, name: &str) -> Option<PathBuf> {
-    let path = PathBuf::from(git(root, &["rev-parse", "--git-path", name])?.trim());
+    let path = path_said(root, &["rev-parse", "--git-path", name])?;
     Some(if path.is_absolute() {
         path
     } else {
@@ -205,8 +205,10 @@ pub fn is_underway(root: &Path) -> Option<bool> {
     for mark in marks {
         args.extend(["--git-path", mark]);
     }
-    let paths = git(root, &args)?;
-    Some(paths.lines().any(|line| root.join(line.trim()).exists()))
+    let paths = git_bytes(root, &args)?;
+    let there = |line| path_of(line).is_some_and(|path| root.join(path).exists());
+    let mut lines = paths.split(|b| *b == b'\n').filter(|line| !line.is_empty());
+    Some(lines.any(there))
 }
 
 /// The merge, rebase, cherry-pick or revert waiting to be finished, if there is one.

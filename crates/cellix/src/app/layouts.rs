@@ -727,7 +727,7 @@ impl App {
         }
     }
 
-    pub(super) fn draw_groups(&self, grid: &mut Grid) -> bool {
+    pub(super) fn draw_groups(&self, grid: &mut Grid, record: crate::rows_shown::Record) -> bool {
         let groups = self.group_rects();
         if groups.is_empty() {
             return false;
@@ -743,7 +743,7 @@ impl App {
             let screen = self.program_rect(r);
             if let Some(i) = shown {
                 if self.dock.active == Some(i) {
-                    self.draw_pane_view(grid, (r, screen, screen));
+                    self.draw_pane_view(grid, (r, screen, screen), record);
                 } else {
                     let from = grid.painted_so_far();
                     self.draw_program(
@@ -1402,8 +1402,6 @@ impl App {
         } else {
             format!("{prefix}{name}{suffix}")
         };
-        grid.label_at(f32::from(title), title, 0, "AGENTS", strong, start, 85);
-        grid.label_at(start as f32, start, 0, &said, dim, text_end, 89);
         // The names, their marks with them, stand on one line, raised so the file's, tails and all, stands in the
         // middle of its chip in whatever pixels it's drawn with: Desktop's and a terminal's.
         let rise = if grid.roomy {
@@ -1411,6 +1409,23 @@ impl App {
         } else {
             0.0
         };
+        // Those on the left stand on that line too, each of its own size.
+        let onto = |size: u8| {
+            if grid.roomy {
+                let measure = self.view.measure.as_ref();
+                rise + crate::measures::rise_to(91, measure)
+                    - crate::measures::rise_to(size, measure)
+            } else {
+                0.0
+            }
+        };
+        let (first, then) = (onto(85), onto(89));
+        let from = grid.painted_so_far();
+        grid.label_at(f32::from(title), title, 0, "AGENTS", strong, start, 85);
+        grid.lift_since(from, first);
+        let from = grid.painted_so_far();
+        grid.label_at(start as f32, start, 0, &said, dim, text_end, 89);
+        grid.lift_since(from, then);
         for (cell, action) in buttons {
             match action {
                 HeaderAction::Files => {
@@ -1501,7 +1516,7 @@ impl App {
         }
         self.select_layout(1);
         self.dock.focused = false;
-        self.review = None;
+        self.leave_review(super::Until::Asked);
         if matches!(action, HeaderAction::Files) {
             self.show_explorer();
             self.view.show_sidebar = true;
@@ -2107,6 +2122,71 @@ fn the_headers_chips_hold_their_ink_in_the_middle_in_every_measure() {
             );
         }
         assert_eq!(seen, 2, "the file and the count at {wide}x{tall}");
+    }
+}
+
+/// The header's words on the left stand on the line of Files and Changes on the right, by the
+/// feet of their first letters as drawn, in Desktop's pixels and in terminals': raised for their
+/// chip, those stood 1 px higher (found in 0.41's scenes).
+#[cfg(all(test, unix))]
+#[test]
+fn the_headers_words_stand_on_one_line_in_every_measure() {
+    use cellix_render::{FontMeasure, Rasterizer, SoftwareRasterizer, UNIT};
+    for (wide, tall, set, desktop) in [
+        (16, 50, 36, true),
+        (17, 50, 36, false),
+        (19, 56, 40, false),
+        (17, 54, 36, false),
+    ] {
+        let mut app = agents_at(150, 44);
+        app.set_measure(std::rc::Rc::new(
+            FontMeasure::new(wide, tall).with_type_row(set),
+        ));
+        app.view.direct_desktop = desktop;
+        app.run(Command::Layout(2));
+        let mut grid = Grid::new(150, 44, app.background());
+        grid.roomy = true;
+        app.draw_agents_header(&mut grid);
+        let image = (SoftwareRasterizer::new(wide, tall).unwrap())
+            .with_type_row(set)
+            .row(&grid, 0);
+        let mut feet = Vec::new();
+        for paint in grid.paint_on_row(0) {
+            let Paint::Text { text, x, color, .. } = paint else {
+                continue;
+            };
+            if !["AGENTS", "layout", "Files", "Changes"]
+                .iter()
+                .any(|word| text.starts_with(word))
+            {
+                continue;
+            }
+            let left = (*x as f32 * wide as f32 / UNIT as f32) as usize;
+            let pixel = |x: usize, y: usize| {
+                let i = (y * image.width + x) * 3;
+                [image.rgb[i], image.rgb[i + 1], image.rgb[i + 2]]
+            };
+            let far = |a: [u8; 3], b: [u8; 3]| -> i32 {
+                (a.iter().zip(b))
+                    .map(|(a, b)| i32::from(a.abs_diff(b)))
+                    .sum()
+            };
+            let under = pixel(left.saturating_sub(4), image.height / 2);
+            let ink = [color.0, color.1, color.2];
+            // Its first letter, which has no tail.
+            let foot = (0..image.height)
+                .rev()
+                .find(|y| {
+                    (left..left + wide / 2).any(|x| far(pixel(x, *y), under) * 2 > far(ink, under))
+                })
+                .expect("its first letter is drawn");
+            feet.push((text.clone(), foot));
+        }
+        assert_eq!(feet.len(), 4, "{feet:?} at {wide}x{tall}");
+        assert!(
+            feet.iter().all(|(_, foot)| *foot == feet[0].1),
+            "{feet:?} at {wide}x{tall}"
+        );
     }
 }
 

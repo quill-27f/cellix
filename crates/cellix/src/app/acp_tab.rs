@@ -245,6 +245,12 @@ impl App {
                 line,
                 limit,
             } => {
+                if let Some(why) = self.acp_not_text(&path) {
+                    if let Some(tab) = self.dock.sessions[index].acp.as_mut() {
+                        tab.acp.session.reply(id, Err(why));
+                    }
+                    return;
+                }
                 // The file is read once, before the agent is given anything: what it's given
                 // where the file isn't open, and what Cellix keeps of the disk either way, so a
                 // save after this is one it hasn't seen, and its write is refused.
@@ -278,7 +284,9 @@ impl App {
                     .acp
                     .as_ref()
                     .map_or(0, |t| t.acp.session.entries.len());
-                let refused = (self.acp_typed_since(index, &path))
+                let refused = (self.acp_not_text(&path))
+                    .or_else(|| self.acp_read_only(&path))
+                    .or_else(|| self.acp_typed_since(index, &path))
                     .or_else(|| self.acp_changed_since(index, &path));
                 if let Some(why) = refused {
                     if let Some(tab) = self.dock.sessions[index].acp.as_mut() {
@@ -316,6 +324,34 @@ impl App {
         if let Some(tab) = self.dock.sessions[index].acp.as_mut() {
             tab.acp.session.reply(reply.0, reply.1);
         }
+    }
+
+    /// Why no agent may read or write `path` as text: it's open here as something else, a PDF in
+    /// a tab or a PDF or picture in the side pane. The tab holds none of it, and an agent given
+    /// that as its text wrote the file back empty (#208).
+    fn acp_not_text(&self, path: &Path) -> Option<String> {
+        let shown = self.dock.pdf.as_ref();
+        let tab = (self.editors.iter())
+            .filter(|e| e.buffer.stands_in())
+            .filter_map(|e| e.buffer.path());
+        tab.chain(shown.map(|view| view.path.as_path()))
+            .any(|p| same_file(p, path) || cellix_core::one_file(p, path))
+            .then(|| format!("{} isn't text", self.acp_name(path)))
+    }
+
+    /// Why no agent may write `path`: the page open here is read only.
+    fn acp_read_only(&self, path: &Path) -> Option<String> {
+        (self.editors.iter())
+            .filter(|e| e.buffer.read_only)
+            .filter_map(|e| e.buffer.path())
+            .any(|p| same_file(p, path) || cellix_core::one_file(p, path))
+            .then(|| format!("{} is read only in Cellix", self.acp_name(path)))
+    }
+
+    /// `path` as an agent is told of it: from the project's root.
+    fn acp_name(&self, path: &Path) -> String {
+        let name = path.strip_prefix(self.workspace.root()).unwrap_or(path);
+        name.display().to_string()
     }
 
     /// Keeps `path` as the agent in tab `index` now knows it on disk.
@@ -965,7 +1001,13 @@ impl App {
     }
 
     /// Draws the ACP agent's tab `index` in its body, `screen`.
-    pub(super) fn draw_acp(&self, grid: &mut Grid, screen: Rect, index: usize) {
+    pub(super) fn draw_acp(
+        &self,
+        grid: &mut Grid,
+        screen: Rect,
+        index: usize,
+        record: crate::rows_shown::Record,
+    ) {
         let Some(session) = self.dock.sessions.get(index) else {
             return;
         };
@@ -982,8 +1024,8 @@ impl App {
         if let Some(card) = places.card {
             let laid = self.acp_asking_laid(tab, card.w, places.card_rows);
             // Rows read since the last frame are read before this one says what's left.
-            {
-                let draws = self.view.draws.borrow();
+            if let Some(record) = record {
+                let draws = record.draws();
                 let look = (self.clock.now(), self.dialog_arm);
                 // Mid-draw: this draw's own rows aren't in yet, and take none away.
                 let drawing = draws.number();
@@ -1026,7 +1068,7 @@ impl App {
             });
         }
         if let Some(drawn) = drawn_card {
-            self.record_card(grid, session, tab, drawn);
+            self.record_card(grid, (session, tab), drawn, record);
         }
     }
 
@@ -1037,15 +1079,18 @@ impl App {
     fn record_card(
         &self,
         grid: &mut Grid,
-        session: &Session,
-        tab: &acp::Tab,
+        (session, tab): (&Session, &acp::Tab),
         (card, laid, words_whole, reading): (
             Rect,
             Option<AskLaid>,
             bool,
             Option<super::team::Reading>,
         ),
+        record: crate::rows_shown::Record,
     ) {
+        let Some(record) = record else {
+            return;
+        };
         // Which request it asks, for its buttons to answer that one or none (0.39.2).
         let Some(ask) = &tab.acp.session.ask else {
             return;
@@ -1059,9 +1104,8 @@ impl App {
             .collect();
         let y = card.bottom().saturating_sub(2);
         let nudge = self.card_button_nudge();
-        let draws = self.view.draws.borrow();
         (self.view.ask_shown.borrow_mut()).drew(
-            &draws,
+            record,
             grid,
             (card, &what, words_whole),
             (y, nudge, shown),
@@ -2081,7 +2125,7 @@ impl App {
                 let _ = editor.reload();
             }
         }
-        if let Some(review) = &mut self.review {
+        if let Some(review) = self.review.as_mut() {
             review.refresh();
         }
         self.say("Discarded the agent’s edit");
@@ -2269,6 +2313,7 @@ impl App {
                         self.say(super::team::CARD_CHANGED);
                     }
                     CardPress::JustMoved => self.say(super::team::CARD_JUST_CAME),
+                    CardPress::Moved => self.say(super::MOVED),
                     CardPress::Hidden => self.say(super::team::CARD_HIDDEN),
                     CardPress::Changed(_) | CardPress::Missed => {}
                 }

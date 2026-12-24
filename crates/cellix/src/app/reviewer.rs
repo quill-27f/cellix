@@ -64,7 +64,7 @@ impl App {
     /// its button, or from the top of Review where it has no list.
     pub(super) fn review_with_menu(&mut self) {
         if self.review.is_none() {
-            self.review = Some(self.new_review(self.workspace.root().to_path_buf()));
+            self.show_review(self.new_review(self.workspace.root().to_path_buf()));
         }
         let area = self.main_area();
         let at = self.review.as_ref().and_then(|r| r.review_with_at(area));
@@ -197,9 +197,9 @@ impl App {
     /// Review on the oldest turn that waits for the person, from the palette or the +'s offer.
     pub(super) fn review_waiting(&mut self) {
         if self.review.is_none() {
-            self.review = Some(self.new_review(self.workspace.root().to_path_buf()));
+            self.show_review(self.new_review(self.workspace.root().to_path_buf()));
         }
-        if let Some(review) = &mut self.review {
+        if let Some(review) = self.review.as_mut() {
             review.refresh();
         }
         if self.review.as_ref().is_some_and(|r| r.waiting.is_empty()) {
@@ -456,7 +456,7 @@ mod tests {
     #[test]
     fn review_with_lists_what_it_starts_and_sets_up_more() {
         let (dir, _aside, mut app, _file) = project();
-        app.review = Some(app.new_review(dir.path().to_path_buf()));
+        app.show_review(app.new_review(dir.path().to_path_buf()));
         settle(&mut app);
         let at = place_of(&screen(&app), "Review with");
         press(&mut app, at);
@@ -478,7 +478,7 @@ mod tests {
     #[test]
     fn an_agent_reviews_the_changes_and_what_it_finds_shows_in_review() {
         let (dir, _aside, mut app, file) = project();
-        app.review = Some(app.new_review(dir.path().to_path_buf()));
+        app.show_review(app.new_review(dir.path().to_path_buf()));
         settle(&mut app);
 
         // Review's list has Review with…, which drops a menu of the agents.
@@ -649,7 +649,7 @@ mod tests {
         )
         .unwrap();
 
-        app.review = Some(app.new_review(root.to_path_buf()));
+        app.show_review(app.new_review(root.to_path_buf()));
         settle(&mut app);
         let grid = screen(&app);
         let (_, heading) = place_of(&grid, "TO REVIEW");
@@ -721,7 +721,7 @@ mod tests {
         fs::write(root.join("shared.rs"), "fn one() {}\nfn two() {}\n").unwrap();
         fs::write(root.join("limits.rs"), "fn limit() {}\n").unwrap();
 
-        app.review = Some(app.new_review(root.to_path_buf()));
+        app.show_review(app.new_review(root.to_path_buf()));
         settle(&mut app);
         let grid = screen(&app);
         // The groups are sub-headings under CHANGES, a column in from the files; the shared one
@@ -779,7 +779,7 @@ mod tests {
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(root.join("docs/guide.md"), "guide\n").unwrap();
         fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
-        app.review = Some(app.new_review(root.to_path_buf()));
+        app.show_review(app.new_review(root.to_path_buf()));
         settle(&mut app);
         let grid = screen(&app);
         let in_list = |y: u16| -> String { grid.row_text(y).chars().take(36).collect() };
@@ -827,7 +827,7 @@ mod tests {
         prompt(cellix_review::tasks::now() + 100, "Bound");
         fs::write(root.join("bound.rs"), "fn bound() {}\n").unwrap();
 
-        app.review = Some(app.new_review(root.to_path_buf()));
+        app.show_review(app.new_review(root.to_path_buf()));
         settle(&mut app);
         // Since the last commit, every turn's proof.
         let grid = screen(&app);

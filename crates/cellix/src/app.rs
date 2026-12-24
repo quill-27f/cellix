@@ -103,6 +103,7 @@ mod peek;
 mod port_list;
 mod remote;
 mod report;
+mod review_place;
 mod reviewer;
 mod roles_ui;
 mod serving;
@@ -125,12 +126,14 @@ mod zooming;
 use self::todos_form::TodoForm;
 use self::view::LetGo;
 pub use self::view::View;
+use crate::rows_shown::{Record, Recording};
 use crate::theme::Theme;
 use crate::threads::{self, Draft, Hit as ThreadHit};
 use crate::toolbar::{self, Bar, Tool};
 use available::GitNow;
 use cellix_agent::context::Agent as ContextAgent;
 use gitops::GitChoice;
+use review_place::{ReviewDrawn, ReviewPlace, Until, Version};
 use worktree::{NewWorktree, WorktreeChoice};
 
 /// Columns the rail takes. Five where icons are painted, which is the room a 24 pt icon and
@@ -623,7 +626,8 @@ enum PromptAction {
     /// saw it when they pressed, which the answer acts on only if it's still there unchanged.
     RejectHunk(HunkSeen),
     /// Turn down the change Claude Code proposed, with the reason going to it.
-    RejectProposal,
+    /// The change it was asked about, by its number.
+    RejectProposal(Version),
     NewBranch,
     Image,
     Link,
@@ -680,11 +684,25 @@ struct Suggest {
     from: Option<usize>,
 }
 
-/// A change Claude Code is waiting on, shown in the review view.
-struct Proposal {
-    tab: String,
-    reply: Sender<Vec<String>>,
-}
+/// What the status bar says while a proposed change waits out of view.
+const CHANGE_WAITS: &str = "A proposed change waits";
+/// The same, where the bar has no room for it.
+const CHANGE_WAITS_SHORT: &str = "Change waits";
+
+/// What's said as a change comes, and not once it's out of view.
+const PROPOSING: &str = "Claude Code is proposing a change";
+
+/// What's said to an answer for a change that has gone, or that a new version replaced.
+const WITHDRAWN: &str = "That change was withdrawn";
+
+/// What's said to an answer refused because the change isn't what this window last showed: a
+/// newer one has its place, its text has changed, or it hasn't been seen yet.
+const CHANGE_NEWER: &str = "The proposed change was replaced: look at it first";
+const CHANGE_MOVED: &str = "This change isn't as you saw it; look again";
+const CHANGE_MOVED_KEPT: &str =
+    "This change isn't as you saw it: look at it, then Reject again. Your words are kept";
+const CHANGE_NOT_SEEN: &str = "Look at the change first, then answer";
+const CHANGE_COVERED: &str = "Something covers part of the change: close it, then answer";
 
 /// A plan an agent is waiting on an answer for.
 struct PendingPlan {
@@ -856,7 +874,7 @@ enum Choice {
     /// Leave them aside, said as the folder opens until they're put back.
     KeepKeptAside(kept_ask::KeptAsked),
     /// Throw away a file's changes, deleting it if git never knew it.
-    DiscardFile(PathBuf, bool),
+    DiscardFile(cellix_review::Discard),
     /// Export to PDF, with suggestions accepted or as they stand.
     ExportPdf(bool),
     /// Write the Word file over the one there, from the document at this path.
@@ -887,7 +905,9 @@ enum Choice {
     Undo(String),
     /// Take back one turn's own writing: its checkpoint, and the next one, or None for the
     /// latest turn, whose writing runs to the tree now.
-    UndoTurnOnly(String, Option<String>),
+    UndoTurnOnly(agent_task::TurnSpan),
+    /// Opens text of Cellix's own in a tab.
+    ShowText(String),
     /// Remove a comment and its replies.
     DeleteComment(u32),
     /// Post All Drafts, the person having said Post.
@@ -1310,6 +1330,7 @@ impl Choice {
             | Choice::Cells(_)
             | Choice::Save(_)
             | Choice::KeepRunning
+            | Choice::ShowText(_)
             // Neither throws anything away: both keep the copy until its edits are kept again.
             | Choice::PutBackKept(_)
             | Choice::KeepKeptAside(_)
@@ -1376,13 +1397,18 @@ impl App {
         self.view.consent_shown.get_mut().forget();
         self.view.ask_shown.get_mut().forget();
         *self.view.page_rows.get_mut() = crate::rows_shown::RowsShown::default();
+        // Review's buttons too: Reject's place at one size is Accept's at another
+        // (codex-review on 91b07d51c, 2). The change itself was seen.
+        *self.view.hunk_rows.get_mut() = crate::rows_shown::RowsShown::default();
+        *self.view.title_rows.get_mut() = crate::rows_shown::RowsShown::default();
     }
 
     /// A draw of this window with none of it in sight, as under the layer over the
     /// workspaces: what it showed is gone, and stands its time again once it shows.
     pub(crate) fn draw_hidden(&self) {
-        let now = self.clock.now();
-        self.view.draws.borrow_mut().begin(self.shown_on_ack, now);
+        Recording::begin(&self.view.draws);
+        #[cfg(test)]
+        self.show_itself();
     }
 
     /// The time on this app's clock, and how long a row must stand before a press on it that
@@ -1404,6 +1430,30 @@ impl App {
             self.dialog_shown(view, number);
         }
         self.dialog_stood();
+    }
+
+    /// An agent proposes `new` for the file at `path`: what it's answered with.
+    pub(crate) fn propose_for_test(
+        &mut self,
+        path: &Path,
+        new: &str,
+    ) -> std::sync::mpsc::Receiver<Vec<String>> {
+        let (reply, answer) = std::sync::mpsc::channel();
+        self.ide_call(IdeCall {
+            tool: "openDiff".into(),
+            args: json!({
+                "old_file_path": path, "new_file_path": path, "new_file_contents": new,
+                "tab_name": "a",
+            }),
+            reply,
+            from: review_place::a_connection(),
+        });
+        answer
+    }
+
+    /// Neovim's command line has the foot, and whatever else is said is behind it.
+    pub(crate) fn neovim_says_for_test(&mut self, line: &str) {
+        self.neovim_line = line.to_string();
     }
 
     /// What the status bar says now.
@@ -1566,6 +1616,9 @@ impl Drop for RowAllows {
         ROW_ALLOWS_HERE.with(|here| here.set(self.0));
     }
 }
+
+/// Said to a press where the screen may have had another button than the frame it goes by.
+pub(crate) const MOVED: &str = "It moved as you pressed: press again";
 
 /// What a hunk's button says when the hunk it showed isn't there as shown any more: nothing
 /// is done, and the list drawn again is the fresh one.
@@ -2052,6 +2105,22 @@ fn row_chars(grid: &Grid, rect: Rect, y: u16) -> (String, Vec<u16>) {
     (text, columns)
 }
 
+/// The extensions of files shown as a picture, never as text.
+const PICTURES: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
+
+/// Whether the file at `path` is one edited as its own text: not a PDF, by its name or how it
+/// starts, nor a notebook, a picture or one that isn't UTF-8. One that can't be read is left to
+/// its opening to say why.
+pub(crate) fn is_text(path: &Path) -> bool {
+    let extension = (path.extension()).map(|e| e.to_string_lossy().to_lowercase());
+    if extension.is_some_and(|e| e == "pdf" || e == "ipynb" || PICTURES.contains(&e.as_str())) {
+        return false;
+    }
+    std::fs::read(path).map_or(true, |bytes| {
+        !bytes.starts_with(b"%PDF-") && std::str::from_utf8(&bytes).is_ok()
+    })
+}
+
 pub struct App {
     /// What this window has of its own: its size, pointer, gestures, overlay and the
     /// hand-offs to its client (`app/view.rs`). Shared state stays on `App`.
@@ -2069,10 +2138,13 @@ pub struct App {
     /// Where windows are another process's (the server's App): the question each window's
     /// last draw showed, by its id, until the server says whether that window has it.
     question_drawn: RefCell<Vec<(view::ViewId, cellix_wire::state::ObjectId)>>,
-    /// What a window draws, a question or a dialog's placement, it shows only once it
-    /// acknowledges the frame drawn, as the server's windows do; a window this process draws
-    /// shows it at once.
-    pub(crate) shown_on_ack: bool,
+    /// Its windows are a server's clients, and not the one this process draws. What either
+    /// draws it shows only once that's said: a client acknowledges the frame (`draw_shown`), and
+    /// this process's window has written it (`presented`).
+    pub(crate) client_windows: bool,
+    /// Each draw is shown as it's made (`show_itself`), till a window holds this App.
+    #[cfg(test)]
+    pub(crate) shows_itself: bool,
     pub workspace: Workspace,
     explorer: Explorer,
     editors: Vec<Editor>,
@@ -2087,15 +2159,20 @@ pub struct App {
     /// The files copied or cut in the Explorer, waiting for a folder to paste into.
     file_clip: Option<crate::files::Clip>,
     ticks: u32,
-    review: Option<Review>,
+    review: ReviewPlace,
     /// The Task page, kept while something else is in front so it comes back where it was.
     task_page: Option<TaskPage>,
     task_shown: bool,
+    /// What the text opened last by `show_text` stands in front of.
+    text_over: Option<agent_task::TextOver>,
     /// Shared with the socket thread, so agents can read comments at any time.
     pub comments: SharedComments,
     /// With `--wait`: comments on this file are appended to it on exit, so an agent that
     /// only reads the file back still gets them.
     pub wait_file: Option<PathBuf>,
+    /// Whether that file's tab held it as text that may be written, as it was opened. `run`
+    /// refuses a PDF, a picture or a binary file before this.
+    wait_writable: bool,
     pub settings: Settings,
     /// Set in Vim mode. Other key handling stays the same underneath it.
     vim: Option<Vim>,
@@ -2133,9 +2210,6 @@ pub struct App {
     pub(crate) vscode_found: bool,
     /// The server Claude Code connects to. Set by the terminal loop.
     pub ide: Option<IdeServer>,
-    proposal: Option<Proposal>,
-    /// Diffs waiting their turn, because only one shows at a time.
-    queued_diffs: VecDeque<IdeCall>,
     /// The last selection told to Claude Code, to send only changes.
     told_selection: Option<Value>,
     plan: Option<PendingPlan>,
@@ -2564,7 +2638,7 @@ impl App {
             raised: None,
             question_seen: RefCell::new(Vec::new()),
             question_drawn: RefCell::new(Vec::new()),
-            shown_on_ack: false,
+            client_windows: false,
             view: View::new(size, Theme::named(settings.theme.as_deref())),
             pending_give: None,
             registry: Rc::default(),
@@ -2572,9 +2646,10 @@ impl App {
             clipboard: String::new(),
             file_clip: None,
             ticks: 0,
-            review: None,
+            review: ReviewPlace::default(),
             task_page: None,
             task_shown: false,
+            text_over: None,
             clipboard_image: clipboard_image_command(),
             pending_ask: None,
             side: None,
@@ -2726,6 +2801,7 @@ impl App {
             machine: Machine::here(),
             comments: SharedComments::default(),
             wait_file: None,
+            wait_writable: true,
             vim,
             neovim,
             neovim_file: None,
@@ -2745,8 +2821,6 @@ impl App {
             state_symbols_asked: 0,
             suggest_asked: false,
             ide: None,
-            proposal: None,
-            queued_diffs: VecDeque::new(),
             queued_plans: VecDeque::new(),
             fanout: fan_out::Fanout::default(),
             told_selection: None,
@@ -2795,6 +2869,8 @@ impl App {
             #[cfg(test)]
             route: crate::server::state_harness::RouteCell::from_env(),
             served: false,
+            #[cfg(test)]
+            shows_itself: true,
             quit_scope: None,
         };
         app.dock.docked = app.docked();
@@ -2923,7 +2999,7 @@ impl App {
             editor.set_measure(measure.clone());
         }
         self.context.set_measure(measure.clone());
-        if let Some(review) = &mut self.review {
+        if let Some(review) = self.review.as_mut() {
             review.measure = Some(measure.clone());
         }
         self.dock.measure = Some(measure.clone());
@@ -3036,6 +3112,8 @@ impl App {
 
     fn set_active(&mut self, index: usize) {
         self.panes[self.view.focus] = index;
+        let front = self.editors.get(index).map(|e| e.object);
+        self.text_over.take_if(|over| !over.is_of(front));
         // A tab chosen brings the strip of tabs back to it, wherever the wheel had turned it.
         self.view.strip_first.set(None);
         // A file brought to the front stands where the Task page was.
@@ -3121,12 +3199,11 @@ impl App {
         path: &Path,
         read: impl FnOnce(bool) -> io::Result<Buffer>,
     ) -> io::Result<()> {
-        let picture = ["png", "jpg", "jpeg", "gif", "webp"];
         let extension = path.extension().and_then(|e| e.to_str());
         if extension.is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
             return self.open_pdf(path);
         }
-        if extension.is_some_and(|e| picture.contains(&e.to_lowercase().as_str())) {
+        if extension.is_some_and(|e| PICTURES.contains(&e.to_lowercase().as_str())) {
             self.show_pdf(path);
             return Ok(());
         }
@@ -3212,8 +3289,7 @@ impl App {
             self.fit_pdf_tabs();
             return Ok(());
         }
-        let mut buffer = Buffer::open_as(path, "")?;
-        buffer.read_only = true;
+        let buffer = Buffer::stand_in(path)?;
         let mut editor = Editor::new(buffer, self.view.measure.clone(), self.registry.clone());
         editor.rendered = false;
         editor.minimap_on = false;
@@ -4243,7 +4319,7 @@ impl App {
     /// Shows Agent Context, for the agent running beside the file if there is one.
     fn show_agent_context(&mut self) {
         self.search.focus = None;
-        self.review = None;
+        self.leave_review(Until::Sidebar);
         self.view.sidebar_view = SidebarView::Context;
         self.view.show_sidebar = true;
         self.view.drawer = self.view_drawer();
@@ -4261,7 +4337,7 @@ impl App {
     fn show_todos(&mut self) {
         self.search.focus = None;
         self.source.focused = false;
-        self.review = None;
+        self.leave_review(Until::Sidebar);
         self.view.sidebar_view = SidebarView::Todos;
         self.view.show_sidebar = true;
         self.view.drawer = self.view_drawer();
@@ -4328,7 +4404,10 @@ impl App {
 
     /// Notes what the To-dos list's rows show in this draw, and the buttons drawn on them,
     /// which the window shows now or when its client says it has (`crate::rows_shown`).
-    fn note_todo_rows(&self, area: Rect) {
+    fn note_todo_rows(&self, area: Rect, record: Record) {
+        let Some(record) = record else {
+            return;
+        };
         let measure = self.view.measure.clone();
         let rows = self
             .todos
@@ -4337,8 +4416,7 @@ impl App {
             .into_iter()
             .map(|(y, seen, buttons)| (y, crate::todos::Shown(seen), buttons))
             .collect();
-        let draws = self.view.draws.borrow();
-        self.view.todo_rows.borrow_mut().drew_with(&draws, rows);
+        self.view.todo_rows.borrow_mut().note_with(record, rows);
     }
 
     /// What the row at `y` showed on the window, if a press made at `x` as `hit` still acts
@@ -4604,27 +4682,43 @@ impl App {
                 self.show_change(path);
                 return;
             }
-            Some(SourceHit::Discard(path, untracked)) => {
-                let name = path.display().to_string();
+            Some(SourceHit::Unnameable) => {
+                self.say(cellix_review::UNNAMEABLE);
+                return;
+            }
+            Some(SourceHit::Discard(entry)) => {
+                let asked = match cellix_review::ask_discard(&root, &entry) {
+                    Ok(asked) => asked,
+                    Err(why) => {
+                        self.say(why);
+                        self.source_settled();
+                        return;
+                    }
+                };
+                let name = entry.path.display().to_string();
+                let title = format!("Discard changes to {name}?");
+                let detail = if asked.deletes() {
+                    "This file isn't in git, so it will be deleted.".to_string()
+                } else {
+                    "This can't be undone.".to_string()
+                };
                 self.put_question(Confirm {
-                    title: format!("Discard changes to {name}?"),
-                    detail: if untracked {
-                        "This file isn't in git, so it will be deleted.".to_string()
-                    } else {
-                        "This can't be undone.".to_string()
-                    },
+                    title,
+                    detail,
                     buttons: vec![
                         ("Cancel", Choice::Cancel),
-                        ("Discard", Choice::DiscardFile(path, untracked)),
+                        ("Discard", Choice::DiscardFile(asked)),
                     ],
                     selected: 0,
                 });
                 return;
             }
-            Some(SourceHit::Stage(path)) => cellix_review::stage(&root, &[path]),
-            Some(SourceHit::Unstage(path)) => cellix_review::unstage(&root, &[path]),
+            Some(SourceHit::Stage(files)) => cellix_review::stage(&root, &files),
+            Some(SourceHit::Unstage(files)) => cellix_review::unstage(&root, &files),
             Some(SourceHit::StageAll) => cellix_review::stage(&root, &self.source.unstaged()),
-            Some(SourceHit::UnstageAll) => cellix_review::unstage(&root, &self.source.staged()),
+            Some(SourceHit::UnstageAll) => {
+                cellix_review::unstage(&root, &self.source.unstageable())
+            }
             Some(hit) => {
                 self.click_source_git(hit, (x, y));
                 return;
@@ -4640,7 +4734,7 @@ impl App {
     fn source_settled(&mut self) {
         self.source.read_list_now(self.workspace.root());
         self.source.reread(self.workspace.root());
-        if let Some(review) = &mut self.review {
+        if let Some(review) = self.review.as_mut() {
             review.refresh();
         }
     }
@@ -4648,9 +4742,9 @@ impl App {
     /// Shows a file's changes beside the panel.
     fn show_change(&mut self, path: PathBuf) {
         if self.review.is_none() {
-            self.review = Some(self.new_review(self.workspace.root().to_path_buf()));
+            self.show_review(self.new_review(self.workspace.root().to_path_buf()));
         }
-        if let Some(review) = &mut self.review {
+        if let Some(review) = self.review.as_mut() {
             review.beside_panel = true;
             review.show_path(path);
         }
@@ -5216,13 +5310,24 @@ impl App {
                     }
                     saved
                 });
-                json!({"success": matches!(saved, Some(Ok(()))), "filePath": path}).to_string()
+                let failed = match saved {
+                    Some(Ok(())) => None,
+                    Some(Err(why)) => Some(why.to_string()),
+                    None => Some("it isn't open in a tab of Cellix's".to_string()),
+                };
+                match failed {
+                    None => json!({"success": true, "filePath": path}),
+                    Some(why) => json!({"success": false, "filePath": path, "message": why}),
+                }
+                .to_string()
             }
             "close_tab" => {
-                self.withdraw_diff(Some(&text_arg("tab_name")));
+                self.withdraw_diff(Some(&text_arg("tab_name")), &call.from);
                 "TAB_CLOSED".to_string()
             }
-            "closeAllDiffTabs" => format!("CLOSED_{}_DIFF_TABS", self.withdraw_diff(None)),
+            "closeAllDiffTabs" => {
+                format!("CLOSED_{}_DIFF_TABS", self.withdraw_diff(None, &call.from))
+            }
             tool => format!("Cellix doesn't have {tool}"),
         };
         let _ = call.reply.send(vec![answer]);
@@ -5242,12 +5347,8 @@ impl App {
         if editor != Some(path) {
             return Ok(());
         }
-        if !self
-            .review
-            .as_ref()
-            .is_some_and(|review| review.is_proposal())
-        {
-            self.review = None;
+        if !(self.review.as_ref()).is_some_and(|review| review.is_proposal()) {
+            self.leave_review(Until::Page);
         }
         if self.view.maximized == Some(Maximized::Pane) {
             self.view.maximized = None;
@@ -5348,103 +5449,361 @@ impl App {
         Value::Array(files).to_string()
     }
 
-    /// Shows a change Claude Code wants to make, and holds its reply until it's decided.
-    fn propose(&mut self, call: IdeCall) {
-        let tab = call.args["tab_name"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string();
-        if let Some(current) = &self.proposal {
-            if current.tab != tab {
-                self.queued_diffs.push_back(call);
-                return;
-            }
-            // The same tab again replaces the old proposal, and the old call gets rejected.
-            self.finish_proposal(vec!["DIFF_REJECTED".to_string(), tab.clone()]);
-        }
-        let args = &call.args;
-        let new = args["new_file_contents"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string();
-        let path = self.ide_path(args["new_file_path"].as_str().unwrap_or_default());
-        let old_path = self.ide_path(args["old_file_path"].as_str().unwrap_or_default());
-        // Missing means a new file, shown as all added.
-        let old = std::fs::read_to_string(&old_path).unwrap_or_default();
+    /// What makes a proposed change's Review from what its agent sent.
+    fn change_maker(&self) -> impl Fn(&Value) -> Review + use<> {
         let root = self.workspace.root().to_path_buf();
-        let shown = path.strip_prefix(&root).unwrap_or(&path).to_path_buf();
-        self.review = Some(Review::proposing(
-            root,
-            self.registry.clone(),
-            shown,
-            old,
-            new,
-        ));
-        self.view.drawer = false;
-        self.proposal = Some(Proposal {
-            tab,
-            reply: call.reply,
-        });
-        self.view.attention = Some("change");
-        self.say("Claude Code is proposing a change");
+        let registry = self.registry.clone();
+        move |args| {
+            let path_of = |name: &str| {
+                root.join(cellix_agent::ide::url_path(
+                    args[name].as_str().unwrap_or_default(),
+                ))
+            };
+            let path = path_of("new_file_path");
+            // Missing means a new file, shown as all added.
+            let old = std::fs::read_to_string(path_of("old_file_path")).unwrap_or_default();
+            let new = args["new_file_contents"].as_str().unwrap_or_default();
+            let shown = path.strip_prefix(&root).unwrap_or(&path).to_path_buf();
+            Review::proposing(root.clone(), registry.clone(), shown, old, new.to_string())
+        }
     }
 
-    /// Answers the waiting call, closes the view, and shows the next diff in line.
-    fn finish_proposal(&mut self, answer: Vec<String>) {
-        if let Some(proposal) = self.proposal.take() {
-            let _ = proposal.reply.send(answer);
+    /// Takes a change an agent wants to make, which waits until it's answered: in view, or,
+    /// behind a page or the pane, as one put aside does, with the bar's words.
+    fn propose(&mut self, call: IdeCall) {
+        self.drop_left_changes();
+        let make = self.change_maker();
+        let proposed = self.review.propose(call, &make);
+        // The agent's told only that the old one was rejected: its answer has no place for why.
+        if let Some(tab) = proposed.replaced {
+            self.log(&format!("{tab}: rejected, replaced by a newer proposal"));
         }
-        self.review = None;
-        if let Some(next) = self.queued_diffs.pop_front() {
-            self.propose(next);
+        if proposed.placed {
+            self.change_came();
         }
+    }
+
+    /// Changes whose agent has left go, before any is looked for: nobody waits for their
+    /// answer, and nothing takes their turn but the next in line.
+    fn drop_left_changes(&mut self) {
+        let make = self.change_maker();
+        if self.review.drop_left(&make) {
+            self.next_change();
+        }
+        self.retire_drafts();
+    }
+
+    /// A change has Review's place now, as it came or as its turn did.
+    fn change_came(&mut self) {
+        self.view.drawer = false;
+        self.view.attention = Some("change");
+        if self.change_in_front().is_some() {
+            self.say(PROPOSING);
+        } else if *self.message.borrow() == PROPOSING {
+            self.message.borrow_mut().clear();
+        }
+    }
+
+    /// Takes Review from view. A change an agent waits on is put aside, never dropped:
+    /// nothing could show or accept it then, and the agent went on waiting (#267).
+    fn leave_review(&mut self, until: Until) {
+        if self.review.leave(until) && *self.message.borrow() == PROPOSING {
+            self.message.borrow_mut().clear();
+        }
+    }
+
+    /// Shows `review`, over a change that waits if one is in view.
+    fn show_review(&mut self, review: Review) {
+        self.leave_review(Until::Page);
+        self.review.show(review);
+    }
+
+    /// Whether the pane has the whole of this window, with the main area behind it.
+    fn pane_over_main(&self) -> bool {
+        self.view.maximized == Some(Maximized::Pane) && self.dock.open
+    }
+
+    /// Whether a drawer has the whole of a small window, with a page behind it.
+    fn drawer_over_page(&self) -> bool {
+        self.in_drawer() && self.compact()
+    }
+
+    /// The change this window's next draw shows. What it has shown already, and so what may
+    /// be answered from here, is `change_answerable`'s to say.
+    fn change_in_front(&self) -> Option<Version> {
+        let drawn = self.page_in_front() == Some("review")
+            && !self.pane_over_main()
+            && !self.drawer_over_page();
+        self.review.version().filter(|_| drawn)
+    }
+
+    /// The change this window last presented to the person, with its text as it was then: on
+    /// its screen, by its client's word, and where it can be seen, as a card's buttons are
+    /// (`rows_shown::stood`). None while it's covered or unfocused.
+    fn change_presented(&self) -> Option<Version> {
+        let draws = self.view.draws.borrow();
+        let mut drawn = self.view.change_drawn.borrow_mut();
+        let (version, since) = drawn.at(&draws, 0)?;
+        let seen = crate::rows_shown::stood(since, self.clock.now(), std::time::Duration::ZERO);
+        seen.then_some(*version)
+    }
+
+    /// The one gate for every way to answer, by a press, a key, a command or a reason typed:
+    /// the change there now, where it's what this window last presented and the answer comes
+    /// from this window. By the place alone, a second command saved a change nobody had seen
+    /// (codex-review on d57bb80d0).
+    fn change_answerable(&self) -> Option<Version> {
+        let front = self.change_in_front().filter(|_| self.asked_here())?;
+        (self.change_presented() == Some(front)).then_some(front)
+    }
+
+    /// Says why an answer did nothing, and asks for a frame, whatever that shows: a change that
+    /// looks like the one it replaced makes none of its own, and could never be presented.
+    fn refuse_answer(&self) {
+        self.view.wants_frame.set(true);
+        let words = match (self.change_presented(), self.review.version()) {
+            (Some(seen), Some(now)) if seen.number == now.number => CHANGE_MOVED,
+            (Some(_), Some(_)) => CHANGE_NEWER,
+            _ if self.review.waiting().is_none() => WITHDRAWN,
+            _ => CHANGE_NOT_SEEN,
+        };
+        let covered = self.view.change_covered.get() && self.change_in_front().is_some();
+        let words = if covered { CHANGE_COVERED } else { words };
+        self.say(words);
+    }
+
+    /// Whether a change waits that this window doesn't show.
+    fn change_unseen(&self) -> bool {
+        self.review.waiting().is_some() && self.change_in_front().is_none()
+    }
+
+    /// Brings a waiting change in front in this window, as the person asks.
+    fn show_waiting_change(&mut self) {
+        // Project setup stands over Review, and may hold answers not yet saved.
+        if self.setup_page.is_some() {
+            self.review.wait_for_page();
+            self.say("The proposed change shows once Project setup is closed");
+            return;
+        }
+        if self.review.waiting().is_none() {
+            return;
+        }
+        self.review.bring_back();
+        self.settings_page = None;
+        self.compass_page = None;
+        self.task_shown = false;
+        self.view.drawer = false;
+        if self.pane_over_main() {
+            self.view.maximized = None;
+            self.fit_dock();
+        }
+    }
+
+    /// Brings a waiting change back to its place once what took it has closed.
+    fn return_change(&mut self) {
+        let Some(until) = self.review.aside_until() else {
+            return;
+        };
+        let sidebar = self.view.show_sidebar && (!self.view_drawer() || self.view.drawer);
+        let covered = self.file_hidden() || self.plan.is_some();
+        let back = match until {
+            Until::Page => true,
+            Until::Sidebar => !sidebar,
+            Until::Asked => false,
+        };
+        if back && !covered && self.review.bring_back() {
+            self.view.drawer = false;
+        }
+    }
+
+    /// The change a key or a command answers now (`change_answerable`). One out of view is
+    /// only shown, and one asked for by no window at all does nothing.
+    fn change_to_answer(&mut self) -> Option<u64> {
+        if !self.asked_here() {
+            return None;
+        }
+        self.drop_left_changes();
+        if self.review.waiting().is_none() {
+            self.say("No proposed change is waiting");
+            return None;
+        }
+        let answerable = self.change_answerable();
+        if self.change_in_front().is_none() {
+            self.show_waiting_change();
+        } else if answerable.is_none() {
+            self.refuse_answer();
+        }
+        Some(answerable?.number)
     }
 
     fn accept_proposal(&mut self) {
-        let Some(review) = self.review.as_ref().filter(|r| r.is_proposal()) else {
-            self.say("No proposed change is waiting");
-            return;
-        };
-        let text = review.proposed_text().to_string();
-        let unchanged = review.proposed_unchanged();
-        let tab = self
-            .proposal
-            .as_ref()
-            .map(|p| p.tab.clone())
-            .unwrap_or_default();
-        self.finish_proposal(if unchanged {
-            vec!["DIFF_REJECTED".to_string(), tab]
-        } else {
-            vec!["FILE_SAVED".to_string(), text]
-        });
+        if let Some(number) = self.change_to_answer() {
+            self.accept_change(number);
+        }
     }
 
     fn reject_proposal(&mut self) {
-        let Some(proposal) = &self.proposal else {
-            self.say("No proposed change is waiting");
+        if let Some(number) = self.change_to_answer()
+            && !self.asks_with_kept_words()
+        {
+            self.reject_change(number);
+        }
+    }
+
+    /// Asks why the change in front is rejected, with the words kept for its agent, if any.
+    fn ask_why(&mut self, version: Version) {
+        let words = self.kept_words().unwrap_or_default();
+        let asking = self.review.asking();
+        (self.view.reject_draft).take_if(|(kept, _)| Some(*kept) == asking);
+        let action = PromptAction::RejectProposal(version);
+        self.view.overlay = Overlay::Prompt(Prompt::new(REJECT_ASK, words, action));
+    }
+
+    /// Asks again where words are kept for the agent whose change waits, however it was to be
+    /// rejected: they'd be lost. Says whether it did.
+    fn asks_with_kept_words(&mut self) -> bool {
+        let Some(version) = self
+            .review
+            .version()
+            .filter(|_| self.kept_words().is_some())
+        else {
+            return false;
+        };
+        self.ask_why(version);
+        true
+    }
+
+    fn kept_words(&self) -> Option<String> {
+        let (asking, words) = self.view.reject_draft.as_ref()?;
+        (self.review.asking() == Some(*asking)).then(|| words.clone())
+    }
+
+    /// Accepts change `number`, which `change_answerable` let through, as far as the person
+    /// kept it: the last hunk's own press has changed its text since.
+    fn accept_change(&mut self, number: u64) {
+        let Some(review) = (self.review.as_ref()).filter(|_| self.review.placed() == Some(number))
+        else {
+            self.say(WITHDRAWN);
             return;
         };
-        let tab = proposal.tab.clone();
-        self.finish_proposal(vec!["DIFF_REJECTED".to_string(), tab]);
+        if review.proposed_unchanged() {
+            self.reject_change(number);
+            return;
+        }
+        let answer = vec!["FILE_SAVED".to_string(), review.proposed_text().to_string()];
+        let make = self.change_maker();
+        // Accepted, why it was to be rejected says nothing more.
+        if self.kept_words().is_some() {
+            self.view.reject_draft = None;
+        }
+        if self.review.answer(number, answer, &make) {
+            self.next_change();
+        }
+        self.retire_drafts();
+    }
+
+    fn reject_change(&mut self, number: u64) {
+        let make = self.change_maker();
+        if self.review.reject(number, &make) {
+            self.next_change();
+        } else {
+            self.say(WITHDRAWN);
+        }
+        self.retire_drafts();
+    }
+
+    /// After an answer, the next in line has come, or none waits.
+    fn next_change(&mut self) {
+        if self.review.placed().is_some() {
+            self.change_came();
+        }
+    }
+
+    /// Rejects the change `prompt` asked about, with the reason typed in it. One that has gone
+    /// takes the question with it and leaves the words on the clipboard; one that something
+    /// covers meanwhile is shown first, the question still up. The answer is for the change asked
+    /// about alone: one whose text has changed since is to be looked at with nothing over it,
+    /// so the question closes, and its words are in it when Reject asks again.
+    fn reject_with_reason(&mut self, asked: Version, prompt: Prompt) {
+        self.drop_left_changes();
+        if self.review.waiting() != Some(asked.number) {
+            self.withdrawn_with(prompt.input.trim().to_string());
+        } else if self.change_answerable() == Some(asked) {
+            self.note_rejection(0, prompt.input.trim());
+            self.reject_change(asked.number);
+        } else {
+            match self.change_in_front() {
+                None => self.show_waiting_change(),
+                Some(now) => {
+                    self.refuse_answer();
+                    if now != asked {
+                        let typed = prompt.input.trim().to_string();
+                        if !typed.is_empty() {
+                            self.view.reject_draft =
+                                self.review.asking().map(|asking| (asking, typed));
+                            self.say(CHANGE_MOVED_KEPT);
+                        }
+                        return;
+                    }
+                }
+            }
+            self.view.overlay = Overlay::Prompt(prompt);
+        }
+    }
+
+    /// Says a change has gone, keeping what was typed about it.
+    fn withdrawn_with(&mut self, typed: String) {
+        if typed.is_empty() {
+            self.say(WITHDRAWN);
+        } else {
+            self.copy_text(
+                typed,
+                &format!("{WITHDRAWN}. What you typed is on the clipboard"),
+            );
+        }
+    }
+
+    /// Gives back the words kept to reject a change that's no longer asked: each window's to
+    /// its own clipboard, as the change goes and not at a tick, which only one window gets. By
+    /// then another's question had taken them, or the same tab's next change
+    /// (codex-review on ada17e45f, 2).
+    fn retire_drafts(&mut self) {
+        let gone = |view: &View| {
+            (view.reject_draft.as_ref()).is_some_and(|(asking, _)| !self.review.still_asks(*asking))
+        };
+        for view in self.views_where(gone) {
+            self.with_view(view, |app| {
+                if let Some((_, words)) = app.view.reject_draft.take() {
+                    app.withdrawn_with(words);
+                }
+            });
+        }
+    }
+
+    /// Closes this window's question about a change that has gone.
+    fn close_stale_question(&mut self) {
+        let Overlay::Prompt(prompt) = &self.view.overlay else {
+            return;
+        };
+        if let PromptAction::RejectProposal(asked) = prompt.action
+            && self.review.waiting() != Some(asked.number)
+        {
+            let typed = prompt.input.trim().to_string();
+            self.view.overlay = Overlay::None;
+            self.withdrawn_with(typed);
+        }
     }
 
     /// Closes diffs that Claude Code no longer needs, usually because they were answered
     /// in its own prompt. Returns how many went.
-    fn withdraw_diff(&mut self, tab: Option<&str>) -> usize {
-        let wanted = |name: &str| tab.is_none_or(|t| t == name);
-        let before = self.queued_diffs.len();
-        self.queued_diffs
-            .retain(|call| !wanted(call.args["tab_name"].as_str().unwrap_or_default()));
-        let mut closed = before - self.queued_diffs.len();
-        if self.proposal.as_ref().is_some_and(|p| wanted(&p.tab)) {
-            let tab = self
-                .proposal
-                .as_ref()
-                .map(|p| p.tab.clone())
-                .unwrap_or_default();
-            self.finish_proposal(vec!["DIFF_REJECTED".to_string(), tab]);
-            closed += 1;
+    fn withdraw_diff(&mut self, tab: Option<&str>, from: &std::sync::Weak<()>) -> usize {
+        self.drop_left_changes();
+        let make = self.change_maker();
+        let (closed, waited) = self.review.withdraw(tab, from, &make);
+        if waited {
+            self.next_change();
         }
+        self.retire_drafts();
         closed
     }
 
@@ -6928,6 +7287,8 @@ impl App {
             return;
         };
         self.handle_input(event, None);
+        self.return_change();
+        self.close_stale_question();
         self.settle_menu();
     }
 
@@ -6948,7 +7309,7 @@ impl App {
         }
         let hazards = |app: &App| {
             let mut grid = Grid::new(app.view.size.0, app.view.size.1, app.background());
-            app.draw(&mut grid);
+            app.draw_measured(&mut grid);
             grid.layer_hazards(&*app.view.measure).len()
         };
         let mut best = (hazards(self), 0i16);
@@ -7467,6 +7828,10 @@ impl App {
         for line in crate::private::unfenced() {
             self.log(&line);
         }
+        self.drop_left_changes();
+        // Whichever way what stood over it closed.
+        self.return_change();
+        self.close_stale_question();
         // A terminal that never answered Paste from Clipboard isn't waited for.
         if self
             .view
@@ -10898,10 +11263,10 @@ impl App {
             }
             Choice::Git(choice) => self.choose_git(choice),
             Choice::Worktree(choice) => self.choose_worktree(choice),
-            Choice::DiscardFile(path, untracked) => {
+            Choice::DiscardFile(asked) => {
                 let root = self.workspace.root().to_path_buf();
-                if let Err(why) = cellix_review::discard(&root, &path, untracked) {
-                    self.say(format!("Git refused: {why}"));
+                if let Err(not) = cellix_review::discard(&root, &asked) {
+                    self.say(not.to_string());
                 }
                 self.source_settled();
             }
@@ -11004,40 +11369,23 @@ impl App {
                     app.save_threads();
                 }
             }),
-            Choice::UndoTurnOnly(before, after) => {
-                let root = self.workspace.root().to_path_buf();
-                let result = cellix_review::undo_turn(&root, &before, after.as_deref());
-                self.say(match result {
-                    Ok(undone) if undone.left.is_empty() => format!(
-                        "Put back {} file{}, and saved a point to redo",
-                        undone.files,
-                        if undone.files == 1 { "" } else { "s" }
-                    ),
-                    Ok(undone) => {
-                        let names: Vec<String> =
-                            undone.left.iter().map(|p| p.display().to_string()).collect();
-                        format!(
-                            "Put back {} file{}; left {} as it is, since later work changed the same lines",
-                            undone.files,
-                            if undone.files == 1 { "" } else { "s" },
-                            names.join(", ")
-                        )
-                    }
-                    Err(e) => format!("Could not undo: {e}"),
-                });
-                if let Some(review) = &mut self.review {
+            Choice::ShowText(text) => self.show_text(&text),
+            Choice::UndoTurnOnly(span) => {
+                self.undo_turn_asked(&span);
+                if let Some(review) = self.review.as_mut() {
                     review.refresh();
                 }
                 self.refresh_task_page();
             }
             Choice::Undo(commit) => {
                 let root = self.workspace.root().to_path_buf();
-                let result = restore(&root, &commit);
-                self.say(match result {
-                    Ok(count) => format!("Restored {count} files, and saved a point to redo"),
-                    Err(e) => format!("Could not undo: {e}"),
-                });
-                if let Some(review) = &mut self.review {
+                match restore(&root, &commit) {
+                    Ok(count) => {
+                        self.say(format!("Restored {count} files, and saved a point to redo"));
+                    }
+                    Err(why) => self.say_not_undone(&why),
+                }
+                if let Some(review) = self.review.as_mut() {
                     review.refresh();
                 }
                 self.refresh_task_page();
@@ -11357,35 +11705,47 @@ impl App {
     /// The question and the number of the dialog layout `view` drew last and hasn't shown
     /// yet, if it drew one: the server keeps it with the frame that carried it.
     pub(crate) fn dialog_drawn(&mut self, view: view::ViewId) -> Option<(u64, u64, u64)> {
-        self.with_view(view, |app| {
-            let mut drawn = app.view.dialog_drawn.borrow_mut();
-            let drawn = drawn.as_mut()?;
-            // A draw without the dialog, under a layer, carries none of it.
-            if !std::mem::take(&mut drawn.drawn_now) {
-                return None;
-            }
-            drawn
-                .drawn
-                .last()
-                .map(|(number, _, placement)| (drawn.question, *number, *placement))
-        })
+        self.with_view(view, |app| app.dialog_drawn_here())
+    }
+
+    fn dialog_drawn_here(&self) -> Option<(u64, u64, u64)> {
+        let mut drawn = self.view.dialog_drawn.borrow_mut();
+        let drawn = drawn.as_mut()?;
+        // A draw without the dialog, under a layer, carries none of it.
+        if !std::mem::take(&mut drawn.drawn_now) {
+            return None;
+        }
+        (drawn.drawn.last()).map(|(number, _, placement)| (drawn.question, *number, *placement))
     }
 
     /// What `view` drew of the dialog stands nowhere now, as after a resize: its keys and
     /// presses wait for the dialog drawn and shown again.
     pub(crate) fn forget_dialog_layouts(&mut self) {
-        if let Some(drawn) = self.view.dialog_drawn.get_mut() {
+        self.forget_dialog_here();
+    }
+
+    fn forget_dialog_here(&self) {
+        if let Some(drawn) = self.view.dialog_drawn.borrow_mut().as_mut() {
             drawn.forget();
         }
     }
 
     /// The number of this window's last draw.
-    pub(crate) fn draw_number(&mut self) -> u64 {
+    pub(crate) fn draw_number(&self) -> u64 {
         self.view.draws.borrow().number()
+    }
+
+    /// Whether this window's next draw is to make a frame though nothing in it differs
+    /// (`refuse_answer`).
+    pub(crate) fn wants_frame(&self) -> bool {
+        self.view.wants_frame.get()
     }
 
     /// Draw `number` of this window made a frame, or none since nothing visible changed.
     pub(crate) fn draw_made(&mut self, number: u64, frame: bool) {
+        if frame {
+            self.view.wants_frame.set(false);
+        }
         self.view.draws.borrow_mut().made(number, frame);
     }
 
@@ -11396,6 +11756,38 @@ impl App {
             let now = app.clock.now();
             app.view.draws.borrow_mut().shown(number, now);
         });
+    }
+
+    /// The window this process draws shows draw `number`, written to the terminal: the one
+    /// place that says so, for all a server's client says by acknowledging a frame. Its rows,
+    /// the dialog's buttons and the question asked are what presses and keys answer from now.
+    pub(crate) fn presented(&self, number: u64) {
+        let now = self.clock.now();
+        self.view.wants_frame.set(false);
+        let last = {
+            let mut draws = self.view.draws.borrow_mut();
+            draws.made(number, true);
+            draws.shown(number, now);
+            draws.number()
+        };
+        // What a later draw has of a question isn't on the screen yet.
+        if number != last {
+            return;
+        }
+        match self.dialog_drawn_here() {
+            Some((_, layout, _)) => self.dialog_shown_here(layout),
+            // Drawn without it, as under a layer: what the window showed of it is gone.
+            None => self.forget_dialog_here(),
+        }
+        let view = self.views.current;
+        if let Some(question) = self.question_drawn(view) {
+            self.question_shown(view, question);
+        }
+    }
+
+    /// The last draw, where this window hasn't shown it (`presented`).
+    pub(crate) fn unshown_draw(&self) -> Option<u64> {
+        self.view.draws.borrow().unshown()
     }
 
     /// This window can't be seen from now: covered, behind, hidden or unfocused (#185). No row
@@ -11416,6 +11808,10 @@ impl App {
     /// drawing, as a server's windows say (Codex's review of bde23a36, 4).
     pub(crate) fn timed_by_window(&mut self) {
         self.view.stamps_input = true;
+        #[cfg(test)]
+        {
+            self.shows_itself = false;
+        }
     }
 
     /// The window presented the last draw where the person sees it: the dialog placement it
@@ -11441,17 +11837,19 @@ impl App {
     /// `view`'s window has acknowledged a frame with the dialog layout numbered `number`:
     /// that's the one it shows, and keys and presses answer against it.
     pub(crate) fn dialog_shown(&mut self, view: view::ViewId, number: u64) {
-        self.with_view(view, |app| {
-            let mut drawn = app.view.dialog_drawn.borrow_mut();
-            if let Some(drawn) = drawn.as_mut()
-                && let Some(at) = drawn.drawn.iter().position(|(n, ..)| *n == number)
-            {
-                let (_, layout, placement) = drawn.drawn[at].clone();
-                drawn.shown_placement = Some(placement);
-                drawn.show(layout, app.clock.now());
-                drawn.drawn.drain(..=at);
-            }
-        });
+        self.with_view(view, |app| app.dialog_shown_here(number));
+    }
+
+    fn dialog_shown_here(&self, number: u64) {
+        let mut drawn = self.view.dialog_drawn.borrow_mut();
+        if let Some(drawn) = drawn.as_mut()
+            && let Some(at) = drawn.drawn.iter().position(|(n, ..)| *n == number)
+        {
+            let (_, layout, placement) = drawn.drawn[at].clone();
+            drawn.shown_placement = Some(placement);
+            drawn.show(layout, self.clock.now());
+            drawn.drawn.drain(..=at);
+        }
     }
 
     /// The pick as it's drawn and as Enter takes it: the one selected while it's shown, else
@@ -11462,7 +11860,7 @@ impl App {
             .or(confirm.safe().filter(|i| shown.contains(i)))
     }
 
-    fn draw_confirm(&self, grid: &mut Grid, asked: &Confirm) {
+    fn draw_confirm(&self, grid: &mut Grid, asked: &Confirm, record: Record) {
         let withheld = self.confirm_in_view(asked);
         let confirm = withheld.as_ref().unwrap_or(asked);
         let look = cellix_components::look::Look {
@@ -11477,7 +11875,7 @@ impl App {
         let pick = dialog::picked(&indexes, &shown);
         // What this draw shows, which keys and presses answer against once the window has
         // it on the screen, and the placement a window times (`Frame::dialog`).
-        {
+        if record.is_some() {
             // The question asked, whatever this window withholds of it.
             let question = self.confirm_id(asked);
             let mut drawn = self.view.dialog_drawn.borrow_mut();
@@ -11497,16 +11895,11 @@ impl App {
             }
             let layout = (placed, pick);
             self.view.drew_dialog.set(Some(drawn.placement));
-            if self.shown_on_ack {
-                // Shown once the frame drawn with it is acknowledged; a few stay waiting,
-                // so a frame drawn after it, and on its way too, doesn't starve it.
-                drawn.drawn.push((number, layout, drawn.placement));
-                if drawn.drawn.len() > 8 {
-                    drawn.drawn.remove(0);
-                }
-            } else {
-                drawn.show(layout, self.clock.now());
-                drawn.shown_placement = Some(drawn.placement);
+            // Shown once the draw with it is on the screen; a few stay waiting, so a frame
+            // drawn after it, and on its way too, doesn't starve it.
+            drawn.drawn.push((number, layout, drawn.placement));
+            if drawn.drawn.len() > 8 {
+                drawn.drawn.remove(0);
             }
         }
         // Pressed too soon, a button dims until the dialog takes it.
@@ -11833,6 +12226,7 @@ impl App {
             },
             Looked::Review => self
                 .review
+                .as_ref()
                 .iter()
                 .map(|review| review.scrolling(stretch(self.main_area())))
                 .collect(),
@@ -11856,7 +12250,7 @@ impl App {
                 }
             }
             Looked::Review => {
-                if let Some(review) = &mut self.review {
+                if let Some(review) = self.review.as_mut() {
                     review.scroll_to(top);
                 }
             }
@@ -11869,7 +12263,8 @@ impl App {
         }
     }
 
-    /// Draws such a screen as it stands, or `tall`, into a grid with room for all of it.
+    /// Draws such a screen as it stands, or `tall`, into a grid with room for all of it, to be
+    /// read there and never shown.
     fn looked_draw(&self, grid: &mut Grid, looked: Looked, tall: bool) {
         let stretch = |rect: Rect| {
             if tall {
@@ -11884,15 +12279,14 @@ impl App {
                 if let (Some(area), Some(screen), Some(panel)) =
                     (self.dock_area(), self.dock_screen(), self.dock_panel())
                 {
-                    self.draw_pane_view(grid, (area, stretch(screen), stretch(panel)));
+                    self.draw_pane_view(grid, (area, stretch(screen), stretch(panel)), None);
                 }
             }
             Looked::Review => {
-                if let Some(review) = &self.review {
+                if let Some(review) = self.review.as_ref() {
                     let comments = self.comments.lock().map(|c| c.clone()).unwrap_or_default();
                     review.suggested.replace(self.suggestions());
                     review.draw(grid, stretch(self.main_area()), None, theme, &comments);
-                    self.note_hunks_drawn(review);
                 }
             }
             Looked::Task => {
@@ -13017,7 +13411,7 @@ impl App {
                 self.tick();
                 self.refresh_tree();
                 self.refresh_committed();
-                if let Some(review) = &mut self.review {
+                if let Some(review) = self.review.as_mut() {
                     review.refresh();
                 }
                 self.say(format!("On {name}"));
@@ -13129,7 +13523,7 @@ impl App {
                 Ok(())
             }
             PromptAction::Commit(seen) => {
-                if let (Some(review), false) = (&mut self.review, name.is_empty()) {
+                if let (Some(review), false) = (self.review.as_mut(), name.is_empty()) {
                     // Again right before git commits: an agent may have staged something
                     // else while the message was typed.
                     if let Err(why) = cellix_review::staged_tree_or_why(&review.root) {
@@ -13177,10 +13571,9 @@ impl App {
                 }
                 Ok(())
             }
-            PromptAction::RejectProposal => {
-                self.note_rejection(0, name);
-                self.reject_proposal();
-                Ok(())
+            PromptAction::RejectProposal(asked) => {
+                self.reject_with_reason(*asked, prompt);
+                return;
             }
             PromptAction::Stash(keep) => {
                 self.finish_stash(*keep, name);
@@ -13246,6 +13639,8 @@ impl App {
             return;
         };
         self.run_here(command);
+        self.return_change();
+        self.close_stale_question();
     }
 
     /// Marks what's handled as the person's own act, or not, saying what it was: for the
@@ -13466,7 +13861,7 @@ impl App {
             {
                 self.confirm_leaving(Leaving::CloseTab);
             }
-            Command::OpenDiff if self.proposal.is_some() => self.reject_proposal(),
+            Command::OpenDiff if self.review.waiting().is_some() => self.reject_proposal(),
             Command::MentionSelection => self.mention_selection(),
             Command::AcceptProposal => self.accept_proposal(),
             Command::RejectProposal => self.reject_proposal(),
@@ -13474,8 +13869,8 @@ impl App {
             // its own list, of turns to compare against and tests too, until its × or Esc. A
             // window without room for both lists gives Review the panel's place, as before.
             Command::OpenDiff => {
-                self.review = match self.review {
-                    Some(_) => None,
+                match self.review.as_ref() {
+                    Some(_) => self.leave_review(Until::Page),
                     None => {
                         let left = self.rail().right() + self.sidebar_width();
                         let room = self.view.size.0.saturating_sub(left);
@@ -13488,9 +13883,9 @@ impl App {
                             self.source.read_list_now(self.workspace.root());
                             self.source.refresh(self.workspace.root());
                         }
-                        Some(self.new_review(self.workspace.root().to_path_buf()))
+                        self.show_review(self.new_review(self.workspace.root().to_path_buf()));
                     }
-                };
+                }
             }
             Command::AddComment => self.prompt_comment_at_cursor(false),
             Command::AskAgent => self.ask_about_selection(),
@@ -13763,7 +14158,7 @@ impl App {
                 self.refresh_settings_agents();
                 self.refresh_shortcuts();
                 if !closing {
-                    self.review = None;
+                    self.leave_review(Until::Page);
                     self.view.drawer = false;
                 }
             }
@@ -13774,9 +14169,9 @@ impl App {
             Command::RerunLastTask => self.rerun_last_task(),
             Command::ReviewPreviousTurn => {
                 if self.review.is_none() {
-                    self.review = Some(self.new_review(self.workspace.root().to_path_buf()));
+                    self.show_review(self.new_review(self.workspace.root().to_path_buf()));
                 }
-                if let Some(review) = &mut self.review {
+                if let Some(review) = self.review.as_mut() {
                     review.previous_turn();
                 }
             }
@@ -13849,7 +14244,7 @@ impl App {
             }
             Command::ShowSourceControl => {
                 self.search.focus = None;
-                self.review = None;
+                self.leave_review(Until::Sidebar);
                 self.view.sidebar_view = SidebarView::Source;
                 self.view.show_sidebar = true;
                 self.view.drawer = self.view_drawer();
@@ -13906,7 +14301,7 @@ impl App {
             }
             Command::ShowOutline => {
                 self.search.focus = None;
-                self.review = None;
+                self.leave_review(Until::Sidebar);
                 self.view.sidebar_view = SidebarView::Outline;
                 self.view.show_sidebar = true;
                 self.view.drawer = self.view_drawer();
@@ -13950,7 +14345,7 @@ impl App {
                 let text = system_clipboard().unwrap_or_else(|| self.clipboard.clone());
                 self.paste(&text);
             }
-            Command::Cancel if self.review.is_some() => self.review = None,
+            Command::Cancel if self.review.is_some() => self.leave_review(Until::Asked),
             Command::Cancel if self.task_shown() => self.task_shown = false,
             Command::Cancel => {
                 if let Some(editor) = self.editor_mut() {
@@ -18747,8 +19142,8 @@ impl App {
         }
     }
 
-    fn draw_dock(&self, grid: &mut Grid) {
-        if self.draw_groups(grid) {
+    fn draw_dock(&self, grid: &mut Grid, record: Record) {
+        if self.draw_groups(grid, record) {
             return;
         }
         let (Some(area), Some(screen)) = (self.dock_area(), self.dock_screen()) else {
@@ -18798,7 +19193,7 @@ impl App {
             grid.hairline(line, theme.border);
         }
         let panel = self.dock_panel().unwrap_or(screen);
-        self.draw_pane_view(grid, (area, screen, panel));
+        self.draw_pane_view(grid, (area, screen, panel), record);
         // A program's first row is painted the pane's ground from the line down, under what
         // it drew (`inset_program`), which took the line with it: beside the file
         // `draw_sheets` draws it again, and under the file this does, or a column of it was
@@ -18951,7 +19346,12 @@ impl App {
     /// What's in front of the pane, under its tabs: a list on `panel`, or a session, the
     /// preview or a log on `screen`. Find draws a list this way into a grid tall enough for
     /// all of it, to read every row it holds.
-    fn draw_pane_view(&self, grid: &mut Grid, (area, screen, panel): (Rect, Rect, Rect)) {
+    fn draw_pane_view(
+        &self,
+        grid: &mut Grid,
+        (area, screen, panel): (Rect, Rect, Rect),
+        record: Record,
+    ) {
         let theme = &self.view.theme;
         if let (Front::Pdf, Some(view)) = (self.dock.front, &self.dock.pdf) {
             view.draw(grid, screen, self.view.measure.in_cells(), theme);
@@ -18985,7 +19385,7 @@ impl App {
         match self.dock.session().filter(|_| !self.dock.listing()) {
             Some(session) if session.acp.is_some() => {
                 if let Some(index) = self.dock.active {
-                    self.draw_acp(grid, screen, index);
+                    self.draw_acp(grid, screen, index, record);
                 }
             }
             Some(session) => {
@@ -19435,7 +19835,7 @@ impl App {
 
     fn prompt_undo_turn(&mut self) {
         let root = self.workspace.root();
-        let target = match &self.review {
+        let target = match self.review.as_ref() {
             Some(review) => review.undo_target(),
             None => turns(root).last().cloned(),
         };
@@ -19452,12 +19852,14 @@ impl App {
                     selected: 0,
                 });
             }
-            None => self.say("No agent turns recorded here yet"),
+            None => self.say(
+                cellix_review::why_no_turns(root).unwrap_or("No agent turns recorded here yet"),
+            ),
         }
     }
 
     fn show_search(&mut self, field: Field) {
-        self.review = None;
+        self.leave_review(Until::Sidebar);
         self.view.sidebar_view = SidebarView::Search;
         self.view.show_sidebar = true;
         self.view.drawer = self.view_drawer();
@@ -19574,7 +19976,7 @@ impl App {
         self.search.focus = None;
         self.view.show_sidebar = false;
         self.view.drawer = false;
-        if let Some(review) = &mut self.review {
+        if let Some(review) = self.review.as_mut() {
             review.beside_panel = false;
         }
     }
@@ -19616,7 +20018,7 @@ impl App {
 
     fn show_explorer(&mut self) {
         self.search.focus = None;
-        self.review = None;
+        self.leave_review(Until::Sidebar);
         self.view.sidebar_view = SidebarView::Explorer;
     }
 
@@ -19684,17 +20086,30 @@ impl App {
             .filter(|e| e.buffer.is_dirty())
             .filter_map(|e| e.buffer.path().map(Path::to_path_buf))
             .collect();
-        match self
-            .workspace
-            .replace_all(&query, &with, self.search.options, &dirty)
-        {
-            Ok(count) => {
+        let read_only: Vec<PathBuf> = (self.editors.iter())
+            .filter(|e| e.buffer.read_only)
+            .filter_map(|e| e.buffer.path().map(Path::to_path_buf))
+            .collect();
+        let options = self.search.options;
+        match (self.workspace).replace_all(&query, &with, options, &dirty, &read_only) {
+            Ok(done) => {
                 let skipped = if dirty.is_empty() {
                     String::new()
                 } else {
                     format!(", skipped {} with unsaved edits", dirty.len())
                 };
-                self.say(format!("Replaced in {count} files{skipped}"));
+                let pdfs = match done.pdfs {
+                    0 => String::new(),
+                    1 => ", left 1 PDF as it is".to_string(),
+                    n => format!(", left {n} PDFs as they are"),
+                };
+                let pages = match done.read_only {
+                    0 => String::new(),
+                    1 => ", left 1 read-only page as it is".to_string(),
+                    n => format!(", left {n} read-only pages as they are"),
+                };
+                let count = done.changed;
+                self.say(format!("Replaced in {count} files{skipped}{pdfs}{pages}"));
             }
             Err(e) => self.say(format!("Could not replace: {e}")),
         }
@@ -19726,7 +20141,7 @@ impl App {
         let editor = Editor::new(buffer, self.view.measure.clone(), self.registry.clone());
         self.editors.push(editor);
         self.set_active(self.editors.len() - 1);
-        self.review = None;
+        self.leave_review(Until::Asked);
     }
 
     fn click_search(&mut self, area: Rect, mouse: MouseEvent) {
@@ -19760,7 +20175,7 @@ impl App {
     /// nothing is asked and Review is read again. A message kept from a refused commit is
     /// typed in already.
     fn ask_commit(&mut self, pressed: bool) {
-        let Some(review) = &mut self.review else {
+        let Some(review) = self.review.as_mut() else {
             return;
         };
         // Where git can't commit at all, as mid-merge with conflicts, it says why (#196).
@@ -19850,8 +20265,11 @@ impl App {
             (quote.unwrap_or_default(), false)
         });
         let quote = quote.lines().next().unwrap_or_default().trim().to_string();
-        // A plan lives in a private folder, so it goes by its name, not that folder's path.
-        let file = if answering && Path::new(&file).is_absolute() {
+        // A plan lives in a private folder, so it goes by its name, not that folder's path. A
+        // file `--wait` was given goes by its path, wherever it is, as `finish` looks for it.
+        let waited = self.wait_file.as_deref().map(|p| self.relative(p));
+        let private = self.plan.is_some() && waited.as_ref() != Some(&file);
+        let file = if private && Path::new(&file).is_absolute() {
             self.comment_file(Path::new(&file))
         } else {
             file
@@ -21883,7 +22301,7 @@ impl App {
                 };
                 self.say(text);
                 self.tests.push(run);
-                if let Some(review) = &mut self.review {
+                if let Some(review) = self.review.as_mut() {
                     review.tests = crate::review::test_runs(&self.tests);
                 }
             }
@@ -21896,7 +22314,7 @@ impl App {
                 self.say("Another agent is waiting with a plan. It opens after this one");
             }
             Request::Plan { path, reply } => {
-                self.review = None;
+                self.leave_review(Until::Page);
                 // A plan still open from before shows the version that came.
                 if let Some(editor) = self
                     .editors
@@ -23288,6 +23706,20 @@ impl App {
         }
     }
 
+    /// Takes `path`, just opened, as the file another program waits on. Whether its comments may
+    /// go into it is settled now, so closing the tab later changes nothing.
+    pub fn wait_on(&mut self, path: PathBuf) {
+        self.wait_writable = (self.editors.iter())
+            .any(|e| e.buffer.path() == Some(path.as_path()) && e.buffer.writable().is_ok());
+        self.wait_file = Some(path);
+    }
+
+    /// Whether another program waits on a file here: `finish` then ends with an error that holds
+    /// the comments where they couldn't go into it, to say once the terminal is the person's.
+    pub fn waits_for_another(&self) -> bool {
+        self.wait_file.is_some()
+    }
+
     /// Writes comments into the `--wait` file. Called once, as the app exits. Says why the
     /// tabs and unsaved edits couldn't be kept, where they couldn't.
     pub fn finish(&self) -> io::Result<()> {
@@ -23308,8 +23740,21 @@ impl App {
         if comments.is_empty() {
             return Ok(());
         }
-        let text = std::fs::read_to_string(path)?;
-        std::fs::write(path, append_comments(&text, &comments))
+        let written = if self.wait_writable {
+            std::fs::read_to_string(path)
+                .and_then(|text| std::fs::write(path, append_comments(&text, &comments)))
+        } else {
+            Err(io::Error::other("it isn't text to write into"))
+        };
+        written.map_err(|why| {
+            let lines: String = (comments.iter())
+                .map(|c| format!("\n- Line {}: {}", c.line, c.text))
+                .collect();
+            let name = file_name_of(path);
+            io::Error::other(format!(
+                "{name} couldn't be written ({why}), so its comments are here:{lines}"
+            ))
+        })
     }
 
     /// Where the open tabs and unsaved edits are kept between runs, beside the project's
@@ -24013,20 +24458,90 @@ impl App {
         ));
     }
 
-    /// Notes the hunks Review drew in this draw, for a press to go by once they're shown.
-    fn note_hunks_drawn(&self, review: &Review) {
-        let draws = self.view.draws.borrow();
-        self.view
-            .hunk_rows
-            .borrow_mut()
-            .drew_with(&draws, review.hunks_drawn());
+    /// Notes what of Review stands in view in the draw just done, for a press to go by once
+    /// it's shown: its hunks and its title's buttons on rows nothing covers, and the change it
+    /// is, where all its words are in view. With something over them, or a palette, a menu or
+    /// a question open, the window goes on having shown the change it did.
+    fn note_review_drawn(&self, grid: &Grid, record: &Recording) {
+        self.view.change_covered.set(false);
+        let Some(drawn) = self.view.review_drawn.take() else {
+            return;
+        };
+        let Some(review) = self.review.as_ref() else {
+            return;
+        };
+        let spans = review.hunk_spans();
+        let covered = drawn.covered(grid, &[]);
+        // A proposed change has its own rule below, by version; a hunk on disk may have lost
+        // words under what covers it, so there blank ground counts too.
+        let hunks_covered = if review.is_proposal() {
+            covered.clone()
+        } else {
+            drawn.covered(grid, &spans)
+        };
+        // A hunk some of which is covered is shown only as the window had it whole before.
+        let mut hunks = review.hunks_drawn();
+        let mut unseen = Vec::new();
+        {
+            let mut rows = self.view.hunk_rows.borrow_mut();
+            let draws = record.draws();
+            let before: Vec<HunkSeen> = (rows.rows_before(&draws, draws.number()).into_iter())
+                .map(|(_, seen, _)| seen.clone())
+                .collect();
+            hunks.retain(|(y, seen, _)| {
+                let (from, to) = (spans.iter().copied())
+                    .find(|(from, _)| from == y)
+                    .unwrap_or((*y, *y));
+                let clear = !hunks_covered.iter().any(|row| (from..=to).contains(row));
+                let kept = clear || (!covered.contains(y) && before.contains(seen));
+                if !kept {
+                    unseen.push(*y);
+                }
+                kept
+            });
+            drop(draws);
+            rows.note_with(record, hunks);
+        }
+        self.view.hunks_covered.replace(unseen);
+        let front = self.change_in_front();
+        let title = (review.title_drawn().zip(front))
+            .filter(|((y, _), _)| !covered.contains(y))
+            .map(|((y, buttons), version)| (y, version, buttons));
+        (self.view.title_rows.borrow_mut()).note_with(record, title.into_iter().collect());
+        // The question about this very change is asked of what was seen: under it, it's still
+        // that change.
+        let asked = matches!(
+            &self.view.overlay,
+            Overlay::Prompt(prompt) if matches!(
+                prompt.action,
+                PromptAction::RejectProposal(asked) if Some(asked) == front
+            )
+        );
+        let mut change = self.view.change_drawn.borrow_mut();
+        // What's answered through one of these is for the change seen before it opened, whether
+        // or not it lies over the one there now.
+        let through = self.asking.is_some()
+            || matches!(
+                self.view.overlay,
+                Overlay::Palette(_) | Overlay::Prompt(_) | Overlay::Menu(_)
+            );
+        if asked || (covered.is_empty() && !through) {
+            let rows = front.map(|version| (0, version)).into_iter().collect();
+            change.note(record, rows);
+        } else {
+            change.note_kept(record);
+            self.view.change_covered.set(!through && front.is_some());
+        }
     }
 
     fn click_review(&mut self, x: u16, y: u16) {
         let clicks = self.count_click(x, y);
         let area = self.main_area();
         let suggested = self.suggestions();
-        let Some(review) = &mut self.review else {
+        self.drop_left_changes();
+        let placed = self.review.placed();
+        let answerable = self.change_answerable();
+        let Some(review) = self.review.as_mut() else {
             return;
         };
         review.suggested.replace(suggested);
@@ -24036,6 +24551,23 @@ impl App {
         // on the hunk that row showed, not what the list has there now, once it has stood long
         // enough to be read. Where the window showed no button, as on Staged, nothing.
         let mut pressed = None;
+        let drawn = {
+            let draws = self.view.draws.borrow();
+            let mut drawn = self.view.change_drawn.borrow_mut();
+            drawn.at(&draws, 0).map(|(version, _)| version.number)
+        };
+        // What the window showed has gone, or a change came in its place since: what's pressed
+        // was the other's, wherever it is now.
+        if drawn != placed {
+            self.refuse_answer();
+            return;
+        }
+        // The frame this goes by, and those painted since that it's yet to acknowledge.
+        let moved = {
+            let draws = self.view.draws.borrow();
+            self.view.hunk_rows.borrow_mut().moved(&draws, x, y)
+                || self.view.title_rows.borrow_mut().moved(&draws, x, y)
+        };
         let (button, row_shown) = {
             let draws = self.view.draws.borrow();
             let mut rows = self.view.hunk_rows.borrow_mut();
@@ -24043,9 +24575,61 @@ impl App {
                 .map(|(seen, button, since)| (seen.clone(), button, since));
             (button, rows.at(&draws, y).is_some())
         };
+        // The title's, by the change it was drawn for.
+        let (title, title_shown) = {
+            let draws = self.view.draws.borrow();
+            let mut rows = self.view.title_rows.borrow_mut();
+            let button =
+                (rows.pressed(&draws, x, y)).map(|(version, button, _)| (*version, button));
+            (button, rows.at(&draws, y).is_some())
+        };
+        let decides = title.is_some()
+            || matches!(
+                hit,
+                Some(Hit::AcceptProposal | Hit::RejectProposal | Hit::Accept(_) | Hit::Reject(_))
+            );
+        // Its text as this window showed it, too: a hunk dropped in another moves the rest.
+        if placed.is_some() && answerable.is_none() && (decides || button.is_some()) {
+            self.refuse_answer();
+            return;
+        }
+        // Nor may it be laid out as the other button by now, painted or not.
+        let other = matches!(
+            (title.map(|(_, button)| button), &hit),
+            (Some(HunkButton::Take), Some(Hit::RejectProposal))
+                | (Some(HunkButton::Drop), Some(Hit::AcceptProposal))
+        ) || matches!(
+            (button.as_ref().map(|(_, button, _)| *button), &hit),
+            (Some(HunkButton::Take), Some(Hit::Reject(_)))
+                | (Some(HunkButton::Drop), Some(Hit::Accept(_)))
+        );
+        let gone = (button.as_ref()).is_some_and(|(seen, ..)| review.hunk_now(seen).is_none());
+        if (moved || other) && !gone {
+            self.view.wants_frame.set(true);
+            self.say(MOVED);
+            return;
+        }
+        if title.is_some() || matches!(hit, Some(Hit::AcceptProposal | Hit::RejectProposal)) {
+            hit = match title {
+                Some((version, HunkButton::Take)) if Some(version) == answerable => {
+                    Some(Hit::AcceptProposal)
+                }
+                Some((version, HunkButton::Drop)) if Some(version) == answerable => {
+                    Some(Hit::RejectProposal)
+                }
+                // Beside the buttons the window showed there.
+                None if title_shown => return,
+                _ => {
+                    self.view.wants_frame.set(true);
+                    self.say(HUNK_CHANGED);
+                    return;
+                }
+            };
+        }
         if button.is_some() || matches!(hit, Some(Hit::Accept(_) | Hit::Reject(_))) {
             let why = match &button {
                 None if row_shown => return,
+                None if self.view.hunks_covered.borrow().contains(&y) => Some(CHANGE_COVERED),
                 None => Some(HUNK_CHANGED),
                 Some((seen, button, since)) => match review.hunk_now(seen) {
                     None => Some(HUNK_CHANGED),
@@ -24074,18 +24658,34 @@ impl App {
             Some(Hit::KeepSuggestion(id)) => self.keep_suggestion(id),
             Some(Hit::DismissSuggestion(id)) => self.dismiss_suggestion(id),
             Some(Hit::File(index)) => review.select(index),
-            Some(Hit::AcceptProposal) => self.accept_proposal(),
-            Some(Hit::RejectProposal) => self.ask(REJECT_ASK, PromptAction::RejectProposal),
-            Some(Hit::Accept(hunk)) if review.is_proposal() => {
-                if review.keep_proposed(hunk) {
-                    self.accept_proposal();
+            Some(
+                on @ (Hit::AcceptProposal | Hit::RejectProposal | Hit::Accept(_) | Hit::Reject(_)),
+            ) if review.is_proposal() => {
+                let Some(version) = answerable else {
+                    return;
+                };
+                // Rejecting the last hunk left rejects the change.
+                if matches!(on, Hit::Reject(_))
+                    && review.diff.hunks.len() == 1
+                    && self.asks_with_kept_words()
+                {
+                    return;
+                }
+                let decided = match (on, self.review.as_mut()) {
+                    (Hit::AcceptProposal, _) => true,
+                    (Hit::Accept(hunk), Some(review)) => review.keep_proposed(hunk),
+                    (Hit::Reject(hunk), Some(review)) => review.drop_proposed(hunk),
+                    _ => {
+                        self.ask_why(version);
+                        false
+                    }
+                };
+                // The last hunk decided answers at once, with what this press made of the text.
+                if decided {
+                    self.accept_change(version.number);
                 }
             }
-            Some(Hit::Reject(hunk)) if review.is_proposal() => {
-                if review.drop_proposed(hunk) {
-                    self.accept_proposal();
-                }
-            }
+            Some(Hit::AcceptProposal | Hit::RejectProposal) => {}
             Some(Hit::Accept(hunk)) => {
                 let result = review.accept(hunk);
                 // Keep says what it did: against the last commit it wasn't clear that Accept
@@ -24112,7 +24712,7 @@ impl App {
             }
             Some(Hit::PreviousFile) => review.step_file(-1),
             Some(Hit::NextFile) => review.step_file(1),
-            Some(Hit::Close) => self.review = None,
+            Some(Hit::Close) => self.leave_review(Until::Asked),
             Some(Hit::Line(file, line, quote, removed)) => {
                 self.comment_quote = Some((quote, removed));
                 self.ask(
@@ -24121,7 +24721,7 @@ impl App {
                 );
             }
             Some(Hit::Text(file, line)) if clicks >= 2 => {
-                self.review = None;
+                self.leave_review(Until::Asked);
                 let path = self.workspace.root().join(file);
                 if self.open(&path).is_ok() {
                     let area = self.focused_area();
@@ -24516,7 +25116,7 @@ impl App {
     fn review_line_menu(&mut self, x: u16, y: u16) {
         let area = self.main_area();
         let comments = self.comments.lock().map(|c| c.clone()).unwrap_or_default();
-        let Some(review) = &self.review else {
+        let Some(review) = self.review.as_ref() else {
             return;
         };
         if review.is_proposal() {
@@ -24551,7 +25151,7 @@ impl App {
 
     /// Writes the file with one line of its change undone.
     fn reject_line(&mut self, undo: cellix_review::LineUndo) {
-        let Some(review) = &self.review else {
+        let Some(review) = self.review.as_ref() else {
             return;
         };
         let Some(path) = review.absolute_path() else {
@@ -24574,7 +25174,7 @@ impl App {
             Err(e) => format!("Could not write the file: {e}"),
         };
         self.say(note);
-        if let Some(review) = &mut self.review {
+        if let Some(review) = self.review.as_mut() {
             review.refresh();
         }
     }
@@ -24582,7 +25182,7 @@ impl App {
     /// Discards one hunk of the working tree: writes its file without it, and keeps what was
     /// there so Undo puts it back.
     fn reject(&mut self, hunk: usize, note: Option<Comment>) {
-        let Some(review) = &self.review else {
+        let Some(review) = self.review.as_ref() else {
             return;
         };
         let (Some(path), Some(text)) = (review.absolute_path(), review.rejected_text(hunk)) else {
@@ -24603,7 +25203,7 @@ impl App {
         }
         let before = std::fs::read_to_string(&path).ok();
         let written = std::fs::write(&path, &text);
-        if let Some(review) = &mut self.review {
+        if let Some(review) = self.review.as_mut() {
             if let (Ok(()), Some(before), Some(relative)) = (&written, before, relative) {
                 review.discarded = Some(crate::review::Discarded {
                     path: relative,
@@ -24639,7 +25239,7 @@ impl App {
             "{} changed since the review showed it: here it is as it is now",
             file_name_of(path)
         ));
-        if let Some(review) = &mut self.review {
+        if let Some(review) = self.review.as_mut() {
             review.refresh();
         }
         false
@@ -24662,7 +25262,7 @@ impl App {
         }
         if let Err(e) = std::fs::write(&path, &discarded.before) {
             self.say(format!("Could not put it back: {e}"));
-            if let Some(review) = &mut self.review {
+            if let Some(review) = self.review.as_mut() {
                 review.discarded = Some(discarded);
             }
             return;
@@ -24673,7 +25273,7 @@ impl App {
         {
             comments.remove(at);
         }
-        if let Some(review) = &mut self.review {
+        if let Some(review) = self.review.as_mut() {
             review.refresh();
             review.show_path(discarded.path.clone());
         }
@@ -24928,6 +25528,9 @@ impl App {
         if index >= self.editors.len() {
             return;
         }
+        if self.close_text(index) {
+            return;
+        }
         let closed = self.editors.remove(index);
         self.say_unsent_kept(closed.buffer.path());
         // Closing an unanswered plan hands the question back to the agent's own dialog.
@@ -25131,7 +25734,7 @@ impl App {
             } else {
                 1
             };
-            if let Some(review) = &mut self.review {
+            if let Some(review) = self.review.as_mut() {
                 review.scroll_by(delta);
             } else if let Some(editor) = self.editor_mut() {
                 editor.scroll_by(delta);
@@ -25181,6 +25784,12 @@ impl App {
                 {
                     return;
                 }
+            }
+            let on_change =
+                (self.view.change_line_at.get()).is_some_and(|(at, end)| x >= at && x < end);
+            if mouse.kind == MouseKind::Left && on_change {
+                self.show_waiting_change();
+                return;
             }
             // The line saying edits are kept aside asks about them.
             let on_kept = (self.kept_line_at.get()).is_some_and(|(at, end)| x >= at && x < end);
@@ -25302,7 +25911,7 @@ impl App {
                     } else {
                         self.view.wheel_lines
                     };
-                    if let Some(review) = &mut self.review {
+                    if let Some(review) = self.review.as_mut() {
                         review.scroll_by(delta);
                     }
                 }
@@ -26390,6 +26999,10 @@ impl App {
         let Some(editor) = self.editor_mut() else {
             return;
         };
+        if editor.buffer.read_only {
+            self.say("This page is read only here");
+            return;
+        }
         let Some(block) = editor.cell_block() else {
             return;
         };
@@ -28364,25 +28977,47 @@ impl App {
         if crate::server::state_harness::draw(self, grid) {
             return;
         }
-        // This draw's number, for the rows it draws: shown now in a window this process
-        // draws, and once its frame is acknowledged in a server's.
-        self.view
-            .draws
-            .borrow_mut()
-            .begin(self.shown_on_ack, self.clock.now());
-        grid.with_cells(self.view.measure.in_cells(), |grid| self.draw_all(grid));
+        // This draw's number, for the rows it draws: shown once it was written to the terminal
+        // in a window this process draws, and once its frame is acknowledged in a server's.
+        let record = Recording::begin(&self.view.draws);
+        grid.with_cells(self.view.measure.in_cells(), |grid| {
+            self.draw_all(grid, Some(&record));
+        });
         self.finish_caret(grid);
         // A card something drew over in this draw is hidden in it (`team::CardShown::check`):
         // checked against the grid as it goes to the window, after everything drawn.
         {
-            let draws = self.view.draws.borrow();
-            self.view.consent_shown.borrow_mut().check(&draws, grid);
-            self.view.ask_shown.borrow_mut().check(&draws, grid);
+            self.view.consent_shown.borrow_mut().check(&record, grid);
+            self.view.ask_shown.borrow_mut().check(&record, grid);
+            self.note_review_drawn(grid, &record);
+        }
+        #[cfg(test)]
+        self.show_itself();
+    }
+
+    /// A test's App stands in no window: what it draws is on its screen at once, said by the
+    /// call a window makes once it has written the draw.
+    #[cfg(test)]
+    pub(crate) fn show_itself(&self) {
+        let number = self.view.draws.borrow().number();
+        if self.shows_itself && !self.client_windows {
+            self.presented(number);
         }
     }
 
-    fn draw_all(&self, grid: &mut Grid) {
-        self.view.drew_dialog.set(None);
+    /// Draws this window into a grid nobody sees, to measure what's on it: nothing of it is
+    /// noted as shown.
+    fn draw_measured(&self, grid: &mut Grid) {
+        grid.with_cells(self.view.measure.in_cells(), |grid| {
+            self.draw_all(grid, None)
+        });
+        self.finish_caret(grid);
+    }
+
+    fn draw_all(&self, grid: &mut Grid, record: Record) {
+        if record.is_some() {
+            self.view.drew_dialog.set(None);
+        }
         grid.turn = self.turn();
         grid.bands = self.tile_bands();
         grid.cursor = None;
@@ -28395,9 +29030,9 @@ impl App {
         if self.agents_layout() {
             self.draw_agents_header(grid);
             self.draw_own_rail(grid);
-            self.draw_dock(grid);
+            self.draw_dock(grid, record);
             self.draw_status(grid);
-            self.draw_above(grid);
+            self.draw_above(grid, record);
             return;
         }
         let sheet = self.sheet_area();
@@ -28472,7 +29107,7 @@ impl App {
                     let measure = self.view.measure.clone();
                     self.todos
                         .draw(grid, area, self.view.hover, (theme, measure.as_ref()));
-                    self.note_todo_rows(area);
+                    self.note_todo_rows(area, record);
                 }
                 SidebarView::Source => {
                     let branch = self.branch.as_deref();
@@ -28484,7 +29119,7 @@ impl App {
             }
             self.raise_sidebar_heading(grid, painted, area);
         }
-        self.draw_dock(grid);
+        self.draw_dock(grid, record);
         // A crowded window's drawer stops at the pane's edge, so the pane's column of the
         // frame still shows: painted as the pane's sheet, it stood as a band of the sheet's
         // colour past the pane's round corners.
@@ -28493,16 +29128,16 @@ impl App {
         }
         // From here every way out draws the sheets' edges after what's on them, and then
         // the bar, and what floats.
-        if self.view.maximized == Some(Maximized::Pane) && self.dock.open {
+        if self.pane_over_main() {
             self.draw_sheet_edges(grid);
             self.draw_status(grid);
             self.draw_pane_actions(grid);
-            self.draw_above(grid);
+            self.draw_above(grid, record);
             return;
         }
         // A drawer that covers the window leaves nothing of a page to draw: the page's own
         // painting would stand over it.
-        let page_hidden = drawer_over_main && self.compact();
+        let page_hidden = self.drawer_over_page();
         if let Some(page) = self.settings_page.as_ref().filter(|_| !page_hidden) {
             self.draw_settings_tab(grid);
             let area = self.sheet_area();
@@ -28520,14 +29155,14 @@ impl App {
             self.draw_sheet_edges(grid);
             self.draw_status(grid);
             self.draw_pane_actions(grid);
-            self.draw_above(grid);
+            self.draw_above(grid, record);
             return;
         }
         if !page_hidden && (self.draw_compass_page(grid) || self.draw_setup_page(grid)) {
             self.draw_sheet_edges(grid);
             self.draw_status(grid);
             self.draw_pane_actions(grid);
-            self.draw_above(grid);
+            self.draw_above(grid, record);
             return;
         }
         if let Some(review) = self.review.as_ref().filter(|_| !page_hidden) {
@@ -28540,18 +29175,20 @@ impl App {
             // on the frame, so the sheet's own edge is what's between them.
             review.suggested.replace(self.suggestions());
             review.draw(grid, area, self.view.hover, theme, &comments);
-            self.note_hunks_drawn(review);
             self.draw_sheet_edges(grid);
             self.draw_status(grid);
             self.draw_pane_actions(grid);
-            self.draw_above(grid);
+            if record.is_some() {
+                (self.view.review_drawn).replace(Some(ReviewDrawn::of(grid, area)));
+            }
+            self.draw_above(grid, record);
             return;
         }
         if !page_hidden && self.draw_task_page(grid, theme) {
             self.draw_sheet_edges(grid);
             self.draw_status(grid);
             self.draw_pane_actions(grid);
-            self.draw_above(grid);
+            self.draw_above(grid, record);
             return;
         }
         if drawer_over_main {
@@ -28563,7 +29200,7 @@ impl App {
             // which kept their room, and left out, the tab stood 17 columns in after nothing
             // (0.39.2, the person's Desktop beside a browser).
             self.draw_actions(grid, true);
-            self.draw_above(grid);
+            self.draw_above(grid, record);
             return;
         }
         self.draw_tabs(grid);
@@ -28638,7 +29275,7 @@ impl App {
         self.draw_side(grid);
         self.draw_signature(grid);
         self.draw_pane_actions(grid);
-        self.draw_above(grid);
+        self.draw_above(grid, record);
     }
 
     /// What stands over the window, whatever is laid out under it: the corner's card (the one
@@ -28647,16 +29284,16 @@ impl App {
     /// Every way `draw_all` goes ends here: the pane filling the window drew no peek, and the
     /// person's press on a row opened nothing they could see; the agents layout had no corner
     /// card, and a drawer over the page no peek, card or tip (#199).
-    fn draw_above(&self, grid: &mut Grid) {
+    fn draw_above(&self, grid: &mut Grid, record: Record) {
         if self.offering_linger() {
             self.draw_linger(grid);
         } else {
             self.draw_offer(grid);
         }
         self.draw_peek(grid);
-        self.draw_consent(grid);
+        self.draw_consent(grid, record);
         self.draw_tab_drag(grid);
-        self.draw_overlay(grid);
+        self.draw_overlay(grid, record);
         self.draw_tooltip(grid);
     }
 
@@ -29857,17 +30494,17 @@ impl App {
         self.fit_dock();
     }
 
-    fn draw_overlay(&self, grid: &mut Grid) {
+    fn draw_overlay(&self, grid: &mut Grid, record: Record) {
         if self.view.direct_desktop
             && (self.asking.is_some() || !matches!(self.view.overlay, Overlay::None))
         {
-            grid.over_background(|grid| self.draw_overlay_content(grid));
+            grid.over_background(|grid| self.draw_overlay_content(grid, record));
         } else {
-            self.draw_overlay_content(grid);
+            self.draw_overlay_content(grid, record);
         }
     }
 
-    fn draw_overlay_content(&self, grid: &mut Grid) {
+    fn draw_overlay_content(&self, grid: &mut Grid, record: Record) {
         let theme = &self.view.theme;
         self.draw_dock_drag(grid);
         self.draw_sidebar_drag(grid);
@@ -29942,8 +30579,10 @@ impl App {
         if let Some(confirm) = &self.asking {
             grid.caret = None;
             grid.cursor = None;
-            self.draw_confirm(grid, confirm);
-            self.saw_question();
+            self.draw_confirm(grid, confirm, record);
+            if let Some(record) = record {
+                self.drew_question(record);
+            }
         }
     }
 
@@ -32578,6 +33217,7 @@ impl App {
 
     fn draw_status_row(&self, grid: &mut Grid) {
         self.kept_line_at.set(None);
+        self.view.change_line_at.set(None);
         let y = self.view.size.1.saturating_sub(1);
         let width = self.view.size.0;
         let bar = self.view.theme.status;
@@ -32608,6 +33248,16 @@ impl App {
             .map_or_else(String::new, |r| format!("{} changes", r.diff.hunks.len()));
         let waiting = self.needing_you();
         let attention = format!("An agent needs you ({waiting})");
+        // Before that: it's the one thing here that nothing else on the screen shows.
+        let change = if self.change_unseen() {
+            (self.workflow.keys)
+                .hint(Command::OpenDiff, "Ctrl+G", self.view.mac_keys)
+                .map_or(CHANGE_WAITS.to_string(), |key| {
+                    format!("{CHANGE_WAITS} · {key} shows it")
+                })
+        } else {
+            String::new()
+        };
         let typed = format!(":{}", self.neovim_line);
         let hidden = match self.view.maximized {Some(Maximized::Pane) if self.dock.splits.agents_view=>None,
             Some(Maximized::Pane) => self
@@ -32626,9 +33276,18 @@ impl App {
             .filter(|d| d.moving)
             .map(|d| self.landing_said(&d));
         self.view.status_browser.set(None);
+        // Why an answer was refused comes before what the browser says.
+        let refused = [
+            CHANGE_NEWER,
+            CHANGE_MOVED,
+            CHANGE_NOT_SEEN,
+            CHANGE_COVERED,
+            CHANGE_MOVED_KEPT,
+        ]
+        .contains(&message.as_str());
         let browser = self
             .browser_status()
-            .filter(|_| landing.is_none() && self.neovim_line.is_empty());
+            .filter(|_| landing.is_none() && self.neovim_line.is_empty() && !refused);
         let browser = browser.as_deref();
         let hints;
         // Which other windows have it open, longest wording first (`elsewhere_forms`).
@@ -32641,6 +33300,8 @@ impl App {
             status
         } else if !message.is_empty() {
             message.as_str()
+        } else if !change.is_empty() {
+            change.as_str()
         } else if let Some(hidden) = &hidden {
             hidden.as_str()
         } else if waiting > 0 {
@@ -32780,8 +33441,9 @@ impl App {
         // matters: the name of the file that couldn't be opened.
         // The words that an agent needs you are never cut: they outrank what Cellix waits
         // on and the file's details, and give way only to a shorter wording.
-        let asking =
-            std::ptr::eq(left.as_ptr(), attention.as_ptr()) && left.len() == attention.len();
+        let change_said = !change.is_empty() && std::ptr::eq(left.as_ptr(), change.as_ptr());
+        let asking = change_said
+            || (std::ptr::eq(left.as_ptr(), attention.as_ptr()) && left.len() == attention.len());
         // A drop target and the way back from a maximized view are
         // instructions. Keep them ahead of the optional file details too.
         let priority =
@@ -32833,7 +33495,13 @@ impl App {
         // The dot before the words takes two columns, and a column is left over for the
         // painted words' rounding.
         let keeps = start + flagged + 2 + 3 + 1 + (width - end) + least;
-        let left = if asking && keeps + span(left) > width {
+        let left = if change_said {
+            // The longest wording that fits: which key shows it is the first to go.
+            [left, CHANGE_WAITS]
+                .into_iter()
+                .find(|words| keeps + span(words) <= width)
+                .unwrap_or(CHANGE_WAITS_SHORT)
+        } else if asking && keeps + span(left) > width {
             short.as_str()
         } else {
             left
@@ -32965,8 +33633,11 @@ impl App {
             x = end + 2;
             grid.row_bands = Some((y, vec![from, x.saturating_sub(1)]));
         }
-        let needs_you =
-            browser.is_none() && waiting > 0 && message.is_empty() && self.neovim_line.is_empty();
+        let needs_you = change_said
+            || (browser.is_none()
+                && waiting > 0
+                && message.is_empty()
+                && self.neovim_line.is_empty());
         // Only what says an agent needs you takes the attention colour: the file's details
         // at the other end stay the bar's own.
         // Its dot is the one an asking tab has, at the size the bar's spinner is, with 9 px
@@ -33141,6 +33812,10 @@ impl App {
             }
         }
         self.kept_line_at.set(kept.then_some((x, limit.max(x + 1))));
+        let words = (x + span(left)).min(limit).max(x + 1);
+        self.view
+            .change_line_at
+            .set(change_said.then_some((x, words)));
         let first = grid.painted_so_far();
         self.draw_status_details(
             grid,
@@ -34803,6 +35478,8 @@ mod view_tests;
 mod views_tests;
 #[cfg(test)]
 mod vscode_tests;
+#[cfg(test)]
+mod waiting_change_tests;
 #[cfg(test)]
 mod waits_tests;
 #[cfg(test)]
@@ -37718,6 +38395,58 @@ mod tests {
         );
     }
 
+    /// Undo Turn with an agent working in another worktree of the repository, whose turn is the
+    /// latest and has the same words: it undoes this one's own, and a file only this one has
+    /// stays. Turns from before that was told say so.
+    #[test]
+    fn undo_turn_takes_this_worktrees_turn_and_not_a_later_one_of_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let (a, b) = (root.join("a"), root.join("b"));
+        fs::create_dir(&a).unwrap();
+        fs::write(a.join("f.txt"), "was\n").unwrap();
+        git(&a, &["init", "-q"]);
+        git(&a, &["config", "user.email", "t@example.com"]);
+        git(&a, &["config", "user.name", "Tester"]);
+        git(&a, &["add", "."]);
+        git(&a, &["commit", "-q", "-m", "base"]);
+        git(
+            &a,
+            &["worktree", "add", "-q", "-b", "b", &b.display().to_string()],
+        );
+        fs::write(a.join("only-a.txt"), "mine\n").unwrap();
+        cellix_review::checkpoint(&a, "Do it").unwrap();
+        fs::write(a.join("f.txt"), "by a's turn\n").unwrap();
+        fs::write(b.join("f.txt"), "in b\n").unwrap();
+        cellix_review::checkpoint(&b, "Do it").unwrap();
+        let mut app = App::new(a.clone(), (120, 40));
+        settle_disk(&mut app);
+        app.run(Command::UndoTurn);
+        app.press_button("Undo Turn");
+        let read = |path: PathBuf| fs::read_to_string(path).ok();
+        assert_eq!(read(a.join("f.txt")).as_deref(), Some("was\n"));
+        assert_eq!(read(a.join("only-a.txt")).as_deref(), Some("mine\n"));
+        assert_eq!(read(b.join("f.txt")).as_deref(), Some("in b\n"));
+
+        // Only turns an older Cellix saved: none is offered, and it says why.
+        let refs = "refs/cellix/places/";
+        let listed = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&a)
+            .args(["for-each-ref", "--format=%(refname)", refs])
+            .output()
+            .unwrap();
+        for name in String::from_utf8(listed.stdout).unwrap().lines() {
+            git(&a, &["update-ref", "-d", name]);
+        }
+        git(&a, &["update-ref", "refs/cellix/turns/0000000001", "HEAD"]);
+        app.run(Command::UndoTurn);
+        assert_eq!(
+            &*app.message.borrow(),
+            "Turns saved before 0.41.2 can't be undone safely; use git"
+        );
+    }
+
     #[test]
     fn commit_from_review() {
         let (dir, mut app) = reviewed();
@@ -38176,6 +38905,105 @@ mod tests {
         );
     }
 
+    /// A page that isn't text to write, were it ever waited on for another program, keeps its
+    /// bytes though its tab is closed, and the comments made on it come back in the error the run
+    /// ends with, a line each (#208).
+    #[test]
+    fn a_waited_file_that_isnt_text_to_write_is_never_written() {
+        for name in ["words.pdf", "page.md"] {
+            for close in [false, true] {
+                let (dir, mut app) = project();
+                let path = dir.path().join(name);
+                fs::write(&path, "%PDF-1.4 all of it text\n").unwrap();
+                app.open(&path).unwrap();
+                let at = app.active();
+                app.editors[at].buffer.read_only = true;
+                app.wait_on(path.clone());
+                app.run(Command::AddComment);
+                typed(&mut app, "split this step");
+                enter(&mut app);
+                if close {
+                    app.run(Command::CloseTab);
+                }
+                let why = app.finish().unwrap_err().to_string();
+                assert!(why.contains(name), "{why}");
+                assert!(why.contains("\n- Line 1: split this step"), "{why}");
+                assert_eq!(
+                    fs::read_to_string(&path).unwrap(),
+                    "%PDF-1.4 all of it text\n"
+                );
+            }
+        }
+    }
+
+    /// A comment on a waited file outside the project is that file's: the project's own file of
+    /// the same name has none, now or in the next Cellix here.
+    #[test]
+    fn a_waited_files_comment_never_goes_to_a_file_of_the_same_name_here() {
+        let (dir, mut app) = project();
+        let other = tempfile::tempdir().unwrap();
+        let plan = dunce::canonicalize(other.path()).unwrap().join("plan.md");
+        fs::write(&plan, "# Plan\nstep one\n").unwrap();
+        fs::write(dir.path().join("plan.md"), "# Ours\n").unwrap();
+        app.open(&plan).unwrap();
+        app.wait_on(plan.clone());
+        app.run(Command::AddComment);
+        typed(&mut app, "split this step");
+        enter(&mut app);
+        app.finish().unwrap();
+        assert!(
+            fs::read_to_string(&plan)
+                .unwrap()
+                .contains("split this step")
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("plan.md")).unwrap(),
+            "# Ours\n"
+        );
+        assert!(
+            !app.unsent_file().exists(),
+            "nothing waits for the next run"
+        );
+    }
+
+    /// Replace All leaves PDFs as they are, by their name in any case or by how they start, and
+    /// a page open read only, and says how many it left and why. A PDF whose bytes are all text
+    /// was rewritten, which breaks the places it keeps of its own parts (#208).
+    #[test]
+    fn replace_all_leaves_pdfs_and_read_only_pages() {
+        let (dir, mut app) = project();
+        let left = [
+            ("words.pdf", "%PDF-1.4 old words"),
+            ("LOUD.PDF", "old words"),
+            ("unnamed", "%PDF-1.4 old words"),
+            ("page.md", "old words"),
+        ];
+        for (name, text) in left {
+            fs::write(dir.path().join(name), text).unwrap();
+        }
+        fs::write(dir.path().join("a.txt"), "old\n").unwrap();
+        // The read-only page's file by another name is that page still.
+        fs::hard_link(dir.path().join("page.md"), dir.path().join("same.md")).unwrap();
+        app.open(&dir.path().join("words.pdf")).unwrap();
+        app.open(&dir.path().join("page.md")).unwrap();
+        let at = app.active();
+        app.editors[at].buffer.read_only = true;
+        search_for(&mut app, "old");
+        app.handle(Event::Key(KeyEvent::plain(Key::Tab)));
+        typed(&mut app, "newer");
+        enter(&mut app);
+        for (name, text) in left {
+            let now = fs::read_to_string(dir.path().join(name)).unwrap();
+            assert_eq!(now, text, "{name}");
+        }
+        let changed = fs::read_to_string(dir.path().join("a.txt")).unwrap();
+        assert_eq!(changed, "newer\n");
+        assert_eq!(
+            *app.message.borrow(),
+            "Replaced in 1 files, left 3 PDFs as they are, left 2 read-only pages as they are"
+        );
+    }
+
     #[test]
     fn explorer_shows_git_status() {
         let (dir, mut app) = reviewed();
@@ -38520,13 +39348,12 @@ mod tests {
         for w in [22, 23, 40, 100] {
             let (dir, mut app) = project();
             app.handle(Event::Resize(w, 30));
-            let path = PathBuf::from("beta.rs");
             app.put_question(Confirm {
                 title: "Discard changes to beta.rs?".into(),
                 detail: "This file isn't in git, so it will be deleted.".into(),
                 buttons: vec![
                     ("Cancel", Choice::Cancel),
-                    ("Discard", Choice::DiscardFile(path, true)),
+                    ("Discard", Choice::DiscardFile(Default::default())),
                 ],
                 selected: 0,
             });
@@ -38977,6 +39804,7 @@ mod tests {
         let mut large = cellix_review::unkept::Unkept::default();
         large.outside.push(cellix_review::unkept::Outside {
             name: "data.bin".into(),
+            path: "data.bin".into(),
             bytes: Some(11_000_000),
             files: Some(1),
             newest: None,
@@ -38994,7 +39822,16 @@ mod tests {
             ("Overwrite", Choice::Overwrite),
             ("Post", Choice::PostAll),
             ("Stop and Quit", Choice::Stop),
-            ("Undo", Choice::UndoTurnOnly("turn".into(), None)),
+            (
+                "Undo",
+                Choice::UndoTurnOnly(agent_task::TurnSpan {
+                    root: path(),
+                    at: 0,
+                    start: "turn".into(),
+                    end: "next".into(),
+                    latest: false,
+                }),
+            ),
             ("Remove", Choice::RemoveAgent("Alpha".into())),
             (
                 "Remove",
@@ -39010,7 +39847,7 @@ mod tests {
                 Choice::Worktree(WorktreeChoice::MergeThrough(path(), large.clone(), true)),
             ),
             ("Delete", Choice::Delete(vec![path()])),
-            ("Discard", Choice::DiscardFile(path(), false)),
+            ("Discard", Choice::DiscardFile(Default::default())),
             // Both write the export's TeX at once, and a build replaces its PDF (Codex's
             // final recheck, 6).
             ("Accept All in the PDF", Choice::ExportPdf(true)),
@@ -40860,6 +41697,70 @@ chmod +x terminal-browser"#,
         let (x, y) = find(&grid, "Not Now");
         app.handle(mouse(MouseKind::Left, x, y));
         assert!(!screen(&app).text().contains("Install Java"), "asked once");
+    }
+
+    /// Keep stages only what stood in view: with the corner card over the end of a hunk, an edit
+    /// under it that comes from the disk isn't staged by its Keep, whose heading is clear, and
+    /// a hunk that didn't change still is (codex-review on b5b3bd992, 4).
+    #[test]
+    fn keep_stages_no_edit_that_came_under_a_card() {
+        for edited in [false, true] {
+            let (dir, mut app) = java_project();
+            let root = dir.path().to_path_buf();
+            git(&root, &["init", "-q"]);
+            git(&root, &["config", "user.name", "t"]);
+            git(&root, &["config", "user.email", "t@t"]);
+            git(&root, &["add", "Main.java"]);
+            git(&root, &["commit", "-qm", "one"]);
+            let mut lines: Vec<String> = (0..60).map(|n| format!("line {n};")).collect();
+            let write = |lines: &[String]| {
+                fs::write(root.join("Main.java"), lines.join("\n") + "\n").unwrap();
+            };
+            write(&lines);
+            let mut review = app.new_review(root.clone());
+            review.refresh();
+            app.show_review(review);
+            // The hunk is seen whole, then the card saying agents stop at logout comes.
+            screen(&app);
+            app.linger = Linger::Offered;
+            let card = app.linger_area();
+            let grid = screen(&app);
+            let row = grid.row_text(card.y + 1);
+            let (before, rest) = row.split_once("line ").unwrap_or_else(|| panic!("{row}"));
+            let under: usize = rest.split(';').next().unwrap().parse().unwrap();
+            let from = before.chars().count();
+            if edited {
+                let reach = usize::from(card.x) + 2 - from;
+                lines[under] = format!("{:reach$}unseen();", format!("line {under};"));
+                write(&lines);
+                app.review.as_mut().unwrap().refresh();
+                let now = screen(&app);
+                assert!(!now.text().contains("unseen"), "{}", now.text());
+                assert_eq!(now.row_text(card.y + 1), row, "nothing of it shows");
+            }
+            let keep = find(&grid, "[Keep]");
+            assert!(keep.1 < card.y, "its heading is clear of the card");
+            app.handle(mouse(MouseKind::Left, keep.0 + 1, keep.1));
+            let staged = || {
+                let out = std::process::Command::new("git")
+                    .arg("-C")
+                    .arg(&root)
+                    .args(["diff", "--cached"])
+                    .output()
+                    .unwrap();
+                String::from_utf8(out.stdout).unwrap()
+            };
+            if !edited {
+                assert!(staged().contains("line 3;"), "{}", app.message.borrow());
+                continue;
+            }
+            assert_eq!(staged(), "", "staged unseen");
+            assert_eq!(*app.message.borrow(), CHANGE_COVERED);
+            app.linger = Linger::Settled;
+            screen(&app);
+            app.handle(mouse(MouseKind::Left, keep.0 + 1, keep.1));
+            assert!(staged().contains("unseen();"), "{}", app.message.borrow());
+        }
     }
 
     #[test]
@@ -49146,7 +50047,16 @@ chmod +x terminal-browser"#,
     fn ide(tool: &str, args: Value) -> (IdeCall, std::sync::mpsc::Receiver<Vec<String>>) {
         let (reply, answer) = std::sync::mpsc::channel();
         let tool = tool.to_string();
-        (IdeCall { tool, args, reply }, answer)
+        let from = super::review_place::a_connection();
+        (
+            IdeCall {
+                tool,
+                args,
+                reply,
+                from,
+            },
+            answer,
+        )
     }
 
     fn diff_args(dir: &TempDir, tab: &str, new: &str) -> Value {
@@ -50110,6 +51020,56 @@ chmod +x terminal-browser"#,
         assert!(said.contains("\"success\":false"), "{said}");
         assert_eq!(fs::read_to_string(&path).unwrap(), "theirs\n");
         assert!(app.editors[app.active()].conflict);
+    }
+
+    /// An IDE agent's saveDocument never writes a file whose tab doesn't hold it as text to
+    /// save, and says why: a PDF, a picture, a binary file, one still loading, one read only.
+    /// A PDF was left empty, and the agent told it was saved (#208).
+    #[test]
+    fn an_ide_save_leaves_a_file_its_tab_holds_no_text_of() {
+        let (dir, mut app) = project();
+        fs::write(
+            dir.path().join(".editorconfig"),
+            "[*]\ntrim_trailing_whitespace = true\ninsert_final_newline = true\n",
+        )
+        .unwrap();
+        let files: [(&str, &[u8]); 6] = [
+            ("scan.pdf", b"%PDF-1.7\n\xff\xfe\x00 pages"),
+            ("words.PDF", b"%PDF-1.4 all of it text  "),
+            ("picture.png", b"\x89PNG\r\n\x1a\n\xff"),
+            ("data.bin", b"\xff\xfe\x00\x01"),
+            ("loading.txt", b"the first part  "),
+            ("shown.txt", b"read only  "),
+        ];
+        for (name, bytes) in files {
+            let path = dir.path().join(name);
+            fs::write(&path, bytes).unwrap();
+            let was = fs::metadata(&path).unwrap();
+            let opened = app.open(&path);
+            assert_eq!(opened.is_err(), name == "data.bin", "{name}");
+            let active = app.active();
+            if let Some(editor) = app.editors.get_mut(active) {
+                match name {
+                    "loading.txt" => editor.buffer.hold_tail_for_test(),
+                    "shown.txt" => editor.buffer.read_only = true,
+                    _ => {}
+                }
+            }
+            let (call, answer) = ide("saveDocument", json!({ "filePath": path }));
+            app.ide_call(call);
+            let said = answer.recv().unwrap().join("");
+            assert_eq!(fs::read(&path).unwrap(), bytes, "{name}");
+            let said: Value = serde_json::from_str(&said).unwrap();
+            assert_eq!(said["success"], json!(false), "{name}");
+            assert!(!said["message"].as_str().unwrap().is_empty(), "{name}");
+            let now = fs::metadata(&path).unwrap();
+            assert_eq!(now.modified().unwrap(), was.modified().unwrap(), "{name}");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                assert_eq!(now.ino(), was.ino(), "{name}");
+            }
+        }
     }
 
     /// No writer goes round Save's check: the file a save is checked against moves only on a
@@ -55684,11 +56644,263 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             fs::read_to_string(dir.path().join("kept.txt")).unwrap(),
             "two\n"
         );
-        app.choose(Choice::DiscardFile(PathBuf::from("kept.txt"), false));
+        app.press_button("Discard");
         assert_eq!(
             fs::read_to_string(dir.path().join("kept.txt")).unwrap(),
             "one\n"
         );
+    }
+
+    /// Discard, Stage and Unstage from the list, on a file whose name git reads as a pattern:
+    /// another it would match keeps its changes (#275).
+    #[test]
+    fn source_control_acts_on_the_file_pressed_and_not_on_one_its_name_matches() {
+        let (dir, mut app) = source_app();
+        let root = dir.path();
+        for name in ["page[1].txt", "page1.txt"] {
+            fs::write(root.join(name), "one\n").unwrap();
+        }
+        git(root, &["add", "."]);
+        git(root, &["commit", "-q", "-m", "pages"]);
+        for name in ["page[1].txt", "page1.txt"] {
+            fs::write(root.join(name), "two\n").unwrap();
+        }
+        let again = |app: &mut App| {
+            app.source_settled();
+            waits_for(app, |app| !app.source.is_reading());
+        };
+        again(&mut app);
+        press_on_row(&mut app, "page[1].txt", crate::source::STAGE_FROM_RIGHT);
+        assert_eq!(staged_files(root), "page[1].txt\n");
+        git(root, &["add", "."]);
+        again(&mut app);
+        press_on_row(&mut app, "page[1].txt", crate::source::STAGE_FROM_RIGHT);
+        assert_eq!(staged_files(root), "page1.txt\n");
+        again(&mut app);
+        press_on_row(&mut app, "page[1].txt", crate::source::DISCARD_FROM_RIGHT);
+        app.press_button("Discard");
+        let read = |name: &str| fs::read_to_string(root.join(name)).unwrap();
+        assert_eq!(read("page[1].txt"), "one\n");
+        assert_eq!(read("page1.txt"), "two\n");
+    }
+
+    /// A name that can't be handed to git is listed with why, and a press anywhere on its row
+    /// says so and does nothing, nor do Stage All and Unstage All take it along.
+    #[test]
+    fn a_name_that_cant_be_handed_to_git_is_listed_and_nothing_acts_on_it() {
+        let (dir, mut app) = source_app();
+        waits_for(&mut app, |app| !app.source.is_reading());
+        let lost = |index, worktree| cellix_review::Entry {
+            path: PathBuf::from("lost\u{fffd}"),
+            index,
+            worktree,
+            old: None,
+            carried: false,
+        };
+        for entry in [lost('?', '?'), lost('M', ' '), lost('U', 'U')] {
+            app.source.entries = vec![entry];
+            app.source.settled = vec![PathBuf::from("lost\u{fffd}")];
+            assert!(screen(&app).text().contains("lost\u{fffd}"));
+            assert!(app.source.unstaged().is_empty() && app.source.unstageable().is_empty());
+            let area = app.sidebar_area().unwrap();
+            let (_, y) = find(&screen(&app), "lost\u{fffd}");
+            for x in area.x + 1..area.right() - 1 {
+                let hit = app.source.hit(area, (x, y), &*app.view.measure);
+                assert_eq!(hit, Some(SourceHit::Unnameable), "{x}");
+            }
+            for from in [
+                crate::source::STAGE_FROM_RIGHT,
+                crate::source::DISCARD_FROM_RIGHT,
+            ] {
+                app.say("");
+                press_on_row(&mut app, "lost\u{fffd}", from);
+                assert_eq!(
+                    &*app.message.borrow(),
+                    "Cellix can't handle this name; use git"
+                );
+                assert!(matches!(app.view.overlay, Overlay::None));
+            }
+        }
+        assert_eq!(staged_files(dir.path()), "");
+    }
+
+    /// Reads the panel's list again, whole.
+    fn listed_again(app: &mut App) {
+        app.source_settled();
+        waits_for(app, |app| !app.source.is_reading());
+    }
+
+    fn git_says(root: &Path, args: &[&str]) -> String {
+        let output = (std::process::Command::new("git").args(args))
+            .current_dir(root)
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    /// Discard asked of a file that became a folder, and answered once another client had staged
+    /// the folder and written in it again: that writing stays, and Stage on the row alone takes
+    /// nothing of the folder along (codex-review).
+    #[test]
+    fn a_stale_discard_never_throws_away_what_a_folder_there_holds() {
+        let (dir, mut app) = source_app();
+        let root = dir.path();
+        press_on_row(&mut app, "kept.txt", crate::source::DISCARD_FROM_RIGHT);
+        fs::remove_file(root.join("kept.txt")).unwrap();
+        fs::create_dir(root.join("kept.txt")).unwrap();
+        fs::write(root.join("kept.txt/notes"), "staged\n").unwrap();
+        git(root, &["add", "-A", "."]);
+        fs::write(root.join("kept.txt/notes"), "mine\n").unwrap();
+        let staged = git_says(root, &["ls-files", "-s"]);
+        app.press_button("Discard");
+        let said = app.message.borrow().to_string();
+        assert!(
+            said.starts_with("Discarded nothing: kept.txt is a folder now"),
+            "{said}"
+        );
+        let notes = || fs::read_to_string(root.join("kept.txt/notes")).unwrap();
+        assert_eq!(notes(), "mine\n");
+        assert_eq!(git_says(root, &["ls-files", "-s"]), staged);
+        git(root, &["reset", "-q", "HEAD"]);
+        listed_again(&mut app);
+        let before = git_says(root, &["ls-files", "-s"]);
+        let rows = |app: &App| app.source.unstaged().len();
+        assert_eq!(rows(&app), 3, "the file gone, its folder's, and fresh.txt");
+        press_on_row(&mut app, "kept.txt", crate::source::STAGE_FROM_RIGHT);
+        assert!(app.message.borrow().contains("use Stage All"));
+        assert_eq!(git_says(root, &["ls-files", "-s"]), before);
+        assert_eq!(notes(), "mine\n");
+    }
+
+    /// A row listed as new, whose file was staged from outside and written in again: Discard
+    /// asks nothing, says why, and the file and what's staged stay (codex-review).
+    #[test]
+    fn discard_on_a_row_that_is_old_by_now_asks_nothing_and_says_why() {
+        let (dir, mut app) = source_app();
+        let root = dir.path();
+        waits_for(&mut app, |app| !app.source.is_reading());
+        git(root, &["add", "fresh.txt"]);
+        fs::write(root.join("fresh.txt"), "more\n").unwrap();
+        let staged = git_says(root, &["ls-files", "-s"]);
+        press_on_row(&mut app, "fresh.txt", crate::source::DISCARD_FROM_RIGHT);
+        let said = app.message.borrow().to_string();
+        assert_eq!(said, "fresh.txt changed since it was listed: look again");
+        assert!(app.asking.is_none());
+        assert_eq!(
+            fs::read_to_string(root.join("fresh.txt")).unwrap(),
+            "more\n"
+        );
+        assert_eq!(git_says(root, &["ls-files", "-s"]), staged);
+    }
+
+    /// A new file git was only told of, by `git add -N`, is said to go before it does, in the
+    /// words an untracked one has.
+    #[test]
+    fn discarding_a_file_meant_to_be_added_says_it_will_be_deleted() {
+        let (dir, mut app) = source_app();
+        git(dir.path(), &["add", "-N", "fresh.txt"]);
+        listed_again(&mut app);
+        press_on_row(&mut app, "fresh.txt", crate::source::DISCARD_FROM_RIGHT);
+        let text = screen(&app).text();
+        assert!(text.contains("Discard changes to fresh.txt?"), "{text}");
+        assert!(text.contains("it will be deleted"), "{text}");
+        assert!(dir.path().join("fresh.txt").exists());
+        app.press_button("Discard");
+        assert!(!dir.path().join("fresh.txt").exists());
+        assert_eq!(git_says(dir.path(), &["ls-files"]), "kept.txt\n");
+    }
+
+    /// Commit with nothing staged takes a rename as one, and Unstage All leaves nothing of one
+    /// staged; its row says what it was called, and Discard says how it can be done (codex-review).
+    #[test]
+    fn a_rename_is_committed_and_taken_back_whole_from_source_control() {
+        let (dir, mut app) = source_app();
+        let root = dir.path();
+        git(root, &["add", "-A", "."]);
+        git(root, &["commit", "-q", "-m", "both"]);
+        fs::write(
+            root.join("my old.txt"),
+            "a line to know it by\nand another\n",
+        )
+        .unwrap();
+        git(root, &["add", "-A", "."]);
+        git(root, &["commit", "-q", "-m", "one to rename"]);
+        fs::rename(root.join("my old.txt"), root.join("new[1].txt")).unwrap();
+        git(root, &["add", "-N", "--", ":(literal)new[1].txt"]);
+        listed_again(&mut app);
+        // As much of it as the panel has room for.
+        let text = screen(&app).text();
+        assert!(text.contains("from my"), "{text}");
+        press_on_row(&mut app, "new[1].txt", crate::source::DISCARD_FROM_RIGHT);
+        let said = app.message.borrow().to_string();
+        let how = "Stage and unstage this rename, then discard each file by itself";
+        assert_eq!(said, how);
+        assert!(app.asking.is_none());
+        app.source.message = "Rename it".into();
+        app.commit_message();
+        let args = ["show", "--format=%s", "--name-status", "-M", "HEAD"];
+        let said = git_says(root, &args);
+        assert_eq!(said, "Rename it\n\nR100\tmy old.txt\tnew[1].txt\n");
+        assert_eq!(git_says(root, &["status", "--porcelain"]), "");
+        git(root, &["mv", "new[1].txt", "again.txt"]);
+        listed_again(&mut app);
+        let files = app.source.unstageable();
+        assert_eq!(files, [PathBuf::from("again.txt"), "new[1].txt".into()]);
+        cellix_review::unstage(root, &files).unwrap();
+        assert_eq!(
+            staged_files(root),
+            "",
+            "its removal isn't left for the next commit"
+        );
+    }
+
+    /// A change whose name can't be handed to git, beside a real file called what it's shown as:
+    /// Review lists and counts it with why, shows and changes nothing of the other file by it,
+    /// and that one is reviewed and staged as any (codex-review, for Windows).
+    #[test]
+    fn review_never_takes_an_unnameable_change_for_the_file_it_is_shown_as() {
+        let (dir, mut app) = source_app();
+        let (root, name) = (dir.path(), "lost\u{fffd}");
+        fs::write(root.join(name), "one\n").unwrap();
+        git(root, &["add", "-A", "."]);
+        git(root, &["commit", "-q", "-m", "all"]);
+        fs::write(root.join(name), "mine\n").unwrap();
+        app.run(Command::OpenDiff);
+        settle_disk(&mut app);
+        let review = app.review.as_mut().unwrap();
+        assert_eq!(review.changes.len(), 1);
+        let mut lost = review.changes[0].clone();
+        lost.carried = false;
+        review.changes.insert(0, lost);
+        for beside in [1, 0] {
+            app.review.as_mut().unwrap().select(beside);
+            let text = screen(&app).text();
+            assert_eq!(text.contains("mine"), beside == 1, "{text}");
+            assert_eq!(text.contains("[Keep]"), beside == 1, "{text}");
+            // Its row says why as far as there's room, and its own page says it whole.
+            assert!(text.contains("Cellix can't"), "{text}");
+            let whole = text.contains("Cellix can't handle this name; use git");
+            assert_eq!(whole, beside == 0, "{text}");
+            // Nor is the other file read for it.
+            let review = app.review.as_ref().unwrap();
+            assert_eq!(review.diff.hunks.is_empty(), beside == 0);
+        }
+        let review = app.review.as_mut().unwrap();
+        assert_eq!(review.absolute_path(), None);
+        assert_eq!(
+            review.accept(0),
+            Err("Cellix can't handle this name; use git".into())
+        );
+        app.reject(0, None);
+        assert_eq!(fs::read_to_string(root.join(name)).unwrap(), "mine\n");
+        assert_eq!(staged_files(root), "");
+        // Picked in Source Control, by name, it's the real one.
+        app.review.as_mut().unwrap().show_path(name.into());
+        assert!(!app.review.as_ref().unwrap().is_unnameable());
+        listed_again(&mut app);
+        assert_eq!(app.source.unstaged(), [PathBuf::from(name)]);
+        cellix_review::stage(root, &app.source.unstaged()).unwrap();
+        assert_ne!(staged_files(root), "");
     }
 
     #[test]
@@ -63924,6 +65136,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     fn rejecting_every_hunk_rejects_the_proposal() {
         let (dir, mut app) = project();
         let answer = propose(&mut app, diff_args(&dir, "t", "first line\nsecond\n"));
+        let _ = screen(&app);
         app.run(Command::RejectProposal);
         assert_eq!(answer.try_recv().unwrap(), vec!["DIFF_REJECTED", "t"]);
     }
@@ -64356,6 +65569,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert_eq!(review.diff.hunks.len(), 2);
         assert!(!review.drop_proposed(0), "one hunk is still undecided");
         assert!(review.keep_proposed(0));
+        let _ = screen(&app);
         app.run(Command::AcceptProposal);
         let answer = answer.try_recv().unwrap();
         assert_eq!(answer[0], "FILE_SAVED");

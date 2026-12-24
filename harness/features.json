@@ -20345,5 +20345,852 @@
     "title": "Git's answer on a file's attributes counts only for the path asked (#134)",
     "test": "gits_attributes_are_read_only_for_the_path_asked",
     "passes": true
+  },
+  {
+    "id": "waiting-change-put-aside",
+    "milestone": 17,
+    "title": "A proposed change an agent waits on is put aside while a page takes its place, said in the status bar, and comes back when that page closes",
+    "test": "a_waiting_change_comes_back_when_the_page_over_it_closes",
+    "passes": true
+  },
+  {
+    "id": "change-waits-said-narrow",
+    "milestone": 17,
+    "title": "The bar says a proposed change waits, and a press shows it, at any width",
+    "test": "the_bar_says_a_change_waits_at_any_width",
+    "passes": true
+  },
+  {
+    "id": "change-answered-in-view",
+    "milestone": 17,
+    "title": "A proposed change is accepted or rejected only where the window shows it; otherwise the first command shows it",
+    "test": "nothing_answers_a_change_this_window_does_not_show",
+    "passes": true
+  },
+  {
+    "id": "change-answer-names-its-change",
+    "milestone": 17,
+    "title": "A reason or a press meant for a change that went or was replaced answers no other",
+    "test": "a_reason_for_a_change_that_went_reaches_no_other",
+    "passes": true
+  },
+  {
+    "id": "change-one-answer-each",
+    "milestone": 17,
+    "title": "Every agent that proposes a change gets one answer, whatever comes in whatever order",
+    "test": "every_change_gets_one_answer_in_any_order",
+    "passes": true
+  },
+  {
+    "id": "layout-header-one-line",
+    "milestone": 17,
+    "title": "The agents layout's header has all its words on one line, in every measure",
+    "test": "the_headers_words_stand_on_one_line_in_every_measure",
+    "passes": true
+  },
+  {
+    "id": "change-answered-as-presented",
+    "milestone": 17,
+    "title": "A proposed change is answered only once the window it's answered in has shown it",
+    "test": "a_second_answer_before_the_next_change_is_drawn_answers_nothing",
+    "passes": true
+  },
+  {
+    "id": "change-answered-as-its-text-was",
+    "milestone": 17,
+    "title": "A hunk dropped in one window is seen in another before that one answers",
+    "test": "a_hunk_dropped_in_one_window_is_seen_in_the_other_before_it_answers",
+    "passes": true
+  },
+  {
+    "id": "change-refusal-says-why",
+    "milestone": 17,
+    "title": "An answer that's refused says why, and makes the frame the change is presented with",
+    "test": "a_key_meant_for_a_replaced_change_says_why_it_did_nothing",
+    "passes": true
+  },
+  {
+    "id": "change-replaced-in-its-turn",
+    "milestone": 17,
+    "title": "A new version of a queued change takes the old one's turn",
+    "test": "a_new_version_of_a_queued_change_takes_its_turn",
+    "passes": true
+  },
+  {
+    "id": "measuring-shows-nothing",
+    "milestone": 17,
+    "title": "What Find and a menu draw to measure never counts as shown",
+    "test": "a_draw_that_only_measures_shows_nothing",
+    "passes": true
+  },
+  {
+    "id": "change-goes-with-its-agent",
+    "milestone": 17,
+    "title": "A proposed change goes when its agent leaves, and holds nobody's turn",
+    "test": "a_change_whose_agent_left_takes_no_new_versions",
+    "passes": true
+  },
+  {
+    "id": "refusal-makes-a-frame",
+    "milestone": 17,
+    "title": "A refused answer gets a frame of its own, though nothing on the window differs",
+    "test": "a_change_refused_in_the_same_pixels_gets_a_frame_of_its_own",
+    "passes": true
+  },
+  {
+    "id": "shown-once-written",
+    "milestone": 17,
+    "title": "A change drawn under a smooth scroll takes no answer till it's on the screen",
+    "test": "a_change_drawn_and_not_written_takes_no_answer_till_it_is",
+    "passes": true
+  },
+  {
+    "id": "layer-shown-once-written",
+    "milestone": 17,
+    "title": "Rows of the layer over the workspaces take no press till they're on the screen",
+    "test": "a_layer_that_was_drawn_and_never_written_takes_no_press_for_its_new_rows",
+    "passes": true
+  },
+  {
+    "id": "pane-shown-once-sent",
+    "milestone": 17,
+    "title": "cellix pane takes no answer to a change it hasn't sent",
+    "test": "a_change_the_pane_never_sent_takes_no_answer",
+    "passes": true
+  },
+  {
+    "id": "unseen-under-a-palette",
+    "milestone": 17,
+    "title": "A change that comes under a palette or a question isn't answered as seen",
+    "test": "a_change_that_comes_under_a_palette_or_a_question_is_not_seen_there",
+    "passes": true
+  },
+  {
+    "id": "resize-moves-no-press",
+    "milestone": 17,
+    "title": "A press made before a resize is drawn takes no other button of a change",
+    "test": "a_press_made_before_a_resize_is_drawn_takes_no_other_button",
+    "passes": true
+  },
+  {
+    "id": "split-read-goes-by-the-screen-before",
+    "milestone": 17,
+    "title": "A press read late goes by the screen it was made on",
+    "test": "a_press_at_the_end_of_a_split_read_goes_by_the_screen_before",
+    "passes": true
+  },
+  {
+    "id": "press-as-buttons-move",
+    "milestone": 17,
+    "title": "A press where another button came as it was made does nothing and says so",
+    "test": "a_press_on_a_button_that_just_moved_takes_neither",
+    "passes": true
+  },
+  {
+    "id": "rejection-words-kept",
+    "milestone": 17,
+    "title": "The words typed for why a change is wrong wait for every way to reject it, and are never lost",
+    "test": "the_words_kept_for_a_rejection_are_never_lost",
+    "passes": true
+  },
+  {
+    "id": "held-frame-acknowledged",
+    "milestone": 17,
+    "title": "A frame presented while input waits is acknowledged whatever is drawn after it",
+    "test": "a_held_frame_is_acknowledged_whatever_is_drawn_after_it",
+    "passes": true
+  },
+  {
+    "id": "keep-stages-only-what-stood-in-view",
+    "milestone": 17,
+    "title": "Keep stages no edit that came under a card",
+    "test": "keep_stages_no_edit_that_came_under_a_card",
+    "passes": true
+  },
+  {
+    "id": "credited-frame-shows-nothing",
+    "milestone": 17,
+    "title": "A frame a resize or a redraw only credits back shows nothing to answer",
+    "test": "a_frame_only_credited_back_shows_no_change",
+    "passes": true
+  },
+  {
+    "id": "kept-words-back-at-withdrawal",
+    "milestone": 17,
+    "title": "The words kept for a rejection go back to their own window as the change is withdrawn",
+    "test": "kept_words_go_back_at_the_withdrawal_itself",
+    "passes": true
+  },
+  {
+    "id": "card-covered-since-grants-nothing",
+    "milestone": 17,
+    "title": "A card covered since it was last acknowledged grants nothing",
+    "test": "a_card_covered_since_it_was_acknowledged_grants_nothing",
+    "passes": true
+  },
+  {
+    "id": "workspace-tip-off-the-page",
+    "milestone": 17,
+    "title": "The New Workspace tip covers nothing of the page",
+    "test": "the_new_workspace_tip_covers_nothing_of_the_page",
+    "passes": true
+  },
+  {
+    "id": "press-during-a-write",
+    "milestone": 17,
+    "title": "A press that comes as a change is written accepts nothing",
+    "test": "a_press_that_comes_as_a_change_is_written_accepts_nothing",
+    "passes": true
+  },
+  {
+    "id": "press-before-a-switch",
+    "milestone": 17,
+    "title": "A press made before a switch answers nothing in the workspace switched to",
+    "test": "a_press_made_before_a_switch_answers_nothing_in_the_workspace_switched_to",
+    "passes": true
+  },
+  {
+    "id": "turns-own-worktree",
+    "milestone": 17,
+    "title": "A worktree never undoes another worktree's turn (#275)",
+    "test": "a_worktree_never_undoes_another_worktrees_turn",
+    "passes": true
+  },
+  {
+    "id": "turns-own-folder",
+    "milestone": 17,
+    "title": "A folder's turns and its top's are apart (#275)",
+    "test": "a_folders_turns_and_its_tops_are_apart",
+    "passes": true
+  },
+  {
+    "id": "turns-older",
+    "milestone": 17,
+    "title": "A turn saved before 0.41.2 is never undone (#275)",
+    "test": "an_older_turn_is_never_undone",
+    "passes": true
+  },
+  {
+    "id": "turns-moved",
+    "milestone": 17,
+    "title": "Turns move with their worktree and go with it (#275)",
+    "test": "turns_move_with_their_worktree_and_go_with_it",
+    "passes": true
+  },
+  {
+    "id": "turns-copied",
+    "milestone": 17,
+    "title": "A copied repository has its own turns from then on (#275)",
+    "test": "a_copied_repository_has_its_own_turns_from_then_on",
+    "passes": true
+  },
+  {
+    "id": "turns-shared-git-dir",
+    "milestone": 17,
+    "title": "Folders that share a git dir have no turns (#275)",
+    "test": "folders_that_share_a_git_dir_have_no_turns",
+    "passes": true
+  },
+  {
+    "id": "turns-submodule",
+    "milestone": 17,
+    "title": "A submodule has turns and a copy of its folder none (#275)",
+    "test": "a_submodule_has_turns_and_a_copy_of_its_folder_none",
+    "passes": true
+  },
+  {
+    "id": "turns-folder-place",
+    "milestone": 17,
+    "title": "Every folder has a place of its own for its turns (#275)",
+    "test": "every_folder_has_a_place_of_its_own_for_its_turns",
+    "passes": true
+  },
+  {
+    "id": "turns-id-once",
+    "milestone": 17,
+    "title": "A worktree's id is made once (#275)",
+    "test": "a_worktrees_id_is_made_once",
+    "passes": true
+  },
+  {
+    "id": "turns-no-id",
+    "milestone": 17,
+    "title": "Without an id no turn is offered (#275)",
+    "test": "without_an_id_no_turn_is_offered",
+    "passes": true
+  },
+  {
+    "id": "turns-label",
+    "milestone": 17,
+    "title": "A turn's words never say where it was taken (#275)",
+    "test": "a_turns_words_never_say_where_it_was_taken",
+    "passes": true
+  },
+  {
+    "id": "undo-turn-own-worktree",
+    "milestone": 17,
+    "title": "Undo Turn takes this worktree's turn and not a later one of another (#275)",
+    "test": "undo_turn_takes_this_worktrees_turn_and_not_a_later_one_of_another",
+    "passes": true
+  },
+  {
+    "id": "turns-nothing-tracked",
+    "milestone": 17,
+    "title": "A folder with nothing tracked yet has checkpoints (#275)",
+    "test": "a_folder_with_nothing_tracked_yet_has_checkpoints",
+    "passes": true
+  },
+  {
+    "id": "undo-new-repository",
+    "milestone": 17,
+    "title": "Undo in a new repository keeps what was there before (#275)",
+    "test": "undo_in_a_new_repository_keeps_what_was_there_before",
+    "passes": true
+  },
+  {
+    "id": "names-literal",
+    "milestone": 17,
+    "title": "A name git reads as a pattern is that file alone (#275)",
+    "test": "a_name_git_reads_as_a_pattern_is_that_file_alone",
+    "passes": true
+  },
+  {
+    "id": "names-none",
+    "milestone": 17,
+    "title": "Staging no files stages none (#275)",
+    "test": "staging_no_files_stages_none",
+    "passes": true
+  },
+  {
+    "id": "names-form",
+    "milestone": 17,
+    "title": "Every git command reads the name it is given (#275)",
+    "test": "every_git_command_reads_the_name_it_is_given",
+    "passes": true
+  },
+  {
+    "id": "names-settings",
+    "milestone": 17,
+    "title": "Settings on how git reads names are left out (#275)",
+    "test": "settings_on_how_git_reads_names_are_left_out",
+    "passes": true
+  },
+  {
+    "id": "names-rename",
+    "milestone": 17,
+    "title": "A rename on disk alone is one entry (#275)",
+    "test": "a_rename_on_disk_alone_is_one_entry",
+    "passes": true
+  },
+  {
+    "id": "names-spaces",
+    "milestone": 17,
+    "title": "A name keeps its spaces and line breaks (#275)",
+    "test": "a_name_keeps_its_spaces_and_line_breaks",
+    "passes": true
+  },
+  {
+    "id": "point-unseen-file",
+    "milestone": 17,
+    "title": "A file that can't be looked at is never left out unsaid (#275)",
+    "test": "a_file_that_cant_be_looked_at_is_never_left_out_unsaid",
+    "passes": true
+  },
+  {
+    "id": "point-git-dir-space",
+    "milestone": 17,
+    "title": "A git dir whose name ends in a space has checkpoints (#275)",
+    "test": "a_git_dir_whose_name_ends_in_a_space_has_checkpoints",
+    "passes": true
+  },
+  {
+    "id": "merge-leaves-named",
+    "milestone": 17,
+    "title": "A merge leaves out the file named alone (#275)",
+    "test": "a_merge_leaves_out_the_file_named_alone",
+    "passes": true
+  },
+  {
+    "id": "source-literal",
+    "milestone": 17,
+    "title": "Source Control acts on the file pressed and not on one its name matches (#275)",
+    "test": "source_control_acts_on_the_file_pressed_and_not_on_one_its_name_matches",
+    "passes": true
+  },
+  {
+    "id": "source-unnameable",
+    "milestone": 17,
+    "title": "A name that can't be handed to git is listed and nothing acts on it (#275)",
+    "test": "a_name_that_cant_be_handed_to_git_is_listed_and_nothing_acts_on_it",
+    "passes": true
+  },
+  {
+    "id": "status-whole",
+    "milestone": 17,
+    "title": "A status that can't be read whole is no status (#275)",
+    "test": "a_status_that_cant_be_read_whole_is_no_status",
+    "passes": true
+  },
+  {
+    "id": "large-after-rename",
+    "milestone": 17,
+    "title": "A large new file is told after a rename from any name (#275)",
+    "test": "a_large_new_file_is_told_after_a_rename_from_any_name",
+    "passes": true
+  },
+  {
+    "id": "merge-unreadable",
+    "milestone": 17,
+    "title": "A merge whose worktree git can't read is refused (#275)",
+    "test": "a_merge_whose_worktree_git_cant_read_is_refused",
+    "passes": true
+  },
+  {
+    "id": "merge-asks-short-rename",
+    "milestone": 17,
+    "title": "A merge asks about a large file after a rename from a short name (#275)",
+    "test": "a_merge_asks_about_a_large_file_after_a_rename_from_a_short_name",
+    "passes": true
+  },
+  {
+    "id": "look-folder",
+    "milestone": 17,
+    "title": "A file that became a folder is never acted on with what the folder holds (#275)",
+    "test": "a_file_that_became_a_folder_is_never_acted_on_with_what_the_folder_holds",
+    "passes": true
+  },
+  {
+    "id": "look-file",
+    "milestone": 17,
+    "title": "A folder that became a file is never written over (#275)",
+    "test": "a_folder_that_became_a_file_is_never_written_over",
+    "passes": true
+  },
+  {
+    "id": "look-repository",
+    "milestone": 17,
+    "title": "A repository where a file was is left alone and a submodule is staged (#275)",
+    "test": "a_repository_where_a_file_was_is_left_alone_and_a_submodule_is_staged",
+    "passes": true
+  },
+  {
+    "id": "discard-since",
+    "milestone": 17,
+    "title": "A discard of what changed since the question does nothing (#275)",
+    "test": "a_discard_of_what_changed_since_the_question_does_nothing",
+    "passes": true
+  },
+  {
+    "id": "discard-in-the-way",
+    "milestone": 17,
+    "title": "What comes in the way of a discard after its last look stays (#275)",
+    "test": "what_comes_in_the_way_of_a_discard_after_its_last_look_stays",
+    "passes": true
+  },
+  {
+    "id": "discard-stale-folder",
+    "milestone": 17,
+    "title": "A stale discard never throws away what a folder there holds (#275)",
+    "test": "a_stale_discard_never_throws_away_what_a_folder_there_holds",
+    "passes": true
+  },
+  {
+    "id": "discard-added",
+    "milestone": 17,
+    "title": "Discarding a file meant to be added says it will be deleted (#275)",
+    "test": "discarding_a_file_meant_to_be_added_says_it_will_be_deleted",
+    "passes": true
+  },
+  {
+    "id": "discard-old-list",
+    "milestone": 17,
+    "title": "A discard from an old list is refused (#275)",
+    "test": "a_discard_from_an_old_list_is_refused",
+    "passes": true
+  },
+  {
+    "id": "discard-old-row",
+    "milestone": 17,
+    "title": "Discard on a row that is old by now asks nothing and says why (#275)",
+    "test": "discard_on_a_row_that_is_old_by_now_asks_nothing_and_says_why",
+    "passes": true
+  },
+  {
+    "id": "discard-index-step",
+    "milestone": 17,
+    "title": "A discard whose index step fails says what is left of it (#275)",
+    "test": "a_discard_whose_index_step_fails_says_what_is_left_of_it",
+    "passes": true
+  },
+  {
+    "id": "discard-no-text",
+    "milestone": 17,
+    "title": "A discard git has no text for leaves the file (#275)",
+    "test": "a_discard_git_has_no_text_for_leaves_the_file",
+    "passes": true
+  },
+  {
+    "id": "discard-script-link",
+    "milestone": 17,
+    "title": "A discard gives back a script and a link as they were (#275)",
+    "test": "a_discard_gives_back_a_script_and_a_link_as_they_were",
+    "passes": true
+  },
+  {
+    "id": "discard-written-in",
+    "milestone": 17,
+    "title": "A file written in as its discard runs stays (#275)",
+    "test": "a_file_written_in_as_its_discard_runs_stays",
+    "passes": true
+  },
+  {
+    "id": "undo-link",
+    "milestone": 17,
+    "title": "Undoing never writes through a link where a file was (#275)",
+    "test": "undoing_never_writes_through_a_link_where_a_file_was",
+    "passes": true
+  },
+  {
+    "id": "undo-modes",
+    "milestone": 17,
+    "title": "Undoing keeps modes and leaves a file that is read only (#275)",
+    "test": "undoing_keeps_modes_and_leaves_a_file_that_is_read_only",
+    "passes": true
+  },
+  {
+    "id": "status-folder",
+    "milestone": 17,
+    "title": "A folder under the top lists its files by their names there (#275)",
+    "test": "a_folder_under_the_top_lists_its_files_by_their_names_there",
+    "passes": true
+  },
+  {
+    "id": "rename-both",
+    "milestone": 17,
+    "title": "A rename is staged, taken back and committed with both its names (#275)",
+    "test": "a_rename_is_staged_taken_back_and_committed_with_both_its_names",
+    "passes": true
+  },
+  {
+    "id": "rename-copy",
+    "milestone": 17,
+    "title": "A copy is staged and taken back without what it was copied from (#275)",
+    "test": "a_copy_is_staged_and_taken_back_without_what_it_was_copied_from",
+    "passes": true
+  },
+  {
+    "id": "rename-discard",
+    "milestone": 17,
+    "title": "A rename isn't discarded and it says how to (#275)",
+    "test": "a_rename_isnt_discarded_and_it_says_how_to",
+    "passes": true
+  },
+  {
+    "id": "rename-source",
+    "milestone": 17,
+    "title": "A rename is committed and taken back whole from Source Control (#275)",
+    "test": "a_rename_is_committed_and_taken_back_whole_from_source_control",
+    "passes": true
+  },
+  {
+    "id": "undo-folder",
+    "milestone": 17,
+    "title": "Undoing never writes where a file became a folder (#275)",
+    "test": "undoing_never_writes_where_a_file_became_a_folder",
+    "passes": true
+  },
+  {
+    "id": "merge-leave-folder",
+    "milestone": 17,
+    "title": "A merge leaving out a file that became a folder is refused (#275)",
+    "test": "a_merge_leaving_out_a_file_that_became_a_folder_is_refused",
+    "passes": true
+  },
+  {
+    "id": "review-unnameable",
+    "milestone": 17,
+    "title": "Review never takes an unnameable change for the file it is shown as (#275)",
+    "test": "review_never_takes_an_unnameable_change_for_the_file_it_is_shown_as",
+    "passes": true
+  },
+  {
+    "id": "name-bytes",
+    "milestone": 17,
+    "title": "A name that is no text is shown by its bytes (#275)",
+    "test": "a_name_that_is_no_text_is_shown_by_its_bytes",
+    "passes": true
+  },
+  {
+    "id": "keep-name-time",
+    "milestone": 17,
+    "title": "A kept change of a name that ends in a time is of that file (#275)",
+    "test": "a_kept_change_of_a_name_that_ends_in_a_time_is_of_that_file",
+    "passes": true
+  },
+  {
+    "id": "worktree-cut",
+    "milestone": 17,
+    "title": "A worktree path cut at a line break is left out (#275)",
+    "test": "a_worktree_path_cut_at_a_line_break_is_left_out",
+    "passes": true
+  },
+  {
+    "id": "discard-adds-nothing",
+    "milestone": 17,
+    "title": "A discard never adds what took the file's place (#275)",
+    "test": "a_discard_never_adds_what_took_the_files_place",
+    "passes": true
+  },
+  {
+    "id": "folder-moved",
+    "milestone": 17,
+    "title": "A folder moved as its file is changed keeps the file (#275)",
+    "test": "a_folder_moved_as_its_file_is_changed_keeps_the_file",
+    "passes": true
+  },
+  {
+    "id": "discard-link-slash",
+    "milestone": 17,
+    "title": "A link changed by a slash alone since the question stays (#275)",
+    "test": "a_link_changed_by_a_slash_alone_since_the_question_stays",
+    "passes": true
+  },
+  {
+    "id": "undo-redo-holds",
+    "milestone": 17,
+    "title": "Undoing never takes what the point to redo doesn't hold (#275)",
+    "test": "undoing_never_takes_what_the_point_to_redo_doesnt_hold",
+    "passes": true
+  },
+  {
+    "id": "undo-form",
+    "milestone": 17,
+    "title": "Undoing puts a file back with the line endings and encoding it had (#275)",
+    "test": "undoing_puts_a_file_back_with_the_line_endings_and_encoding_it_had",
+    "passes": true
+  },
+  {
+    "id": "undo-runs",
+    "milestone": 17,
+    "title": "Undoing a turn undoes its own change of whether a file runs (#275)",
+    "test": "undoing_a_turn_undoes_its_own_change_of_whether_a_file_runs",
+    "passes": true
+  },
+  {
+    "id": "worktree-two",
+    "milestone": 17,
+    "title": "A worktree path that reads as two is left out without NUL (#275)",
+    "test": "a_worktree_path_that_reads_as_two_is_left_out_without_nul",
+    "passes": true
+  },
+  {
+    "id": "undo-rules",
+    "milestone": 17,
+    "title": "Undoing across a change of how git writes files does nothing (#275)",
+    "test": "undoing_across_a_change_of_how_git_writes_files_does_nothing",
+    "passes": true
+  },
+  {
+    "id": "undo-turn-question",
+    "milestone": 17,
+    "title": "Undo Turn takes nothing that came while its question stood (#275)",
+    "test": "undo_turn_takes_nothing_that_came_while_its_question_stood",
+    "passes": true
+  },
+  {
+    "id": "undo-turn-end",
+    "milestone": 17,
+    "title": "A turn whose end wasn't saved isn't undone (#275)",
+    "test": "a_turn_whose_end_wasnt_saved_isnt_undone",
+    "passes": true
+  },
+  {
+    "id": "undo-left-listed",
+    "milestone": 17,
+    "title": "What an undo leaves is listed with why at any width (#275)",
+    "test": "what_an_undo_leaves_is_listed_with_why_at_any_width",
+    "passes": true
+  },
+  {
+    "id": "undo-turn-subfolder",
+    "milestone": 17,
+    "title": "Undo Turn in a folder under the top takes only the turn's own (#275)",
+    "test": "undo_turn_in_a_folder_under_the_top_takes_only_the_turns_own",
+    "passes": true
+  },
+  {
+    "id": "saved-as-compared",
+    "milestone": 17,
+    "title": "A file saved as it is compared stays (#275)",
+    "test": "a_file_saved_as_it_is_compared_stays",
+    "passes": true
+  },
+  {
+    "id": "scratch-taken",
+    "milestone": 17,
+    "title": "What took the scratch file's place is never put in (#275)",
+    "test": "what_took_the_scratch_files_place_is_never_put_in",
+    "passes": true
+  },
+  {
+    "id": "undo-turn-asks",
+    "milestone": 17,
+    "title": "Undo Turn asks about the files that would go back (#275)",
+    "test": "undo_turn_asks_about_the_files_that_would_go_back",
+    "passes": true
+  },
+  {
+    "id": "undo-show-all",
+    "milestone": 17,
+    "title": "Show All opens in front and closing it goes back (#275)",
+    "test": "show_all_opens_in_front_and_closing_it_goes_back",
+    "passes": true
+  },
+  {
+    "id": "undo-long-path",
+    "milestone": 17,
+    "title": "A long path an undo leaves is shown whole (#275)",
+    "test": "a_long_path_an_undo_leaves_is_shown_whole",
+    "passes": true
+  },
+  {
+    "id": "undo-old-turn",
+    "milestone": 17,
+    "title": "Trying to undo an old turn makes no point of it (#275)",
+    "test": "trying_to_undo_an_old_turn_makes_no_point_of_it",
+    "passes": true
+  },
+  {
+    "id": "ide-save-no-text",
+    "milestone": 17,
+    "title": "An IDE save leaves a file its tab holds no text of (#208)",
+    "test": "an_ide_save_leaves_a_file_its_tab_holds_no_text_of",
+    "passes": true
+  },
+  {
+    "id": "no-save-writes-pdf",
+    "milestone": 17,
+    "title": "No save of any kind writes a PDF (#208)",
+    "test": "no_save_of_any_kind_writes_a_pdf",
+    "passes": true
+  },
+  {
+    "id": "acp-not-text",
+    "milestone": 17,
+    "title": "An ACP agent never reads or writes a PDF or picture open here as text (#208)",
+    "test": "an_acp_agent_never_reads_or_writes_a_file_shown_as_something_other_than_text",
+    "passes": true
+  },
+  {
+    "id": "acp-read-only-page",
+    "milestone": 17,
+    "title": "An ACP agent reads a read-only page and never writes it (#208)",
+    "test": "an_acp_agent_reads_a_read_only_page_and_never_writes_it",
+    "passes": true
+  },
+  {
+    "id": "wait-refuses-not-text",
+    "milestone": 17,
+    "title": "--wait refuses a file that isn't text before opening any (#208)",
+    "test": "wait_refuses_a_file_that_isnt_text",
+    "passes": true
+  },
+  {
+    "id": "wait-text-only",
+    "milestone": 17,
+    "title": "A --wait file that isn't text to write is never written (#208)",
+    "test": "a_waited_file_that_isnt_text_to_write_is_never_written",
+    "passes": true
+  },
+  {
+    "id": "wait-page-said",
+    "milestone": 17,
+    "title": "A --wait read-only page's comments are said as Cellix ends (#208)",
+    "test": "a_waited_read_only_pages_comments_are_said_as_cellix_ends",
+    "passes": true
+  },
+  {
+    "id": "replace-all-pdf",
+    "milestone": 17,
+    "title": "Replace All leaves PDFs and read-only pages (#208)",
+    "test": "replace_all_leaves_pdfs_and_read_only_pages",
+    "passes": true
+  },
+  {
+    "id": "read-only-cells",
+    "milestone": 17,
+    "title": "A read-only page's cells take no colours (#208)",
+    "test": "a_read_only_pages_cells_take_no_colours",
+    "passes": true
+  },
+  {
+    "id": "wait-outside-project",
+    "milestone": 17,
+    "title": "A --wait file outside the project gets its comments",
+    "test": "a_waited_file_outside_the_project_gets_its_comments",
+    "passes": true
+  },
+  {
+    "id": "wait-same-name-here",
+    "milestone": 17,
+    "title": "A --wait file's comment never goes to the project's file of the same name",
+    "test": "a_waited_files_comment_never_goes_to_a_file_of_the_same_name_here",
+    "passes": true
+  },
+  {
+    "id": "wait-unwritten-said",
+    "milestone": 17,
+    "title": "Comments that can't go into a --wait file are said as Cellix ends (#308)",
+    "test": "a_waited_files_comments_that_cant_be_written_are_said",
+    "passes": true
+  },
+  {
+    "id": "quit-as-a-frame-is-written",
+    "milestone": 17,
+    "title": "A quit that waited while a frame was written ends without a panic",
+    "test": "a_quit_that_waited_as_a_frame_was_written_ends_quietly",
+    "passes": true
+  },
+  {
+    "id": "wait-both-errors-said",
+    "milestone": 17,
+    "title": "A run that ends with an error still says a --wait file's comments (#308)",
+    "test": "a_run_that_ends_with_an_error_still_says_the_comments",
+    "passes": true
+  },
+  {
+    "id": "cut-press-accepts-nothing",
+    "milestone": 17,
+    "title": "A press cut in two as a change is written accepts nothing",
+    "test": "a_press_cut_in_two_as_a_change_is_written_accepts_nothing",
+    "passes": true
+  },
+  {
+    "id": "late-rest-of-a-press-dropped",
+    "milestone": 17,
+    "title": "The rest of a press that comes more than a second late is dropped, and the window goes on meanwhile",
+    "test": "the_rest_of_a_press_that_comes_too_late_is_dropped",
+    "passes": true
+  },
+  {
+    "id": "slow-paste-whole",
+    "milestone": 17,
+    "title": "A paste that comes slowly is whole, and Esc, Alt+[ and Alt+] come as before",
+    "test": "a_slow_paste_and_keys_that_look_unfinished_come_as_before",
+    "passes": true
+  },
+  {
+    "id": "only-late-presses-dropped",
+    "milestone": 17,
+    "title": "Of what ends more than a second after it began, only a key pressed or a button going down is dropped",
+    "test": "only_a_late_press_is_dropped_of_all_that_comes_late",
+    "passes": true
+  },
+  {
+    "id": "late-focus-loss-counts",
+    "milestone": 17,
+    "title": "A card that came while the window was behind isn't allowed by the press that comes back, though the word of it came in two",
+    "test": "a_card_that_came_behind_isnt_allowed_by_the_press_that_comes_back",
+    "passes": true
   }
 ]

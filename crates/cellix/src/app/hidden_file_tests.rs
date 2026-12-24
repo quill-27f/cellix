@@ -28,7 +28,7 @@ const PAGES: [(&str, Open); 5] = [
     }),
     ("Review", |app| {
         let root = app.workspace.root().to_path_buf();
-        app.review = Some(app.new_review(root));
+        app.show_review(app.new_review(root));
     }),
     ("Project setup", |app| app.open_setup_page(false)),
     ("Task", |app| app.show_task_page()),
@@ -302,7 +302,7 @@ fn vims_keys_over_a_page_wait_for_nothing_in_the_file() {
         app.vim = Some(cellix_input::Vim::default());
         press(&mut app, Key::Char('r'), Mods::default());
         app.compass_page = None;
-        app.review = None;
+        app.leave_review(super::Until::Page);
         assert!(!app.file_hidden());
         press(&mut app, Key::Char('h'), Mods::default());
         assert!(

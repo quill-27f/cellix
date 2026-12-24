@@ -87,7 +87,7 @@ impl Space {
     pub fn take_unacked(&mut self) -> Option<u64> {
         match self {
             Self::Remote(remote) => remote.unacked.take(),
-            Self::Local(_) => None,
+            Self::Local(app) => app.unshown_draw(),
         }
     }
 
@@ -146,15 +146,38 @@ impl Space {
         }
     }
 
-    /// Acknowledges frame `seq`, presented.
+    /// Keeps frame `seq`, presented, to acknowledge with `acknowledge_held`: the highest where
+    /// one is kept already.
+    pub fn hold(&mut self, seq: u64) {
+        let held = match self {
+            Self::Remote(remote) => &mut remote.presented,
+            Self::Local(app) => &mut app.view.presented,
+        };
+        *held = (*held).max(Some(seq));
+    }
+
+    pub fn acknowledge_held(&mut self) {
+        let held = match self {
+            Self::Remote(remote) => remote.presented.take(),
+            Self::Local(app) => app.view.presented.take(),
+        };
+        if let Some(seq) = held {
+            self.acknowledge(seq);
+        }
+    }
+
+    /// Acknowledges frame `seq`, presented; of a local workspace, draw `seq`.
     pub fn acknowledge(&mut self, seq: u64) {
-        if let Self::Remote(remote) = self {
-            remote.send(ClientMsg::Ack { seq });
-            // A server in this process reads it at its next turn, which may be the next press:
-            // a card's wait would start with that press, and refuse it.
-            if remote.core.is_some() {
-                remote.next = Some(Instant::now());
+        match self {
+            Self::Remote(remote) => {
+                remote.send(ClientMsg::Ack { seq });
+                // A server in this process reads it at its next turn, which may be the next
+                // press: a card's wait would start with that press, and refuse it.
+                if remote.core.is_some() {
+                    remote.next = Some(Instant::now());
+                }
             }
+            Self::Local(app) => app.presented(seq),
         }
     }
 
@@ -354,8 +377,13 @@ impl Space {
     /// As an editor for another program (`--wait`), the file it waits on. Only ever local.
     pub fn set_wait_file(&mut self, path: PathBuf) {
         if let Self::Local(app) = self {
-            app.wait_file = Some(path);
+            app.wait_on(path);
         }
+    }
+
+    /// Whether another program waits on a file here (`App::waits_for_another`).
+    pub fn waits_for_another(&self) -> bool {
+        matches!(self, Self::Local(app) if app.waits_for_another())
     }
 
     /// Keys the embedded Desktop window may announce from this snapshot.
@@ -1338,6 +1366,9 @@ pub struct Remote {
     /// so the server counts what this window shows, not what it has taken in (Codex's batch 8
     /// review, 3).
     unacked: Option<u64>,
+    /// The last frame presented while input waited (`Space::hold`): of this link alone, as the
+    /// next numbers its frames anew.
+    presented: Option<u64>,
     /// The dialog placement the last frame taken in draws (`Frame::dialog`).
     frame_dialog: Option<u64>,
     /// The dialog placement on the screen, and since when it has stood there seen: from its
@@ -1499,6 +1530,7 @@ impl Remote {
             covered_said: None,
             wheel: None,
             unacked: None,
+            presented: None,
             frame_dialog: None,
             shown: crate::shown::Shown::default(),
             grid: Grid::new(display.cols, display.rows, theme.activity),
@@ -1916,7 +1948,7 @@ impl Remote {
                     // leaves those frames nothing to answer, their credit goes back, so the
                     // server sends one at this size, in front or behind (Codex's final
                     // recheck, 5).
-                    if let Some(seq) = self.unacked.take() {
+                    if let Some(seq) = self.unacked.take().max(self.presented.take()) {
                         self.send(ClientMsg::Ack { seq });
                     }
                     // fit() may have sent this just after the server took its turn.
@@ -2517,6 +2549,7 @@ impl Remote {
     /// back (codex-106 on 6aaa16f3, 7).
     fn link_lost(&mut self) {
         self.link += 1;
+        (self.unacked, self.presented) = (None, None);
         // Every offer goes with it: a row answers again only once a summary on a new link
         // offers it (claude-1).
         self.asked.clear();
@@ -2579,7 +2612,7 @@ impl Remote {
         // What it took in at the old size won't be presented now: acknowledged, after the
         // resize, so the server forgets what those frames showed and sends one at the new
         // size rather than wait for them.
-        if let Some(seq) = self.unacked.take() {
+        if let Some(seq) = self.unacked.take().max(self.presented.take()) {
             self.send(ClientMsg::Ack { seq });
         }
         if self.core.is_some() {
@@ -3638,6 +3671,152 @@ mod tests {
             std::fs::read_to_string(root.join("notes.txt")).unwrap(),
             "one\n"
         );
+    }
+
+    /// A frame that's only credited back shows nothing: one taken in or on its way as the window
+    /// is resized, or one lost to a bad delta while an older one is held. A command then answers
+    /// for the change shown before, never for the one in that frame, until a frame with it is
+    /// presented (codex-review on ada17e45f, 1 and 5).
+    #[test]
+    fn a_frame_only_credited_back_shows_no_change() {
+        for way in ["taken", "on its way", "lost"] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dunce::canonicalize(dir.path()).unwrap();
+            let path = root.join("notes.txt");
+            std::fs::write(&path, "notes\n").unwrap();
+            let app = App::new(root, (100, 30));
+            let core = Rc::new(RefCell::new(crate::server::Core::new(app, None)));
+            let display = wire::Display {
+                cols: 100,
+                rows: 30,
+                ..wire::Display::default()
+            };
+            let remote = Remote::in_process(core.clone(), &display).unwrap();
+            let mut space = Space::Remote(Box::new(remote));
+            let turns = |space: &mut Space, present: bool| {
+                for _ in 0..20 {
+                    space.poll();
+                    if present {
+                        space.presented();
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            };
+            // Till the window has a frame with `words`, presented or not.
+            let until = |space: &mut Space, present: bool, words: &str| {
+                let deadline = Instant::now() + std::time::Duration::from_secs(30);
+                while !drawn(space).contains(words) {
+                    assert!(
+                        Instant::now() < deadline,
+                        "{way}: {words}: {}",
+                        drawn(space)
+                    );
+                    turns(space, present);
+                }
+                turns(space, present);
+            };
+            // A pointer that moves after it has the server draw, as an agent's own call does.
+            let moves = |space: &mut Space| {
+                space.handle(Event::Mouse(cellix_input::MouseEvent {
+                    kind: cellix_input::MouseKind::Move,
+                    x: 60,
+                    y: 20,
+                    fine_x: 60.5,
+                    fine_y: 20.5,
+                    mods: cellix_input::Mods::default(),
+                }));
+            };
+            let propose = |space: &mut Space, text: &str| {
+                let answer = core.borrow_mut().app_mut().propose_for_test(&path, text);
+                moves(space);
+                answer
+            };
+            turns(&mut space, true);
+            let _first = propose(&mut space, "first\n");
+            until(&mut space, true, "first");
+            let second = match way {
+                "taken" => {
+                    let second = propose(&mut space, "second\n");
+                    until(&mut space, false, "second");
+                    space.handle(Event::Resize(90, 28));
+                    second
+                }
+                "on its way" => {
+                    let second = propose(&mut space, "second\n");
+                    let made = core.borrow().grid_draws();
+                    while core.borrow().grid_draws() == made {
+                        core.borrow_mut().step_in_window(Instant::now(), false);
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    space.handle(Event::Resize(90, 28));
+                    second
+                }
+                _ => {
+                    // Presented with input waiting, and held.
+                    core.borrow_mut().app_mut().say("said since");
+                    moves(&mut space);
+                    let deadline = Instant::now() + std::time::Duration::from_secs(30);
+                    let held = loop {
+                        assert!(Instant::now() < deadline, "no frame to hold");
+                        turns(&mut space, false);
+                        if let Some(held) = space.take_unacked() {
+                            break held;
+                        }
+                    };
+                    space.hold(held);
+                    let second = propose(&mut space, "second\n");
+                    if let Space::Remote(remote) = &mut space {
+                        remote.seq += 100;
+                    }
+                    until(&mut space, false, "second");
+                    space.acknowledge_held();
+                    second
+                }
+            };
+            turns(&mut space, false);
+            space.run(Command::AcceptProposal);
+            turns(&mut space, false);
+            assert!(second.try_recv().is_err(), "{way}: accepted unseen");
+            until(&mut space, true, "second");
+            space.run(Command::AcceptProposal);
+            turns(&mut space, true);
+            assert_eq!(
+                second.try_recv().unwrap(),
+                ["FILE_SAVED", "second\n"],
+                "{way}"
+            );
+        }
+    }
+
+    /// A frame held goes with the link it came by: the next numbers its own from one, and would
+    /// take the old number for frames it hasn't sent (claude-1 on b5b3bd992, 3).
+    #[test]
+    fn a_held_frame_is_not_acknowledged_to_another_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::new(dunce::canonicalize(dir.path()).unwrap(), (80, 20));
+        let core = Rc::new(RefCell::new(crate::server::Core::new(app, None)));
+        let display = wire::Display {
+            cols: 80,
+            rows: 20,
+            ..wire::Display::default()
+        };
+        let mut space = Space::Remote(Box::new(Remote::in_process(core, &display).unwrap()));
+        let held = |space: &Space| match space {
+            Space::Remote(remote) => remote.presented,
+            Space::Local(_) => None,
+        };
+        for seq in [7, 9, 8] {
+            space.hold(seq);
+        }
+        assert_eq!(held(&space), Some(9), "the highest");
+        if let Space::Remote(remote) = &mut space {
+            remote.link_lost();
+        }
+        assert_eq!(held(&space), None);
+        space.hold(1);
+        assert_eq!(held(&space), Some(1), "the next link's own");
+        space.acknowledge_held();
+        assert_eq!(held(&space), None);
     }
 
     /// A server in this process is given its turn as soon as a frame is presented: read only

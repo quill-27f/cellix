@@ -191,6 +191,24 @@ fn push_range(ranges: &mut Ranges, start: usize, end: usize) {
     }
 }
 
+/// A file's name in a patch, in quotes as git writes one it couldn't tell the end of: bare, git
+/// took a date and time at the end of a name for the file's own time, and changed the file whose
+/// name is what's left (codex-review).
+pub(crate) fn quoted(side: char, path: &Path) -> String {
+    let mut name = format!("\"{side}/");
+    for &byte in path.as_os_str().as_encoded_bytes() {
+        match byte {
+            // Git's names have the other slash, and Windows has none of this in one.
+            b'\\' if cfg!(windows) => name.push('/'),
+            b'"' | b'\\' => name.extend(['\\', byte as char]),
+            b' '..=b'~' => name.push(byte as char),
+            _ => name.push_str(&format!("\\{byte:03o}")),
+        }
+    }
+    name.push('"');
+    name
+}
+
 /// One hunk as a patch, for staging. Context lines let it apply after other hunks moved
 /// the file's line numbers.
 pub fn hunk_patch(path: &Path, old: &str, new: &str, hunk: &Hunk) -> String {
@@ -198,9 +216,11 @@ pub fn hunk_patch(path: &Path, old: &str, new: &str, hunk: &Hunk) -> String {
     let new_lines: Vec<&str> = new.split_inclusive('\n').collect();
     let old_part = old_lines[hunk.old_start..hunk.old_start + hunk.old_len].concat();
     let new_part = new_lines[hunk.new_start..hunk.new_start + hunk.new_len].concat();
-    let name = path.display();
+    let name = |side: char| quoted(side, path);
     let mut patch = format!(
-        "--- a/{name}\n+++ b/{name}\n@@ -{},{} +{},{} @@\n",
+        "--- {}\n+++ {}\n@@ -{},{} +{},{} @@\n",
+        name('a'),
+        name('b'),
         hunk.old_start + usize::from(hunk.old_len > 0),
         hunk.old_len,
         hunk.new_start + usize::from(hunk.new_len > 0),
@@ -479,6 +499,7 @@ mod tests {
         let change = |p: &str| Change {
             path: p.into(),
             status: 'M',
+            carried: true,
         };
         let mut files = [
             change("Cargo.lock"),

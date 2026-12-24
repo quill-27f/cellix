@@ -12,7 +12,7 @@ use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::Duration;
 
@@ -52,6 +52,8 @@ pub struct IdeCall {
     pub tool: String,
     pub args: Value,
     pub reply: Sender<Vec<String>>,
+    /// The connection it came by, one agent's own: nothing holds it once that closes.
+    pub from: Weak<()>,
 }
 
 type Clients = Arc<Mutex<Vec<Sender<String>>>>;
@@ -266,8 +268,10 @@ fn connection(stream: TcpStream, context: (String, PathBuf, Sender<IdeCall>, Cli
     if let Ok(mut clients) = clients.lock() {
         clients.push(outgoing.clone());
     }
+    let open = Arc::new(());
     if socket.get_ref().set_read_timeout(Some(POLL)).is_ok() {
-        let _ = pump(&mut socket, &queue, &outgoing, &root, &calls);
+        let calls = (&calls, &Arc::downgrade(&open));
+        let _ = pump(&mut socket, &queue, &outgoing, &root, calls);
     }
     // Sends fail once `queue` drops, and the next notification clears this client out.
     drop(queue);
@@ -281,7 +285,7 @@ fn pump(
     queue: &Receiver<String>,
     outgoing: &Sender<String>,
     root: &Path,
-    calls: &Sender<IdeCall>,
+    calls: (&Sender<IdeCall>, &Weak<()>),
 ) -> tungstenite::Result<()> {
     loop {
         match socket.read() {
@@ -343,7 +347,7 @@ fn workspace_folders(root: &Path) -> String {
 fn answer(
     text: &str,
     root: &Path,
-    calls: &Sender<IdeCall>,
+    (calls, from): (&Sender<IdeCall>, &Weak<()>),
     outgoing: &Sender<String>,
 ) -> Option<String> {
     let message: Value = serde_json::from_str(text).ok()?;
@@ -373,7 +377,14 @@ fn answer(
             let args = params["arguments"].clone();
             let (reply, done) = channel();
             let fallback = tool_fallback(&tool, &args);
-            if calls.send(IdeCall { tool, args, reply }).is_ok() {
+            let from = from.clone();
+            let call = IdeCall {
+                tool,
+                args,
+                reply,
+                from,
+            };
+            if calls.send(call).is_ok() {
                 crate::wake();
             }
             // On its own thread, because a diff can wait for as long as the reviewer takes.
@@ -493,6 +504,32 @@ mod tests {
     fn read(client: &mut Client) -> Value {
         let message = client.read().unwrap();
         serde_json::from_str(message.to_text().unwrap()).unwrap()
+    }
+
+    /// A call says which connection it came by, and that it has closed: two agents' tabs of one
+    /// name are told apart by it.
+    #[test]
+    fn a_call_says_which_connection_it_came_by() {
+        let (dir, server, mut one) = start();
+        let token = lock_of(dir.path(), server.port)["authToken"].clone();
+        let mut two = connect(server.port, token.as_str().unwrap()).unwrap();
+        let mut from = Vec::new();
+        for first in [true, false, true] {
+            let client = if first { &mut one } else { &mut two };
+            let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "openDiff", "arguments": {}}});
+            client.send(Message::text(call.to_string())).unwrap();
+            let wait = Duration::from_secs(10);
+            from.push(server.calls.recv_timeout(wait).unwrap().from);
+        }
+        assert!(from[0].ptr_eq(&from[2]) && !from[0].ptr_eq(&from[1]));
+        drop(one);
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while from[0].strong_count() > 0 {
+            assert!(std::time::Instant::now() < until, "it closed");
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(from[1].strong_count(), 1, "the other is open");
     }
 
     #[test]

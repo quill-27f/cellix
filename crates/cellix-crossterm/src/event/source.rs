@@ -21,6 +21,13 @@ pub(crate) trait EventSource: Sync + Send {
     /// Returns `Ok(None)` if there's no event available and timeout expires.
     fn try_read(&mut self, timeout: Option<Duration>) -> io::Result<Option<InternalEvent>>;
 
+    // cellix-crossterm: what `event::partial` and `event::expire_partial` ask of a source. One
+    // that's given whole events, as on Windows, never has part of one.
+    fn partial(&self) -> Option<std::time::Instant> {
+        None
+    }
+    fn expire_partial(&mut self) {}
+
     /// Returns a `Waker` allowing to wake/force the `try_read` method to return `Ok(None)`.
     #[cfg(feature = "event-stream")]
     fn waker(&self) -> Waker;

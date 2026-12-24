@@ -39,6 +39,18 @@ impl InternalEventReader {
         self.source.as_ref().expect("reader source not set").waker()
     }
 
+    // cellix-crossterm
+    pub(crate) fn partial(&self) -> Option<std::time::Instant> {
+        self.source.as_ref()?.partial()
+    }
+
+    // cellix-crossterm
+    pub(crate) fn expire_partial(&mut self) {
+        if let Some(source) = &mut self.source {
+            source.expire_partial();
+        }
+    }
+
     pub(crate) fn poll<F>(&mut self, timeout: Option<Duration>, filter: &F) -> io::Result<bool>
     where
         F: Filter,

@@ -337,7 +337,7 @@ impl App {
         let root = self.workspace.root().to_path_buf();
         let review = Review::fixed(root, self.registry.clone(), fixed, path);
         self.settings_page = None;
-        self.review = Some(review);
+        self.show_review(review);
     }
 
     /// The conflict at the caret, or the next one after it, in the file in view.
@@ -607,7 +607,7 @@ impl App {
                     .find(|s| s.hash == hash)
                     .map_or_else(String::new, |s| s.title().to_string());
                 self.show_fixed(Fixed::Stash(hash, title), None);
-                if let Some(review) = &mut self.review {
+                if let Some(review) = self.review.as_mut() {
                     review.beside_panel = true;
                 }
             }
@@ -627,7 +627,7 @@ impl App {
                     return;
                 };
                 self.show_fixed(Fixed::Commit(commit), Some(&path));
-                if let Some(review) = &mut self.review {
+                if let Some(review) = self.review.as_mut() {
                     review.beside_panel = true;
                 }
             }
@@ -1021,7 +1021,7 @@ mod tests {
         click(&mut app, x, y);
         assert!(screen(&app).text().contains("stash: Halfway"));
         assert!(screen(&app).text().contains("halfway();"));
-        app.review = None;
+        app.leave_review(super::Until::Page);
         let (_, y) = find(&screen(&app), "Halfway");
         click(&mut app, area.right() - 9, y);
         assert_eq!(
@@ -1075,7 +1075,7 @@ mod tests {
         let text = screen(&app).text();
         assert!(text.contains("earlier ↔ working copy"), "{text}");
         assert!(text.contains("old();") && text.contains("typed"), "{text}");
-        app.review = None;
+        app.leave_review(super::Until::Page);
         app.clipboard = "pasted words\n".to_string();
         app.run(Command::CompareWith);
         typed(&mut app, "Clipboard");
@@ -1470,7 +1470,7 @@ mod tests {
             "{text}"
         );
         // The palette's list holds every one of them.
-        app.review = None;
+        app.leave_review(super::Until::Page);
         app.run(Command::FileHistory);
         typed(&mut app, "Start");
         enter(&mut app);

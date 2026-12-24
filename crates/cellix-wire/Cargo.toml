@@ -7,10 +7,10 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-cellix-input = { path = "../cellix-input", version = "0.41.1" }
+cellix-input = { path = "../cellix-input", version = "0.41.2" }
 base64 = "0.22"
 url = "2"
-cellix-render = { path = "../cellix-render", version = "0.41.1", features = ["serde"] }
+cellix-render = { path = "../cellix-render", version = "0.41.2", features = ["serde"] }
 compact_str = { version = "0.9", features = ["serde"] }
 flate2 = "1"
 rmp-serde = "1.3.1"

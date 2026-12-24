@@ -36,6 +36,8 @@ pub struct Review {
     /// A commit message typed and not committed, as what was staged changed meanwhile: the
     /// next Commit starts with it (#193).
     pub commit_draft: Option<String>,
+    /// Counts a proposal's text as it changes (`proposed_revision`).
+    revision: u64,
 }
 
 impl std::ops::Deref for Review {
@@ -83,12 +85,19 @@ struct Reading {
     branches: Vec<BranchFiles>,
 }
 
+/// A change in the list: its path, and whether that's the file or only shows it.
+type Picked = (PathBuf, bool);
+
+fn picked(change: &Change) -> Picked {
+    (change.path.clone(), change.carried)
+}
+
 impl Reading {
     fn take(
         root: &Path,
         base: Option<usize>,
         until: Option<&str>,
-        selected: Option<PathBuf>,
+        selected: Option<Picked>,
     ) -> Self {
         let turns = turns(root);
         let base = base.filter(|b| *b < turns.len());
@@ -136,10 +145,11 @@ impl Reading {
         if commit.is_some() || agents.len() > 1 {
             rank_changes(&mut changes);
         }
-        let path = selected
-            .filter(|p| changes.iter().any(|c| c.path == *p))
-            .or_else(|| changes.first().map(|c| c.path.clone()));
-        let file = path.map(|path| {
+        let shown = selected
+            .filter(|p| changes.iter().any(|c| picked(c) == *p))
+            .or_else(|| changes.first().map(picked));
+        // One whose name only shows it isn't read: a file by that name would be another.
+        let file = shown.filter(|(_, carried)| *carried).map(|(path, _)| {
             let old = match &commit {
                 Some(commit) => text_at(root, commit, &path),
                 None => head_text(root, &path),
@@ -228,6 +238,7 @@ impl Review {
             reading: None,
             wanted: None,
             commit_draft: None,
+            revision: 0,
         };
         review.refresh();
         review
@@ -243,6 +254,7 @@ impl Review {
                 .map(|p| Change {
                     path: p.to_path_buf(),
                     status: 'M',
+                    carried: true,
                 })
                 .into_iter()
                 .collect(),
@@ -269,7 +281,11 @@ impl Review {
         new: String,
     ) -> Self {
         let mut view = View::new(root, token_colour, cellix_review::index_text);
-        view.changes = vec![Change { path, status: 'M' }];
+        view.changes = vec![Change {
+            path,
+            status: 'M',
+            carried: true,
+        }];
         view.old = old;
         view.new = new;
         view.proposal = Some(Vec::new());
@@ -279,13 +295,20 @@ impl Review {
             reading: None,
             wanted: None,
             commit_draft: None,
+            revision: 0,
         };
         review.reload_proposal();
         review.proposal = Some(vec![false; review.diff.hunks.len()]);
         review
     }
 
+    /// Which text a proposal would answer with: another number once that has changed.
+    pub fn proposed_revision(&self) -> u64 {
+        self.revision
+    }
+
     fn reload_proposal(&mut self) {
+        self.revision += 1;
         self.diff = cellix_review::file_diff(&self.old, &self.new);
         if let Some(path) = self.current_path().map(Path::to_path_buf) {
             self.tokens = (
@@ -319,7 +342,7 @@ impl Review {
             return;
         }
         self.reading = None;
-        let current = self.current_path().map(Path::to_path_buf);
+        let current = self.changes.get(self.selected).map(picked);
         let until = self.until.clone();
         self.apply(Reading::take(
             &self.root,
@@ -335,7 +358,7 @@ impl Review {
             return;
         }
         let (root, base, until) = (self.root.clone(), self.base, self.until.clone());
-        let current = self.current_path().map(Path::to_path_buf);
+        let current = self.changes.get(self.selected).map(picked);
         let (sender, receiver) = crate::wake::channel();
         self.reading = Some(receiver);
         std::thread::spawn(move || {
@@ -362,7 +385,8 @@ impl Review {
         let current = self
             .wanted
             .take()
-            .or_else(|| self.current_path().map(Path::to_path_buf));
+            .map(|path| (path, true))
+            .or_else(|| self.changes.get(self.selected).map(picked));
         self.base = reading.base;
         self.turns = reading.turns;
         self.changes = reading.changes;
@@ -375,13 +399,13 @@ impl Review {
         self.agent_order = reading.agent_order;
         self.branches = reading.branches;
         self.selected = current
-            .and_then(|p| self.changes.iter().position(|c| c.path == p))
+            .and_then(|p| self.changes.iter().position(|c| picked(c) == p))
             .unwrap_or(0);
         let Some((path, old, new)) = reading.file else {
             self.load();
             return;
         };
-        if self.current_path() != Some(path.as_path()) {
+        if self.is_unnameable() || self.current_path() != Some(path.as_path()) {
             // The selection moved while this was being read.
             self.load();
         } else if old != self.old || new != self.new || self.diff.rows.is_empty() {
@@ -432,6 +456,14 @@ impl Review {
             self.tokens = (Vec::new(), Vec::new());
             return;
         };
+        if self.is_unnameable() {
+            // Counted as looked at, or the files left to look at would never run out.
+            self.seen.insert(path);
+            (self.old, self.new) = (String::new(), String::new());
+            self.diff = FileDiff::default();
+            self.tokens = (Vec::new(), Vec::new());
+            return;
+        }
         let (old, new) = match &self.fixed {
             Some(Fixed::Commit(commit)) => cellix_review::commit_sides(&self.root, commit, &path),
             Some(Fixed::Stash(hash, _)) => cellix_review::stash_sides(&self.root, hash, &path),
@@ -467,7 +499,7 @@ impl Review {
 
     /// Shows one file, now or when the list of changes has been read.
     pub fn show_path(&mut self, path: PathBuf) {
-        match self.changes.iter().position(|c| c.path == path) {
+        match (self.changes.iter()).position(|c| c.carried && c.path == path) {
             Some(index) => self.select(index),
             None => self.wanted = Some(path),
         }
@@ -484,6 +516,9 @@ impl Review {
 
     /// Stages one hunk in git.
     pub fn accept(&mut self, hunk: usize) -> Result<(), String> {
+        if self.is_unnameable() {
+            return Err(cellix_review::UNNAMEABLE.into());
+        }
         let path = self.current_path().ok_or("No file selected")?.to_path_buf();
         let hunk = self.diff.hunks.get(hunk).ok_or("No such change")?;
         let patch = hunk_patch(&path, &self.old, &self.new, hunk);

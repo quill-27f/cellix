@@ -6,6 +6,7 @@
 //! Which agents have one, and whether a new agent gets one, is kept per project in
 //! `.cellix/worktrees.json`, which git ignores.
 
+use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -13,7 +14,8 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
-use crate::git::{Change, changed_files, current_branch, git};
+use crate::git::{Change, command, current_branch, git, literal, remove_worktree, status};
+use crate::look::to_stage;
 pub use cellix_wire::review::Record;
 
 /// Where the project keeps its agents' worktrees, under its own folder.
@@ -145,17 +147,28 @@ pub fn merge(
     record: &Record,
     message: &str,
     through: bool,
-    leave: &[String],
+    leave: &[PathBuf],
 ) -> Merged {
     let Some(into) = current_branch(root) else {
         return Merged::Refused("The project isn't on a branch to merge into".into());
     };
-    if record.path.is_dir() && !changed_files(&record.path).is_empty() {
+    let there = record.path.is_dir();
+    let Some(uncommitted) = (if there {
+        status(&record.path, false)
+    } else {
+        Some(Vec::new())
+    }) else {
+        let why = "Merged nothing: git can't say what's in its worktree";
+        return Merged::Refused(why.into());
+    };
+    if !uncommitted.is_empty() {
+        if let Err(why) = to_stage(&record.path, leave, "look at its work again, then Merge") {
+            return Merged::Refused(why);
+        }
         let mut added = run(&record.path, &["add", "-A"]);
         if added.is_ok() && !leave.is_empty() {
-            let mut reset = vec!["reset", "-q", "--"];
-            reset.extend(leave.iter().map(String::as_str));
-            added = run(&record.path, &reset);
+            let names: Vec<OsString> = leave.iter().map(|path| literal(path)).collect();
+            added = run_on(&record.path, &["reset", "-q", "--"], &names);
         }
         // Nothing staged once they're left out: what's committed already is what goes.
         let staged = run(&record.path, &["diff", "--cached", "--quiet"]).is_err();
@@ -265,8 +278,7 @@ fn plainly(said: &str) -> String {
 /// Takes the worktree and its branch away, with whatever is in them.
 pub fn discard(root: &Path, record: &Record) -> Result<(), String> {
     if record.path.exists() {
-        let target = record.path.to_string_lossy().into_owned();
-        run(root, &["worktree", "remove", "--force", &target])?;
+        remove_worktree(root, &record.path, true)?;
     }
     let _ = run(root, &["worktree", "prune"]);
     let reference = format!("refs/heads/{}", record.branch);
@@ -279,10 +291,14 @@ pub fn discard(root: &Path, record: &Record) -> Result<(), String> {
 /// Runs git in `root`, with what it said on failure: all of it, as a merge's refusal is over
 /// several lines.
 fn run(root: &Path, args: &[&str]) -> Result<(), String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(root)
+    run_on(root, args, &[])
+}
+
+/// `run` with `names` after `args`, each made by `literal`.
+fn run_on(root: &Path, args: &[&str], names: &[OsString]) -> Result<(), String> {
+    let output = command(root)
         .args(args)
+        .args(names)
         .env("GIT_TERMINAL_PROMPT", "0")
         .output()
         .map_err(|e| e.to_string())?;
@@ -373,9 +389,63 @@ mod tests {
         assert_eq!(load(&root), store);
         assert_eq!(record_at(&root, &codex.path), Some(codex));
         assert!(
-            changed_files(&root).is_empty(),
+            crate::changed_files(&root).is_empty(),
             "its record is ignored by git"
         );
+    }
+
+    /// A file chosen to stay in the worktree stays, and only it: not one its name would match as
+    /// a pattern (#275).
+    #[test]
+    fn a_merge_leaves_out_the_file_named_alone() {
+        let (_dir, root) = repository();
+        let codex = started(&root, "Codex");
+        for name in ["big[1].bin", "big1.bin"] {
+            fs::write(codex.path.join(name), "big\n").unwrap();
+        }
+        assert_eq!(
+            merge(&root, &codex, "Codex's work", false, &["big[1].bin".into()]),
+            Merged::Done("main".into())
+        );
+        assert!(root.join("big1.bin").is_file());
+        assert!(!root.join("big[1].bin").exists());
+        assert!(codex.path.join("big[1].bin").is_file());
+    }
+
+    /// A file chosen to stay that's a folder by then: nothing is merged, rather than leave out
+    /// all the folder holds unasked.
+    #[test]
+    fn a_merge_leaving_out_a_file_that_became_a_folder_is_refused() {
+        let (_dir, root) = repository();
+        let codex = started(&root, "Codex");
+        fs::create_dir(codex.path.join("big.bin")).unwrap();
+        fs::write(codex.path.join("big.bin/work.txt"), "work\n").unwrap();
+        let merged = merge(&root, &codex, "Codex's work", false, &["big.bin".into()]);
+        let Merged::Refused(why) = merged else {
+            panic!("{merged:?}");
+        };
+        assert!(why.starts_with("big.bin is a folder now"), "{why}");
+        assert!(!root.join("big.bin").exists());
+    }
+
+    /// Where git can't say what's uncommitted in the worktree, nothing is merged: merged without
+    /// it, the work left there would be missing unsaid.
+    #[test]
+    fn a_merge_whose_worktree_git_cant_read_is_refused() {
+        let (_dir, root) = repository();
+        let codex = started(&root, "Codex");
+        fs::write(codex.path.join("done.txt"), "committed\n").unwrap();
+        git_in(&codex.path, &["add", "-A"]);
+        git_in(&codex.path, &["commit", "-qm", "Done"]);
+        fs::write(codex.path.join("more.txt"), "not yet\n").unwrap();
+        let index = crate::git::path_said(&codex.path, &["rev-parse", "--absolute-git-dir"]);
+        fs::write(index.unwrap().join("index"), "no index").unwrap();
+        let merged = merge(&root, &codex, "Codex's work", false, &[]);
+        assert_eq!(
+            merged,
+            Merged::Refused("Merged nothing: git can't say what's in its worktree".into())
+        );
+        assert!(!root.join("done.txt").exists());
     }
 
     /// A merge commits what the agent left uncommitted and merges its branch; one that would

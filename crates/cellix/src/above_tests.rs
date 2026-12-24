@@ -46,6 +46,7 @@ fn screen(spaces: &Workspaces) -> Grid {
     let (width, height) = spaces.size();
     let mut grid = Grid::new(width, height, spaces.app().background());
     spaces.draw(&mut grid);
+    spaces.written();
     grid
 }
 

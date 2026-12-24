@@ -67,7 +67,10 @@ fn terminal_gone() -> bool {
 /// while time is left, so given none it read nothing from the terminal and handed over none
 /// of what it had already read. Waking on a terminal that had a key, the loop asked it,
 /// heard nothing, and went round again for ever: no key reached Cellix, and 28 of the PTY
-/// tests failed on CI's Linux. Elsewhere it's a tenth of a millisecond more to wait at most.
+/// tests failed on CI's Linux. The look after a frame is written went by zero till 0.41.2: a key
+/// that came during the write wasn't found, and the new frame was acknowledged before it, so a
+/// press on what was there answered what had come (codex-review on ada17e45f, 6). No look for
+/// input goes by zero. Elsewhere it's a tenth of a millisecond more to wait at most.
 const LOOK: Duration = Duration::from_micros(100);
 
 /// Waits up to `wait` for a key, or, where `woken`, for a session on screen to print
@@ -94,7 +97,28 @@ fn wait_for_input(wait: Duration, woken: bool) -> io::Result<bool> {
     }
     #[cfg(not(unix))]
     let _ = woken;
-    ct::poll(wait)
+    // Something due already leaves no time to wait, and still a look to take.
+    ct::poll(wait.max(LOOK))
+}
+
+/// How long the rest of an input that has begun is waited for: past any link's cut between two
+/// packets, and short enough that a window whose rest never comes goes on.
+const UNFINISHED_FOR: Duration = Duration::from_secs(1);
+
+/// How much longer to wait for the rest of a key or a press whose first bytes have been read.
+/// It was made under the screen before the one just written, so that one isn't acknowledged
+/// before it; a look finds nothing of it (codex-review on 33769ec8a, 2). Once the time is up a
+/// press is dropped as it ends, by the parser that has its start: nobody can say what it was for.
+fn unfinished() -> Option<Duration> {
+    let left = UNFINISHED_FOR.saturating_sub(ct::partial()?.elapsed());
+    if left.is_zero() {
+        ct::expire_partial();
+        crate::input_trace::note(|| {
+            "window gives up on an input whose end hasn't come: a press is dropped".into()
+        });
+        return None;
+    }
+    Some(left)
 }
 
 /// Attaches this window to the folder's broker, started if none runs, which holds the folder's
@@ -567,6 +591,41 @@ fn wait_for(
 ) -> Duration {
     let wait = glide.unwrap_or(rest);
     turning.map_or(wait, |at| wait.min(at.saturating_duration_since(now)))
+}
+
+/// Writes `grid` to the terminal, unless a scroll is moving over it: under one the page can
+/// wait, so the time goes on moving it, but no longer than `SCROLL_PRESENT` since the last one
+/// written, `since` ago. Whether it was written.
+fn put_up(
+    backend: &mut dyn Backend,
+    grid: &Grid,
+    out: &mut dyn Write,
+    since: Duration,
+) -> io::Result<bool> {
+    if backend.gliding().is_some() && since < SCROLL_PRESENT {
+        return Ok(false);
+    }
+    backend.present(grid, out)?;
+    Ok(true)
+}
+
+/// What the person sees now of the draw just made, to acknowledge: nothing of one that wasn't
+/// `written`, which stays owed. And nothing of a local workspace's under a scroll (`gliding`),
+/// written or not: the rows that move lie over the page, and are the ones it had before.
+fn seen_now(
+    spaces: &mut Workspaces,
+    written: bool,
+    gliding: bool,
+) -> Option<crate::workspaces::Presented> {
+    if gliding {
+        spaces.scrolling_over();
+    }
+    if !written || (gliding && spaces.space().as_local().is_some()) {
+        return None;
+    }
+    // A state window's question in it can be answered.
+    spaces.presented_state();
+    Some(spaces.presented_frame())
 }
 
 /// What the loop shows this time round.
@@ -2089,7 +2148,21 @@ pub struct Options {
 
 /// Opens the requested files and runs until the user quits.
 pub fn run(options: Options) -> io::Result<()> {
-    let paths = options.paths;
+    let mut paths = options.paths;
+    // Before a screen is opened or a server asked, and all of them before the first is opened.
+    // Each by its own name and by what it leads to, which is what's opened.
+    if options.wait {
+        for path in paths.iter_mut().filter(|p| p.is_file()) {
+            let target = dunce::canonicalize(&*path)?;
+            if !crate::app::is_text(path) || !crate::app::is_text(&target) {
+                let name = path.display();
+                return Err(io::Error::other(format!(
+                    "--wait hands back text files; open {name} with: cellix {name}"
+                )));
+            }
+            *path = target;
+        }
+    }
     let named = paths.iter().find(|p| p.is_dir()).cloned();
     let root = dunce::canonicalize(named.clone().map_or_else(std::env::current_dir, Ok)?)?;
     // Started at home with nothing named, there's no project here: what's running on the
@@ -2151,7 +2224,9 @@ pub fn run(options: Options) -> io::Result<()> {
     causes.add(Cause::Resize);
     let mut last_present = Instant::now();
     // A frame presented while keys were waiting: acknowledged once they've gone.
-    let mut acknowledge_after_keys: Option<(usize, u64)> = None;
+    // The last draw isn't on the screen, or not all of it: it goes once no scroll is under way,
+    // however that ended.
+    let mut owed = false;
     // Only the direct tier moves by less than a line, so elsewhere a notch stays short.
     let wheel_lines = if display.placement == Some(Placement::Direct) {
         3
@@ -2291,6 +2366,8 @@ pub fn run(options: Options) -> io::Result<()> {
     let mut reading_files = false;
     let remote = crate::pane::over_ssh();
     let mut redraw = true;
+    // Whether the acknowledgement held waits for the rest of an input (`unfinished`).
+    let mut half_read = false;
     let mut shape = None;
     // A paste on Windows that the console handed over in parts.
     let mut pasting = Pasting::default();
@@ -2481,6 +2558,10 @@ pub fn run(options: Options) -> io::Result<()> {
                     settling_said = Some(settling);
                 }
             }
+            if owed && backend.gliding().is_none() && !redraw {
+                redraw = true;
+                causes.add(Cause::Scroll);
+            }
             let frame = frame_now(redraw, turning, shown.is_some(), Instant::now());
             if let (Frame::Step, Some(grid)) = (frame, shown.as_mut()) {
                 // Nothing but a spinner's step: the frame shown, a step on, and nothing laid
@@ -2520,7 +2601,6 @@ pub fn run(options: Options) -> io::Result<()> {
                 blinking = None;
                 redraw = false;
             } else if frame == Frame::Whole {
-                let mut presented = false;
                 let (width, height) = spaces.size();
                 let mut grid = Grid::new(width, height, spaces.space().background());
                 let started = Instant::now();
@@ -2547,12 +2627,10 @@ pub fn run(options: Options) -> io::Result<()> {
                 {
                     backend.scroll(from, &grid, area, rows, &mut out)?;
                 }
-                // Under a scroll the page can wait, so the time goes on moving it.
-                if backend.gliding().is_none() || last_present.elapsed() >= SCROLL_PRESENT {
-                    backend.set_lines(lines.1);
-                    let mark = out.total();
-                    let begun = Instant::now();
-                    backend.present(&grid, &mut out)?;
+                let (mark, begun) = (out.total(), Instant::now());
+                backend.set_lines(lines.1);
+                let presented = put_up(&mut *backend, &grid, &mut out, last_present.elapsed())?;
+                if presented {
                     crate::input_trace::note(|| {
                         format!(
                             "window drew {} bytes in {} ms",
@@ -2560,7 +2638,6 @@ pub fn run(options: Options) -> io::Result<()> {
                             begun.elapsed().as_millis()
                         )
                     });
-                    presented = true;
                     if let Some(id) = desktop_ready.take() {
                         write!(out, "\x1b]777;cellix;1;ready;{id}\x1b\\")?;
                         out.flush()?;
@@ -2599,36 +2676,27 @@ pub fn run(options: Options) -> io::Result<()> {
                     shape = Some(pointer);
                 }
                 out.flush()?;
-                // On the screen now: a state window's question in it can be answered, and the
-                // frame it shows is acknowledged after any keys already waiting, which were
-                // decided under the screen before this one (Codex's final recheck, 4).
-                if presented {
-                    spaces.presented_state();
-                }
-                if presented {
-                    let frame = spaces.presented_frame();
+                // On the screen now, it's acknowledged after any keys already waiting, which
+                // were decided under the screen before this one (Codex's final recheck, 4).
+                let frame = seen_now(&mut spaces, presented, backend.gliding().is_some());
+                owed = frame.is_none();
+                if let Some(frame) = frame {
                     // A look that fails counts as keys waiting (Codex's recheck of ad643bff, 1).
-                    let waiting = ct::poll(Duration::ZERO).unwrap_or(true);
-                    match frame {
-                        Some(frame) if waiting => {
-                            crate::input_trace::note(|| {
-                                format!(
-                                    "window presented frame {} at {width}x{height}, acked after the keys waiting",
-                                    frame.1
-                                )
-                            });
-                            acknowledge_after_keys = Some(frame);
-                        }
-                        Some(frame) => {
-                            crate::input_trace::note(|| {
-                                format!(
-                                    "window presented frame {} at {width}x{height}, acked",
-                                    frame.1
-                                )
-                            });
-                            spaces.acknowledge(frame);
-                        }
-                        None => {}
+                    let waiting = ct::poll(LOOK).unwrap_or(true);
+                    half_read = unfinished().is_some();
+                    let waiting = waiting || half_read;
+                    let after = if waiting {
+                        " after the keys waiting"
+                    } else {
+                        ""
+                    };
+                    crate::input_trace::note(|| {
+                        let number = frame.workspace.map_or(0, |(_, number)| number);
+                        format!("window presented frame {number} at {width}x{height}, acked{after}")
+                    });
+                    spaces.hold(frame);
+                    if !waiting {
+                        spaces.acknowledge_held();
                     }
                     // None waiting: a dialog it presented stands seen from now, and input
                     // typed before it showed can't come after that (claude-5 on #138, f).
@@ -2681,6 +2749,29 @@ pub fn run(options: Options) -> io::Result<()> {
             // And the caret's blink, at the other half's time.
             if let Some(at) = blinking {
                 wait = wait.min(at.saturating_duration_since(Instant::now()));
+            }
+            // What's held for the rest of an input goes once that has come or its time is up,
+            // whatever else does or doesn't come.
+            if half_read {
+                let keys = ct::poll(LOOK).unwrap_or(true);
+                match unfinished() {
+                    Some(left) => {
+                        wait = wait.min(left);
+                        crate::input_trace::note(|| {
+                            format!(
+                                "window waits {} ms more for an input's end",
+                                left.as_millis()
+                            )
+                        });
+                    }
+                    None => {
+                        half_read = false;
+                        if !keys {
+                            spaces.acknowledge_held();
+                            spaces.no_input_waiting();
+                        }
+                    }
+                }
             }
             // A signal interrupts the wait; the loop goes round and sees it.
             // With output already waiting for its frame, more of it has nothing to wake the
@@ -2930,13 +3021,9 @@ pub fn run(options: Options) -> io::Result<()> {
                 // The keys that were waiting have gone: the frame presented before them is
                 // acknowledged now, and, with nothing left waiting, a dialog it showed stands
                 // seen from now.
-                if let Some(frame) = acknowledge_after_keys.take() {
-                    crate::input_trace::note(|| {
-                        format!("window acks frame {} after the keys", frame.1)
-                    });
-                    spaces.acknowledge(frame);
-                }
-                if quiet {
+                half_read = quiet && unfinished().is_some();
+                if quiet && !half_read {
+                    spaces.acknowledge_held();
                     spaces.no_input_waiting();
                 }
                 // Saving on focus change saves as the window is left, as VS Code does.
@@ -3091,7 +3178,7 @@ pub fn run(options: Options) -> io::Result<()> {
     // terminal: a write to one that's gone or not read, or a change of its modes from behind
     // another job, which stops Cellix, comes after them, never before. What a failed keep
     // says goes out after the terminal is given back, on standard error.
-    let mut finished = Ok(());
+    let mut finished = std::mem::replace(&mut spaces.unwritten, Ok(()));
     // Claimed again, as an error can leave the loop before its own claim. Where the stop's
     // watch has claimed the end, it's ending Cellix with what the last save kept, and keeping
     // now could be cut half-way: the loop gives it time, and keeps nothing.
@@ -3135,13 +3222,39 @@ pub fn run(options: Options) -> io::Result<()> {
     ENDED.store(true, Ordering::SeqCst);
     #[cfg(windows)]
     FINISHED.store(true, Ordering::Relaxed);
-    ended.and(finished)
+    both(ended, finished)
+}
+
+/// How the run ended, and what couldn't be kept as it did.
+fn both(ended: io::Result<()>, finished: io::Result<()>) -> io::Result<()> {
+    match (ended, finished) {
+        (Err(ended), Err(finished)) => {
+            let kind = ended.kind();
+            Err(io::Error::new(kind, format!("{ended}\n{finished}")))
+        }
+        (ended, finished) => ended.and(finished),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crossterm::event::{KeyEvent as CtKey, KeyEventState};
+
+    /// A run that ends with an error says too what couldn't be written as it did: the comments
+    /// of a waited file, each on its line, were dropped for the other error (#308).
+    #[test]
+    fn a_run_that_ends_with_an_error_still_says_the_comments() {
+        let gone = || io::Error::new(io::ErrorKind::BrokenPipe, "the terminal has gone");
+        let words = || io::Error::other("plan.md couldn't be written:\n- Line 1: a\n- Line 9: b");
+        let said = both(Err(gone()), Err(words())).unwrap_err();
+        assert_eq!(said.kind(), io::ErrorKind::BrokenPipe);
+        assert_eq!(said.to_string(), format!("{}\n{}", gone(), words()));
+        let one = |ended, finished| both(ended, finished).unwrap_err().to_string();
+        assert_eq!(one(Err(gone()), Ok(())), gone().to_string());
+        assert_eq!(one(Ok(()), Err(words())), words().to_string());
+        assert!(both(Ok(()), Ok(())).is_ok());
+    }
 
     /// A press the terminal says before the resize it had already reflowed for: while a
     /// dialog is timed, the read leaves it unseen before anything in it acts, by a resize
@@ -3188,6 +3301,283 @@ mod tests {
         (dir, spaces)
     }
 
+    /// A terminal that scrolls smoothly, or can't be written to.
+    #[derive(Default)]
+    struct Glides {
+        gliding: bool,
+        fails: bool,
+        written: usize,
+    }
+
+    impl Backend for Glides {
+        fn present(&mut self, _: &Grid, _: &mut dyn Write) -> io::Result<()> {
+            if self.fails {
+                return Err(io::Error::other("the terminal has gone"));
+            }
+            self.written += 1;
+            Ok(())
+        }
+
+        fn gliding(&self) -> Option<Duration> {
+            self.gliding.then_some(Duration::from_millis(8))
+        }
+
+        fn invalidate(&mut self) {}
+    }
+
+    /// A frame as the loop makes one, the last written `since` ago: what's to acknowledge.
+    fn frame(
+        spaces: &mut Workspaces,
+        backend: &mut Glides,
+        since: Duration,
+    ) -> io::Result<(Grid, Option<crate::workspaces::Presented>)> {
+        let (width, height) = spaces.size();
+        let mut grid = Grid::new(width, height, spaces.space().background());
+        spaces.draw(&mut grid);
+        let written = put_up(backend, &grid, &mut Vec::new(), since)?;
+        let gliding = backend.gliding().is_some();
+        Ok((grid, seen_now(spaces, written, gliding)))
+    }
+
+    /// Presses Review's `[Accept]` where `grid` has it.
+    fn accept(spaces: &mut Workspaces, grid: &Grid) {
+        let (x, y) = (0..grid.height())
+            .find_map(|y| {
+                let row = grid.row_text(y);
+                let at = row.find("[Accept]")?;
+                Some((row[..at].chars().count() as u16 + 1, y))
+            })
+            .unwrap_or_else(|| panic!("no Accept:\n{}", grid.text()));
+        spaces.handle(Event::Mouse(cellix_input::MouseEvent {
+            kind: cellix_input::MouseKind::Left,
+            x,
+            y,
+            fine_x: f32::from(x),
+            fine_y: f32::from(y) + 0.5,
+            mods: cellix_input::Mods::default(),
+        }));
+    }
+
+    /// A window this process draws shows a change once it's written, whole: one that came under
+    /// a scroll, drawn and not written, or written under the rows that move, isn't what a press
+    /// on the old one's Accept answers, nor one whose write failed, nor one a waiting press was
+    /// made before. After the scroll it's shown, and answered (codex-review on d84ae682a).
+    #[test]
+    fn a_change_drawn_and_not_written_takes_no_answer_till_it_is() {
+        let (dir, mut spaces) = embedded_spaces();
+        let path = dir.path().join("notes.txt");
+        std::fs::write(&path, "notes\n").unwrap();
+        let mut backend = Glides::default();
+        let propose = |spaces: &mut Workspaces, text: &str| {
+            let app = spaces.space_mut().as_local_mut().expect("local");
+            app.propose_for_test(&path, text)
+        };
+        let _old = propose(&mut spaces, "first\n");
+        let (old, shown) = frame(&mut spaces, &mut backend, SCROLL_PRESENT).unwrap();
+        spaces.acknowledge(shown.expect("written"));
+        for why in ["skipped", "under the scroll", "failed", "press waiting"] {
+            let new = propose(&mut spaces, &format!("{why}\n"));
+            (backend.gliding, backend.fails) = (why != "failed" && why != "press waiting", false);
+            let written = backend.written;
+            let since = match why {
+                "skipped" => Duration::ZERO,
+                _ => SCROLL_PRESENT,
+            };
+            backend.fails = why == "failed";
+            let made = frame(&mut spaces, &mut backend, since);
+            let mut waiting = None;
+            match why {
+                "failed" => assert!(made.is_err()),
+                "press waiting" => waiting = Some(made.unwrap().1.expect("written")),
+                _ => {
+                    assert!(made.unwrap().1.is_none(), "{why}");
+                    assert_eq!(backend.written > written, why != "skipped", "{why}");
+                }
+            }
+            let unseen = |spaces: &Workspaces| spaces.app().view.draws.borrow().is_covered();
+            // While rows move, none stands as seen: no button takes a press by where it stood.
+            assert_eq!(unseen(&spaces), backend.gliding, "{why}");
+            accept(&mut spaces, &old);
+            assert!(new.try_recv().is_err(), "{why}: answered unseen");
+            if let Some(waiting) = waiting {
+                spaces.acknowledge(waiting);
+            }
+            // The scroll ends, and what was owed is written.
+            (backend.gliding, backend.fails) = (false, false);
+            let (grid, shown) = frame(&mut spaces, &mut backend, Duration::ZERO).unwrap();
+            spaces.acknowledge(shown.expect("written"));
+            assert!(!spaces.app().view.draws.borrow().is_covered(), "{why}");
+            accept(&mut spaces, &grid);
+            let answer = new.try_recv();
+            assert!(answer.is_ok(), "{why}: {}", spaces.app().message_for_test());
+            assert_eq!(answer.unwrap()[0], "FILE_SAVED", "{why}");
+            std::fs::write(&path, "notes\n").unwrap();
+            let _old = propose(&mut spaces, "first\n");
+            let (_, shown) = frame(&mut spaces, &mut backend, SCROLL_PRESENT).unwrap();
+            spaces.acknowledge(shown.expect("written"));
+        }
+    }
+
+    /// A press on the old change's Accept, read after the look at the input that ran out of its
+    /// time: the frame with the new one, presented before either, is acknowledged only once
+    /// nothing that was waiting is left (codex-review on 91b07d51c, 3).
+    #[test]
+    fn a_press_at_the_end_of_a_split_read_goes_by_the_screen_before() {
+        let (dir, mut spaces) = embedded_spaces();
+        let path = dir.path().join("notes.txt");
+        std::fs::write(&path, "notes\n").unwrap();
+        let mut backend = Glides::default();
+        let _old = (spaces.app_mut()).propose_for_test(&path, "first\n");
+        let (old, shown) = frame(&mut spaces, &mut backend, SCROLL_PRESENT).unwrap();
+        spaces.acknowledge(shown.expect("none waits"));
+        let new = (spaces.app_mut()).propose_for_test(&path, "second\n");
+        // Moves are waiting, and a press after them.
+        let (_, shown) = frame(&mut spaces, &mut backend, SCROLL_PRESENT).unwrap();
+        spaces.hold(shown.expect("written"));
+        // The moves, for as long as a look may take; and a frame between the two.
+        let (_, shown) = frame(&mut spaces, &mut backend, SCROLL_PRESENT).unwrap();
+        spaces.hold(shown.expect("written"));
+        accept(&mut spaces, &old);
+        assert!(new.try_recv().is_err(), "answered unseen");
+        spaces.acknowledge_held();
+        let (now, shown) = frame(&mut spaces, &mut backend, SCROLL_PRESENT).unwrap();
+        spaces.acknowledge(shown.expect("none waits"));
+        accept(&mut spaces, &now);
+        assert_eq!(new.try_recv().unwrap(), ["FILE_SAVED", "second\n"]);
+    }
+
+    /// The same with the side pane's edge dragged in the first look: the frame on the screen has
+    /// Reject where the acknowledged one has Accept, or the other way round, and the press on
+    /// it, in the next look, takes neither (codex-review on b5b3bd992, 1).
+    #[test]
+    fn a_press_in_a_split_read_takes_no_button_that_moved_there() {
+        let place = |grid: &Grid, word: &str| {
+            (0..grid.height()).find_map(|y| {
+                let row = grid.row_text(y);
+                (row.contains("[Accept]") && row.contains("Reject")).then_some(())?;
+                Some((row[..row.find(word)?].chars().count() as u16 + 2, y))
+            })
+        };
+        for (was, now) in [("[Accept]", "Reject"), ("Reject", "[Accept]")] {
+            let (dir, mut spaces) = embedded_spaces();
+            spaces.handle(Event::Resize(200, 36));
+            let path = dir.path().join("notes.txt");
+            std::fs::write(&path, "notes\n").unwrap();
+            let mut backend = Glides::default();
+            // The side pane open, for its edge to be dragged.
+            spaces.app_mut().tab_for("Codex", "one");
+            let answer = (spaces.app_mut()).propose_for_test(&path, "first\n");
+            let mut at_width = |spaces: &mut Workspaces, width: u16| {
+                spaces.app_mut().set_pane_width(width);
+                let (grid, shown) = frame(spaces, &mut backend, SCROLL_PRESENT).unwrap();
+                (grid, shown.expect("written"))
+            };
+            let grids: Vec<_> = (60..100)
+                .map(|width| {
+                    let (grid, shown) = at_width(&mut spaces, width);
+                    spaces.acknowledge(shown);
+                    (width, grid)
+                })
+                .collect();
+            let (first, other, (x, y)) = (grids.iter())
+                .find_map(|(first, before)| {
+                    let spot = place(before, was)?;
+                    let (other, _) = (grids.iter()).find(|(_, g)| place(g, now) == Some(spot))?;
+                    Some((*first, *other, spot))
+                })
+                .expect("two widths with one's place the other's");
+            let press = |spaces: &mut Workspaces| {
+                spaces.handle(Event::Mouse(cellix_input::MouseEvent {
+                    kind: cellix_input::MouseKind::Left,
+                    x,
+                    y,
+                    fine_x: f32::from(x),
+                    fine_y: f32::from(y) + 0.5,
+                    mods: cellix_input::Mods::default(),
+                }));
+            };
+            let (_, shown) = at_width(&mut spaces, first);
+            spaces.acknowledge(shown);
+            // The drag's moves are taken, and the press after them still waits.
+            let (_, shown) = at_width(&mut spaces, other);
+            spaces.hold(shown);
+            press(&mut spaces);
+            assert!(answer.try_recv().is_err(), "{was} to {now}: answered");
+            assert!(!spaces.app().asking(), "{was} to {now}: asked");
+            let said = spaces.app().message_for_test();
+            assert_eq!(said, crate::app::MOVED, "{was} to {now}");
+            spaces.acknowledge_held();
+            let (_, shown) = at_width(&mut spaces, other);
+            spaces.acknowledge(shown);
+            press(&mut spaces);
+            if now == "Reject" {
+                let (grid, _) = at_width(&mut spaces, other);
+                assert!(grid.text().contains("Why reject it?"), "{}", grid.text());
+            } else {
+                assert_eq!(answer.try_recv().unwrap(), ["FILE_SAVED", "first\n"]);
+            }
+        }
+    }
+
+    /// Another workspace switched to in the first look, with a press on this one's Accept left
+    /// for the next: the one now on the screen takes nothing, though its own Accept stands
+    /// there, as it did when it was last shown. Once nothing waits, a press is its own
+    /// (codex-review on ada17e45f, 7).
+    #[test]
+    fn a_press_made_before_a_switch_answers_nothing_in_the_workspace_switched_to() {
+        let (dir, mut spaces) = embedded_spaces();
+        let other = dir.path().join("other");
+        std::fs::create_dir(&other).unwrap();
+        spaces.open(other);
+        let mut backend = Glides::default();
+        let mut answers = Vec::new();
+        let mut last = None;
+        for index in [1, 0] {
+            spaces.switch(index);
+            let path = spaces.space().root().join("notes.txt");
+            std::fs::write(&path, "notes\n").unwrap();
+            answers.push((spaces.app_mut()).propose_for_test(&path, "changed\n"));
+            for _ in 0..2 {
+                let (grid, shown) = frame(&mut spaces, &mut backend, SCROLL_PRESENT).unwrap();
+                spaces.acknowledge(shown.expect("none waits"));
+                last = Some(grid);
+            }
+        }
+        let first = last.expect("drawn");
+        spaces.switch(1);
+        let (_, shown) = frame(&mut spaces, &mut backend, SCROLL_PRESENT).unwrap();
+        spaces.hold(shown.expect("written"));
+        accept(&mut spaces, &first);
+        for answer in &answers {
+            assert!(
+                answer.try_recv().is_err(),
+                "answered by a press on the other"
+            );
+        }
+        spaces.acknowledge_held();
+        let (now, shown) = frame(&mut spaces, &mut backend, SCROLL_PRESENT).unwrap();
+        spaces.acknowledge(shown.expect("none waits"));
+        accept(&mut spaces, &now);
+        assert_eq!(answers[0].try_recv().unwrap()[0], "FILE_SAVED");
+        assert!(answers[1].try_recv().is_err());
+    }
+
+    /// A quit that waited while a frame was written takes the last workspace away, and the
+    /// frame held is acknowledged after it: there's none left to have shown it, and Cellix ends
+    /// rather than panics (codex-review on 33769ec8a, 1).
+    #[test]
+    fn a_quit_that_waited_as_a_frame_was_written_ends_quietly() {
+        let (_dir, mut spaces) = embedded_spaces();
+        let mut backend = Glides::default();
+        let (_, shown) = frame(&mut spaces, &mut backend, SCROLL_PRESENT).unwrap();
+        spaces.hold(shown.expect("written"));
+        spaces.handle(Event::Key(cellix_input::KeyEvent::ctrl('q')));
+        assert!(spaces.quit && spaces.list.is_empty(), "the last one went");
+        spaces.acknowledge_held();
+        spaces.no_input_waiting();
+        assert!(spaces.quit);
+    }
+
     fn desktop_request(key: char) -> ct::Event {
         ct::Event::Key(CtKey::new(
             KeyCode::Char(key),
@@ -3225,6 +3615,7 @@ mod tests {
         // The question drawn, as the window draws before the person answers it.
         let (width, height) = spaces.size();
         spaces.draw(&mut Grid::new(width, height, spaces.space().background()));
+        spaces.presented();
         spaces.handle(Event::Key(KeyEvent::plain(Key::Char('y'))));
         spaces.handle(Event::Key(KeyEvent::plain(Key::Enter)));
         quit.sync(&mut out, &mut spaces).unwrap();

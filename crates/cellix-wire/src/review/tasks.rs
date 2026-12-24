@@ -184,6 +184,17 @@ pub struct DecisionStep {
 }
 
 impl TurnStep {
+    /// Whether another turn began after it and the tree as that one began wasn't saved: what
+    /// this one changed can't be told from what came later.
+    pub fn end_unsaved(&self) -> bool {
+        self.ended.is_some() && self.until.is_none()
+    }
+
+    /// Whether what it wrote can be taken back by itself.
+    pub fn can_undo(&self) -> bool {
+        self.commit.is_some() && !self.end_unsaved()
+    }
+
     /// Whether a thread was made while this turn was the latest.
     pub fn holds_thread(&self, id: u32) -> bool {
         id > self.threads.0 && self.threads.1.is_none_or(|last| id <= last)

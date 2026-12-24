@@ -254,6 +254,13 @@ struct Client {
     sender: grid::Sender,
     facts: Option<ViewFacts>,
     acked: u64,
+    /// The last frame its window has truly shown: what an acknowledgement itself named, of a
+    /// frame made since its last resize or redraw. `acked` only counts credit, which those give
+    /// back for frames nobody saw; everything a press or a command goes by goes by this one
+    /// (codex-review on ada17e45f, 1 and 5).
+    shown: u64,
+    /// The last frame made before that resize or redraw: none up to it shows anything now.
+    void: u64,
     /// The workspace's question as a frame sent to it showed it: that frame's number and the
     /// question's id. Its window has seen the question once it acknowledges that frame.
     showing: Option<(u64, cellix_wire::state::ObjectId)>,
@@ -309,6 +316,13 @@ struct Client {
 }
 
 impl Client {
+    /// The frames on their way to it show nothing, whatever it says of them after this: only
+    /// one made from now does. What it had truly shown before stays shown.
+    fn forget_sent(&mut self) {
+        self.void = self.sender.seq();
+        self.draws.clear();
+    }
+
     /// Whether its window can't be seen, or is seen again and hasn't acknowledged the frame
     /// that shows it so (#185).
     fn unseen(&self) -> bool {
@@ -395,7 +409,7 @@ impl Core {
         app.view.in_front = true;
         // And what they're drawn, a question or a dialog's placement, is theirs once they've
         // acknowledged the frame drawn with it.
-        app.shown_on_ack = true;
+        app.client_windows = true;
         // A test's App on the state route is drawn by a state window; a server's draws frames.
         #[cfg(test)]
         app.route.set(false);
@@ -984,6 +998,8 @@ impl Core {
             question_sent: None,
             dialogs: Vec::new(),
             draws: Vec::new(),
+            shown: 0,
+            void: 0,
             dialog_question: None,
             seen: None,
             sent: ledger::Sent::new(hello.display.link),
@@ -1295,11 +1311,16 @@ impl Core {
                         client.sender.seq()
                     )
                 });
-                client.acked = client.acked.max(seq.min(client.sender.seq()));
+                let named = seq.min(client.sender.seq());
+                client.acked = client.acked.max(named);
+                if named <= client.void {
+                    return;
+                }
+                client.shown = client.shown.max(named);
                 // The frame made after it was seen again is on its screen: from now, what it
                 // shows stands its time (#185).
                 if let Some(Some(fresh)) = client.fresh
-                    && client.acked >= fresh
+                    && client.shown >= fresh
                 {
                     client.fresh = None;
                     self.app.with_view(view, App::rows_seen_again);
@@ -1358,6 +1379,7 @@ impl Core {
                 // Frames it lost show it nothing: only the whole one coming does.
                 client.dialogs.clear();
                 client.acked = client.sender.seq();
+                client.forget_sent();
                 client.stale = true;
                 return;
             }
@@ -1460,6 +1482,7 @@ impl Core {
                 let client = &mut self.clients[index];
                 client.dialogs.clear();
                 client.dialog_question = None;
+                client.forget_sent();
                 client.sender.restart();
                 client.stale = true;
                 self.app.with_view(view, App::forget_dialog_layouts);
@@ -2107,7 +2130,7 @@ impl Core {
         let mut next = Grid::new(1, 1, cellix_render::Style::default());
         self.app.draw_view(view, &mut next);
         self.grid_draws += 1;
-        let draw = self.app.with_view(view, App::draw_number);
+        let draw = self.app.with_view(view, |app| app.draw_number());
         if !client.caps.regions {
             next.clear_regions();
         }
@@ -2129,6 +2152,9 @@ impl Core {
         if drawn.is_some() && drawn != client.question_sent {
             // A question new to this window gets a frame of its own, though no pixel differs
             // from the last question's (Codex's batch 8 review, 1).
+            client.sender.restart();
+        }
+        if self.app.with_view(view, |app| app.wants_frame()) {
             client.sender.restart();
         }
         let mut made = client.sender.frame_owned(next, scroll, &mut client.sent);
@@ -2250,7 +2276,7 @@ impl Core {
         let Some((seq, id)) = client.showing else {
             return;
         };
-        if client.acked >= seq {
+        if client.shown >= seq {
             client.showing = None;
             self.app.question_shown(client.view, id);
         }
@@ -2260,8 +2286,8 @@ impl Core {
     /// acknowledged, so a press on a row goes by what the person saw (`crate::rows_shown`).
     fn draw_acked(&mut self, index: usize) {
         let client = &mut self.clients[index];
-        let acked = client.acked;
-        let Some(at) = client.draws.iter().rposition(|(seq, _)| *seq <= acked) else {
+        let shown = client.shown;
+        let Some(at) = client.draws.iter().rposition(|(seq, _)| *seq <= shown) else {
             return;
         };
         let (_, number) = client.draws[at];
@@ -2275,8 +2301,8 @@ impl Core {
     /// recheck of b57541d0, 2).
     fn dialog_acked(&mut self, index: usize) {
         let client = &mut self.clients[index];
-        let acked = client.acked;
-        let Some(at) = client.dialogs.iter().rposition(|(seq, _)| *seq <= acked) else {
+        let shown = client.shown;
+        let Some(at) = client.dialogs.iter().rposition(|(seq, _)| *seq <= shown) else {
             return;
         };
         // Not shown while it's covered, its newest kept for the frame that shows it again

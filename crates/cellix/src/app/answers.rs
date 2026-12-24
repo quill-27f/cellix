@@ -48,15 +48,11 @@ impl App {
         self.question_drawn.borrow_mut().clear();
     }
 
-    /// This window has drawn the question being asked. A window this process draws has it
-    /// now; a server's window has it once its client acknowledges the frame drawn with it,
-    /// which `question_drawn` and `question_shown` carry (Codex's batch 6 review, 4).
-    pub(super) fn saw_question(&self) {
+    /// The draw `_record` is of has the question being asked, which the window has seen once
+    /// that draw is shown: `question_drawn` and `question_shown` carry it (Codex's batch 6
+    /// review, 4). A draw that only measures has no record, and shows nobody the question.
+    pub(super) fn drew_question(&self, _record: &crate::rows_shown::Recording) {
         let view = self.views.current;
-        if !self.shown_on_ack {
-            self.mark_seen(view);
-            return;
-        }
         let Some(id) = self.raised.as_ref().map(|r| r.id) else {
             return;
         };
@@ -139,7 +135,9 @@ impl App {
         let choice = (self.asking.as_ref())
             .map(|c| c.buttons[index].1.clone())
             .ok_or("That question was answered")?;
-        if matches!(choice, Choice::Cancel) {
+        // Text opened from a question comes to the front and stays, so it's no answer given for a
+        // moment in front of the file it was asked over.
+        if matches!(choice, Choice::Cancel | Choice::ShowText(_)) {
             self.asking = None;
             self.raised = None;
             self.choose(choice);

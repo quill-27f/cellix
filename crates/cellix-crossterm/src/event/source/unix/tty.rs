@@ -158,7 +158,10 @@ impl EventSource for UnixInternalEventSource {
                         return Ok(Some(event));
                     }
 
-                    if read_count == 0 {
+                    // cellix-crossterm: nor after one dropped, which gives no event: a terminal
+                    // that blocks would hold the program in the next read.
+                    let dropped = self.parser.dropped && read_count < TTY_BUFFER_SIZE;
+                    if read_count == 0 || dropped {
                         break;
                     }
                 }
@@ -201,6 +204,16 @@ impl EventSource for UnixInternalEventSource {
         Ok(None)
     }
 
+    // cellix-crossterm
+    fn partial(&self) -> Option<std::time::Instant> {
+        self.parser.partial()
+    }
+
+    // cellix-crossterm
+    fn expire_partial(&mut self) {
+        self.parser.expire_partial();
+    }
+
     #[cfg(feature = "event-stream")]
     fn waker(&self) -> Waker {
         self.wake_pipe.waker.clone()
@@ -217,6 +230,11 @@ impl EventSource for UnixInternalEventSource {
 struct Parser {
     buffer: Vec<u8>,
     internal_events: VecDeque<InternalEvent>,
+    // cellix-crossterm: when the sequence in `buffer` began, and whether it's to be dropped.
+    began: Option<std::time::Instant>,
+    expired: bool,
+    // cellix-crossterm: whether the last bytes taken ended one that was dropped.
+    dropped: bool,
 }
 
 impl Default for Parser {
@@ -239,12 +257,30 @@ impl Default for Parser {
             // method implementation, all events are consumed before the next TTY_BUFFER
             // is processed -> events pushed.
             internal_events: VecDeque::with_capacity(128),
+            began: None,
+            expired: false,
+            dropped: false,
         }
     }
 }
 
 impl Parser {
+    // cellix-crossterm: since when a sequence is unfinished. Not a letter's own bytes, which are
+    // typed text, nor a paste, which may take long, nor one that's to be dropped.
+    fn partial(&self) -> Option<std::time::Instant> {
+        let sequence = self.buffer.starts_with(b"\x1B") && !self.buffer.starts_with(b"\x1B[200~");
+        self.began.filter(|_| sequence && !self.expired)
+    }
+
+    // cellix-crossterm: the unfinished sequence, and no other, gives no press as it ends.
+    fn expire_partial(&mut self) {
+        self.expired = self.partial().is_some();
+    }
+
     fn advance(&mut self, buffer: &[u8], more: bool) {
+        // cellix-crossterm: whether what's unfinished after this began in it.
+        let mut fresh = self.buffer.is_empty();
+        self.dropped = false;
         for (idx, byte) in buffer.iter().enumerate() {
             let more = idx + 1 < buffer.len() || more;
 
@@ -252,7 +288,14 @@ impl Parser {
 
             match parse_event(&self.buffer, more) {
                 Ok(Some(ie)) => {
-                    self.internal_events.push_back(ie);
+                    // cellix-crossterm: by what it turned out to be.
+                    if !self.expired || !super::presses(&ie) {
+                        self.internal_events.push_back(ie);
+                    } else {
+                        self.dropped = true;
+                    }
+                    self.expired = false;
+                    fresh = true;
                     self.buffer.clear();
                 }
                 Ok(None) => {
@@ -262,9 +305,17 @@ impl Parser {
                 Err(_) => {
                     // Event can't be parsed (not enough parameters, parameter is not a number, ...).
                     // Clear the buffer and continue with another sequence.
+                    self.expired = false;
+                    fresh = true;
                     self.buffer.clear();
                 }
             }
+        }
+        // cellix-crossterm
+        if self.buffer.is_empty() {
+            self.began = None;
+        } else if fresh {
+            self.began = Some(std::time::Instant::now());
         }
     }
 }

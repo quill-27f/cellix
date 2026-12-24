@@ -6,7 +6,7 @@
 
 use std::fs;
 
-use cellix_doc::cells::Shade;
+use cellix_doc::cells::{CellEdit, Shade};
 use cellix_input::{Event, Key, KeyEvent, Mods, MouseEvent, MouseKind};
 use cellix_render::Grid;
 use tempfile::TempDir;
@@ -340,6 +340,33 @@ fn a_markdown_tables_cells_take_colours_as_an_html_table() {
     assert_ne!(ground(&app, "12"), theme.cell_shade(Shade::Green));
     pick(&mut app, "34", &["Cell Colour", "No Colour"]);
     assert!(app.active_text().unwrap().contains("<td>34</td>"));
+}
+
+/// Cells of a page that's read only take no colour: nothing is asked, the selection stays, the
+/// page isn't left with edits it can't save, and it draws as it did. By the answer to a question
+/// already up too (#208).
+#[test]
+fn a_read_only_pages_cells_take_no_colours() {
+    let short = "| A | B |\n|---|---|\n| 12 | 34 |";
+    let (_dir, mut app) = open("note.md", short);
+    let at = app.active();
+    app.editors[at].buffer.read_only = true;
+    pick(&mut app, "34", &["Cell Colour", "Green"]);
+    assert!(app.asking.is_none(), "nothing to ask");
+    assert!(app.message.borrow().contains("read only"));
+    let selection = app.editors[at].selections.primary();
+    // The answer to a question already up, then the editor's own edit.
+    app.edit_cells(CellEdit::Shade(Some(Shade::Green)), true);
+    assert!(
+        app.editors[at]
+            .edit_cells(CellEdit::Shade(Some(Shade::Green)))
+            .is_none()
+    );
+    app.handle(Event::Tick);
+    assert!(shows(&app, "34"));
+    assert_eq!(app.editors[at].selections.primary(), selection);
+    assert_eq!(app.active_text().unwrap(), short);
+    assert!(!app.editors[at].buffer.is_dirty());
 }
 
 #[test]

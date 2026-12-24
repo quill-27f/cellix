@@ -1,9 +1,11 @@
 cellix-crossterm is crossterm 0.29.0 (https://github.com/crossterm-rs/crossterm, MIT, see
 LICENSE), published under another name so that every way of installing Cellix, crates.io
-included, has the change below. The library is still named `crossterm`.
+included, has the changes below. The library is still named `crossterm`.
 
-What changed, and only this: src/event/source/unix/mio.rs, the input source on macOS and the
-other Unix systems without the use-dev-tty feature. Each change is marked "cellix-crossterm".
+What changed, and only this, in two parts. Each change is marked "cellix-crossterm".
+
+The first is in src/event/source/unix/mio.rs, the input source on macOS and the other Unix
+systems without the use-dev-tty feature.
 
 - try_read takes every token of a poll's batch before it returns an event. Upstream returned a
   Resize as soon as it saw SIGWINCH's token, and an event as soon as the tty's read gave one,
@@ -13,9 +15,21 @@ other Unix systems without the use-dev-tty feature. Each change is marked "celli
   queued with the parsed keys, in the order the tokens came, and the first is returned after
   the batch. The tty is read as upstream reads it.
 
+The second is a question to both Unix sources, src/event/source/unix/mio.rs and tty.rs, through
+src/event/source.rs, source/unix.rs, read.rs and event.rs. It changes nothing of what they read or give unless
+it's used.
+
+- event::partial says since when part of a sequence has been read and its end hasn't. poll says
+  nothing of one, so a program that asks whether a press came before what it has just drawn was
+  told none had. A paste isn't counted, nor part of a letter's UTF-8, and on Windows, where events come whole, there is none.
+- event::expire_partial has that one sequence dropped as it ends if it's a key pressed or
+  repeated or a button going down, after which the tty isn't read again until more is there.
+  Anything else it turns out to be is given. Without a call to it, every sequence gives its
+  event, as upstream.
+
 What else differs from crossterm's package: its examples, CHANGELOG and docs are left out, with
 the dev-dependencies only the examples used. Its own tests and doc tests aren't run
 (Cargo.toml says `test = false` and `doctest = false`), though Clippy checks they build. Its
 warnings and Clippy's are allowed, so its code stays as it was.
 
-Cellix carries this fork until crossterm has the fix, then goes back to crossterm.
+Cellix carries this fork until crossterm has both, then goes back to crossterm.

@@ -21,7 +21,7 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
-use crate::git::git;
+use crate::git::{git, git_on, literal, text_of};
 use crate::todos;
 pub use cellix_wire::compass::{
     BriefAct, BriefPress, CatchUp, CatchUpEnd, CatchUps, DAY, DRAFT_WORDS, Day, Decision, Drift,
@@ -793,21 +793,18 @@ fn parse_commit(line: &str) -> Option<Commit> {
 /// When each decision heading first appeared in the file, from one pass over its history.
 fn first_seen(root: &Path, file: &str) -> HashMap<String, u64> {
     let mut seen = HashMap::new();
-    let Some(patches) = git(
-        root,
-        &[
-            "log",
-            "--reverse",
-            "--format=%x1e%ct",
-            "--unified=0",
-            "--no-color",
-            "--no-ext-diff",
-            "-p",
-            MOST_COMMITS,
-            "--",
-            file,
-        ],
-    ) else {
+    let args = [
+        "log",
+        "--reverse",
+        "--format=%x1e%ct",
+        "--unified=0",
+        "--no-color",
+        "--no-ext-diff",
+        "-p",
+        MOST_COMMITS,
+        "--",
+    ];
+    let Some(patches) = git_on(root, &args, &[literal(Path::new(file))]).map(text_of) else {
         return seen;
     };
     let mut at = 0;
@@ -2295,24 +2292,21 @@ pub fn drift(project: &Project, from: Since) -> Option<Drift> {
     let file = first_file(root, &PLAN_FILES)?;
     let now_text = fs::read_to_string(root.join(file)).ok()?;
     let found = match from {
-        Since::Start => git(
+        Since::Start => git_on(
             root,
-            &[
-                "log",
-                "--reverse",
-                "--format=%H%x1f%ct",
-                MOST_COMMITS,
-                "--",
-                file,
-            ],
+            &["log", "--reverse", "--format=%H%x1f%ct", MOST_COMMITS, "--"],
+            &[literal(Path::new(file))],
         )
+        .map(text_of)
         .and_then(|log| log.lines().next().map(str::to_string)),
         Since::Time(t) => {
             let before = format!("--before={}", t / 1000);
-            git(
+            git_on(
                 root,
-                &["log", "-1", "--format=%H%x1f%ct", &before, "--", file],
+                &["log", "-1", "--format=%H%x1f%ct", &before, "--"],
+                &[literal(Path::new(file))],
             )
+            .map(text_of)
             .and_then(|log| log.lines().next().map(str::to_string))
         }
     };

@@ -13,7 +13,8 @@ prompt says:
 - "slow": works until session/cancel comes, then ends the turn as cancelled;
 - "die": prints why to stderr and exits 3.
 
-Every turn that isn't cancelled ends with "Done." and stopReason end_turn. No network.
+The file is notes.txt, or the one named as the first argument or in FAKE_ACP_FILE. A read or write
+the client refuses is said, with its reason. Every turn that isn't cancelled ends with "Done." and stopReason end_turn. No network.
 """
 
 import json
@@ -59,6 +60,12 @@ def say(session, text):
                      "content": {"type": "text", "text": text}})
 
 
+def refused(session, what, answer):
+    """Says why the client refused a file, where it did."""
+    if "error" in answer:
+        say(session, "\n\n" + what + " refused: " + answer["error"].get("message", ""))
+
+
 def reader():
     for line in sys.stdin:
         line = line.strip()
@@ -90,13 +97,14 @@ def turn(message, cwd):
     update(session, {"sessionUpdate": "plan", "entries": [
         {"content": "Read the notes", "priority": "high", "status": "in_progress"},
         {"content": "Answer", "priority": "medium", "status": "pending"}]})
-    named = os.environ.get("FAKE_ACP_FILE", "notes.txt")
+    named = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("FAKE_ACP_FILE", "notes.txt")
     notes = os.path.join(cwd, named)
     update(session, {"sessionUpdate": "tool_call", "toolCallId": "read-1",
                      "title": "Read " + named, "kind": "read", "status": "in_progress",
                      "locations": [{"path": notes}]})
     read = ask("fs/read_text_file", {"sessionId": session, "path": notes})
     content = read.get("result", {}).get("content", "")
+    refused(session, "read", read)
     first = content.splitlines()[0] if content else "(empty)"
     update(session, {"sessionUpdate": "tool_call_update", "toolCallId": "read-1",
                      "status": "completed",
@@ -121,6 +129,7 @@ def turn(message, cwd):
         call = {"toolCallId": "edit-1", "title": "Edit " + named, "kind": "edit",
                 "status": "pending", "locations": [{"path": notes}]}
         call.update(plan.get("call", {}))
+        time.sleep(plan.get("after", 0))  # seconds before it asks
         update(session, dict(call, sessionUpdate="tool_call"))
         asked = {
             "sessionId": session, "toolCall": call,
@@ -153,7 +162,9 @@ def turn(message, cwd):
             return
         if outcome.get("optionId") in ("allow", "always"):
             new = content + "edited by the fake agent\n"
-            ask("fs/write_text_file", {"sessionId": session, "path": notes, "content": new})
+            wrote = ask("fs/write_text_file",
+                        {"sessionId": session, "path": notes, "content": new})
+            refused(session, "write", wrote)
             # "twice": a second write on the first, with no read between.
             if "twice" in text:
                 new = new + "and again\n"

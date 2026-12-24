@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use crate::git::{Change, git, parse_name_status};
+use crate::git::{Change, git, git_bytes, parse_name_status};
 
 /// One stash, newest first in the list.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -141,7 +141,7 @@ pub fn drop_stash(root: &Path, hash: &str) -> Result<(), String> {
 
 /// The files a stash changed, untracked ones included.
 pub fn stash_files(root: &Path, hash: &str) -> Vec<Change> {
-    let mut changes = git(
+    let mut changes = git_bytes(
         root,
         &[
             "diff",
@@ -165,7 +165,7 @@ pub fn stash_files(root: &Path, hash: &str) -> Vec<Change> {
             "-z",
             &third,
         ];
-        changes.extend(git(root, &args).map_or_else(Vec::new, |o| parse_name_status(&o)));
+        changes.extend(git_bytes(root, &args).map_or_else(Vec::new, |o| parse_name_status(&o)));
     }
     changes
 }

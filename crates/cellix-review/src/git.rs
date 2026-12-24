@@ -1,9 +1,11 @@
 use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-pub use cellix_wire::review::Change;
+use crate::look;
+pub use cellix_wire::review::{Change, UNNAMEABLE};
 
 /// Each git `git` started that still runs, by its process group, which is its own: what a
 /// server ends as it stops. Desktop's `Served` test found a `git log --follow` from a file's
@@ -53,24 +55,119 @@ fn end_group(group: u32) {
 }
 
 pub(crate) fn git(root: &Path, args: &[&str]) -> Option<String> {
-    git_within(root, args, None)
+    git_bytes(root, args).map(text_of)
 }
 
-/// `git`, ended with what it started after `most`, if given, as from a git that failed.
+/// `git`, with what it printed to the byte: whatever holds a file's name is read so. A name can
+/// hold any byte but NUL, and one read as text, or trimmed, is another file's (#275).
+pub(crate) fn git_bytes(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
+    git_on(root, args, &[])
+}
+
+/// `git_bytes` with `names` after `args`, each made by `literal`, `at` or, for a command that
+/// takes a plain path and no pattern, from the path as it is.
+pub(crate) fn git_on(root: &Path, args: &[&str], names: &[OsString]) -> Option<Vec<u8>> {
+    git_within(root, args, names, None)
+}
+
+/// What git printed, as text to show.
+pub(crate) fn text_of(out: Vec<u8>) -> String {
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// What git printed under `-z`: one field after another, each ended by a NUL.
+pub(crate) fn fields(out: &[u8]) -> Vec<&[u8]> {
+    match out.strip_suffix(b"\0") {
+        Some(out) => out.split(|b| *b == 0).collect(),
+        None => Vec::new(),
+    }
+}
+
+/// A path as git prints it. None where this system can't have a path of those bytes.
+pub(crate) fn path_of(bytes: &[u8]) -> Option<PathBuf> {
+    #[cfg(unix)]
+    let path = Some(<OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(bytes));
+    #[cfg(not(unix))]
+    let path = std::str::from_utf8(bytes).ok();
+    path.map(PathBuf::from)
+}
+
+/// A path as git prints it and whether that's the file it named, decided here once and kept
+/// beside the path from then on. Where it isn't, the name is only near enough to show, each byte
+/// that's no text by its number: no file of the person's is called that on such a system.
+pub(crate) fn named(bytes: &[u8]) -> (PathBuf, bool) {
+    match path_of(bytes) {
+        Some(path) => (path, true),
+        None => (shown(bytes).into(), false),
+    }
+}
+
+fn shown(bytes: &[u8]) -> String {
+    let mut name = String::new();
+    for chunk in bytes.utf8_chunks() {
+        name.push_str(chunk.valid());
+        name.extend(chunk.invalid().iter().map(|byte| format!("<{byte:02X}>")));
+    }
+    name
+}
+
+/// The one path `args` have git print, without the line break after it.
+pub(crate) fn path_said(root: &Path, args: &[&str]) -> Option<PathBuf> {
+    path_of(git_bytes(root, args)?.strip_suffix(b"\n")?)
+}
+
+/// Git's settings on how it reads the names it's given. With the first, what `literal` puts
+/// before a name would be part of the name.
+const READS_NAMES_BY: [&str; 4] = [
+    "GIT_LITERAL_PATHSPECS",
+    "GIT_GLOB_PATHSPECS",
+    "GIT_NOGLOB_PATHSPECS",
+    "GIT_ICASE_PATHSPECS",
+];
+
+/// Git in `root`, reading names as `literal` writes them. Every git that's given a file's name is
+/// started here.
+pub(crate) fn command(root: &Path) -> Command {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(root);
+    for setting in READS_NAMES_BY {
+        command.env_remove(setting);
+    }
+    command
+}
+
+/// A file's name as git takes it for that file alone. Add, reset, checkout, log and the like take
+/// patterns: `page[1].txt` was page1.txt too, and `:(top)x` one from outside the folder (#275).
+/// Not for a command that takes a plain path: blame and hash-object fail on it, and check-attr
+/// answers for a file of that name.
+pub(crate) fn literal(path: &Path) -> OsString {
+    let mut name = OsString::from(":(literal)");
+    name.push(path);
+    name
+}
+
+/// A file as `revision` has it, or as it's staged for an empty one, from the folder asked in.
+pub(crate) fn at(revision: &str, path: &Path) -> OsString {
+    let mut name = OsString::from(format!("{revision}:./"));
+    name.push(path);
+    name
+}
+
+/// `git_on`, ended with what it started after `most`, if given, as from a git that failed.
 pub(crate) fn git_within(
     root: &Path,
     args: &[&str],
+    names: &[OsString],
     most: Option<std::time::Duration>,
-) -> Option<String> {
+) -> Option<Vec<u8>> {
     use std::io::Read;
     if ENDED.load(std::sync::atomic::Ordering::SeqCst) {
         return None;
     }
-    let mut command = Command::new("git");
+    let mut command = command(root);
     command
-        .arg("-C")
-        .arg(root)
         .args(args)
+        .args(names)
         // This runs all the time, beside whatever else is using the repository. Left to
         // itself, `git status` takes the index lock, and a commit at that moment is refused.
         .env("GIT_OPTIONAL_LOCKS", "0")
@@ -113,7 +210,7 @@ pub(crate) fn git_within(
     let out = out?;
     status
         .filter(std::process::ExitStatus::success)
-        .map(|_| String::from_utf8_lossy(&out).into_owned())
+        .map(|_| out)
 }
 
 /// Waits for the git `child`, whose group is `group`, to end, for at most `most` if given:
@@ -193,43 +290,103 @@ fn ended_unreaped(_pid: u32, _deadline: Option<std::time::Instant>) -> std::io::
     Ok(())
 }
 
-/// Paths relative to `root`. Empty outside a repository.
-pub fn changed_files(root: &Path) -> Vec<Change> {
-    let Some(output) = git(
-        root,
-        &[
-            "status",
-            "--porcelain=v1",
-            "-z",
-            "--untracked-files=all",
-            ".",
-        ],
-    ) else {
-        return Vec::new();
-    };
-    let mut changes = Vec::new();
-    let mut fields = output.split('\0');
-    while let Some(entry) = fields.next() {
-        if entry.len() < 4 {
-            continue;
-        }
-        let code = &entry[..2];
-        // A rename's second field is the old path, which isn't needed here.
-        if code.starts_with('R') || code.starts_with('C') {
-            fields.next();
-        }
-        let status = match code {
-            "??" => '?',
-            c if c.contains('D') => 'D',
-            c if c.starts_with('A') => 'A',
-            _ => 'M',
+/// What git says of one file: X, Y, its name, and for a rename or a copy the one it had.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Status {
+    pub index: char,
+    pub worktree: char,
+    pub name: Vec<u8>,
+    pub old: Option<Vec<u8>>,
+}
+
+/// `git status` in `root`, of the whole worktree or, for `here`, of that folder alone, named from
+/// it. None where git can't say, or says what can't be read: that's never the same as nothing
+/// changed.
+pub(crate) fn status(root: &Path, here: bool) -> Option<Vec<Status>> {
+    let mut args = vec!["status", "--porcelain=v1", "-z", "--untracked-files=all"];
+    if !here {
+        return parse_status(&git_bytes(root, &args)?);
+    }
+    args.push(".");
+    let files = parse_status(&git_bytes(root, &args)?)?;
+    let prefix = git_bytes(root, &["rev-parse", "--show-prefix"])?;
+    Some(from_folder(files, prefix.strip_suffix(b"\n")?))
+}
+
+/// Files git names from the repository's top, whatever folder it's asked in, as they're named
+/// from the folder at `prefix`, which a workspace may be. One renamed or copied from outside it
+/// is new there: what it was isn't this folder's to take away or put back.
+fn from_folder(files: Vec<Status>, prefix: &[u8]) -> Vec<Status> {
+    let own = |name: &[u8]| name.strip_prefix(prefix).map(<[u8]>::to_vec);
+    (files.into_iter())
+        .filter_map(|file| {
+            let old = file.old.as_deref().and_then(own);
+            let outside = file.old.is_some() && old.is_none();
+            let code = |code: char| match code {
+                'R' | 'C' if outside => 'A',
+                code => code,
+            };
+            Some(Status {
+                index: code(file.index),
+                worktree: code(file.worktree),
+                name: own(&file.name)?,
+                old,
+            })
+        })
+        .collect()
+}
+
+/// The only reader of `git status -z`. A rename's old name follows it as a field of its own, of
+/// any length, and is taken with it: one passed over puts every file after it out of step.
+fn parse_status(out: &[u8]) -> Option<Vec<Status>> {
+    if !out.is_empty() && !out.ends_with(b"\0") {
+        return None;
+    }
+    let mut files = Vec::new();
+    let mut entries = fields(out).into_iter();
+    while let Some(entry) = entries.next() {
+        let [index, worktree, b' ', name @ ..] = entry else {
+            return None;
         };
-        changes.push(Change {
-            path: PathBuf::from(&entry[3..]),
-            status,
+        if name.is_empty() {
+            return None;
+        }
+        let mut old = None;
+        // One git sees only on disk is told in the second column.
+        if [index, worktree]
+            .iter()
+            .any(|code| matches!(code, b'R' | b'C'))
+        {
+            old = Some(entries.next()?.to_vec());
+        }
+        files.push(Status {
+            index: *index as char,
+            worktree: *worktree as char,
+            name: name.to_vec(),
+            old,
         });
     }
-    changes
+    Some(files)
+}
+
+/// Paths relative to `root`. Empty outside a repository.
+pub fn changed_files(root: &Path) -> Vec<Change> {
+    (status(root, true).unwrap_or_default().into_iter())
+        .map(|file| {
+            let (path, carried) = named(&file.name);
+            let status = match (file.index, file.worktree) {
+                ('?', _) => '?',
+                ('D', _) | (_, 'D') => 'D',
+                ('A', _) => 'A',
+                _ => 'M',
+            };
+            Change {
+                path,
+                status,
+                carried,
+            }
+        })
+        .collect()
 }
 
 /// A file git knows something about: what's staged, and what isn't.
@@ -239,6 +396,11 @@ pub struct Entry {
     /// X and Y of `git status`, with `?` for a file git doesn't track.
     pub index: char,
     pub worktree: char,
+    /// What a rename or a copy was called, on the side that says `R` or `C`.
+    pub old: Option<PathBuf>,
+    /// Whether these are the files git named. False for a name this system can't have, on
+    /// either: it's only shown then, and nothing may be done to it.
+    pub carried: bool,
 }
 
 impl Entry {
@@ -262,6 +424,22 @@ impl Entry {
         !self.is_conflicted() && (self.is_untracked() || self.worktree != ' ')
     }
 
+    /// The name it was renamed from, in one list or the other: gone there as this one is new.
+    pub fn renamed_from(&self, staged: bool) -> Option<&Path> {
+        let code = if staged { self.index } else { self.worktree };
+        self.old.as_deref().filter(|_| code == 'R')
+    }
+
+    /// The files its change is of, in one list or the other, to stage or to take back: both
+    /// names of a rename, or half of it would be left; none that can't be handed to git.
+    pub fn files(&self, staged: bool) -> Vec<PathBuf> {
+        if !self.carried {
+            return Vec::new();
+        }
+        let old = self.renamed_from(staged).map(Path::to_path_buf);
+        std::iter::once(self.path.clone()).chain(old).collect()
+    }
+
     /// The letter it shows in one list or the other, as VS Code writes them.
     pub fn letter(&self, staged: bool) -> char {
         if self.is_conflicted() {
@@ -277,46 +455,34 @@ impl Entry {
 
 /// Every changed file, with both sides of its status.
 pub fn status_entries(root: &Path) -> Vec<Entry> {
-    let Some(output) = git(
-        root,
-        &[
-            "status",
-            "--porcelain=v1",
-            "-z",
-            "--untracked-files=all",
-            ".",
-        ],
-    ) else {
-        return Vec::new();
-    };
-    let mut entries = Vec::new();
-    let mut fields = output.split('\0');
-    while let Some(entry) = fields.next() {
-        let mut chars = entry.chars();
-        let (Some(index), Some(worktree)) = (chars.next(), chars.next()) else {
-            continue;
-        };
-        if entry.len() < 4 {
-            continue;
-        }
-        if matches!(index, 'R' | 'C') {
-            fields.next();
-        }
-        entries.push(Entry {
-            path: PathBuf::from(&entry[3..]),
-            index,
-            worktree,
-        });
-    }
-    entries
+    (status(root, true).unwrap_or_default().into_iter())
+        .map(|file| {
+            let (path, carried) = named(&file.name);
+            let old = file.old.as_deref().map(named);
+            Entry {
+                path,
+                index: file.index,
+                worktree: file.worktree,
+                carried: carried && old.as_ref().is_none_or(|(_, carried)| *carried),
+                old: old.map(|(path, _)| path),
+            }
+        })
+        .collect()
 }
 
-fn run_git(root: &Path, args: &[&str], paths: &[PathBuf]) -> Result<(), String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(root)
+/// Runs git on exactly these files. On none it does nothing: git takes no names for all of them.
+fn run_on(root: &Path, args: &[&str], paths: &[PathBuf]) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<OsString> = paths.iter().map(|path| literal(path)).collect();
+    run_git(root, args, &names)
+}
+
+pub(crate) fn run_git(root: &Path, args: &[&str], names: &[OsString]) -> Result<(), String> {
+    let output = command(root)
         .args(args)
-        .args(paths)
+        .args(names)
         // Nothing here can answer a prompt, so one mustn't hang waiting.
         .env("GIT_TERMINAL_PROMPT", "0")
         .output()
@@ -329,27 +495,22 @@ fn run_git(root: &Path, args: &[&str], paths: &[PathBuf]) -> Result<(), String> 
     Err(first.unwrap_or("git refused").trim().to_string())
 }
 
-/// Stages whole files.
+/// Stages whole files, each as that file or nothing (`look::to_stage`).
 pub fn stage(root: &Path, paths: &[PathBuf]) -> Result<(), String> {
-    run_git(root, &["add", "-A", "--"], paths)
+    look::to_stage(root, paths, "both go together, so use Stage All")?;
+    run_on(root, &["add", "-A", "--"], paths)
 }
 
 /// Takes files back out of what's staged, leaving their changes alone.
 pub fn unstage(root: &Path, paths: &[PathBuf]) -> Result<(), String> {
-    if git(root, &["rev-parse", "--verify", "-q", "HEAD"]).is_some() {
-        run_git(root, &["reset", "-q", "HEAD", "--"], paths)
+    let commit = git(root, &["rev-parse", "--verify", "-q", "HEAD"]).is_some();
+    look::to_unstage(root, paths, commit)?;
+    if commit {
+        run_on(root, &["reset", "-q", "HEAD", "--"], paths)
     } else {
         // Before the first commit there's nothing to go back to.
-        run_git(root, &["rm", "-q", "--cached", "--"], paths)
+        run_on(root, &["rm", "-q", "--cached", "--"], paths)
     }
-}
-
-/// Throws a file's changes away. A file git never knew about simply goes.
-pub fn discard(root: &Path, path: &Path, untracked: bool) -> Result<(), String> {
-    if untracked {
-        return std::fs::remove_file(root.join(path)).map_err(|e| e.to_string());
-    }
-    run_git(root, &["checkout", "--"], &[path.to_path_buf()])
 }
 
 /// Commits to push and to pull, or None with no upstream.
@@ -444,25 +605,25 @@ pub fn create_branch(root: &Path, name: &str) -> Result<(), String> {
 }
 
 /// Parses `--name-status -z` output.
-pub(crate) fn parse_name_status(output: &str) -> Vec<Change> {
-    let mut changes = Vec::new();
-    let mut fields = output.split('\0');
-    while let (Some(status), Some(path)) = (fields.next(), fields.next()) {
-        let Some(letter) = status.chars().next() else {
-            break;
-        };
-        changes.push(Change {
-            path: PathBuf::from(path),
-            status: letter,
-        });
-    }
-    changes
+pub(crate) fn parse_name_status(out: &[u8]) -> Vec<Change> {
+    let fields = fields(out);
+    let (changes, _) = fields.as_chunks::<2>();
+    (changes.iter())
+        .filter_map(|[status, name]| {
+            let status = *status.first()? as char;
+            let (path, carried) = named(name);
+            Some(Change {
+                path,
+                status,
+                carried,
+            })
+        })
+        .collect()
 }
 
 /// The file as staged, or empty if it isn't in the index.
 pub fn index_text(root: &Path, path: &Path) -> String {
-    let spec = format!(":./{}", path.display());
-    git(root, &["show", &spec]).unwrap_or_default()
+    git_on(root, &["show"], &[at("", path)]).map_or_else(String::new, text_of)
 }
 
 /// Lines added and removed in each file since a commit, or HEAD for None.
@@ -554,27 +715,84 @@ pub fn registered_checkouts(root: &Path) -> Option<Vec<PathBuf>> {
     (!paths.is_empty()).then_some(paths)
 }
 
+/// Git's list of worktrees, each field ended by `end`, an empty one after each worktree. One
+/// that isn't as git writes them has a line break in its path, cut at it for want of -z: it's
+/// left out, and so is the next, which may be the rest of that path. No path is made of a piece.
+fn worktrees_said(output: &[u8], end: u8) -> Vec<Worktree> {
+    let fields: Vec<&[u8]> = output.split(|b| *b == end).collect();
+    let mut found = Vec::new();
+    let mut after_a_cut = false;
+    for said in fields
+        .split(|field| field.is_empty())
+        .filter(|said| !said.is_empty())
+    {
+        let known = |field: &&[u8]| {
+            [&b"locked"[..], b"prunable"]
+                .iter()
+                .any(|word| field.starts_with(word))
+        };
+        let whole = match said {
+            [path, b"bare", rest @ ..] => rest.iter().all(known).then_some((path, None)),
+            [path, head, on, rest @ ..] if head.starts_with(b"HEAD ") => {
+                let branch = on.strip_prefix(b"branch refs/heads/");
+                let on_known = *on == b"detached" || on.starts_with(b"branch ");
+                (on_known && rest.iter().all(known)).then_some((path, branch))
+            }
+            _ => None,
+        };
+        let whole = whole.and_then(|(path, on)| Some((path.strip_prefix(b"worktree ")?, on)));
+        if let Some((path, branch)) = whole.filter(|_| !after_a_cut) {
+            let branch = branch.map(|name| String::from_utf8_lossy(name).into_owned());
+            found.push(Worktree {
+                path: named(path).0,
+                branch: branch.unwrap_or_else(|| "detached".to_string()),
+                changes: 0,
+            });
+        }
+        after_a_cut = whole.is_none();
+    }
+    found
+}
+
 /// Every worktree, each with how many files differ from its HEAD.
 pub fn worktrees(root: &Path) -> Vec<Worktree> {
-    let Some(output) = git(root, &["worktree", "list", "--porcelain"]) else {
+    // A git before 2.36 has no -z here.
+    let mut found = worktrees_by_nul(root).unwrap_or_else(|| worktrees_by_line(root));
+    for worktree in &mut found {
+        worktree.changes = changed_files(&worktree.path).len();
+    }
+    found
+}
+
+fn worktrees_by_nul(root: &Path) -> Option<Vec<Worktree>> {
+    let args = ["worktree", "list", "--porcelain", "-z"];
+    Some(worktrees_said(&git_bytes(root, &args)?, 0))
+}
+
+/// The worktrees as a git without -z lists them. One path with line breaks in it can read as
+/// several whole ones, so each is shown only where git says from inside it that it's a worktree
+/// of this repository by that very path, with the branch it has there (codex-review).
+fn worktrees_by_line(root: &Path) -> Vec<Worktree> {
+    let common = |at: &Path| {
+        let said = path_said(at, &["rev-parse", "--git-common-dir"])?;
+        std::fs::canonicalize(at.join(said)).ok()
+    };
+    let (Some(output), Some(ours)) = (
+        git_bytes(root, &["worktree", "list", "--porcelain"]),
+        common(root),
+    ) else {
         return Vec::new();
     };
-    let mut found = Vec::new();
-    for block in output.split("\n\n") {
-        let field = |name: &str| block.lines().find_map(|l| l.strip_prefix(name));
-        let Some(path) = field("worktree ") else {
-            continue;
-        };
-        let path = PathBuf::from(path);
-        let branch = field("branch refs/heads/")
-            .unwrap_or("detached")
-            .to_string();
-        let changes = changed_files(&path).len();
-        found.push(Worktree {
-            path,
-            branch,
-            changes,
-        });
+    let mut found: Vec<Worktree> = Vec::new();
+    for mut worktree in worktrees_said(&output, b'\n') {
+        let at = &worktree.path;
+        let top = path_said(at, &["rev-parse", "--show-toplevel"]);
+        let own = top.is_some_and(|top| top.as_os_str() == at.as_os_str())
+            && common(at).as_ref() == Some(&ours);
+        if own && !found.iter().any(|w| w.path == *at) {
+            worktree.branch = current_branch(at).unwrap_or_else(|| "detached".to_string());
+            found.push(worktree);
+        }
     }
     found
 }
@@ -583,7 +801,7 @@ pub fn worktrees(root: &Path) -> Vec<Worktree> {
 /// worktree, that's the main one's, and None outside a repository.
 pub fn main_checkout(root: &Path) -> Option<PathBuf> {
     let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
-    let common = PathBuf::from(git(root, &args)?.trim());
+    let common = path_said(root, &args)?;
     common.parent().map(Path::to_path_buf)
 }
 
@@ -597,28 +815,23 @@ pub fn valid_branch(root: &Path, name: &str) -> bool {
 pub fn add_worktree(root: &Path, branch: &str, path: &Path) -> Result<(), String> {
     let reference = format!("refs/heads/{branch}");
     let there = git(root, &["rev-parse", "--verify", "-q", &reference]).is_some();
-    let target = path.to_string_lossy();
+    let target = path.as_os_str().to_owned();
     if there {
-        run_git(root, &["worktree", "add", &target, branch], &[])
+        run_git(root, &["worktree", "add"], &[target, branch.into()])
     } else {
-        run_git(
-            root,
-            &["worktree", "add", "-b", branch, &target, "HEAD"],
-            &[],
-        )
+        let args = ["worktree", "add", "-b", branch];
+        run_git(root, &args, &[target, "HEAD".into()])
     }
 }
 
 /// Takes away the worktree at `path`, leaving its branch. Git refuses one with changes not
 /// committed unless `force`.
 pub fn remove_worktree(root: &Path, path: &Path, force: bool) -> Result<(), String> {
-    let target = path.to_string_lossy();
     let mut args = vec!["worktree", "remove"];
     if force {
         args.push("--force");
     }
-    args.push(&target);
-    run_git(root, &args, &[])
+    run_git(root, &args, &[path.into()])
 }
 
 /// What's staged, by a name for what git's index holds: the same name while nothing staged
@@ -685,8 +898,8 @@ pub fn contents(root: &Path, paths: &[PathBuf]) -> Vec<Option<String>> {
             if std::fs::symlink_metadata(root.join(path)).is_err() {
                 return None;
             }
-            let path = path.to_string_lossy();
-            git(root, &["hash-object", "--", &path]).map(|out| out.trim().to_string())
+            let said = git_on(root, &["hash-object", "--"], &[path.into()]);
+            said.map(|out| text_of(out).trim().to_string())
         })
         .collect()
 }
@@ -694,15 +907,10 @@ pub fn contents(root: &Path, paths: &[PathBuf]) -> Vec<Option<String>> {
 /// Each file's content as staged, by its object name; None where it isn't in the index
 /// (#196).
 pub fn staged_contents(root: &Path, paths: &[PathBuf]) -> Vec<Option<String>> {
-    paths
-        .iter()
-        .map(|path| {
-            let path = path.to_string_lossy();
-            let out = git(root, &["ls-files", "-s", "--", &path])?;
-            // "100644 <object> 0\tpath"
-            out.split_whitespace().nth(1).map(str::to_string)
-        })
-        .collect()
+    let held = look::staged(root).unwrap_or_default();
+    // "100644 <object> 0", of the file by that name and none under it.
+    let object = |held: &String| held.split(' ').nth(1).map(str::to_string);
+    paths.iter().map(|p| held.get(p).and_then(object)).collect()
 }
 
 /// How many files are staged.
@@ -712,16 +920,23 @@ pub fn staged_count(root: &Path) -> usize {
 
 /// Stages one change by applying a patch to the index, leaving the rest of the file alone.
 pub fn stage_patch(root: &Path, path: &Path, patch: &str) -> Result<(), String> {
+    let one = [path.to_path_buf()];
     unfiltered(root, path)?;
-    let file = path.to_string_lossy();
+    look::to_stage(root, &one, "stage it in Source Control")?;
     if !root.join(path).exists() || index_text(root, path).is_empty() {
         // A new file has to be known to the index before a patch can apply to it.
-        let _ = git(root, &["add", "--intent-to-add", "--", &file]);
+        let _ = git_on(root, &["add", "--intent-to-add", "--"], &[literal(path)]);
     }
-    let mut child = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["apply", "--cached", "--whitespace=nowarn", "--recount", "-"])
+    apply_to_index(root, &["--whitespace=nowarn", "--recount"], patch)
+}
+
+/// Changes the index by a patch. Git holds the index from before it compares until it's written,
+/// and changes nothing where it doesn't hold what the patch goes from.
+pub(crate) fn apply_to_index(root: &Path, args: &[&str], patch: &str) -> Result<(), String> {
+    let mut child = command(root)
+        .args(["apply", "--cached"])
+        .args(args)
+        .arg("-")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -743,8 +958,8 @@ pub fn stage_patch(root: &Path, path: &Path, patch: &str) -> Result<(), String> 
 /// What git printed for `args`, to the byte, with its exit code. None where it said anything on
 /// the side: a warning can mean an attribute or a setting it passed over.
 fn quietly(root: &Path, args: &[&str], path: Option<&Path>) -> Option<(i32, Vec<u8>)> {
-    let mut command = Command::new("git");
-    command.arg("-C").arg(root).args(args);
+    let mut command = command(root);
+    command.args(args);
     if let Some(path) = path {
         command.arg("--").arg(path);
     }
@@ -772,7 +987,7 @@ fn attributes_said<'a>(said: &'a [u8], path: &Path) -> Option<Vec<(&'a [u8], &'a
 
 /// The filter, `ident` and encoding git's attributes name for a file, by those on disk or those
 /// staged. None where git can't say, or says it in words that could mean two things.
-fn attributes(root: &Path, path: &Path, staged: bool) -> Option<[Option<String>; 3]> {
+pub(crate) fn attributes(root: &Path, path: &Path, staged: bool) -> Option<[Option<String>; 3]> {
     let asked = |what: &[&str]| {
         let mut args = vec!["check-attr", "-z"];
         args.extend(staged.then_some("--cached"));
@@ -894,15 +1109,14 @@ pub fn head(root: &Path) -> Option<String> {
 
 /// The file as committed, or empty if it's new.
 pub fn head_text(root: &Path, path: &Path) -> String {
-    let spec = format!("HEAD:./{}", path.display());
-    git(root, &["show", &spec]).unwrap_or_default()
+    git_on(root, &["show"], &[at("HEAD", path)]).map_or_else(String::new, text_of)
 }
 
 /// "abc1234 Author: summary" for a 1-based line.
 pub fn blame_line(root: &Path, path: &Path, line: usize) -> Option<String> {
     let range = format!("{line},{line}");
-    let file = path.to_string_lossy();
-    let output = git(root, &["blame", "--porcelain", "-L", &range, "--", &file])?;
+    let args = ["blame", "--porcelain", "-L", &range, "--"];
+    let output = git_on(root, &args, &[path.into()]).map(text_of)?;
     let hash = output.split_whitespace().next()?.get(..7)?.to_string();
     let field = |key: &str| {
         output
@@ -1203,6 +1417,458 @@ pub(crate) mod tests {
         let patch = crate::hunk_patch(path, &old, &new, &diff.hunks[1]);
         stage_patch(dir.path(), path, &patch).unwrap();
         assert_eq!(index_text(dir.path(), path), new);
+    }
+
+    /// Discard of a file's unstaged change, asked of what git lists now and answered at once.
+    pub(crate) fn throw_away(root: &Path, path: &Path, untracked: bool) -> Result<(), String> {
+        let code = if untracked { '?' } else { 'M' };
+        let listed = status_entries(root).into_iter().find(|e| e.path == path);
+        let entry = listed.unwrap_or(Entry {
+            path: path.to_path_buf(),
+            index: if untracked { '?' } else { ' ' },
+            worktree: code,
+            old: None,
+            carried: true,
+        });
+        assert_eq!(entry.is_untracked(), untracked, "{entry:?}");
+        look::discard(root, &look::ask_discard(root, &entry)?).map_err(|not| not.why)
+    }
+
+    /// Keep on a file whose name ends as a patch's own times do stages that file, and not the
+    /// one whose name is what stands before it (codex-review).
+    #[test]
+    fn a_kept_change_of_a_name_that_ends_in_a_time_is_of_that_file() {
+        // Windows has no colons in a name.
+        let long = if cfg!(windows) {
+            "f 2026-01-02"
+        } else {
+            "f 2026-01-02 03:04:05 +0000"
+        };
+        for folder in ["", "sub"] {
+            let dir = repo();
+            let root = dir.path().join(folder);
+            fs::create_dir_all(&root).unwrap();
+            for name in ["f", long] {
+                fs::write(root.join(name), "one\n").unwrap();
+            }
+            git(dir.path(), &["add", "-A", "."]).unwrap();
+            git(dir.path(), &["commit", "-q", "-m", "both"]).unwrap();
+            fs::write(root.join(long), "two\n").unwrap();
+            let diff = crate::file_diff("one\n", "two\n");
+            let patch = crate::hunk_patch(Path::new(long), "one\n", "two\n", &diff.hunks[0]);
+            stage_patch(&root, Path::new(long), &patch).unwrap();
+            assert_eq!(staged_names(&root), [Path::new(long)]);
+            assert_eq!(index_text(&root, Path::new(long)), "two\n");
+            assert_eq!(index_text(&root, Path::new("f")), "one\n");
+        }
+    }
+
+    /// A name that's no text is shown by its bytes where it can't be a path, so it never reads
+    /// as another file's, one with U+FFFD in it included, which is a name as any other.
+    #[test]
+    fn a_name_that_is_no_text_is_shown_by_its_bytes() {
+        assert_eq!(shown(b"lost\xff"), "lost<FF>");
+        assert_eq!(shown(b"a\xc3b\xfe\xff.txt"), "a<C3>b<FE><FF>.txt");
+        let real = "lost\u{fffd}";
+        assert_eq!(shown(real.as_bytes()), real);
+        assert_eq!(named(real.as_bytes()), (PathBuf::from(real), true));
+        let dir = repo();
+        fs::write(dir.path().join(real), "x\n").unwrap();
+        let entries = status_entries(dir.path());
+        assert!(entries[0].carried);
+        stage(dir.path(), &entries[0].files(false)).unwrap();
+        assert_eq!(staged_names(dir.path()), [Path::new(real)]);
+    }
+
+    /// Without -z, a path with a line break in it is left out, whatever stands after the break:
+    /// never cut into the path of another folder.
+    #[test]
+    fn a_worktree_path_cut_at_a_line_break_is_left_out() {
+        let main = "worktree /main\nHEAD 11\nbranch refs/heads/main\n\n";
+        let last = "worktree /last\nHEAD 33\ndetached\nlocked for now\n\n";
+        for odd in [
+            "/a\nb",
+            "/a\nHEAD 9\nbranch refs/heads/x",
+            "/a\n\nworktree /b",
+            "/a\nbare",
+            "/a\n",
+        ] {
+            let said = format!("{main}{last}worktree {odd}\nHEAD 22\nbranch refs/heads/odd\n\n");
+            let found = worktrees_said(said.as_bytes(), b'\n');
+            let paths: Vec<_> = found.iter().map(|w| w.path.to_str().unwrap()).collect();
+            assert_eq!(paths, ["/main", "/last"], "{odd:?}");
+            let said = said
+                .replace('\n', "\0")
+                .replace(&odd.replace('\n', "\0"), odd);
+            let found = worktrees_said(said.as_bytes(), 0);
+            assert_eq!(found.len(), 3, "{odd:?}");
+            assert_eq!(
+                (&*found[2].branch, found[2].path.to_str()),
+                ("odd", Some(odd))
+            );
+        }
+    }
+
+    /// Without -z, one path can hold what reads as two whole worktrees. Neither is listed, be
+    /// they folders, or another repository's; the ones that are this one's are, by their branch.
+    #[cfg_attr(windows, ignore = "Windows has no such names")]
+    #[test]
+    fn a_worktree_path_that_reads_as_two_is_left_out_without_nul() {
+        let dir = repo();
+        let at = tempfile::tempdir().unwrap();
+        let at = fs::canonicalize(at.path()).unwrap();
+        let (a, b, real) = (at.join("a"), at.join("b"), at.join("real"));
+        let odd = format!("{}\nbare\n\nworktree {}", a.display(), b.display());
+        add_worktree(dir.path(), "real", &real).unwrap();
+        add_worktree(dir.path(), "odd", Path::new(&odd)).unwrap();
+        fs::create_dir(&a).unwrap();
+        fs::create_dir(&b).unwrap();
+        git(&b, &["init", "-q"]).unwrap();
+        let said = git_bytes(dir.path(), &["worktree", "list", "--porcelain"]).unwrap();
+        let read = worktrees_said(&said, b'\n');
+        assert!(read.iter().any(|w| w.path == a) && read.iter().any(|w| w.path == b));
+        let own = fs::canonicalize(dir.path()).unwrap();
+        let listed = |found: Vec<Worktree>| -> Vec<_> {
+            (found.into_iter()).map(|w| (w.path, w.branch)).collect()
+        };
+        let main = current_branch(dir.path()).unwrap();
+        let expected = [(own, main), (real.clone(), "real".to_string())];
+        assert_eq!(listed(worktrees_by_line(dir.path())), expected);
+        // In a worktree of its own too, where git names the common folder another way.
+        assert_eq!(listed(worktrees_by_line(&real)), expected);
+        // One of the pieces is a worktree: it's listed once, by the branch it has itself.
+        fs::remove_dir_all(&b).unwrap();
+        add_worktree(dir.path(), "b", &b).unwrap();
+        let found = listed(worktrees_by_line(dir.path()));
+        assert_eq!(found.iter().filter(|w| w.0 == b).count(), 1);
+        assert!(found.contains(&(b, "b".to_string())), "{found:?}");
+    }
+
+    /// A worktree in a folder with a line break in its name is one worktree, by that name.
+    #[cfg_attr(windows, ignore = "Windows has no such names")]
+    #[test]
+    fn a_worktree_in_a_folder_with_a_line_break_is_listed_by_its_name() {
+        let dir = repo();
+        let at = tempfile::tempdir().unwrap();
+        let at = fs::canonicalize(at.path())
+            .unwrap()
+            .join("a\nbranch refs/heads/b");
+        add_worktree(dir.path(), "other", &at).unwrap();
+        let found = worktrees(dir.path());
+        assert_eq!(found.len(), 2);
+        assert_eq!((&found[1].path, &*found[1].branch), (&at, "other"));
+    }
+
+    /// Names git would read as a pattern, or as from the top, each beside one it would take in.
+    const PATTERNS: [(&str, &str); 5] = [
+        ("page[1].txt", "page1.txt"),
+        ("a*b", "axb"),
+        (":(top)x", "x"),
+        ("!y", "y"),
+        (":z", "z"),
+    ];
+
+    /// What's staged under `root`, by name.
+    fn staged_names(root: &Path) -> Vec<PathBuf> {
+        let args = ["diff", "--cached", "--name-only", "--relative", "-z"];
+        let out = git_bytes(root, &args).unwrap();
+        fields(&out)
+            .into_iter()
+            .map(|name| path_of(name).unwrap())
+            .collect()
+    }
+
+    /// Stage, Unstage and Discard, on a tracked file and a new one, at the top and in a folder,
+    /// act on the file named and never on another its name would match as a pattern (#275).
+    #[test]
+    fn a_name_git_reads_as_a_pattern_is_that_file_alone() {
+        for (odd, plain) in PATTERNS {
+            for tracked in [true, false] {
+                for folder in ["", "sub"] {
+                    let dir = repo();
+                    let root = dir.path().join(folder);
+                    fs::create_dir_all(&root).unwrap();
+                    // At the top too, where ":(top)x" from the folder would reach.
+                    let files = [root.join(odd), root.join(plain), dir.path().join(plain)];
+                    if fs::write(&files[0], "was\n").is_err() {
+                        // Windows has no such name.
+                        continue;
+                    }
+                    let write = |text: &str| files.iter().for_each(|f| fs::write(f, text).unwrap());
+                    write("was\n");
+                    if tracked {
+                        git(dir.path(), &["add", "-A", "."]).unwrap();
+                        git(dir.path(), &["commit", "-q", "-m", "all"]).unwrap();
+                        write("now\n");
+                    }
+                    let one = [PathBuf::from(odd)];
+                    stage(&root, &one).unwrap();
+                    assert_eq!(staged_names(&root), one, "{odd} {tracked} {folder}");
+                    assert_eq!(contents(&root, &one), staged_contents(&root, &one));
+                    git(dir.path(), &["add", "-A", "."]).unwrap();
+                    let all = staged_names(dir.path()).len();
+                    unstage(&root, &one).unwrap();
+                    assert!(!staged_names(&root).contains(&one[0]));
+                    assert_eq!(staged_names(dir.path()).len(), all - 1, "{odd}");
+                    git(dir.path(), &["reset", "-q", "HEAD"]).unwrap();
+                    throw_away(&root, &one[0], !tracked).unwrap();
+                    let left = fs::read_to_string(&files[0]).ok();
+                    assert_eq!(left.as_deref(), tracked.then_some("was\n"));
+                    for file in &files[1..] {
+                        let text = fs::read_to_string(file).unwrap();
+                        assert_eq!(text, if tracked { "now\n" } else { "was\n" });
+                    }
+                }
+            }
+        }
+    }
+
+    /// On no files there's nothing to do: git takes no names for every file there is.
+    #[test]
+    fn staging_no_files_stages_none() {
+        let dir = repo();
+        fs::write(dir.path().join("kept.txt"), "two\n").unwrap();
+        stage(dir.path(), &[]).unwrap();
+        assert!(staged_names(dir.path()).is_empty());
+        stage(dir.path(), &["kept.txt".into()]).unwrap();
+        unstage(dir.path(), &[]).unwrap();
+        assert_eq!(staged_names(dir.path()), [Path::new("kept.txt")]);
+    }
+
+    /// Each command is given a name in the form it reads, a pattern's or a plain path's: what it
+    /// says is of that file, and not of one its name would match, nor of none.
+    #[test]
+    fn every_git_command_reads_the_name_it_is_given() {
+        for (odd, plain) in PATTERNS {
+            let dir = repo();
+            let root = dir.path().join("sub");
+            fs::create_dir(&root).unwrap();
+            if fs::write(root.join(odd), "odd\n").is_err() {
+                continue;
+            }
+            let commit = |message: &str| {
+                git(dir.path(), &["add", "-A", "."]).unwrap();
+                git(dir.path(), &["commit", "-q", "-m", message]).unwrap();
+            };
+            commit("the odd one");
+            fs::write(root.join(plain), "plain\n").unwrap();
+            fs::write(dir.path().join(plain), "top\n").unwrap();
+            commit("the plain ones");
+            let path = Path::new(odd);
+            assert_eq!(head_text(&root, path), "odd\n");
+            assert_eq!(index_text(&root, path), "odd\n");
+            assert_eq!(crate::text_at(&root, "HEAD", path), "odd\n");
+            let blamed = blame_line(&root, path, 1).unwrap();
+            assert!(blamed.ends_with("the odd one"), "{blamed}");
+            let history = crate::file_history(&root, path, 9);
+            let subjects: Vec<&str> = history.iter().map(|c| c.summary.as_str()).collect();
+            assert_eq!(subjects, ["the odd one"]);
+            // Asked by another form of its name, git would say no filter is on it.
+            let quoted: String = odd
+                .chars()
+                .map(|c| if "[]*!:()".contains(c) { '?' } else { c })
+                .collect();
+            let set = format!("{quoted} filter=redact\n");
+            fs::write(dir.path().join(".gitattributes"), set).unwrap();
+            let filter = attributes(&root, path, false).unwrap()[0].clone();
+            assert_eq!(filter.as_deref(), Some("redact"), "{odd}");
+            fs::write(root.join(odd), "odd\nand more\n").unwrap();
+            let refused = stage_patch(&root, path, "").unwrap_err();
+            assert!(
+                refused.contains("attributes for this file differ"),
+                "{refused}"
+            );
+        }
+    }
+
+    /// Git's own settings on how names are read are off for what Cellix runs: with one of them a
+    /// name marked as literal is no file's.
+    #[test]
+    fn settings_on_how_git_reads_names_are_left_out() {
+        let dir = repo();
+        let command = command(dir.path());
+        let off: Vec<&OsStr> = (command.get_envs())
+            .filter_map(|(name, value)| value.is_none().then_some(name))
+            .collect();
+        for setting in READS_NAMES_BY {
+            assert!(off.contains(&OsStr::new(setting)), "{setting}");
+        }
+        let mut set = super::command(dir.path());
+        set.env(READS_NAMES_BY[0], "1").args(["ls-files", "--"]);
+        let said = set.arg(literal(Path::new("kept.txt"))).output().unwrap();
+        assert!(said.stdout.is_empty(), "or there'd be no need to");
+    }
+
+    /// A rename git sees only on disk names the old file after the new one too: that's no entry
+    /// of its own. With a space third in it, it read as one, of a file that isn't there.
+    #[test]
+    fn a_rename_on_disk_alone_is_one_entry() {
+        let dir = repo();
+        let root = dir.path();
+        fs::write(root.join("zz.txt"), "new\n").unwrap();
+        fs::write(
+            root.join("my notes.txt"),
+            "a line to know it by\nand another\n",
+        )
+        .unwrap();
+        git(root, &["add", "my notes.txt"]).unwrap();
+        git(root, &["commit", "-q", "-m", "notes"]).unwrap();
+        fs::rename(root.join("my notes.txt"), root.join("moved.txt")).unwrap();
+        git(root, &["add", "--intent-to-add", "moved.txt"]).unwrap();
+        let entries = status_entries(root);
+        let said: Vec<_> = (entries.iter())
+            .map(|e| (e.index, e.worktree, e.path.to_str().unwrap()))
+            .collect();
+        assert_eq!(said, [(' ', 'R', "moved.txt"), ('?', '?', "zz.txt")]);
+        assert_eq!(changed_files(root).len(), 2);
+    }
+
+    /// What git says of its files is read whole or not at all: a file passed over would be
+    /// committed by a merge, or thrown away, unsaid.
+    #[test]
+    fn a_status_that_cant_be_read_whole_is_no_status() {
+        let read = |out: &str| {
+            let files = parse_status(out.as_bytes())?;
+            let named = |file: Status| {
+                let old = file.old.map(|old| format!(" from {}", text_of(old)));
+                let (x, y, name) = (file.index, file.worktree, text_of(file.name));
+                format!("{x}{y} {name}{}", old.unwrap_or_default())
+            };
+            Some(files.into_iter().map(named).collect::<Vec<_>>())
+        };
+        assert_eq!(read(""), Some(vec![]));
+        for old in ["a", "ab", "a.c", "?? a", "M  other.txt"] {
+            for code in ["R ", " R", "C ", " C"] {
+                let said = format!("{code} new\0{old}\0?? big.bin\0");
+                let files = vec![format!("{code} new from {old}"), "?? big.bin".into()];
+                assert_eq!(read(&said), Some(files), "{said:?}");
+            }
+        }
+        for said in [
+            "M", "M \0", "M  \0", "a\0", "R  new\0", "?? cut", "\0?? a\0",
+        ] {
+            assert_eq!(read(said), None, "{said:?}");
+        }
+    }
+
+    /// In a folder under the repository's top each file is named from there, not as the top's
+    /// file of that name, with both names of a rename; one that came from outside is new (#275).
+    #[test]
+    fn a_folder_under_the_top_lists_its_files_by_their_names_there() {
+        let dir = repo();
+        let sub = dir.path().join("sub");
+        fs::create_dir_all(sub.join("sub")).unwrap();
+        for at in ["", "sub", "sub/sub"] {
+            fs::write(
+                dir.path().join(at).join("f \u{f6}.txt"),
+                format!("{at}\nline\n"),
+            )
+            .unwrap();
+        }
+        fs::write(sub.join("old"), "a line to know it by\nand another\n").unwrap();
+        git(dir.path(), &["add", "-A"]).unwrap();
+        git(dir.path(), &["commit", "-q", "-m", "all"]).unwrap();
+        for at in ["", "sub", "sub/sub"] {
+            fs::write(dir.path().join(at).join("f \u{f6}.txt"), "now\n").unwrap();
+        }
+        git(dir.path(), &["mv", "sub/old", "sub/new"]).unwrap();
+        let entries = status_entries(&sub);
+        let paths: Vec<_> = entries.iter().map(|e| e.path.to_str().unwrap()).collect();
+        assert_eq!(paths, ["f \u{f6}.txt", "new", "sub/f \u{f6}.txt"]);
+        assert_eq!(entries[1].renamed_from(true), Some(Path::new("old")));
+        stage(&sub, &entries[0].files(false)).unwrap();
+        assert_eq!(
+            index_text(dir.path(), Path::new("sub/f \u{f6}.txt")),
+            "now\n"
+        );
+        assert_eq!(
+            index_text(dir.path(), Path::new("f \u{f6}.txt")),
+            "\nline\n"
+        );
+        let file = |old: &str| Status {
+            index: 'R',
+            worktree: ' ',
+            name: b"sub/new".to_vec(),
+            old: Some(old.into()),
+        };
+        let found = from_folder(
+            vec![file("sub/old"), file("old"), file("subs/old")],
+            b"sub/",
+        );
+        let said: Vec<_> = found.iter().map(|f| (f.index, f.old.as_deref())).collect();
+        assert_eq!(said, [('R', Some(&b"old"[..])), ('A', None), ('A', None)]);
+    }
+
+    /// Spaces, tabs and line breaks are part of a name, wherever they stand in it.
+    #[test]
+    fn a_name_keeps_its_spaces_and_line_breaks() {
+        let dir = repo();
+        let root = dir.path();
+        let mut made = Vec::new();
+        for name in [" first", "last ", "a\tb", "a\nb", "\n"] {
+            // Windows has no such names.
+            if fs::write(root.join(name), "x\n").is_ok() && root.join(name).is_file() {
+                made.push(PathBuf::from(name));
+            }
+        }
+        made.sort();
+        let listed = || {
+            let mut names: Vec<_> = status_entries(root).into_iter().map(|e| e.path).collect();
+            names.sort();
+            names
+        };
+        assert_eq!(listed(), made);
+        stage(root, &made).unwrap();
+        assert_eq!(staged_names(root), made);
+        for name in &made {
+            assert_eq!(index_text(root, name), "x\n");
+            // Kept by a patch as well, which names it in quotes.
+            fs::write(root.join(name), "x\ny\n").unwrap();
+            let diff = crate::file_diff("x\n", "x\ny\n");
+            let patch = crate::hunk_patch(name, "x\n", "x\ny\n", &diff.hunks[0]);
+            stage_patch(root, name, &patch).unwrap();
+            assert_eq!(index_text(root, name), "x\ny\n", "{name:?}");
+        }
+        unstage(root, &made).unwrap();
+        made.iter()
+            .for_each(|name| throw_away(root, name, true).unwrap());
+        assert!(listed().is_empty());
+    }
+
+    /// Two names that differ only in a byte that's no text are two files, each acted on alone.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn names_that_differ_in_a_byte_that_is_no_text_are_two_files() {
+        for tracked in [true, false] {
+            let dir = repo();
+            let root = dir.path();
+            let [one, other] = [&b"a\xff"[..], b"a\xfe"].map(|name| path_of(name).unwrap());
+            fs::write(root.join(&one), "one\n").unwrap();
+            fs::write(root.join(&other), "other\n").unwrap();
+            if tracked {
+                git(root, &["add", "-A"]).unwrap();
+                git(root, &["commit", "-q", "-m", "both"]).unwrap();
+                fs::write(root.join(&one), "one, now\n").unwrap();
+                fs::write(root.join(&other), "other, now\n").unwrap();
+            }
+            let both = status_entries(root);
+            assert!(both.iter().all(|e| e.carried) && both.len() == 2);
+            let one = [one];
+            stage(root, &one).unwrap();
+            assert_eq!(staged_names(root), one);
+            assert_eq!(
+                index_text(root, &one[0]),
+                fs::read_to_string(root.join(&one[0])).unwrap()
+            );
+            stage(root, std::slice::from_ref(&other)).unwrap();
+            unstage(root, &one).unwrap();
+            assert_eq!(staged_names(root), std::slice::from_ref(&other));
+            unstage(root, std::slice::from_ref(&other)).unwrap();
+            throw_away(root, &one[0], !tracked).unwrap();
+            assert_eq!(status_entries(root).len(), 1);
+            let left = fs::read_to_string(root.join(&other)).unwrap();
+            assert_eq!(left, if tracked { "other, now\n" } else { "other\n" });
+        }
     }
 
     #[test]

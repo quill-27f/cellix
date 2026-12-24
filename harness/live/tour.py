@@ -322,7 +322,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 686 if CELLS else 702
+SCENES_IN_ALL = 693 if CELLS else 709
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -2495,6 +2495,73 @@ def lead_scenes(scratch):
             shoot(name, steps, CODE_FILE, **{"size": "150x44", **extra}, env=env)
 
 
+def waiting_change_scenes(scratch):
+    """A change an agent proposes and waits on, put aside by a page or Esc (#267). Claude Code
+    is a stand-in that proposes it through the real IDE connection, as Claude Code does, and
+    waits for the answer. Nothing it starts asks anything else."""
+    tools = f"{scratch}/proposes"
+    os.makedirs(tools, exist_ok=True)
+    with open(f"{tools}/claude", "w") as f:
+        f.write(f"#!{sys.executable}\n" + PROPOSES)
+    os.chmod(f"{tools}/claude", 0o755)
+    # In a narrow window the letters, narrower than their columns, stand beside the details
+    # where the text of the screen has them overlap: the words' start is what's sure.
+    waits = "A proposed change"
+    shown = [*command("Open Claude Code", F1), ["until", "[Accept]"], ["wait", 0.8]]
+    todos = [*shown, *command("Show To-dos", F1), ["until", waits], ["wait", 0.8]]
+    settings = [*shown, *command("Open Settings", F1), ["until", waits], ["wait", 0.8]]
+    back = [*todos, ["click", [waits]], ["until", "[Accept]"], ["wait", 0.8]]
+    light = {"background": "eff1f5"}
+    for name, steps, extra in [
+        ("267-change-shown", shown, {}),
+        ("267-change-aside-todos", todos, {}),
+        ("267-change-aside-todos-light", todos, light),
+        ("267-change-aside-todos-narrow", todos, {"size": "96x40"}),
+        ("267-change-aside-settings", settings, {}),
+        ("267-change-shown-light", shown, light),
+        ("267-change-aside-todos-cells", todos, {"CELLIX_TIER": "cells"}),
+        ("267-change-back", back, {}),
+    ]:
+        with tempfile.TemporaryDirectory(prefix="cxt") as sockets:
+            env = {"PATH": f"{tools}:{os.environ['PATH']}", "TMPDIR": sockets}
+            if "CELLIX_TIER" in extra:
+                env["CELLIX_TIER"] = extra.pop("CELLIX_TIER")
+            shoot(name, steps, CODE_FILE, **{"size": "150x44", **extra}, env=env)
+
+
+# A Claude Code that proposes one change to the first Rust file here and waits for the answer.
+PROPOSES = r"""
+import base64, glob, json, os, socket, struct, time
+print("Claude Code\n\n  Proposing a change", flush=True)
+port = int(os.environ["CLAUDE_CODE_SSE_PORT"])
+config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+with open(f"{config}/ide/{port}.lock") as f:
+    token = json.load(f)["authToken"]
+s = socket.create_connection(("127.0.0.1", port))
+key = base64.b64encode(os.urandom(16)).decode()
+s.sendall((f"GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\n"
+           f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
+           f"x-claude-code-ide-authorization: {token}\r\n\r\n").encode())
+assert b"101" in s.recv(4096)
+path = os.path.abspath((glob.glob("src/*.rs") or glob.glob("*.*"))[0])
+with open(path) as f:
+    lines = f.read().split("\n")
+lines[1:1] = ["// Retried once, then given up."]
+call = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+    "name": "openDiff", "arguments": {"old_file_path": path, "new_file_path": path,
+                                      "new_file_contents": "\n".join(lines),
+                                      "tab_name": "proposed"}}}).encode()
+mask = os.urandom(4)
+size = (bytes([0x80 | len(call)]) if len(call) < 126 else
+        bytes([0x80 | 126]) + struct.pack(">H", len(call)) if len(call) < 65536 else
+        bytes([0x80 | 127]) + struct.pack(">Q", len(call)))
+s.sendall(b"\x81" + size + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(call)))
+while s.recv(4096):
+    pass
+time.sleep(300)
+"""
+
+
 def reviewer_scenes(scratch):
     """Review with an agent: the menu from Review's list, and what the agent suggests under
     its line. Codex is a stand-in on PATH that leaves one finding through the real
@@ -3111,6 +3178,43 @@ def task_scenes(scratch):
     shoot("154-task-narrow", show, cwd=root, size="72x44", **cache)
     shoot("154-task-narrow-light", show, cwd=root, size="80x44", background="eff1f5", **cache)
     shoot("154-task-wide-light", show, cwd=root, size="150x44", background="eff1f5", **cache)
+
+
+def undo_left_scenes(scratch):
+    """What Undo Turn left as it is, a file and its reason each: read-only files, few and more
+    than the box has room for. Each scene undoes a turn of a project of its own."""
+    def scene(name, files, to=None, whole=False, **look):
+        root = f"{scratch}/{name}"
+        os.makedirs(root)
+        project(root)
+        for at, text in [(9, "Bound the queue"), (4, "Add a batch reader")]:
+            event = {"kind": "prompt", "at": int(time.time() * 1000) - at * 60_000, "session": "s1",
+                     "agent": "Claude Code", "text": text, "threads": 0}
+            env = {**os.environ, "CELLIX_TASK_EVENT": json.dumps(event), "CELLIX_TASK_ROOT": root}
+            subprocess.run([binary, "checkpoint", text], cwd=root, env=env, capture_output=True)
+        for path in ["src/batch.rs", *files]:
+            with open(f"{root}/{path}", "w") as f:
+                f.write("// made in the turn\n")
+        for path in files:
+            os.chmod(f"{root}/{path}", 0o444)
+        ask = ([*command("undo agent turn", F1), ["until", "Undo back to"]] if whole else
+               [*command("show agent task", F1), ["until", "Undo Turn"], ["wait", 0.5],
+                ["click", ["Undo Turn"]], ["until", "Undo turn 2?"]])
+        steps = [["wait", 1.0], *ask, ["wait", 0.6],
+                 *([["resize", *to], ["wait", 0.6]] if to else []),
+                 ["keys", "\r"], ["until", "couldn't be"], ["wait", 0.6]]
+        shoot(name, steps, cwd=root, env={"XDG_CACHE_HOME": tempfile.mkdtemp(prefix="cxt")}, **look)
+
+    few = ["src/reader.rs", "src/generated_bindings.rs", "NOTES.md"]
+    scene("155-undo-left", few)
+    scene("155-undo-left-light", few, background="eff1f5")
+    scene("155-undo-left-80", few, to=(80, 24))
+    scene("155-undo-left-40", few, to=(40, 24))
+    scene("155-undo-left-many", [f"src/part{n:02}.rs" for n in range(1, 31)], to=(80, 24))
+    # Going back to the point altogether, which does nothing with a file in the way.
+    scene("155-undo-stopped", few, whole=True)
+    long = ["docs/how-the-reader-batches-its-items-under-load.md", "src/reader.rs"]
+    scene("155-undo-left-long", long, to=(40, 24))
 
 
 def compass_projects(scratch):
@@ -4664,9 +4768,11 @@ with scene_home.tour_root(binary) as made:
     agents_by_urgency(scratch)
     waits(scratch)
     task_scenes(scratch)
+    undo_left_scenes(scratch)
     team_scenes(scratch)
     lead_scenes(scratch)
     reviewer_scenes(scratch)
+    waiting_change_scenes(scratch)
     review_release_scenes(scratch)
     usage_scene(scratch)
     ask_scenes(scratch)
