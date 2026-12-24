@@ -71,6 +71,15 @@ impl App {
         }
     }
 
+    /// Puts Compass's and setup's pages away, as a file opened over them does. Never for a state
+    /// window, which shows neither: what's typed into setup stays.
+    pub(super) fn clear_pages(&mut self) {
+        if self.view.behalf.is_none() {
+            self.compass_page = None;
+            self.setup_page = None;
+        }
+    }
+
     /// Says why a state window's own act was refused: to that window alone, never in place of
     /// what the bar every frame window shares says (`Core::take`).
     pub(crate) fn refuse(&self, why: impl Into<String>) {

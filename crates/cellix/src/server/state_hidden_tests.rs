@@ -1255,3 +1255,76 @@ fn a_state_window_opens_nothing_only_frames_can_draw() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// A file opened or closed from a state window leaves the page a frame window shows, and the
+/// answers typed into it, and the file is opened or closed all the same (codex-review on
+/// cc8f92229, 24).
+#[test]
+fn a_file_opened_or_closed_in_a_state_window_leaves_a_frames_page() {
+    use cellix_input::Command as C;
+    let mut wrong = Vec::new();
+    for page in ["Set Up", "Compass", "Task"] {
+        for by in ["open", "open again", "OpenFile", "close_tab", "Close"] {
+            let label = format!("{by}, {page} up");
+            let (dir, mut core, mut client, _) = edited();
+            std::fs::write(dir.path().join("other.txt"), "theirs\n").unwrap();
+            let open = |name: &str| Action::Open(name.into());
+            let opened = |core: &Core| {
+                let shell = core.app().state_shell();
+                shell.tabs.iter().any(|t| t.label == "other.txt")
+            };
+            // The window's own file, with nothing unsaved, before the page comes up.
+            let already = !matches!(by, "open" | "OpenFile");
+            if already {
+                send(&mut client, SHELL, open("other.txt"));
+                settle_until(&mut core, &mut [&mut client], |c| {
+                    let tabs = &c[0].state.replica.shell.tabs;
+                    tabs.iter().any(|t| t.label == "other.txt")
+                });
+            }
+            let mut frame = FrameClient::attach(&mut core, (120, 40));
+            seen_by(&mut core, &mut client, &mut frame);
+            let view = core.clients[1].view;
+            let root = root_of(&core);
+            core.app_mut().with_view(view, |app| match page {
+                "Set Up" => app.run(C::SetupProjectHarness),
+                "Compass" => app.open_project_compass(root),
+                _ => app.run(C::ShowAgentTask),
+            });
+            let typed = "Orchard ripens";
+            if page == "Set Up" {
+                frame.typed(&mut core, typed);
+                assert!(
+                    bar_says(&mut core, &mut client, &mut frame, typed),
+                    "{label}"
+                );
+            }
+            assert!(another_shows(&mut core, &mut client, page), "{label}");
+            let shell = &client.state.replica.shell;
+            let id = (shell.tabs.iter().find(|t| t.label == "other.txt")).map(|t| t.id);
+            match by {
+                "open" | "open again" => send(&mut client, SHELL, open("other.txt")),
+                "OpenFile" => client.send(&ClientMsg::Command(WireCommand::OpenFile(
+                    "other.txt".into(),
+                ))),
+                "close_tab" => send(
+                    &mut client,
+                    id.unwrap(),
+                    Action::Command("close_tab".into()),
+                ),
+                _ => send(&mut client, id.unwrap(), Action::Close),
+            }
+            settle(&mut core, &mut [&mut client]);
+            if opened(&core) != !matches!(by, "close_tab" | "Close") {
+                wrong.push(format!("{label}: the window's own file"));
+            }
+            if !another_shows(&mut core, &mut client, page) {
+                wrong.push(format!("{label}: the page is gone"));
+            }
+            if page == "Set Up" && !bar_says(&mut core, &mut client, &mut frame, typed) {
+                wrong.push(format!("{label}: the answers are gone"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

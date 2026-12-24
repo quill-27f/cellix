@@ -20821,5 +20821,12 @@
     "title": "Desktop offers its newer Cellix once it has said where the workspace is (#134)",
     "test": "the_offer_waits_while_the_server_restarts_and_while_the_link_is_stale",
     "passes": true
+  },
+  {
+    "id": "state-window-leaves-frames-pages",
+    "milestone": 17,
+    "title": "A file opened or closed in a state window leaves the page a frame window shows, and what's typed there (#134)",
+    "test": "a_file_opened_or_closed_in_a_state_window_leaves_a_frames_page",
+    "passes": true
   }
 ]

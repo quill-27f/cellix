@@ -3044,8 +3044,9 @@ impl App {
         self.panes[self.view.focus] = index;
         // A tab chosen brings the strip of tabs back to it, wherever the wheel had turned it.
         self.view.strip_first.set(None);
-        // A file brought to the front stands where the Task page was.
-        self.task_shown = false;
+        // A file brought to the front stands where the Task page was, which a state window
+        // doesn't show.
+        self.task_shown &= self.view.behalf.is_some();
         let path = self.editors.get(index).and_then(|e| e.buffer.path());
         if let Some(path) = path.map(Path::to_path_buf) {
             self.looked_at.retain(|seen| *seen != path);
@@ -3137,8 +3138,7 @@ impl App {
             return Ok(());
         }
         self.settings_page = None;
-        self.compass_page = None;
-        self.setup_page = None;
+        self.clear_pages();
         if let Some(i) = self
             .editors
             .iter()
@@ -13378,12 +13378,15 @@ impl App {
             return;
         }
         let area = self.focused_area();
+        // Whether the window is one the App draws, with the App's own pages.
+        let own = self.view.behalf.is_none();
         match command {
             Command::Quit => self.quit_command(),
             // Settings shows as the only tab, so closing a tab closes it, not the file behind.
             Command::CloseTab if self.settings_page.is_some() => self.settings_page = None,
-            Command::CloseTab if self.compass_page.is_some() => self.compass_page = None,
-            Command::CloseTab if self.setup_page.is_some() => self.setup_page = None,
+            // Nor for a state window, which shows neither: it closes the file it named.
+            Command::CloseTab if own && self.compass_page.is_some() => self.compass_page = None,
+            Command::CloseTab if own && self.setup_page.is_some() => self.setup_page = None,
             // The Runs view's chart, by the keys: the pointer's place moves one sample, the
             // ends jump to them.
             Command::Move(cellix_input::Direction::Left, _)
@@ -13499,7 +13502,7 @@ impl App {
                 }
             }
             // The Task page's tab is the one in front while it shows.
-            Command::CloseTab if self.task_shown() => self.close_task_page(),
+            Command::CloseTab if own && self.task_shown() => self.close_task_page(),
             Command::CloseTab
                 if self
                     .editors
