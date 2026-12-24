@@ -20744,5 +20744,19 @@
     "title": "The server takes every command a state window lists (#134)",
     "test": "the_server_takes_every_command_a_state_window_lists",
     "passes": true
+  },
+  {
+    "id": "review-title-letters",
+    "milestone": 17,
+    "title": "Review's title in a state window is cut by the columns its letters draw (#134)",
+    "test": "a_title_of_joined_letters_is_cut_by_the_columns_it_draws",
+    "passes": true
+  },
+  {
+    "id": "review-title-cut",
+    "milestone": 17,
+    "title": "A cut title fits its room in whole letters (#134)",
+    "test": "a_cut_fits_its_room_in_whole_letters",
+    "passes": true
   }
 ]

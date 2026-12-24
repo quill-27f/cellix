@@ -15,7 +15,8 @@ use cellix_wire::review::{
 };
 
 use crate::theme::Theme;
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 /// A test command an agent ran, as Review lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -301,27 +302,33 @@ pub enum Offers {
     Nothing,
 }
 
+/// How many columns `text` is drawn in: the grid places it letter by whole letter, so one of
+/// several characters, a flag or a keycap, is measured as one.
+fn columns(text: &str) -> usize {
+    text.graphemes(true).map(UnicodeWidthStr::width).sum()
+}
+
 /// `text` in at most `room` columns, an ellipsis where it was cut: at its start where `tail`
 /// is what tells it apart, as a path's name does, else at its end.
 fn cut_to(text: &str, room: usize, tail: bool) -> String {
-    if text.width() <= room {
+    if columns(text) <= room {
         return text.to_string();
     }
     let Some(room) = room.checked_sub(1) else {
         return String::new();
     };
     let mut used = 0;
-    let mut fits = |c: &char| {
-        used += c.width().unwrap_or(0);
+    let mut fits = |letter: &&str| {
+        used += letter.width();
         used <= room
     };
     if tail {
-        let end: Vec<char> = text.chars().rev().take_while(&mut fits).collect();
-        std::iter::once('\u{2026}')
+        let end: Vec<&str> = (text.graphemes(true).rev()).take_while(&mut fits).collect();
+        std::iter::once("\u{2026}")
             .chain(end.into_iter().rev())
             .collect()
     } else {
-        let start: String = text.chars().take_while(&mut fits).collect();
+        let start: String = text.graphemes(true).take_while(&mut fits).collect();
         start + "\u{2026}"
     }
 }
@@ -1407,9 +1414,9 @@ impl<K: Copy> View<K> {
             let room = body.right().saturating_sub(5);
             let all = usize::from(room.saturating_sub(body.x + 4));
             let compared = self.compared();
-            let least = file.width().min(all / 3);
-            let compared = cut_to(&compared, all - least, false);
-            let file = cut_to(&file, all - compared.width(), true);
+            let least = columns(&file).min(all / 3);
+            let compared = cut_to(&compared, all.saturating_sub(least), false);
+            let file = cut_to(&file, all.saturating_sub(columns(&compared)), true);
             let parts = [(file.as_str(), strong), (compared.as_str(), dim)];
             let end = self.title_line(grid, (body.x + 2, y), &parts, room);
             if !in_cells {
@@ -2430,6 +2437,35 @@ impl<K: Copy> View<K> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A cut is never wider than its room, as the grid measures it, whatever letters it's of,
+    /// and cuts no letter in two (codex-review on f0a1f1907, 22).
+    #[test]
+    fn a_cut_fits_its_room_in_whole_letters() {
+        let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+        for letter in [
+            "a",
+            "#\u{fe0f}",
+            "\u{1f1eb}\u{1f1f7}",
+            family,
+            "e\u{301}",
+            "\u{6f22}",
+        ] {
+            let text = letter.repeat(40);
+            for (room, tail) in (0..50).flat_map(|room| [(room, false), (room, true)]) {
+                let cut = cut_to(&text, room, tail);
+                assert!(columns(&cut) <= room, "{letter:?} in {room}: {cut:?}");
+                let kept = cut.replace('\u{2026}', "");
+                assert_eq!(
+                    kept.replace(letter, ""),
+                    "",
+                    "{letter:?} in {room}: {cut:?}"
+                );
+                let least = room.saturating_sub(1).min(columns(&text)) / 2 * 2;
+                assert!(room < 3 || columns(&cut) >= least, "{room}: {cut:?}");
+            }
+        }
+    }
 
     /// A client draws Review from what it was given, with no repository: an agent's proposed
     /// change to a file shows the file, its lines and the buttons that answer it, and a press

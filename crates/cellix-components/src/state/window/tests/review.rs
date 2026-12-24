@@ -305,3 +305,24 @@ fn a_diff_says_what_its_compared_with_and_offers_only_what_that_allows() {
         }
     }
 }
+
+/// Words a drawn column measures otherwise than their letters do, a keycap, a flag, a family
+/// and an accent of its own, are cut by the columns they're drawn in, with the file's name
+/// still beside them (codex-review on f0a1f1907, 22).
+#[test]
+fn a_title_of_joined_letters_is_cut_by_the_columns_it_draws() {
+    let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+    for joined in ["#\u{fe0f}", "\u{1f1eb}\u{1f1f7}", family, "e\u{301}"] {
+        for width in [40, 41, 60, 88] {
+            let shown = compared(Basis::File, &joined.repeat(80), "x", width);
+            let title = shown.lines().find(|l| l.contains('\u{2026}'));
+            let title = title.unwrap_or_else(|| panic!("no title at {width}: {shown}"));
+            assert!(title.contains("x  "), "{joined:?} at {width}: {title}");
+            assert!(title.contains('\u{d7}'), "{joined:?} at {width}: {title}");
+        }
+        let path = format!("{}/x.txt", joined.repeat(80));
+        let shown = compared(Basis::File, "against main", &path, 40);
+        assert!(shown.contains("x.txt"), "{joined:?}: {shown}");
+        assert!(shown.contains("against main"), "{joined:?}: {shown}");
+    }
+}
