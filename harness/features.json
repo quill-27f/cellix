@@ -20646,5 +20646,12 @@
     "title": "A Review whose last change went hides the file till it's closed (#134)",
     "test": "a_review_whose_last_change_goes_hides_the_file_till_its_closed",
     "passes": true
+  },
+  {
+    "id": "review-snapshot-own-rows",
+    "milestone": 17,
+    "title": "Diff rows inside a snapshot are taken only where they name that snapshot (#134)",
+    "test": "a_snapshots_own_rows_are_taken_only_under_its_own_reset",
+    "passes": true
   }
 ]

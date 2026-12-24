@@ -6384,7 +6384,7 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   closes it there alone. Leaving a proposal is to be an act of its own that names the proposal.
   A window or a server before 1.47 has no Review on the state route; the rest works.
   A snapshot starts every page again, with no row, range or anchor kept, and a `Fill` names the
-  snapshot it follows (`Fill.reset`): one from before is dropped.
+  snapshot it follows (`Fill.reset`): one from before is dropped, inside a snapshot too.
   A window holds one file's page, so its end words speak for that file only. A Review with
   nothing to show has a head that names no file, which draws as "No changes to review".
   Rows share the batch's byte budget with the documents' lines, a watch is sent nothing outside

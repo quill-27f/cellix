@@ -249,7 +249,7 @@ fn a_snapshot_restarts_the_page_and_an_older_fill_after_it_lands_nowhere() {
             objects: vec![Object::Diff {
                 head: head(2, 3),
                 fills: vec![match rows(2, newest, 0, 1) {
-                    Change::DiffRows(fill) => fill,
+                    Change::DiffRows(fill) => Fill { reset: 5, ..fill },
                     _ => unreachable!(),
                 }],
             }],
@@ -316,4 +316,36 @@ fn a_fill_from_before_a_snapshot_never_lands_though_the_page_is_named_the_same()
         .delta(delta(6, vec![Change::DiffRows(fresh)]))
         .unwrap();
     assert_eq!(shown(&replica)[1], Some("line 78".into()));
+}
+
+/// Rows inside a snapshot are taken only as that snapshot's (codex-review on 09adc8a0c, 15),
+/// as rows in a batch are only after it: one naming an earlier reset lands nowhere, though it
+/// comes last and every other number it names is right.
+#[test]
+fn a_snapshots_own_rows_are_taken_only_under_its_own_reset() {
+    let mut replica = offered(3);
+    let generation = replica
+        .watch_diff(PAGE, vec![Lines::new(0, 3)])
+        .unwrap()
+        .generation;
+    let fill = |reset: u64, n: usize| Fill {
+        id: PAGE,
+        revision: 1,
+        generation,
+        reset,
+        first: 0,
+        rows: vec![(500, line(n))],
+    };
+    replica
+        .snapshot(Snapshot {
+            epoch: 4,
+            seq: 5,
+            objects: vec![Object::Diff {
+                head: head(1, 3),
+                fills: vec![fill(5, 77), fill(1, 66)],
+            }],
+            through: 0,
+        })
+        .unwrap();
+    assert_eq!(shown(&replica), [Some("line 77".into()), None, None]);
 }

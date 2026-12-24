@@ -820,7 +820,9 @@ impl Replica {
                 }
                 Object::Compass(shown) => compass = Some(*shown),
                 Object::Settings(shown) => settings = Some(*shown),
-                Object::Diff { head, fills } => diffs.push(self.snapshot_diff(*head, fills)?),
+                Object::Diff { head, fills } => {
+                    diffs.push(self.snapshot_diff(*head, fills, snapshot.seq)?)
+                }
                 Object::Unknown(_) => unknown = true,
             }
         }

@@ -81,11 +81,13 @@ impl Replica {
 
     /// A diff page as a snapshot sends it. A snapshot is a reset: the page starts empty,
     /// with nothing of what was held under its identity, no rows, ranges or anchor, but for
-    /// the count of its watches, which the server still answers.
+    /// the count of its watches, which the server still answers. Rows in it are taken only
+    /// where they name this snapshot, `seq`, as rows in a batch are only after it (`change`).
     pub(super) fn snapshot_diff(
         &self,
         head: Head,
         fills: Vec<DiffFill>,
+        seq: u64,
     ) -> Result<(ObjectId, Diff), Problem> {
         let id = head.id;
         let bad = |why: String| Problem::Resync { ids: vec![id], why };
@@ -96,6 +98,9 @@ impl Replica {
         for fill in fills {
             if fill.id != id {
                 return Err(bad("rows of another page in its snapshot".into()));
+            }
+            if fill.reset != seq {
+                continue;
             }
             diff.rows.fill(fill).map_err(bad)?;
         }
