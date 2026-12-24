@@ -9432,3 +9432,27 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
   diff that isn't the working tree's still isn't drawn (finding 2's other half). The 1.47 golden
   doesn't cover `Fill.reset`. Don't Save still closes a file a page hides, as its question names it.
 - Next: the palette test, colours, then the presses.
+
+## 2026-12-24 · codex-review's findings 11 to 18 on Review's page (#134, claude-pages)
+
+- What a state window may do follows what it last showed, and the server holds that in one place for
+  every message and batch (`App::stand_for`, `Link::behalf`). Before, only its actions did: a paste or
+  drop on Desktop changed the file under Review, its Undo could put back a frame window's discarded
+  hunk, and a page on its way out stopped hiding the file before the window had heard.
+- Discard is only the answer to a question put to that window. Nothing in the window sends a bare one.
+- A Review with nothing to show is a page that says so. One closed and opened at once is a new page.
+- The title row says what the diff is compared with, at 40 to 140 columns, and offers only what that
+  allows (finding 2's other half). `Fill.reset` has a golden of its own; the 1.47 golden is unchanged.
+- Found on the way: a watch that began past a page's end panicked in `Rows::missing`. Fixed.
+- Changed tests: `a_snapshot_restarts_the_page_and_an_older_fill_after_it_lands_nowhere` sent rows in a
+  snapshot under another reset and took them; it names the snapshot now. Two tests that sent a bare
+  Discard ask first. The page test that compares with the frame's compares the cards, not the title.
+- Proven: 17 tests failed on the code before (guard job pages-134-r3-red). After, the whole `cellix`
+  suite: 2635 passed, 6 ignored, with Clippy (pages-134-r3-whole); cellix-components' 297 and the
+  wire's goldens (pages-134-r3-green). The late-answer test's first failure was partly its own, so it was
+  corrected and seen to fail with only its fix taken out.
+- Unverified: `harness/x verify`, Linux, Windows, Desktop's build and tests, and the tour. A paste in a
+  window with no page over its file still goes by the App's own focus, a frame's draft or terminal
+  among it, as before. The proof that the asker's own page drops a late answer never failed on old code.
+- To-do, not here: a batch's budget lets one row past it, and rows and heads are worked out again for
+  every batch. Next: the palette test, colours, then the presses.

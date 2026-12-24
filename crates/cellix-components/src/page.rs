@@ -119,6 +119,10 @@ impl<R: Clone> Rows<R> {
         for r in ranges {
             let end = r.end.min(self.len);
             let mut at = r.start;
+            // Past the page's end, as after rows went from it: there's nothing there to ask for.
+            if at >= end {
+                continue;
+            }
             for index in self.held.range(r.start..end).map(|(index, _)| *index) {
                 if index > at {
                     out.push(Lines::new(at, index));

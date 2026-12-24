@@ -204,3 +204,36 @@ fn rows_added_past_what_the_window_watches_are_not_kept() {
         "holes, not rows lost"
     );
 }
+
+/// What a window asks for is always within what it watches, so it never waits on rows a
+/// server passes over for being outside (`ReviewLink::watch`): whatever it holds, `need` and
+/// the rows held are together all of the page the ranges cover, and nothing else is awaited.
+#[test]
+fn a_watch_never_needs_or_awaits_a_row_outside_its_ranges() {
+    for held in 0..64u32 {
+        let mut rows = Rows1::default();
+        rows.head(1, 6);
+        rows.watch(1, vec![Lines::new(0, 6)]);
+        for at in (0..6).filter(|at| held & (1 << at) != 0) {
+            rows.fill(fill(1, 1, at, &[(u64::from(at) + 1, "r")]))
+                .unwrap();
+        }
+        for start in 0..8 {
+            for end in start..9 {
+                for more in [None, Some(Lines::new(4, 9))] {
+                    let mut rows = rows.clone();
+                    let ranges: Vec<Lines> =
+                        [Lines::new(start, end)].into_iter().chain(more).collect();
+                    let need = rows.watch(2, ranges.clone());
+                    for at in 0..12 {
+                        let looked = at < 6 && ranges.iter().any(|r| r.contains(at));
+                        let asked = need.iter().any(|n| n.contains(at));
+                        let owed = looked && rows.row(at).is_none();
+                        assert_eq!(asked, owed, "row {at} of {ranges:?}, held {held:06b}");
+                        assert!(!rows.coming(at) || owed, "awaits {at} of {ranges:?}");
+                    }
+                }
+            }
+        }
+    }
+}

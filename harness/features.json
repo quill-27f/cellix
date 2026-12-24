@@ -20667,5 +20667,19 @@
     "title": "A proposal and the working tree's changes are told apart in a state window's Review (#134)",
     "test": "a_state_window_says_whether_its_diff_is_a_proposal_or_the_working_tree",
     "passes": true
+  },
+  {
+    "id": "review-watch-bounds",
+    "milestone": 17,
+    "title": "A window needs and waits for only the diff rows its watch covers, a watch past the page's end too (#134)",
+    "test": "a_watch_never_needs_or_awaits_a_row_outside_its_ranges",
+    "passes": true
+  },
+  {
+    "id": "wire-fill-reset-golden",
+    "milestone": 17,
+    "title": "Diff rows that name their snapshot keep the bytes 1.47 wrote (#134)",
+    "test": "rows_that_name_their_snapshot_are_written_as_1_47_wrote_them",
+    "passes": true
   }
 ]

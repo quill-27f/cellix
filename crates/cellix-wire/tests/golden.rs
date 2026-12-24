@@ -1524,6 +1524,41 @@ fn golden_review() -> Vec<Either> {
     ]
 }
 
+/// Rows of a diff page that name the snapshot they follow (1.47, `Fill::reset`), which
+/// `golden_review` leaves out: a server names it in every one it sends.
+#[test]
+fn rows_that_name_their_snapshot_are_written_as_1_47_wrote_them() {
+    use cellix_wire::page::Fill;
+    use cellix_wire::review::Row;
+    use cellix_wire::state::{Change, Delta};
+    let msg = ServerMsg::Delta(Delta {
+        epoch: 9,
+        base: 20,
+        seq: 21,
+        through: 9,
+        changes: vec![Change::DiffRows(Fill {
+            id: 40,
+            revision: 1,
+            generation: 1,
+            reset: 19,
+            first: 0,
+            rows: vec![(1, Row::Header(0))],
+        })],
+    });
+    let mut bytes = Vec::new();
+    cellix_wire::write(&mut bytes, &msg, false).unwrap();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/wire-1.47-reset.bin");
+    if std::env::var("CELLIX_WIRE_BLESS").as_deref() == Ok("1") {
+        std::fs::write(&path, &bytes).unwrap();
+    }
+    let held = std::fs::read(&path).expect("blessed with CELLIX_WIRE_BLESS=1");
+    assert!(held == bytes, "the bytes of `Fill::reset` changed");
+    let cellix_wire::Incoming::Msg(payload) = cellix_wire::read(&mut &held[..]).unwrap() else {
+        panic!("not a message");
+    };
+    assert_eq!(cellix_wire::decode::<ServerMsg>(&payload).unwrap(), msg);
+}
+
 /// Settings in a state window (1.37): the page the server sends, whole as it changed, a
 /// press on it that changes a setting, another with a word, one on a row by its place with the
 /// revision of the list as it was painted (1.43), its close, and that it went.
