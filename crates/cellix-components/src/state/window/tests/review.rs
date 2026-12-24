@@ -199,3 +199,109 @@ fn a_page_sent_again_by_a_snapshot_is_asked_for_again() {
     answer_since(&mut f, &asked, reset);
     assert_eq!(first(&f), Some(0), "{}", f.grid.text());
 }
+
+/// The page opened with this basis and title, in a window this wide.
+fn compared(basis: Basis, title: &str, path: &str, width: u16) -> String {
+    let mut f = fixture("one\n");
+    f.replica.minor = cellix_wire::MINOR;
+    let out = f.window.resize(&mut f.replica, (width, 24));
+    f.take(out);
+    let mut head = page_head();
+    head.of.basis = basis;
+    head.of.title = title.into();
+    head.of.path = path.into();
+    head.of.hunks = vec![cellix_wire::review::HunkHead {
+        hunk: cellix_wire::review::Hunk {
+            old_start: 0,
+            old_len: 1,
+            new_start: 0,
+            new_len: 1,
+        },
+        label: "Change 1".into(),
+        kept: false,
+    }];
+    f.batch(0, vec![Change::DiffHead(head)]);
+    f.draw();
+    let watch = watches(&mut f).pop().expect("a watch");
+    let rows = vec![(1, Row::Header(0)), (2, row(0).1)];
+    let fill = Fill {
+        id: PAGE,
+        revision: 1,
+        generation: watch.generation,
+        reset: 1,
+        first: 0,
+        rows,
+    };
+    f.batch(0, vec![Change::DiffRows(fill)]);
+    f.draw();
+    f.grid.text()
+}
+
+/// Whatever a diff compares, the window says so beside the file, at every width and however
+/// long the file's path, and offers only what can be done with it: a proposal is accepted or
+/// rejected, the working tree's changes kept or discarded, and the rest is only read. Nobody
+/// acts on a diff whose basis they can't see (claude-1's ruling on finding 2).
+#[test]
+fn a_diff_says_what_its_compared_with_and_offers_only_what_that_allows() {
+    const TREE: [&str; 2] = ["Keep", "Discard"];
+    const PROPOSED: [&str; 2] = ["Accept", "Reject"];
+    let turn = |until: Option<&str>| Basis::Turn {
+        commit: "abc".into(),
+        until: until.map(Into::into),
+    };
+    let unknown = Basis::Unknown("a_basis_from_later".into());
+    let cases: [(Basis, &str, &str, &[&str]); 9] = [
+        (Basis::Tree, "", "since the last commit", &TREE),
+        (
+            turn(None),
+            "since \u{201c}Fix it\u{201d}",
+            "since \u{201c}Fix it\u{201d}",
+            &TREE,
+        ),
+        (
+            turn(Some("def")),
+            "in the turn \u{201c}Fix it\u{201d}",
+            "in the turn \u{201c}Fix",
+            &[],
+        ),
+        (
+            Basis::Commit("abc".into()),
+            "abc1234 Tidy",
+            "abc1234 Tidy",
+            &[],
+        ),
+        (
+            Basis::Stash("abc".into()),
+            "stash: Later",
+            "stash: Later",
+            &[],
+        ),
+        (Basis::File, "against main", "against main", &[]),
+        (
+            Basis::Branch {
+                agent: "codex".into(),
+            },
+            "codex's work on fix",
+            "codex's work on fix",
+            &[],
+        ),
+        (Basis::Proposal, "", "a proposed change", &PROPOSED),
+        // From a later server, which gave no words: it says it can't tell.
+        (unknown, "", "compared with", &[]),
+    ];
+    let long = "a/very/long/path/to/some/deeply/nested/folder/of/the/project/long.txt";
+    for (basis, title, says, offers) in cases {
+        for width in [40, 60, 88, 140] {
+            for path in ["long.txt", long] {
+                let shown = compared(basis.clone(), title, path, width);
+                let what = format!("{basis:?} at {width}, {path}: {shown}");
+                assert!(shown.contains(says), "{what}");
+                assert!(shown.contains(".txt"), "{what}");
+                for button in TREE.iter().chain(&PROPOSED) {
+                    let offered = shown.contains(&format!("[{button}]"));
+                    assert_eq!(offered, offers.contains(button), "{button}: {what}");
+                }
+            }
+        }
+    }
+}

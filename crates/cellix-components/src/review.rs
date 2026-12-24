@@ -15,6 +15,7 @@ use cellix_wire::review::{
 };
 
 use crate::theme::Theme;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// A test command an agent ran, as Review lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -272,6 +273,10 @@ pub type LineTokens<K> = Vec<(usize, usize, K)>;
 /// draws from it in place of `diff`, `old`, `new` and `tokens`, which a state window never
 /// has; the frame route leaves it unset.
 pub struct Page<K> {
+    /// What it compares the file with, in the title row's words.
+    pub compared: String,
+    /// What can be done with it.
+    pub offers: Offers,
     /// Rows the page has, come or not.
     pub len: usize,
     pub rows: BTreeMap<usize, Row>,
@@ -282,6 +287,43 @@ pub struct Page<K> {
     pub drawn: usize,
     /// Each side's tokens by its line number: the old side's, then the new side's.
     pub tokens: (HashMap<usize, LineTokens<K>>, HashMap<usize, LineTokens<K>>),
+}
+
+/// What can be done with a page's changes, by what they're compared with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Offers {
+    /// The working tree's: kept or discarded.
+    Keep,
+    /// A change an agent proposes: accepted or rejected.
+    Accept,
+    /// A commit, a stash, a past turn, another file, or something this side doesn't know:
+    /// only read.
+    Nothing,
+}
+
+/// `text` in at most `room` columns, an ellipsis where it was cut: at its start where `tail`
+/// is what tells it apart, as a path's name does, else at its end.
+fn cut_to(text: &str, room: usize, tail: bool) -> String {
+    if text.width() <= room {
+        return text.to_string();
+    }
+    let Some(room) = room.checked_sub(1) else {
+        return String::new();
+    };
+    let mut used = 0;
+    let mut fits = |c: &char| {
+        used += c.width().unwrap_or(0);
+        used <= room
+    };
+    if tail {
+        let end: Vec<char> = text.chars().rev().take_while(&mut fits).collect();
+        std::iter::once('\u{2026}')
+            .chain(end.into_iter().rev())
+            .collect()
+    } else {
+        let start: String = text.chars().take_while(&mut fits).collect();
+        start + "\u{2026}"
+    }
 }
 
 impl<K> Page<K> {
@@ -575,6 +617,35 @@ impl<K: Copy> View<K> {
         self.proposal.is_some()
     }
 
+    /// Whether what's shown is a change an agent proposes, on the frame route or a page.
+    fn proposes(&self) -> bool {
+        self.is_proposal() || self.offers(Offers::Accept)
+    }
+
+    /// Whether what's shown is only to read: a fixed change, or a past turn's.
+    fn only_read(&self) -> bool {
+        self.fixed.is_some() || self.until.is_some() || self.offers(Offers::Nothing)
+    }
+
+    fn offers(&self, offers: Offers) -> bool {
+        self.page.as_ref().is_some_and(|page| page.offers == offers)
+    }
+
+    /// What the diff is compared with, as the title row says it beside the file.
+    pub fn compared(&self) -> String {
+        if let Some(page) = &self.page {
+            return page.compared.clone();
+        }
+        match (&self.fixed, self.base.and_then(|b| self.turns.get(b))) {
+            (Some(fixed), _) => fixed.describe(),
+            (None, Some(turn)) if self.until.is_some() => {
+                format!("in the turn \u{201c}{}\u{201d}", turn.label)
+            }
+            (None, Some(turn)) => format!("since \u{201c}{}\u{201d}", turn.label),
+            (None, None) => "since the last commit".to_string(),
+        }
+    }
+
     /// The proposed text, as the reviewer has left it.
     pub fn proposed_text(&self) -> &str {
         &self.new
@@ -666,8 +737,13 @@ impl<K: Copy> View<K> {
 
     pub fn list_rows(&self) -> Vec<ListRow> {
         let mut rows = Vec::new();
-        if self.is_proposal() {
+        if self.proposes() {
             rows.extend([ListRow::Heading("PROPOSED CHANGE"), ListRow::Space]);
+            rows.extend((0..self.changes.len()).map(ListRow::File));
+            return rows;
+        }
+        if self.offers(Offers::Nothing) {
+            rows.extend([ListRow::Heading("COMPARED"), ListRow::Space]);
             rows.extend((0..self.changes.len()).map(ListRow::File));
             return rows;
         }
@@ -1153,7 +1229,7 @@ impl<K: Copy> View<K> {
     /// A hunk's two buttons, as (the one that takes it, the one that drops it): Keep and
     /// Discard in the working tree, Accept and Reject on a proposed edit.
     pub fn hunk_words(&self) -> (&'static str, &'static str) {
-        if self.is_proposal() {
+        if self.proposes() {
             (ACCEPT_HUNK, REJECT_HUNK)
         } else {
             (KEEP_HUNK, DISCARD_HUNK)
@@ -1216,7 +1292,7 @@ impl<K: Copy> View<K> {
         }
         let row = (y - body.y - 1) as usize;
         match self.stacked(comments).get(self.top + row)? {
-            Stacked::Header(_) if self.fixed.is_some() || self.until.is_some() => None,
+            Stacked::Header(_) if self.only_read() => None,
             Stacked::Header(hunk) => {
                 let (accept, reject) = self.button_spots(body);
                 let width = |label: &str| self.cells_of(label).chars().count() as u16;
@@ -1324,6 +1400,24 @@ impl<K: Copy> View<K> {
             grid.label(body.x + 2, y, said, dim, body.right());
             return;
         };
+        if self.page.is_some() {
+            // A state window holds this file alone, so there's no count of files. What it's
+            // compared with always stands beside it, at any width: a long path gives way
+            // first, from its start, down to a few letters of its name.
+            let room = body.right().saturating_sub(5);
+            let all = usize::from(room.saturating_sub(body.x + 4));
+            let compared = self.compared();
+            let least = file.width().min(all / 3);
+            let compared = cut_to(&compared, all - least, false);
+            let file = cut_to(&file, all - compared.width(), true);
+            let parts = [(file.as_str(), strong), (compared.as_str(), dim)];
+            let end = self.title_line(grid, (body.x + 2, y), &parts, room);
+            if !in_cells {
+                self.front_line(grid, body, end, theme, TITLE_FRONT_LINE);
+            }
+            self.draw_close(grid, end, y, theme);
+            return;
+        }
         if self.is_proposal() {
             let (accept, reject) = self.button_spots(body);
             let primary = Style {
@@ -1392,14 +1486,7 @@ impl<K: Copy> View<K> {
             return;
         }
         let room = body.right().saturating_sub(3);
-        let described = match (&self.fixed, self.base.and_then(|b| self.turns.get(b))) {
-            (Some(fixed), _) => fixed.describe(),
-            (None, Some(turn)) if self.until.is_some() => {
-                format!("in the turn \u{201c}{}\u{201d}", turn.label)
-            }
-            (None, Some(turn)) => format!("since \u{201c}{}\u{201d}", turn.label),
-            (None, None) => "since the last commit".to_string(),
-        };
+        let described = self.compared();
         let end = self.title_line(
             grid,
             (body.x + 2, y),
@@ -1542,7 +1629,7 @@ impl<K: Copy> View<K> {
             reject.saturating_sub(1),
         );
         // A fixed change, or a past turn's, is only to read.
-        if self.fixed.is_some() || self.until.is_some() {
+        if self.only_read() {
             return Vec::new();
         }
         if self.is_accepted(hunk) {
@@ -1550,7 +1637,7 @@ impl<K: Copy> View<K> {
                 fg: theme.git_added,
                 ..theme.text
             };
-            let word = if self.is_proposal() { "Kept" } else { "Staged" };
+            let word = if self.proposes() { "Kept" } else { "Staged" };
             grid.label_right(card.right().saturating_sub(2), y, word, done, 90);
             return Vec::new();
         }
@@ -2481,6 +2568,8 @@ mod tests {
                 .collect()
         };
         view.page = Some(Page {
+            compared: framed.compared(),
+            offers: Offers::Keep,
             len: framed.diff.rows.len(),
             rows: (framed.diff.rows.iter().cloned().enumerate())
                 .filter(|(i, _)| !missing.contains(i))
@@ -2523,11 +2612,19 @@ mod tests {
             let at = |text: &str, words: &str| text.lines().position(|l| l.contains(words));
             // Up to the end words, which a window says of its one file alone.
             let end = at(&whole, "every change").expect("the end words") as u16;
-            assert_eq!(
-                drawn_to(&page, width, end),
-                drawn_to(&framed, width, end),
-                "at {width} columns"
-            );
+            // Under the title row, which in a window always says what it's compared with.
+            let cards = |view: &View<u8>| {
+                let grid = drawn_to(view, width, end);
+                let cell = |x, y| grid.cell(x, y).clone();
+                (1..end)
+                    .map(|y| (0..width).map(|x| cell(x, y)).collect::<Vec<_>>())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(cards(&page), cards(&framed), "at {width} columns");
+            let title = drawn(&page, width).text();
+            let title = title.lines().next().unwrap_or_default();
+            assert!(title.contains("src/a.rs"), "{title}");
+            assert!(title.contains("since the last commit"), "{title}");
             let holed = paged(&framed, &[4]);
             let text = drawn(&holed, width).text();
             assert!(!text.contains("three();"), "{text}");

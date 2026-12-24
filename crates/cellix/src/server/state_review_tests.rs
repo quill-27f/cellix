@@ -469,6 +469,31 @@ fn a_need_outside_what_a_watch_looks_at_is_passed_over() {
     assert_eq!(rows, [Lines::new(100, 102)]);
 }
 
+/// A proposal's page says it's one, at every width, with a proposal's buttons and not the
+/// working tree's, and the tree's says what it's since: nobody acts on a diff whose basis
+/// they can't see (claude-1's ruling on finding 2).
+#[test]
+fn a_state_window_says_whether_its_diff_is_a_proposal_or_the_working_tree() {
+    for width in [40, 88, 140] {
+        let (_dir, mut core, _) = repo(40, 10);
+        let mut client = StateClient::attach_at(&mut core, (width, 30), REVIEW_SINCE);
+        settle(&mut core, &mut [&mut client]);
+        open_review(&mut core, &mut client);
+        let shown = text_of(&client.grid);
+        assert!(shown.contains("since the last commit"), "{width}: {shown}");
+        assert!(shown.contains("[Keep]"), "{width}: {shown}");
+        let _answer = (core.app_mut()).propose_to(Path::new("long.txt"), "row 000 proposed\n");
+        settle_until(&mut core, &mut [&mut client], |c| {
+            text_of(&c[0].grid).contains("row 000 proposed")
+        });
+        let shown = text_of(&client.grid);
+        assert!(shown.contains("a proposed change"), "{width}: {shown}");
+        assert!(!shown.contains("since the last commit"), "{width}: {shown}");
+        assert!(shown.contains("[Accept]"), "{width}: {shown}");
+        assert!(!shown.contains("[Keep]"), "{width}: {shown}");
+    }
+}
+
 /// A Review with nothing to show is a page that says so, with its tab and × (14): opened on
 /// a clean folder and as the last change goes, at any width. Closed, it never comes by itself
 /// over the person's work when something changes later; open, it shows what changed.

@@ -8,14 +8,14 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use cellix_render::{Bounds, Grid, Icon, Rect};
-use cellix_wire::review::{Change, Row};
+use cellix_wire::review::{Basis, Change, DiffHead, Row};
 use cellix_wire::state::{Action, Lines, ObjectId, Run, Token};
 use cellix_wire::{ClientMsg, Input, Key, MouseKind};
 
 use super::super::replica::{Applied, Diff, Replica};
 use super::{Hit, Layout, Out, Window, token_colour};
 use crate::look::Look;
-use crate::review::{LineTokens, Page, View};
+use crate::review::{LineTokens, Offers, Page, View};
 use crate::tabs;
 
 /// Lines the wheel moves the cards a step.
@@ -72,6 +72,24 @@ fn tokens(text: &str, runs: &[Run]) -> LineTokens<Token> {
         .collect()
 }
 
+/// What a page compares the file with, in words, and what can be done with it. The server
+/// words every basis but the tree's and a proposal's; one it left without words, or one from
+/// a later server that this side doesn't know, is still said to be compared with something.
+fn compared(head: &DiffHead) -> (String, Offers) {
+    let (offers, plain) = match &head.basis {
+        Basis::Tree => return ("since the last commit".into(), Offers::Keep),
+        Basis::Proposal => return ("a proposed change".into(), Offers::Accept),
+        Basis::Turn { until: None, .. } => (Offers::Keep, "since an earlier turn"),
+        Basis::Turn { .. } => (Offers::Nothing, "in an earlier turn"),
+        Basis::Commit(_) => (Offers::Nothing, "in a commit"),
+        Basis::Stash(_) => (Offers::Nothing, "in a stash"),
+        Basis::Branch { .. } => (Offers::Nothing, "in an agent's worktree"),
+        Basis::File | Basis::Unknown(_) => (Offers::Nothing, "compared with another version"),
+    };
+    let said = Some(head.title.trim()).filter(|title| !title.is_empty());
+    (said.unwrap_or(plain).into(), offers)
+}
+
 /// What the view draws of a page: its rows held, with holes, and its head's facts.
 fn page_of(diff: &Diff) -> Page<Token> {
     let mut rows = BTreeMap::new();
@@ -90,7 +108,10 @@ fn page_of(diff: &Diff) -> Page<Token> {
         }
         rows.insert(index as usize, row.clone());
     }
+    let (compared, offers) = compared(&diff.head);
     Page {
+        compared,
+        offers,
         len: diff.rows.len() as usize,
         rows,
         hunks: diff.head.hunks.clone(),

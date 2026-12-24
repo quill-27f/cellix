@@ -172,12 +172,11 @@ impl App {
         Some((
             DiffHead {
                 path,
+                title: match &basis {
+                    Basis::Tree | Basis::Proposal => String::new(),
+                    _ => review.compared(),
+                },
                 basis,
-                title: review
-                    .fixed
-                    .as_ref()
-                    .map(Fixed::describe)
-                    .unwrap_or_default(),
                 hunks,
                 new_lines: review.new.lines().count() as u32,
                 drawn: rows.iter().map(drawn).sum(),

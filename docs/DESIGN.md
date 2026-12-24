@@ -6387,6 +6387,9 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   snapshot it follows (`Fill.reset`): one from before is dropped, inside a snapshot too.
   A window holds one file's page, so its end words speak for that file only. A Review with
   nothing to show has a head that names no file, which draws as "No changes to review".
+  The title row always says what the diff is compared with, beside the file, whose long path
+  gives way first. Only the working tree's hunks offer Keep and Discard, a proposal's Accept
+  and Reject, and the rest none (`review::Offers`), a basis this side doesn't know among them.
   Rows share the batch's byte budget with the documents' lines, a watch is sent nothing outside
   its ranges, and a side of a line over 64 KiB is cut after words that say its length.
 - What stays open after a press, a menu, a question or a prompt, names what it was opened on by
