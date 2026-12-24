@@ -28,7 +28,8 @@ fn filled(n: u32) -> Rows1 {
     const WORDS: [&str; 8] = ["a", "b", "c", "d", "e", "f", "g", "h"];
     let mut rows = Rows1::default();
     rows.head(1, n);
-    rows.watch(1, vec![Lines::new(0, n)]);
+    // A little past its end, as a window's watch looks for rows added there.
+    rows.watch(1, vec![Lines::new(0, n + 2)]);
     let all: Vec<_> = (0..n)
         .map(|i| (u64::from(i) + 1, WORDS[i as usize]))
         .collect();
@@ -177,4 +178,29 @@ fn the_anchor_is_found_by_its_row_then_by_where_it_was() {
     rows.edits(4, vec![Edit::Truncate { rows: 1 }], 5, 1)
         .unwrap();
     assert_eq!(rows.anchor_index(), Some(0), "within the page");
+}
+
+/// Rows added at the end are held only where the newest watch looks (codex-review on #134's
+/// first slice, 7): a diff that grows under a window that stays at its top doesn't come to be
+/// held whole.
+#[test]
+fn rows_added_past_what_the_window_watches_are_not_kept() {
+    let mut rows = Rows1::default();
+    rows.head(1, 2);
+    rows.watch(1, vec![Lines::new(0, 4)]);
+    rows.fill(fill(1, 1, 0, &[(1, "a"), (2, "b")])).unwrap();
+    for n in 0..50u32 {
+        let id = u64::from(n);
+        let added = vec![(100 + 2 * id, "x"), (101 + 2 * id, "y")];
+        let revision = 1 + u64::from(n);
+        (rows.edits(revision, vec![Edit::Append(added)], revision + 1, 4 + 2 * n)).unwrap();
+    }
+    assert_eq!(rows.len(), 102);
+    assert_eq!(rows.held().collect::<Vec<_>>(), [0, 1, 2, 3]);
+    // The rest is there to ask for.
+    assert_eq!(
+        rows.watch(2, vec![Lines::new(2, 8)]),
+        [Lines::new(4, 8)],
+        "holes, not rows lost"
+    );
 }

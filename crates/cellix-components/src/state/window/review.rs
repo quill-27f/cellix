@@ -242,10 +242,11 @@ impl Window {
         if within && !lacking {
             return Vec::new();
         }
-        // A screen further either way, so a run of wheel steps asks once a screen.
+        // A screen further either way, so a run of wheel steps asks once a screen; past the
+        // page's end too, for rows added there.
         let ranges = vec![Lines::new(
             want.start.saturating_sub(screen),
-            (want.end + screen).min(len),
+            want.end + screen,
         )];
         self.review.asked = ranges.clone();
         (replica.watch_diff(id, ranges))

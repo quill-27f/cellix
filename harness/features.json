@@ -20534,5 +20534,12 @@
     "title": "A scroll into diff rows not yet here stays there once they come (#134)",
     "test": "a_scroll_into_rows_not_yet_here_stays_there_once_they_come",
     "passes": true
+  },
+  {
+    "id": "review-page-append-bounds",
+    "milestone": 17,
+    "title": "Rows added to a diff page past what the window watches aren't kept (#134)",
+    "test": "rows_added_past_what_the_window_watches_are_not_kept",
+    "passes": true
   }
 ]

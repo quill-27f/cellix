@@ -241,6 +241,10 @@ impl<R: Clone> Rows<R> {
         self.held = held;
         self.len = len;
         self.revision = revision;
+        // Rows added where the window doesn't look are holes it asks for if it comes there.
+        let ranges = std::mem::take(&mut self.ranges);
+        self.evict(&ranges);
+        self.ranges = ranges;
         // What was asked for at the older revision won't come: the window asks again.
         let asked = !self.coming.is_empty();
         self.coming.clear();
