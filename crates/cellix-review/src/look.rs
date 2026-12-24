@@ -1543,7 +1543,7 @@ mod tests {
             let dir = repo();
             let root = dir.path().to_path_buf();
             write(&root, "keep", "x\n");
-            write(&root, "f", "was\n");
+            write(&root, "f", "was");
             commit_all(&root);
             if there {
                 write(&root, "f", "now\n");
@@ -1558,22 +1558,22 @@ mod tests {
                 } else {
                     at.join("f")
                 };
-                // As long as what was written: only its number tells it apart.
-                write(&at, "new", "new\n");
+                // As long as what was written, with no line end git could change: only its number
+                // tells it apart.
+                write(&at, "new", "new");
                 fs::rename(at.join("new"), made).unwrap();
             })));
-            let done = discard(&root, &asked);
+            let said = discard(&root, &asked).unwrap_err().to_string();
+            assert!(
+                said.ends_with("changed meanwhile, and is left there"),
+                "{said}"
+            );
             if there {
-                let said = done.unwrap_err().to_string();
-                assert!(
-                    said.ends_with("changed meanwhile, and is left there"),
-                    "{said}"
-                );
                 assert_eq!(read(&root, "f").as_deref(), Some("now\n"));
                 let left = scratch_in(&root).pop().unwrap();
-                assert_eq!(fs::read_to_string(left).unwrap(), "new\n");
+                assert_eq!(fs::read_to_string(left).unwrap(), "new");
             } else {
-                assert_eq!(read(&root, "f").as_deref(), Some("new\n"));
+                assert_eq!(read(&root, "f").as_deref(), Some("new"));
             }
         }
     }
