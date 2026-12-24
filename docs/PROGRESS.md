@@ -9383,3 +9383,9 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - In it: a new size reaches a running program (#257, #259), helpers under their lead in its colour with folding and Put Under (#154, #250, #251), and words in the middle of their boxes.
 - Not in it: a waiting change put aside rather than lost (#267) and an unreadable session record kept (#265), which are for 0.41.1; the state route's Review (#134), for 0.42; Chrome's icons beside the address (#182), which wait for a look on a real screen.
 - Not tried: a live window older than wire 1.46 on this server, and attach over a real SSH connection.
+
+## 2026-12-24 · The validation that "never started" had started (claude-validate)
+
+- GitHub's Linux check failed once on `validate_all_takes_only_the_kind_the_pill_lists`: both validations ran, and the test's stand-in counted one. It counted by `mkdir`, and GitHub's machine is now Ubuntu 26.04, whose `mkdir` (uutils 0.10.0) can tell two at once that each made the same folder: 71 of 3,000 pairs there, none with GNU's. The stand-in now claims its number with the shell's own `set -C`: none of 3,000. Nothing in Cellix changed.
+- The local Linux check is Debian 12 with GNU's tools, so it can't show this. `harness/guard.sh` takes its locks by `mkdir` too: sound on a Mac and on Debian, not on Ubuntu 26.04.
+- Unverified: no full verify, and the test itself wasn't run on Ubuntu 26.04, only the stand-in's line.

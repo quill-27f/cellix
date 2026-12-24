@@ -1268,7 +1268,7 @@ fn holding_stand_in(dir: &Path, answer: &str) {
     fs::write(&out, printed(answer).join("\n") + "\n").unwrap();
     let script = format!(
         "#!/bin/sh\n\
-         n=1; while ! /bin/mkdir '{rec}.run.'$n 2>/dev/null; do n=$((n + 1)); done\n\
+         set -C; n=1; while ! (: > '{rec}.run.'$n) 2>/dev/null; do n=$((n + 1)); done; set +C\n\
          /bin/cat > '{rec}.prompt.'$n\n\
          : > '{live}/'$n\n\
          now=$(/bin/ls '{live}' | /usr/bin/wc -l | /usr/bin/tr -d ' ')\n\
@@ -1285,8 +1285,10 @@ fn holding_stand_in(dir: &Path, answer: &str) {
     crate::test_program::write_program(&record, script).unwrap();
 }
 
-/// How many runs the holding stand-in has had: a folder each, made whole or not at all, as
-/// two runs at once would both read one count and write the same next one.
+/// How many runs the holding stand-in has had: a file each, which the shell itself makes only
+/// where there's none (`set -C`), as two runs at once would both read one count and write the
+/// same next one. Not `mkdir`: Ubuntu 26.04's, from uutils, can tell two at once that each
+/// made the same folder, and one run was then never counted.
 fn held_runs(dir: &Path) -> usize {
     fs::read_dir(dir.join("bin"))
         .unwrap()
