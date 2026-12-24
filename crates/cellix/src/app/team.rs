@@ -681,6 +681,7 @@ impl App {
         match pressed {
             CardPress::Act(index) => self.answer_consent(CONSENT_BUTTONS[index]),
             CardPress::Changed(shown) if shown || on_one => self.say(CARD_CHANGED),
+            CardPress::Moved => self.say(super::MOVED),
             CardPress::JustMoved => self.say(CARD_JUST_CAME),
             CardPress::Hidden => self.say(CARD_HIDDEN),
             // The consent card keeps no reading: nothing on it waits to be read.
@@ -811,6 +812,9 @@ pub(super) enum CardPress<B> {
     Changed(bool),
     /// It showed this question and a button there, too briefly to have been read.
     JustMoved,
+    /// The screen may have had another button there by then, or the card elsewhere: a frame
+    /// painted since the one a press goes by isn't acknowledged yet.
+    Moved,
     /// It showed this question, and no button under the pointer.
     Missed,
     /// It showed this button, but not all of what it answers: cut short by the window's edge,
@@ -1008,7 +1012,8 @@ impl<B: Copy + PartialEq> CardShown<B> {
     /// How a press on row `y`, at `fine` on the window, on a card asking `asks` now goes, by
     /// the frame the window showed: the button it had there, hit where it was painted, on
     /// that question, for `arm` by `now`. A button that `grants` acts only where the whole
-    /// card stood on that frame, and any only where its own cells stood whole.
+    /// card stood on that frame and on each painted since, and any only where its own cells
+    /// stood whole.
     pub(super) fn pressed(
         &mut self,
         draws: &crate::rows_shown::Draws,
@@ -1029,10 +1034,32 @@ impl<B: Copy + PartialEq> CardShown<B> {
         if seen.what != asks {
             return CardPress::Changed(hit.is_some());
         }
+        let under = |seen: &CardSeen<B>| {
+            let (row, nudge, buttons) = &seen.buttons;
+            (buttons.iter())
+                .find(|(_, x, w, _)| on_large_button((*x, *row), *w, (fine.0 - *nudge, fine.1)))
+                .map(|(button, .., whole)| (seen.what.clone(), *button, *whole))
+        };
+        let was = under(&seen);
+        let moved = (self.rows.painted(draws).into_iter()).any(|rows| {
+            let row = rows.and_then(|rows| rows.iter().find(|(at, ..)| *at == y));
+            row.and_then(|(_, seen, _)| under(seen)) != was
+        });
+        if moved {
+            return CardPress::Moved;
+        }
         let Some((button, _, _, whole)) = hit else {
             return CardPress::Missed;
         };
-        if !whole || grants(*button) && !seen.whole {
+        // Any frame painted since may be the one the person pressed on: a grant needs the whole
+        // card in each, and its button as lit (codex-review on ada17e45f, 3).
+        let lit = |seen: &CardSeen<B>| seen.reading.as_ref().is_none_or(|r| r.lit);
+        let hidden_since = || {
+            (self.rows.painted(draws).into_iter().flatten())
+                .filter_map(|rows| rows.iter().find(|(at, ..)| *at == y))
+                .any(|(_, now, _)| !now.whole || lit(&seen) && !lit(now))
+        };
+        if !whole || grants(*button) && (!seen.whole || hidden_since()) {
             return CardPress::Hidden;
         }
         let this = *hit.expect("hit");
@@ -2329,7 +2356,7 @@ mod tests {
         says(&mut app, "claude-1", AgentState::Working, "Working");
         let rev = call(&mut app, &lead, run(dir.path(), "codex-rev", "codex", None));
         unanswered(&mut app, &rev, Duration::from_millis(100));
-        app.shown_on_ack = true;
+        app.client_windows = true;
         let shown = screen(&app);
         let number = app.draw_number();
         app.draw_made(number, true);
@@ -2359,14 +2386,20 @@ mod tests {
 
     /// codex-106's case for 0.39.2: the card shown and stood, then laid out at another width
     /// before a frame of that is shown (a server's window resized, its new frame not yet
-    /// acknowledged). A press where the window showed Deny is Deny, though the new layout has
-    /// Always Allow Here or Allow there: a card's button is the one the shown frame had under
-    /// the pointer, never one worked out from the layout since (claude-5, a).
+    /// acknowledged). That frame may be on the screen, with Always Allow Here or Allow where
+    /// Deny was: a press there is neither's, and says it moved (codex-review on b5b3bd992, 1;
+    /// it was Deny's, by claude-5, a). Shown, Deny is where it stands now.
     #[test]
     #[cfg(unix)]
     fn the_consent_card_takes_the_button_the_shown_frame_had_under_the_pointer() {
-        let (_dir, mut app, _clock, rev, deny) = card_shown(true);
+        let (_dir, mut app, clock, rev, deny) = card_shown(true);
         let other = another_button_under(&mut app, deny, false);
+        click(&mut app, deny);
+        unanswered(&mut app, &rev, Duration::from_millis(50));
+        assert_eq!(*app.message.borrow(), super::super::MOVED, "{other}");
+        assert!(!app.team.always, "{other} took it");
+        let deny = find(&shown_now(&mut app), "[Deny]");
+        clock.advance(crate::app::DIALOG_ARM);
         click(&mut app, deny);
         let heard = answered(&mut app, &rev);
         assert_eq!(heard.code, code::DENIED, "{other} took it: {heard:?}");
@@ -2673,7 +2706,7 @@ mod tests {
             caller: None,
             start: serde_json::to_value(&start).unwrap(),
         });
-        app.shown_on_ack = true;
+        app.client_windows = true;
         let grid = shown_now(&mut app);
         clock.advance(crate::app::DIALOG_ARM);
         let allow = find(&grid, "[Allow]");
@@ -2748,7 +2781,7 @@ mod tests {
             caller: None,
             start: serde_json::to_value(&start).unwrap(),
         });
-        app.shown_on_ack = true;
+        app.client_windows = true;
         let grid = shown_now(&mut app);
         clock.advance(crate::app::DIALOG_ARM);
         assert!(grid.text().contains("echo⇥ok"), "{}", grid.text());

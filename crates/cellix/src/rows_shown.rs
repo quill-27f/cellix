@@ -2,9 +2,11 @@
 //! they saw: a list that changed between the frame they looked at and their press must not
 //! hand the press to whatever row is there now (claude-state's finding for 0.39.2).
 //!
-//! Each draw of a window has a number (`Draws`). A window this process draws shows each draw
-//! as it's made; a server's window shows one once its client acknowledges the frame made from
-//! it, so the time a row has stood is the person's, not the server's. A surface notes the rows
+//! Each draw of a window has a number (`Draws`), and no draw says it was shown: a server's window
+//! shows one once its client acknowledges the frame made from it, and one this process draws
+//! once it was written to the terminal (`App::presented`). A draw can go unwritten, as under a
+//! scroll, and one that counted itself let a press on the old screen answer what had come since
+//! (codex-review on d84ae682a). A surface notes the rows
 //! it drew in each draw, each with its identity (`RowsShown::drew`), and a press reads what
 //! the row showed (`RowsShown::at`): the identity, and since when the row has shown it. A
 //! button that approves, discards, removes or starts something takes a press only once its row
@@ -53,6 +55,8 @@ pub(crate) struct Draws {
     /// Draws a server made a frame from, and draws it made none from (`made`).
     framed: VecDeque<u64>,
     unframed: VecDeque<u64>,
+    /// The newest of `unframed` no longer kept: up to it, a draw not in `framed` made none.
+    unframed_to: u64,
     /// The spells the window couldn't be seen, oldest first, as (from, until): until is None
     /// while it still can't (#185).
     covered: VecDeque<(Instant, Option<Instant>)>,
@@ -64,14 +68,16 @@ pub(crate) struct Draws {
 const UNSEEN: Duration = Duration::from_secs(10 * 365 * 24 * 60 * 60);
 
 impl Draws {
-    /// A draw starts: its number. A window that shows what it draws (`on_ack` false) shows it
-    /// now; a server's shows it when its frame is acknowledged (`shown`).
-    fn begin(&mut self, on_ack: bool, now: Instant) -> u64 {
+    /// A draw starts: its number. The window shows it once that's said (`shown`).
+    fn begin(&mut self) -> u64 {
         self.number += 1;
-        if !on_ack {
-            self.shown(self.number, now);
-        }
         self.number
+    }
+
+    /// The last draw, where the window doesn't show it yet.
+    pub(crate) fn unshown(&self) -> Option<u64> {
+        let shown = self.shown.back().map_or(0, |(number, _)| *number);
+        (self.number > shown).then_some(self.number)
     }
 
     /// The number of the last draw.
@@ -89,8 +95,21 @@ impl Draws {
         };
         list.push_back(number);
         while list.len() > KEPT {
-            list.pop_front();
+            let gone = list.pop_front();
+            if !frame {
+                self.unframed_to = gone.unwrap_or_default();
+            }
         }
+    }
+
+    /// The draws since the last one shown that may be on the screen already, their
+    /// acknowledgement held or on its way: all but those that made no frame.
+    fn painted_since(&self) -> Vec<u64> {
+        let last = self.shown.back().map_or(0, |(number, _)| *number);
+        let framed = self.framed.iter().copied().filter(|n| *n > last);
+        let unsaid = (last.max(self.unframed_to) + 1..=self.number)
+            .filter(|n| !self.framed.contains(n) && !self.unframed.contains(n));
+        framed.chain(unsaid).collect()
     }
 
     /// The window shows draw `number`, from `now`: acknowledgements only go forward.
@@ -110,6 +129,11 @@ impl Draws {
             .iter()
             .find(|(shown, _)| *shown >= number)
             .map(|(_, at)| *at)
+    }
+
+    /// The first draw shown by its own number from `number` on.
+    fn first_shown_from(&self, number: u64) -> Option<u64> {
+        (self.shown.iter().map(|(shown, _)| *shown)).find(|shown| *shown >= number)
     }
 
     /// The last draw shown before draw `before`.
@@ -192,8 +216,8 @@ pub(crate) type Record<'a> = Option<&'a Recording<'a>>;
 
 impl<'a> Recording<'a> {
     /// A window's draw starts (`Draws::begin`).
-    pub(crate) fn begin(draws: &'a RefCell<Draws>, on_ack: bool, now: Instant) -> Self {
-        draws.borrow_mut().begin(on_ack, now);
+    pub(crate) fn begin(draws: &'a RefCell<Draws>) -> Self {
+        draws.borrow_mut().begin();
         Self(draws)
     }
 
@@ -206,13 +230,18 @@ impl<'a> Recording<'a> {
 /// column after its last).
 pub(crate) type Row<K, B> = (u16, K, Vec<(B, u16, u16)>);
 
+/// A surface in one draw: the draw's number and its rows, or None with something over them.
+type Drawn<K, B> = (u64, Option<Vec<Row<K, B>>>);
+
 /// One surface's rows as its window showed them: each row by its `y`, with the identity drawn
 /// there (a key, an id, a path, a hunk's text), the buttons it had, and since when the row has
 /// shown that identity. `B` names a row's buttons, where it has any.
 #[derive(Debug)]
 pub(crate) struct RowsShown<K, B = ()> {
     /// Drawn and not yet shown, oldest first, as (the draw's number, its rows).
-    drawn: Vec<(u64, Vec<Row<K, B>>)>,
+    /// None for rows is a draw that had something over them: the window goes on having shown
+    /// what it had before (`note_kept`).
+    drawn: Vec<Drawn<K, B>>,
     /// What the window shows: each row, and since when it has shown its identity.
     shown: Vec<(Row<K, B>, Instant)>,
     /// The draw `shown` is from.
@@ -248,6 +277,12 @@ impl<K: PartialEq + Clone, B: Copy> RowsShown<K, B> {
         self.drew_with(&record.draws(), rows);
     }
 
+    /// This surface is in the draw `record` is of, with something over it: what the window
+    /// showed of it before stands, whatever is under there now.
+    pub(crate) fn note_kept(&mut self, record: &Recording) {
+        self.drew_rows(&record.draws(), None);
+    }
+
     /// This surface drew `rows` in the draw going on (`Draws::begin`), with no buttons. A draw
     /// it isn't in drew none of its rows, so they're gone from the window once that draw is
     /// shown.
@@ -259,9 +294,12 @@ impl<K: PartialEq + Clone, B: Copy> RowsShown<K, B> {
     /// The same, with each row's buttons as drawn in this draw: only those really drawn, so a
     /// button shown on hover is listed only in a draw with the hover.
     fn drew_with(&mut self, draws: &Draws, rows: Vec<Row<K, B>>) {
+        self.drew_rows(draws, Some(rows));
+    }
+
+    fn drew_rows(&mut self, draws: &Draws, rows: Option<Vec<Row<K, B>>>) {
         let number = draws.number();
-        // The draw going on is shown already in a window this process draws, and this
-        // surface is in it.
+        // This surface is in the draw going on, shown or not.
         self.settle(draws, number);
         if let Some(last) = self.drawn.last_mut()
             && last.0 == number
@@ -292,6 +330,19 @@ impl<K: PartialEq + Clone, B: Copy> RowsShown<K, B> {
                 break;
             };
             let (number, rows) = self.drawn.remove(0);
+            // One the window never had by itself, shown only with a later one that had
+            // something over it, was seen by nobody.
+            let seen_with = draws.first_shown_from(number);
+            let covered = seen_with != Some(number)
+                && (self.drawn.iter()).any(|(n, rows)| Some(*n) == seen_with && rows.is_none());
+            let Some(rows) = rows.filter(|_| !covered) else {
+                if draws.shown_between(self.shown_draw, number) {
+                    self.shown.clear();
+                    self.earlier.clear();
+                }
+                self.shown_draw = number;
+                continue;
+            };
             // A frame shown between without this surface took its rows away, whether or not
             // anything looked in the meantime.
             let (shown, earlier) = if draws.shown_between(self.shown_draw, number) {
@@ -362,6 +413,40 @@ impl<K: PartialEq + Clone, B: Copy> RowsShown<K, B> {
         Some((key, *button, draws.seen_since(*since)))
     }
 
+    /// Whether what a press at `x` of row `y` lands on may have changed on the screen since the
+    /// frame it goes by: `pressed` in any draw painted since isn't the same button of the same
+    /// identity. The person may have pressed either, so such a press does nothing.
+    pub(crate) fn moved(&mut self, draws: &Draws, x: u16, y: u16) -> bool {
+        self.settle(draws, u64::MAX);
+        fn on<K: Clone, B: Copy>(row: &Row<K, B>, (x, y): (u16, u16)) -> Option<(K, B)> {
+            let hit = (row.2.iter()).find(|(_, from, to)| (*from..*to).contains(&x))?;
+            (row.0 == y).then(|| (row.1.clone(), hit.0))
+        }
+        let was = self.shown.iter().find_map(|(row, _)| on(row, (x, y)));
+        self.painted(draws).into_iter().any(|rows| {
+            let now = rows.and_then(|rows| rows.iter().find_map(|row| on(row, (x, y))));
+            match (&was, &now) {
+                (None, None) => false,
+                (Some((k, b)), Some((key, button))) => {
+                    k != key || std::mem::discriminant(b) != std::mem::discriminant(button)
+                }
+                _ => true,
+            }
+        })
+    }
+
+    /// This surface's rows in each draw that may be on the screen since the one shown: None in
+    /// one it wasn't in, or that had something over it.
+    pub(crate) fn painted(&self, draws: &Draws) -> Vec<Option<&Vec<Row<K, B>>>> {
+        (draws.painted_since().into_iter())
+            .map(|number| {
+                (self.drawn.iter())
+                    .find(|(n, _)| *n == number)
+                    .and_then(|(_, rows)| rows.as_ref())
+            })
+            .collect()
+    }
+
     /// The identities row `y` showed before the one it shows, newest first, each with since
     /// when, for as long as it stayed on the window.
     pub(crate) fn before(&mut self, draws: &Draws, y: u16) -> Vec<(&K, Instant)> {
@@ -404,6 +489,14 @@ mod tests {
 
     const ARM: Duration = Duration::from_millis(300);
 
+    impl Draws {
+        /// A draw written to the terminal as it's made.
+        fn begin_shown(&mut self, now: Instant) {
+            let number = self.begin();
+            self.shown(number, now);
+        }
+    }
+
     /// A row seen 100 ms, then covered 10 s: shown again it hasn't stood, and starts its time
     /// then, as does one that had stood before the cover, and one that came while covered;
     /// while covered, none stands (#185, codex-106).
@@ -412,16 +505,16 @@ mod tests {
         let start = Instant::now();
         let mut draws = Draws::default();
         let mut rows: RowsShown<&str> = RowsShown::default();
-        draws.begin(false, start);
+        draws.begin_shown(start);
         rows.drew(&draws, vec![(3, "stood")]);
         let seen = start + ARM;
-        draws.begin(false, seen);
+        draws.begin_shown(seen);
         rows.drew(&draws, vec![(3, "stood"), (5, "glanced")]);
         let covered = seen + Duration::from_millis(100);
         assert!(stood(start, covered, ARM), "it had stood");
         draws.cover(covered);
         let late = covered + Duration::from_secs(10);
-        draws.begin(false, late);
+        draws.begin_shown(late);
         rows.drew(&draws, vec![(3, "stood"), (5, "glanced"), (7, "came")]);
         for y in [3, 5, 7] {
             let (_, since) = rows.at(&draws, y).unwrap();
@@ -448,7 +541,7 @@ mod tests {
         let mut draws = Draws::default();
         let mut rows: RowsShown<&str> = RowsShown::default();
         draws.cover(start);
-        draws.begin(false, start);
+        draws.begin_shown(start);
         rows.drew(&draws, vec![(3, "row")]);
         let mut at = start + Duration::from_secs(10);
         draws.uncover(at);
@@ -457,11 +550,42 @@ mod tests {
             draws.cover(at);
             at += Duration::from_millis(10);
             draws.uncover(at);
-            draws.begin(false, at);
+            draws.begin_shown(at);
             rows.drew(&draws, vec![(3, "row")]);
         }
         assert_eq!(rows.at(&draws, 3).map(|(_, s)| s), Some(at));
         assert!(!stood(at, at + ARM / 2, ARM));
+    }
+
+    /// A draw with something over the surface leaves what the window showed as it was, and its
+    /// time. One without, that the window had only together with it, was seen by nobody.
+    #[test]
+    fn a_covered_draw_keeps_what_was_shown_and_not_what_was_skipped() {
+        let start = Instant::now();
+        let later = start + ARM;
+        let mut draws = Draws::default();
+        let mut rows: RowsShown<&str> = RowsShown::default();
+        draws.begin_shown(start);
+        rows.drew(&draws, vec![(0, "old")]);
+        for skipped in ["new", "newer"] {
+            let number = draws.begin();
+            draws.made(number, true);
+            rows.drew(&draws, vec![(0, skipped)]);
+        }
+        let number = draws.begin();
+        draws.made(number, true);
+        rows.drew_rows(&draws, None);
+        assert_eq!(rows.at(&draws, 0), Some((&"old", start)));
+        draws.shown(number, later);
+        assert_eq!(rows.at(&draws, 0), Some((&"old", start)));
+        // A draw without the surface takes it away, and one covered brings nothing back.
+        draws.begin_shown(later);
+        draws.begin_shown(later);
+        rows.drew_rows(&draws, None);
+        assert_eq!(rows.at(&draws, 0), None);
+        draws.begin_shown(later);
+        rows.drew(&draws, vec![(0, "newer")]);
+        assert_eq!(rows.at(&draws, 0), Some((&"newer", later)));
     }
 
     /// A window this process draws shows each draw at once; a row keeps its time while its
@@ -471,19 +595,19 @@ mod tests {
         let start = Instant::now();
         let mut draws = Draws::default();
         let mut rows: RowsShown<&str> = RowsShown::default();
-        draws.begin(false, start);
+        draws.begin_shown(start);
         rows.drew(&draws, vec![(3, "a"), (5, "b")]);
         assert_eq!(rows.at(&draws, 3), Some((&"a", start)));
         assert_eq!(rows.at(&draws, 4), None);
         let later = start + Duration::from_millis(200);
-        draws.begin(false, later);
+        draws.begin_shown(later);
         // A row above went: b moved up to 3.
         rows.drew(&draws, vec![(3, "b")]);
         let (key, since) = rows.at(&draws, 3).unwrap();
         assert_eq!((*key, since), ("b", later));
         assert!(!stood(since, later + Duration::from_millis(100), ARM));
         assert!(stood(since, later + ARM, ARM));
-        draws.begin(false, later + ARM);
+        draws.begin_shown(later + ARM);
         rows.drew(&draws, vec![(3, "b")]);
         assert_eq!(rows.at(&draws, 3).map(|(_, s)| s), Some(later), "b stayed");
     }
@@ -495,13 +619,13 @@ mod tests {
         let start = Instant::now();
         let mut draws = Draws::default();
         let mut rows: RowsShown<&str> = RowsShown::default();
-        let first = draws.begin(true, start);
+        let first = draws.begin();
         rows.drew(&draws, vec![(3, "a")]);
         assert_eq!(rows.at(&draws, 3), None, "nothing shown before the ack");
         let acked = start + Duration::from_millis(50);
         draws.shown(first, acked);
         assert_eq!(rows.at(&draws, 3), Some((&"a", acked)));
-        let second = draws.begin(true, start + Duration::from_millis(100));
+        let second = draws.begin();
         rows.drew(&draws, vec![(3, "b")]);
         assert_eq!(
             rows.at(&draws, 3).map(|(k, _)| *k),
@@ -520,9 +644,9 @@ mod tests {
         let start = Instant::now();
         let mut draws = Draws::default();
         let mut rows: RowsShown<&str> = RowsShown::default();
-        let one = draws.begin(true, start);
+        let one = draws.begin();
         rows.drew(&draws, vec![(3, "a")]);
-        let two = draws.begin(true, start);
+        let two = draws.begin();
         rows.drew(&draws, vec![(3, "b")]);
         let acked = start + Duration::from_millis(40);
         draws.shown(two, acked);
@@ -543,12 +667,12 @@ mod tests {
         let start = Instant::now();
         let mut draws = Draws::default();
         let mut rows: RowsShown<&str> = RowsShown::default();
-        let shown = draws.begin(true, start);
+        let shown = draws.begin();
         rows.drew(&draws, vec![(3, "a")]);
         draws.made(shown, true);
         draws.shown(shown, start);
         for _ in 0..100 {
-            let n = draws.begin(true, start);
+            let n = draws.begin();
             rows.drew(&draws, vec![(3, "a")]);
             draws.made(n, false);
         }
@@ -562,11 +686,11 @@ mod tests {
         let start = Instant::now();
         let mut draws = Draws::default();
         let mut rows: RowsShown<&str> = RowsShown::default();
-        let sent = draws.begin(true, start);
+        let sent = draws.begin();
         rows.drew(&draws, vec![(3, "a")]);
         draws.made(sent, true);
         for _ in 0..100 {
-            let n = draws.begin(true, start);
+            let n = draws.begin();
             rows.drew(&draws, vec![(3, "a")]);
             // Not known yet for the last: its frame is being made.
             draws.made(n, false);
@@ -586,12 +710,12 @@ mod tests {
         let start = Instant::now();
         let mut draws = Draws::default();
         let mut rows: RowsShown<&str> = RowsShown::default();
-        let one = draws.begin(true, start);
+        let one = draws.begin();
         rows.drew(&draws, vec![(3, "a")]);
         draws.made(one, true);
         draws.shown(one, start);
         // b looks as a did: no frame.
-        let same_look = draws.begin(true, start + ARM);
+        let same_look = draws.begin();
         rows.drew(&draws, vec![(3, "b")]);
         draws.made(same_look, false);
         assert_eq!(
@@ -600,7 +724,7 @@ mod tests {
             "the press is refused"
         );
         // The refusal is said on the status row: that's a frame, with b.
-        let said = draws.begin(true, start + ARM);
+        let said = draws.begin();
         rows.drew(&draws, vec![(3, "b")]);
         draws.made(said, true);
         let acked = start + ARM + Duration::from_millis(30);
@@ -617,14 +741,14 @@ mod tests {
         let start = Instant::now();
         let mut draws = Draws::default();
         let mut rows: RowsShown<&str> = RowsShown::default();
-        let one = draws.begin(true, start);
+        let one = draws.begin();
         rows.drew(&draws, vec![(3, "a")]);
         draws.made(one, true);
         draws.shown(one, start);
         // Three frames out, as many as a server sends unacknowledged, and nothing more drawn.
         let mut last = one;
         for _ in 0..3 {
-            last = draws.begin(true, start);
+            last = draws.begin();
             rows.drew(&draws, vec![(3, "b")]);
             draws.made(last, true);
         }
@@ -647,7 +771,7 @@ mod tests {
             let mut rows: RowsShown<&str> = RowsShown::default();
             let mut numbers = Vec::new();
             for with in [true, false, true] {
-                let n = draws.begin(true, start);
+                let n = draws.begin();
                 if with {
                     rows.drew(&draws, vec![(3, "a")]);
                 }
@@ -664,7 +788,7 @@ mod tests {
         let mut draws = Draws::default();
         let mut rows: RowsShown<&str> = RowsShown::default();
         for (i, with) in [true, false, true].into_iter().enumerate() {
-            draws.begin(false, start + ARM * i as u32);
+            draws.begin_shown(start + ARM * i as u32);
             if with {
                 rows.drew(&draws, vec![(3, "a")]);
             }
@@ -689,7 +813,7 @@ mod tests {
         let start = Instant::now();
         let mut draws = Draws::default();
         let mut rows: RowsShown<&str, Button> = RowsShown::default();
-        let one = draws.begin(true, start);
+        let one = draws.begin();
         rows.drew_with(&draws, vec![(3, "a", vec![(Button::Give, 10, 16)])]);
         draws.made(one, true);
         draws.shown(one, start);
@@ -700,7 +824,7 @@ mod tests {
         assert_eq!(rows.pressed(&draws, 2, 3), None, "the row's words");
         assert_eq!(rows.pressed(&draws, 12, 4), None, "another row");
         // The hover brings Close at the row's end, in a frame not yet shown.
-        let hover = draws.begin(true, start + ARM);
+        let hover = draws.begin();
         let both = vec![(Button::Close, 20, 22), (Button::Give, 10, 16)];
         rows.drew_with(&draws, vec![(3, "a", both)]);
         draws.made(hover, true);
@@ -713,7 +837,7 @@ mod tests {
             "same row"
         );
         // Give moves; a press where it was finds nothing.
-        let moved = draws.begin(true, acked);
+        let moved = draws.begin();
         rows.drew_with(&draws, vec![(3, "a", vec![(Button::Give, 30, 36)])]);
         draws.made(moved, true);
         draws.shown(moved, acked);
@@ -730,10 +854,10 @@ mod tests {
         let start = Instant::now();
         let mut draws = Draws::default();
         let mut rows: RowsShown<&str> = RowsShown::default();
-        draws.begin(false, start);
+        draws.begin_shown(start);
         rows.drew(&draws, vec![(3, "a")]);
         assert!(rows.at(&draws, 3).is_some());
-        draws.begin(false, start);
+        draws.begin_shown(start);
         assert_eq!(rows.at(&draws, 3), None);
         assert!(rows.rows(&draws).is_empty());
     }
@@ -744,11 +868,11 @@ mod tests {
         let start = Instant::now();
         let mut draws = Draws::default();
         let mut rows: RowsShown<&str> = RowsShown::default();
-        let one = draws.begin(true, start);
+        let one = draws.begin();
         rows.drew(&draws, vec![(3, "a")]);
         draws.shown(one, start);
-        let without = draws.begin(true, start);
-        let three = draws.begin(true, start);
+        let without = draws.begin();
+        let three = draws.begin();
         rows.drew(&draws, vec![(3, "a")]);
         draws.shown(without, start + ARM);
         assert_eq!(

@@ -405,7 +405,7 @@ fn consent_over(app: &mut App, place: &str, card: u32) {
     let clock = app.stop_clock();
     app.arm_dialogs();
     app.team.remote = true;
-    app.shown_on_ack = true;
+    app.client_windows = true;
     let drawer = app.in_drawer();
     let start = crate::team_core::Start {
         name: "helper".into(),

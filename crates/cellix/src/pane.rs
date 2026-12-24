@@ -675,7 +675,7 @@ pub fn run(root: &Path) -> io::Result<()> {
     app.view.compact_width = PANE_COMPACT_WIDTH;
     app.view.in_pane = true;
     let var = |name: &str| std::env::var(name).ok();
-    let mut output = match (var("CELLIX_TIER").as_deref(), prepare_tmux(var)) {
+    let output = match (var("CELLIX_TIER").as_deref(), prepare_tmux(var)) {
         (Some("cells"), _) => Output::Cells,
         (_, Tmux::NoPictures(why)) => {
             app.say(why);
@@ -705,7 +705,6 @@ pub fn run(root: &Path) -> io::Result<()> {
             }
         }
     };
-    let mut shown_cells = Vec::new();
     // `CELLIX_PANE_LOG=<file>` notes what came in and what went out, to see why a setup
     // sends more than it should.
     let mut log = std::env::var_os("CELLIX_PANE_LOG").and_then(|path| {
@@ -715,9 +714,11 @@ pub fn run(root: &Path) -> io::Result<()> {
             .open(path)
             .ok()
     });
-    // Pictures cross the connection, so none go until the mod says how big the pane is:
-    // a frame at the default size would cross only to be sent again.
-    let mut sized = !matches!(output, Output::Rows(_));
+    let mut screen = Screen {
+        sized: !matches!(output, Output::Rows(_)),
+        output,
+        cells: Vec::new(),
+    };
     let server = serve_pane(root, &mut app)?;
     app.restore_unsent();
     app.ide = IdeServer::start(root).ok();
@@ -727,23 +728,11 @@ pub fn run(root: &Path) -> io::Result<()> {
     }
     let mut redraw = true;
     let mut waits = 0;
+    // The draw the mod has now, shown once what the person did before it came is handled.
+    let mut written: Option<u64> = None;
     while !app.quit && parent() == started_by {
         if redraw {
-            let (columns, rows) = app.size();
-            let mut grid = Grid::new(columns, rows, app.background());
-            app.draw(&mut grid);
-            let line = match &mut output {
-                Output::File(frames) => frames.line(&grid)?,
-                Output::Rows(_) if !sized => None,
-                Output::Rows(rows) => rows.line(&grid, std::time::Instant::now()),
-                Output::Cells => changed(&mut shown_cells, &grid).then(|| cells_line(&grid)),
-            };
-            if let Some(line) = line {
-                if let Some(log) = &mut log {
-                    let _ = writeln!(log, "out {}", summary(&line));
-                }
-                writeln!(out, "{line}")?;
-            }
+            written = screen.draw(&app, &mut out, &mut log)?;
             if let Some(prompt) = app.take_outgoing_prompt() {
                 writeln!(
                     out,
@@ -764,11 +753,25 @@ pub fn run(root: &Path) -> io::Result<()> {
             out.flush()?;
             redraw = false;
         }
-        match server.requests.recv_timeout(WAIT) {
+        // What came in before the rows just written answers the ones before them, as a server's
+        // window acknowledges a frame after the keys that were waiting.
+        let mut early = server.requests.try_iter().collect::<Vec<_>>();
+        if early.is_empty()
+            && let Some(number) = written.take()
+        {
+            app.presented(number);
+        }
+        let first = if early.is_empty() {
+            server.requests.recv_timeout(WAIT)
+        } else {
+            Ok(early.remove(0))
+        };
+        match first {
             Ok(first) => {
                 // Everything that came in meanwhile is taken before the next frame, so a burst
                 // of input costs one frame, not one each.
                 let waiting: Vec<Request> = std::iter::once(first)
+                    .chain(early)
                     .chain(server.requests.try_iter())
                     .collect();
                 if let Some(log) = &mut log {
@@ -779,10 +782,13 @@ pub fn run(root: &Path) -> io::Result<()> {
                     }
                 }
                 let (cells, resized) = take_requests(&mut app, waiting);
-                sized |= resized;
+                if let Some(number) = written.take() {
+                    app.presented(number);
+                }
+                screen.sized |= resized;
                 // A new font size in the terminal resizes the pane too: rows are drawn at the
                 // cell size the terminal has now, or it would scale them and soften the text.
-                if let (true, Output::Rows(rows)) = (resized, &mut output)
+                if let (true, Output::Rows(rows)) = (resized, &mut screen.output)
                     && let Some(cell) = window_cell().filter(|&cell| cell != rows.cell)
                     && let Some(rasterizer) = SoftwareRasterizer::new(cell.0, cell.1)
                 {
@@ -792,8 +798,8 @@ pub fn run(root: &Path) -> io::Result<()> {
                 if cells {
                     // Pictures can't be shown here after all.
                     app.set_measure(Rc::new(cellix_render::CellMeasure));
-                    output = Output::Cells;
-                    shown_cells.clear();
+                    screen.output = Output::Cells;
+                    screen.cells.clear();
                 }
                 redraw = true;
             }
@@ -808,7 +814,7 @@ pub fn run(root: &Path) -> io::Result<()> {
         }
         redraw |= app.poll();
         // Rows sent soft while scrolling are sent sharp once the pane is still.
-        redraw |= matches!(&output, Output::Rows(rows) if rows.soft_on_screen());
+        redraw |= matches!(&screen.output, Output::Rows(rows) if rows.soft_on_screen());
     }
     app.finish()
 }
@@ -879,6 +885,62 @@ fn summary(line: &str) -> String {
         )
     } else {
         format!("{} {} bytes", head.join(" "), line.len())
+    }
+}
+
+/// What the mod has of the pane, and how it gets there.
+struct Screen {
+    output: Output,
+    /// The rows last sent, where they go as text.
+    cells: Vec<u64>,
+    /// The mod has said how big the pane is. Pictures cross the connection, so none go before:
+    /// one at the default size would cross only to be sent again.
+    sized: bool,
+}
+
+impl Screen {
+    /// Draws `app` and writes what changed: the draw's number once the mod has it, its rows
+    /// written now or the same as those written last. None where nothing was sent, though it's
+    /// new. An answer refused has the rows written again, for the person to answer them.
+    fn draw(
+        &mut self,
+        app: &App,
+        out: &mut impl Write,
+        log: &mut Option<fs::File>,
+    ) -> io::Result<Option<u64>> {
+        let (columns, rows) = app.size();
+        let mut grid = Grid::new(columns, rows, app.background());
+        app.draw(&mut grid);
+        let again = app.wants_frame();
+        let line = match &mut self.output {
+            Output::Rows(_) if !self.sized => return Ok(None),
+            Output::File(frames) => {
+                if again {
+                    frames.shown.clear();
+                }
+                frames.line(&grid)?
+            }
+            Output::Rows(rows) => {
+                if again {
+                    rows.shown.clear();
+                }
+                rows.line(&grid, std::time::Instant::now())
+            }
+            Output::Cells => {
+                if again {
+                    self.cells.clear();
+                }
+                changed(&mut self.cells, &grid).then(|| cells_line(&grid))
+            }
+        };
+        if let Some(line) = line {
+            if let Some(log) = log {
+                let _ = writeln!(log, "out {}", summary(&line));
+            }
+            writeln!(out, "{line}")?;
+            out.flush()?;
+        }
+        Ok(Some(app.draw_number()))
     }
 }
 
@@ -1042,6 +1104,98 @@ mod tests {
                 rgb: vec![shade; width * 2 * 3],
             }
         }
+    }
+
+    /// The pane, its pictures by value, not told yet how big it is.
+    fn unsized_pane() -> (tempfile::TempDir, App, Screen) {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("notes.txt"), "notes\n").unwrap();
+        let mut app = App::new(dir.path().to_path_buf(), DEFAULT_SIZE);
+        app.shows_itself = false;
+        let rasterizer = SoftwareRasterizer::new(DEFAULT_CELL.0, DEFAULT_CELL.1).unwrap();
+        let screen = Screen {
+            output: Output::Rows(RowPictures::new(rasterizer, DEFAULT_CELL)),
+            cells: Vec::new(),
+            sized: false,
+        };
+        (dir, app, screen)
+    }
+
+    /// Enter on Review, which takes a proposed change.
+    const ENTER: &str = r#"{"type":"key","key":"return"}"#;
+
+    /// A change proposed before the pane knows its size is drawn and sent to nobody, so an
+    /// answer then, or one that comes with the size, before the first picture, answers nothing.
+    /// Refused, it has the rows written again, though nothing on them differs (codex-review on
+    /// d84ae682a, 2).
+    #[test]
+    fn a_change_the_pane_never_sent_takes_no_answer() {
+        let (dir, mut app, mut screen) = unsized_pane();
+        let path = dir.path().join("notes.txt");
+        let answer = app.propose_for_test(&path, "first\n");
+        let mut out = Vec::new();
+        assert_eq!(screen.draw(&app, &mut out, &mut None).unwrap(), None);
+        assert!(out.is_empty(), "nothing goes before the size");
+        app.run(cellix_input::Command::AcceptProposal);
+        assert!(answer.try_recv().is_err(), "answered with nothing sent");
+        assert_eq!(screen.draw(&app, &mut out, &mut None).unwrap(), None);
+        // The size and an answer, taken together.
+        let size = r#"{"type":"resize","columns":120,"rows":40}"#;
+        let both = [size, ENTER].map(|text| Request::Pane(text.to_string()));
+        let (_, resized) = take_requests(&mut app, both.into());
+        screen.sized |= resized;
+        app.run(cellix_input::Command::AcceptProposal);
+        assert!(answer.try_recv().is_err(), "answered before the first rows");
+        let number = screen.draw(&app, &mut out, &mut None).unwrap();
+        assert!(out.starts_with(b"rows 120 40 "), "the rows went");
+        // Written, and an answer made before they came still counts for nothing.
+        app.run(cellix_input::Command::AcceptProposal);
+        assert!(answer.try_recv().is_err());
+        app.presented(number.expect("written"));
+        // One that looks the same takes its place: refused, it's written again to be answered.
+        // Neovim's line has the foot, so the refusal's words change nothing there either.
+        app.neovim_says_for_test("set number");
+        let number = screen.draw(&app, &mut out, &mut None).unwrap();
+        app.presented(number.expect("written"));
+        let new = app.propose_for_test(&path, "first\n");
+        out.clear();
+        screen.draw(&app, &mut out, &mut None).unwrap();
+        assert!(out.is_empty(), "it looks the same");
+        app.run(cellix_input::Command::AcceptProposal);
+        assert!(new.try_recv().is_err());
+        assert!(app.wants_frame());
+        out.clear();
+        let number = screen.draw(&app, &mut out, &mut None).unwrap();
+        assert!(out.starts_with(b"rows "), "written again");
+        app.presented(number.expect("written"));
+        assert!(!app.wants_frame(), "once");
+        // The same rows as those written last count as written.
+        out.clear();
+        let number = screen.draw(&app, &mut out, &mut None).unwrap();
+        out.clear();
+        let same = screen.draw(&app, &mut out, &mut None).unwrap();
+        assert!(out.is_empty() && same > number, "nothing to write");
+        app.presented(same.expect("on the screen already"));
+        app.run(cellix_input::Command::AcceptProposal);
+        assert_eq!(new.try_recv().unwrap(), ["FILE_SAVED", "first\n"]);
+    }
+
+    /// Rows that can't be written show nobody anything.
+    #[test]
+    fn rows_that_cannot_be_written_are_not_shown() {
+        struct Gone;
+        impl Write for Gone {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::Error::other("Claude Code has gone"))
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let (_dir, app, mut screen) = unsized_pane();
+        screen.sized = true;
+        assert!(screen.draw(&app, &mut Gone, &mut None).is_err());
+        assert!(app.unshown_draw().is_some());
     }
 
     /// A line's row names, and the pictures it carries with their sizes.

@@ -14,6 +14,7 @@ use std::sync::Weak;
 use std::sync::mpsc::Sender;
 
 use cellix_agent::ide::IdeCall;
+use cellix_render::{Grid, Rect};
 use serde_json::Value;
 
 use crate::review::Review;
@@ -62,9 +63,75 @@ pub(super) struct Version {
     pub(super) revision: u64,
 }
 
+/// Review as one draw had it, before what stands over it was drawn: its rows count as shown
+/// only where nothing covers them once the draw is done (codex-review on 91b07d51c, 1).
+#[derive(Debug)]
+pub(super) struct ReviewDrawn {
+    area: Rect,
+    cells: Vec<cellix_render::Cell>,
+    mark: usize,
+}
+
+impl ReviewDrawn {
+    /// What `grid` has of it at `area`, drawn there just now.
+    pub(super) fn of(grid: &mut Grid, area: Rect) -> Self {
+        let (right, bottom) = (
+            area.right().min(grid.width()),
+            area.bottom().min(grid.height()),
+        );
+        let area = Rect::new(
+            area.x,
+            area.y,
+            right.saturating_sub(area.x),
+            bottom.saturating_sub(area.y),
+        );
+        let cells = (area.y..area.bottom())
+            .flat_map(|y| (area.x..area.right()).map(move |x| (x, y)))
+            .map(|(x, y)| grid.cell(x, y).clone())
+            .collect();
+        let mark = grid.mark_paint();
+        Self { area, cells, mark }
+    }
+
+    /// The rows under something in `grid`, the draw being done: another word in their cells, or
+    /// paint over them. Of a hunk's rows, from the first to the last in each of `hunks`, any
+    /// part counts, blank ground too, as nobody can tell what was there before; of another,
+    /// only its words.
+    pub(super) fn covered(&self, grid: &Grid, hunks: &[(u16, u16)]) -> Vec<u16> {
+        let later = grid.paint_since(self.mark);
+        let inked = |x: u16, y: u16, w: u16| {
+            let at = |cell: u16| cellix_render::units(f32::from(cell));
+            let inside = (at(x) + 1, at(y) + 1, at(x + w) - 1, at(y + 1) - 1);
+            later.iter().any(|paint| paint.inks_in(inside))
+        };
+        let width = usize::from(self.area.w).max(1);
+        (self.area.y..)
+            .zip(self.cells.chunks(width))
+            .filter(|(y, row)| {
+                let painted = inked(self.area.x, *y, self.area.w);
+                let all = hunks.iter().any(|(from, to)| (*from..=*to).contains(y));
+                if all && painted {
+                    return true;
+                }
+                (self.area.x..).zip(*row).any(|(x, was)| {
+                    let now = grid.cell(x, *y);
+                    if was.symbol.trim().is_empty() {
+                        return all && (now.symbol != was.symbol || now.style.bg != was.style.bg);
+                    }
+                    now.symbol != was.symbol || (painted && inked(x, *y, 1))
+                })
+            })
+            .map(|(y, _)| y)
+            .collect()
+    }
+}
+
 /// A proposed change, by the number that names it alone.
 struct Change {
     number: u64,
+    /// The number of the first of the versions this is one of, each the same agent's straight
+    /// replacement of the one before: one asking, whose words for a rejection go on.
+    asking: u64,
     tab: String,
     from: Weak<()>,
     args: Value,
@@ -190,6 +257,16 @@ impl ReviewPlace {
         Some(self.waiting.as_ref()?.change.number)
     }
 
+    /// The asking of the change that waits for its answer.
+    pub(super) fn asking(&self) -> Option<u64> {
+        Some(self.waiting.as_ref()?.change.asking)
+    }
+
+    /// Whether a version of `asking` waits, or is in the queue.
+    pub(super) fn still_asks(&self, asking: u64) -> bool {
+        self.asking() == Some(asking) || self.queue.iter().any(|c| c.asking == asking)
+    }
+
     /// The change that has the place now. Whether a window shows it is the window's to say.
     pub(super) fn placed(&self) -> Option<u64> {
         let waiting = self.waiting.as_ref()?;
@@ -213,8 +290,9 @@ impl ReviewPlace {
             .unwrap_or_default()
             .to_string();
         self.last += 1;
-        let change = Change {
+        let mut change = Change {
             number: self.last,
+            asking: self.last,
             tab,
             from: call.from,
             args: call.args,
@@ -227,6 +305,7 @@ impl ReviewPlace {
         let older = |old: &Change| old.is_of(Some(&change.tab), &change.from);
         if let Some(old) = self.queue.iter_mut().find(|old| older(old)) {
             let replaced = Some(change.tab.clone());
+            change.asking = old.asking;
             std::mem::replace(old, change).reject();
             return Proposed {
                 placed: false,
@@ -241,6 +320,7 @@ impl ReviewPlace {
                 return Proposed::default();
             }
             Some(old) => {
+                change.asking = old.change.asking;
                 old.change.reject();
                 replaced = Some(change.tab.clone());
             }

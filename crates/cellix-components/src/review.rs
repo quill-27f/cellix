@@ -289,6 +289,9 @@ pub enum HunkButton {
 /// A hunk's header as drawn: its row, the hunk, and the buttons drawn on it with their columns.
 pub type HunkRow = (u16, HunkSeen, Vec<(HunkButton, u16, u16)>);
 
+/// A proposed change's title as drawn: its row, and its two buttons with their columns.
+pub type TitleRow = (u16, Vec<(HunkButton, u16, u16)>);
+
 /// What Review draws and where a press lands: the files that differ from a base and a diff of
 /// one of them. The app's `Review` reads git and fills it; `K` is the kind of a highlighted
 /// span, which `colour` turns into its colour.
@@ -310,6 +313,10 @@ pub struct View<K> {
     /// The hunks the last draw put on rows with their buttons, by row: what a press on one
     /// goes by once the window shows it (the app's `rows_shown`).
     hunks_drawn: RefCell<Vec<HunkRow>>,
+    /// The rows each of those took in view, from its heading's to its last.
+    hunk_spans: RefCell<Vec<(u16, u16)>>,
+    /// The buttons the last draw put on a proposed change's title, by their row.
+    title_drawn: RefCell<Option<TitleRow>>,
     /// The list's width: the sidebar's, so every sidebar is the same.
     pub list_width: Cell<u16>,
     /// What agents have suggested, set before it's drawn or pressed.
@@ -448,6 +455,8 @@ impl<K> View<K> {
             beside_panel: false,
             title_room: Cell::new(0),
             hunks_drawn: RefCell::new(Vec::new()),
+            hunk_spans: RefCell::new(Vec::new()),
+            title_drawn: RefCell::new(None),
             measure: None,
             close_at: Cell::new(u16::MAX),
             list_width: Cell::new(LIST_WIDTH),
@@ -489,6 +498,16 @@ impl<K: Copy> View<K> {
     /// The hunks the last draw put on rows, each with the buttons it drew there.
     pub fn hunks_drawn(&self) -> Vec<HunkRow> {
         self.hunks_drawn.borrow().clone()
+    }
+
+    /// The rows each hunk in `hunks_drawn` took in view, as (its heading's, its last).
+    pub fn hunk_spans(&self) -> Vec<(u16, u16)> {
+        self.hunk_spans.borrow().clone()
+    }
+
+    /// The buttons the last draw put on a proposed change's title.
+    pub fn title_drawn(&self) -> Option<TitleRow> {
+        self.title_drawn.borrow().clone()
     }
 
     /// What was staged when Commit was last drawn, or None where it wasn't drawn.
@@ -1254,6 +1273,16 @@ impl<K: Copy> View<K> {
                 primary,
             );
             grid.beside_words(from);
+            let columns =
+                |x: u16, label: &str| (x, x + self.cells_of(label).chars().count() as u16);
+            let (take, drop) = (columns(accept, "Accept"), columns(reject, "Reject"));
+            self.title_drawn.replace(Some((
+                y,
+                vec![
+                    (HunkButton::Take, take.0, take.1),
+                    (HunkButton::Drop, drop.0, drop.1),
+                ],
+            )));
             return;
         }
         if narrow {
@@ -1676,6 +1705,7 @@ impl<K: Copy> View<K> {
     pub fn draw_cards(&self, grid: &mut Grid, body: Rect, theme: &Theme, comments: &[Comment]) {
         let rows = self.stacked(comments);
         let mut hunks = Vec::new();
+        let mut spans: Vec<(u16, u16)> = Vec::new();
         let top = body.y + 1;
         let ground = theme.sidebar.bg;
         for (index, entry) in rows.iter().enumerate().skip(self.top) {
@@ -1707,6 +1737,7 @@ impl<K: Copy> View<K> {
                     let buttons = self.draw_hunk_header(grid, body, (y, y == top), *hunk, theme);
                     if let Some(seen) = self.hunk_seen(*hunk) {
                         hunks.push((y, seen, buttons));
+                        spans.push((y, y));
                     }
                 }
                 Stacked::Note(text) => self.draw_note(grid, body, y, text, theme),
@@ -1714,6 +1745,9 @@ impl<K: Copy> View<K> {
                 Stacked::Shared => self.draw_shared(grid, body, (y, y == top), theme),
                 Stacked::Suggested(index) => self.draw_suggested(grid, body, y, *index, theme),
                 Stacked::Line(side, kind) => {
+                    if let Some((_, last)) = spans.last_mut() {
+                        *last = y;
+                    }
                     let bg = match kind {
                         RowKind::Removed => theme.removed,
                         RowKind::Added => theme.added,
@@ -1759,6 +1793,7 @@ impl<K: Copy> View<K> {
             }
         }
         self.hunks_drawn.replace(hunks);
+        self.hunk_spans.replace(spans);
     }
 
     /// The changed line at a place in the diff, as what undoing it takes, with its line number.
@@ -2191,6 +2226,8 @@ impl<K: Copy> View<K> {
         self.hover.set(hover);
         // Only the cards draw hunks a press takes: none where they aren't drawn.
         self.hunks_drawn.borrow_mut().clear();
+        self.hunk_spans.borrow_mut().clear();
+        self.title_drawn.replace(None);
         self.staged_drawn.replace(None);
         grid.fill(area, theme.sidebar);
         let (list, body) = self.layout(area);

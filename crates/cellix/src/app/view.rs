@@ -212,6 +212,22 @@ pub struct View {
     >,
     /// The proposed change this window showed in Review, by its number, as its one row (#267).
     pub(super) change_drawn: std::cell::RefCell<crate::rows_shown::RowsShown<super::Version>>,
+    /// The buttons on that change's title, as this window showed them, by the change.
+    pub(super) title_rows:
+        std::cell::RefCell<crate::rows_shown::RowsShown<super::Version, crate::review::HunkButton>>,
+    /// Review as the draw going on drew it, until all that stands over it is drawn too.
+    pub(super) review_drawn: std::cell::RefCell<Option<super::ReviewDrawn>>,
+    /// What was typed of why to reject an agent's change, when its text changed under the
+    /// question, with that change's asking: every way to reject it asks again with the words.
+    pub(super) reject_draft: Option<(u64, String)>,
+    /// The headings of Review's hunks that had something over them in the last draw, and
+    /// hadn't been seen whole as they are.
+    pub(super) hunks_covered: std::cell::RefCell<Vec<u16>>,
+    /// The last draw had a card or a tip over part of the change, which no answer closes.
+    pub(super) change_covered: std::cell::Cell<bool>,
+    /// The last draw presented while input waited, of a window this process draws
+    /// (`client::Space::hold`).
+    pub(crate) presented: Option<u64>,
     /// The next draw is to make a frame, though it be the same as the last
     /// (`App::refuse_answer`): cleared once one has.
     pub(super) wants_frame: std::cell::Cell<bool>,
@@ -412,6 +428,12 @@ impl View {
             draws: std::cell::RefCell::default(),
             hunk_rows: std::cell::RefCell::default(),
             change_drawn: std::cell::RefCell::default(),
+            title_rows: std::cell::RefCell::default(),
+            presented: None,
+            review_drawn: std::cell::RefCell::default(),
+            reject_draft: None,
+            hunks_covered: std::cell::RefCell::default(),
+            change_covered: std::cell::Cell::new(false),
             wants_frame: std::cell::Cell::new(false),
             change_line_at: std::cell::Cell::new(None),
             page_rows: std::cell::RefCell::default(),
@@ -707,6 +729,15 @@ impl App {
         self.views.program_copies.retain(|(by, ..)| *by != view);
     }
 
+    /// The windows' views, of which `is` says yes.
+    pub(super) fn views_where(&self, is: impl Fn(&View) -> bool) -> Vec<ViewId> {
+        (self.views.parked.iter().map(|(id, view)| (*id, view)))
+            .chain([(self.views.current, &self.view)])
+            .filter(|(_, view)| is(view))
+            .map(|(id, _)| id)
+            .collect()
+    }
+
     /// Runs `f` with `view` in `App::view`: what it handles, draws or takes is that view's.
     /// An unknown view runs `f` under the one in `App::view`.
     pub fn with_view<R>(&mut self, view: ViewId, f: impl FnOnce(&mut App) -> R) -> R {
@@ -723,7 +754,7 @@ impl App {
     pub(super) fn asked_here(&self) -> bool {
         match self.views.asked {
             Some(view) => view == Some(self.views.current),
-            None => !self.shown_on_ack,
+            None => !self.client_windows,
         }
     }
 
@@ -816,12 +847,12 @@ impl App {
             // A draw that isn't `App::draw` is numbered as it is, so the rows it draws are
             // shown when its own frame is (`crate::rows_shown`; claude-desk's catch).
             if app.view.page.is_some() && app.nothing_over() {
-                let now = app.clock.now();
-                let record =
-                    crate::rows_shown::Recording::begin(&app.view.draws, app.shown_on_ack, now);
+                let record = crate::rows_shown::Recording::begin(&app.view.draws);
                 app.draw_foot(grid);
                 let laid = app.draw_desktop_page(Some(grid));
                 app.view.page_rows.borrow_mut().note(&record, laid.lines());
+                #[cfg(test)]
+                app.show_itself();
             } else if app.view.above.get().is_some() {
                 app.draw_hidden();
                 app.draw_foot(grid);

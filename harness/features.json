@@ -20436,5 +20436,117 @@
     "title": "A refused answer gets a frame of its own, though nothing on the window differs",
     "test": "a_change_refused_in_the_same_pixels_gets_a_frame_of_its_own",
     "passes": true
+  },
+  {
+    "id": "shown-once-written",
+    "milestone": 17,
+    "title": "A change drawn under a smooth scroll takes no answer till it's on the screen",
+    "test": "a_change_drawn_and_not_written_takes_no_answer_till_it_is",
+    "passes": true
+  },
+  {
+    "id": "layer-shown-once-written",
+    "milestone": 17,
+    "title": "Rows of the layer over the workspaces take no press till they're on the screen",
+    "test": "a_layer_that_was_drawn_and_never_written_takes_no_press_for_its_new_rows",
+    "passes": true
+  },
+  {
+    "id": "pane-shown-once-sent",
+    "milestone": 17,
+    "title": "cellix pane takes no answer to a change it hasn't sent",
+    "test": "a_change_the_pane_never_sent_takes_no_answer",
+    "passes": true
+  },
+  {
+    "id": "unseen-under-a-palette",
+    "milestone": 17,
+    "title": "A change that comes under a palette or a question isn't answered as seen",
+    "test": "a_change_that_comes_under_a_palette_or_a_question_is_not_seen_there",
+    "passes": true
+  },
+  {
+    "id": "resize-moves-no-press",
+    "milestone": 17,
+    "title": "A press made before a resize is drawn takes no other button of a change",
+    "test": "a_press_made_before_a_resize_is_drawn_takes_no_other_button",
+    "passes": true
+  },
+  {
+    "id": "split-read-goes-by-the-screen-before",
+    "milestone": 17,
+    "title": "A press read late goes by the screen it was made on",
+    "test": "a_press_at_the_end_of_a_split_read_goes_by_the_screen_before",
+    "passes": true
+  },
+  {
+    "id": "press-as-buttons-move",
+    "milestone": 17,
+    "title": "A press where another button came as it was made does nothing and says so",
+    "test": "a_press_on_a_button_that_just_moved_takes_neither",
+    "passes": true
+  },
+  {
+    "id": "rejection-words-kept",
+    "milestone": 17,
+    "title": "The words typed for why a change is wrong wait for every way to reject it, and are never lost",
+    "test": "the_words_kept_for_a_rejection_are_never_lost",
+    "passes": true
+  },
+  {
+    "id": "held-frame-acknowledged",
+    "milestone": 17,
+    "title": "A frame presented while input waits is acknowledged whatever is drawn after it",
+    "test": "a_held_frame_is_acknowledged_whatever_is_drawn_after_it",
+    "passes": true
+  },
+  {
+    "id": "keep-stages-only-what-stood-in-view",
+    "milestone": 17,
+    "title": "Keep stages no edit that came under a card",
+    "test": "keep_stages_no_edit_that_came_under_a_card",
+    "passes": true
+  },
+  {
+    "id": "credited-frame-shows-nothing",
+    "milestone": 17,
+    "title": "A frame a resize or a redraw only credits back shows nothing to answer",
+    "test": "a_frame_only_credited_back_shows_no_change",
+    "passes": true
+  },
+  {
+    "id": "kept-words-back-at-withdrawal",
+    "milestone": 17,
+    "title": "The words kept for a rejection go back to their own window as the change is withdrawn",
+    "test": "kept_words_go_back_at_the_withdrawal_itself",
+    "passes": true
+  },
+  {
+    "id": "card-covered-since-grants-nothing",
+    "milestone": 17,
+    "title": "A card covered since it was last acknowledged grants nothing",
+    "test": "a_card_covered_since_it_was_acknowledged_grants_nothing",
+    "passes": true
+  },
+  {
+    "id": "workspace-tip-off-the-page",
+    "milestone": 17,
+    "title": "The New Workspace tip covers nothing of the page",
+    "test": "the_new_workspace_tip_covers_nothing_of_the_page",
+    "passes": true
+  },
+  {
+    "id": "press-during-a-write",
+    "milestone": 17,
+    "title": "A press that comes as a change is written accepts nothing",
+    "test": "a_press_that_comes_as_a_change_is_written_accepts_nothing",
+    "passes": true
+  },
+  {
+    "id": "press-before-a-switch",
+    "milestone": 17,
+    "title": "A press made before a switch answers nothing in the workspace switched to",
+    "test": "a_press_made_before_a_switch_answers_nothing_in_the_workspace_switched_to",
+    "passes": true
   }
 ]

@@ -133,7 +133,7 @@ use crate::toolbar::{self, Bar, Tool};
 use available::GitNow;
 use cellix_agent::context::Agent as ContextAgent;
 use gitops::GitChoice;
-use review_place::{ReviewPlace, Until, Version};
+use review_place::{ReviewDrawn, ReviewPlace, Until, Version};
 use worktree::{NewWorktree, WorktreeChoice};
 
 /// Columns the rail takes. Five where icons are painted, which is the room a 24 pt icon and
@@ -697,9 +697,12 @@ const WITHDRAWN: &str = "That change was withdrawn";
 
 /// What's said to an answer refused because the change isn't what this window last showed: a
 /// newer one has its place, its text has changed, or it hasn't been seen yet.
-const CHANGE_NEWER: &str = "A newer change took its place; look again";
+const CHANGE_NEWER: &str = "The proposed change was replaced: look at it first";
 const CHANGE_MOVED: &str = "This change isn't as you saw it; look again";
+const CHANGE_MOVED_KEPT: &str =
+    "This change isn't as you saw it: look at it, then Reject again. Your words are kept";
 const CHANGE_NOT_SEEN: &str = "Look at the change first, then answer";
+const CHANGE_COVERED: &str = "Something covers part of the change: close it, then answer";
 
 /// A plan an agent is waiting on an answer for.
 struct PendingPlan {
@@ -1391,13 +1394,18 @@ impl App {
         self.view.consent_shown.get_mut().forget();
         self.view.ask_shown.get_mut().forget();
         *self.view.page_rows.get_mut() = crate::rows_shown::RowsShown::default();
+        // Review's buttons too: Reject's place at one size is Accept's at another
+        // (codex-review on 91b07d51c, 2). The change itself was seen.
+        *self.view.hunk_rows.get_mut() = crate::rows_shown::RowsShown::default();
+        *self.view.title_rows.get_mut() = crate::rows_shown::RowsShown::default();
     }
 
     /// A draw of this window with none of it in sight, as under the layer over the
     /// workspaces: what it showed is gone, and stands its time again once it shows.
     pub(crate) fn draw_hidden(&self) {
-        let now = self.clock.now();
-        Recording::begin(&self.view.draws, self.shown_on_ack, now);
+        Recording::begin(&self.view.draws);
+        #[cfg(test)]
+        self.show_itself();
     }
 
     /// The time on this app's clock, and how long a row must stand before a press on it that
@@ -1605,6 +1613,9 @@ impl Drop for RowAllows {
         ROW_ALLOWS_HERE.with(|here| here.set(self.0));
     }
 }
+
+/// Said to a press where the screen may have had another button than the frame it goes by.
+pub(crate) const MOVED: &str = "It moved as you pressed: press again";
 
 /// What a hunk's button says when the hunk it showed isn't there as shown any more: nothing
 /// is done, and the list drawn again is the fresh one.
@@ -2108,10 +2119,13 @@ pub struct App {
     /// Where windows are another process's (the server's App): the question each window's
     /// last draw showed, by its id, until the server says whether that window has it.
     question_drawn: RefCell<Vec<(view::ViewId, cellix_wire::state::ObjectId)>>,
-    /// What a window draws, a question or a dialog's placement, it shows only once it
-    /// acknowledges the frame drawn, as the server's windows do; a window this process draws
-    /// shows it at once.
-    pub(crate) shown_on_ack: bool,
+    /// Its windows are a server's clients, and not the one this process draws. What either
+    /// draws it shows only once that's said: a client acknowledges the frame (`draw_shown`), and
+    /// this process's window has written it (`presented`).
+    pub(crate) client_windows: bool,
+    /// Each draw is shown as it's made (`show_itself`), till a window holds this App.
+    #[cfg(test)]
+    pub(crate) shows_itself: bool,
     pub workspace: Workspace,
     explorer: Explorer,
     editors: Vec<Editor>,
@@ -2600,7 +2614,7 @@ impl App {
             raised: None,
             question_seen: RefCell::new(Vec::new()),
             question_drawn: RefCell::new(Vec::new()),
-            shown_on_ack: false,
+            client_windows: false,
             view: View::new(size, Theme::named(settings.theme.as_deref())),
             pending_give: None,
             registry: Rc::default(),
@@ -2829,6 +2843,8 @@ impl App {
             #[cfg(test)]
             route: crate::server::state_harness::RouteCell::from_env(),
             served: false,
+            #[cfg(test)]
+            shows_itself: true,
             quit_scope: None,
         };
         app.dock.docked = app.docked();
@@ -5423,6 +5439,7 @@ impl App {
         if self.review.drop_left(&make) {
             self.next_change();
         }
+        self.retire_drafts();
     }
 
     /// A change has Review's place now, as it came or as its turn did.
@@ -5499,6 +5516,8 @@ impl App {
             _ if self.review.waiting().is_none() => WITHDRAWN,
             _ => CHANGE_NOT_SEEN,
         };
+        let covered = self.view.change_covered.get() && self.change_in_front().is_some();
+        let words = if covered { CHANGE_COVERED } else { words };
         self.say(words);
     }
 
@@ -5573,9 +5592,39 @@ impl App {
     }
 
     fn reject_proposal(&mut self) {
-        if let Some(number) = self.change_to_answer() {
+        if let Some(number) = self.change_to_answer()
+            && !self.asks_with_kept_words()
+        {
             self.reject_change(number);
         }
+    }
+
+    /// Asks why the change in front is rejected, with the words kept for its agent, if any.
+    fn ask_why(&mut self, version: Version) {
+        let words = self.kept_words().unwrap_or_default();
+        let asking = self.review.asking();
+        (self.view.reject_draft).take_if(|(kept, _)| Some(*kept) == asking);
+        let action = PromptAction::RejectProposal(version);
+        self.view.overlay = Overlay::Prompt(Prompt::new(REJECT_ASK, words, action));
+    }
+
+    /// Asks again where words are kept for the agent whose change waits, however it was to be
+    /// rejected: they'd be lost. Says whether it did.
+    fn asks_with_kept_words(&mut self) -> bool {
+        let Some(version) = self
+            .review
+            .version()
+            .filter(|_| self.kept_words().is_some())
+        else {
+            return false;
+        };
+        self.ask_why(version);
+        true
+    }
+
+    fn kept_words(&self) -> Option<String> {
+        let (asking, words) = self.view.reject_draft.as_ref()?;
+        (self.review.asking() == Some(*asking)).then(|| words.clone())
     }
 
     /// Accepts change `number`, which `change_answerable` let through, as far as the person
@@ -5592,9 +5641,14 @@ impl App {
         }
         let answer = vec!["FILE_SAVED".to_string(), review.proposed_text().to_string()];
         let make = self.change_maker();
+        // Accepted, why it was to be rejected says nothing more.
+        if self.kept_words().is_some() {
+            self.view.reject_draft = None;
+        }
         if self.review.answer(number, answer, &make) {
             self.next_change();
         }
+        self.retire_drafts();
     }
 
     fn reject_change(&mut self, number: u64) {
@@ -5604,6 +5658,7 @@ impl App {
         } else {
             self.say(WITHDRAWN);
         }
+        self.retire_drafts();
     }
 
     /// After an answer, the next in line has come, or none waits.
@@ -5615,9 +5670,10 @@ impl App {
 
     /// Rejects the change `prompt` asked about, with the reason typed in it. One that has gone
     /// takes the question with it and leaves the words on the clipboard; one that something
-    /// covers meanwhile is shown first, and one whose text has changed since is to be looked
-    /// at again, the question still up with what was typed.
-    fn reject_with_reason(&mut self, asked: Version, mut prompt: Prompt) {
+    /// covers meanwhile is shown first, the question still up. The answer is for the change asked
+    /// about alone: one whose text has changed since is to be looked at with nothing over it,
+    /// so the question closes, and its words are in it when Reject asks again.
+    fn reject_with_reason(&mut self, asked: Version, prompt: Prompt) {
         self.drop_left_changes();
         if self.review.waiting() != Some(asked.number) {
             self.withdrawn_with(prompt.input.trim().to_string());
@@ -5629,7 +5685,15 @@ impl App {
                 None => self.show_waiting_change(),
                 Some(now) => {
                     self.refuse_answer();
-                    prompt.action = PromptAction::RejectProposal(now);
+                    if now != asked {
+                        let typed = prompt.input.trim().to_string();
+                        if !typed.is_empty() {
+                            self.view.reject_draft =
+                                self.review.asking().map(|asking| (asking, typed));
+                            self.say(CHANGE_MOVED_KEPT);
+                        }
+                        return;
+                    }
                 }
             }
             self.view.overlay = Overlay::Prompt(prompt);
@@ -5645,6 +5709,23 @@ impl App {
                 typed,
                 &format!("{WITHDRAWN}. What you typed is on the clipboard"),
             );
+        }
+    }
+
+    /// Gives back the words kept to reject a change that's no longer asked: each window's to
+    /// its own clipboard, as the change goes and not at a tick, which only one window gets. By
+    /// then another's question had taken them, or the same tab's next change
+    /// (codex-review on ada17e45f, 2).
+    fn retire_drafts(&mut self) {
+        let gone = |view: &View| {
+            (view.reject_draft.as_ref()).is_some_and(|(asking, _)| !self.review.still_asks(*asking))
+        };
+        for view in self.views_where(gone) {
+            self.with_view(view, |app| {
+                if let Some((_, words)) = app.view.reject_draft.take() {
+                    app.withdrawn_with(words);
+                }
+            });
         }
     }
 
@@ -5671,6 +5752,7 @@ impl App {
         if waited {
             self.next_change();
         }
+        self.retire_drafts();
         closed
     }
 
@@ -11589,36 +11671,39 @@ impl App {
     /// The question and the number of the dialog layout `view` drew last and hasn't shown
     /// yet, if it drew one: the server keeps it with the frame that carried it.
     pub(crate) fn dialog_drawn(&mut self, view: view::ViewId) -> Option<(u64, u64, u64)> {
-        self.with_view(view, |app| {
-            let mut drawn = app.view.dialog_drawn.borrow_mut();
-            let drawn = drawn.as_mut()?;
-            // A draw without the dialog, under a layer, carries none of it.
-            if !std::mem::take(&mut drawn.drawn_now) {
-                return None;
-            }
-            drawn
-                .drawn
-                .last()
-                .map(|(number, _, placement)| (drawn.question, *number, *placement))
-        })
+        self.with_view(view, |app| app.dialog_drawn_here())
+    }
+
+    fn dialog_drawn_here(&self) -> Option<(u64, u64, u64)> {
+        let mut drawn = self.view.dialog_drawn.borrow_mut();
+        let drawn = drawn.as_mut()?;
+        // A draw without the dialog, under a layer, carries none of it.
+        if !std::mem::take(&mut drawn.drawn_now) {
+            return None;
+        }
+        (drawn.drawn.last()).map(|(number, _, placement)| (drawn.question, *number, *placement))
     }
 
     /// What `view` drew of the dialog stands nowhere now, as after a resize: its keys and
     /// presses wait for the dialog drawn and shown again.
     pub(crate) fn forget_dialog_layouts(&mut self) {
-        if let Some(drawn) = self.view.dialog_drawn.get_mut() {
+        self.forget_dialog_here();
+    }
+
+    fn forget_dialog_here(&self) {
+        if let Some(drawn) = self.view.dialog_drawn.borrow_mut().as_mut() {
             drawn.forget();
         }
     }
 
     /// The number of this window's last draw.
-    pub(crate) fn draw_number(&mut self) -> u64 {
+    pub(crate) fn draw_number(&self) -> u64 {
         self.view.draws.borrow().number()
     }
 
     /// Whether this window's next draw is to make a frame though nothing in it differs
     /// (`refuse_answer`).
-    pub(crate) fn wants_frame(&mut self) -> bool {
+    pub(crate) fn wants_frame(&self) -> bool {
         self.view.wants_frame.get()
     }
 
@@ -11639,6 +11724,38 @@ impl App {
         });
     }
 
+    /// The window this process draws shows draw `number`, written to the terminal: the one
+    /// place that says so, for all a server's client says by acknowledging a frame. Its rows,
+    /// the dialog's buttons and the question asked are what presses and keys answer from now.
+    pub(crate) fn presented(&self, number: u64) {
+        let now = self.clock.now();
+        self.view.wants_frame.set(false);
+        let last = {
+            let mut draws = self.view.draws.borrow_mut();
+            draws.made(number, true);
+            draws.shown(number, now);
+            draws.number()
+        };
+        // What a later draw has of a question isn't on the screen yet.
+        if number != last {
+            return;
+        }
+        match self.dialog_drawn_here() {
+            Some((_, layout, _)) => self.dialog_shown_here(layout),
+            // Drawn without it, as under a layer: what the window showed of it is gone.
+            None => self.forget_dialog_here(),
+        }
+        let view = self.views.current;
+        if let Some(question) = self.question_drawn(view) {
+            self.question_shown(view, question);
+        }
+    }
+
+    /// The last draw, where this window hasn't shown it (`presented`).
+    pub(crate) fn unshown_draw(&self) -> Option<u64> {
+        self.view.draws.borrow().unshown()
+    }
+
     /// This window can't be seen from now: covered, behind, hidden or unfocused (#185). No row
     /// of it stands its time until it's seen again, and every row's starts again then.
     pub(crate) fn rows_unseen(&mut self) {
@@ -11657,6 +11774,10 @@ impl App {
     /// drawing, as a server's windows say (Codex's review of bde23a36, 4).
     pub(crate) fn timed_by_window(&mut self) {
         self.view.stamps_input = true;
+        #[cfg(test)]
+        {
+            self.shows_itself = false;
+        }
     }
 
     /// The window presented the last draw where the person sees it: the dialog placement it
@@ -11682,17 +11803,19 @@ impl App {
     /// `view`'s window has acknowledged a frame with the dialog layout numbered `number`:
     /// that's the one it shows, and keys and presses answer against it.
     pub(crate) fn dialog_shown(&mut self, view: view::ViewId, number: u64) {
-        self.with_view(view, |app| {
-            let mut drawn = app.view.dialog_drawn.borrow_mut();
-            if let Some(drawn) = drawn.as_mut()
-                && let Some(at) = drawn.drawn.iter().position(|(n, ..)| *n == number)
-            {
-                let (_, layout, placement) = drawn.drawn[at].clone();
-                drawn.shown_placement = Some(placement);
-                drawn.show(layout, app.clock.now());
-                drawn.drawn.drain(..=at);
-            }
-        });
+        self.with_view(view, |app| app.dialog_shown_here(number));
+    }
+
+    fn dialog_shown_here(&self, number: u64) {
+        let mut drawn = self.view.dialog_drawn.borrow_mut();
+        if let Some(drawn) = drawn.as_mut()
+            && let Some(at) = drawn.drawn.iter().position(|(n, ..)| *n == number)
+        {
+            let (_, layout, placement) = drawn.drawn[at].clone();
+            drawn.shown_placement = Some(placement);
+            drawn.show(layout, self.clock.now());
+            drawn.drawn.drain(..=at);
+        }
     }
 
     /// The pick as it's drawn and as Enter takes it: the one selected while it's shown, else
@@ -11738,16 +11861,11 @@ impl App {
             }
             let layout = (placed, pick);
             self.view.drew_dialog.set(Some(drawn.placement));
-            if self.shown_on_ack {
-                // Shown once the frame drawn with it is acknowledged; a few stay waiting,
-                // so a frame drawn after it, and on its way too, doesn't starve it.
-                drawn.drawn.push((number, layout, drawn.placement));
-                if drawn.drawn.len() > 8 {
-                    drawn.drawn.remove(0);
-                }
-            } else {
-                drawn.show(layout, self.clock.now());
-                drawn.shown_placement = Some(drawn.placement);
+            // Shown once the draw with it is on the screen; a few stay waiting, so a frame
+            // drawn after it, and on its way too, doesn't starve it.
+            drawn.drawn.push((number, layout, drawn.placement));
+            if drawn.drawn.len() > 8 {
+                drawn.drawn.remove(0);
             }
         }
         // Pressed too soon, a button dims until the dialog takes it.
@@ -24261,15 +24379,80 @@ impl App {
         ));
     }
 
-    /// Notes the hunks Review drew in this draw, for a press to go by once they're shown.
-    fn note_hunks_drawn(&self, review: &Review, record: Record) {
-        let Some(record) = record else {
+    /// Notes what of Review stands in view in the draw just done, for a press to go by once
+    /// it's shown: its hunks and its title's buttons on rows nothing covers, and the change it
+    /// is, where all its words are in view. With something over them, or a palette, a menu or
+    /// a question open, the window goes on having shown the change it did.
+    fn note_review_drawn(&self, grid: &Grid, record: &Recording) {
+        self.view.change_covered.set(false);
+        let Some(drawn) = self.view.review_drawn.take() else {
             return;
         };
-        (self.view.hunk_rows.borrow_mut()).note_with(record, review.hunks_drawn());
-        // And the change it is, where it's one: a press on Accept is for that one.
-        let change = self.change_in_front().map(|version| (0, version));
-        (self.view.change_drawn.borrow_mut()).note(record, change.into_iter().collect());
+        let Some(review) = self.review.as_ref() else {
+            return;
+        };
+        let spans = review.hunk_spans();
+        let covered = drawn.covered(grid, &[]);
+        // A proposed change has its own rule below, by version; a hunk on disk may have lost
+        // words under what covers it, so there blank ground counts too.
+        let hunks_covered = if review.is_proposal() {
+            covered.clone()
+        } else {
+            drawn.covered(grid, &spans)
+        };
+        // A hunk some of which is covered is shown only as the window had it whole before.
+        let mut hunks = review.hunks_drawn();
+        let mut unseen = Vec::new();
+        {
+            let mut rows = self.view.hunk_rows.borrow_mut();
+            let draws = record.draws();
+            let before: Vec<HunkSeen> = (rows.rows_before(&draws, draws.number()).into_iter())
+                .map(|(_, seen, _)| seen.clone())
+                .collect();
+            hunks.retain(|(y, seen, _)| {
+                let (from, to) = (spans.iter().copied())
+                    .find(|(from, _)| from == y)
+                    .unwrap_or((*y, *y));
+                let clear = !hunks_covered.iter().any(|row| (from..=to).contains(row));
+                let kept = clear || (!covered.contains(y) && before.contains(seen));
+                if !kept {
+                    unseen.push(*y);
+                }
+                kept
+            });
+            drop(draws);
+            rows.note_with(record, hunks);
+        }
+        self.view.hunks_covered.replace(unseen);
+        let front = self.change_in_front();
+        let title = (review.title_drawn().zip(front))
+            .filter(|((y, _), _)| !covered.contains(y))
+            .map(|((y, buttons), version)| (y, version, buttons));
+        (self.view.title_rows.borrow_mut()).note_with(record, title.into_iter().collect());
+        // The question about this very change is asked of what was seen: under it, it's still
+        // that change.
+        let asked = matches!(
+            &self.view.overlay,
+            Overlay::Prompt(prompt) if matches!(
+                prompt.action,
+                PromptAction::RejectProposal(asked) if Some(asked) == front
+            )
+        );
+        let mut change = self.view.change_drawn.borrow_mut();
+        // What's answered through one of these is for the change seen before it opened, whether
+        // or not it lies over the one there now.
+        let through = self.asking.is_some()
+            || matches!(
+                self.view.overlay,
+                Overlay::Palette(_) | Overlay::Prompt(_) | Overlay::Menu(_)
+            );
+        if asked || (covered.is_empty() && !through) {
+            let rows = front.map(|version| (0, version)).into_iter().collect();
+            change.note(record, rows);
+        } else {
+            change.note_kept(record);
+            self.view.change_covered.set(!through && front.is_some());
+        }
     }
 
     fn click_review(&mut self, x: u16, y: u16) {
@@ -24300,6 +24483,12 @@ impl App {
             self.refuse_answer();
             return;
         }
+        // The frame this goes by, and those painted since that it's yet to acknowledge.
+        let moved = {
+            let draws = self.view.draws.borrow();
+            self.view.hunk_rows.borrow_mut().moved(&draws, x, y)
+                || self.view.title_rows.borrow_mut().moved(&draws, x, y)
+        };
         let (button, row_shown) = {
             let draws = self.view.draws.borrow();
             let mut rows = self.view.hunk_rows.borrow_mut();
@@ -24307,18 +24496,61 @@ impl App {
                 .map(|(seen, button, since)| (seen.clone(), button, since));
             (button, rows.at(&draws, y).is_some())
         };
-        let decides = matches!(
-            hit,
-            Some(Hit::AcceptProposal | Hit::RejectProposal | Hit::Accept(_) | Hit::Reject(_))
-        );
+        // The title's, by the change it was drawn for.
+        let (title, title_shown) = {
+            let draws = self.view.draws.borrow();
+            let mut rows = self.view.title_rows.borrow_mut();
+            let button =
+                (rows.pressed(&draws, x, y)).map(|(version, button, _)| (*version, button));
+            (button, rows.at(&draws, y).is_some())
+        };
+        let decides = title.is_some()
+            || matches!(
+                hit,
+                Some(Hit::AcceptProposal | Hit::RejectProposal | Hit::Accept(_) | Hit::Reject(_))
+            );
         // Its text as this window showed it, too: a hunk dropped in another moves the rest.
         if placed.is_some() && answerable.is_none() && (decides || button.is_some()) {
             self.refuse_answer();
             return;
         }
+        // Nor may it be laid out as the other button by now, painted or not.
+        let other = matches!(
+            (title.map(|(_, button)| button), &hit),
+            (Some(HunkButton::Take), Some(Hit::RejectProposal))
+                | (Some(HunkButton::Drop), Some(Hit::AcceptProposal))
+        ) || matches!(
+            (button.as_ref().map(|(_, button, _)| *button), &hit),
+            (Some(HunkButton::Take), Some(Hit::Reject(_)))
+                | (Some(HunkButton::Drop), Some(Hit::Accept(_)))
+        );
+        let gone = (button.as_ref()).is_some_and(|(seen, ..)| review.hunk_now(seen).is_none());
+        if (moved || other) && !gone {
+            self.view.wants_frame.set(true);
+            self.say(MOVED);
+            return;
+        }
+        if title.is_some() || matches!(hit, Some(Hit::AcceptProposal | Hit::RejectProposal)) {
+            hit = match title {
+                Some((version, HunkButton::Take)) if Some(version) == answerable => {
+                    Some(Hit::AcceptProposal)
+                }
+                Some((version, HunkButton::Drop)) if Some(version) == answerable => {
+                    Some(Hit::RejectProposal)
+                }
+                // Beside the buttons the window showed there.
+                None if title_shown => return,
+                _ => {
+                    self.view.wants_frame.set(true);
+                    self.say(HUNK_CHANGED);
+                    return;
+                }
+            };
+        }
         if button.is_some() || matches!(hit, Some(Hit::Accept(_) | Hit::Reject(_))) {
             let why = match &button {
                 None if row_shown => return,
+                None if self.view.hunks_covered.borrow().contains(&y) => Some(CHANGE_COVERED),
                 None => Some(HUNK_CHANGED),
                 Some((seen, button, since)) => match review.hunk_now(seen) {
                     None => Some(HUNK_CHANGED),
@@ -24353,12 +24585,19 @@ impl App {
                 let Some(version) = answerable else {
                     return;
                 };
+                // Rejecting the last hunk left rejects the change.
+                if matches!(on, Hit::Reject(_))
+                    && review.diff.hunks.len() == 1
+                    && self.asks_with_kept_words()
+                {
+                    return;
+                }
                 let decided = match (on, self.review.as_mut()) {
                     (Hit::AcceptProposal, _) => true,
                     (Hit::Accept(hunk), Some(review)) => review.keep_proposed(hunk),
                     (Hit::Reject(hunk), Some(review)) => review.drop_proposed(hunk),
                     _ => {
-                        self.ask(REJECT_ASK, PromptAction::RejectProposal(version));
+                        self.ask_why(version);
                         false
                     }
                 };
@@ -28652,9 +28891,9 @@ impl App {
         if crate::server::state_harness::draw(self, grid) {
             return;
         }
-        // This draw's number, for the rows it draws: shown now in a window this process
-        // draws, and once its frame is acknowledged in a server's.
-        let record = Recording::begin(&self.view.draws, self.shown_on_ack, self.clock.now());
+        // This draw's number, for the rows it draws: shown once it was written to the terminal
+        // in a window this process draws, and once its frame is acknowledged in a server's.
+        let record = Recording::begin(&self.view.draws);
         grid.with_cells(self.view.measure.in_cells(), |grid| {
             self.draw_all(grid, Some(&record));
         });
@@ -28664,6 +28903,19 @@ impl App {
         {
             self.view.consent_shown.borrow_mut().check(&record, grid);
             self.view.ask_shown.borrow_mut().check(&record, grid);
+            self.note_review_drawn(grid, &record);
+        }
+        #[cfg(test)]
+        self.show_itself();
+    }
+
+    /// A test's App stands in no window: what it draws is on its screen at once, said by the
+    /// call a window makes once it has written the draw.
+    #[cfg(test)]
+    pub(crate) fn show_itself(&self) {
+        let number = self.view.draws.borrow().number();
+        if self.shows_itself && !self.client_windows {
+            self.presented(number);
         }
     }
 
@@ -28837,10 +29089,12 @@ impl App {
             // on the frame, so the sheet's own edge is what's between them.
             review.suggested.replace(self.suggestions());
             review.draw(grid, area, self.view.hover, theme, &comments);
-            self.note_hunks_drawn(review, record);
             self.draw_sheet_edges(grid);
             self.draw_status(grid);
             self.draw_pane_actions(grid);
+            if record.is_some() {
+                (self.view.review_drawn).replace(Some(ReviewDrawn::of(grid, area)));
+            }
             self.draw_above(grid, record);
             return;
         }
@@ -30240,7 +30494,9 @@ impl App {
             grid.caret = None;
             grid.cursor = None;
             self.draw_confirm(grid, confirm, record);
-            self.saw_question();
+            if let Some(record) = record {
+                self.drew_question(record);
+            }
         }
     }
 
@@ -32935,7 +33191,14 @@ impl App {
             .map(|d| self.landing_said(&d));
         self.view.status_browser.set(None);
         // Why an answer was refused comes before what the browser says.
-        let refused = [CHANGE_NEWER, CHANGE_MOVED, CHANGE_NOT_SEEN].contains(&message.as_str());
+        let refused = [
+            CHANGE_NEWER,
+            CHANGE_MOVED,
+            CHANGE_NOT_SEEN,
+            CHANGE_COVERED,
+            CHANGE_MOVED_KEPT,
+        ]
+        .contains(&message.as_str());
         let browser = self
             .browser_status()
             .filter(|_| landing.is_none() && self.neovim_line.is_empty() && !refused);
@@ -41188,6 +41451,70 @@ chmod +x terminal-browser"#,
         let (x, y) = find(&grid, "Not Now");
         app.handle(mouse(MouseKind::Left, x, y));
         assert!(!screen(&app).text().contains("Install Java"), "asked once");
+    }
+
+    /// Keep stages only what stood in view: with the corner card over the end of a hunk, an edit
+    /// under it that comes from the disk isn't staged by its Keep, whose heading is clear, and
+    /// a hunk that didn't change still is (codex-review on b5b3bd992, 4).
+    #[test]
+    fn keep_stages_no_edit_that_came_under_a_card() {
+        for edited in [false, true] {
+            let (dir, mut app) = java_project();
+            let root = dir.path().to_path_buf();
+            git(&root, &["init", "-q"]);
+            git(&root, &["config", "user.name", "t"]);
+            git(&root, &["config", "user.email", "t@t"]);
+            git(&root, &["add", "Main.java"]);
+            git(&root, &["commit", "-qm", "one"]);
+            let mut lines: Vec<String> = (0..60).map(|n| format!("line {n};")).collect();
+            let write = |lines: &[String]| {
+                fs::write(root.join("Main.java"), lines.join("\n") + "\n").unwrap();
+            };
+            write(&lines);
+            let mut review = app.new_review(root.clone());
+            review.refresh();
+            app.show_review(review);
+            // The hunk is seen whole, then the card saying agents stop at logout comes.
+            screen(&app);
+            app.linger = Linger::Offered;
+            let card = app.linger_area();
+            let grid = screen(&app);
+            let row = grid.row_text(card.y + 1);
+            let (before, rest) = row.split_once("line ").unwrap_or_else(|| panic!("{row}"));
+            let under: usize = rest.split(';').next().unwrap().parse().unwrap();
+            let from = before.chars().count();
+            if edited {
+                let reach = usize::from(card.x) + 2 - from;
+                lines[under] = format!("{:reach$}unseen();", format!("line {under};"));
+                write(&lines);
+                app.review.as_mut().unwrap().refresh();
+                let now = screen(&app);
+                assert!(!now.text().contains("unseen"), "{}", now.text());
+                assert_eq!(now.row_text(card.y + 1), row, "nothing of it shows");
+            }
+            let keep = find(&grid, "[Keep]");
+            assert!(keep.1 < card.y, "its heading is clear of the card");
+            app.handle(mouse(MouseKind::Left, keep.0 + 1, keep.1));
+            let staged = || {
+                let out = std::process::Command::new("git")
+                    .arg("-C")
+                    .arg(&root)
+                    .args(["diff", "--cached"])
+                    .output()
+                    .unwrap();
+                String::from_utf8(out.stdout).unwrap()
+            };
+            if !edited {
+                assert!(staged().contains("line 3;"), "{}", app.message.borrow());
+                continue;
+            }
+            assert_eq!(staged(), "", "staged unseen");
+            assert_eq!(*app.message.borrow(), CHANGE_COVERED);
+            app.linger = Linger::Settled;
+            screen(&app);
+            app.handle(mouse(MouseKind::Left, keep.0 + 1, keep.1));
+            assert!(staged().contains("unseen();"), "{}", app.message.borrow());
+        }
     }
 
     #[test]

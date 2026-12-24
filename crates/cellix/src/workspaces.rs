@@ -213,6 +213,11 @@ pub struct Workspaces {
     /// This window's draws, and the layer's rows as each showed them: a press on a row acts on
     /// the row the person saw there (`crate::rows_shown`, claude-5 for 0.39.2).
     layer_draws: std::cell::RefCell<crate::rows_shown::Draws>,
+    /// The layer's draw presented while input waited, as `Space::hold` keeps a workspace's.
+    layer_held: Option<u64>,
+    /// The workspace in front, by its folder, on the screen since a write whose acknowledgement
+    /// is held: its rows are seen from when that goes (`acknowledge_held`).
+    seen_held: Option<PathBuf>,
     /// Where each lead's chevron was last drawn in the agents layout's list, with its
     /// workspace's place and its row's id.
     folds: std::cell::RefCell<Vec<(Rect, usize, String)>>,
@@ -282,6 +287,14 @@ impl LayoutRow {
     }
 }
 
+/// What the screen just written shows (`Workspaces::presented_frame`): the layer's draw, and
+/// the frame, or a local one's draw, of the workspace in front, as (workspace, number).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Presented {
+    pub(crate) layer: u64,
+    pub(crate) workspace: Option<(usize, u64)>,
+}
+
 impl Workspaces {
     /// The screen just written is on the terminal: the workspace in front, if nothing covers
     /// it, shows its state window's question (`Space::presented_state`).
@@ -316,6 +329,8 @@ impl Workspaces {
             agents_look: Instant::now(),
             layer: None,
             layer_draws: std::cell::RefCell::default(),
+            layer_held: None,
+            seen_held: None,
             folds: std::cell::RefCell::default(),
             layer_rows: std::cell::RefCell::default(),
             answer_drawn: std::cell::RefCell::default(),
@@ -524,18 +539,47 @@ impl Workspaces {
     /// acknowledges the frames it shows.
     #[cfg(test)]
     pub fn presented(&mut self) {
-        if let Some(frame) = self.presented_frame() {
-            self.acknowledge(frame);
-        }
+        let frame = self.presented_frame();
+        self.acknowledge(frame);
         self.no_input_waiting();
     }
 
-    /// The frame of the workspace in front that the screen just written shows, as (workspace,
-    /// frame): none where a layer covers it, whose frames show nothing till it's put away and
-    /// the workspace written again (Codex's final recheck, 4).
-    pub fn presented_frame(&mut self) -> Option<(usize, u64)> {
+    /// The screen just drawn was written to the terminal, and a local workspace and the layer
+    /// say it's shown: what `presented` does, for a test that only looks.
+    #[cfg(test)]
+    pub(crate) fn written(&self) {
+        let now = self.press_clock().0;
+        let mut layer = self.layer_draws.borrow_mut();
+        let number = layer.number();
+        layer.shown(number, now);
+        drop(layer);
+        if let Some(app) = self.space().as_local() {
+            app.presented(app.draw_number());
+        }
+    }
+
+    /// A scroll is moving over the workspace in front, so its rows stand neither where they
+    /// were nor where they were last drawn: of a local one, none is seen till it's presented
+    /// whole (`presented_frame`). A remote one's server isn't told: that would cost it a whole
+    /// frame a scroll.
+    pub(crate) fn scrolling_over(&mut self) {
+        if let Some(app) = self.space_mut().as_local_mut() {
+            app.rows_unseen();
+        }
+    }
+
+    /// What the screen just written shows, to acknowledge: the layer's draw, and the frame of
+    /// the workspace in front, as (workspace, frame). None of a remote one where a layer covers
+    /// it, whose frames show nothing till it's put away and the workspace written again
+    /// (Codex's final recheck, 4); a local one's draw then has nothing of it, and is shown so.
+    pub fn presented_frame(&mut self) -> Presented {
         self.present_answer_buttons();
-        self.show_seen(true);
+        // What can't be seen can't be from now; what can is only once every key that was
+        // waiting has been taken. A press on the workspace shown before was taken by the one
+        // switched to, whose own earlier frame had a button there (codex-review on
+        // ada17e45f, 7).
+        self.show_seen(false);
+        self.seen_held = Some(self.space().root().to_path_buf());
         // A dialog stands seen only on the workspace the screen shows, uncovered, with the
         // terminal in front: the others' time starts again once they're shown (Codex's
         // recheck of 0163907a; review of bde23a36, 1).
@@ -546,12 +590,17 @@ impl Workspaces {
                 workspace.space.unseen();
             }
         }
-        let active = front?;
+        let (active, layer) = (self.active, self.layer_draws.borrow().number());
+        let under = self.layer.is_some() && !self.choosing && self.space().as_local().is_some();
         let space = self.space_mut();
         if seen.is_some() {
             space.shown_now();
         }
-        space.take_unacked().map(|seq| (active, seq))
+        let workspace = (front.is_some() || under)
+            .then(|| space.take_unacked())
+            .flatten()
+            .map(|seq| (active, seq));
+        Presented { layer, workspace }
     }
 
     /// The input about to be dispatched was read from the system at `at`, or, with none,
@@ -616,10 +665,40 @@ impl Workspaces {
         self.answer_buttons.clear();
     }
 
-    /// Acknowledges a frame `presented_frame` gave.
-    pub fn acknowledge(&mut self, (index, seq): (usize, u64)) {
-        if let Some(workspace) = self.list.get_mut(index) {
-            workspace.space.acknowledge(seq);
+    /// Acknowledges what `presented_frame` gave: from now it's what presses and keys answer.
+    #[cfg(test)]
+    pub fn acknowledge(&mut self, shown: Presented) {
+        self.hold(shown);
+        self.acknowledge_held();
+    }
+
+    /// Keeps what `presented_frame` gave till every key that was waiting has been taken
+    /// (`acknowledge_held`): they were pressed on the screen before it, and one look at the
+    /// input may end with more to read (codex-review on 91b07d51c, 3). Each workspace keeps its
+    /// own, so a repaint of the window's, with no new frame of a workspace, or of another's,
+    /// takes nothing from it: a server that never hears of its frames sends no more
+    /// (codex-review on b5b3bd992, 3).
+    pub fn hold(&mut self, shown: Presented) {
+        self.layer_held = self.layer_held.max(Some(shown.layer));
+        if let Some((index, seq)) = shown.workspace
+            && let Some(workspace) = self.list.get_mut(index)
+        {
+            workspace.space.hold(seq);
+        }
+    }
+
+    /// Acknowledges all that's held: nothing that was waiting is left.
+    pub fn acknowledge_held(&mut self) {
+        // Not one switched to since, which no write has shown.
+        if (self.seen_held.take()).is_some_and(|root| self.space().root() == root) {
+            self.show_seen(true);
+        }
+        if let Some(layer) = self.layer_held.take() {
+            let now = self.press_clock().0;
+            self.layer_draws.borrow_mut().shown(layer, now);
+        }
+        for workspace in &mut self.list {
+            workspace.space.acknowledge_held();
         }
     }
 
@@ -1671,9 +1750,8 @@ impl Workspaces {
     }
 
     fn draw_terminal(&self, grid: &mut Grid) {
-        // Each draw is shown as it's written: one without the layer takes its rows away.
-        let now = self.press_clock().0;
-        let record = crate::rows_shown::Recording::begin(&self.layer_draws, false, now);
+        // One without the layer takes its rows away, once it's on the screen.
+        let record = crate::rows_shown::Recording::begin(&self.layer_draws);
         if self.choosing {
             grid.with_cells(self.measure().in_cells(), |grid| self.draw_choice(grid));
             return;
@@ -1730,7 +1808,11 @@ impl Workspaces {
                 self.draw_new_tip(grid, self.size.1.saturating_sub(1));
                 return;
             }
-            self.draw_new_tip(grid, self.size.1.saturating_sub(1));
+            // On a shared bar the tip is drawn once that's raised: raised with it, its top stood
+            // on the page's last row.
+            if !self.one_bar() {
+                self.draw_new_tip(grid, self.size.1.saturating_sub(1));
+            }
             let raise = |grid: &mut Grid, (from, to): (usize, usize)| {
                 use cellix_render::Paint;
                 let to = to.min(grid.paint.len());
@@ -1757,6 +1839,7 @@ impl Workspaces {
                 // The status bar's own words are in the row too, and stand level with the
                 // workspaces' beside them.
                 raise(grid, self.space().status_paint());
+                self.draw_new_tip(grid, self.size.1.saturating_sub(1));
             }
         }
     }
@@ -2032,7 +2115,10 @@ impl Workspaces {
     }
 
     /// The tip over the button that opens a workspace, while the pointer is on it. Drawn
-    /// after the bar, and over it.
+    /// after the bar, and over it: on the status bar's row, or, where the workspaces share
+    /// that, beside the button in it. The row over a shared bar is the page's, and its
+    /// workspace, a server's too, can't know of a tip drawn here: an edit under it counted as
+    /// shown (codex-review on ada17e45f, 4).
     fn draw_new_tip(&self, grid: &mut Grid, y: u16) {
         let theme = self.theme();
         let (start, end) = self.new_button();
@@ -2049,30 +2135,34 @@ impl Workspaces {
             ..Font::default()
         };
         let wide = self.measure().width(NEW_WORKSPACE_TIP, font) + 2.0;
-        let left = start.min(f32::from(self.size.0) - wide - 1.0).max(0.0);
+        let shared = self.one_bar();
+        let from = if shared { end + BETWEEN } else { start };
+        let left = from.min(f32::from(self.size.0) - wide - 1.0).max(0.0);
         // The row above the bar: a tip covers a row whole, never part of one. On a row with
         // room it's as tall as its words' ink and `LINE_AIR` over and under it make it
         // (`measures::tip_box`), at the top of its row with its words, so its shadow ends
         // inside the row, as the app's tips over the bar stand.
         let roomy = crate::measures::roomy(self.measure().as_ref());
+        let y = if shared { y + 1 } else { y };
         let row = f32::from(y) - 1.0;
         let tip = crate::measures::tip_box(self.measure().as_ref(), TIP_SIZE);
         let pixels = self.measure().cell_pixels().map(|(_, row)| row as f32);
         let painted = grid.painted_so_far();
         let top = match (tip, pixels) {
             (Some((_, tall)), Some(pixels)) => {
-                // Where the foot is one row, the row it's on is a sheet's, with the sheets' line
-                // at its foot: it's no taller than keeps it `LINE_AIR` over that line.
-                let measure = self.measure();
-                let line = crate::measures::line_pixels(measure.as_ref());
-                let room = pixels - line - crate::measures::LINE_AIR;
-                let tall = if self.one_bar() { tall.min(room) } else { tall };
-                let mut bounds = Bounds::cells(left, row, wide, 0.0);
+                // In a shared bar it's in the row's middle, level with the words beside it.
+                let tall = tall.min(pixels);
+                let over = if shared {
+                    ((pixels - tall) / 2.0).round() / pixels
+                } else {
+                    0.0
+                };
+                let mut bounds = Bounds::cells(left, row + over, wide, 0.0);
                 let unit = cellix_render::UNIT as f32;
                 bounds.h = (tall * unit / pixels).round() as i32;
                 grid.exact_popup(bounds, CHIP_RADIUS, theme.popup, theme.popup_border);
                 // Its words in its middle.
-                row - ((pixels - tall) / 2.0).round() / pixels
+                row + over - ((pixels - tall) / 2.0).round() / pixels
             }
             _ => {
                 let inset = crate::app::TIP_INSET;
@@ -2082,8 +2172,13 @@ impl Workspaces {
             }
         };
         // Kept to the rows over the bar: see the tips the app draws there. Raised, it's kept
-        // to its own row: the row over that one may not be drawn where this one is.
-        let first = if roomy { y.saturating_sub(1) } else { 0 };
+        // to its own row: the row over that one may not be drawn where this one is. On a shared
+        // bar its shadow too stays off the page.
+        let first = if roomy || shared {
+            y.saturating_sub(1)
+        } else {
+            0
+        };
         grid.keep_to_rows(painted, first, y);
         let colour = (theme.popup_dim, false);
         grid.text_run(
@@ -3304,9 +3399,8 @@ mod tests {
     /// The screen drawn and presented, as the terminal does.
     fn presented(spaces: &mut Workspaces) {
         screen(spaces);
-        if let Some(frame) = spaces.presented_frame() {
-            spaces.acknowledge(frame);
-        }
+        let frame = spaces.presented_frame();
+        spaces.acknowledge(frame);
     }
 
     /// Only the workspace the person sees gives its rows time: the one in front, under no
@@ -3386,6 +3480,7 @@ mod tests {
         let (width, height) = spaces.size();
         let mut grid = Grid::new(width, height, spaces.app().background());
         spaces.draw(&mut grid);
+        spaces.written();
         grid
     }
 
@@ -4016,6 +4111,57 @@ mod tests {
                 tile, bell,
                 "{wide} columns: the tile and the bell's chip, in units"
             );
+        }
+    }
+
+    /// Where the workspaces share the status bar's row, the tip over the button that opens one
+    /// stays in that row: over it is the page, whose last row, an edit in it too, would count as
+    /// shown under a tip its workspace never drew (codex-review on ada17e45f, 4).
+    #[test]
+    fn the_new_workspace_tip_covers_nothing_of_the_page() {
+        use cellix_render::{FontMeasure, Paint};
+        let measures: [Rc<dyn Measure>; 2] = [
+            Rc::new(FontMeasure::new(10, 20)),
+            Rc::new(FontMeasure::new(17, 54).with_type_row(36)),
+        ];
+        for measure in measures {
+            let (_dir, first, second) = projects();
+            let mut spaces = spaces();
+            spaces.open(first);
+            spaces.open(second);
+            for workspace in &mut spaces.list {
+                workspace.space.set_measure(measure.clone());
+            }
+            spaces.handle(Event::Resize(160, 30));
+            assert!(spaces.one_bar());
+            let page = |grid: &Grid| -> Vec<String> {
+                (0..29)
+                    .map(|row| {
+                        let paint: Vec<_> = grid.paint_on_row(row).collect();
+                        format!("{} {paint:?}", grid.row_text(row))
+                    })
+                    .collect()
+            };
+            let before = page(&screen(&spaces));
+            let (start, _) = spaces.new_button();
+            spaces.handle(Event::Mouse(MouseEvent {
+                kind: MouseKind::Move,
+                x: start as u16 + 1,
+                y: 29,
+                fine_x: start + 1.5,
+                fine_y: 29.5,
+                mods: Mods::default(),
+            }));
+            let grid = screen(&spaces);
+            let of_tip = |p: &Paint| match p {
+                Paint::Panel { shadow, .. } => *shadow,
+                Paint::Text { text, .. } => text == NEW_WORKSPACE_TIP,
+                _ => false,
+            };
+            assert_eq!(grid.paint_on_row(29).filter(|p| of_tip(p)).count(), 2);
+            for (row, (now, before)) in page(&grid).iter().zip(&before).enumerate() {
+                assert_eq!(now, before, "on row {row}");
+            }
         }
     }
 
@@ -5863,6 +6009,58 @@ mod tests {
         (dir, root, spaces, core)
     }
 
+    /// A frame presented while input waits stays to be acknowledged, though the window draws
+    /// itself again with no new one, or another workspace's: with three it's heard nothing of,
+    /// a server sends no more, and the window stood still for good (codex-review on b5b3bd992,
+    /// 3).
+    #[test]
+    fn a_held_frame_is_acknowledged_whatever_is_drawn_after_it() {
+        for behind in [false, true] {
+            let (dir, _root, mut spaces, core) = remote_with_an_edit();
+            let draw = |spaces: &mut Workspaces| {
+                spaces.poll();
+                let (width, height) = spaces.size();
+                let mut grid = Grid::new(width, height, spaces.space().background());
+                spaces.draw(&mut grid);
+                grid.text()
+            };
+            let comes = |spaces: &mut Workspaces, words: &str, tries: usize| {
+                (0..tries).any(|_| {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    draw(spaces).contains(words)
+                })
+            };
+            // Three taken in together, and the third presented with input waiting.
+            for words in ["first said", "second said", "third said"] {
+                core.borrow_mut().app_mut().say(words);
+                assert!(comes(&mut spaces, words, 400), "{words}");
+            }
+            let shown = spaces.presented_frame();
+            assert!(shown.workspace.is_some());
+            spaces.hold(shown);
+            // Then the window's own repaint, or another workspace's frame.
+            if behind {
+                let other = dunce::canonicalize(dir.path()).unwrap().join("other");
+                fs::create_dir(&other).unwrap();
+                let other = spaces.open(other);
+                spaces.switch(other);
+                for _ in 0..20 {
+                    draw(&mut spaces);
+                }
+            }
+            let again = spaces.presented_frame();
+            assert_eq!(again.workspace.is_some(), behind);
+            spaces.hold(again);
+            if behind {
+                spaces.switch(0);
+            }
+            core.borrow_mut().app_mut().say("fourth said");
+            assert!(!comes(&mut spaces, "fourth said", 60), "three are out");
+            spaces.acknowledge_held();
+            assert!(comes(&mut spaces, "fourth said", 400), "behind {behind}");
+        }
+    }
+
     /// Polls a while, drawing and presenting as the terminal does.
     fn present_a_while(spaces: &mut Workspaces) {
         for _ in 0..20 {
@@ -5993,9 +6191,8 @@ mod tests {
         let mut grid = Grid::new(width, height, spaces.space().background());
         spaces.draw(&mut grid);
         // Presented as the real loop does, with input waiting all the while.
-        if let Some(frame) = spaces.presented_frame() {
-            spaces.acknowledge(frame);
-        }
+        let frame = spaces.presented_frame();
+        spaces.acknowledge(frame);
         std::thread::sleep(std::time::Duration::from_millis(350));
         spaces.poll();
         spaces.reading(Some(Instant::now()));
@@ -6389,6 +6586,30 @@ mod tests {
             spaces.find(&gamma).is_some(),
             "and not the one that moved under it"
         );
+    }
+
+    /// A layer drawn and not written, as under a scroll, shows nobody its rows: a press goes by
+    /// the ones on the screen, till the new ones are written (codex-review on d84ae682a).
+    #[test]
+    fn a_layer_that_was_drawn_and_never_written_takes_no_press_for_its_new_rows() {
+        let (_dir, mut spaces, [alpha, beta, gamma]) = three_open();
+        let beta_stop = stops(&spaces)[1];
+        spaces.stop_from_layer(0);
+        let (width, height) = spaces.size();
+        let mut grid = Grid::new(width, height, spaces.app().background());
+        spaces.draw(&mut grid);
+        click(&mut spaces, MouseKind::Left, beta_stop);
+        click(&mut spaces, MouseKind::Up, beta_stop);
+        assert!(spaces.find(&alpha).is_none());
+        assert!(spaces.find(&beta).is_some() && spaces.find(&gamma).is_some());
+        assert_eq!(spaces.app().message_for_test(), crate::above::CHANGED);
+        spaces.draw(&mut grid);
+        spaces.presented();
+        let first = stops(&spaces)[0];
+        click(&mut spaces, MouseKind::Left, first);
+        click(&mut spaces, MouseKind::Up, first);
+        assert!(spaces.find(&beta).is_none(), "written, its Stop takes it");
+        assert!(spaces.find(&gamma).is_some());
     }
 
     /// A card's Stop acts on what Stop would end there as the card was drawn, each session by
@@ -7377,9 +7598,8 @@ mod tests {
         let (row, allow, deny) = hovered_ask(&mut spaces, index);
         let grid = screen(&spaces);
         // Presented with input still waiting: it isn't seen yet, however long it stands.
-        if let Some(frame) = spaces.presented_frame() {
-            spaces.acknowledge(frame);
-        }
+        let frame = spaces.presented_frame();
+        spaces.acknowledge(frame);
         clock.advance(std::time::Duration::from_secs(1));
         let line = grid.row_text(row.y);
         assert!(

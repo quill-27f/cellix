@@ -811,9 +811,10 @@ fn an_acp_cards_allow_drawn_before_an_update_answers_nothing() {
 }
 
 /// codex-106's case for 0.39.2, on an ACP agent's card: shown and stood, then laid out at
-/// another width before a frame of that is shown. A press where the window showed Deny is
-/// Deny, though the new layout has Always Allow or Allow there, and the file stays as it was
-/// (claude-5, a).
+/// another width before a frame of that is acknowledged. That frame may be on the screen, with
+/// Always Allow or Allow where Deny was: a press there is neither's, and says it moved
+/// (codex-review on b5b3bd992, 1; it was Deny's, by claude-5, a). Shown, Deny is where it
+/// stands now, and the file stays as it was.
 #[test]
 #[cfg(unix)]
 fn an_acp_card_takes_the_button_the_shown_frame_had_under_the_pointer() {
@@ -825,7 +826,7 @@ fn an_acp_card_takes_the_button_the_shown_frame_had_under_the_pointer() {
     send(&mut app, "please edit the notes");
     until_shown(&mut app, "Fake ACP asks to edit a file");
     // Drawn as a server's window draws from here: shown once acknowledged.
-    app.shown_on_ack = true;
+    app.client_windows = true;
     let shown = screen(&app);
     let number = app.draw_number();
     app.draw_made(number, true);
@@ -852,24 +853,24 @@ fn an_acp_card_takes_the_button_the_shown_frame_had_under_the_pointer() {
     let other = other.unwrap_or_else(|| panic!("no width puts another button where Deny was"));
     press(&mut app, deny.0 + 1, deny.1);
     settle(&mut app);
+    assert!(app.acp_ask_for_test(index).1, "{other} or Deny took it");
+    assert_eq!(*app.message.borrow(), super::MOVED, "{other}");
+    let shown = screen(&app);
+    let number = app.draw_number();
+    app.draw_made(number, true);
+    app.draw_shown(app.views.current, number);
+    clock.advance(super::DIALOG_ARM);
+    let deny = place_of(&shown, "[Deny]");
+    press(&mut app, deny.0 + 1, deny.1);
+    settle(&mut app);
     until(&mut app, "the answer", |app| !app.acp_ask_for_test(index).1);
     settle(&mut app);
     assert_eq!(notes(), "remember the milk\n", "{other} took it");
 }
 
-/// An ACP agent's card whose words the consent card covers grants nothing, though its own
-/// buttons show below it: the person never saw all it asks. The press says how to see it
-/// (codex-106 and claude-1, for 0.39.2).
-#[test]
+/// A card asking to start another agent comes, over whatever the window shows.
 #[cfg(unix)]
-fn an_acp_card_under_the_consent_card_grants_nothing() {
-    let (dir, mut app) = project();
-    let clock = app.stop_clock();
-    app.arm_dialogs();
-    let index = start(&mut app);
-    let notes = || fs::read_to_string(dir.path().join("notes.txt")).unwrap();
-    send(&mut app, "please edit the notes");
-    until_shown(&mut app, "Fake ACP asks to edit a file");
+fn asks_to_start_another(app: &mut App, dir: &TempDir) {
     // A card asking to start another, as the folder's broker tells its windows of one.
     app.team.remote = true;
     let start = crate::team_core::Start {
@@ -896,7 +897,11 @@ fn an_acp_card_under_the_consent_card_grants_nothing() {
         caller: None,
         start: serde_json::to_value(&start).unwrap(),
     });
-    // A height at which the consent card stands over the ACP card's words, its buttons below.
+}
+
+/// The height, left set, at which that card stands over the ACP card's words, its buttons below.
+#[cfg(unix)]
+fn height_under_the_consent_card(app: &mut App) -> u16 {
     let w = app.size().0;
     let covered = |grid: &Grid| {
         let text = grid.text();
@@ -906,12 +911,135 @@ fn an_acp_card_under_the_consent_card_grants_nothing() {
     };
     let h = (8..60).find(|h| {
         app.handle(Event::Resize(w, *h));
-        covered(&screen(&app))
+        covered(&screen(app))
     });
-    let h = h.unwrap_or_else(|| {
-        panic!("no height puts the consent card over the ACP card's words alone")
-    });
-    app.shown_on_ack = true;
+    h.unwrap_or_else(|| panic!("no height puts the consent card over the ACP card's words alone"))
+}
+
+/// A grant needs every frame that may be on the screen to show the card whole: with another
+/// card painted over its words, or a tip over its heading alone, and that frame not yet
+/// acknowledged, its Allow, still clear, grants nothing and says how to see the card, as it
+/// does once the frame is acknowledged (codex-review on ada17e45f, 3).
+#[test]
+#[cfg(unix)]
+fn a_card_covered_since_it_was_acknowledged_grants_nothing() {
+    const TITLE: &str = "Fake ACP asks to edit a file";
+    let asking = || {
+        let (dir, mut app) = project();
+        let index = start(&mut app);
+        send(&mut app, "please edit the notes");
+        until_shown(&mut app, TITLE);
+        (dir, app, index)
+    };
+    // Every height at which it's covered with Allow clear, and where the pointer is for a tip.
+    let covered = |grid: &Grid| {
+        let text = grid.text();
+        !text.contains(TITLE) && text.contains("[Allow]")
+    };
+    let mut places = Vec::new();
+    let (dir, mut app, _) = asking();
+    let w = app.size().0;
+    for h in 8..36 {
+        app.handle(Event::Resize(w, h));
+        let Some(dock) = app.dock_area() else {
+            continue;
+        };
+        if !screen(&app).text().contains(TITLE) {
+            continue;
+        }
+        let spots = (dock.x..dock.right()).step_by(3).map(|x| (x, dock.y));
+        let spot = spots.into_iter().find(|spot| {
+            app.view.hover = Some(*spot);
+            covered(&screen(&app))
+        });
+        app.view.hover = None;
+        places.extend(spot.map(|spot| (h, Some(spot))));
+    }
+    assert!(
+        !places.is_empty(),
+        "no tab's tip stands over the card's title"
+    );
+    asks_to_start_another(&mut app, &dir);
+    for h in 8..36 {
+        app.handle(Event::Resize(w, h));
+        if covered(&screen(&app)) {
+            places.push((h, None));
+        }
+    }
+    let mut hidden = (0, 0);
+    for (h, spot) in places {
+        let (dir, mut app, index) = asking();
+        let clock = app.stop_clock();
+        app.arm_dialogs();
+        app.handle(Event::Resize(w, h));
+        app.client_windows = true;
+        let frame = |app: &mut App, shown: bool| {
+            let grid = screen(app);
+            let number = app.draw_number();
+            app.draw_made(number, true);
+            if shown {
+                app.draw_shown(app.views.current, number);
+                clock.advance(super::DIALOG_ARM);
+            }
+            grid
+        };
+        // Read, lit, and stood.
+        frame(&mut app, true);
+        frame(&mut app, true);
+        let grid = frame(&mut app, true);
+        if !grid.text().contains(TITLE) {
+            continue;
+        }
+        let allow = place_of(&grid, "[Allow]");
+        match spot {
+            Some(_) => app.view.hover = spot,
+            None => asks_to_start_another(&mut app, &dir),
+        }
+        let over = frame(&mut app, false);
+        if place_of(&over, "[Allow]") != allow {
+            continue;
+        }
+        press(&mut app, allow.0 + 1, allow.1);
+        settle(&mut app);
+        let at = format!("{h} rows, {spot:?}");
+        assert!(app.acp_ask_for_test(index).1, "{at}: granted");
+        let notes = fs::read_to_string(dir.path().join("notes.txt")).unwrap();
+        assert_eq!(notes, "remember the milk\n", "{at}");
+        // Where what's over it touches the button too, that has changed; at a height that shows
+        // too few of its rows, it isn't read.
+        let said = app.message.borrow().clone();
+        if said == super::team::CARD_HIDDEN {
+            *(if spot.is_some() {
+                &mut hidden.0
+            } else {
+                &mut hidden.1
+            }) += 1;
+        } else if spot.is_none() && said == super::team::CARD_CHANGED {
+            // The consent card's own Allow stands there: the press was that card's, which the
+            // window hadn't shown.
+        } else if !said.contains("left before allowing") {
+            assert_eq!(said, super::MOVED, "{at}");
+        }
+    }
+    assert!(hidden.0 > 0 && hidden.1 > 0, "with Allow whole: {hidden:?}");
+}
+
+/// An ACP agent's card whose words the consent card covers grants nothing, though its own
+/// buttons show below it: the person never saw all it asks. The press says how to see it
+/// (codex-106 and claude-1, for 0.39.2).
+#[test]
+#[cfg(unix)]
+fn an_acp_card_under_the_consent_card_grants_nothing() {
+    let (dir, mut app) = project();
+    let clock = app.stop_clock();
+    app.arm_dialogs();
+    let index = start(&mut app);
+    let notes = || fs::read_to_string(dir.path().join("notes.txt")).unwrap();
+    send(&mut app, "please edit the notes");
+    until_shown(&mut app, "Fake ACP asks to edit a file");
+    asks_to_start_another(&mut app, &dir);
+    let h = height_under_the_consent_card(&mut app);
+    app.client_windows = true;
     let grid = screen(&app);
     let number = app.draw_number();
     app.draw_made(number, true);

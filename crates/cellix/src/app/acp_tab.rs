@@ -2277,6 +2277,7 @@ impl App {
                         self.say(super::team::CARD_CHANGED);
                     }
                     CardPress::JustMoved => self.say(super::team::CARD_JUST_CAME),
+                    CardPress::Moved => self.say(super::MOVED),
                     CardPress::Hidden => self.say(super::team::CARD_HIDDEN),
                     CardPress::Changed(_) | CardPress::Missed => {}
                 }

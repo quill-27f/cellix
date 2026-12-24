@@ -469,7 +469,11 @@ fn a_press_drawn_for_a_replaced_change_answers_nothing() {
         let new = propose(&mut app, &dir, "a", "third\n");
         press(&mut app, at);
         assert!(new.try_recv().is_err(), "{button}");
-        assert!(app.message.borrow().contains("newer change took its place"));
+        assert!(
+            app.message
+                .borrow()
+                .contains("was replaced: look at it first")
+        );
         assert!(!screen(&app).text().contains("Why reject it?"), "{button}");
         // Drawn since, the same press is for the new one.
         press(&mut app, at);
@@ -542,7 +546,11 @@ fn a_second_answer_before_the_next_change_is_drawn_answers_nothing() {
         app.run(way);
         assert!(first.try_recv().is_ok(), "{way:?}");
         assert!(next.try_recv().is_err(), "{way:?} answered one unseen");
-        assert!(app.message.borrow().contains("newer change took its place"));
+        assert!(
+            app.message
+                .borrow()
+                .contains("was replaced: look at it first")
+        );
         assert!(shown(&app));
         app.run(way);
         assert!(next.try_recv().is_ok(), "{way:?}");
@@ -562,12 +570,14 @@ fn a_key_meant_for_a_replaced_change_says_why_it_did_nothing() {
         let (dir, mut app) = project();
         let _old = propose(&mut app, &dir, "a", "second\n");
         let _ = foot(&app);
+        // From here what's drawn to read the foot isn't written.
+        app.shows_itself = false;
         for _ in 0..3 {
             let new = propose(&mut app, &dir, "a", "second\n");
             app.run(way);
             assert!(new.try_recv().is_err(), "{way:?}");
             let said = foot(&app);
-            assert!(said.contains("newer change took its place"), "{said}");
+            assert!(said.contains("was replaced: look at it first"), "{said}");
             assert!(app.wants_frame(), "{way:?}: no frame would come of it");
             let number = app.draw_number();
             app.draw_made(number, true);
@@ -581,7 +591,7 @@ fn a_key_meant_for_a_replaced_change_says_why_it_did_nothing() {
 #[test]
 fn a_window_that_lags_answers_only_what_its_screen_shows() {
     let (dir, mut app) = project();
-    app.shown_on_ack = true;
+    app.client_windows = true;
     let (here, other) = (app.views.current, app.add_view_sized((150, 36)));
     let _old = propose(&mut app, &dir, "a", "second\n");
     presented(&mut app, here);
@@ -603,7 +613,7 @@ fn a_window_that_lags_answers_only_what_its_screen_shows() {
 #[test]
 fn a_command_from_no_window_answers_nothing() {
     let (dir, mut app) = project();
-    app.shown_on_ack = true;
+    app.client_windows = true;
     let here = app.views.current;
     let gone = app.add_view_sized((150, 36));
     let answer = propose(&mut app, &dir, "a", "second\n");
@@ -661,12 +671,13 @@ fn buttons(grid: &Grid, word: &str) -> Vec<(u16, u16)> {
 
 /// A hunk dropped in one window changes what every answer sends, so the other's go by the
 /// text it showed: it accepted one it had never shown (codex-review's HOLD, 2). The reason
-/// being typed there stays, for the change as it is now.
+/// being typed there was for the change as it was: the question closes, so the change now is
+/// seen with nothing over it, and Reject asks again with the words in it.
 #[test]
 fn a_hunk_dropped_in_one_window_is_seen_in_the_other_before_it_answers() {
     for way in ["accept", "reason", "hunk"] {
         let (dir, mut app) = project();
-        app.shown_on_ack = true;
+        app.client_windows = true;
         let (here, other) = (app.views.current, app.add_view_sized((150, 36)));
         let (_, new) = two_hunks(&dir, "x");
         let answer = propose(&mut app, &dir, "a", &new);
@@ -699,13 +710,349 @@ fn a_hunk_dropped_in_one_window_is_seen_in_the_other_before_it_answers() {
             now.text()
         );
         if way == "reason" {
-            assert!(now.text().contains("too much"), "{}", now.text());
+            assert!(!now.text().contains("Why reject it?"), "{}", now.text());
+            assert!(now.text().contains("Your words are kept"), "{}", now.text());
+            assert!(app.clipboard.is_empty(), "nothing copied is replaced");
+            app.with_view(here, |app| press(app, buttons(&now, "Reject")[0]));
+            assert!(presented(&mut app, here).text().contains("too much"));
         }
         act(&mut app, &now);
         let answer = answer.try_recv().unwrap_or_else(|_| panic!("{way}"));
         match way {
             "accept" => assert_eq!(answer, ["FILE_SAVED", &left]),
             _ => assert_eq!(answer, ["DIFF_REJECTED", "a"], "{way}"),
+        }
+    }
+}
+
+/// A change that comes in the place of the one seen while a palette or a question lies over it
+/// isn't seen beneath: what's answered through them, or as they close, is for the one seen
+/// before, and the other is refused. The same one is still accepted from the palette
+/// (codex-review on 91b07d51c, 1).
+#[test]
+fn a_change_that_comes_under_a_palette_or_a_question_is_not_seen_there() {
+    for (on_ack, pixels) in [(false, false), (true, false), (false, true), (true, true)] {
+        for way in [
+            "the same",
+            "palette",
+            "palette, Esc",
+            "question, Esc",
+            "hunk",
+        ] {
+            let (dir, mut app) = project();
+            app.client_windows = on_ack;
+            if pixels {
+                app.set_measure(std::rc::Rc::new(cellix_render::FontMeasure::new(17, 36)));
+            }
+            let view = app.views.current;
+            if way.starts_with("question") {
+                let other = dir.path().join("other.txt");
+                fs::write(&other, "other\n").unwrap();
+                app.open(&other).unwrap();
+                app.keep_keys_in_file();
+                app.handle(Event::Key(KeyEvent::plain(Key::Char('x'))));
+            }
+            let (_, first) = two_hunks(&dir, "x");
+            let old = propose(&mut app, &dir, "a", &first);
+            let before = presented(&mut app, view);
+            app.with_view(view, |app| {
+                if way.starts_with("question") {
+                    app.run(Command::Quit);
+                    assert!(app.asking(), "a file not saved is asked about");
+                } else {
+                    app.run(Command::CommandPalette);
+                    typed(app, "Agent: Accept Proposed Change");
+                }
+            });
+            presented(&mut app, view);
+            let (_, second) = two_hunks(&dir, "y");
+            let new = (way != "the same").then(|| propose(&mut app, &dir, "a", &second));
+            presented(&mut app, view);
+            app.with_view(view, |app| match way {
+                "the same" | "palette" => app.handle(Event::Key(KeyEvent::plain(Key::Enter))),
+                "hunk" => {
+                    esc(app);
+                    press(app, buttons(&before, "Reject")[1]);
+                }
+                _ => {
+                    esc(app);
+                    app.run(Command::AcceptProposal);
+                }
+            });
+            let at = format!("on ack {on_ack}, pixels {pixels}, {way}");
+            let Some(new) = new else {
+                assert_eq!(old.try_recv().unwrap(), ["FILE_SAVED", &*first], "{at}");
+                continue;
+            };
+            assert!(new.try_recv().is_err(), "{at}: answered unseen");
+            assert_eq!(app.review.as_ref().unwrap().proposed_text(), second, "{at}");
+            let said = app.message.borrow().clone();
+            assert!(
+                said.contains("was replaced: look at it first"),
+                "{at}: {said}"
+            );
+            presented(&mut app, view);
+            app.with_view(view, |app| app.run(Command::AcceptProposal));
+            assert_eq!(new.try_recv().unwrap(), ["FILE_SAVED", &*second], "{at}");
+        }
+    }
+}
+
+/// A press goes to the button the window showed there: at a width where Accept stands in
+/// Reject's place, one made before that's drawn answers nothing, on the title and on a hunk
+/// (codex-review on 91b07d51c, 2).
+#[test]
+fn a_press_made_before_a_resize_is_drawn_takes_no_other_button() {
+    for (on_ack, button) in [(false, 0), (true, 0), (false, 1), (true, 1)] {
+        let (dir, mut app) = project();
+        app.client_windows = on_ack;
+        let view = app.views.current;
+        let (_, text) = two_hunks(&dir, "x");
+        let answer = propose(&mut app, &dir, "a", &text);
+        let wide = presented(&mut app, view);
+        let reject = buttons(&wide, "Reject")[button];
+        let width = (100..150).rev().find(|width| {
+            app.with_view(view, |app| app.handle(Event::Resize(*width, 36)));
+            let accept = buttons(&presented(&mut app, view), "[Accept]")[button];
+            (accept.0..accept.0 + 6).contains(&reject.0) && accept.1 == reject.1
+        });
+        let width = width.expect("a width with Accept there");
+        app.with_view(view, |app| app.handle(Event::Resize(150, 36)));
+        presented(&mut app, view);
+        app.with_view(view, |app| {
+            app.handle(Event::Resize(width, 36));
+            press(app, reject);
+        });
+        let at = format!("on ack {on_ack}, button {button}, {width} wide");
+        assert!(answer.try_recv().is_err(), "{at}: another button took it");
+        assert_eq!(app.review.as_ref().unwrap().diff.hunks.len(), 2, "{at}");
+        assert_eq!(app.review.as_ref().unwrap().proposed_text(), text, "{at}");
+        let now = presented(&mut app, view);
+        assert!(!now.text().contains("Why reject it?"), "{at}");
+        app.with_view(view, |app| press(app, buttons(&now, "[Accept]")[0]));
+        assert_eq!(answer.try_recv().unwrap(), ["FILE_SAVED", &*text], "{at}");
+    }
+}
+
+/// The side pane's edge dragged puts Reject where Accept stood, or Accept where Reject did, and
+/// that frame is painted while what the window has acknowledged is the one before: a press on
+/// the button now there takes neither, on the title or a hunk, and says it moved. Once the
+/// frame counts it's that button's (codex-review on b5b3bd992, 1).
+#[test]
+fn a_press_on_a_button_that_just_moved_takes_neither() {
+    for on_ack in [false, true] {
+        for (from, to) in [("[Accept]", "Reject"), ("Reject", "[Accept]")] {
+            for button in [0, 1] {
+                let (dir, mut app) = project();
+                app.handle(Event::Resize(200, 36));
+                app.client_windows = on_ack;
+                app.shows_itself = false;
+                let view = app.views.current;
+                app.tab_for("Codex", "one");
+                let (_, text) = two_hunks(&dir, "x");
+                let answer = propose(&mut app, &dir, "a", &text);
+                let shown = |app: &mut App, on_screen: bool| {
+                    let (number, grid) = drawn(app, view);
+                    match (on_screen, on_ack) {
+                        (false, _) => {}
+                        (true, true) => app.draw_shown(view, number),
+                        (true, false) => app.presented(number),
+                    }
+                    grid
+                };
+                let mut widths = (60..100).flat_map(|first| {
+                    (60..100)
+                        .filter(move |other| *other != first)
+                        .map(move |other| (first, other))
+                });
+                let place = |app: &mut App, width: u16, word: &str| {
+                    app.with_view(view, |app| app.set_pane_width(width));
+                    let grid = shown(app, true);
+                    buttons(&grid, word).get(button).map(|at| (at.0 + 2, at.1))
+                };
+                // Where one's place at a width is the other's at another.
+                let was: Vec<_> = (60..100).map(|w| place(&mut app, w, from)).collect();
+                let now: Vec<_> = (60..100).map(|w| place(&mut app, w, to)).collect();
+                let (first, other) = widths
+                    .find(|(first, other)| {
+                        let spot = was[usize::from(*first) - 60];
+                        spot.is_some() && spot == now[usize::from(*other) - 60]
+                    })
+                    .expect("two widths with one's place the other's");
+                let spot = place(&mut app, first, from).expect("there");
+                app.with_view(view, |app| app.set_pane_width(other));
+                shown(&mut app, false);
+                app.with_view(view, |app| press(app, spot));
+                let at = format!("on ack {on_ack}, {from} to {to}, button {button}");
+                assert!(answer.try_recv().is_err(), "{at}: answered");
+                let review = app.review.as_ref().unwrap();
+                assert_eq!(review.proposed_text(), text, "{at}");
+                assert_eq!(review.diff.hunks.len(), 2, "{at}");
+                assert!(
+                    matches!(app.view.overlay, super::Overlay::None),
+                    "{at}: asked"
+                );
+                let said = app.message.borrow().clone();
+                assert_eq!(said, "It moved as you pressed: press again", "{at}");
+                let grid = shown(&mut app, true);
+                app.with_view(view, |app| press(app, spot));
+                let asks = shown(&mut app, true).text().contains("Why reject it?");
+                match (to, button) {
+                    ("Reject", 0) => assert!(asks, "{at}: {}", grid.text()),
+                    ("[Accept]", 0) => {
+                        assert_eq!(answer.try_recv().unwrap(), ["FILE_SAVED", &*text], "{at}")
+                    }
+                    ("Reject", _) => {
+                        assert_ne!(app.review.as_ref().unwrap().proposed_text(), text, "{at}")
+                    }
+                    _ => assert_eq!(app.review.as_ref().unwrap().proposed_text(), text, "{at}"),
+                }
+            }
+        }
+    }
+}
+
+/// The words typed for why an agent's change is wrong wait for whichever way it's rejected
+/// next, a new version of it too; and with the change withdrawn, or its agent gone, they're on
+/// the clipboard, as an open question's are (codex-review on b5b3bd992, 2).
+#[test]
+fn the_words_kept_for_a_rejection_are_never_lost() {
+    for way in [
+        "command",
+        "last hunk",
+        "new version",
+        "withdrawn",
+        "agent left",
+        "accepted",
+    ] {
+        let (dir, mut app) = project();
+        app.client_windows = true;
+        let (here, other) = (app.views.current, app.add_view_sized((150, 36)));
+        let (_, text) = two_hunks(&dir, "x");
+        let agent = Arc::new(());
+        let from = Arc::downgrade(&agent);
+        let answer = propose_from(&mut app, &dir, &from, "a", &text);
+        let at = presented(&mut app, here);
+        let there = presented(&mut app, other);
+        app.with_view(here, |app| press(app, buttons(&at, "Reject")[0]));
+        presented(&mut app, here);
+        app.with_view(here, |app| typed(app, "too much"));
+        app.with_view(other, |app| press(app, buttons(&there, "Reject")[1]));
+        presented(&mut app, here);
+        let enter = |app: &mut App| {
+            app.with_view(here, |app| {
+                app.handle(Event::Key(KeyEvent::plain(Key::Enter)))
+            });
+        };
+        enter(&mut app);
+        assert!(
+            app.message.borrow().contains("Your words are kept"),
+            "{way}"
+        );
+        let now = presented(&mut app, here);
+        assert!(!now.text().contains("Why reject it?"), "{way}");
+        let mut agent = Some(agent);
+        let mut answer = answer;
+        match way {
+            "command" => app.with_view(here, |app| app.run(Command::RejectProposal)),
+            "last hunk" => {
+                let spot = *buttons(&now, "Reject").last().unwrap();
+                app.with_view(here, |app| press(app, spot));
+            }
+            "new version" => {
+                let (_, text) = two_hunks(&dir, "y");
+                answer = propose_from(&mut app, &dir, &from, "a", &text);
+                presented(&mut app, here);
+                app.with_view(here, |app| app.run(Command::RejectProposal));
+            }
+            "withdrawn" => {
+                app.withdraw_diff(Some("a"), &from);
+            }
+            "agent left" => agent = None,
+            _ => app.with_view(here, |app| app.run(Command::AcceptProposal)),
+        }
+        if matches!(way, "command" | "last hunk" | "new version") {
+            assert!(answer.try_recv().is_err(), "{way}: rejected without them");
+            let asked = presented(&mut app, here).text();
+            assert!(asked.contains("Why reject it?"), "{way}: {asked}");
+            assert!(asked.contains("too much"), "{way}: {asked}");
+            enter(&mut app);
+            assert_eq!(answer.try_recv().unwrap()[0], "DIFF_REJECTED", "{way}");
+            let told = app.comments.lock().unwrap();
+            assert!(told.iter().any(|c| c.text.contains("too much")), "{way}");
+        } else {
+            app.with_view(here, |app| app.handle(Event::Tick));
+            assert_eq!(answer.try_recv().unwrap().len(), 2, "{way}");
+            let kept = if way == "accepted" { "" } else { "too much" };
+            assert_eq!(app.clipboard, kept, "{way}");
+        }
+        drop(agent);
+    }
+}
+
+/// Kept words go back as their change is withdrawn or its agent leaves, with no tick between
+/// and in a window that gets none: to that window's clipboard, said. The question asked next,
+/// another agent's or the same tab opened again, has none of them, and takes none away
+/// (codex-review on ada17e45f, 2).
+#[test]
+fn kept_words_go_back_at_the_withdrawal_itself() {
+    for way in ["withdrawn", "left", "reopened"] {
+        for sizes in [true, false] {
+            let at = format!("{way}, sizes {sizes}");
+            let (dir, mut app) = project();
+            app.client_windows = true;
+            let (one, two) = (app.views.current, app.add_view_sized((150, 36)));
+            let ticks = app.sizing_view();
+            let quiet = if ticks == one { two } else { one };
+            let (here, other) = if sizes {
+                (ticks, quiet)
+            } else {
+                (quiet, ticks)
+            };
+            let (_, text) = two_hunks(&dir, "x");
+            let mut agent = Some(Arc::new(()));
+            let from = Arc::downgrade(agent.as_ref().unwrap());
+            let _a = propose_from(&mut app, &dir, &from, "a", &text);
+            let shown = presented(&mut app, here);
+            let there = presented(&mut app, other);
+            app.with_view(here, |app| press(app, buttons(&shown, "Reject")[0]));
+            presented(&mut app, here);
+            app.with_view(here, |app| typed(app, "too much"));
+            app.with_view(other, |app| press(app, buttons(&there, "Reject")[1]));
+            presented(&mut app, here);
+            app.with_view(here, |app| {
+                app.handle(Event::Key(KeyEvent::plain(Key::Enter)));
+            });
+            let said = app.message.borrow().clone();
+            assert!(said.contains("Your words are kept"), "{at}: {said}");
+            presented(&mut app, here);
+            let (_, next) = two_hunks(&dir, "y");
+            let mut answer = (way != "reopened").then(|| propose(&mut app, &dir, "b", &next));
+            if way == "left" {
+                agent = None;
+                app.drop_left_changes();
+            } else {
+                app.withdraw_diff(Some("a"), &from);
+            }
+            let copied =
+                |app: &mut App, view| app.with_view(view, |app| app.view.outgoing_clipboard.take());
+            assert_eq!(copied(&mut app, here).as_deref(), Some("too much"), "{at}");
+            assert_eq!(copied(&mut app, other), None, "{at}");
+            let said = app.message.borrow().clone();
+            assert!(
+                said.contains("What you typed is on the clipboard"),
+                "{at}: {said}"
+            );
+            if way == "reopened" {
+                answer = Some(propose_from(&mut app, &dir, &from, "a", &next));
+            }
+            let shown = presented(&mut app, here);
+            app.with_view(here, |app| press(app, buttons(&shown, "Reject")[0]));
+            let asked = presented(&mut app, here).text();
+            assert!(asked.contains("Why reject it?"), "{at}: {asked}");
+            assert!(!asked.contains("too much"), "{at}: {asked}");
+            assert!(answer.unwrap().try_recv().is_err(), "{at}");
+            drop(agent);
         }
     }
 }
@@ -805,16 +1152,16 @@ fn a_change_goes_with_its_agent() {
 /// the foot says: nothing else may come of it, and the change is presented by that frame.
 #[test]
 fn every_refusal_says_what_is_so_and_makes_a_frame() {
-    for why in ["newer change", "as you saw it", "look at the change"] {
+    for why in ["was replaced", "as you saw it", "look at the change"] {
         let (dir, mut app) = project();
-        app.shown_on_ack = true;
+        app.client_windows = true;
         let (here, other) = (app.views.current, app.add_view_sized((150, 36)));
         let (_, text) = two_hunks(&dir, "x");
         let mut change = propose(&mut app, &dir, "a", &text);
         if why != "look at the change" {
             presented(&mut app, here);
         }
-        if why == "newer change" {
+        if why == "was replaced" {
             change = propose(&mut app, &dir, "a", &text);
         }
         if why == "as you saw it" {
@@ -850,7 +1197,7 @@ fn a_draw_that_only_measures_shows_nothing() {
     for (on_ack, menu) in [(false, false), (true, false), (false, true), (true, true)] {
         let (dir, mut app) = project();
         app.set_measure(std::rc::Rc::new(cellix_render::FontMeasure::new(17, 36)));
-        app.shown_on_ack = on_ack;
+        app.client_windows = on_ack;
         let view = app.views.current;
         let (_, first) = two_hunks(&dir, "x");
         let _old = propose(&mut app, &dir, "a", &first);
@@ -886,6 +1233,28 @@ fn a_draw_that_only_measures_shows_nothing() {
         assert!(answer.is_ok(), "{at}: {}", app.message.borrow());
         assert_eq!(answer.unwrap(), ["FILE_SAVED", &*second], "{at}");
     }
+}
+
+/// Nor is a question asked while a menu finds its place one this window has seen: drawn to
+/// measure, no draw carries it (codex-review on d84ae682a).
+#[test]
+fn a_question_drawn_to_measure_is_not_one_the_window_saw() {
+    let (dir, mut app) = project();
+    app.shows_itself = false;
+    let view = app.views.current;
+    app.open(&dir.path().join("alpha.txt")).unwrap();
+    app.keep_keys_in_file();
+    app.handle(Event::Key(KeyEvent::plain(Key::Char('x'))));
+    app.handle(Event::Key(KeyEvent::ctrl('w')));
+    assert!(app.asking(), "a file not saved is asked about");
+    let mut grid = Grid::new(app.size().0, app.size().1, app.background());
+    app.draw_measured(&mut grid);
+    assert_eq!(app.question_drawn(view), None);
+    app.draw(&mut grid);
+    let number = app.draw_number();
+    assert!(!app.question_seen_by(view), "drawn, and not written yet");
+    app.presented(number);
+    assert!(app.question_seen_by(view));
 }
 
 /// A press drawn for a change that was withdrawn, with none after it, says that, and not that
@@ -955,7 +1324,8 @@ fn every_change_gets_one_answer_in_any_order() {
     // How often a change was accepted, rejected, not answered though asked, replaced or
     // withdrawn, answered by its last hunk, and proposed anew from the queue: a walk that
     // never got to them would prove nothing.
-    let mut met = [0; 8];
+    // And drawn, and never written.
+    let mut met = [0; 9];
     for seed in 1..=80u64 {
         let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
         let mut dice = |sides: usize| {
@@ -967,7 +1337,9 @@ fn every_change_gets_one_answer_in_any_order() {
         let (dir, mut app) = project();
         app.tab_for("Codex", "one");
         // Half as a server's windows, whose clients say when a frame is on the screen.
-        app.shown_on_ack = seed % 2 == 0;
+        app.client_windows = seed % 2 == 0;
+        // The others as this process's windows, which say so once a draw is written.
+        app.shows_itself = false;
         let views = [app.views.current, app.add_view_sized((150, 36))];
         let mut screens = [Screen::default(), Screen::default()];
         let mut sent: [Option<(u64, Screen)>; 2] = [None, None];
@@ -1079,12 +1451,15 @@ fn every_change_gets_one_answer_in_any_order() {
                         grid: Some(grid.clone()),
                         change,
                     };
-                    if app.shown_on_ack && !frame {
+                    if app.client_windows && !frame {
                         met[7] += 1;
-                    } else if app.shown_on_ack {
+                    } else if app.client_windows {
                         last_frame[at] = Some(grid);
                         sent[at] = Some((number, now));
+                    } else if dice(4) == 0 {
+                        met[8] += 1;
                     } else {
+                        app.with_view(view, |app| app.presented(number));
                         screens[at] = now;
                     }
                     "draw".into()
