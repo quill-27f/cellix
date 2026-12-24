@@ -6398,7 +6398,8 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   a list or a picker only frames can draw is refused too (setup and Manage harness, Open Folder,
   List Agents, a project's Compass by name), till that has a page on this route: it would be up
   with nothing to show or close it. The Review the frame windows share, and a proposal waiting in
-  it, is never put away for a state window (`App::clear_review`).
+  it, is never put away for a state window (`App::clear_review`). What refuses a window's own act
+  (`App::refuse`) is said in that window alone: the bar the frame windows share keeps its words.
 - **Wire 1.47: Review's page (#134).** Review is each state window's own: opening it never
   toggles and answers no proposal, and Esc, its tab's ×, Ctrl+W or opening a file from the tree
   closes it there alone. Leaving a proposal is to be an act of its own that names the proposal.

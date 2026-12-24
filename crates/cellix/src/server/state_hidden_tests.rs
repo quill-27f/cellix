@@ -1061,6 +1061,24 @@ fn seen_by(core: &mut Core, client: &mut StateClient, frame: &mut FrameClient) -
     text_of(frame.mirror.grid())
 }
 
+/// Whether frame window `frame`'s bar comes to say `words`: it's drawn again only so often.
+fn bar_says(
+    core: &mut Core,
+    client: &mut StateClient,
+    frame: &mut FrameClient,
+    words: &str,
+) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        core.stale_all();
+        if seen_by(core, client, frame).contains(words) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    false
+}
+
 /// Whether raw input from the state window is refused for `page`, up in another window.
 fn another_shows(core: &mut Core, client: &mut StateClient, page: &str) -> bool {
     client.state.window.said = None;
@@ -1185,6 +1203,13 @@ fn a_state_window_opens_nothing_only_frames_can_draw() {
                 if !theirs.is_empty() {
                     assert!(another_shows(&mut core, &mut client, theirs), "{label}");
                 }
+                // What the bar every frame window shares says, which a refusal is none of.
+                let status = "Orchard's own status";
+                core.app().say(status);
+                assert!(
+                    bar_says(&mut core, &mut client, &mut frame, status),
+                    "{label}"
+                );
                 client.state.window.said = None;
                 let msg = match by {
                     "Run" => command.and_then(named),
@@ -1204,6 +1229,11 @@ fn a_state_window_opens_nothing_only_frames_can_draw() {
                 let said = client.state.window.said.clone().unwrap_or_default();
                 if !said.contains("isn't something this window can do yet") {
                     wrong.push(format!("{label}: said {said:?}"));
+                }
+                let kept = core.app().take_said();
+                core.app().say(&kept);
+                if kept != status || !bar_says(&mut core, &mut client, &mut frame, status) {
+                    wrong.push(format!("{label}: the frame's own status is gone"));
                 }
                 let view = core.clients[0].view;
                 if core.app_mut().with_view(view, |app| app.overlay_is_open()) {

@@ -2085,6 +2085,9 @@ pub struct App {
     pending_give: Option<(String, crate::give::GiveTo, std::time::Instant)>,
     registry: Rc<Registry>,
     message: RefCell<String>,
+    /// What was said last refused a state window something, which is that window's alone to
+    /// hear (`App::refuse`).
+    refused: std::cell::Cell<bool>,
     clipboard: String,
     /// The files copied or cut in the Explorer, waiting for a folder to paste into.
     file_clip: Option<crate::files::Clip>,
@@ -2571,6 +2574,7 @@ impl App {
             pending_give: None,
             registry: Rc::default(),
             message: RefCell::new(String::new()),
+            refused: std::cell::Cell::new(false),
             clipboard: String::new(),
             file_clip: None,
             ticks: 0,
@@ -13317,7 +13321,7 @@ impl App {
             if window.reviews {
                 self.state_open_review();
             } else {
-                self.say("This window can't show Review");
+                self.refuse("This window can't show Review");
             }
             return;
         }

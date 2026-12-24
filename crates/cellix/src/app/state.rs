@@ -71,6 +71,18 @@ impl App {
         }
     }
 
+    /// Says why a state window's own act was refused: to that window alone, never in place of
+    /// what the bar every frame window shares says (`Core::take`).
+    pub(crate) fn refuse(&self, why: impl Into<String>) {
+        self.say(why);
+        self.refused.set(true);
+    }
+
+    /// Whether the App refused a state window something since this was last asked.
+    pub(crate) fn take_refused(&self) -> bool {
+        self.refused.take()
+    }
+
     /// The page in front in the state window acted for.
     pub(super) fn state_front(&self) -> Option<Over> {
         self.view.behalf.and_then(|window| window.over)
@@ -91,12 +103,12 @@ impl App {
     /// raw input came to, as the table says. Close Tab closes its page in front.
     pub(super) fn run_from_window(&mut self, command: Command) {
         if let Err(why) = self.window_may_run(command, false) {
-            self.say(why);
+            self.refuse(why);
             return;
         }
         if command == Command::CloseTab {
             if let Err(why) = self.state_close_front() {
-                self.say(why);
+                self.refuse(why);
             }
             return;
         }
@@ -144,7 +156,7 @@ impl App {
         let Some((_, page)) = up.filter(|_| self.view.behalf.is_some()) else {
             return false;
         };
-        self.say(format!(
+        self.refuse(format!(
             "{page} is open in another window, so nothing was done: close it there first"
         ));
         true
@@ -157,7 +169,7 @@ impl App {
         if refused {
             let front = self.editors.get(self.active()).map(Editor::title);
             let name = front.unwrap_or_else(|| "The file".into());
-            self.say(format!("{name} is behind a page, so nothing was pasted"));
+            self.refuse(format!("{name} is behind a page, so nothing was pasted"));
         }
         refused
     }
@@ -171,7 +183,7 @@ impl App {
         }
         let up = self.view.page.is_some();
         if up && self.view.behalf.is_some() {
-            self.say("A page is opening over the file, so nothing was pasted");
+            self.refuse("A page is opening over the file, so nothing was pasted");
         }
         up
     }

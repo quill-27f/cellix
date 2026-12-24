@@ -1230,6 +1230,7 @@ impl Core {
                 )
         );
         let before = told.then(|| self.app.take_said());
+        self.app.take_refused();
         let was = self.app.stand_for(view, Some(behalf));
         self.take_message(index, msg);
         self.app.stand_for(view, was);
@@ -1237,7 +1238,9 @@ impl Core {
             return;
         };
         let said = self.app.take_said();
-        self.app.say(if said.is_empty() { &before } else { &said });
+        // A refusal is that window's alone: the bar the frame windows share says what it did.
+        let shared = !said.is_empty() && !self.app.take_refused();
+        self.app.say(if shared { &said } else { &before });
         if !said.is_empty()
             && let Some(link) = &mut self.clients[index].state
         {
@@ -1831,7 +1834,7 @@ impl Core {
             // own.
             WireCommand::OpenProjectCompass(_) if self.clients[index].state.is_some() => {
                 let why = "Opening a project's Compass isn't something this window can do yet";
-                self.app.with_view(view, |app| app.say(why));
+                self.app.with_view(view, |app| app.refuse(why));
             }
             WireCommand::OpenProjectCompass(root) => self
                 .app
@@ -1860,7 +1863,7 @@ impl Core {
                     self.app.with_view(view, |app| app.run(*cmd));
                 } else if self.clients[index].state.is_some() {
                     let unknown = format!("This workspace doesn't know the command {name}");
-                    self.app.with_view(view, |app| app.say(unknown));
+                    self.app.with_view(view, |app| app.refuse(unknown));
                 }
             }
             WireCommand::OpenWorkspace => self
