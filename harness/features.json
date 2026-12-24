@@ -20625,5 +20625,12 @@
     "title": "A language server's late answer goes by the state window that asked (#134)",
     "test": "a_late_language_server_answer_goes_by_the_window_that_asked",
     "passes": true
+  },
+  {
+    "id": "state-discard-asked",
+    "milestone": 17,
+    "title": "A state window's Discard is refused unless that window was asked about that file at that revision (#134)",
+    "test": "a_discard_with_no_question_put_to_that_window_is_refused",
+    "passes": true
   }
 ]

@@ -1036,8 +1036,16 @@ impl Link {
             Action::Command(command) => app
                 .state_command(id, &command, act.revision)
                 .map_err(|why| (Outcome::Rejected, why)),
-            Action::Discard => app
-                .state_discard(id, act.revision)
+            // Only ever the answer to a question this window was told of.
+            Action::Discard => (app.state_discard(id, act.revision))
+                .and_then(|asked| match asked {
+                    None => Ok(()),
+                    Some((question, button)) => {
+                        let told = self.tree.sent(question);
+                        let told = told.ok_or("You haven't been asked about that file yet")?;
+                        app.state_answer(question, button, Stood::SentAt(Some(told)))
+                    }
+                })
                 .map_err(|why| (Outcome::Rejected, why)),
             // Timed by the server's clock from when this window was told of the question.
             Action::Answer(index) => app

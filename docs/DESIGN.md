@@ -6377,6 +6377,8 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   What was typed before a page reached the window lands, and what was sent from under one that
   is going is refused. A paste or drop refused says so and keeps no copy. Undo in a state window
   is of its file, never a frame Review's discarded hunk or the comments' last action.
+  `Action::Discard` throws a changed file away only as the answer to the question put to that
+  window about that file at that revision; with nothing unsaved it closes, as Close does.
 - **Wire 1.47: Review's page (#134).** Review is each state window's own: opening it never
   toggles and answers no proposal, and Esc, its tab's ×, Ctrl+W or opening a file from the tree
   closes it there alone. Leaving a proposal is to be an act of its own that names the proposal.

@@ -173,32 +173,38 @@ impl App {
         })
     }
 
-    /// Closes a document without saving it, as Don't Save does, where it is still at the
-    /// `revision` the window decided at: what another window typed since isn't thrown away
-    /// unseen, and the window asks again.
-    pub(crate) fn state_discard(&mut self, id: ObjectId, revision: u64) -> Result<(), String> {
-        let index =
-            (self.editors.iter().position(|e| e.object == id)).ok_or("That file was closed")?;
+    /// A window's Discard of document `id`, as it was at `revision`. One with nothing unsaved
+    /// closes, as Close does. One with changes is thrown away only as the answer to the
+    /// question put to this window about that file at that revision: this gives the question
+    /// and its Don't Save, to answer as any question is (`state_answer`). With no such
+    /// question it's refused, and nothing is lost.
+    pub(crate) fn state_discard(
+        &mut self,
+        id: ObjectId,
+        revision: u64,
+    ) -> Result<Option<(ObjectId, u32)>, String> {
+        let index = self.state_index(id).ok_or("That file was closed")?;
         let editor = &self.editors[index];
+        let title = editor.title();
         if editor.buffer.revision() != revision {
             return Err(format!(
-                "{} changed since you chose Don't Save: decide again",
-                editor.title()
+                "{title} changed since you chose Don't Save: decide again"
             ));
         }
-        let closed = self.editors.remove(index);
-        if let Some(plan) = &self.plan
-            && closed.buffer.path() == Some(plan.path.as_path())
-        {
-            self.plan = None;
+        if !editor.buffer.is_dirty() {
+            return self.state_close(id).map(|()| None);
         }
-        let last = self.editors.len().saturating_sub(1);
-        for pane in &mut self.panes {
-            if *pane > index {
-                *pane -= 1;
-            }
-            *pane = (*pane).min(last);
+        let raised = (self.raised.as_ref())
+            .filter(|r| r.view == self.views.current && r.target == Some((id, revision)));
+        let button = (self.asking.as_ref()).and_then(|confirm| {
+            let mut choices = confirm.buttons.iter().map(|(_, choice)| choice);
+            choices.position(|choice| matches!(choice, Choice::Discard(Leaving::CloseTab)))
+        });
+        match (raised, button) {
+            (Some(raised), Some(button)) => Ok(Some((raised.id, button as u32))),
+            _ => Err(format!(
+                "{title} has unsaved changes: close it, and choose when you're asked"
+            )),
         }
-        Ok(())
     }
 }

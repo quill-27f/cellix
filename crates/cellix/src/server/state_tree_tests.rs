@@ -451,7 +451,7 @@ fn a_question_reaches_every_window_and_goes_from_all_once_answered() {
 }
 
 /// A command goes by its id: an id this workspace knows runs, and one it doesn't is refused
-/// with a reason. Discard closes a file without saving it.
+/// with a reason. Discard closes a file without saving it, once the window was asked.
 #[test]
 fn a_command_goes_by_id_and_discard_closes_unsaved() {
     let dir = tempfile::tempdir().unwrap();
@@ -478,9 +478,11 @@ fn a_command_goes_by_id_and_discard_closes_unsaved() {
 
     let notes = core.app().state_shell().active.unwrap();
     core.app_mut().state_edit(notes, 0, 0, "x").unwrap();
+    ask_to_close(&mut core, &mut a, notes);
     a.act_at(notes, revision(&core, notes), Action::Discard);
     settle(&mut core, &mut [&mut a]);
     assert!(a.replies.is_empty(), "{:?}", a.replies);
+    assert!(core.app().state_question().is_none(), "answered");
     assert!(core.app().state_shell().tabs.is_empty());
     assert_eq!(
         std::fs::read_to_string(root.join("notes.txt")).unwrap(),
@@ -519,6 +521,7 @@ fn a_discard_from_before_another_window_s_edit_is_refused() {
     settle(&mut core, &mut [&mut a]);
     core.app_mut().state_edit(notes, 0, 0, "a").unwrap();
     let seen = revision(&core, notes);
+    ask_to_close(&mut core, &mut a, notes);
     // Another window types before the Discard arrives.
     core.app_mut().state_edit(notes, 1, 0, "b").unwrap();
     a.act_at(notes, seen, Action::Discard);
@@ -527,6 +530,70 @@ fn a_discard_from_before_another_window_s_edit_is_refused() {
     assert_eq!(reply.outcome, cellix_wire::state::Outcome::Rejected);
     assert_eq!(core.app().state_shell().tabs.len(), 1, "still open");
     assert_eq!(text_of(&core, notes), "abone\n", "both edits kept");
+}
+
+/// Closes `id` in this window, unsaved, and waits for the question that puts.
+fn ask_to_close(core: &mut Core, a: &mut Raw, id: ObjectId) {
+    a.act_at(id, revision(core, id), Action::Command("close_tab".into()));
+    settle(core, &mut [a]);
+    assert!(a.replies.is_empty(), "{:?}", a.replies);
+    let asked = a.replica.questions.first().expect("asked");
+    assert!(asked.title.starts_with("Save changes to"), "{asked:?}");
+}
+
+/// Discard throws a changed file away only as the answer to the question put to that window,
+/// about that file, at that revision (codex-review on 09adc8a0c, 12): one with no question,
+/// one about another file, one at another revision and one from a window that wasn't asked are
+/// refused, and nothing is lost. A file with nothing unsaved closes, as Close does.
+#[test]
+fn a_discard_with_no_question_put_to_that_window_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = core_in(dir.path());
+    let [a_txt, b_txt, clean] = open_files(&mut core, &["a.txt", "b.txt", "c.txt"])[..] else {
+        unreachable!()
+    };
+    core.app_mut().state_edit(a_txt, 0, 0, "x").unwrap();
+    core.app_mut().state_edit(b_txt, 0, 0, "y").unwrap();
+    let mut a = Raw::attach(&mut core);
+    let mut b = Raw::attach(&mut core);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let mut wrong = Vec::new();
+    for case in ["bare", "another file", "another revision", "another window"] {
+        if case != "bare" {
+            if core.app().state_question().is_none() {
+                ask_to_close(&mut core, &mut a, a_txt);
+            }
+            settle(&mut core, &mut [&mut a, &mut b]);
+            assert!(!b.replica.questions.is_empty(), "every window sees it");
+        }
+        let (who, target) = match case {
+            "another file" => (&mut a, b_txt),
+            "another window" => (&mut b, a_txt),
+            _ => (&mut a, a_txt),
+        };
+        let at = revision(&core, target) - u64::from(case == "another revision");
+        who.act_at(target, at, Action::Discard);
+        settle(&mut core, &mut [&mut a, &mut b]);
+        let replies = [
+            std::mem::take(&mut a.replies),
+            std::mem::take(&mut b.replies),
+        ]
+        .concat();
+        let refused =
+            matches!(&replies[..], [r] if r.outcome == cellix_wire::state::Outcome::Rejected);
+        if !refused || labels(&core) != ["a.txt", "b.txt", "c.txt"] {
+            wrong.push(format!("{case}: {:?}, {replies:?}", labels(&core)));
+            break;
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert_eq!(
+        (text_of(&core, a_txt), text_of(&core, b_txt)),
+        ("xone\n".into(), "yone\n".into())
+    );
+    a.act_at(clean, revision(&core, clean), Action::Discard);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(labels(&core), ["a.txt", "b.txt"], "{:?}", a.replies);
 }
 
 /// The question is answered as the window that asked it would answer it: Don't Save from

@@ -85,6 +85,7 @@ fn acts() -> Vec<Action> {
         },
         Action::Save,
         Action::Close,
+        Action::Discard,
     ]
 }
 
@@ -101,9 +102,14 @@ fn the_server_refuses_what_acts_on_a_file_a_page_hides_in_that_window() {
             );
             send(&mut client, id, act.clone());
             let reply = answered(&mut core, &mut client);
+            // A Discard nobody was asked about is refused for that, wherever the file is.
+            let why = match act {
+                Action::Discard => "has unsaved changes",
+                _ => "behind a page",
+            };
             let refused = reply.as_ref().is_some_and(|r| {
                 r.outcome == Outcome::Rejected
-                    && (r.correction.as_ref()).is_some_and(|c| c.contains("behind a page"))
+                    && (r.correction.as_ref()).is_some_and(|c| c.contains(why))
             });
             let same = buffer_text(&core, "long.txt") == text
                 && std::fs::read_to_string(dir.path().join("long.txt")).unwrap() == disk;
