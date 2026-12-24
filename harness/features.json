@@ -20100,5 +20100,19 @@
     "title": "Only an empty folder, as one just made is, is given to its surroundings' owner (0.40.1)",
     "test": "a_folder_with_something_in_it_isnt_taken_for_one_just_made",
     "passes": true
+  },
+  {
+    "id": "hold-size-past-looks",
+    "milestone": 17,
+    "title": "A look at whether a program's host answers keeps no window's new size from the program",
+    "test": "a_connection_that_asks_for_no_size_keeps_none_from_the_program",
+    "passes": true
+  },
+  {
+    "id": "hold-size-left-alone",
+    "milestone": 17,
+    "title": "A window left alone with a held program gives it its size, with nobody typing",
+    "test": "a_window_left_alone_with_a_program_gives_it_its_size",
+    "passes": true
   }
 ]

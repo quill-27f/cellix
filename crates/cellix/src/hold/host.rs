@@ -1754,13 +1754,16 @@ impl Shared {
     }
 
     /// The size a client asks for. The first, or one that is typing, gets it at once; with
-    /// several watching, whoever types last decides, as in tmux.
+    /// several asking, whoever types last decides, as in tmux. A connection that has asked for
+    /// none, as the broker's looks at whether the host answers, isn't one of them: a window's
+    /// new size that came during a look was never the program's.
     fn wants_size(&mut self, visit: u64, size: Vec<u8>) -> Option<Vec<u8>> {
         // One that only watches has no say, and isn't counted against one that has.
         if self.watcher(visit) {
             return None;
         }
-        let alone = self.clients.iter().filter(|c| !c.watching).count() <= 1;
+        let alone =
+            !(self.clients.iter()).any(|c| c.visit != visit && !c.watching && c.size.is_some());
         if let Some(client) = self.clients.iter_mut().find(|c| c.visit == visit) {
             client.size = Some(size.clone());
         }
@@ -1782,6 +1785,19 @@ impl Shared {
             .find(|c| c.visit == visit)
             .and_then(|c| c.size.clone())?;
         (size != self.size).then(|| self.take_size(size))
+    }
+
+    /// The size of the one client left that asks for one, if the program hasn't it, once
+    /// another has gone or only watches: nobody else is left to type for it.
+    fn left_alone(&mut self) -> Option<Vec<u8>> {
+        let mut asking = (self.clients.iter())
+            .filter(|c| !c.watching)
+            .filter_map(|c| c.size.as_ref());
+        let size = asking.next()?.clone();
+        if asking.next().is_some() || size == self.size {
+            return None;
+        }
+        Some(self.take_size(size))
     }
 
     fn take_size(&mut self, size: Vec<u8>) -> Vec<u8> {
@@ -1893,6 +1909,20 @@ fn catches_up(out: &Outbox, clock: &Clock) -> bool {
     true
 }
 
+/// Gives the program the size `change` finds it should have, if any. Under the lock, so that of
+/// two found at once, as one viewer goes and another is resized, the last found is the last given.
+fn size_program(
+    shared: &Mutex<Shared>,
+    master: &Arc<Mutex<Box<dyn MasterPty + Send>>>,
+    change: impl FnOnce(&mut Shared) -> Option<Vec<u8>>,
+) {
+    if let Ok(mut shared) = shared.lock()
+        && let Some(size) = change(&mut shared)
+    {
+        resize(master, &size);
+    }
+}
+
 fn resize(master: &Arc<Mutex<Box<dyn MasterPty + Send>>>, payload: &[u8]) {
     if payload.len() != 8 {
         return;
@@ -1962,31 +1992,23 @@ fn serve_client(
     while let Ok((kind, payload)) = read_frame(&mut stream) {
         match kind {
             WATCH => {
-                if let Ok(mut shared) = shared.lock() {
+                size_program(shared, master, |shared| {
                     if let Some(client) = shared.clients.iter_mut().find(|c| c.visit == visit) {
                         client.watching = true;
                         client.size = None;
                     }
                     shared.tell_size();
-                }
+                    shared.left_alone()
+                });
             }
             INPUT => {
-                let size = shared.lock().ok().and_then(|mut s| s.typing(visit));
-                if let Some(size) = size {
-                    resize(master, &size);
-                }
+                size_program(shared, master, |s| s.typing(visit));
                 // Queued, so a program not reading its input can't stop this reading what
                 // comes next, such as the word to stop.
                 let _ = writer.clone().write_all(&payload);
             }
             RESIZE if payload.len() == 8 => {
-                let size = shared
-                    .lock()
-                    .ok()
-                    .and_then(|mut s| s.wants_size(visit, payload));
-                if let Some(size) = size {
-                    resize(master, &size);
-                }
+                size_program(shared, master, |s| s.wants_size(visit, payload));
             }
             SEEN => {
                 if let Ok(shared) = shared.lock()
@@ -2554,9 +2576,10 @@ impl Serving {
                 &program,
                 &place,
             );
-            if let Ok(mut shared) = leaving.lock() {
+            size_program(&leaving, &master, |shared| {
                 shared.clients.retain(|c| c.visit != visit);
-            }
+                shared.left_alone()
+            });
         })?;
         let mut shared = self
             .shared

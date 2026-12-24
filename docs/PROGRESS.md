@@ -9308,3 +9308,13 @@ Unproven: no test looks at the card's fill (the pictures did); Linux; the tour (
 - What `sudo` makes is given to its folder's owner only where the making itself succeeded (`open_or_make`), never by a look beforehand, and a folder only while it's empty: root could have given away a file of its own put there in between (claude-check). Plugin files and `server.log` made under `sudo` stay root's, as before.
 - Unverified too: anything run as root, as `sudo` is. Whose a file should be is tested, giving it isn't.
 - Next: a separate review, then 0.40.1.
+
+## 2026-12-24: A new size always reaches a running program (claude-zoom)
+
+- GitHub's Linux check of 0.40.1 failed `pty_font_interface_size_and_zoom_resize_running_shell_and_agent_tabs` once: "shell.sizes missing 'zoom '". The test's premise is right. Ctrl+= zooms inside the window, so no Resize from the window belongs in the trace: the server sizes the programs itself, by a message to each one's host.
+- A fault a person can meet, in the host. It gave a window's size at once only if that was its sole connection, and otherwise kept it until the window typed. The folder's broker connects to every host each 500 ms only to see whether it answers (`left_running`), and so do a server about to stop and what lists what runs. A size that came during such a look was never applied: the terminal or agent stayed at its old size until typed in or sized again. Any change of size could meet it: a zoom, a font, a divider or the window.
+- Now only connections that have asked for a size count against one another, and when one goes or turns to watching, the one left gives the program its size. A size is found and given under one lock, so two at once can't be given in the wrong order.
+- Tests, both red before the fix and neither resting on timing: `a_connection_that_asks_for_no_size_keeps_none_from_the_program` and `a_window_left_alone_with_a_program_gives_it_its_size`. With a script holding a connection to each host as the zoom came, the PTY test failed on the Mac with GitHub's very line, and passed with the fix. The script isn't kept, and the PTY test is unchanged.
+- Not from 0.40.1: its diff doesn't touch the host, and the rule is older.
+- Unverified: that a look is what met the zoom on GitHub. The trace doesn't record the hosts' connections; the failure is the same and no other cause was found. A host started by an older Cellix keeps the old rule until its program ends.
+- Seen, not changed: `cellix attach` sends later sizes on a second connection, which its first, having asked for a size, holds back; typing then gives the first's old size.

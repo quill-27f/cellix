@@ -598,6 +598,64 @@ fn two_cellix_windows_share_a_program_and_whoever_types_sets_its_size() {
     held.kill();
 }
 
+/// Ends the host as the test does, passed or failed.
+struct Ends<F: Fn()>(F);
+
+impl<F: Fn()> Drop for Ends<F> {
+    fn drop(&mut self) {
+        (self.0)();
+    }
+}
+
+/// Prints its size each time it's told of a new one, and reads nothing.
+const SAYS_SIZE: &str = "trap 'stty size' WINCH; echo ready; while :; do sleep 1 & wait; done";
+
+/// The folder's broker connects to each host twice a second only to see whether it answers, and
+/// says nothing of a size. A window's new size that came while such a connection stood was kept
+/// and never given to the program, until the person typed in it (GitHub's 0.40.1 run).
+#[test]
+fn a_connection_that_asks_for_no_size_keeps_none_from_the_program() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("held");
+    let held = start(&folder, &job("Zoomed", SAYS_SIZE, dir.path()));
+    let _ends = Ends(held.stopper());
+    let (seen, _) = attach(&held);
+    read_until(&seen, "ready");
+    held.resize((100, 30), (1000, 600));
+    read_until(&seen, "30 100");
+
+    // Counted by the host once it has been sent what's kept.
+    let look = Held::connect(&held.socket).unwrap();
+    let (looked, _) = attach(&look);
+    read_until(&looked, "30 100");
+    held.resize((90, 20), (900, 400));
+    read_until(&seen, "20 90");
+}
+
+/// Two windows of different sizes: whoever types sizes the program, and once one has gone the
+/// other's size is the program's, with nobody typing.
+#[test]
+fn a_window_left_alone_with_a_program_gives_it_its_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("held");
+    let held = start(&folder, &job("Left", SAYS_SIZE, dir.path()));
+    let _ends = Ends(held.stopper());
+    let (seen, _) = attach(&held);
+    read_until(&seen, "ready");
+    held.resize((100, 30), (1000, 600));
+    read_until(&seen, "30 100");
+
+    let other = Held::connect(&held.socket).unwrap();
+    let (second, _) = attach(&other);
+    read_until(&second, "30 100");
+    other.resize((80, 24), (800, 480));
+    // Its size gets there before it types, and is the program's once it does.
+    other.keys().unwrap().write_all(b"x").unwrap();
+    read_until(&seen, "24 80");
+    other.leave();
+    read_until(&seen, "30 100");
+}
+
 /// A program that asked to hear of focus (DECSET 1004), as Claude Code does as it starts, is
 /// still known to have asked by a Cellix that joins after the asking has gone from what the
 /// host keeps: it's asked again ahead of what's kept, so that Cellix tells the program where the
