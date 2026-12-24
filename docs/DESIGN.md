@@ -2690,6 +2690,8 @@ beside the panel with no list of its own.
 A hunk of the working tree has Keep, filled, and Discard, quiet (the person's tour of 13
 December 2026: against the last commit Accept didn't say that it staged, and a rejected hunk
 couldn't be brought back). Keep stages the hunk and says so, and its heading then says Staged.
+A file git changes as it's staged, by a filter, `ident` or another encoding, is staged only whole,
+in Source Control: Keep says so and stages nothing, as a hunk would go in unfiltered.
 Discard asks why, as Reject did, leaves the answer for the agent, and writes the file without
 the hunk; a one-row card over the cards then says "Discarded “…” in <file>" with Undo at its
 end, where a hunk's Keep stands, whatever file is shown, until it's undone or another discard

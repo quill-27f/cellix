@@ -9383,3 +9383,8 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - In it: a new size reaches a running program (#257, #259), helpers under their lead in its colour with folding and Put Under (#154, #250, #251), and words in the middle of their boxes.
 - Not in it: a waiting change put aside rather than lost (#267) and an unreadable session record kept (#265), which are for 0.41.1; the state route's Review (#134), for 0.42; Chrome's icons beside the address (#182), which wait for a look on a real screen.
 - Not tried: a live window older than wire 1.46 on this server, and attach over a real SSH connection.
+
+## 2026-12-24 · Keep never stages past git's filters (#134, claude-pages)
+
+- Keep staged a hunk as it is on disk, also where git runs a clean filter on the file: a secret the filter takes out went into the index, and a large file's contents where its pointer belongs. It did in 0.41.0 and before. Now git is asked first, by the attributes on disk and by those staged; a file with a filter, `ident` or `working-tree-encoding`, or one git can't answer for, isn't staged by Keep, which says to stage the whole file in Source Control. That goes through the filter.
+- Not in it: line endings (`eol=crlf`, `autocrlf`), which Keep still stages as they are on disk. They come with Keep's own rework.

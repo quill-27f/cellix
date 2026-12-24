@@ -20317,5 +20317,19 @@
     "title": "An agent's name in the side pane's list stands on the line of the time beside it",
     "test": "a_name_stands_on_its_times_line",
     "passes": true
+  },
+  {
+    "id": "stage-filtered",
+    "milestone": 17,
+    "title": "A hunk of a file git filters is not staged, and no secret reaches git (#134)",
+    "test": "a_hunk_of_a_file_git_filters_is_not_staged",
+    "passes": true
+  },
+  {
+    "id": "keep-filtered",
+    "milestone": 17,
+    "title": "Keep on a file git filters stages nothing and says where to stage it (#134)",
+    "test": "keep_on_a_file_git_filters_stages_nothing_and_says_so",
+    "passes": true
   }
 ]
