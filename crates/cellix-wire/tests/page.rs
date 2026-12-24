@@ -224,3 +224,8 @@ fn a_watch_of_lines_is_written_as_1_44_wrote_it_and_read_both_ways() {
     let read: Watch44 = cellix_wire::decode(&cellix_wire::encode(&page).unwrap()).unwrap();
     assert_eq!(read, old);
 }
+
+// Every test build stands in a home of its own (#166).
+#[cfg(test)]
+#[path = "../../test_env.rs"]
+mod test_env;

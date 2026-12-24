@@ -9426,6 +9426,8 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - Proven: 22 of the new and changed tests failed on the code before, then 301 server, Review and
   state tests, all 294 of cellix-components, cellix-wire's and Clippy passed (guard jobs
   pages-134-red, -green, -last). `a_page_sent_again_by_a_snapshot_is_asked_for_again` passed before too.
+- The whole `cellix` suite (pages-134-each) failed once: the wire's page tests, from the first slice,
+  ran without a stand-in home. They have one now, and `every_test_build_stands_in_a_home_of_its_own` passes.
 - Unverified: `harness/x verify` and Linux haven't run on it, and it isn't in the tour. The basis of a
   diff that isn't the working tree's still isn't drawn (finding 2's other half). The 1.47 golden
   doesn't cover `Fill.reset`. Don't Save still closes a file a page hides, as its question names it.
