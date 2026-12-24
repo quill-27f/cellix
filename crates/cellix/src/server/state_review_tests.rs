@@ -101,6 +101,11 @@ fn diff_changes(msgs: &[ServerMsg]) -> Vec<Change> {
         .collect()
 }
 
+/// What Cellix 0.41.0 calls itself: it has no Review on the state route, though its minor is
+/// past 1.45, which this was before it came out. By its number, not by `REVIEW_SINCE`, so a gate
+/// put back under it fails.
+const V0_41: u16 = 46;
+
 /// claude-1's condition on the gate: a window before 47 is never sent a page, though Review
 /// shows a file; one at 47 is, from its first snapshot.
 #[test]
@@ -114,7 +119,7 @@ fn a_window_before_1_47_is_never_sent_a_diff_page() {
         std::thread::sleep(Duration::from_millis(5));
     }
     let mut shared = Shared::default();
-    for (minor, offered) in [(REVIEW_SINCE - 1, false), (REVIEW_SINCE, true)] {
+    for (minor, offered) in [(V0_41, false), (REVIEW_SINCE, true)] {
         let mut link = Link::for_minor(1, 1, minor, cellix_wire::Link::default());
         let kinds = link.start().kinds;
         assert_eq!(
@@ -363,7 +368,7 @@ fn review_opens_in_the_window_that_asked_and_closes_there() {
 /// asks is refused, and no Review opens on the server for it.
 #[test]
 fn a_window_before_1_47_is_refused_review() {
-    for (minor, refused) in [(REVIEW_SINCE - 1, true), (REVIEW_SINCE, false)] {
+    for (minor, refused) in [(V0_41, true), (REVIEW_SINCE, false)] {
         let (_dir, mut core, _) = repo(40, 10);
         let mut client = StateClient::attach_at(&mut core, (88, 30), minor);
         settle(&mut core, &mut [&mut client]);

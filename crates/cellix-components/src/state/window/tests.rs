@@ -2347,7 +2347,8 @@ fn the_palette_sends_the_agents_and_the_terminal_to_the_shell() {
 
 /// Git: Review Changes is offered, and sent to the shell, only by a window whose server sends
 /// Review's diff pages (1.47, #134): before it, the palette doesn't list it, and neither the
-/// palette nor its key sends it, so the window says nothing it can't do.
+/// palette nor its key sends it, so the window says nothing it can't do. Cellix 0.41.0 is such
+/// a server, and calls itself 1.46.
 #[test]
 fn review_changes_is_offered_only_by_a_server_that_sends_diff_pages() {
     use cellix_wire::state::{REVIEW_SINCE, SHELL};
@@ -2355,7 +2356,7 @@ fn review_changes_is_offered_only_by_a_server_that_sends_diff_pages() {
     let out = f.window.resize(&mut f.replica, (80, 24));
     f.take(out);
     f.draw();
-    for (minor, offered) in [(REVIEW_SINCE - 1, false), (REVIEW_SINCE, true)] {
+    for (minor, offered) in [(46, false), (REVIEW_SINCE, true)] {
         f.replica.minor = minor;
         f.input(Input::Key {
             key: Key::Char('p'),

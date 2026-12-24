@@ -20884,5 +20884,12 @@
     "title": "A cut line's colours stand on its words, and plain text has none (#134)",
     "test": "a_cut_lines_colours_stand_on_its_words_and_plain_text_has_none",
     "passes": true
+  },
+  {
+    "id": "review-refused-0-41",
+    "milestone": 17,
+    "title": "A Cellix 0.41 window, at wire 1.46, has no Review opened for it (#134)",
+    "test": "a_window_before_1_47_is_refused_review",
+    "passes": true
   }
 ]
