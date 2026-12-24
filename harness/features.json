@@ -20317,5 +20317,33 @@
     "title": "An agent's name in the side pane's list stands on the line of the time beside it",
     "test": "a_name_stands_on_its_times_line",
     "passes": true
+  },
+  {
+    "id": "stage-filtered",
+    "milestone": 17,
+    "title": "A hunk of a file git filters is not staged, and no secret reaches git (#134)",
+    "test": "a_hunk_of_a_file_git_filters_is_not_staged",
+    "passes": true
+  },
+  {
+    "id": "keep-filtered",
+    "milestone": 17,
+    "title": "Keep on a file git filters stages nothing and says where to stage it (#134)",
+    "test": "keep_on_a_file_git_filters_stages_nothing_and_says_so",
+    "passes": true
+  },
+  {
+    "id": "stage-filtered-whole",
+    "milestone": 17,
+    "title": "A whole file staged after its hunk was refused goes through its filter (#134)",
+    "test": "a_whole_file_staged_after_its_hunk_was_refused_is_filtered",
+    "passes": true
+  },
+  {
+    "id": "stage-filtered-answer",
+    "milestone": 17,
+    "title": "Git's answer on a file's attributes counts only for the path asked (#134)",
+    "test": "gits_attributes_are_read_only_for_the_path_asked",
+    "passes": true
   }
 ]

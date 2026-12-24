@@ -37686,6 +37686,38 @@ mod tests {
         );
     }
 
+    /// Keep on a file git filters, as one that takes a secret out, stages nothing and says where
+    /// to stage it.
+    #[test]
+    fn keep_on_a_file_git_filters_stages_nothing_and_says_so() {
+        let (dir, _) = project();
+        let file = dir.path().join("env.txt");
+        fs::write(&file, "key=SECRET\nold\n").unwrap();
+        fs::write(dir.path().join(".gitattributes"), "env.txt filter=hide\n").unwrap();
+        git(dir.path(), &["init", "-q"]);
+        git(dir.path(), &["config", "user.email", "t@example.com"]);
+        git(dir.path(), &["config", "user.name", "Tester"]);
+        git(
+            dir.path(),
+            &["config", "filter.hide.clean", "sed s/SECRET/REDACTED/"],
+        );
+        git(dir.path(), &["add", "."]);
+        git(dir.path(), &["commit", "-q", "-m", "base"]);
+        fs::write(&file, "key=SECRET\nnew\n").unwrap();
+        let mut app = App::new(dir.path().to_path_buf(), (120, 40));
+        settle_disk(&mut app);
+        app.run(Command::OpenDiff);
+        let staged = || cellix_review::index_text(dir.path(), Path::new("env.txt"));
+        let (x, y) = find(&screen(&app), "[Keep]");
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        assert_eq!(staged(), "key=REDACTED\nold\n");
+        let said = app.message.borrow().clone();
+        assert!(
+            said.contains("Git filters this file (hide); stage the whole file in Source Control"),
+            "{said}"
+        );
+    }
+
     #[test]
     fn commit_from_review() {
         let (dir, mut app) = reviewed();

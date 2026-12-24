@@ -35,7 +35,7 @@ Run `cellix` in your project folder or `cellix src/main.rs` to open a file.
 
 1. Choose **Start an Agent** and pick an installed agent. Use **Ctrl+J** to open a terminal.
 2. Open a file while the agent works. Select a line to leave a comment, then
-   [review the edits](GUIDE.md#review-what-it-did) one hunk at a time, keeping or discarding each (Undo brings a discarded one back). A comment's card sends it to your agent in one press;
+   [review the edits](GUIDE.md#review-what-it-did) one hunk at a time, keeping or discarding each (Undo brings a discarded one back). Keep never stages past a git filter that hides a secret. A comment's card sends it to your agent in one press;
    Validate and Polish, under its ⋯, work on your comments and replies, and Ctrl+Z takes back a comment action.
    Undo Turn takes back one agent turn and keeps what came after.
    **Review** beside Commit has an agent check your changes before you commit or push.

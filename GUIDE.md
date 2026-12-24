@@ -984,6 +984,7 @@ Getting Started, in the command palette or on the empty window, is a short guide
   under EVIDENCE beside that turn's changes, and a click opens it.
 - **Diffs** stack hunk by hunk, against HEAD or any agent turn, with the tests the agent ran.
   **Keep** stages a hunk; **Discard** takes it out of the file, and **Undo** puts it back.
+  Keep refuses a file that git filters as it's staged, such as one in Git LFS, and says what to do.
   Right-click a changed line to comment on it or to undo just that line.
 - **Comments** you write can be edited in place or deleted from their card.
 - **Tasks.** Show Agent Task opens one piece of agent work as a tab among your files, laid out as a timeline: its plan versions and

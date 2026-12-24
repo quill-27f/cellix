@@ -9383,3 +9383,20 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - In it: a new size reaches a running program (#257, #259), helpers under their lead in its colour with folding and Put Under (#154, #250, #251), and words in the middle of their boxes.
 - Not in it: a waiting change put aside rather than lost (#267) and an unreadable session record kept (#265), which are for 0.41.1; the state route's Review (#134), for 0.42; Chrome's icons beside the address (#182), which wait for a look on a real screen.
 - Not tried: a live window older than wire 1.46 on this server, and attach over a real SSH connection.
+
+## 2026-12-24 · The validation that "never started" had started (claude-validate)
+
+- GitHub's Linux check failed once on `validate_all_takes_only_the_kind_the_pill_lists`: both validations ran, and the test's stand-in counted one. It counted by `mkdir`, and GitHub's machine is now Ubuntu 26.04, whose `mkdir` (uutils 0.10.0) can tell two at once that each made the same folder: 71 of 3,000 pairs there, none with GNU's. The stand-in now claims its number with the shell's own `set -C`: none of 3,000. Nothing in Cellix changed.
+- The local Linux check is Debian 12 with GNU's tools, so it can't show this. `harness/guard.sh` takes its locks by `mkdir` too: sound on a Mac and on Debian, not on Ubuntu 26.04.
+- Unverified: no full verify, and the test itself wasn't run on Ubuntu 26.04, only the stand-in's line.
+
+## 2026-12-24 · Keep never stages past git's filters (#134, claude-pages)
+
+- Keep staged a hunk as it is on disk, also where git runs a clean filter on the file: a secret the filter takes out went into the index, and a large file's contents where its pointer belongs. It did in 0.41.0 and before. Now git is asked first, by the attributes on disk and by those staged; a file with a filter, `ident` or `working-tree-encoding`, or one git can't answer for, isn't staged by Keep. It says to stage the whole file in Source Control only where disk and index agree and the filter has a command here (`filter.<name>.clean` or `.process`); where they differ, git can't say, or the filter isn't set up, that could stage the secret as well, so it says what to check first (codex-review's finding). Git prints a filter named `unset` as it prints that there's none, so with a command under that name, or anything on git's stderr, it counts as git not saying. `-working-tree-encoding` is refused too, though git takes it as off: it prints as an encoding named `unset` does. Whether the filter then works isn't checked.
+- Not in it: line endings (`eol=crlf`, `autocrlf`), which Keep still stages as they are on disk. They come with Keep's own rework.
+
+## 2026-12-24 · 0.41.1: Keep and git's filters (claude-1)
+
+- In it: Keep refuses filtered files (#277), and the validation test's stand-in counts right on Ubuntu 26.04. Small on purpose, so the filter fix doesn't wait.
+- Not in it: #267 and #265, now for 0.41.2; the strict rule for where Keep stages (#270); paths in a workspace below its repository's top (#275).
+- codex-review's small point left: a filter driver configured under the name "set" gets the "isn't set up here" words, not the uncertain ones. Keep refuses either way.

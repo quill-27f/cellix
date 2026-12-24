@@ -2,6 +2,21 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.41.1] - 2026-12-24
+
+Before you update:
+- **Security: Keep, in Review, went past git's filters.** In 0.41.0 and every version since 0.1.0, keeping a change in a file that git filters as it's staged put the file's own text in git's index. A password or key that your filter takes out was staged as it is, and with Git LFS the whole file was, instead of its pointer. Only repositories with such a filter (`filter=` in `.gitattributes`) are affected.
+  - **What to check:** if you have used Keep in such a repository, look through what's staged (`git diff --cached`) and the commits made since. If a secret was committed and pushed, change it.
+
+### Fixed
+- **Keep refuses a file that git filters, and says what to do.** It sends you to Source Control to stage the whole file only where the filter is set up on this machine and its rule on disk is the staged one. Otherwise it says what to check first. Files with `ident` or an encoding of their own are refused the same way.
+
+### Known
+- In a repository that converts line endings (`eol=crlf`, `autocrlf`), Keep can still stage the endings as they are on disk. The file then shows as changed again.
+- If a file changes just as you press Keep, or holds the same block twice, Keep can stage older text or the other block. It never changes the file itself. A fix is under way; until then look at `git diff --cached` before you commit.
+- In a workspace that is a folder inside a larger repository, changed files can be looked for in the wrong place. Open the repository's top folder instead.
+- The note in 0.41.0 on answering a proposed change while you see it still holds.
+
 ## [0.41.0] - 2026-12-24
 
 Before you update:
