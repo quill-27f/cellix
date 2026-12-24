@@ -2055,11 +2055,12 @@ fn row_chars(grid: &Grid, rect: Rect, y: u16) -> (String, Vec<u16>) {
 /// The extensions of files shown as a picture, never as text.
 const PICTURES: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 
-/// Whether the file at `path` is one edited as text: not a PDF, by its name or how it starts,
-/// nor a picture nor one that isn't UTF-8. One that can't be read is left to its opening to say why.
+/// Whether the file at `path` is one edited as its own text: not a PDF, by its name or how it
+/// starts, nor a notebook, a picture or one that isn't UTF-8. One that can't be read is left to
+/// its opening to say why.
 pub(crate) fn is_text(path: &Path) -> bool {
     let extension = (path.extension()).map(|e| e.to_string_lossy().to_lowercase());
-    if extension.is_some_and(|e| e == "pdf" || PICTURES.contains(&e.as_str())) {
+    if extension.is_some_and(|e| e == "pdf" || e == "ipynb" || PICTURES.contains(&e.as_str())) {
         return false;
     }
     std::fs::read(path).map_or(true, |bytes| {
@@ -19889,8 +19890,11 @@ impl App {
             (quote.unwrap_or_default(), false)
         });
         let quote = quote.lines().next().unwrap_or_default().trim().to_string();
-        // A plan lives in a private folder, so it goes by its name, not that folder's path.
-        let file = if answering && Path::new(&file).is_absolute() {
+        // A plan lives in a private folder, so it goes by its name, not that folder's path. A
+        // file `--wait` was given goes by its path, wherever it is, as `finish` looks for it.
+        let waited = self.wait_file.as_deref().map(|p| self.relative(p));
+        let private = self.plan.is_some() && waited.as_ref() != Some(&file);
+        let file = if private && Path::new(&file).is_absolute() {
             self.comment_file(Path::new(&file))
         } else {
             file
@@ -23335,10 +23339,10 @@ impl App {
         self.wait_file = Some(path);
     }
 
-    /// Whether another program waits on a file its comments can't go into: `finish` then ends
-    /// with them as its error, to say once the terminal is the person's again.
-    pub fn waits_on_a_page(&self) -> bool {
-        self.wait_file.is_some() && !self.wait_writable
+    /// Whether another program waits on a file here: `finish` then ends with an error that holds
+    /// the comments where they couldn't go into it, to say once the terminal is the person's.
+    pub fn waits_for_another(&self) -> bool {
+        self.wait_file.is_some()
     }
 
     /// Writes comments into the `--wait` file. Called once, as the app exits. Says why the
@@ -23361,17 +23365,21 @@ impl App {
         if comments.is_empty() {
             return Ok(());
         }
-        if !self.wait_writable {
+        let written = if self.wait_writable {
+            std::fs::read_to_string(path)
+                .and_then(|text| std::fs::write(path, append_comments(&text, &comments)))
+        } else {
+            Err(io::Error::other("it isn't text to write into"))
+        };
+        written.map_err(|why| {
             let lines: String = (comments.iter())
                 .map(|c| format!("\n- Line {}: {}", c.line, c.text))
                 .collect();
-            return Err(io::Error::other(format!(
-                "{} isn't text to write into, so its comments are here:{lines}",
-                file_name_of(path)
-            )));
-        }
-        let text = std::fs::read_to_string(path)?;
-        std::fs::write(path, append_comments(&text, &comments))
+            let name = file_name_of(path);
+            io::Error::other(format!(
+                "{name} couldn't be written ({why}), so its comments are here:{lines}"
+            ))
+        })
     }
 
     /// Where the open tabs and unsaved edits are kept between runs, beside the project's
@@ -38271,6 +38279,36 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A comment on a waited file outside the project is that file's: the project's own file of
+    /// the same name has none, now or in the next Cellix here.
+    #[test]
+    fn a_waited_files_comment_never_goes_to_a_file_of_the_same_name_here() {
+        let (dir, mut app) = project();
+        let other = tempfile::tempdir().unwrap();
+        let plan = dunce::canonicalize(other.path()).unwrap().join("plan.md");
+        fs::write(&plan, "# Plan\nstep one\n").unwrap();
+        fs::write(dir.path().join("plan.md"), "# Ours\n").unwrap();
+        app.open(&plan).unwrap();
+        app.wait_on(plan.clone());
+        app.run(Command::AddComment);
+        typed(&mut app, "split this step");
+        enter(&mut app);
+        app.finish().unwrap();
+        assert!(
+            fs::read_to_string(&plan)
+                .unwrap()
+                .contains("split this step")
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("plan.md")).unwrap(),
+            "# Ours\n"
+        );
+        assert!(
+            !app.unsent_file().exists(),
+            "nothing waits for the next run"
+        );
     }
 
     /// Replace All leaves PDFs as they are, by their name in any case or by how they start, and

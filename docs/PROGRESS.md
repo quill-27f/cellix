@@ -9410,3 +9410,11 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - For #309: what `--wait` does to the project's own state for text files; a hard link to one of Cellix's own transcripts, which `--wait` writes into where both are opened; a text file that something turns into a PDF while it's waited on.
 - Other ways to leave a read-only page with unsaved edits (its other menu items, Undo after a Sync) are to-dos (#303).
 - Unverified: whether Claude Code lets its model call `saveDocument` by itself; Windows and Linux, which I haven't run.
+
+## 2026-12-25 · A waited file outside the project gets its comments (claude-writes)
+
+- With `cellix --wait` on a file outside the folder Cellix was started in, as a prompt an agent keeps in /tmp, every comment was lost with nothing said, from 0.2.2 on. It was kept under the file's bare name and looked for under its whole path; and where the project had a file of that name, it was kept as an unsent comment on that one. Edits saved in the file were kept. codex-review found it.
+- Now a waited file goes by its path everywhere. Only a plan held in a private folder goes by its name.
+- Comments that couldn't be written into a waited file, as when it was deleted meanwhile, were lost with nothing said (#308). Cellix ends with why, and the comments, a line each, and not as a success; where the run ends with another error too, both are said.
+- `cellix --wait` refuses a notebook, as it does a PDF, by its own name and by what a link leads to: comments after its JSON end it as a notebook, as they did for one inside the project in 0.41.1.
+- What else `--wait` does to the project's own state is #309. Not run: Linux, Windows.

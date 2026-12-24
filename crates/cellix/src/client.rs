@@ -358,9 +358,9 @@ impl Space {
         }
     }
 
-    /// Whether its end says comments that couldn't go into their file (`App::waits_on_a_page`).
-    pub fn waits_on_a_page(&self) -> bool {
-        matches!(self, Self::Local(app) if app.waits_on_a_page())
+    /// Whether another program waits on a file here (`App::waits_for_another`).
+    pub fn waits_for_another(&self) -> bool {
+        matches!(self, Self::Local(app) if app.waits_for_another())
     }
 
     /// Keys the embedded Desktop window may announce from this snapshot.

@@ -183,8 +183,8 @@ pub struct Workspaces {
     /// Quitting goes through each workspace in turn, so each asks about its own work. It
     /// holds the folder of the one asked last.
     quitting: Option<PathBuf>,
-    /// Why the workspace of a waited-on page that has gone couldn't put its comments in it, with
-    /// the comments: the run ends with it.
+    /// Why a workspace that has gone couldn't put the comments into the file another program waits
+    /// on, with the comments: the run ends with it.
     pub unwritten: std::io::Result<()>,
     /// A workspace being closed from its tile, by its folder, while it asks what to do.
     closing: Option<PathBuf>,
@@ -1149,7 +1149,7 @@ impl Workspaces {
             let root = gone.space.root().to_path_buf();
             // Kept for the next run, as when Cellix quits; any error went to the app already.
             let finished = gone.space.finish();
-            if gone.space.waits_on_a_page() {
+            if gone.space.waits_for_another() {
                 self.unwritten = finished;
             }
             drop(gone);

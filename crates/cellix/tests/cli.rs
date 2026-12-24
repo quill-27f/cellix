@@ -3728,6 +3728,8 @@ fn wait_refuses_a_file_that_isnt_text() {
     let (root, home) = (dir.path().join("project"), dir.path().join("home"));
     std::fs::create_dir_all(&root).unwrap();
     std::fs::create_dir_all(&home).unwrap();
+    // Its page takes comments as text does, but Markdown after its JSON ends it as a notebook.
+    const NOTEBOOK: &[u8] = b"{\"cells\": [], \"metadata\": {}, \"nbformat\": 4}";
     for (name, bytes) in [
         ("a.md", &b"# Plan\n"[..]),
         ("a.pdf", b"%PDF-1.7\n\xff\xfe pages"),
@@ -3736,6 +3738,7 @@ fn wait_refuses_a_file_that_isnt_text() {
         ("paper", b"%PDF-1.4 all of it text\n"),
         ("shot.png", b"\x89PNG\r\n\x1a\n\xff"),
         ("data.bin", b"\xff\xfe\x00\x01"),
+        ("book.ipynb", NOTEBOOK),
     ] {
         std::fs::write(root.join(name), bytes).unwrap();
     }
@@ -3749,7 +3752,12 @@ fn wait_refuses_a_file_that_isnt_text() {
         (vec!["paper"], "paper"),
         (vec!["shot.png"], "shot.png"),
         (vec!["data.bin"], "data.bin"),
+        (vec!["book.ipynb"], "book.ipynb"),
+        (vec!["../other/book.ipynb"], "../other/book.ipynb"),
     ];
+    let other = dir.path().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("book.ipynb"), NOTEBOOK).unwrap();
     #[cfg(unix)]
     {
         std::fs::write(root.join("words.png"), "all of it text\n").unwrap();
@@ -3758,6 +3766,10 @@ fn wait_refuses_a_file_that_isnt_text() {
             asked.push((vec!["a.md", link], link));
             asked.push((vec![link, "a.md"], link));
         }
+        // Outside the project too, where a notebook was handed back broken.
+        std::os::unix::fs::symlink(other.join("book.ipynb"), root.join("link.md")).unwrap();
+        asked.push((vec!["a.md", "link.md"], "link.md"));
+        asked.push((vec!["link.md", "a.md"], "link.md"));
         // And one named as a PDF that leads to text.
         std::os::unix::fs::symlink(root.join("a.md"), root.join("link.pdf")).unwrap();
         asked.push((vec!["link.pdf"], "link.pdf"));

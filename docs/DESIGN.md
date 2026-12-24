@@ -5329,7 +5329,7 @@ drawer, as it does for Claude Code's IDE `openFile`.
 Comments reach an agent through `cellix comments [--take]` as JSON. With `--wait` they are
 also appended to the file as a "Review comments" section, because `$VISUAL` only returns
 the file. `--wait` hands back
-text files only: a PDF, a picture or a file that isn't UTF-8 among them is refused before anything opens. `cellix comments` lists the review's comments on code alone; `cellix comments
+text files only: a PDF, a notebook, a picture or a file that isn't UTF-8 among them is refused before anything opens. `cellix comments` lists the review's comments on code alone; `cellix comments
 --waiting` lists everything an agent hasn't had, a document's comments and kept suggestions
 too, and takes nothing, so the prompt hook still hands each over once. The Claude Code mod
 counts "N comments waiting", and /cellix-send and Send start a turn, by `--waiting` (falling

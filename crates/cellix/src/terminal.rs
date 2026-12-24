@@ -3149,13 +3149,39 @@ pub fn run(options: Options) -> io::Result<()> {
     ENDED.store(true, Ordering::SeqCst);
     #[cfg(windows)]
     FINISHED.store(true, Ordering::Relaxed);
-    ended.and(finished)
+    both(ended, finished)
+}
+
+/// How the run ended, and what couldn't be kept as it did.
+fn both(ended: io::Result<()>, finished: io::Result<()>) -> io::Result<()> {
+    match (ended, finished) {
+        (Err(ended), Err(finished)) => {
+            let kind = ended.kind();
+            Err(io::Error::new(kind, format!("{ended}\n{finished}")))
+        }
+        (ended, finished) => ended.and(finished),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crossterm::event::{KeyEvent as CtKey, KeyEventState};
+
+    /// A run that ends with an error says too what couldn't be written as it did: the comments
+    /// of a waited file, each on its line, were dropped for the other error (#308).
+    #[test]
+    fn a_run_that_ends_with_an_error_still_says_the_comments() {
+        let gone = || io::Error::new(io::ErrorKind::BrokenPipe, "the terminal has gone");
+        let words = || io::Error::other("plan.md couldn't be written:\n- Line 1: a\n- Line 9: b");
+        let said = both(Err(gone()), Err(words())).unwrap_err();
+        assert_eq!(said.kind(), io::ErrorKind::BrokenPipe);
+        assert_eq!(said.to_string(), format!("{}\n{}", gone(), words()));
+        let one = |ended, finished| both(ended, finished).unwrap_err().to_string();
+        assert_eq!(one(Err(gone()), Ok(())), gone().to_string());
+        assert_eq!(one(Ok(()), Err(words())), words().to_string());
+        assert!(both(Ok(()), Ok(())).is_ok());
+    }
 
     /// A press the terminal says before the resize it had already reflowed for: while a
     /// dialog is timed, the read leaves it unseen before anything in it acts, by a resize

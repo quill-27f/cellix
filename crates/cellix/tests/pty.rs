@@ -2166,6 +2166,61 @@ fn a_waited_read_only_pages_comments_are_said_as_cellix_ends() {
     assert_eq!(std::fs::read_to_string(&page).unwrap(), "# Chat\nstep\n");
 }
 
+/// A file outside the folder Cellix was started in gets its comments too, as a prompt an agent
+/// keeps in /tmp does, and one of the project's own by the same name isn't touched: they were
+/// kept under the bare name, looked for under the whole path and lost, with nothing said.
+#[test]
+fn a_waited_file_outside_the_project_gets_its_comments() {
+    for same_name_here in [false, true] {
+        let (dir, other) = (project(), project());
+        let (plan, ours) = (other.path().join("plan.md"), dir.path().join("plan.md"));
+        std::fs::write(&plan, "# Plan\nstep\n").unwrap();
+        if same_name_here {
+            std::fs::write(&ours, "# Ours\n").unwrap();
+        }
+        let mut screen = Screen::start(dir.path(), &["--wait", plan.to_str().unwrap()]);
+        screen.wait_for("step");
+        screen.send(b"\x1bc"); // Alt+C on line 1
+        screen.wait_for("Comment on line 1");
+        screen.send(b"nice\r");
+        screen.wait_for("\u{25c6}");
+        screen.send(b"\x11");
+        assert!(screen.wait_end().success());
+        let text = std::fs::read_to_string(&plan).unwrap();
+        assert!(
+            text.starts_with("# Plan\nstep\n") && text.contains("nice"),
+            "{text}"
+        );
+        if same_name_here {
+            assert_eq!(std::fs::read_to_string(&ours).unwrap(), "# Ours\n");
+        }
+    }
+}
+
+/// Comments that can't be written into the file another program waits on are said where Cellix
+/// ends, with why, and it ends as a failure: they were lost, and nothing said so (#308).
+#[test]
+fn a_waited_files_comments_that_cant_be_written_are_said() {
+    for outside in [false, true] {
+        let (dir, other) = (project(), project());
+        let folder = if outside { &other } else { &dir };
+        let plan = folder.path().join("plan.md");
+        std::fs::write(&plan, "# Plan\nstep\n").unwrap();
+        let mut screen = Screen::start(dir.path(), &["--wait", plan.to_str().unwrap()]);
+        screen.wait_for("step");
+        screen.send(b"\x1bc"); // Alt+C on line 1
+        screen.wait_for("Comment on line 1");
+        screen.send(b"nice\r");
+        screen.wait_for("\u{25c6}");
+        std::fs::remove_file(&plan).unwrap();
+        screen.send(b"\x11");
+        screen.wait_for("plan.md couldn't be written");
+        screen.wait_for("- Line 1: nice");
+        assert!(!screen.wait_end().success());
+        assert!(!plan.exists());
+    }
+}
+
 /// Windows has no hang-up signal.
 #[test]
 #[cfg(unix)]

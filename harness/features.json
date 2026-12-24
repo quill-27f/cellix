@@ -20408,5 +20408,33 @@
     "title": "A read-only page's cells take no colours (#208)",
     "test": "a_read_only_pages_cells_take_no_colours",
     "passes": true
+  },
+  {
+    "id": "wait-outside-project",
+    "milestone": 17,
+    "title": "A --wait file outside the project gets its comments",
+    "test": "a_waited_file_outside_the_project_gets_its_comments",
+    "passes": true
+  },
+  {
+    "id": "wait-same-name-here",
+    "milestone": 17,
+    "title": "A --wait file's comment never goes to the project's file of the same name",
+    "test": "a_waited_files_comment_never_goes_to_a_file_of_the_same_name_here",
+    "passes": true
+  },
+  {
+    "id": "wait-unwritten-said",
+    "milestone": 17,
+    "title": "Comments that can't go into a --wait file are said as Cellix ends (#308)",
+    "test": "a_waited_files_comments_that_cant_be_written_are_said",
+    "passes": true
+  },
+  {
+    "id": "wait-both-errors-said",
+    "milestone": 17,
+    "title": "A run that ends with an error still says a --wait file's comments (#308)",
+    "test": "a_run_that_ends_with_an_error_still_says_the_comments",
+    "passes": true
   }
 ]
