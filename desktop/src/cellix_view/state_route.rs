@@ -7,7 +7,7 @@
 
 use cellix_components::state;
 use cellix_components::theme::Theme;
-use cellix_render::{FontMeasure, Grid};
+use cellix_render::{FontMeasure, Grid, Measure};
 use cellix_wire::{ClientMsg, Input, Paste, ServerMsg};
 
 use super::{CellixView, Heard};
@@ -33,7 +33,7 @@ pub(super) struct Route {
     /// Something changed what the window draws since it last drew.
     pub(super) dirty: bool,
     /// Desktop's own measure, made for the cell and font it's for.
-    measure: Option<(Key, FontMeasure)>,
+    measure: Option<(Key, std::rc::Rc<dyn Measure>)>,
 }
 
 /// What a measure is made for: the cell's width, row and line in pixels, and the family.
@@ -145,8 +145,8 @@ impl CellixView {
             return false;
         };
         let out = match pasted {
-            Some(text) => client.paste(text, measure),
-            None => client.input(&input, measure),
+            Some(text) => client.paste(text, &**measure),
+            None => client.input(&input, &**measure),
         };
         // The window takes the mouse's moves itself, so it, not the server, says the
         // pointer's shape for where the mouse now is.
@@ -267,7 +267,7 @@ impl CellixView {
             return;
         }
         let measure = FontMeasure::for_family(key.0, key.1, &key.3).with_type_row(key.2);
-        self.route.measure = Some((key, measure));
+        self.route.measure = Some((key, std::rc::Rc::new(measure)));
         self.route.dirty = true;
     }
 

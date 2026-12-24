@@ -20765,5 +20765,12 @@
     "title": "Past a state window's right edge is the frame's colour (#134)",
     "test": "past_a_state_windows_right_edge_is_the_frames_colour",
     "passes": true
+  },
+  {
+    "id": "review-title-measure",
+    "milestone": 17,
+    "title": "Review's title in a state window is drawn by the client's measure, with one × (#134)",
+    "test": "reviews_title_is_drawn_by_the_clients_measure_with_one_close",
+    "passes": true
   }
 ]

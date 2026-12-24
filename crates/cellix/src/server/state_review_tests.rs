@@ -76,7 +76,8 @@ fn take_noting(client: &mut StateClient) -> Vec<ServerMsg> {
             client.out(out);
         }
     }
-    client.state.draw(&mut client.grid, &CellMeasure);
+    let cells: std::rc::Rc<dyn cellix_render::Measure> = std::rc::Rc::new(CellMeasure);
+    client.state.draw(&mut client.grid, &cells);
     seen
 }
 

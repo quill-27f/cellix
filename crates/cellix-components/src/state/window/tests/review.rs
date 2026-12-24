@@ -314,15 +314,50 @@ fn a_title_of_joined_letters_is_cut_by_the_columns_it_draws() {
     let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
     for joined in ["#\u{fe0f}", "\u{1f1eb}\u{1f1f7}", family, "e\u{301}"] {
         for width in [40, 41, 60, 88] {
-            let shown = compared(Basis::File, &joined.repeat(80), "x", width);
+            let shown = compared(Basis::File, &joined.repeat(120), "x", width);
             let title = shown.lines().find(|l| l.contains('\u{2026}'));
             let title = title.unwrap_or_else(|| panic!("no title at {width}: {shown}"));
             assert!(title.contains("x  "), "{joined:?} at {width}: {title}");
-            assert!(title.contains('\u{d7}'), "{joined:?} at {width}: {title}");
         }
         let path = format!("{}/x.txt", joined.repeat(80));
         let shown = compared(Basis::File, "against main", &path, 40);
         assert!(shown.contains("x.txt"), "{joined:?}: {shown}");
         assert!(shown.contains("against main"), "{joined:?}: {shown}");
+    }
+}
+
+/// Where there are pictures the page is drawn as the frame route draws it, by the client's own
+/// measure: what the diff is compared with, and that there's nothing to show, are quiet words
+/// beside the title, not the accent's, and buttons are as wide as their words need. The page's
+/// tab has the one × and the line that says it's in front (108-state-review-88).
+#[test]
+fn reviews_title_is_drawn_by_the_clients_measure_with_one_close() {
+    let pictures: std::rc::Rc<dyn cellix_render::Measure> = std::rc::Rc::new(Pictures);
+    for (path, words) in [
+        ("long.txt", "since the last commit"),
+        ("", "No changes to review"),
+    ] {
+        let mut f = opened();
+        let theme = f.window.theme;
+        let mut head = page_head();
+        head.revision = 2;
+        head.of.path = path.into();
+        f.batch(0, vec![Change::DiffHead(head)]);
+        let mut client = crate::state::Client::new((80, 24));
+        client.replica = f.replica;
+        client.window = f.window;
+        let mut grid = cellix_render::Grid::new(1, 1, theme.text);
+        client.draw(&mut grid, &pictures);
+        let said = (grid.paint.iter()).find_map(|p| match p {
+            cellix_render::Paint::Text {
+                text, color, font, ..
+            } if text.contains(words) => Some((*color, font.bold)),
+            _ => None,
+        });
+        let said = said.unwrap_or_else(|| panic!("no {words:?}: {}", grid.text()));
+        assert_eq!(said, (theme.status.fg, false), "{words}");
+        let closes = grid.text().matches('\u{d7}').count();
+        assert_eq!(closes, 1, "{words}: {}", grid.text());
+        assert!(client.window.review.view.measure.is_some());
     }
 }

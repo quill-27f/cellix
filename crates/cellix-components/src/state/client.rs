@@ -2,6 +2,8 @@
 //! takes the server's state messages into the replica, lets the window follow them, and says
 //! what goes back. The transport and the presenting of the grid are the caller's.
 
+use std::rc::Rc;
+
 use cellix_render::{Grid, Measure};
 use cellix_wire::state::Resync;
 use cellix_wire::{ClientMsg, Input, ServerMsg};
@@ -172,7 +174,9 @@ impl Client {
     }
 
     /// Draws the window with the client's `measure`, in the window's theme.
-    pub fn draw(&mut self, grid: &mut Grid, measure: &dyn Measure) {
-        self.window.draw(&self.replica, grid, measure);
+    pub fn draw(&mut self, grid: &mut Grid, measure: &Rc<dyn Measure>) {
+        // Review's page keeps the measure it's drawn by, as on the frame route.
+        self.window.review.view.measure = Some(measure.clone());
+        self.window.draw(&self.replica, grid, &**measure);
     }
 }

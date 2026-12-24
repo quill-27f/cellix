@@ -1411,18 +1411,15 @@ impl<K: Copy> View<K> {
             // A state window holds this file alone, so there's no count of files. What it's
             // compared with always stands beside it, at any width: a long path gives way
             // first, from its start, down to a few letters of its name.
-            let room = body.right().saturating_sub(5);
+            // Its tab, over this row, has the × and the line that says it's in front.
+            let room = body.right().saturating_sub(2);
             let all = usize::from(room.saturating_sub(body.x + 4));
             let compared = self.compared();
             let least = columns(&file).min(all / 3);
             let compared = cut_to(&compared, all.saturating_sub(least), false);
             let file = cut_to(&file, all.saturating_sub(columns(&compared)), true);
             let parts = [(file.as_str(), strong), (compared.as_str(), dim)];
-            let end = self.title_line(grid, (body.x + 2, y), &parts, room);
-            if !in_cells {
-                self.front_line(grid, body, end, theme, TITLE_FRONT_LINE);
-            }
-            self.draw_close(grid, end, y, theme);
+            self.title_line(grid, (body.x + 2, y), &parts, room);
             return;
         }
         if self.is_proposal() {

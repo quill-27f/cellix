@@ -1417,7 +1417,7 @@ fn a_window_keeps_its_place_by_path_when_the_server_restarts() {
     };
     let drawn = |client: &mut Client| {
         let mut grid = Grid::new(1, 1, Theme::named(None).text);
-        client.draw(&mut grid, &CellMeasure);
+        client.draw(&mut grid, &cells());
         (0..grid.height())
             .map(|y| {
                 (0..grid.width())
@@ -1566,7 +1566,7 @@ fn a_restored_window_takes_only_unambiguous_paths_and_steps_on_from_a_gone_file(
     };
     let status = |client: &mut Client| {
         let mut grid = Grid::new(1, 1, Theme::named(None).text);
-        client.draw(&mut grid, &CellMeasure);
+        client.draw(&mut grid, &cells());
         let y = grid.height() - 1;
         (0..grid.width())
             .map(|x| grid.cell(x, y).symbol.clone())
@@ -2981,6 +2981,11 @@ fn a_pane_shows_how_much_of_its_file_it_shows_with_a_scrollbar() {
     assert!(down.first() > top.first(), "{top:?} then {down:?}");
     let f = fixture("hello\n");
     assert!(thumb(&f).is_empty(), "a file that fits");
+}
+
+/// The terminal's cells as a client's own measure.
+fn cells() -> std::rc::Rc<dyn cellix_render::Measure> {
+    std::rc::Rc::new(CellMeasure)
 }
 
 /// A measure with pictures that lays words out as cells do.

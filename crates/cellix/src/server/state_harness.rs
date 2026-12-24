@@ -208,7 +208,8 @@ impl StateClient {
     /// that can't be taken back waits for (`QUESTION_WAIT`), as a unit test's `App` doesn't
     /// wait unless it's armed.
     fn draw(&mut self) {
-        self.state.draw(&mut self.grid, &CellMeasure);
+        let cells: std::rc::Rc<dyn cellix_render::Measure> = std::rc::Rc::new(CellMeasure);
+        self.state.draw(&mut self.grid, &cells);
         let read = cellix_components::state::window::QUESTION_WAIT;
         let now = Instant::now();
         self.state
@@ -674,12 +675,12 @@ impl Route {
         self.client.window.foot = app.foot_facts();
         self.client.window.chrome.room = app.view.status_room.get();
         if (grid.width(), grid.height()) == app.size() {
-            self.client.draw(grid, app.measure().as_ref());
+            self.client.draw(grid, &app.measure());
             return;
         }
         let blank = cellix_render::Style::default();
         let mut own = Grid::new(1, 1, blank);
-        self.client.draw(&mut own, app.measure().as_ref());
+        self.client.draw(&mut own, &app.measure());
         let mut parts = own.into_parts();
         let under = std::mem::replace(grid, Grid::new(1, 1, blank)).into_parts();
         let mut cells = under.cells;

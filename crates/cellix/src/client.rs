@@ -1979,7 +1979,7 @@ impl Remote {
                 state.window.foot = self.foot();
                 // The window draws at its own size, which leaves the workspace bar its row.
                 let mut drawn = Grid::new(1, 1, self.theme.activity);
-                state.draw(&mut drawn, self.measure.as_ref());
+                state.draw(&mut drawn, &self.measure);
                 // Where its status row's paint is once the pictures not held yet are gone.
                 let (from, to) = state.window.foot_paint();
                 let held = |paint: &cellix_render::Paint| match paint {
