@@ -9456,3 +9456,23 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
   among it, as before. The proof that the asker's own page drops a late answer never failed on old code.
 - To-do, not here: a batch's budget lets one row past it, and rows and heads are worked out again for
   every batch. Next: the palette test, colours, then the presses.
+
+## 2026-12-24: #134, codex-review's 19 to 22, and Review's pictures
+
+- One record (`Shows`) says what a state window shows, changed only by the batches it applied or a
+  page it closed itself (20, 21). A state window's commands go through one table,
+  `commands::runs`, with no arm for the rest (19). Review's title is cut by whole letters (22).
+- Each finding's test failed on the old code for its reason (pages-134-r4-red). 17's second half
+  is settled too: with only its line taken out, the late-answer test fails (pages-134-r4-whole).
+- The table first refused Import VS Code Settings, which Desktop sends: its state tests found it.
+- The pictures found what no test had: added rows ran on into the terminal's right padding in
+  every state window, and Review's page was drawn as on cells. Both fixed, with ui-expert's
+  empty CHANGES column and half line. Its other points are for the lead: a heading and a second
+  line on the empty page, the title's height, and the first file row 11 px off "Change 1".
+- `harness/x desktop-state` fails two tests, on f0a1f1907 as well:
+  `desktop_starts_the_approved_project_lead_in_local_and_ssh_workspaces` and
+  `over_ssh_an_older_servers_bar_offers_desktops_cellix_and_a_press_restarts_into_it`.
+- Unverified: `harness/x verify`, Linux, Windows, Desktop's frame-route tests, and a picture of a
+  path cut at 40 columns (tests only). A paste in the moment between Desktop taking the summary
+  that opens Compass and applying the batch after it isn't refused by the record.
+- Next: the palette test, the diff's colours, then the presses.

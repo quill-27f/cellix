@@ -322,7 +322,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 686 if CELLS else 702
+SCENES_IN_ALL = 710 if CELLS else 726
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -6147,6 +6147,28 @@ with scene_home.tour_root(binary) as made:
             shoot(name, go_to_line, CODE_FILE, env={**in_shell(cache), "CELLIX_STATE": "on"}, **light)
     with tempfile.TemporaryDirectory(prefix="cx") as cache:
         shoot("108-frame-go-to-line", go_to_line, CODE_FILE, env=in_shell(cache))
+    # Review (#134): the title row says what the diff is compared with, and one with nothing to
+    # show is a page that says so, on the state route as on frames, at three widths.
+    review = [["until", "VecDeque"], ["wait", 0.3], ["keys", CTRL("g")]]
+    with tempfile.TemporaryDirectory(prefix="cx") as clean:
+        clean = os.path.join(os.path.realpath(clean), "queue")
+        subprocess.run(["git", "clone", "-q", ROOT, clean], check=True, capture_output=True)
+        # A frame's title leaves out what the diff is compared with where it has no room.
+        for what, says, where in (
+            ("review", {"state": "since the last commit", "frame": "Change 1"}, ROOT),
+            ("review-empty", {"state": "No changes to review", "frame": "No changes"}, clean),
+        ):
+            for route in ("state", "frame"):
+                for wide in (40, 88, 140):
+                    for light in (False, True):
+                        name = f"108-{route}-{what}-{wide}{'-light' if light else ''}"
+                        with tempfile.TemporaryDirectory(prefix="cx") as cache:
+                            env = {**in_shell(cache), **({"CELLIX_STATE": "on"} if route == "state" else {})}
+                            # Cut short at 40 columns, so there the picture says what it says.
+                            shoot(name, [*review, *([["until", says[route]]] if wide > 40 else [["wait", 2]]),
+                                         ["wait", 0.6]],
+                                  os.path.join(where, "src/queue.rs"), size=f"{wide}x40", cwd=where,
+                                  env=env, **({"background": "eff1f5"} if light else {}))
     # A secondary press on a web address a terminal printed: the link's menu under the
     # pointer, Open Link and Copy Link, on the state route as on frames. The command spells
     # the address apart, so only the output names it whole.
