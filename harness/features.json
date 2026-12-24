@@ -20380,5 +20380,12 @@
     "title": "Every agent that proposes a change gets one answer, whatever comes in whatever order",
     "test": "every_change_gets_one_answer_in_any_order",
     "passes": true
+  },
+  {
+    "id": "layout-header-one-line",
+    "milestone": 17,
+    "title": "The agents layout's header has all its words on one line, in every measure",
+    "test": "the_headers_words_stand_on_one_line_in_every_measure",
+    "passes": true
   }
 ]

@@ -9410,3 +9410,7 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - What has Review's place is set only in `app/review_place.rs`, whose fields no other code can reach. It answers each agent once: a debug build stops on one let go without an answer, and as Cellix goes, those still waiting are rejected.
 - A walk of random steps (24 seeds of 60) holds to it: one answer for each change, none given with it out of view, none waiting with nothing to show it. Each of codex-review's faults on 7e044d414 was put back alone and turned a test red.
 - Review as the person opened it closes as before. Accept Proposed Change is offered in the palette whenever one waits, as Reject was. Not tried: a real Claude Code; the tour's scenes stand in for it.
+
+## 2026-12-24 · The agents layout's header has all its words on one line (for 0.41.1; claude-leads)
+
+- "AGENTS" and the words after it stood 1 or 2 px lower than Files and Changes, which were raised for the file's chip. Each is now raised by its own size onto that line. The test reads the feet of the letters as drawn, in Desktop's pixels and three terminals'.
