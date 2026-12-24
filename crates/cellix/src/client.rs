@@ -15,6 +15,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use cellix_components::state;
+use cellix_components::want::Want;
 use cellix_input::{Command, Event, Key, KeyEvent, MouseEvent, MouseKind};
 use cellix_render::{Grid, Measure, Rect, Style};
 use cellix_wire as wire;
@@ -2014,11 +2015,21 @@ impl Remote {
                 Notice::Connecting => "Reconnecting…",
                 Notice::Starting => "Starting…",
             };
+            // Said in what it is: a server to restart waits on the person, in the amber; one
+            // that stopped has failed, in the red (#154).
+            let colour = match notice {
+                Notice::Version { .. } => Some(Want::Approval),
+                Notice::Stopped(_) => Some(Want::Failed),
+                Notice::Connecting | Notice::Starting => None,
+            };
             grid.label(
                 left.saturating_add(1),
                 y,
                 status,
-                self.theme.status,
+                Style {
+                    fg: colour.map_or(self.theme.status.fg, |want| want.colour(&self.theme)),
+                    ..self.theme.status
+                },
                 words_end,
             );
             // What works with no server stands at the bar's end, where it stands on the live
@@ -4853,6 +4864,30 @@ mod tests {
         remote.draw(&mut shown);
         assert!(shown.row_text(31).contains("Server stopped"));
         assert!(!shown.text().contains("Restarted"));
+        // What stopped is a failure, in the failure's red; a server to restart for a newer
+        // Cellix waits on the person, in the amber (#154).
+        let colour_of = |grid: &Grid, words: &str| {
+            let row = grid.row_text(31);
+            let at = row
+                .find(words)
+                .unwrap_or_else(|| panic!("{words} in {row}"));
+            grid.cell(row[..at].chars().count() as u16, 31).style.fg
+        };
+        assert_eq!(
+            colour_of(&shown, "Server stopped"),
+            Want::Failed.colour(&remote.theme)
+        );
+        remote.notice = Some(Notice::Version {
+            version: "0.40.0".to_string(),
+            older: false,
+        });
+        let mut shown = remote.grid.clone();
+        remote.draw(&mut shown);
+        assert_eq!(
+            colour_of(&shown, "Restart required"),
+            Want::Approval.colour(&remote.theme)
+        );
+        remote.notice = Some(Notice::Stopped("It stopped again".to_string()));
         remote.run(Command::Quit);
         assert!(remote.quit);
     }

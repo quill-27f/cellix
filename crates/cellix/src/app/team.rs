@@ -1777,7 +1777,9 @@ mod tests {
         assert_eq!(helper, agent + 1, "{}", grid.text());
         let row = grid.row_text(helper);
         assert!(
-            row.contains('└') && row.contains("helper") && row.contains("needs you"),
+            row.contains('└')
+                && row.contains("helper")
+                && row.contains(crate::above::approval_word()),
             "{row}"
         );
         assert!(!grid.text().contains("WORKING"), "{}", grid.text());

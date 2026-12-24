@@ -935,7 +935,9 @@ pub fn inked(icon: Icon, u: f32, v: f32) -> bool {
         Icon::Radio => ring(p, (12.0, 12.0), 7.5),
         Icon::RadioOn => ring(p, (12.0, 12.0), 7.5).min(circle(p, (12.0, 12.0)) - 3.6),
         // A tab's marks (#127): each no wider than the dot they stand in for.
-        Icon::MarkApproval => ring(p, (12.0, 12.0), 5.0).min(circle(p, (12.0, 12.0)) - 1.7),
+        // A disc with a dot cut out, as the others are discs with their mark cut out: an outline
+        // beside FAILED's and DONE's filled shapes read as another kind of mark (#154).
+        Icon::MarkApproval => cut(disc(p, (12.0, 12.0), 5.6), circle(p, (12.0, 12.0)), 1.9),
         Icon::MarkQuestion => cut(
             disc(p, (12.0, 12.0), 5.6),
             path(
@@ -1262,6 +1264,22 @@ mod tests {
         assert!(stroke(12., 3.) && stroke(22.5, 12.) && stroke(1.5, 12.) && stroke(12., 21.));
         assert!(stroke(10.5, 12.) && stroke(16., 16.5));
         assert!(!stroke(12., 6.) && !stroke(16., 19.));
+    }
+
+    /// The four pills' shapes are all discs with their mark cut out (#154): APPROVE's was an
+    /// outline ring, which read as another kind of mark beside FAILED's and DONE's.
+    #[test]
+    fn the_approval_mark_is_a_disc_with_a_dot_cut_out_like_the_rest() {
+        let at = |icon: Icon, dx: f32, dy: f32| inked(icon, (12.0 + dx) / 24.0, (12.0 + dy) / 24.0);
+        for icon in [Icon::MarkApproval, Icon::MarkFailed, Icon::MarkDone] {
+            // Filled between the middle and the rim.
+            assert!(at(icon, 4.2, 0.0) && at(icon, 0.0, -4.2), "{icon:?}");
+        }
+        assert!(
+            at(Icon::MarkApproval, 3.0, 0.0),
+            "filled inside its rim, not an outline"
+        );
+        assert!(!at(Icon::MarkApproval, 0.0, 0.0), "its dot cut out");
     }
 
     #[test]

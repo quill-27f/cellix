@@ -85,10 +85,13 @@ fn the_agents_list_puts_who_needs_you_first() {
         at("IDLE 1"),
     );
     assert!(needs < done && done < working && working < idle, "{text}");
-    // What it's asking is on the row under its own; its chip says it needs you.
-    // Each by the name other agents reach it by, its tab saying no more than its program
-    // (#199).
-    assert!(lines[needs + 1].contains("✦ gemini-1") && lines[needs + 1].contains("needs you"));
+    // What it's asking is on the row under its own; its pill says what it wants, in the word
+    // a notification of it says. Each by the name other agents reach it by, its tab saying no
+    // more than its program (#199).
+    assert!(
+        lines[needs + 1].contains("✦ gemini-1")
+            && lines[needs + 1].contains(crate::above::approval_word())
+    );
     assert!(lines[needs + 2].contains("Allow Bash?"), "{text}");
     assert!(lines[needs + 1].contains("<1m"), "how long since: {text}");
     assert!(lines[done + 1].contains("⬡ codex-1") && lines[done + 1].contains('●'));
@@ -199,8 +202,8 @@ fn the_agents_lists_times_stand_in_one_column() {
                 fill: Some(fill),
                 ..
             } if *fill != app.theme().sidebar.bg
-                && row_of(bounds.y + bounds.h / 2).contains("needs you")
-                && bounds.w < unit * 12
+                && row_of(bounds.y + bounds.h / 2).contains(crate::above::approval_word())
+                && bounds.w < unit * 14
                 && bounds.w > unit * 3 =>
             {
                 Some(bounds.x + bounds.w)
@@ -365,12 +368,66 @@ fn a_helper_stands_under_the_agent_that_started_it() {
     );
 }
 
-/// The chip that says an agent needs you is a chip as the design has it, 20/28 of a taller
-/// row, 36 px on the tour's, with room under its words' tails, and stands in its row's
-/// middle with its words: at 24 px the "y" of "you" reached a pixel short of its foot
-/// (0.11.0's final review, m2).
+/// What an agent that needs the person says is what a notification says (#154): the pill of
+/// its want, in the approval amber, with its shape and its verb, APPROVE for a permission and
+/// ANSWER for a question, on pictures and on cells alike. The tag of its own, lower-case and
+/// tinted, was a second component for one thing.
 #[test]
-fn the_needs_you_chip_has_room_for_its_words_tails() {
+fn an_agent_that_needs_you_says_it_in_the_pill_a_notification_has() {
+    use cellix_render::{FontMeasure, Paint};
+    for (detail, verb) in [
+        ("Allow Bash?", crate::above::approval_word()),
+        ("Gemini asks: Which branch?", "ANSWER"),
+    ] {
+        for pictures in [false, true] {
+            let (_dir, mut app) = project();
+            if pictures {
+                app.set_measure(std::rc::Rc::new(FontMeasure::new(17, 50).with_type_row(36)));
+            }
+            app.tab_for("Gemini", "c");
+            app.serve(Request::Agent(AgentEvent {
+                session: "c".into(),
+                agent: "Gemini".into(),
+                state: AgentState::NeedsYou,
+                detail: detail.into(),
+                folder: "/w".into(),
+                pid: None,
+                transcript: String::new(),
+                name: String::new(),
+                prompt: String::new(),
+                by: None,
+            }));
+            app.run(cellix_input::Command::ListAgents);
+            let grid = screen(&app);
+            let text = grid.text();
+            let row = text
+                .lines()
+                .find(|line| line.contains("gemini-1") && line.contains("<1m"))
+                .unwrap_or_else(|| panic!("the row: {text}"));
+            assert!(row.contains(verb), "{verb} in {row:?} ({pictures})");
+            assert!(!row.contains("needs you"), "{row:?} ({pictures})");
+            if pictures {
+                let amber = app.theme().approval;
+                let pill = grid
+                    .paint
+                    .iter()
+                    .any(|p| matches!(p, Paint::Panel { fill: Some(f), .. } if *f == amber));
+                assert!(pill, "a pill of the approval amber");
+            } else {
+                // It ends where the rows' other last words do, whatever its verb.
+                let ends = |line: &str| line.trim_end().chars().count();
+                let shell = text.lines().find(|l| l.trim_end().ends_with(" shell"));
+                let shell = shell.unwrap_or_else(|| panic!("Terminal's row: {text}"));
+                assert_eq!(ends(row), ends(shell), "{row:?} against {shell:?}");
+            }
+        }
+    }
+}
+
+/// The pill that says an agent needs you stands in its row's middle with its words (#154;
+/// its height and the air round its words are `above`'s, where a notification has it).
+#[test]
+fn the_needs_you_pill_stands_in_its_rows_middle() {
     use cellix_render::{FontMeasure, Paint, UNIT, stood};
     let (_dir, mut app) = project();
     let (row, line) = (50.0, 36.0);
@@ -391,25 +448,19 @@ fn the_needs_you_chip_has_room_for_its_words_tails() {
     app.run(cellix_input::Command::ListAgents);
     let grid = screen(&app);
     let y = (0..grid.height())
-        .find(|y| grid.row_text(*y).contains("needs you") && grid.row_text(*y).contains("gemini-1"))
+        .find(|y| {
+            grid.row_text(*y).contains(crate::above::approval_word())
+                && grid.row_text(*y).contains("gemini-1")
+        })
         .expect("the row that needs you");
     let (top, bottom) = (i32::from(y) * UNIT, i32::from(y + 1) * UNIT);
-    let attention = app.theme().attention;
+    let amber = app.theme().approval;
     let chip = grid.paint.iter().find_map(|p| match p {
         Paint::Panel {
             bounds,
             fill: Some(fill),
             ..
-        } if bounds.y >= top
-            && bounds.y < bottom
-            && *fill != attention
-            && {
-                // Its wash is the attention colour's, faint.
-                let near = |a: u8, b: u8| a.abs_diff(b) < 120;
-                near(fill.0, attention.0) || near(fill.1, attention.1)
-            }
-            && bounds.w > UNIT * 3 =>
-        {
+        } if bounds.y >= top && bounds.y < bottom && *fill == amber && bounds.w > UNIT * 3 => {
             Some(*bounds)
         }
         _ => None,
@@ -417,7 +468,6 @@ fn the_needs_you_chip_has_room_for_its_words_tails() {
     let chip = chip.expect("the chip");
     let (chip_top, chip_high) = stood(chip.y, chip.h, row, line);
     let high = chip_high;
-    assert!((34.0..=37.0).contains(&high), "{high} px tall");
     // In its row's middle, where its words are.
     let middle = f32::from(y) * row + row / 2.0;
     assert!(
@@ -425,9 +475,8 @@ fn the_needs_you_chip_has_room_for_its_words_tails() {
         "its middle at {} where the row's is {middle}",
         chip_top + high / 2.0
     );
-    // Its words' ink in its middle, measured in the picture: the "d" as far from its top as
-    // the "y"'s tail from its foot. Words stand with their capitals in their row's middle, and
-    // had 11 px over them and 7 under (0.11.0's final review, T9).
+    // Its words' ink in its middle, measured in the picture: capitals as far from the pill's
+    // top as from its foot (0.11.0's final review, T9, as the chip had it).
     let rows = super::strip_tests::picture(&grid, y);
     let (from, to) = (
         (chip.x as f32 / UNIT as f32 * 17.0) as usize + 2,
@@ -435,14 +484,14 @@ fn the_needs_you_chip_has_room_for_its_words_tails() {
     );
     // The picture is the row's own, from its top.
     let top = chip_top - f32::from(y) * row;
-    // Its wash, at its middle before its words.
-    let wash = rows[(top + high / 2.0) as usize][from];
+    // Its fill, at its middle before its shape.
+    let fill = rows[(top + high / 2.0) as usize][from + 4];
     let inked: Vec<usize> = (top.ceil() as usize + 1..(top + high) as usize - 1)
-        // Clear of its round corners.
+        // Clear of its round corners, over the words and not the shape.
         .filter(|line| {
-            rows[*line][from + 10..to - 10]
+            rows[*line][from + (to - from) / 3..to - 10]
                 .iter()
-                .any(|p| super::strip_tests::apart(*p, wash))
+                .any(|p| super::strip_tests::apart(*p, fill))
         })
         .collect();
     let (ink_top, ink_foot) = (inked[0] as f32, inked[inked.len() - 1] as f32 + 1.0);
@@ -598,7 +647,7 @@ fn a_lists_lines_end_where_its_rows_end() {
 }
 
 /// The words on a chip of their own colour's wash read at 4.5 to 1 or better on it, in both
-/// themes and on a light terminal's white: in the light theme "needs you" read at 4.28 and a
+/// themes and on a light terminal's white: in the light theme the "needs you" chip read at 4.28 and a
 /// transcript's "failed" at 4.4 (the release review of 0.12.0, m2-agents-urgency-light and
 /// 66-transcript-light). Read off what's painted: the chip's fill and its words' colour.
 #[test]
@@ -665,15 +714,12 @@ fn a_chips_words_read_at_four_and_a_half_to_one_in_every_theme() {
             by: None,
         }));
         app.run(cellix_input::Command::ListAgents);
-        let (ink, ground) = chip(&screen(&app), "needs you");
+        // Its pill is a notification's: the approval amber, its verb in the ink that reads.
+        let word = crate::above::approval_word();
+        let (ink, ground) = chip(&screen(&app), word);
+        assert_eq!(ground, theme.approval, "the approval amber");
         let ratio = contrast(ink, ground);
-        assert!(ratio >= 4.5, "needs you: {ink:?} on {ground:?} is {ratio}");
-        // Still the attention colour's, only as much deeper as it takes.
-        assert!(
-            contrast(ink, theme.attention) < 1.3,
-            "{ink:?} against {:?}",
-            theme.attention
-        );
+        assert!(ratio >= 4.5, "{word}: {ink:?} on {ground:?} is {ratio}");
     }
 }
 

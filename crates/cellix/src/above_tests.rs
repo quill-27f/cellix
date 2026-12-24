@@ -494,6 +494,24 @@ fn clear_finished_lets_go_only_of_what_the_window_showed() {
     assert!(said.contains('2'), "says how many it left: {said}");
 }
 
+/// A card whose workspace waits on the person says so in the amber, as its agent's line
+/// does (#154): "Waiting for you" stood in the quiet grey beside "asks to run cargo publish".
+#[test]
+fn a_card_that_waits_on_you_says_so_in_the_amber() {
+    let (_dir, roots) = projects();
+    let mut spaces = window(&roots);
+    spaces.switch(0);
+    spaces.list[1].space.tab_for("Claude Code", "s1");
+    spaces.list[1].space.serve(asking("Allow npm run migrate?"));
+    spaces.poll();
+    spaces.app_mut().run(Command::ShowWorkspaces);
+    spaces.poll();
+    let grid = screen(&spaces);
+    let (x, y) = find(&grid, "Waiting");
+    let attention = spaces.app().theme().attention;
+    assert_eq!(grid.cell(x, y).style.fg, attention, "{}", grid.text());
+}
+
 /// Workspaces has a card for each one Cellix keeps here, open or not: its name, folder,
 /// agents and what each is doing, whether Compass tracks it, and its buttons. Open goes
 /// there and puts the layer away; a folder that isn't open here opens; Resume resumes; Stop

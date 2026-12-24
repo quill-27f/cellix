@@ -4890,6 +4890,98 @@ fn desktop_compass_reuses_tracked_projects_management_and_timeline() {
 #[cfg(test)]
 mod standing;
 
+/// Compass's item says what needs the person as the bell does (#154): its icon in the amber
+/// with a dot on its corner and the count in the amber, not a grey icon, a dot of its own and
+/// the count after it.
+#[test]
+fn compass_in_the_bar_wears_the_bells_form_when_something_needs_you() {
+    use cellix_render::{FontMeasure, Icon, Paint, UNIT};
+    let (_dir, mut spaces) = tracked_window((140, 30));
+    spaces
+        .app_mut()
+        .set_measure(std::rc::Rc::new(FontMeasure::new(17, 50).with_type_row(36)));
+    let grid = window_screen(&spaces);
+    let attention = spaces.app().theme().attention;
+    let foot = i32::from(spaces.size().1 - 3) * UNIT;
+    let (icon_at, icon_colour) = grid
+        .paint
+        .iter()
+        .find_map(|p| match p {
+            Paint::Icon {
+                bounds,
+                icon: Icon::Compass,
+                color,
+            } if bounds.y >= foot => Some((*bounds, *color)),
+            _ => None,
+        })
+        .expect("Compass's icon in the bar");
+    assert_eq!(icon_colour, attention, "its icon is amber");
+    // A dot of the amber on the icon's top right corner, and none of its own after it (the
+    // bell's, further on, is not Compass's).
+    let dots: Vec<_> = grid
+        .paint
+        .iter()
+        .filter_map(|p| match p {
+            Paint::Panel {
+                bounds,
+                fill: Some(f),
+                ..
+            } if *f == attention
+                && bounds.y >= foot
+                && bounds.w < UNIT * 2
+                && (icon_at.x..=icon_at.x + icon_at.w + UNIT * 2).contains(&bounds.x) =>
+            {
+                Some(*bounds)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(dots.len(), 1, "one dot: {dots:?}");
+    let dot = dots[0];
+    let (icon_right, icon_top) = (icon_at.x + icon_at.w, icon_at.y);
+    assert!(
+        dot.x + dot.w / 2 >= icon_right - UNIT * 3 / 4 && dot.x <= icon_right + UNIT / 2,
+        "on the icon's right edge: dot {dot:?}, icon {icon_at:?}"
+    );
+    assert!(dot.y <= icon_top + icon_at.h / 2, "on its upper half");
+    // Open, it's plain with no dot, as the bell is while the inbox shows. Resized first, as a
+    // window that changes its cells is, so its foot is laid out for them.
+    spaces.handle(Event::Resize(140, 30));
+    let item = spaces.app().status_compass().expect("Compass's item");
+    let row = spaces.app().size().1 - 1;
+    press(&mut spaces, (item.0 + 1, row));
+    let grid = window_screen(&spaces);
+    assert_eq!(
+        spaces.layer.as_ref().map(|l| l.tab),
+        Some(Tab::Projects),
+        "pressed at {item:?} on row {row} of {:?}: {}",
+        spaces.app().size(),
+        grid.text()
+    );
+    let (icon_at, icon_colour) = (grid.paint.iter())
+        .find_map(|p| match p {
+            Paint::Icon {
+                bounds,
+                icon: Icon::Compass,
+                color,
+            } if bounds.y >= foot => Some((*bounds, *color)),
+            _ => None,
+        })
+        .expect("Compass's icon in the bar");
+    assert_ne!(icon_colour, attention, "plain while it's open");
+    assert!(
+        !grid
+            .paint
+            .iter()
+            .any(|p| matches!(p, Paint::Panel { bounds, fill: Some(f), .. }
+            if *f == attention
+                && bounds.y >= foot
+                && bounds.w < UNIT * 2
+                && (icon_at.x..=icon_at.x + icon_at.w + UNIT * 2).contains(&bounds.x))),
+        "no dot while it's open"
+    );
+}
+
 /// A message on the bar beside Compass's "N need you" runs out of room at 100 columns. It is
 /// cut at a word with an ellipsis, never mid-word with a cell gone from inside it, and the
 /// Compass item stays whole beside it rather than being drawn over (the PTY tests showed

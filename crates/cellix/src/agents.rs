@@ -28,17 +28,6 @@ const ELBOW_END: f32 = 0.55;
 /// How strong the line is, toward the words' colour: about #45474a on the dark sheet, where
 /// the sheet's own hairline, 1.3 to 1, could hardly be seen.
 const ELBOW_SHARE: f32 = 0.21;
-/// The chip that says an agent needs the person: its words, their size, its air either side
-/// of them, its height and how strong its wash is.
-const NEEDS_YOU: &str = "needs you";
-const CHIP_SIZE: u8 = 80;
-const CHIP_PAD: f32 = 0.7;
-/// A chip's share of the line, which a taller row makes the design's chip, 20/28 of the row
-/// (`cellix_render::stood`), with room under its words' tails: at two thirds of the line it
-/// kept the line's 24 px, and the "y" of "you" reached a pixel short of its foot (0.11.0's
-/// final review, m2).
-const CHIP_HIGH: f32 = 0.72;
-const CHIP_WASH: f32 = 0.16;
 /// What a worktree's row says a click on it opens, once the pointer is on it.
 const REVIEW: &str = "Review";
 /// How tall the icon before that word is, in rows, and the room between the two, in cells.
@@ -1947,7 +1936,7 @@ fn draw_row(
         Urgency::NeedsYou | Urgency::Idle => {}
     }
     if row.urgency == Urgency::NeedsYou {
-        draw_needs_you(grid, (row_end, right, y), (measure, theme));
+        draw_needs_you(grid, (row_end, y), want_of(row), (measure, theme));
     }
     // Every row keeps the chip's room for its state, an idle row's empty, so how long ago is
     // one column down the list: one kind of value to a column. At an idle row's end, its time
@@ -2062,57 +2051,42 @@ pub(crate) fn paint_elbow(
 pub(crate) const HELPER: &str = "helper";
 pub(crate) const HELPER_GAP: f32 = 1.0;
 
-/// How wide the chip that says an agent needs the person is, in cells: its words and their
-/// air, or on cells its words alone.
-fn chip_width(measure: &dyn Measure) -> f32 {
-    if measure.in_cells() {
-        return NEEDS_YOU.len() as f32;
+/// What an agent that needs the person wants: an answer where it asks a question ("Claude
+/// asks: ..."), an approval otherwise; the pill a notification of it wears (#154).
+fn want_of(row: &Row) -> cellix_components::want::Want {
+    use cellix_components::want::Want;
+    match row.detail.find(" asks: ") {
+        Some(at) if at <= 24 => Want::Question,
+        _ => Want::Approval,
     }
-    let font = Font {
-        size: CHIP_SIZE,
-        bold: true,
-        ..Font::default()
-    };
-    measure.width(NEEDS_YOU, font) + CHIP_PAD * 2.0
 }
 
-/// The chip that says an agent needs the person, at the end of its row, in the attention
-/// colour on a wash of it.
+/// How wide the pill that says an agent needs the person is, in columns: a notification's.
+fn chip_width(measure: &dyn Measure) -> f32 {
+    crate::above::want_pill_at(measure, 0.0, cellix_components::want::Want::Approval).width()
+}
+
+/// How wide that pill is at a row's end, saying what `want` does. On cells it's what it says,
+/// so it ends where the row's other words do: a notification's stands from the left of the
+/// longest verb's room, and "ASKS" from there ended three cells short.
+fn said_width(want: cellix_components::want::Want, measure: &dyn Measure) -> f32 {
+    if measure.in_cells() {
+        crate::above::said_pill(measure, 0.0, want).said_cells()
+    } else {
+        chip_width(measure)
+    }
+}
+
+/// The pill that says what an agent needs of the person, at the end of its row: the one a
+/// notification of it has, with its shape, its verb and the approval amber.
 fn draw_needs_you(
     grid: &mut Grid,
-    (end, right, y): (f32, u16, u16),
+    (end, y): (f32, u16),
+    want: cellix_components::want::Want,
     (measure, theme): (&dyn Measure, &Theme),
 ) {
-    let wide = chip_width(measure);
-    let left = end - wide;
-    let wash = mix(theme.attention, theme.sidebar.bg, CHIP_WASH);
-    let top = y as f32 + (1.0 - CHIP_HIGH) / 2.0;
-    if !measure.in_cells() {
-        grid.panel(
-            Bounds::cells(left, top, wide, CHIP_HIGH),
-            22,
-            Some(wash),
-            None,
-        );
-    }
-    // Its words in the attention colour, deepened where that reads under 4.5 to 1 on the
-    // wash, as it did in the light theme (4.28).
-    let style = Style {
-        fg: crate::theme::readable(theme.attention, wash, 4.5),
-        bold: true,
-        ..theme.sidebar
-    };
-    let cell = right.saturating_sub(NEEDS_YOU.len() as u16);
-    let from = grid.painted_so_far();
-    grid.label_at(left + CHIP_PAD, cell, y, NEEDS_YOU, style, right, CHIP_SIZE);
-    // Its ink in the chip's middle, the "d" as far from its top as the "y"'s tail from its
-    // foot: words stand with their capitals in the middle of their row, and their tails
-    // reach further down than their heads reach up. In the chip's middle they had 11 px over
-    // them and 7 under (0.11.0's final review, T9, m2).
-    grid.lift_since(
-        from,
-        crate::measures::FIELD_LIFT / measure.row_air().max(1.0),
-    );
+    let left = end - said_width(want, measure);
+    crate::above::said_pill(measure, left, want).draw(grid, y, theme, theme.sidebar.bg);
 }
 
 /// `color` over `ground` at `share` of its strength.

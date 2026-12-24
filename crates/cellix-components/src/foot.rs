@@ -170,6 +170,17 @@ pub fn place(measure: &dyn Measure, ends: &Ends) -> Option<EndItems> {
     let icon_chip = 2.0 * (half + air);
     let mut end = EndItems::default();
     let mut right = f32::from(ends.last);
+    // Each item from a whole pixel: what the words before it measure moved the next one by
+    // fractions of one, and its icon's ink by a pixel against its chip, so the same item had
+    // 8.75 px of air before its ink and 5.75 after (#154, when Compass's count lost its dot).
+    // To the nearest, so no gap between two items is off by more than half a pixel: rounded
+    // down, a place a hair under a whole pixel moved a whole one and the bell stood 44 px off.
+    let whole = |at: f32| {
+        measure.cell_pixels().map_or(at, |(wide, _)| {
+            let wide = wide.max(1) as f32;
+            (at * wide).round() / wide
+        })
+    };
     if ends.quit {
         // The last ink ends where the bar's words do at its end, a column in: in the
         // middle of its cell the power mark ended 42 px in, where words end 19 (the
@@ -202,14 +213,17 @@ pub fn place(measure: &dyn Measure, ends: &Ends) -> Option<EndItems> {
             None => 2.0 * half,
         };
         let wide = ink + 2.0 * air;
+        right = whole(right);
         end.bell = Some((right - wide, right));
         right -= wide + gap - 2.0 * air;
     }
     if let Some(chip) = ends.compass {
+        right = whole(right);
         end.compass = Some((right - chip, right));
         right -= chip + gap - 2.0 * air;
     }
     if ends.framed {
+        right = whole(right);
         end.workspaces = Some((right - icon_chip, right));
         right -= icon_chip + gap - 2.0 * air;
     }
@@ -384,14 +398,10 @@ pub fn draw_bell(
     // Red as soon as anything needs the person, yellow while all that waits is news.
     let lit = bell.lit.filter(|_| !bell.showing);
     let dotted = lit == Some(theme.attention);
-    // Columns to a row's height in the words' lines, as an icon's square is sized.
-    let across = measure.cell_pixels().map_or(2.0, |(wide, tall)| {
-        tall as f32 / measure.row_air().max(1.0) / wide.max(1) as f32
-    });
-    // A pixel across and down, in columns and rows; nothing on the cell tier.
-    let (px, py) = measure.cell_pixels().map_or((0.0, 0.0), |(wide, tall)| {
-        (1.0 / wide.max(1) as f32, 1.0 / tall.max(1) as f32)
-    });
+    // A pixel across, in columns; nothing on the cell tier.
+    let px = measure
+        .cell_pixels()
+        .map_or(0.0, |(wide, _)| 1.0 / wide.max(1) as f32);
     // On the bell's top right corner: 3 px further in and lower, its ring cut the bell's
     // right shoulder away and left its wall standing under the dot as an "i" (#126's
     // review, 146-bell-needs-you).
@@ -430,15 +440,12 @@ pub fn draw_bell(
     // by a ring of the bar's own colour.
     // The ring is the chip's own ground where the chip is filled.
     if dotted {
-        let ground = fill.unwrap_or(bar.bg);
-        // The ring 1.5 px wide, so the shoulder's curve stays; a twentieth of a row on cells.
-        let ring = if py > 0.0 { 3.0 * py } else { 0.1 };
-        for (size, fill) in [(BELL_DOT + ring, ground), (BELL_DOT, theme.attention)] {
-            let x = dot_x - size * across / 2.0;
-            let y = level - icon * 0.28 - 3.0 * py - size / 2.0;
-            let dot = Bounds::cells(x, y, size * across, size);
-            grid.panel(dot, (size * 50.0) as u8, Some(fill), None);
-        }
+        need_dot(
+            grid,
+            (theme, measure),
+            (dot_x, level),
+            fill.unwrap_or(bar.bg),
+        );
     }
     if let Some(digits) = &bell.digits {
         let painted = grid.paint.len();
@@ -449,6 +456,34 @@ pub fn draw_bell(
         }
     }
     chip
+}
+
+/// The dot that says something needs the person, on the top right corner of a status item's
+/// icon, at column `dot_x` and `level` rows down the bar's middle, cut out of the icon by a
+/// ring of `ground`: the bell's, and Compass's (#154).
+pub fn need_dot(
+    grid: &mut Grid,
+    (theme, measure): (&Theme, &dyn Measure),
+    (dot_x, level): (f32, f32),
+    ground: Rgb,
+) {
+    let icon = status_icon(measure);
+    // Columns to a row's height in the words' lines, as an icon's square is sized.
+    let across = measure.cell_pixels().map_or(2.0, |(wide, tall)| {
+        tall as f32 / measure.row_air().max(1.0) / wide.max(1) as f32
+    });
+    // A pixel down, in rows; nothing on the cell tier.
+    let py = measure
+        .cell_pixels()
+        .map_or(0.0, |(_, tall)| 1.0 / tall.max(1) as f32);
+    // The ring 1.5 px wide, so the shoulder's curve stays; a twentieth of a row on cells.
+    let ring = if py > 0.0 { 3.0 * py } else { 0.1 };
+    for (size, fill) in [(BELL_DOT + ring, ground), (BELL_DOT, theme.attention)] {
+        let x = dot_x - size * across / 2.0;
+        let y = level - icon * 0.28 - 3.0 * py - size / 2.0;
+        let dot = Bounds::cells(x, y, size * across, size);
+        grid.panel(dot, (size * 50.0) as u8, Some(fill), None);
+    }
 }
 
 /// The size the mark before the count of problems is set at, of the interface font's: about
@@ -578,9 +613,20 @@ pub fn compass_cells((name, needs): CompassSaid, span: &dyn Fn(&str) -> u16) -> 
         width += span(name) + 1;
     }
     if let Some(needs) = needs {
-        width += 2 + span(needs) + 1;
+        width += span(needs) + 1;
     }
     width
+}
+
+/// Where the count of what needs the person starts in Compass's item where it has no name,
+/// from the item's place: as far from the dot as the bell's from its own.
+fn compass_count_at(measure: &dyn Measure) -> f32 {
+    match measure.cell_pixels() {
+        Some((wide, _)) => {
+            bell_count_at(measure, 1.0 + STATUS_PAD, true) + 1.0 / wide.max(1) as f32
+        }
+        None => 3.0,
+    }
 }
 
 /// Compass's item's chip from its place `at`, saying `words`, as where it starts and ends, in
@@ -601,9 +647,11 @@ pub fn compass_chip(
         x += measure.width(name, STATUS_FONT);
         end = x;
         x += 0.7;
+    } else if needs.is_some() {
+        x = compass_count_at(measure);
     }
     if let Some(needs) = needs {
-        end = x + 1.2 + measure.width(needs, STATUS_FONT);
+        end = x + measure.width(needs, STATUS_FONT);
     }
     let (before, after) = (air - ICON_BEARING, air - WORDS_END_BEARING);
     Some((at + (mark - icon - before).max(0.0), at + end + after))
@@ -646,7 +694,20 @@ pub fn draw_compass(
     let icon = status_icon(measure);
     let middle = from + 1.0 + STATUS_PAD;
     let level = y as f32 + (top + bottom) / 2.0;
-    grid.glyph(from + 1.0, y, Icon::Compass, color, "◈", bar);
+    // What needs the person is said in the bell's form: the mark in the amber with the dot on
+    // its corner, and the count in the amber after it (#154). A separate dot before the count
+    // was a third form.
+    // While what it opens shows, it's plain with no dot, as the bell's is.
+    let wants = needs.is_some() && !showing;
+    let mark = if wants { theme.attention } else { color };
+    grid.glyph(
+        from + 1.0,
+        y,
+        Icon::Compass,
+        mark,
+        "◈",
+        Style { fg: mark, ..bar },
+    );
     if let Some(Paint::Icon { bounds, .. }) = grid.paint.last_mut() {
         *bounds = Bounds::cells(middle - icon, level - icon / 2.0, icon * 2.0, icon);
     }
@@ -656,15 +717,26 @@ pub fn draw_compass(
     if let Some(name) = name {
         cell = grid.label_at(x, cell, y, name, style, end, 90) + 1;
         x += measure.width(name, STATUS_FONT) + 0.7;
+    } else if needs.is_some() {
+        x = from + compass_count_at(measure);
     }
     if let Some(needs) = needs {
-        let spin = crate::measures::WAIT_SPIN;
-        grid.dot_in((x - 0.3, cell), y, spin, theme.attention, bar);
-        let said = Style {
-            fg: theme.attention,
-            ..bar
-        };
-        grid.label_at(x + 1.2, cell + 2, y, needs, said, end, 90);
+        if wants {
+            // A pixel further out and up than the bell's: the compass's ring is rounder than
+            // the bell's shoulder and touched the dot (ui-expert, 206-compass-bar-narrow).
+            let (px, py) = measure.cell_pixels().map_or((0.0, 0.0), |(wide, tall)| {
+                (1.0 / wide.max(1) as f32, 1.0 / tall.max(1) as f32)
+            });
+            let dot_x = middle + icon * 0.6 + 4.0 * px;
+            need_dot(
+                grid,
+                (theme, measure),
+                (dot_x, level - py),
+                fill.unwrap_or(bar.bg),
+            );
+        }
+        let said = Style { fg: mark, ..bar };
+        grid.label_at(x, cell, y, needs, said, end, 90);
     }
     chip
 }

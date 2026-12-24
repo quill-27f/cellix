@@ -1531,7 +1531,8 @@ mod tests {
         let rgb =
             |cellix_render::Rgb(r, g, b): cellix_render::Rgb| egui::Color32::from_rgb(r, g, b);
         let amber = rgb(theme.approval).gamma_multiply(0.2);
-        let red = rgb(theme.deleted()).gamma_multiply(0.2);
+        // The red its pill is filled with, not that of a removed line (#154).
+        let red = rgb(cellix_components::want::Want::Failed.colour(&theme)).gamma_multiply(0.2);
         let tinted =
             |tints: &[(Rect, egui::Color32)], tone| tints.iter().filter(|t| t.1 == tone).count();
         let _orchard = serve_items(

@@ -6527,7 +6527,7 @@
     "id": "needs-you-chip-size",
     "milestone": 15,
     "title": "The Agents list's needs-you chip is the design's chip, with room under its words' tails",
-    "test": "the_needs_you_chip_has_room_for_its_words_tails",
+    "test": "the_needs_you_pill_stands_in_its_rows_middle",
     "passes": true
   },
   {
@@ -6975,7 +6975,7 @@
     "id": "needs-you-ink-centred",
     "milestone": 15,
     "title": "The needs-you chip has its words' ink in its middle",
-    "test": "the_needs_you_chip_has_room_for_its_words_tails",
+    "test": "the_needs_you_pill_stands_in_its_rows_middle",
     "passes": true
   },
   {
@@ -20141,6 +20141,41 @@
     "milestone": 17,
     "title": "cellix attach asks again for a size its queue had no room for",
     "test": "a_size_the_queue_had_no_room_for_is_asked_for_again",
+    "passes": true
+  },
+  {
+    "id": "needs-you-agents-pill",
+    "milestone": 17,
+    "title": "An agent that needs you says it in the pill a notification has, in its word (ASKS while no row may Allow, APPROVE where one may, or ANSWER), in the approval amber",
+    "test": "an_agent_that_needs_you_says_it_in_the_pill_a_notification_has",
+    "passes": true
+  },
+  {
+    "id": "needs-you-pills-equally-strong",
+    "milestone": 17,
+    "title": "No pill (approve, answer, failed, done) is paler than the others, and the approval mark is a disc like the rest",
+    "test": "no_pill_is_paler_than_the_others",
+    "passes": true
+  },
+  {
+    "id": "needs-you-approval-mark-disc",
+    "milestone": 17,
+    "title": "The approval mark is a disc with a dot cut out, as the other three marks are discs",
+    "test": "the_approval_mark_is_a_disc_with_a_dot_cut_out_like_the_rest",
+    "passes": true
+  },
+  {
+    "id": "needs-you-compass-bar-form",
+    "milestone": 17,
+    "title": "Compass's item in the bar says what needs you in the bell's form: amber icon, a dot on its corner, the count in amber",
+    "test": "compass_in_the_bar_wears_the_bells_form_when_something_needs_you",
+    "passes": true
+  },
+  {
+    "id": "needs-you-card-amber",
+    "milestone": 17,
+    "title": "A workspace card that waits on the person says so in the amber",
+    "test": "a_card_that_waits_on_you_says_so_in_the_amber",
     "passes": true
   }
 ]

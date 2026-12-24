@@ -34,6 +34,9 @@ impl Want {
             Self::Approval => theme.approval,
             // Whatever needs the person is amber; a question has its shape and verb.
             Self::Question => theme.approval,
+            // As strong as the amber and the green beside it: the dark sheet's red for words,
+            // #DC8C95, was a pale pink as a pill's fill (#154).
+            Self::Failed if !theme.is_light() => Rgb(0xEC, 0x5F, 0x6B),
             Self::Failed => theme.deleted(),
             Self::Done => theme.inserted(),
         }
@@ -256,6 +259,32 @@ mod tests {
             assert_ne!(Want::Question.colour(&theme), Want::Failed.colour(&theme));
             assert_ne!(Want::Question.icon(), Want::Approval.icon());
             assert_ne!(Want::Question.verb(), Want::Approval.verb());
+        }
+    }
+
+    /// The four pills are as strong as one another (#154): FAILED's red was #DC8C95 on the dark
+    /// sheet, paler than the amber and the green beside it. Each fill's saturation is within
+    /// a quarter of the strongest's, and a red is at least half saturated.
+    #[test]
+    fn no_pill_is_paler_than_the_others() {
+        let saturation = |c: cellix_render::Rgb| {
+            let (hi, lo) = (c.0.max(c.1).max(c.2), c.0.min(c.1).min(c.2));
+            f32::from(hi - lo) / f32::from(hi.max(1))
+        };
+        for name in ["dark", "light"] {
+            let theme = Theme::named(Some(name));
+            let strengths: Vec<f32> = Want::ALL
+                .iter()
+                .map(|w| saturation(w.colour(&theme)))
+                .collect();
+            let most = strengths.iter().copied().fold(0.0, f32::max);
+            for (want, s) in Want::ALL.iter().zip(&strengths) {
+                assert!(
+                    most - s <= 0.25,
+                    "{name} {want:?}: {s:.2} saturated against the strongest's {most:.2}"
+                );
+            }
+            assert!(saturation(Want::Failed.colour(&theme)) >= 0.5, "{name}");
         }
     }
 

@@ -5445,9 +5445,9 @@ with scene_home.tour_root(binary) as made:
           expect="Kiro CLI")
     asks = [*LIST_AGENTS, ["click", *ON("Copilot CLI", 1, 0, -1)], ["until", "Allow cargo publish? (y/n)"],
             *LIST_AGENTS, ["wait", 1.0]]
-    shoot("51-agent-copilot-asks", asks, NOTE_FILE, size="150x44", env=more, expect="needs you")
+    shoot("51-agent-copilot-asks", asks, NOTE_FILE, size="150x44", env=more, expect="ASKS")
     # A narrow pane beside the file: each row keeps its name whole and its title gives way
-    # first, before the "needs you" chip, here with Copilot asking and Claude Code's long
+    # first, before the pill that says it asks, here with Copilot asking and Claude Code's long
     # title (#199, ui-expert).
     longbin = f"{scratch}/agents-long"
     said_long = json.dumps({"session_id": "s-long", "cwd": ROOT})
@@ -5459,11 +5459,11 @@ with scene_home.tour_root(binary) as made:
     narrow_env = {"PATH": f"{longbin}:{standins}:{os.environ['PATH']}"}
     narrow = [*command("Open Claude Code", F1), ["until", "pricing"], ["wait", 0.4], *LIST_AGENTS,
               ["click", *ON("Copilot CLI", 1, 0, -1)], ["until", "Allow cargo publish? (y/n)"],
-              *LIST_AGENTS, ["until", "needs you"], ["wait", 1.0]]
+              *LIST_AGENTS, ["until", "ASKS"], ["wait", 1.0]]
     shoot("199-agents-narrow-needs-you", narrow, NOTE_FILE, size="100x40", env=narrow_env,
-          expect="needs you")
+          expect="ASKS")
     shoot("199-agents-narrow-needs-you-wider", narrow, NOTE_FILE, size="124x40", env=narrow_env,
-          expect="needs you")
+          expect="ASKS")
     # Kiro CLI, installed: the + menu lists it with its key, and Settings › Integrations has
     # its card, its hooks not yet installed. Pointed at, never pressed.
     shoot("51-start-menu-more", [*START_MENU, ["move", *ON("Kiro CLI")], ["wait", 0.4]], NOTE_FILE,
@@ -5480,11 +5480,11 @@ with scene_home.tour_root(binary) as made:
             ["wait", 1.0]]
     shoot("51-agent-kiro", kiro, NOTE_FILE, size="150x44", env=more, expect="Refund route")
     shoot("51-agent-kiro-asks", [*kiro, *LIST_AGENTS, ["wait", 1.0]], NOTE_FILE, size="150x44",
-          env=more, expect="needs you")
+          env=more, expect="ASKS")
     shoot("51-agent-kiro-light", kiro, NOTE_FILE, size="150x44", env=more, expect="Refund route",
           background="eff1f5")
     shoot("51-agent-kiro-asks-light", [*kiro, *LIST_AGENTS, ["wait", 1.0]], NOTE_FILE,
-          size="150x44", env=more, expect="needs you", background="eff1f5")
+          size="150x44", env=more, expect="ASKS", background="eff1f5")
     shutil.rmtree(standins, ignore_errors=True)
     shell = [*LIST_AGENTS, ["wait", 0.6]]
     shoot("52-paper", [], PAPER_FILE, size="150x44", background="eff1f5")

@@ -673,6 +673,7 @@ const PILL_WORDS: u8 = 72;
 pub(crate) struct WantPill {
     want: cellix_components::want::Want,
     x: u16,
+    left: f32,
     /// Columns it takes, the title starting a column after.
     pub(crate) cells: u16,
     wide: f32,
@@ -683,17 +684,21 @@ pub(crate) struct WantPill {
     in_cells: bool,
 }
 
-pub(crate) fn want_pill(
+/// The pill of `want` from `left`, which may fall between columns, as the Agents list stands
+/// it at its row's end, saying its want's verb.
+pub(crate) fn want_pill_at(
     measure: &dyn Measure,
-    x: u16,
+    left: f32,
     want: cellix_components::want::Want,
 ) -> WantPill {
     use cellix_components::want::Want;
+    let x = left.floor() as u16;
     if measure.in_cells() {
         let most = Want::ALL.iter().map(|w| w.verb().len()).max().unwrap_or(0) as u16;
         return WantPill {
             want,
             x,
+            left,
             cells: most + 2,
             wide: f32::from(most + 2),
             verb: want.verb(),
@@ -709,7 +714,9 @@ pub(crate) fn want_pill(
     WantPill {
         want,
         x,
-        cells: wide.ceil() as u16,
+        left,
+        // Up to the column its end falls in, from the one its start does.
+        cells: (left + wide).ceil() as u16 - x,
         wide,
         verb: want.verb(),
         verb_width: measure.width(want.verb(), font(PILL_WORDS, false)),
@@ -735,7 +742,37 @@ const PILL_AIR: f32 = 0.7;
 const PILL_SHAPE: f32 = 1.0;
 const PILL_GAP: f32 = 0.35;
 
+/// The word a request's pill says: APPROVE where a row may Allow, else ASKS, as nothing in
+/// the list approves (#154: the Agents list says what Notifications says).
+pub(crate) fn approval_word() -> &'static str {
+    if crate::app::row_allows() {
+        cellix_components::want::Want::Approval.verb()
+    } else {
+        ASKS
+    }
+}
+
+/// The pill a notification wanting `want` wears, from `left`, in the word `approval_word`
+/// gives a request: Notifications' rows and the Agents list's both wear it (#154).
+pub(crate) fn said_pill(
+    measure: &dyn Measure,
+    left: f32,
+    want: cellix_components::want::Want,
+) -> WantPill {
+    let pill = want_pill_at(measure, left, want);
+    if want == cellix_components::want::Want::Approval {
+        pill.saying(approval_word(), measure)
+    } else {
+        pill
+    }
+}
+
 impl WantPill {
+    /// The cells its shape, a space and its verb take on the cell tier.
+    pub(crate) fn said_cells(&self) -> f32 {
+        self.verb.chars().count() as f32 + 2.0
+    }
+
     /// The pill saying `verb` in its want's place, no wider: the pill keeps the width the
     /// longest verb needs, so titles stay in line.
     fn saying(self, verb: &'static str, measure: &dyn Measure) -> Self {
@@ -751,9 +788,14 @@ impl WantPill {
         }
     }
 
+    /// How wide it is, in columns.
+    pub(crate) fn width(&self) -> f32 {
+        self.wide
+    }
+
     pub(crate) fn draw(&self, grid: &mut Grid, y: u16, theme: &Theme, ground: Rgb) {
         let colour = self.want.colour(theme);
-        let left = f32::from(self.x);
+        let left = self.left;
         if self.in_cells {
             // A console's font: the shape's character and the verb, in its colour.
             let style = Style {
@@ -1719,7 +1761,15 @@ fn draw_card(ink: &mut Ink, (left, r, w, h): (u16, u16, u16, u16), card: &Card, 
     ink.words(
         (x, foot),
         &card.last,
-        (quiet, false, NOTE),
+        (
+            if card.state == State::Asking {
+                theme.attention
+            } else {
+                quiet
+            },
+            false,
+            NOTE,
+        ),
         main_at.saturating_sub(1),
     );
     ink.button((main_at, foot), main, true, Hit::Open(index));
@@ -2055,13 +2105,7 @@ fn notification(
     let allows = crate::app::row_allows();
     // What it wants of the person, in a pill of its colour: its shape and its verb (#127); off,
     // a request says it asks, as nothing here approves.
-    let want = item.kind.want();
-    let pill = want_pill(ink.measure, x, want);
-    let pill = if allows || want != cellix_components::want::Want::Approval {
-        pill
-    } else {
-        pill.saying(ASKS, ink.measure)
-    };
+    let pill = said_pill(ink.measure, f32::from(x), item.kind.want());
     if let Some(y) = ink.y(r)
         && let Some(grid) = ink.grid.as_deref_mut()
     {
