@@ -95,6 +95,71 @@ fn first(f: &Fixture) -> Option<u32> {
         .find(|n| text.contains(&format!("now {n:03}")) || text.contains(&format!("was {n:03}")))
 }
 
+/// Scrolled into rows that haven't come, the window stays where it was scrolled to: the row
+/// it stood on before isn't found again once the new ones come.
+#[test]
+fn a_scroll_into_rows_not_yet_here_stays_there_once_they_come() {
+    let mut f = opened();
+    let asked = watches(&mut f);
+    answer(&mut f, &asked);
+    assert_eq!(first(&f), Some(0), "{}", f.grid.text());
+    f.wheel(true);
+    let asked = watches(&mut f);
+    answer(&mut f, &asked);
+    let near = first(&f).expect("rows");
+    for _ in 0..100 {
+        f.wheel(true);
+    }
+    let stood = f.window.review.view.top;
+    let asked = watches(&mut f);
+    answer(&mut f, &asked);
+    let there = first(&f).expect("rows where it was scrolled to");
+    assert!(there > near + 50, "back at {there} from {near}");
+    // Each row is two lines, come or not, so the fill moves nothing.
+    assert!(
+        f.window.review.view.top.abs_diff(stood) <= 1,
+        "{} from {stood}",
+        f.window.review.view.top
+    );
+    // Rows let go of on the way back don't hold it either.
+    for _ in 0..400 {
+        f.wheel(false);
+    }
+    let asked = watches(&mut f);
+    answer(&mut f, &asked);
+    assert_eq!(first(&f), Some(0));
+}
+
+/// The scroll is as long before the rows come as after: the head says how many lines they
+/// draw as.
+#[test]
+fn the_head_says_how_far_the_page_scrolls_before_its_rows_come() {
+    let mut f = opened();
+    let area = f.window.review.area;
+    let before = f.window.review.view.scrolling(area).2;
+    assert!(before >= 2 * ROWS as usize, "{before}");
+    let asked = watches(&mut f);
+    answer(&mut f, &asked);
+    assert_eq!(f.window.review.view.scrolling(area).2, before);
+}
+
+/// A window made taller asks at once for the rows its new height shows, not for as many as
+/// it drew before.
+#[test]
+fn a_taller_window_asks_for_the_rows_it_now_shows() {
+    let mut f = opened();
+    let asked = watches(&mut f);
+    answer(&mut f, &asked);
+    let out = f.window.resize(&mut f.replica, (80, 200));
+    f.take(out);
+    let asked = watches(&mut f);
+    answer(&mut f, &asked);
+    assert!(watches(&mut f).is_empty(), "what it asked for was enough");
+    let holes =
+        (f.replica.diff(PAGE).unwrap().rows).missing(&[cellix_wire::state::Lines::new(0, 98)]);
+    assert_eq!(holes, [], "{}", f.grid.text());
+}
+
 /// A snapshot that sends the page again under the same name starts it again: the window asks
 /// for what it shows, though it asked for the same before.
 #[test]

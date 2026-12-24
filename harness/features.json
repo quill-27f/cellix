@@ -20527,5 +20527,12 @@
     "title": "Rows made before a snapshot never land on the page it sends, though it's named the same (#134)",
     "test": "a_fill_from_before_a_snapshot_never_lands_though_the_page_is_named_the_same",
     "passes": true
+  },
+  {
+    "id": "review-state-window-scroll-hole",
+    "milestone": 17,
+    "title": "A scroll into diff rows not yet here stays there once they come (#134)",
+    "test": "a_scroll_into_rows_not_yet_here_stays_there_once_they_come",
+    "passes": true
   }
 ]

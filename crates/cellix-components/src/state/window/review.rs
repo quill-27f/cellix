@@ -95,6 +95,7 @@ fn page_of(diff: &Diff) -> Page<Token> {
         rows,
         hunks: diff.head.hunks.clone(),
         new_lines: diff.head.new_lines as usize,
+        drawn: diff.head.drawn as usize,
         tokens: (old, new),
     }
 }
@@ -151,10 +152,13 @@ impl ReviewPart {
             return;
         };
         self.anchor = Some((row, top - line));
-        if let Some(diff) = replica.diff_mut(id)
-            && let Some((held, _)) = diff.rows.row(row).cloned()
-        {
-            diff.rows.anchor(held, row);
+        if let Some(diff) = replica.diff_mut(id) {
+            match diff.rows.row(row).map(|(held, _)| *held) {
+                Some(held) => diff.rows.anchor(held, row),
+                // It hasn't come: the scroll goes by its place till it does, and the row it
+                // stood on before is let go of.
+                None => diff.rows.unanchor(),
+            }
         }
     }
 }
@@ -206,6 +210,10 @@ impl Window {
         self.review.view.selected = 0;
         self.review.view.page = Some(page_of(diff));
         self.review.place(replica);
+        // The row it stands on by its place has come: from now on it's found by who it is.
+        if replica.diff(id).is_some_and(|d| !d.rows.anchored()) {
+            self.review.anchor_here(replica);
+        }
     }
 
     /// Asks for the page's rows around what the cards show, a screen either side, once what's
@@ -218,7 +226,9 @@ impl Window {
             return Vec::new();
         };
         let len = diff.rows.len();
-        let screen = u32::from(self.review.area.h.max(1));
+        // As tall as it's about to be drawn, which after a resize isn't as it was.
+        let area = Self::compass_area(&self.layout()).unwrap_or(self.review.area);
+        let screen = u32::from(area.h.max(1));
         let from = self.review.view.rows_at(&[]);
         let top = self.review.view.top;
         let shown = (from.iter().skip(top).take(screen as usize)).flatten();
@@ -298,8 +308,9 @@ impl Window {
         self.act_on(replica, id, Action::Close)
     }
 
-    /// Esc, or a press on its tab's x, closes the page. The wheel over the cards scrolls them; the scroll stays on the row at their top as the
-    /// page changes. A press on them does nothing yet (1.47). None for the window.
+    /// Esc, or a press on its tab's x, closes the page. The wheel over the cards scrolls them;
+    /// the scroll stays on the row at their top as the page changes. A press on them does
+    /// nothing yet (1.47). None for the window.
     pub(super) fn review_input(
         &mut self,
         replica: &mut Replica,

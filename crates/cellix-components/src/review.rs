@@ -174,7 +174,7 @@ pub enum Stacked<'a> {
     Discarded,
     /// Over the cards: which agents changed this file, where more than one did.
     Shared,
-    /// A row of a page that hasn't come yet (#134): an empty line of its card.
+    /// A line of a page's row that hasn't come yet (#134): an empty line of its card.
     Hole,
 }
 
@@ -278,8 +278,36 @@ pub struct Page<K> {
     pub hunks: Vec<cellix_wire::review::HunkHead>,
     /// Lines in the new side.
     pub new_lines: usize,
+    /// Lines the rows draw as cards, come or not, without the gaps over them.
+    pub drawn: usize,
     /// Each side's tokens by its line number: the old side's, then the new side's.
     pub tokens: (HashMap<usize, LineTokens<K>>, HashMap<usize, LineTokens<K>>),
+}
+
+impl<K> Page<K> {
+    /// How many lines each hole draws as, in order: what the head says all the rows draw as,
+    /// less those that have come, shared evenly, so the page scrolls as far before its rows
+    /// come as after. A line each at the least.
+    fn hole_lines(&self) -> impl Iterator<Item = usize> + use<K> {
+        let holes = self.len.saturating_sub(self.rows.len());
+        let come: usize = self.rows.values().map(row_lines).sum();
+        let left = (self.drawn + self.hunks.len())
+            .saturating_sub(come)
+            .max(holes);
+        (0..holes).map(move |n| left * (n + 1) / holes - left * n / holes)
+    }
+}
+
+/// Lines a row draws as cards, a header's gap with it.
+fn row_lines(row: &Row) -> usize {
+    match row {
+        Row::Header(_) => 2,
+        Row::Line {
+            kind: RowKind::Same,
+            ..
+        } => 1,
+        Row::Line { left, right, .. } => usize::from(left.is_some()) + usize::from(right.is_some()),
+    }
 }
 
 /// A hunk as the person saw it: its file, its place in both versions (old start and length, new
@@ -978,6 +1006,7 @@ impl<K: Copy> View<K> {
             rows.extend(found.map(|(i, _)| Stacked::Suggested(i)));
         };
         let len = self.page.as_ref().map_or(self.diff.rows.len(), |p| p.len);
+        let mut holes = self.page.as_ref().map(Page::hole_lines);
         for index in 0..len {
             let row = match &self.page {
                 Some(page) => page.rows.get(&index),
@@ -987,9 +1016,10 @@ impl<K: Copy> View<K> {
                 from.resize(rows.len(), None);
             }
             let Some(row) = row else {
-                rows.push(Stacked::Hole);
+                let lines = holes.as_mut().and_then(Iterator::next).unwrap_or(1);
+                rows.extend((0..lines).map(|_| Stacked::Hole));
                 if let Some(from) = from.as_deref_mut() {
-                    from.push(Some(index));
+                    from.resize(rows.len(), Some(index));
                 }
                 continue;
             };
@@ -2454,6 +2484,9 @@ mod tests {
                 })
                 .collect(),
             new_lines: framed.new.lines().count(),
+            // Without the gap over each hunk's header.
+            drawn: (framed.diff.rows.iter().map(row_lines).sum::<usize>())
+                - framed.diff.hunks.len(),
             tokens: (by_number(&framed.tokens.0), by_number(&framed.tokens.1)),
         });
         view

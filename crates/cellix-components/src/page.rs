@@ -256,6 +256,15 @@ impl<R: Clone> Rows<R> {
         self.anchor = Some((id, index));
     }
 
+    /// Keeps no row in place: the scroll stands on one that hasn't come.
+    pub fn unanchor(&mut self) {
+        self.anchor = None;
+    }
+
+    pub fn anchored(&self) -> bool {
+        self.anchor.is_some()
+    }
+
     /// Where the anchor's row is now: found by its identity while it's held, else the nearest
     /// place to where it was, within the page.
     pub fn anchor_index(&self) -> Option<u32> {
