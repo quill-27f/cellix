@@ -1,6 +1,7 @@
 [package]
-# crossterm 0.29.0 with one fix to its macOS input source, published with Cellix so every
-# install path has it. NOTICE says what changed and why.
+# crossterm 0.29.0 with one fix to its macOS input source, and a question to its Unix ones:
+# whether part of a sequence has been read (`event::partial`). Published with Cellix so every
+# install path has both. NOTICE says what changed and why.
 name = "cellix-crossterm"
 version.workspace = true
 authors = ["T. Post", "Cellix"]

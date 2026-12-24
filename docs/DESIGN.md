@@ -6178,11 +6178,11 @@ them again, decoded for the new one. The server refuses a root that isn't a trac
 | `cellix-doc` | Typeset math, PDF pages, HTML and LaTeX export, table editing |
 | `cellix-review` | Plans, diffs, comments, threads |
 | `cellix-agent` | Socket, hooks, IDE server |
-| `cellix-crossterm` | crossterm 0.29.0 with one fix, carried until upstream has it (below) |
+| `cellix-crossterm` | crossterm 0.29.0 with one fix and one question added, carried until upstream has them (below) |
 | `cellix` | Binary and app views |
 
 **We carry a fork of crossterm.** `cellix-crossterm` is crossterm 0.29.0 under another name;
-`cellix` depends on it as `crossterm`, so no code names it. Its only change is to the input
+`cellix` depends on it as `crossterm`, so no code names it. Its first change is to the input
 source macOS uses (`src/event/source/unix/mio.rs`, marked at each change; `NOTICE` says what and
 why): that source returned a Resize as soon as it saw SIGWINCH, and dropped the tty's readiness
 that came in the same batch. kqueue's readiness is edge-triggered, so keys typed just after a
@@ -6191,7 +6191,12 @@ while the loop spun on a stdin its own `poll()` saw readable. Now every token of
 taken before an event is returned. It's a crate of the workspace rather than a `[patch]`,
 because crates.io installs ignore `[patch]` and are one of the ways Cellix is installed, and it
 is published with the other crates at Cellix's version. Linux already reads through crossterm's
-`use-dev-tty` source, which polls and has no edge to lose. When crossterm releases the fix,
+`use-dev-tty` source, which polls and has no edge to lose. Its second is a question to both Unix
+sources, `event::partial`: whether part of a sequence has been read, of which `poll` says
+nothing. A frame isn't acknowledged while a key or a press has begun and not ended, for a second
+at most; a key pressed or a button going down that ends later is dropped by the parser
+(`event::expire_partial`), as nobody can say which screen it was for; anything else comes, such as
+the word that the window went behind another. A paste, or a letter of several bytes, is neither waited for nor dropped. When crossterm has both,
 `cellix` goes back to it and the crate is deleted.
 
 ## Clients draw the workspace (#115)

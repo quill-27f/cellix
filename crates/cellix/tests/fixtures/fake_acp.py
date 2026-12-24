@@ -121,6 +121,7 @@ def turn(message, cwd):
         call = {"toolCallId": "edit-1", "title": "Edit " + named, "kind": "edit",
                 "status": "pending", "locations": [{"path": notes}]}
         call.update(plan.get("call", {}))
+        time.sleep(plan.get("after", 0))  # seconds before it asks
         update(session, dict(call, sessionUpdate="tool_call"))
         asked = {
             "sessionId": session, "toolCall": call,

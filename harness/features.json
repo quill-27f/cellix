@@ -20555,5 +20555,40 @@
     "title": "A quit that waited while a frame was written ends without a panic",
     "test": "a_quit_that_waited_as_a_frame_was_written_ends_quietly",
     "passes": true
+  },
+  {
+    "id": "cut-press-accepts-nothing",
+    "milestone": 17,
+    "title": "A press cut in two as a change is written accepts nothing",
+    "test": "a_press_cut_in_two_as_a_change_is_written_accepts_nothing",
+    "passes": true
+  },
+  {
+    "id": "late-rest-of-a-press-dropped",
+    "milestone": 17,
+    "title": "The rest of a press that comes more than a second late is dropped, and the window goes on meanwhile",
+    "test": "the_rest_of_a_press_that_comes_too_late_is_dropped",
+    "passes": true
+  },
+  {
+    "id": "slow-paste-whole",
+    "milestone": 17,
+    "title": "A paste that comes slowly is whole, and Esc, Alt+[ and Alt+] come as before",
+    "test": "a_slow_paste_and_keys_that_look_unfinished_come_as_before",
+    "passes": true
+  },
+  {
+    "id": "only-late-presses-dropped",
+    "milestone": 17,
+    "title": "Of what ends more than a second after it began, only a key pressed or a button going down is dropped",
+    "test": "only_a_late_press_is_dropped_of_all_that_comes_late",
+    "passes": true
+  },
+  {
+    "id": "late-focus-loss-counts",
+    "milestone": 17,
+    "title": "A card that came while the window was behind isn't allowed by the press that comes back, though the word of it came in two",
+    "test": "a_card_that_came_behind_isnt_allowed_by_the_press_that_comes_back",
+    "passes": true
   }
 ]

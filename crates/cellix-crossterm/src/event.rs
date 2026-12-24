@@ -254,6 +254,21 @@ pub fn read() -> std::io::Result<Event> {
     }
 }
 
+// cellix-crossterm: this and `expire_partial`.
+/// Since when part of an input's sequence has been read and its end hasn't: `poll` says nothing
+/// of it, though a key or a press has begun. Neither reads nor waits. Never a paste, whose end
+/// may be long in coming, nor part of a letter, which is typed text.
+pub fn partial() -> Option<std::time::Instant> {
+    lock_internal_event_reader().partial()
+}
+
+/// Gives up on the sequence `partial` speaks of: if it ends as a key pressed or repeated or a
+/// button going down, that's dropped. Anything else it turns out to be comes as ever. That one
+/// sequence alone, whatever comes between.
+pub fn expire_partial() {
+    lock_internal_event_reader().expire_partial();
+}
+
 /// Polls to check if there are any `InternalEvent`s that can be read within the given duration.
 pub(crate) fn poll_internal<F>(timeout: Option<Duration>, filter: &F) -> std::io::Result<bool>
 where

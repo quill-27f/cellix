@@ -9480,3 +9480,12 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 ## 2026-12-25 · A quit that waited while a frame was written ends quietly (to-do #267, codex-review's 1 on 33769ec8a; claude-leads)
 
 - The acknowledgement held from that write goes after the quit is read, and asked the workspace in front whether it was still the one shown. With the last workspace gone there's none, and Cellix panicked once its work was kept. It looks for one now, and does nothing without it. A fault of the entry above, in no release.
+
+## 2026-12-25 · A press cut in two as a change is written accepts nothing (to-do #267, codex-review's 2 on 33769ec8a; claude-leads)
+
+- The first bytes of a press can come while a new change is being written, and its last after it. Where they came in one write with something whole, such as the pointer's move before it, the look after that write found the move and then nothing: the new change was acknowledged, and the press accepted it unseen. Seen so here and on Linux, on an ordinary terminal. Both places that acknowledge a frame now ask whether an input has begun and not ended (`unfinished`).
+- That's asked of the input's parser: `event::partial` in `cellix-crossterm`, the fork's second difference, in both Unix sources. Windows gives whole events.
+- The rest is waited for a second at most, and the loop wakes for that by itself, so a window whose rest never comes goes on. What ends later is judged by what it turns out to be, by the parser that has its start: a key pressed or repeated, or a button going down, is dropped, that one sequence, whatever comes between. All else comes: the word that the window went behind or came back, without which a card behind it would count as seen, a button's release, moves, scrolling, a paste, the terminal's replies. The input trace says when it gives up on one.
+- A paste is neither waited for nor dropped, however slow, nor is a letter whose own bytes come apart. Esc is a key at once. The first letter after Alt+[ ends a sequence, as it always has; what changes is that after a second it's dropped where it had been read as an arrow or another key.
+- A press cut after its very first byte is Esc and then letters, as before, and accepts nothing.
+- Still there, and long before this: with nothing whole beside them, the first bytes of a sequence, or of a paste, hold the window in a read until the rest comes. That's to-do #313.

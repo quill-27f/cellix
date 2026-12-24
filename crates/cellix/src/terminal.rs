@@ -101,6 +101,26 @@ fn wait_for_input(wait: Duration, woken: bool) -> io::Result<bool> {
     ct::poll(wait.max(LOOK))
 }
 
+/// How long the rest of an input that has begun is waited for: past any link's cut between two
+/// packets, and short enough that a window whose rest never comes goes on.
+const UNFINISHED_FOR: Duration = Duration::from_secs(1);
+
+/// How much longer to wait for the rest of a key or a press whose first bytes have been read.
+/// It was made under the screen before the one just written, so that one isn't acknowledged
+/// before it; a look finds nothing of it (codex-review on 33769ec8a, 2). Once the time is up a
+/// press is dropped as it ends, by the parser that has its start: nobody can say what it was for.
+fn unfinished() -> Option<Duration> {
+    let left = UNFINISHED_FOR.saturating_sub(ct::partial()?.elapsed());
+    if left.is_zero() {
+        ct::expire_partial();
+        crate::input_trace::note(|| {
+            "window gives up on an input whose end hasn't come: a press is dropped".into()
+        });
+        return None;
+    }
+    Some(left)
+}
+
 /// Attaches this window to the folder's broker, started if none runs, which holds the folder's
 /// socket apart from this terminal, so agents keep reaching Cellix, and each other, after the
 /// connection drops. Gives the server and whether another window was in front until now, or
@@ -2332,6 +2352,8 @@ pub fn run(options: Options) -> io::Result<()> {
     let mut reading_files = false;
     let remote = crate::pane::over_ssh();
     let mut redraw = true;
+    // Whether the acknowledgement held waits for the rest of an input (`unfinished`).
+    let mut half_read = false;
     let mut shape = None;
     // A paste on Windows that the console handed over in parts.
     let mut pasting = Pasting::default();
@@ -2647,6 +2669,8 @@ pub fn run(options: Options) -> io::Result<()> {
                 if let Some(frame) = frame {
                     // A look that fails counts as keys waiting (Codex's recheck of ad643bff, 1).
                     let waiting = ct::poll(LOOK).unwrap_or(true);
+                    half_read = unfinished().is_some();
+                    let waiting = waiting || half_read;
                     let after = if waiting {
                         " after the keys waiting"
                     } else {
@@ -2711,6 +2735,29 @@ pub fn run(options: Options) -> io::Result<()> {
             // And the caret's blink, at the other half's time.
             if let Some(at) = blinking {
                 wait = wait.min(at.saturating_duration_since(Instant::now()));
+            }
+            // What's held for the rest of an input goes once that has come or its time is up,
+            // whatever else does or doesn't come.
+            if half_read {
+                let keys = ct::poll(LOOK).unwrap_or(true);
+                match unfinished() {
+                    Some(left) => {
+                        wait = wait.min(left);
+                        crate::input_trace::note(|| {
+                            format!(
+                                "window waits {} ms more for an input's end",
+                                left.as_millis()
+                            )
+                        });
+                    }
+                    None => {
+                        half_read = false;
+                        if !keys {
+                            spaces.acknowledge_held();
+                            spaces.no_input_waiting();
+                        }
+                    }
+                }
             }
             // A signal interrupts the wait; the loop goes round and sees it.
             // With output already waiting for its frame, more of it has nothing to wake the
@@ -2960,7 +3007,8 @@ pub fn run(options: Options) -> io::Result<()> {
                 // The keys that were waiting have gone: the frame presented before them is
                 // acknowledged now, and, with nothing left waiting, a dialog it showed stands
                 // seen from now.
-                if quiet {
+                half_read = quiet && unfinished().is_some();
+                if quiet && !half_read {
                     spaces.acknowledge_held();
                     spaces.no_input_waiting();
                 }
