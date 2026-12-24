@@ -361,3 +361,38 @@ fn reviews_title_is_drawn_by_the_clients_measure_with_one_close() {
         assert!(client.window.review.view.measure.is_some());
     }
 }
+
+/// The list of files beside the diff is there for its files: with none, the words that say so
+/// have the page (108-state-review-empty-140). Its heading has no line of its own under it, as
+/// the tab row's is just above and the title beside it has none (108-state-review-140).
+#[test]
+fn reviews_list_goes_with_its_files_and_draws_no_half_line() {
+    let list = |path: &str| {
+        let mut f = opened();
+        let out = f.window.resize(&mut f.replica, (140, 24));
+        f.take(out);
+        let mut head = page_head();
+        head.revision = 2;
+        head.of.path = path.into();
+        f.batch(0, vec![Change::DiffHead(head)]);
+        f.window.draw(&f.replica, &mut f.grid, &Pictures);
+        let area = f.window.review.area;
+        let lines = (f.grid.paint.iter()).filter(|p| match p {
+            cellix_render::Paint::Panel { bounds, fill, .. } => {
+                let row = cellix_render::Bounds::cells(0.0, f32::from(area.y), 1.0, 1.0);
+                *fill == Some(f.window.theme.border)
+                    && bounds.y >= row.y
+                    && bounds.y + bounds.h <= row.y + row.h
+            }
+            _ => false,
+        });
+        let lines = lines.count();
+        (f.grid.text(), lines)
+    };
+    let (some, lines) = list("long.txt");
+    assert!(some.contains("CHANGES"), "{some}");
+    assert_eq!(lines, 0, "a line under half the header");
+    let (none, _) = list("");
+    assert!(none.contains("No changes to review"), "{none}");
+    assert!(!none.contains("CHANGES"), "{none}");
+}

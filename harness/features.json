@@ -20772,5 +20772,12 @@
     "title": "Review's title in a state window is drawn by the client's measure, with one × (#134)",
     "test": "reviews_title_is_drawn_by_the_clients_measure_with_one_close",
     "passes": true
+  },
+  {
+    "id": "review-list-with-files",
+    "milestone": 17,
+    "title": "Review's list in a state window goes with its files, with no half line (#134)",
+    "test": "reviews_list_goes_with_its_files_and_draws_no_half_line",
+    "passes": true
   }
 ]

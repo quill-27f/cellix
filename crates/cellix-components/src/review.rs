@@ -1212,9 +1212,11 @@ impl<K: Copy> View<K> {
         })
     }
 
-    /// Where the list and the cards go. The list makes way in a narrow pane.
+    /// Where the list and the cards go. The list makes way in a narrow pane, and in a state
+    /// window's page with no files to list.
     pub fn layout(&self, area: Rect) -> (Option<Rect>, Rect) {
-        if area.w < MIN_SIDE_BY_SIDE || self.beside_panel {
+        let no_files = self.page.is_some() && self.changes.is_empty();
+        if area.w < MIN_SIDE_BY_SIDE || self.beside_panel || no_files {
             return (None, area);
         }
         let list = Rect::new(area.x, area.y, self.list_width.get().min(area.w), area.h);
@@ -2407,17 +2409,20 @@ impl<K: Copy> View<K> {
             // The strip's row over the list, with the line the editor's tab strip has under
             // it, at the same height.
             grid.fill(Rect::new(list.x, list.y, list.w, 1), theme.tab);
-            grid.panel(
-                Bounds::cells(
-                    f32::from(list.x),
-                    f32::from(list.y) + 1.0 - LIST_LINE,
-                    f32::from(list.w),
-                    LIST_LINE,
-                ),
-                0,
-                Some(theme.border),
-                None,
-            );
+            // A state window's page has its tab row's line just above.
+            if self.page.is_none() {
+                grid.panel(
+                    Bounds::cells(
+                        f32::from(list.x),
+                        f32::from(list.y) + 1.0 - LIST_LINE,
+                        f32::from(list.w),
+                        LIST_LINE,
+                    ),
+                    0,
+                    Some(theme.border),
+                    None,
+                );
+            }
             for (i, row) in self.list_rows().iter().enumerate() {
                 let y = list.y + i as u16;
                 if y >= list.bottom() {
