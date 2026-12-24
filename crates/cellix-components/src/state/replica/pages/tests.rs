@@ -212,6 +212,42 @@ fn colours_come_for_rows_held_at_the_revision_held() {
     assert_eq!(diff.colours(101), None, "of another revision");
 }
 
+/// What's passed over changes no page, so nothing is drawn or measured again for it; a head
+/// that only says something new of the hunks does.
+#[test]
+fn a_page_is_said_to_change_only_when_it_did() {
+    let mut replica = offered(2);
+    let generation = replica
+        .watch_diff(PAGE, vec![Lines::new(0, 2)])
+        .unwrap()
+        .generation;
+    let applied = replica
+        .delta(delta(2, vec![rows(1, generation, 0, 2)]))
+        .unwrap()
+        .unwrap();
+    assert_eq!(applied.pages, [PAGE]);
+    let colours = Change::DiffColours {
+        id: PAGE,
+        revision: 7,
+        rows: vec![(100, Vec::new(), Vec::new())],
+    };
+    let same = Change::DiffHead(head(1, 2));
+    let applied = replica
+        .delta(delta(3, vec![colours, same]))
+        .unwrap()
+        .unwrap();
+    assert!(applied.pages.is_empty(), "{:?}", applied.pages);
+    let mut said = head(1, 2);
+    said.of.title = "since a turn".into();
+    let applied = replica
+        .delta(delta(4, vec![Change::DiffHead(said)]))
+        .unwrap()
+        .unwrap();
+    assert_eq!(applied.pages, [PAGE]);
+    assert!(applied.dropped.is_empty());
+    assert_eq!(replica.diff(PAGE).unwrap().head.title, "since a turn");
+}
+
 #[test]
 fn a_page_gone_or_left_out_of_a_whole_snapshot_is_let_go() {
     let mut replica = offered(2);

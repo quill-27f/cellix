@@ -137,8 +137,13 @@ pub(super) fn change(
     };
     let took = match change {
         Change::DiffHead(head) => {
+            let same = diff.head == head.of;
             diff.head = head.of;
-            diff.rows.head(head.revision, head.rows)
+            match diff.rows.head(head.revision, head.rows) {
+                // The rows stand, and what's said of their hunks changed.
+                Took::Passed if !same => Took::Changed,
+                took => took,
+            }
         }
         // Made before the snapshot this replica started from: it's of another page.
         Change::DiffRows(fill) if fill.reset != reset => Took::Passed,
@@ -168,6 +173,10 @@ pub(super) fn change(
         }
         _ => Took::Passed,
     };
+    // Of another revision or a watch before: the page is as it was.
+    if took == Took::Passed {
+        return Ok(());
+    }
     diff.prune();
     if took == Took::Dropped && !applied.dropped.contains(&id) {
         applied.dropped.push(id);

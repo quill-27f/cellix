@@ -20856,5 +20856,12 @@
     "title": "Compass asked for again stays when the server's two answers are read apart (#134)",
     "test": "compass_asked_for_again_stays_when_the_servers_two_answers_are_read_apart",
     "passes": true
+  },
+  {
+    "id": "diff-page-changed-only-when-it-did",
+    "milestone": 17,
+    "title": "A diff page is said to change only when it did (#134)",
+    "test": "a_page_is_said_to_change_only_when_it_did",
+    "passes": true
   }
 ]
