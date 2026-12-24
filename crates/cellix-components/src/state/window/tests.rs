@@ -8,6 +8,8 @@ use super::pane::MOST_AHEAD;
 use super::*;
 use cellix_render::{CellMeasure, RegionKind, region};
 
+mod hidden;
+
 const A: ObjectId = 7;
 const B: ObjectId = 8;
 

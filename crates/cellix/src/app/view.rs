@@ -114,6 +114,9 @@ pub struct View {
     pub(super) autoscroll: Option<Autoscroll>,
     /// A tab pressed, and perhaps being dragged.
     pub(super) tab_drag: Option<TabDrag>,
+    /// While an act from a state window runs, whether a page hides the files in that window
+    /// (`App::file_hidden`). None for a window the App draws, whose pages are the App's own.
+    pub(super) state_hides: Option<bool>,
     /// A press in the Preview, until it's let go.
     pub(super) preview_press: Option<PreviewPress>,
     /// The PDF a press in the pages belongs to, until it is let go, so a drag that leaves
@@ -369,6 +372,7 @@ impl View {
             drag: Drag::None,
             autoscroll: None,
             tab_drag: None,
+            state_hides: None,
             preview_press: None,
             pdf_drag: None,
             file_drag: None,

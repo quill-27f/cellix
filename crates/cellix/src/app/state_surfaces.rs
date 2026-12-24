@@ -143,6 +143,13 @@ impl App {
             });
         }
         let index = self.state_index(target).ok_or("That file was closed")?;
+        // An older window sends the workspace's commands to the file in front.
+        if !cellix_components::commands::on_workspace(command)
+            && !cellix_components::commands::on_window(command)
+            && !cellix_components::commands::on_review(command)
+        {
+            self.state_in_view(index)?;
+        }
         if self.editors[index].buffer.revision() != revision {
             let name = self.editors[index].title();
             return Err(format!("{name} changed before {title} came: send it again"));

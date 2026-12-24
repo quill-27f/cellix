@@ -8,7 +8,7 @@ use super::state_harness::*;
 use super::*;
 use cellix_components::state::Client;
 use cellix_render::CellMeasure;
-use cellix_wire::state::{Change, Lines, Object, REVIEW_SINCE, Watch};
+use cellix_wire::state::{Action, Change, Lines, Object, REVIEW_SINCE, SHELL, Watch};
 use cellix_wire::{Input, Mods, MouseKind};
 
 fn git(dir: &Path, args: &[&str]) {
@@ -22,7 +22,7 @@ fn git(dir: &Path, args: &[&str]) {
 }
 
 /// `long.txt` of `rows` lines committed, then changed every `every` lines: as many cards.
-fn repo(rows: usize, every: usize) -> (tempfile::TempDir, Core, String) {
+pub(super) fn repo(rows: usize, every: usize) -> (tempfile::TempDir, Core, String) {
     let dir = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(dir.path()).unwrap();
     let old: String = (0..rows).map(|n| format!("row {n:03}\n")).collect();
@@ -268,4 +268,12 @@ fn a_watch_of_an_older_revision_gets_no_rows_and_the_window_refills_at_the_new_o
         0,
         "what's shown came at the new revision:\n{shown}"
     );
+}
+
+/// Sends the command the palette's Review Changes sends, once more.
+pub(super) fn ask_for_review(client: &mut StateClient) {
+    let replica = &client.state.replica;
+    let act = Action::Command("open_diff".into());
+    let out = client.state.window.act_on(replica, SHELL, act);
+    client.out(out);
 }

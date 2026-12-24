@@ -20464,5 +20464,40 @@
     "title": "A state window's watch of an older diff revision gets no rows, and the window fills again at the new one with no holes (#134)",
     "test": "a_watch_of_an_older_revision_gets_no_rows_and_the_window_refills_at_the_new_one",
     "passes": true
+  },
+  {
+    "id": "state-window-hidden-file",
+    "milestone": 17,
+    "title": "Nothing typed, pressed, pasted or run in a state window reaches a file that Settings, Compass or Review hides (#134)",
+    "test": "nothing_typed_pressed_or_run_reaches_a_file_a_page_hides",
+    "passes": true
+  },
+  {
+    "id": "state-window-hidden-find",
+    "milestone": 17,
+    "title": "Find's bar and its late matches do nothing to a file a page hides in a state window (#134)",
+    "test": "finds_bar_does_nothing_under_a_page",
+    "passes": true
+  },
+  {
+    "id": "state-window-hidden-suggestions",
+    "milestone": 17,
+    "title": "The suggestion list, shown or answered late, puts nothing in a file a page hides in a state window (#134)",
+    "test": "suggestions_do_nothing_under_a_page",
+    "passes": true
+  },
+  {
+    "id": "state-server-refuses-hidden-file",
+    "milestone": 17,
+    "title": "The server refuses an edit, a save, a close or a command on a file a page hides in the state window that sent it (#134)",
+    "test": "the_server_refuses_what_acts_on_a_file_a_page_hides_in_that_window",
+    "passes": true
+  },
+  {
+    "id": "state-server-takes-edits-in-flight",
+    "milestone": 17,
+    "title": "An edit sent before a page reached the state window still lands (#134)",
+    "test": "an_edit_sent_before_the_page_reached_the_window_lands",
+    "passes": true
   }
 ]

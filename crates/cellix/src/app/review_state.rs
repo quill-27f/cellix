@@ -19,6 +19,11 @@ pub(crate) fn drawn(row: &Row) -> u32 {
 }
 
 impl App {
+    /// Whether Review is open for the state windows' page to show.
+    pub(super) fn state_review_open(&self) -> bool {
+        self.review.is_some()
+    }
+
     /// The file this view's Review shows, as its diff page's head and rows; none where Review
     /// isn't open or shows no file.
     pub(crate) fn state_review(&self) -> Option<(DiffHead, Vec<Row>)> {

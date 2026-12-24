@@ -94,6 +94,11 @@ impl ReviewLink {
         self.on
     }
 
+    /// Whether the window has been sent a page that's still there.
+    pub fn shown(&self) -> bool {
+        self.sent.is_some()
+    }
+
     /// The page and the rows the window watches, for a snapshot, which starts the window again
     /// at its head: the page as it stands now, the window's watch kept.
     pub fn object(&mut self, app: &App) -> Option<Object> {

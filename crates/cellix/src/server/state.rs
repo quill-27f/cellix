@@ -125,6 +125,12 @@ pub(super) struct Link {
     pub settings: SettingsLink,
     /// The diff page of the file its view's Review shows (#134).
     pub review: ReviewLink,
+    /// The batch that brought the window the Settings page, or Review's, it has now: what it
+    /// sent before it had taken that in was typed on a file it still drew.
+    settings_since: Option<u64>,
+    review_since: Option<u64>,
+    /// Whether the window last opened Compass's page or closed it, by its own word.
+    pub compass_open: bool,
     /// Its client reads its view's key bindings in the shell (1.38).
     pub bindings: bool,
     /// Its client reads the workspace's problems in the shell (1.42).
@@ -423,6 +429,9 @@ impl Link {
             tree: TreeLink::default(),
             programs: ProgramLink::default(),
             compass: CompassLink::default(),
+            settings_since: None,
+            review_since: None,
+            compass_open: false,
             settings: SettingsLink::default(),
             review: ReviewLink::default(),
             bindings: false,
@@ -561,6 +570,7 @@ impl Link {
         objects.extend(self.settings.object(app));
         objects.extend(self.review.object(app));
         self.seq += 1;
+        self.note_pages(true);
         // A snapshot starts the count again: nothing sent before it is waited for.
         self.acked = self.seq - 1;
         self.told_through = self.through;
@@ -633,6 +643,29 @@ impl Link {
                 (ranges.iter()).any(|r| r.start <= line && line < r.end)
             };
             colours.retain(|line, _| within(interest, *line) && !within(need, *line));
+        }
+    }
+
+    /// Notes, once a batch is made, which pages the window has from it on. A `snapshot`
+    /// brings again one the window hadn't taken in.
+    fn note_pages(&mut self, snapshot: bool) {
+        let (seq, acked) = (self.seq, self.acked);
+        for (since, open) in [
+            (&mut self.settings_since, self.settings.shown()),
+            (&mut self.review_since, self.review.shown()),
+        ] {
+            let had = since.filter(|had| !snapshot || acked >= *had);
+            *since = open.then(|| had.unwrap_or(seq));
+        }
+    }
+
+    /// The pages the window has over its files, by what it has taken in.
+    fn covers(&self) -> crate::app::Covers {
+        let has = |since: Option<u64>| since.is_some_and(|seq| self.acked >= seq);
+        crate::app::Covers {
+            settings: has(self.settings_since),
+            compass: self.compass_open,
+            review: has(self.review_since),
         }
     }
 
@@ -823,6 +856,7 @@ impl Link {
         self.told_through = self.through;
         let base = self.seq;
         self.seq += 1;
+        self.note_pages(false);
         Some(Delta {
             epoch: self.epoch,
             base,
@@ -849,8 +883,13 @@ impl Link {
     }
 
     /// Takes an action under this client's view. Edits are moved past others' edits made
-    /// since the revision it was composed against.
+    /// since the revision it was composed against. One on a file is refused while a page this
+    /// window has hides it (`App::file_hidden`).
     pub fn act(&mut self, app: &mut App, shared: &mut Shared, act: Act) {
+        app.acting(self.covers(), |app| self.take_act(app, shared, act));
+    }
+
+    fn take_act(&mut self, app: &mut App, shared: &mut Shared, act: Act) {
         let origins = &mut shared.origins;
         if act.epoch != self.epoch || act.serial <= self.through {
             return;

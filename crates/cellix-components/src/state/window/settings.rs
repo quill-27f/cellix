@@ -178,7 +178,8 @@ impl Window {
                     _ => None,
                 }
             }
-            _ if self.side.focused => None,
+            // The side pane's, once it shows: a terminal just asked for has no room yet.
+            _ if self.side.focused && self.layout().side.is_some() => None,
             Input::Key { key, mods, .. } => {
                 // Ctrl and Cmd keys are the window's, so the palette opens from here; but
                 // Ctrl+W closes Settings, as it closes any tab.
@@ -274,7 +275,7 @@ impl Window {
     }
 
     /// Puts the page away here at once, and on the server.
-    fn close_settings(&mut self, replica: &Replica) -> Vec<Out> {
+    pub(super) fn close_settings(&mut self, replica: &Replica) -> Vec<Out> {
         self.settings = None;
         self.act_on(replica, SETTINGS, Action::Close)
     }

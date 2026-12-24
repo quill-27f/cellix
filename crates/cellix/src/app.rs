@@ -112,6 +112,7 @@ mod setup_ui;
 mod side;
 mod start;
 mod state;
+pub(crate) use state::Covers;
 pub(crate) mod state_surfaces;
 mod status_end;
 mod team;
@@ -5993,9 +5994,10 @@ impl App {
     }
 
     /// Whether the file in front is behind a page (`on_page_view`, or the Task page): nothing
-    /// typed, pasted or run then may change it, since the person can't see it change.
+    /// typed, pasted or run then may change it, since the person can't see it change. A state
+    /// window draws its own pages, not the App's: for its acts it's what that window shows.
     pub(crate) fn file_hidden(&self) -> bool {
-        self.on_page_view() || self.task_shown()
+        (self.view.state_hides).unwrap_or_else(|| self.on_page_view() || self.task_shown())
     }
 
     /// Whether a question is being written in Ask Compass's box, on its page.

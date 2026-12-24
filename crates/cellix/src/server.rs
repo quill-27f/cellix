@@ -1724,9 +1724,13 @@ impl Core {
             WireCommand::OpenSettings(scope) => self
                 .app
                 .with_view(view, |app| app.open_settings_scope(scope)),
-            WireCommand::ShowCompass(show) => self
-                .app
-                .with_view(view, |app| app.set_compass_visible(show)),
+            WireCommand::ShowCompass(show) => {
+                if let Some(link) = &mut self.clients[index].state {
+                    link.compass_open = show;
+                }
+                self.app
+                    .with_view(view, |app| app.set_compass_visible(show))
+            }
             WireCommand::Say(text) => self.app.with_view(view, |app| app.say(text)),
             WireCommand::LookAtAgent(session) | WireCommand::ShowAgent { session, .. } => {
                 self.app.with_view(view, |app| app.look_at_agent(&session))
@@ -2532,6 +2536,8 @@ mod state_compass_tests;
 mod state_explorer_tests;
 #[cfg(test)]
 pub(crate) mod state_harness;
+#[cfg(test)]
+mod state_hidden_tests;
 #[cfg(test)]
 mod state_palette_tests;
 #[cfg(test)]

@@ -49,7 +49,7 @@ impl Window {
             return self.type_text(replica, &c.to_string());
         }
         if CLOSING.contains(&c)
-            && let Some(id) = self.active()
+            && let Some(id) = self.file()
             && let Some(doc) = self.shown(replica, id)
             && let Some((from, to)) = self.panes[self.focus].range(&doc)
             && from == to

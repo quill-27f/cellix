@@ -76,7 +76,7 @@ impl Window {
         let Ok(number) = typed.parse::<u32>() else {
             return;
         };
-        let Some(id) = self.active() else {
+        let Some(id) = self.file() else {
             return;
         };
         let pane = self.focus;

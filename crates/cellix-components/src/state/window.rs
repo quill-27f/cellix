@@ -15,6 +15,7 @@ mod foot;
 mod go_to_line;
 mod link_menu;
 mod moves;
+mod over;
 mod palette;
 mod pane;
 mod prediction;
@@ -41,6 +42,7 @@ pub use compass::CompassPart;
 pub use finding::Finding;
 pub use foot::{Foot, FootItem, Spots as FootSpots};
 pub use link_menu::LinkPick;
+pub use over::Over;
 pub use palette::Palette;
 pub use pane::{DocView, Pane, Place};
 pub use prediction::{Pending, Prediction};
@@ -735,6 +737,11 @@ impl Window {
         }
         out.extend(self.watch_programs(replica));
         out.extend(self.watch_review(replica));
+        // A page that took the file's place closes the list at its caret, and what the
+        // server still answers for it finds none.
+        if self.over().is_some() {
+            self.suggesting = None;
+        }
         // After the watches, so the server has the file when its search comes.
         out.extend(self.follow_find(replica));
         out
@@ -873,14 +880,15 @@ impl Window {
         if let Some(area) = layout.tree {
             (self.tree).draw(look, replica, area, hover, grid, &mut self.hits);
         }
-        // Settings stands where the files do, alone on the tab row, while it's open (1.37),
-        // over Compass's page if that's open too: it was opened over it.
-        let settings = self.draw_settings(look, replica, layout.tabs, grid);
-        // Compass's page, while it's open, is the tab in front and has the panes' room.
-        let compass = !settings && self.draw_compass(look, replica, &layout, grid);
-        // Review's page, while the view's Review shows a file (#134), where no other page is.
-        let review = !settings && !compass && self.draw_review(look, replica, &layout, grid);
-        let page = settings || compass || review;
+        // The page that stands where the files do, alone on the tab row (`Window::over`).
+        let over = self.over();
+        let page = over.is_some();
+        match over {
+            Some(Over::Settings) => _ = self.draw_settings(look, replica, layout.tabs, grid),
+            Some(Over::Compass) => _ = self.draw_compass(look, replica, &layout, grid),
+            Some(Over::Review) => _ = self.draw_review(look, replica, &layout, grid),
+            None => {}
+        }
         if !page {
             (self.chrome).draw_tabs(
                 look,
@@ -978,9 +986,8 @@ impl Window {
         (self.chrome).draw_status(look, (&said, &caret), (from, to), y, grid);
         self.draw_foot_end(look, replica, y, grid);
         self.foot_paint = (first, grid.painted_so_far());
-        // Over the file, as the frame route's, and pressed before what's under it; not over
-        // Compass's page, which has the file's room while it's open.
-        if !compass && let Some(area) = self.find_area() {
+        // Over the file, as the frame route's, and pressed before what's under it.
+        if let Some(area) = self.find_area() {
             self.draw_find(look, grid);
             self.hits.insert(0, (area, Hit::Find));
         }
@@ -1072,8 +1079,8 @@ impl Window {
             {
                 Pointer::Pointer
             }
-            // Compass's page, over the panes, has no text to place a caret in.
-            None if self.compass.is_open() && Self::compass_area(&layout).is_some_and(over) => {
+            // A page over the panes has no text to place a caret in.
+            None if self.over().is_some() && Self::compass_area(&layout).is_some_and(over) => {
                 Pointer::Default
             }
             // The arrow over a scrollbar, as over the frame route's.
@@ -1200,6 +1207,7 @@ impl Window {
             out.extend(self.watch(replica));
             return out;
         }
+        self.let_go_waiting(replica);
         let mut out = Vec::new();
         if self.waiting.is_empty() {
             self.blocked = false;
@@ -1228,18 +1236,7 @@ impl Window {
     /// Takes the input that waited, in order, as far as the lines it edits are here.
     fn replay(&mut self, replica: &mut Replica) -> Vec<Out> {
         let mut out = Vec::new();
-        if let Some((pane, id, label)) = &self.waiting_for
-            && !self.waiting.is_empty()
-        {
-            let open = replica.shell.tabs.iter().any(|t| t.id == *id);
-            if !open || self.focus != *pane || self.active() != Some(*id) {
-                let went = if open { "left its pane" } else { "closed" };
-                self.said = Some(format!(
-                    "{label} {went} before its lines came: what was typed there was dropped"
-                ));
-                self.waiting.clear();
-            }
-        }
+        self.let_go_waiting(replica);
         let mut rest = std::mem::take(&mut self.waiting).into_iter();
         while let Some(input) = rest.next() {
             self.blocked = false;
@@ -1256,6 +1253,24 @@ impl Window {
             self.waiting_for = None;
         }
         out
+    }
+
+    /// Drops what waited for lines of a file that has closed, left its pane or been hidden by
+    /// a page since, and says so.
+    fn let_go_waiting(&mut self, replica: &Replica) {
+        if let Some((pane, id, label)) = &self.waiting_for
+            && !self.waiting.is_empty()
+        {
+            let open = replica.shell.tabs.iter().any(|t| t.id == *id);
+            if !open || self.focus != *pane || self.file() != Some(*id) {
+                let went = if open { "left its pane" } else { "closed" };
+                self.said = Some(format!(
+                    "{label} {went} before its lines came: what was typed there was dropped"
+                ));
+                self.waiting.clear();
+                self.waiting_for = None;
+            }
+        }
     }
 
     /// Binds the input about to wait to the pane with the keyboard and its document.
@@ -1312,10 +1327,11 @@ impl Window {
         {
             if replica.shell.programs.is_empty() {
                 // The server starts one, as the frame route's key does; it shows when listed.
-                // A command goes to the file in front, as the palette's do.
+                // A command goes to the file in front, as the palette's do, and to the shell
+                // where none shows: the terminal is the workspace's.
                 self.side.bring();
                 let command = Action::Command("toggle_terminal".into());
-                return Some(self.act(replica, command));
+                return Some(self.act_on(replica, self.file().unwrap_or(SHELL), command));
             }
             let away = self.side.open && self.side.focused;
             self.side.open = !away;
@@ -1488,7 +1504,7 @@ impl Window {
                 }
             }
         }
-        if mods.ctrl || mods.cmd {
+        if mods.ctrl || mods.cmd || self.file().is_none() {
             return Vec::new();
         }
         match key {
@@ -1498,7 +1514,7 @@ impl Window {
             Key::Backspace => self.delete(replica, false),
             Key::Delete => self.delete(replica, true),
             Key::Left | Key::Right | Key::Up | Key::Down | Key::Home | Key::End => {
-                match self.active().map(|id| self.shown(replica, id)) {
+                match self.file().map(|id| self.shown(replica, id)) {
                     Some(Some(doc)) if doc.known && self.panes[self.focus].can_step(&doc, key) => {
                         self.panes[self.focus].step(&doc, key, mods.shift);
                     }
@@ -1527,6 +1543,19 @@ impl Window {
         command: cellix_input::Command,
     ) -> Option<Vec<Out>> {
         use cellix_input::Command;
+        let on_file = matches!(
+            command,
+            Command::FindInFile
+                | Command::Complete
+                | Command::Save
+                | Command::CloseTab
+                | Command::Copy
+                | Command::GoToLine
+                | Command::Move(..)
+        );
+        if on_file && let Some(out) = self.kept_from_file(replica, command) {
+            return Some(out);
+        }
         Some(match command {
             Command::CommandPalette => {
                 self.palette.settings = replica.minor >= SETTINGS_MINOR;
@@ -1633,6 +1662,14 @@ impl Window {
         mods: Mods,
     ) -> Vec<Out> {
         let at = (x.max(0.0) as u16, y.max(0.0) as u16);
+        if self.over().is_some() {
+            // A drag begun on the file ends with it, and nothing lands on what's hidden.
+            self.scrolling = None;
+            let panes = Self::compass_area(&self.layout());
+            if kind != MouseKind::Move && panes.is_some_and(|a| a.contains(at.0, at.1)) {
+                return Vec::new();
+            }
+        }
         match kind {
             MouseKind::ScrollDown | MouseKind::ScrollUp
                 if self.layout().tabs.contains(at.0, at.1) =>
@@ -1745,7 +1782,7 @@ impl Window {
     /// The selection's text for the clipboard, or, where lines of it aren't held, nothing
     /// until they come: what's on the clipboard stays until then.
     fn copy(&mut self, replica: &Replica) -> Option<Out> {
-        let id = self.active()?;
+        let id = self.file()?;
         let doc = self.shown(replica, id)?;
         let (from, to) = self.panes[self.focus].selection()?;
         if let Some(text) = Self::text_of(&doc, from, to) {
@@ -1819,7 +1856,7 @@ impl Window {
         replica: &Replica,
         make: impl FnOnce(&Doc, u64, u64) -> Option<(u64, u64, String, Range<usize>)>,
     ) -> Vec<Out> {
-        let Some(id) = self.active() else {
+        let Some(id) = self.file() else {
             return Vec::new();
         };
         let Some(doc) = self.shown(replica, id) else {
@@ -1958,9 +1995,9 @@ impl Window {
             .collect()
     }
 
-    /// Acts on the focused pane's document.
+    /// Acts on the focused pane's document, while it shows.
     fn act(&mut self, replica: &Replica, action: Action) -> Vec<Out> {
-        match self.active() {
+        match self.file() {
             Some(id) => self.act_on(replica, id, action),
             None => Vec::new(),
         }

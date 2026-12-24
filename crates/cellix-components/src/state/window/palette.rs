@@ -410,11 +410,14 @@ impl Window {
         if !offered(command, replica.minor >= SETTINGS_MINOR, review) {
             return None;
         }
+        if let Some(out) = self.kept_from_file(replica, command) {
+            return Some(out);
+        }
         Some(match command {
             Command::FindInFile => self.open_find(replica),
             Command::ReplaceInFile => self.open_replace(replica),
             Command::SelectAll => {
-                match self.active().map(|id| self.shown(replica, id)) {
+                match self.file().map(|id| self.shown(replica, id)) {
                     Some(Some(doc)) if doc.known => self.panes[self.focus].select_all(&doc),
                     // Its head isn't here yet: Select All waits for it, as typing does.
                     Some(_) => self.blocked = true,
@@ -434,7 +437,7 @@ impl Window {
                         if on_workspace(command) || on_window(command) || on_review(command) {
                             SHELL
                         } else {
-                            self.active().unwrap_or(SHELL)
+                            self.file().unwrap_or(SHELL)
                         };
                     self.act_on(replica, target, Action::Command(id.into()))
                 }

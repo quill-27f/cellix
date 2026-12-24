@@ -6362,6 +6362,14 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   against the lists its page last drew (`SettingsPage::paint_rows`). Shortcuts name a command
   of the fixed list, which never moves. A layout's Delete, which can't be undone, asks first,
   naming it, and the answer deletes it by its name (`Choice::DeleteLayout`).
+- Nothing that acts on a file gets through unless that file's pane is drawn (#134). Settings,
+  Compass and Review take the panes' place, and `Window::file()` is the document in front only
+  while none of them does: keys, clicks, the palette, Find, suggestions, input that waited for
+  lines and answers that come late all ask it. Ctrl+W there closes the page, not the file. The
+  server refuses the same acts on its own: `App::file_hidden()` answers, while an act from a
+  state window runs, for the pages that window has taken in (`App::acting`), so another
+  window's page keeps nothing from a file this one draws, and what was typed before the page
+  reached the window still lands.
 - What stays open after a press, a menu, a question or a prompt, names what it was opened on by
   what it is, never by its place in a list that can change meanwhile (frame route, #134): a
   file's tab by its editor (`menu::TabOf`), a side pane's tab by its session's number

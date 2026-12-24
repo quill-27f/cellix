@@ -24,6 +24,11 @@ impl SettingsLink {
         self.on
     }
 
+    /// Whether the window has been sent a page that's still open.
+    pub fn shown(&self) -> bool {
+        self.sent.is_some()
+    }
+
     /// The page, whole, for a snapshot, where it's open.
     pub fn object(&mut self, app: &App) -> Option<Object> {
         if !self.on {

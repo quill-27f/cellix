@@ -5,7 +5,42 @@
 use super::*;
 use cellix_wire::state::{Mark, ObjectId, ProgramTab, Shell, Tab};
 
+/// Which of its pages a state window has over its files, as far as its link knows: the ones
+/// the window has taken in, or opened itself. Each still has to be open here.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Covers {
+    pub settings: bool,
+    pub compass: bool,
+    pub review: bool,
+}
+
 impl App {
+    /// Takes `act` from a state window with `covers` over its files: `file_hidden` answers for
+    /// that window while it runs, so what acts on a file is refused exactly where the window
+    /// draws none.
+    pub(crate) fn acting<T>(&mut self, covers: Covers, act: impl FnOnce(&mut Self) -> T) -> T {
+        // Desktop's page is the server's too, and may have gone since the window opened it.
+        let compass = covers.compass && (!self.view.desktop || self.projects_visible());
+        let hides = (covers.settings && self.settings_page.is_some())
+            || compass
+            || (covers.review && self.state_review_open());
+        let was = self.view.state_hides.replace(hides);
+        let done = act(self);
+        self.view.state_hides = was;
+        done
+    }
+
+    /// Refuses, in words to show, what acts on the file `index` while a page hides it.
+    pub(super) fn state_in_view(&self, index: usize) -> Result<(), String> {
+        if !self.file_hidden() {
+            return Ok(());
+        }
+        let name = self.editors[index].title();
+        Err(format!(
+            "{name} is behind a page, so nothing was done to it"
+        ))
+    }
+
     /// The open documents, with the one in front of the current view as the hint.
     pub(crate) fn state_shell(&self) -> Shell {
         let root = self.workspace.root();
@@ -234,6 +269,7 @@ impl App {
         insert: &str,
     ) -> Result<(), String> {
         let index = self.state_index(id).ok_or("That file was closed")?;
+        self.state_in_view(index)?;
         let editor = &mut self.editors[index];
         if editor.buffer.read_only || editor.pdf.is_some() {
             return Err(format!("{} is read only", editor.title()));
@@ -275,6 +311,7 @@ impl App {
         only: Option<(u64, u64)>,
     ) -> Result<usize, String> {
         let index = self.state_index(id).ok_or("That file was closed")?;
+        self.state_in_view(index)?;
         let matcher = options.matcher(query)?;
         let editor = &self.editors[index];
         let text = editor.buffer.text();
@@ -324,6 +361,7 @@ impl App {
     /// what follows a save. The current view's pane shows it for that moment only.
     pub(crate) fn state_save(&mut self, id: ObjectId) -> Result<(), String> {
         let index = self.state_index(id).ok_or("That file was closed")?;
+        self.state_in_view(index)?;
         let focus = self.view.focus.min(self.panes.len().saturating_sub(1));
         let Some(slot) = self.panes.get_mut(focus) else {
             return Err("No pane to save from".into());
@@ -340,6 +378,7 @@ impl App {
     /// to ask yet, and closing it would lose them.
     pub(crate) fn state_close(&mut self, id: ObjectId) -> Result<(), String> {
         let index = self.state_index(id).ok_or("That file was closed")?;
+        self.state_in_view(index)?;
         if self.editors[index].buffer.is_dirty() {
             return Err(format!(
                 "{} has unsaved changes: save it first",
@@ -408,6 +447,7 @@ impl App {
         symbols: &[String],
     ) -> Result<(Vec<cellix_lang::complete::Candidate>, usize), String> {
         let index = self.state_index(id).ok_or("That file was closed")?;
+        self.state_in_view(index)?;
         let buffer = &self.editors[index].buffer;
         let rope = buffer.rope();
         let at = usize::try_from(at).unwrap_or(usize::MAX);
