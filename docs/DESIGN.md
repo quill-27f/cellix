@@ -6409,7 +6409,10 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   A snapshot starts every page again, with no row, range or anchor kept, and a `Fill` names the
   snapshot it follows (`Fill.reset`): one from before is dropped, inside a snapshot too.
   A window holds one file's page, so its end words speak for that file only. A Review with
-  nothing to show has a head that names no file, which draws as "No changes to review".
+  nothing to show has a head that names no file but says what it's compared with. Both routes draw
+  it as a clear row, "No changes to review" in bold and a quiet line by that, "Edits since the last
+  commit show up here" or a turn by its name (`View::draw_nothing`), under what stays above the
+  cards, as Undo for the last discard.
   The title row always says what the diff is compared with, beside the file, whose long path
   gives way first, both cut in whole letters by the columns they draw. The page is drawn by the client's own
   measure (`state::Client::draw`), and its tab has the one × and the line that says it's in front. Only the working tree's hunks offer Keep and Discard, a proposal's Accept

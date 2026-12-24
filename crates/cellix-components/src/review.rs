@@ -1398,15 +1398,7 @@ impl<K: Copy> View<K> {
             .current_path()
             .map(|p| p.to_string_lossy().into_owned())
         else {
-            // Nothing changed here, but an agent's worktree has work: the list has it.
-            let said = if self.page.is_some() {
-                "No changes to review"
-            } else if self.branches.is_empty() {
-                "No changes"
-            } else {
-                "No changes in the project · an agent's work is in the list"
-            };
-            grid.label(body.x + 2, y, said, dim, body.right());
+            // Said under this row, where the cards would be (`draw_nothing`).
             return;
         };
         if self.page.is_some() {
@@ -1879,6 +1871,62 @@ impl<K: Copy> View<K> {
         }
     }
 
+    /// Why there's nothing to show, and when there will be, by what Review compares with.
+    fn nothing(&self) -> (&'static str, String) {
+        // Nothing changed here, but an agent's worktree has work: the list has it.
+        if self.page.is_none() && !self.branches.is_empty() {
+            let work = "An agent's work is in the list";
+            return ("No changes in the project", work.into());
+        }
+        let compared = self.compared();
+        let line = if compared.starts_with("since ") {
+            format!("Edits {compared} show up here")
+        } else if compared.starts_with("in ") {
+            format!("Nothing changed {compared}")
+        } else {
+            compared
+        };
+        ("No changes to review", line)
+    }
+
+    /// Says there's nothing to show where the cards would be: a clear row, a bold line, and a
+    /// quiet one that wraps, under the `above` rows that stay whatever file is shown, such as
+    /// what was discarded last. A state window's own title row, which says nothing here, is
+    /// the clear row.
+    fn draw_nothing(&self, grid: &mut Grid, body: Rect, above: usize, theme: &Theme) {
+        let (heading, line) = self.nothing();
+        let strong = Style {
+            bold: true,
+            fg: theme.heading,
+            ..theme.sidebar
+        };
+        let quiet = Style {
+            fg: theme.status.fg,
+            ..theme.sidebar
+        };
+        let (left, right) = (body.x + 2, body.right().saturating_sub(2));
+        let room = f32::from(right.saturating_sub(left));
+        let clear = usize::from(above > 0 || self.page.is_none());
+        let mut y = usize::from(body.y) + 1 + above + clear;
+        for (text, style) in [(heading, strong), (line.as_str(), quiet)] {
+            let font = cellix_render::Font {
+                bold: style.bold,
+                ..cellix_render::Font::default()
+            };
+            let measure: &dyn cellix_render::Measure = match &self.measure {
+                Some(measure) => &**measure,
+                None => &cellix_render::CellMeasure,
+            };
+            for row in crate::wrap::wrap_in(text, room, font, measure) {
+                if y >= usize::from(body.bottom()) {
+                    return;
+                }
+                grid.label(left, y as u16, &row, style, right);
+                y += 1;
+            }
+        }
+    }
+
     pub fn draw_cards(&self, grid: &mut Grid, body: Rect, theme: &Theme, comments: &[Comment]) {
         let rows = self.stacked(comments);
         let mut hunks = Vec::new();
@@ -1965,6 +2013,12 @@ impl<K: Copy> View<K> {
                     grid.corners(bounds, CARD_RADIUS, ground, BOTTOM_LEFT | BOTTOM_RIGHT);
                 }
             }
+        }
+        if self.current_path().is_none() {
+            let stays =
+                |row: &&Stacked| matches!(row, Stacked::Gap | Stacked::Discarded | Stacked::Shared);
+            let above = rows.iter().take_while(stays).count();
+            self.draw_nothing(grid, body, above.saturating_sub(self.top), theme);
         }
         self.hunks_drawn.replace(hunks);
     }

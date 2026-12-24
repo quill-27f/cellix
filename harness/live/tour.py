@@ -6156,7 +6156,7 @@ with scene_home.tour_root(binary) as made:
         # A frame's title leaves out what the diff is compared with where it has no room.
         for what, says, where in (
             ("review", {"state": "since the last commit", "frame": "Change 1"}, ROOT),
-            ("review-empty", {"state": "No changes to review", "frame": "No changes"}, clean),
+            ("review-empty", {"state": "show up here", "frame": "show up here"}, clean),
         ):
             for route in ("state", "frame"):
                 for wide in (40, 88, 140):

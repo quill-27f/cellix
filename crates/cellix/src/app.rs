@@ -37715,6 +37715,48 @@ mod tests {
         assert!(screen(&app).text().contains("No changes"));
     }
 
+    /// With nothing left to review a frame says so as a state window does, a clear row under
+    /// what stays above it: Undo for what was just discarded. A turn it compares with is named,
+    /// and an agent's work in the list is pointed to.
+    #[test]
+    fn a_review_with_nothing_left_says_so_under_undo_and_names_its_turn() {
+        for width in [50, 120] {
+            let (_dir, mut app) = reviewed();
+            app.handle(Event::Resize(width, 30));
+            app.run(Command::OpenDiff);
+            let (x, y) = find(&screen(&app), "[Discard]");
+            app.handle(mouse(MouseKind::Left, x + 1, y));
+            enter(&mut app);
+            let grid = screen(&app);
+            let (x, y) = find(&grid, "No changes to review");
+            assert_eq!(find(&grid, "Undo").1 + 2, y, "{}", grid.text());
+            let clear: String = grid
+                .row_text(y - 1)
+                .chars()
+                .skip(x.into())
+                .take(20)
+                .collect();
+            assert_eq!(clear.trim(), "", "{}", grid.text());
+            let under = find(&grid, "Edits since the last commit");
+            assert_eq!(under, (x, y + 1), "{}", grid.text());
+            let review = app.review.as_mut().unwrap();
+            review.discarded = None;
+            review.turns = vec![cellix_wire::review::Turn {
+                commit: "a".repeat(40),
+                number: 1,
+                label: "fix it".into(),
+            }];
+            review.base = Some(0);
+            let grid = screen(&app);
+            find(&grid, "Edits since \u{201c}fix it\u{201d} show up");
+            let title = grid
+                .text()
+                .lines()
+                .position(|l| l.contains("No changes to review"));
+            assert_eq!(title, Some(usize::from(y) - 2), "{}", grid.text());
+        }
+    }
+
     #[test]
     fn accept_stages_a_hunk_and_keeps_the_file() {
         let (dir, mut app) = reviewed();

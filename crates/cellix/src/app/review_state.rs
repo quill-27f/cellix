@@ -123,18 +123,6 @@ impl App {
         let review = (self.review.as_ref())
             .filter(|r| r.is_proposal())
             .unwrap_or(own);
-        let Some(path) = review.current_path() else {
-            let nothing = DiffHead {
-                path: String::new(),
-                basis: Basis::Tree,
-                title: String::new(),
-                hunks: Vec::new(),
-                new_lines: 0,
-                drawn: 0,
-            };
-            return Some((nothing, Vec::new()));
-        };
-        let path = path.to_string_lossy().into_owned();
         let basis = if review.is_proposal() {
             Basis::Proposal
         } else {
@@ -154,6 +142,22 @@ impl App {
                 },
             }
         };
+        let title = match &basis {
+            Basis::Tree | Basis::Proposal => String::new(),
+            _ => review.compared(),
+        };
+        let Some(path) = review.current_path() else {
+            let nothing = DiffHead {
+                path: String::new(),
+                basis,
+                title,
+                hunks: Vec::new(),
+                new_lines: 0,
+                drawn: 0,
+            };
+            return Some((nothing, Vec::new()));
+        };
+        let path = path.to_string_lossy().into_owned();
         // A proposal's kept hunks are its own, and what's fixed is never staged.
         let live = !review.is_proposal() && review.fixed.is_none();
         let staged = live.then(|| self.state_staged(review)).flatten();
@@ -172,10 +176,7 @@ impl App {
         Some((
             DiffHead {
                 path,
-                title: match &basis {
-                    Basis::Tree | Basis::Proposal => String::new(),
-                    _ => review.compared(),
-                },
+                title,
                 basis,
                 hunks,
                 new_lines: review.new.lines().count() as u32,
@@ -198,6 +199,17 @@ pub(crate) fn index_reads() -> usize {
 
 #[cfg(test)]
 impl App {
+    /// This state window's Review, comparing with where a turn began, `commit`.
+    pub(crate) fn state_review_since(&mut self, commit: &str, label: &str) {
+        let review = self.view.state_review.as_mut().unwrap();
+        review.turns = vec![cellix_wire::review::Turn {
+            commit: commit.into(),
+            number: 1,
+            label: label.into(),
+        }];
+        review.base = Some(0);
+    }
+
     /// A change Claude Code proposes to `file`, as its openDiff call brings one, and where its
     /// answer goes.
     pub(crate) fn propose_to(

@@ -540,3 +540,29 @@ fn a_review_with_nothing_to_show_says_so_and_stays_closed_once_closed() {
         assert!(open.is_none(), "it goes on being read");
     }
 }
+
+/// With nothing to show, the window still says what Review compares with: a turn, by its name.
+#[test]
+fn a_review_with_nothing_since_a_turn_names_the_turn() {
+    let (dir, mut core, _) = repo(40, 10);
+    git(dir.path(), &["checkout", "-q", "long.txt"]);
+    let head = std::process::Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let commit = String::from_utf8(head.stdout).unwrap();
+    let mut client = StateClient::attach_at(&mut core, (88, 30), REVIEW_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    ask_for_review(&mut client);
+    settle_until(&mut core, &mut [&mut client], |c| {
+        text_of(&c[0].grid).contains("Edits since the last commit show up here")
+    });
+    let view = core.clients[0].view;
+    (core.app_mut()).with_view(view, |app| {
+        app.state_review_since(commit.trim(), "fix the queue")
+    });
+    settle_until(&mut core, &mut [&mut client], |c| {
+        text_of(&c[0].grid).contains("Edits since \u{201c}fix the queue\u{201d} show up here")
+    });
+}

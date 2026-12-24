@@ -327,18 +327,21 @@ fn a_title_of_joined_letters_is_cut_by_the_columns_it_draws() {
 }
 
 /// Where there are pictures the page is drawn as the frame route draws it, by the client's own
-/// measure: what the diff is compared with, and that there's nothing to show, are quiet words
-/// beside the title, not the accent's, and buttons are as wide as their words need. The page's
-/// tab has the one × and the line that says it's in front (108-state-review-88).
+/// measure: what the diff is compared with is quiet words beside the title, not the accent's, and
+/// that there's nothing to show is a bold line in the headings' colour with a quiet one under it.
+/// Buttons are as wide as their words need. The page's tab has the one × and the line that says
+/// it's in front (108-state-review-88).
 #[test]
 fn reviews_title_is_drawn_by_the_clients_measure_with_one_close() {
     let pictures: std::rc::Rc<dyn cellix_render::Measure> = std::rc::Rc::new(Pictures);
-    for (path, words) in [
-        ("long.txt", "since the last commit"),
-        ("", "No changes to review"),
+    let theme = opened().window.theme;
+    let quiet = (theme.status.fg, false);
+    for (path, words, look) in [
+        ("long.txt", "since the last commit", quiet),
+        ("", "No changes to review", (theme.heading, true)),
+        ("", "Edits since the last commit show up here", quiet),
     ] {
         let mut f = opened();
-        let theme = f.window.theme;
         let mut head = page_head();
         head.revision = 2;
         head.of.path = path.into();
@@ -355,7 +358,7 @@ fn reviews_title_is_drawn_by_the_clients_measure_with_one_close() {
             _ => None,
         });
         let said = said.unwrap_or_else(|| panic!("no {words:?}: {}", grid.text()));
-        assert_eq!(said, (theme.status.fg, false), "{words}");
+        assert_eq!(said, look, "{words}");
         let closes = grid.text().matches('\u{d7}').count();
         assert_eq!(closes, 1, "{words}: {}", grid.text());
         assert!(client.window.review.view.measure.is_some());
@@ -395,4 +398,66 @@ fn reviews_list_goes_with_its_files_and_draws_no_half_line() {
     let (none, _) = list("");
     assert!(none.contains("No changes to review"), "{none}");
     assert!(!none.contains("CHANGES"), "{none}");
+}
+
+/// A Review with nothing to show says so on a line of its own, a clear row under the tabs, and
+/// under it when there will be something, by what it compares with: wrapped where the window is
+/// narrow, no word lost (ReviewEmpty134 on the canvas).
+#[test]
+fn a_review_with_nothing_to_show_says_what_it_waits_for() {
+    let label = "make the queue drop its oldest item once it is full";
+    let since = |until: Option<&str>| Basis::Turn {
+        commit: "a".repeat(40),
+        until: until.map(String::from),
+    };
+    for (basis, title, line) in [
+        (
+            Basis::Tree,
+            String::new(),
+            "Edits since the last commit show up here".to_string(),
+        ),
+        (
+            since(None),
+            format!("since \u{201c}{label}\u{201d}"),
+            format!("Edits since \u{201c}{label}\u{201d} show up here"),
+        ),
+        (
+            since(Some("b")),
+            format!("in the turn \u{201c}{label}\u{201d}"),
+            format!("Nothing changed in the turn \u{201c}{label}\u{201d}"),
+        ),
+        (
+            Basis::Commit("c".into()),
+            "abc1234 Bound it".into(),
+            "abc1234 Bound it".into(),
+        ),
+    ] {
+        for width in [30, 88] {
+            let mut f = opened();
+            let out = f.window.resize(&mut f.replica, (width, 24));
+            f.take(out);
+            let mut head = page_head();
+            head.revision = 2;
+            head.of.path = String::new();
+            (head.of.basis, head.of.title) = (basis.clone(), title.clone());
+            f.batch(0, vec![Change::DiffHead(head)]);
+            f.window
+                .draw(&f.replica, &mut f.grid, &cellix_render::CellMeasure);
+            let area = f.window.review.area;
+            let row = |y: u16| {
+                let text: String = (f.grid.row_text(y).chars())
+                    .skip(area.x.into())
+                    .take(area.w.into())
+                    .collect();
+                text.trim().to_string()
+            };
+            assert_eq!(row(area.y), "", "{width}: {}", f.grid.text());
+            assert_eq!(row(area.y + 1), "No changes to review", "{width}");
+            let rest: Vec<String> = (area.y + 2..area.bottom())
+                .map(row)
+                .take_while(|r| !r.is_empty())
+                .collect();
+            assert_eq!(rest.join(" "), line, "{width}");
+        }
+    }
 }

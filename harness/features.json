@@ -20835,5 +20835,19 @@
     "title": "Compass asked for again right after its × opens on that one press (#134)",
     "test": "compass_asked_for_again_right_after_its_close_opens",
     "passes": true
+  },
+  {
+    "id": "review-nothing-to-show",
+    "milestone": 17,
+    "title": "A Review with nothing to show says so and what it waits for, on both routes (#134)",
+    "test": "a_review_with_nothing_left_says_so_under_undo_and_names_its_turn",
+    "passes": true
+  },
+  {
+    "id": "state-review-nothing-since-a-turn",
+    "milestone": 17,
+    "title": "A state window's Review with nothing to show names the turn it compares with (#134)",
+    "test": "a_review_with_nothing_since_a_turn_names_the_turn",
+    "passes": true
   }
 ]
