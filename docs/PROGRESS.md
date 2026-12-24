@@ -9372,3 +9372,7 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - A folded lead's pill is read from its helper's own question, before the helper's name goes in front of it: a long name had turned ANSWER into ASKS (codex-review).
 - Air, accepted by claude-1's ruling: the tail of "gemini-1"'s g on cells, 5 px over the row's edge (`250-leads-layout-cells`, `250-leads-folded-cells`), and `199-agents-narrow-needs-you`, whose finding is on 0.40.1 too.
 - The idle dot's 2.6 to 1 in light stays: its colour is `theme.disabled`, which menus and every disabled word share.
+
+## 2026-12-24 · Words on their lines: the asking line and the agents' names (claude-leads)
+
+- The line at the top of an asking agent's pane, "Codex is asking to run cargo publish", has its words and its dot in the middle of its wash: they stood 7 px under its top and 18 over its foot. The wash still starts under the tabs' line, as since 0.39.

@@ -628,6 +628,70 @@ fn a_waiting_agent_says_so_in_its_tab_and_its_pane() {
     assert_eq!(tip(&app), "Running");
 }
 
+/// The words that say what a waiting agent asks stand in the middle of their wash, a capital's
+/// top as far under its top as the baseline over its foot, and their tails clear of it, on
+/// every row with room (ui-expert, 0.41: 7 px over them and 18 under).
+#[test]
+#[cfg(unix)]
+fn the_asking_lines_words_stand_in_the_middle_of_their_wash() {
+    use cellix_render::{FontMeasure, Rasterizer, Rgb, SoftwareRasterizer};
+    let (dir, mut app) = project();
+    app.handle(Event::Resize(240, 30));
+    app.turn_at = Some(3);
+    start(dir.path(), &mut app, "✳ pricing page");
+    app.serve(said(
+        AgentState::NeedsYou,
+        "Claude Code asks to run cargo publish",
+    ));
+    let (grid, y) = tab_row(&app);
+    let line = grid.row_text(y + 1);
+    let at = line.find("Claude Code is asking").expect("what it asks");
+    let x = line[..at].chars().count();
+    for (wide, tall, set) in [(17, 50, 36), (19, 56, 40), (17, 54, 36)] {
+        app.set_measure(std::rc::Rc::new(
+            FontMeasure::new(wide, tall).with_type_row(set),
+        ));
+        let (grid, y) = tab_row(&app);
+        let mut raster = SoftwareRasterizer::new(wide, tall)
+            .expect("fonts are in the binary")
+            .with_type_row(set);
+        let image = raster.row(&grid, y + 1);
+        let pixel = |x: usize, y: usize| {
+            let i = (y * image.width + x) * 3;
+            Rgb(image.rgb[i], image.rgb[i + 1], image.rgb[i + 2])
+        };
+        let near = |a: Rgb, b: Rgb| {
+            a.0.abs_diff(b.0) <= 6 && a.1.abs_diff(b.1) <= 6 && a.2.abs_diff(b.2) <= 6
+        };
+        let ground = crate::theme::mix(app.theme().sidebar.bg, app.theme().attention, 0.22);
+        // Between the dot and the words there's only the wash.
+        let bare = x * wide - 4;
+        let wash: Vec<usize> = (0..image.height)
+            .filter(|y| near(pixel(bare, *y), ground))
+            .collect();
+        let (top, foot) = (wash[0], wash[wash.len() - 1]);
+        let inked = |from: usize, to: usize| {
+            let rows: Vec<usize> = (top..=foot)
+                .filter(|y| (from..to).any(|x| pixel(x, *y).0.abs_diff(ground.0) > 90))
+                .collect();
+            (rows[0], rows[rows.len() - 1])
+        };
+        // "C" alone, then the whole line, whose "g" has the lowest tail.
+        let (cap, base) = inked(x * wide, x * wide + wide * 3 / 4);
+        let (over, under) = (cap - top, foot - base);
+        assert!(
+            over.abs_diff(under) <= 2,
+            "{over} over, {under} under at {tall}"
+        );
+        let (_, tail) = inked(x * wide, (x + 40) * wide);
+        assert!(
+            tail > base && foot - tail >= 4,
+            "{} under a tail at {tall}",
+            foot - tail
+        );
+    }
+}
+
 /// The Agents list says how full each agent's context is and what its session used, and as
 /// its context passes 80% Notifications warns that it compacts soon, once, until it's under
 /// again; Claude Code's PreCompact says it's compacting (to-do 27).

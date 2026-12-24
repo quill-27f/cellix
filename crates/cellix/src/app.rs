@@ -19135,12 +19135,14 @@ impl App {
             ..theme.text
         };
         grid.fill(row, style);
+        let mut drop = 0.0;
         if !self.view.measure.in_cells() {
             let right = f32::from(screen.right());
             // The wash starts as far under the tab row's line as the program's own first row
             // does (`inset_program`), so it isn't flush with the line: 8 px of air, as every
             // other thing under a line has.
             let air = self.program_inset();
+            drop = air / 2.0;
             let band = Bounds::cells(left, f32::from(screen.y) + air, right - left, 1.0 - air);
             grid.panel(band, 0, Some(ground), None);
             // The cells of the row are the wash's colour to the row's top, where the band
@@ -19157,6 +19159,9 @@ impl App {
                 grid.exact_fill(strip, theme.sidebar.bg);
             }
         }
+        // Its words and their dot stand in the middle of the wash, not of the row: 7 px under
+        // its top and 18 over its foot, they read as hung from it.
+        let words = grid.painted_so_far();
         let x = screen.x + 1;
         let mark = (f32::from(x), x);
         crate::dock::draw_mark_in(grid, (mark, screen.y), session_mark, style, theme);
@@ -19170,6 +19175,7 @@ impl App {
             screen.right().saturating_sub(1),
             100,
         );
+        grid.lift_since(words, -drop);
     }
 
     /// The side pane's program starts on the row under its tabs, whose line is that row's top

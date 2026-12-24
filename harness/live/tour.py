@@ -1780,6 +1780,8 @@ def agent_tabs(scratch):
         ("m1-agent-tab", start, {}),
         ("m1-agent-tab-working", [*start, working(), ["wait", 0.8]], {}),
         ("m1-agent-tab-asking", [*start, asking(), ["wait", 0.8]], {}),
+        ("m1-agent-tab-asking-light", [*start, asking(), ["wait", 0.8]], {"background": "eff1f5"}),
+        ("m1-agent-tab-asking-narrow", [*start, asking(), ["wait", 0.8]], {"size": "96x40"}),
         ("m1-agent-tab-done", [*behind, working(), hook("stop"), ["wait", 0.8]], {}),
         ("m1-agent-tab-menu", [*start, ["right", *ON("pricing")], ["wait", 0.4]], {}),
         ("m1-agent-tab-renamed", [*start, ["right", *ON("pricing")], ["wait", 0.4],

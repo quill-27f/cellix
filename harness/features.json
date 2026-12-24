@@ -20303,5 +20303,12 @@
     "title": "The agents layout's header starts with words at any width, and its file stands on the line of Files and Changes",
     "test": "the_layouts_header_starts_with_words_and_its_file_stands_on_their_line",
     "passes": true
+  },
+  {
+    "id": "asking-line-centred",
+    "milestone": 17,
+    "title": "The line that says what a waiting agent asks has its words in the middle of its wash",
+    "test": "the_asking_lines_words_stand_in_the_middle_of_their_wash",
+    "passes": true
   }
 ]
