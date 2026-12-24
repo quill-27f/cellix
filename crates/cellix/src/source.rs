@@ -73,9 +73,12 @@ pub enum Hit {
     StageAll,
     UnstageAll,
     Open(PathBuf),
-    Stage(PathBuf),
-    Unstage(PathBuf),
-    Discard(PathBuf, bool),
+    /// A file whose name can't be handed to git, which only says so.
+    Unnameable,
+    /// Each with all the names its change is of: two for a rename.
+    Stage(Vec<PathBuf>),
+    Unstage(Vec<PathBuf>),
+    Discard(Box<Entry>),
     /// The ⋯ in the title row, which opens the panel's menu.
     More,
     /// Gives up the merge, rebase, cherry-pick or revert under way.
@@ -182,7 +185,7 @@ fn read_listed(root: &Path) -> (Vec<Entry>, Listed) {
     let entries = status_entries(root);
     let paths: Vec<PathBuf> = (entries.iter())
         .filter(|e| e.is_unstaged())
-        .map(|e| e.path.clone())
+        .flat_map(|e| e.files(false))
         .collect();
     let contents = cellix_review::contents(root, &paths);
     let files = paths.into_iter().zip(contents).collect();
@@ -309,9 +312,16 @@ impl Source {
         staged.map(|e| e.path.clone()).collect()
     }
 
+    /// What's staged and can be taken back out, both names of a rename.
+    pub fn unstageable(&self) -> Vec<PathBuf> {
+        let staged = self.entries.iter().filter(|e| e.is_staged());
+        staged.flat_map(|e| e.files(true)).collect()
+    }
+
+    /// What isn't staged and can be.
     pub fn unstaged(&self) -> Vec<PathBuf> {
         let open = self.entries.iter().filter(|e| e.is_unstaged());
-        open.map(|e| e.path.clone()).collect()
+        open.flat_map(|e| e.files(false)).collect()
     }
 
     pub fn scroll_by(&mut self, delta: isize) {
@@ -531,6 +541,7 @@ impl Source {
                     Hit::StageAll
                 })
             }
+            Line::Change(index, _) if !self.entries.get(index)?.carried => Some(Hit::Unnameable),
             Line::Change(index, Group::Merge) => {
                 let entry = self.entries.get(index)?;
                 let path = entry.path.clone();
@@ -549,13 +560,13 @@ impl Source {
                 let discard = right.saturating_sub(DISCARD_FROM_RIGHT);
                 if x == stage || x == stage + 1 {
                     return Some(if staged {
-                        Hit::Unstage(path)
+                        Hit::Unstage(entry.files(true))
                     } else {
-                        Hit::Stage(path)
+                        Hit::Stage(entry.files(false))
                     });
                 }
                 if !staged && (x == discard || x == discard + 1) {
-                    return Some(Hit::Discard(path, entry.is_untracked()));
+                    return Some(Hit::Discard(Box::new(entry.clone())));
                 }
                 Some(Hit::Open(path))
             }
@@ -1198,7 +1209,18 @@ impl Source {
         let right = area.right();
         let staged = group == Group::Staged;
         let letter = entry.letter(staged);
+        // Greyed, with why in its folder's place and no marks: nothing here acts on it.
+        let words = if entry.carried {
+            theme.sidebar
+        } else {
+            Style {
+                fg: theme.gutter.fg,
+                ..theme.sidebar
+            }
+        };
+        let hovered = hovered && entry.carried;
         let colour = match letter {
+            _ if !entry.carried => words.fg,
             'A' | 'U' => theme.git_added,
             'D' | 'C' => theme.deleted(),
             _ => theme.git_modified,
@@ -1217,20 +1239,33 @@ impl Source {
             icon as f32,
             y,
             crate::explorer::file_icon(&name),
-            file_color(&name),
+            if entry.carried {
+                file_color(&name)
+            } else {
+                words.fg
+            },
             "▪",
             theme.sidebar,
         );
         let at = icon + NAME_FROM_ICON;
-        grid.label(at, y, &name, theme.sidebar, end);
-        if let Some(folder) = entry.path.parent().filter(|f| !f.as_os_str().is_empty()) {
+        grid.label(at, y, &name, words, end);
+        let folder = if entry.carried {
+            let folder = entry.path.parent().filter(|f| !f.as_os_str().is_empty());
+            let folder = folder.map(|folder| folder.display().to_string());
+            let old = entry.renamed_from(staged);
+            let old = old.map(|old| format!("from {}", old.display()));
+            let said: Vec<_> = [folder, old].into_iter().flatten().collect();
+            (!said.is_empty()).then(|| said.join("  "))
+        } else {
+            Some(cellix_review::UNNAMEABLE.to_string())
+        };
+        if let Some(folder) = folder {
             let quiet = Style {
                 fg: theme.gutter.fg,
                 ..theme.sidebar
             };
             // Set after the name as it's drawn, which isn't how many cells it would fill.
             let x = at as f32 + measure.width(&name, Font::default()) + FOLDER_GAP;
-            let folder = folder.display().to_string();
             grid.label_at(x, x.ceil() as u16, y, &folder, quiet, end, 100);
         }
         let mark = Style {
@@ -1323,6 +1358,8 @@ mod tests {
             path: PathBuf::from("gone.txt"),
             index: 'M',
             worktree: ' ',
+            old: None,
+            carried: true,
         };
         // The channel it came down was dropped, so nothing can arrive by it.
         let stale = Read {

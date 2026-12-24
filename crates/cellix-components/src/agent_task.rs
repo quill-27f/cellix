@@ -987,7 +987,7 @@ impl View {
                 buttons = pen.button(buttons, y, "Review Turn", true, theme, Hit::ReviewTurn);
                 // Undo Turn takes back this turn's own writing, whatever came after; putting
                 // the whole tree back is the step menu's Undo From Here.
-                if turn.commit.is_some() {
+                if turn.can_undo() {
                     buttons = pen.button(
                         buttons.saturating_sub(BUTTON_GAP),
                         y,
@@ -1000,6 +1000,9 @@ impl View {
                 let mut said = vec![clock(turn.at)];
                 if let Some(ended) = turn.ended {
                     said.push(took(ended.saturating_sub(turn.at)));
+                }
+                if turn.commit.is_some() && turn.end_unsaved() {
+                    said.push("no undo, its end wasn't saved".into());
                 }
                 if let Some((from, to)) = self.context_of(task, turn) {
                     let tokens = tokens;

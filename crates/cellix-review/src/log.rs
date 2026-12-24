@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::git::{Change, git, git_within, parse_name_status};
+use crate::git::{Change, git, git_bytes, git_within, literal, parse_name_status, text_of};
 pub use cellix_wire::review::Commit;
 
 const FIELDS: &str = "%H%x00%P%x00%an%x00%at%x00%D%x00%s";
@@ -84,23 +84,15 @@ pub fn file_history_within(
 ) -> Vec<Commit> {
     let format = format!("--format=%x1e{FIELDS}");
     let count = format!("-n{limit}");
-    let file = path.to_string_lossy();
-    let args = [
-        "log",
-        "--follow",
-        "--name-only",
-        &format,
-        &count,
-        "--",
-        &file,
-    ];
-    git_within(root, &args, Some(most)).map_or_else(Vec::new, |o| parse(&o))
+    let args = ["log", "--follow", "--name-only", &format, &count, "--"];
+    git_within(root, &args, &[literal(path)], Some(most))
+        .map_or_else(Vec::new, |o| parse(&text_of(o)))
 }
 
 /// The files a commit changed, against its first parent.
 pub fn commit_files(root: &Path, commit: &Commit) -> Vec<Change> {
     let output = match commit.parents.first() {
-        Some(parent) => git(
+        Some(parent) => git_bytes(
             root,
             &[
                 "diff",
@@ -111,7 +103,7 @@ pub fn commit_files(root: &Path, commit: &Commit) -> Vec<Change> {
                 &commit.hash,
             ],
         ),
-        None => git(
+        None => git_bytes(
             root,
             &[
                 "diff-tree",

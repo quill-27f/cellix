@@ -353,6 +353,24 @@
   "147-settings-foot-workspaces": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
   },
+  "155-undo-left-80": {
+    "'▪ Cargo.t' left of a line": 5,
+    "'▪ NOTES.m' left of a line": 0,
+    "'▪ README.' left of a line": 3
+  },
+  "155-undo-left-many": {
+    "'ll Changes' right of a line": 0,
+    "'▪ Cargo.t' left of a line": 5,
+    "'▪ README.' left of a line": 3
+  },
+  "155-undo-stopped": {
+    "'an agent on your files' right of a line": 2,
+    "'harness for the agents' right of a line": 0,
+    "'is project in Compass' right of a line": 2,
+    "'n what you select' right of a line": 0,
+    "'src/generated_bindings.rs: it's read-only: put it asi laude Code' right of a line": 0,
+    "'src/reader.rs: it's read-only: put it aside, then und odex' right of a line": 3
+  },
   "160-reading-width-wide-table": {
     "'•' right of a line": 2
   },

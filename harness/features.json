@@ -20443,5 +20443,418 @@
     "title": "Undo in a new repository keeps what was there before (#275)",
     "test": "undo_in_a_new_repository_keeps_what_was_there_before",
     "passes": true
+  },
+  {
+    "id": "names-literal",
+    "milestone": 17,
+    "title": "A name git reads as a pattern is that file alone (#275)",
+    "test": "a_name_git_reads_as_a_pattern_is_that_file_alone",
+    "passes": true
+  },
+  {
+    "id": "names-none",
+    "milestone": 17,
+    "title": "Staging no files stages none (#275)",
+    "test": "staging_no_files_stages_none",
+    "passes": true
+  },
+  {
+    "id": "names-form",
+    "milestone": 17,
+    "title": "Every git command reads the name it is given (#275)",
+    "test": "every_git_command_reads_the_name_it_is_given",
+    "passes": true
+  },
+  {
+    "id": "names-settings",
+    "milestone": 17,
+    "title": "Settings on how git reads names are left out (#275)",
+    "test": "settings_on_how_git_reads_names_are_left_out",
+    "passes": true
+  },
+  {
+    "id": "names-rename",
+    "milestone": 17,
+    "title": "A rename on disk alone is one entry (#275)",
+    "test": "a_rename_on_disk_alone_is_one_entry",
+    "passes": true
+  },
+  {
+    "id": "names-spaces",
+    "milestone": 17,
+    "title": "A name keeps its spaces and line breaks (#275)",
+    "test": "a_name_keeps_its_spaces_and_line_breaks",
+    "passes": true
+  },
+  {
+    "id": "point-unseen-file",
+    "milestone": 17,
+    "title": "A file that can't be looked at is never left out unsaid (#275)",
+    "test": "a_file_that_cant_be_looked_at_is_never_left_out_unsaid",
+    "passes": true
+  },
+  {
+    "id": "point-git-dir-space",
+    "milestone": 17,
+    "title": "A git dir whose name ends in a space has checkpoints (#275)",
+    "test": "a_git_dir_whose_name_ends_in_a_space_has_checkpoints",
+    "passes": true
+  },
+  {
+    "id": "merge-leaves-named",
+    "milestone": 17,
+    "title": "A merge leaves out the file named alone (#275)",
+    "test": "a_merge_leaves_out_the_file_named_alone",
+    "passes": true
+  },
+  {
+    "id": "source-literal",
+    "milestone": 17,
+    "title": "Source Control acts on the file pressed and not on one its name matches (#275)",
+    "test": "source_control_acts_on_the_file_pressed_and_not_on_one_its_name_matches",
+    "passes": true
+  },
+  {
+    "id": "source-unnameable",
+    "milestone": 17,
+    "title": "A name that can't be handed to git is listed and nothing acts on it (#275)",
+    "test": "a_name_that_cant_be_handed_to_git_is_listed_and_nothing_acts_on_it",
+    "passes": true
+  },
+  {
+    "id": "status-whole",
+    "milestone": 17,
+    "title": "A status that can't be read whole is no status (#275)",
+    "test": "a_status_that_cant_be_read_whole_is_no_status",
+    "passes": true
+  },
+  {
+    "id": "large-after-rename",
+    "milestone": 17,
+    "title": "A large new file is told after a rename from any name (#275)",
+    "test": "a_large_new_file_is_told_after_a_rename_from_any_name",
+    "passes": true
+  },
+  {
+    "id": "merge-unreadable",
+    "milestone": 17,
+    "title": "A merge whose worktree git can't read is refused (#275)",
+    "test": "a_merge_whose_worktree_git_cant_read_is_refused",
+    "passes": true
+  },
+  {
+    "id": "merge-asks-short-rename",
+    "milestone": 17,
+    "title": "A merge asks about a large file after a rename from a short name (#275)",
+    "test": "a_merge_asks_about_a_large_file_after_a_rename_from_a_short_name",
+    "passes": true
+  },
+  {
+    "id": "look-folder",
+    "milestone": 17,
+    "title": "A file that became a folder is never acted on with what the folder holds (#275)",
+    "test": "a_file_that_became_a_folder_is_never_acted_on_with_what_the_folder_holds",
+    "passes": true
+  },
+  {
+    "id": "look-file",
+    "milestone": 17,
+    "title": "A folder that became a file is never written over (#275)",
+    "test": "a_folder_that_became_a_file_is_never_written_over",
+    "passes": true
+  },
+  {
+    "id": "look-repository",
+    "milestone": 17,
+    "title": "A repository where a file was is left alone and a submodule is staged (#275)",
+    "test": "a_repository_where_a_file_was_is_left_alone_and_a_submodule_is_staged",
+    "passes": true
+  },
+  {
+    "id": "discard-since",
+    "milestone": 17,
+    "title": "A discard of what changed since the question does nothing (#275)",
+    "test": "a_discard_of_what_changed_since_the_question_does_nothing",
+    "passes": true
+  },
+  {
+    "id": "discard-in-the-way",
+    "milestone": 17,
+    "title": "What comes in the way of a discard after its last look stays (#275)",
+    "test": "what_comes_in_the_way_of_a_discard_after_its_last_look_stays",
+    "passes": true
+  },
+  {
+    "id": "discard-stale-folder",
+    "milestone": 17,
+    "title": "A stale discard never throws away what a folder there holds (#275)",
+    "test": "a_stale_discard_never_throws_away_what_a_folder_there_holds",
+    "passes": true
+  },
+  {
+    "id": "discard-added",
+    "milestone": 17,
+    "title": "Discarding a file meant to be added says it will be deleted (#275)",
+    "test": "discarding_a_file_meant_to_be_added_says_it_will_be_deleted",
+    "passes": true
+  },
+  {
+    "id": "discard-old-list",
+    "milestone": 17,
+    "title": "A discard from an old list is refused (#275)",
+    "test": "a_discard_from_an_old_list_is_refused",
+    "passes": true
+  },
+  {
+    "id": "discard-old-row",
+    "milestone": 17,
+    "title": "Discard on a row that is old by now asks nothing and says why (#275)",
+    "test": "discard_on_a_row_that_is_old_by_now_asks_nothing_and_says_why",
+    "passes": true
+  },
+  {
+    "id": "discard-index-step",
+    "milestone": 17,
+    "title": "A discard whose index step fails says what is left of it (#275)",
+    "test": "a_discard_whose_index_step_fails_says_what_is_left_of_it",
+    "passes": true
+  },
+  {
+    "id": "discard-no-text",
+    "milestone": 17,
+    "title": "A discard git has no text for leaves the file (#275)",
+    "test": "a_discard_git_has_no_text_for_leaves_the_file",
+    "passes": true
+  },
+  {
+    "id": "discard-script-link",
+    "milestone": 17,
+    "title": "A discard gives back a script and a link as they were (#275)",
+    "test": "a_discard_gives_back_a_script_and_a_link_as_they_were",
+    "passes": true
+  },
+  {
+    "id": "discard-written-in",
+    "milestone": 17,
+    "title": "A file written in as its discard runs stays (#275)",
+    "test": "a_file_written_in_as_its_discard_runs_stays",
+    "passes": true
+  },
+  {
+    "id": "undo-link",
+    "milestone": 17,
+    "title": "Undoing never writes through a link where a file was (#275)",
+    "test": "undoing_never_writes_through_a_link_where_a_file_was",
+    "passes": true
+  },
+  {
+    "id": "undo-modes",
+    "milestone": 17,
+    "title": "Undoing keeps modes and leaves a file that is read only (#275)",
+    "test": "undoing_keeps_modes_and_leaves_a_file_that_is_read_only",
+    "passes": true
+  },
+  {
+    "id": "status-folder",
+    "milestone": 17,
+    "title": "A folder under the top lists its files by their names there (#275)",
+    "test": "a_folder_under_the_top_lists_its_files_by_their_names_there",
+    "passes": true
+  },
+  {
+    "id": "rename-both",
+    "milestone": 17,
+    "title": "A rename is staged, taken back and committed with both its names (#275)",
+    "test": "a_rename_is_staged_taken_back_and_committed_with_both_its_names",
+    "passes": true
+  },
+  {
+    "id": "rename-copy",
+    "milestone": 17,
+    "title": "A copy is staged and taken back without what it was copied from (#275)",
+    "test": "a_copy_is_staged_and_taken_back_without_what_it_was_copied_from",
+    "passes": true
+  },
+  {
+    "id": "rename-discard",
+    "milestone": 17,
+    "title": "A rename isn't discarded and it says how to (#275)",
+    "test": "a_rename_isnt_discarded_and_it_says_how_to",
+    "passes": true
+  },
+  {
+    "id": "rename-source",
+    "milestone": 17,
+    "title": "A rename is committed and taken back whole from Source Control (#275)",
+    "test": "a_rename_is_committed_and_taken_back_whole_from_source_control",
+    "passes": true
+  },
+  {
+    "id": "undo-folder",
+    "milestone": 17,
+    "title": "Undoing never writes where a file became a folder (#275)",
+    "test": "undoing_never_writes_where_a_file_became_a_folder",
+    "passes": true
+  },
+  {
+    "id": "merge-leave-folder",
+    "milestone": 17,
+    "title": "A merge leaving out a file that became a folder is refused (#275)",
+    "test": "a_merge_leaving_out_a_file_that_became_a_folder_is_refused",
+    "passes": true
+  },
+  {
+    "id": "review-unnameable",
+    "milestone": 17,
+    "title": "Review never takes an unnameable change for the file it is shown as (#275)",
+    "test": "review_never_takes_an_unnameable_change_for_the_file_it_is_shown_as",
+    "passes": true
+  },
+  {
+    "id": "name-bytes",
+    "milestone": 17,
+    "title": "A name that is no text is shown by its bytes (#275)",
+    "test": "a_name_that_is_no_text_is_shown_by_its_bytes",
+    "passes": true
+  },
+  {
+    "id": "keep-name-time",
+    "milestone": 17,
+    "title": "A kept change of a name that ends in a time is of that file (#275)",
+    "test": "a_kept_change_of_a_name_that_ends_in_a_time_is_of_that_file",
+    "passes": true
+  },
+  {
+    "id": "worktree-cut",
+    "milestone": 17,
+    "title": "A worktree path cut at a line break is left out (#275)",
+    "test": "a_worktree_path_cut_at_a_line_break_is_left_out",
+    "passes": true
+  },
+  {
+    "id": "discard-adds-nothing",
+    "milestone": 17,
+    "title": "A discard never adds what took the file's place (#275)",
+    "test": "a_discard_never_adds_what_took_the_files_place",
+    "passes": true
+  },
+  {
+    "id": "folder-moved",
+    "milestone": 17,
+    "title": "A folder moved as its file is changed keeps the file (#275)",
+    "test": "a_folder_moved_as_its_file_is_changed_keeps_the_file",
+    "passes": true
+  },
+  {
+    "id": "discard-link-slash",
+    "milestone": 17,
+    "title": "A link changed by a slash alone since the question stays (#275)",
+    "test": "a_link_changed_by_a_slash_alone_since_the_question_stays",
+    "passes": true
+  },
+  {
+    "id": "undo-redo-holds",
+    "milestone": 17,
+    "title": "Undoing never takes what the point to redo doesn't hold (#275)",
+    "test": "undoing_never_takes_what_the_point_to_redo_doesnt_hold",
+    "passes": true
+  },
+  {
+    "id": "undo-form",
+    "milestone": 17,
+    "title": "Undoing puts a file back with the line endings and encoding it had (#275)",
+    "test": "undoing_puts_a_file_back_with_the_line_endings_and_encoding_it_had",
+    "passes": true
+  },
+  {
+    "id": "undo-runs",
+    "milestone": 17,
+    "title": "Undoing a turn undoes its own change of whether a file runs (#275)",
+    "test": "undoing_a_turn_undoes_its_own_change_of_whether_a_file_runs",
+    "passes": true
+  },
+  {
+    "id": "worktree-two",
+    "milestone": 17,
+    "title": "A worktree path that reads as two is left out without NUL (#275)",
+    "test": "a_worktree_path_that_reads_as_two_is_left_out_without_nul",
+    "passes": true
+  },
+  {
+    "id": "undo-rules",
+    "milestone": 17,
+    "title": "Undoing across a change of how git writes files does nothing (#275)",
+    "test": "undoing_across_a_change_of_how_git_writes_files_does_nothing",
+    "passes": true
+  },
+  {
+    "id": "undo-turn-question",
+    "milestone": 17,
+    "title": "Undo Turn takes nothing that came while its question stood (#275)",
+    "test": "undo_turn_takes_nothing_that_came_while_its_question_stood",
+    "passes": true
+  },
+  {
+    "id": "undo-turn-end",
+    "milestone": 17,
+    "title": "A turn whose end wasn't saved isn't undone (#275)",
+    "test": "a_turn_whose_end_wasnt_saved_isnt_undone",
+    "passes": true
+  },
+  {
+    "id": "undo-left-listed",
+    "milestone": 17,
+    "title": "What an undo leaves is listed with why at any width (#275)",
+    "test": "what_an_undo_leaves_is_listed_with_why_at_any_width",
+    "passes": true
+  },
+  {
+    "id": "undo-turn-subfolder",
+    "milestone": 17,
+    "title": "Undo Turn in a folder under the top takes only the turn's own (#275)",
+    "test": "undo_turn_in_a_folder_under_the_top_takes_only_the_turns_own",
+    "passes": true
+  },
+  {
+    "id": "saved-as-compared",
+    "milestone": 17,
+    "title": "A file saved as it is compared stays (#275)",
+    "test": "a_file_saved_as_it_is_compared_stays",
+    "passes": true
+  },
+  {
+    "id": "scratch-taken",
+    "milestone": 17,
+    "title": "What took the scratch file's place is never put in (#275)",
+    "test": "what_took_the_scratch_files_place_is_never_put_in",
+    "passes": true
+  },
+  {
+    "id": "undo-turn-asks",
+    "milestone": 17,
+    "title": "Undo Turn asks about the files that would go back (#275)",
+    "test": "undo_turn_asks_about_the_files_that_would_go_back",
+    "passes": true
+  },
+  {
+    "id": "undo-show-all",
+    "milestone": 17,
+    "title": "Show All opens in front and closing it goes back (#275)",
+    "test": "show_all_opens_in_front_and_closing_it_goes_back",
+    "passes": true
+  },
+  {
+    "id": "undo-long-path",
+    "milestone": 17,
+    "title": "A long path an undo leaves is shown whole (#275)",
+    "test": "a_long_path_an_undo_leaves_is_shown_whole",
+    "passes": true
+  },
+  {
+    "id": "undo-old-turn",
+    "milestone": 17,
+    "title": "Trying to undo an old turn makes no point of it (#275)",
+    "test": "trying_to_undo_an_old_turn_makes_no_point_of_it",
+    "passes": true
   }
 ]

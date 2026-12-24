@@ -856,7 +856,7 @@ enum Choice {
     /// Leave them aside, said as the folder opens until they're put back.
     KeepKeptAside(kept_ask::KeptAsked),
     /// Throw away a file's changes, deleting it if git never knew it.
-    DiscardFile(PathBuf, bool),
+    DiscardFile(cellix_review::Discard),
     /// Export to PDF, with suggestions accepted or as they stand.
     ExportPdf(bool),
     /// Write the Word file over the one there, from the document at this path.
@@ -887,7 +887,9 @@ enum Choice {
     Undo(String),
     /// Take back one turn's own writing: its checkpoint, and the next one, or None for the
     /// latest turn, whose writing runs to the tree now.
-    UndoTurnOnly(String, Option<String>),
+    UndoTurnOnly(agent_task::TurnSpan),
+    /// Opens text of Cellix's own in a tab.
+    ShowText(String),
     /// Remove a comment and its replies.
     DeleteComment(u32),
     /// Post All Drafts, the person having said Post.
@@ -1310,6 +1312,7 @@ impl Choice {
             | Choice::Cells(_)
             | Choice::Save(_)
             | Choice::KeepRunning
+            | Choice::ShowText(_)
             // Neither throws anything away: both keep the copy until its edits are kept again.
             | Choice::PutBackKept(_)
             | Choice::KeepKeptAside(_)
@@ -2091,6 +2094,8 @@ pub struct App {
     /// The Task page, kept while something else is in front so it comes back where it was.
     task_page: Option<TaskPage>,
     task_shown: bool,
+    /// What the text opened last by `show_text` stands in front of.
+    text_over: Option<agent_task::TextOver>,
     /// Shared with the socket thread, so agents can read comments at any time.
     pub comments: SharedComments,
     /// With `--wait`: comments on this file are appended to it on exit, so an agent that
@@ -2575,6 +2580,7 @@ impl App {
             review: None,
             task_page: None,
             task_shown: false,
+            text_over: None,
             clipboard_image: clipboard_image_command(),
             pending_ask: None,
             side: None,
@@ -3036,6 +3042,8 @@ impl App {
 
     fn set_active(&mut self, index: usize) {
         self.panes[self.view.focus] = index;
+        let front = self.editors.get(index).map(|e| e.object);
+        self.text_over.take_if(|over| !over.is_of(front));
         // A tab chosen brings the strip of tabs back to it, wherever the wheel had turned it.
         self.view.strip_first.set(None);
         // A file brought to the front stands where the Task page was.
@@ -4604,27 +4612,43 @@ impl App {
                 self.show_change(path);
                 return;
             }
-            Some(SourceHit::Discard(path, untracked)) => {
-                let name = path.display().to_string();
+            Some(SourceHit::Unnameable) => {
+                self.say(cellix_review::UNNAMEABLE);
+                return;
+            }
+            Some(SourceHit::Discard(entry)) => {
+                let asked = match cellix_review::ask_discard(&root, &entry) {
+                    Ok(asked) => asked,
+                    Err(why) => {
+                        self.say(why);
+                        self.source_settled();
+                        return;
+                    }
+                };
+                let name = entry.path.display().to_string();
+                let title = format!("Discard changes to {name}?");
+                let detail = if asked.deletes() {
+                    "This file isn't in git, so it will be deleted.".to_string()
+                } else {
+                    "This can't be undone.".to_string()
+                };
                 self.put_question(Confirm {
-                    title: format!("Discard changes to {name}?"),
-                    detail: if untracked {
-                        "This file isn't in git, so it will be deleted.".to_string()
-                    } else {
-                        "This can't be undone.".to_string()
-                    },
+                    title,
+                    detail,
                     buttons: vec![
                         ("Cancel", Choice::Cancel),
-                        ("Discard", Choice::DiscardFile(path, untracked)),
+                        ("Discard", Choice::DiscardFile(asked)),
                     ],
                     selected: 0,
                 });
                 return;
             }
-            Some(SourceHit::Stage(path)) => cellix_review::stage(&root, &[path]),
-            Some(SourceHit::Unstage(path)) => cellix_review::unstage(&root, &[path]),
+            Some(SourceHit::Stage(files)) => cellix_review::stage(&root, &files),
+            Some(SourceHit::Unstage(files)) => cellix_review::unstage(&root, &files),
             Some(SourceHit::StageAll) => cellix_review::stage(&root, &self.source.unstaged()),
-            Some(SourceHit::UnstageAll) => cellix_review::unstage(&root, &self.source.staged()),
+            Some(SourceHit::UnstageAll) => {
+                cellix_review::unstage(&root, &self.source.unstageable())
+            }
             Some(hit) => {
                 self.click_source_git(hit, (x, y));
                 return;
@@ -10898,10 +10922,10 @@ impl App {
             }
             Choice::Git(choice) => self.choose_git(choice),
             Choice::Worktree(choice) => self.choose_worktree(choice),
-            Choice::DiscardFile(path, untracked) => {
+            Choice::DiscardFile(asked) => {
                 let root = self.workspace.root().to_path_buf();
-                if let Err(why) = cellix_review::discard(&root, &path, untracked) {
-                    self.say(format!("Git refused: {why}"));
+                if let Err(not) = cellix_review::discard(&root, &asked) {
+                    self.say(not.to_string());
                 }
                 self.source_settled();
             }
@@ -11004,27 +11028,9 @@ impl App {
                     app.save_threads();
                 }
             }),
-            Choice::UndoTurnOnly(before, after) => {
-                let root = self.workspace.root().to_path_buf();
-                let result = cellix_review::undo_turn(&root, &before, after.as_deref());
-                self.say(match result {
-                    Ok(undone) if undone.left.is_empty() => format!(
-                        "Put back {} file{}, and saved a point to redo",
-                        undone.files,
-                        if undone.files == 1 { "" } else { "s" }
-                    ),
-                    Ok(undone) => {
-                        let names: Vec<String> =
-                            undone.left.iter().map(|p| p.display().to_string()).collect();
-                        format!(
-                            "Put back {} file{}; left {} as it is, since later work changed the same lines",
-                            undone.files,
-                            if undone.files == 1 { "" } else { "s" },
-                            names.join(", ")
-                        )
-                    }
-                    Err(e) => format!("Could not undo: {e}"),
-                });
+            Choice::ShowText(text) => self.show_text(&text),
+            Choice::UndoTurnOnly(span) => {
+                self.undo_turn_asked(&span);
                 if let Some(review) = &mut self.review {
                     review.refresh();
                 }
@@ -11032,11 +11038,12 @@ impl App {
             }
             Choice::Undo(commit) => {
                 let root = self.workspace.root().to_path_buf();
-                let result = restore(&root, &commit);
-                self.say(match result {
-                    Ok(count) => format!("Restored {count} files, and saved a point to redo"),
-                    Err(e) => format!("Could not undo: {e}"),
-                });
+                match restore(&root, &commit) {
+                    Ok(count) => {
+                        self.say(format!("Restored {count} files, and saved a point to redo"));
+                    }
+                    Err(why) => self.say_not_undone(&why),
+                }
                 if let Some(review) = &mut self.review {
                     review.refresh();
                 }
@@ -24930,6 +24937,9 @@ impl App {
         if index >= self.editors.len() {
             return;
         }
+        if self.close_text(index) {
+            return;
+        }
         let closed = self.editors.remove(index);
         self.say_unsent_kept(closed.buffer.path());
         // Closing an unanswered plan hands the question back to the agent's own dialog.
@@ -38574,13 +38584,12 @@ mod tests {
         for w in [22, 23, 40, 100] {
             let (dir, mut app) = project();
             app.handle(Event::Resize(w, 30));
-            let path = PathBuf::from("beta.rs");
             app.put_question(Confirm {
                 title: "Discard changes to beta.rs?".into(),
                 detail: "This file isn't in git, so it will be deleted.".into(),
                 buttons: vec![
                     ("Cancel", Choice::Cancel),
-                    ("Discard", Choice::DiscardFile(path, true)),
+                    ("Discard", Choice::DiscardFile(Default::default())),
                 ],
                 selected: 0,
             });
@@ -39031,6 +39040,7 @@ mod tests {
         let mut large = cellix_review::unkept::Unkept::default();
         large.outside.push(cellix_review::unkept::Outside {
             name: "data.bin".into(),
+            path: "data.bin".into(),
             bytes: Some(11_000_000),
             files: Some(1),
             newest: None,
@@ -39048,7 +39058,16 @@ mod tests {
             ("Overwrite", Choice::Overwrite),
             ("Post", Choice::PostAll),
             ("Stop and Quit", Choice::Stop),
-            ("Undo", Choice::UndoTurnOnly("turn".into(), None)),
+            (
+                "Undo",
+                Choice::UndoTurnOnly(agent_task::TurnSpan {
+                    root: path(),
+                    at: 0,
+                    start: "turn".into(),
+                    end: "next".into(),
+                    latest: false,
+                }),
+            ),
             ("Remove", Choice::RemoveAgent("Alpha".into())),
             (
                 "Remove",
@@ -39064,7 +39083,7 @@ mod tests {
                 Choice::Worktree(WorktreeChoice::MergeThrough(path(), large.clone(), true)),
             ),
             ("Delete", Choice::Delete(vec![path()])),
-            ("Discard", Choice::DiscardFile(path(), false)),
+            ("Discard", Choice::DiscardFile(Default::default())),
             // Both write the export's TeX at once, and a build replaces its PDF (Codex's
             // final recheck, 6).
             ("Accept All in the PDF", Choice::ExportPdf(true)),
@@ -55738,11 +55757,263 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             fs::read_to_string(dir.path().join("kept.txt")).unwrap(),
             "two\n"
         );
-        app.choose(Choice::DiscardFile(PathBuf::from("kept.txt"), false));
+        app.press_button("Discard");
         assert_eq!(
             fs::read_to_string(dir.path().join("kept.txt")).unwrap(),
             "one\n"
         );
+    }
+
+    /// Discard, Stage and Unstage from the list, on a file whose name git reads as a pattern:
+    /// another it would match keeps its changes (#275).
+    #[test]
+    fn source_control_acts_on_the_file_pressed_and_not_on_one_its_name_matches() {
+        let (dir, mut app) = source_app();
+        let root = dir.path();
+        for name in ["page[1].txt", "page1.txt"] {
+            fs::write(root.join(name), "one\n").unwrap();
+        }
+        git(root, &["add", "."]);
+        git(root, &["commit", "-q", "-m", "pages"]);
+        for name in ["page[1].txt", "page1.txt"] {
+            fs::write(root.join(name), "two\n").unwrap();
+        }
+        let again = |app: &mut App| {
+            app.source_settled();
+            waits_for(app, |app| !app.source.is_reading());
+        };
+        again(&mut app);
+        press_on_row(&mut app, "page[1].txt", crate::source::STAGE_FROM_RIGHT);
+        assert_eq!(staged_files(root), "page[1].txt\n");
+        git(root, &["add", "."]);
+        again(&mut app);
+        press_on_row(&mut app, "page[1].txt", crate::source::STAGE_FROM_RIGHT);
+        assert_eq!(staged_files(root), "page1.txt\n");
+        again(&mut app);
+        press_on_row(&mut app, "page[1].txt", crate::source::DISCARD_FROM_RIGHT);
+        app.press_button("Discard");
+        let read = |name: &str| fs::read_to_string(root.join(name)).unwrap();
+        assert_eq!(read("page[1].txt"), "one\n");
+        assert_eq!(read("page1.txt"), "two\n");
+    }
+
+    /// A name that can't be handed to git is listed with why, and a press anywhere on its row
+    /// says so and does nothing, nor do Stage All and Unstage All take it along.
+    #[test]
+    fn a_name_that_cant_be_handed_to_git_is_listed_and_nothing_acts_on_it() {
+        let (dir, mut app) = source_app();
+        waits_for(&mut app, |app| !app.source.is_reading());
+        let lost = |index, worktree| cellix_review::Entry {
+            path: PathBuf::from("lost\u{fffd}"),
+            index,
+            worktree,
+            old: None,
+            carried: false,
+        };
+        for entry in [lost('?', '?'), lost('M', ' '), lost('U', 'U')] {
+            app.source.entries = vec![entry];
+            app.source.settled = vec![PathBuf::from("lost\u{fffd}")];
+            assert!(screen(&app).text().contains("lost\u{fffd}"));
+            assert!(app.source.unstaged().is_empty() && app.source.unstageable().is_empty());
+            let area = app.sidebar_area().unwrap();
+            let (_, y) = find(&screen(&app), "lost\u{fffd}");
+            for x in area.x + 1..area.right() - 1 {
+                let hit = app.source.hit(area, (x, y), &*app.view.measure);
+                assert_eq!(hit, Some(SourceHit::Unnameable), "{x}");
+            }
+            for from in [
+                crate::source::STAGE_FROM_RIGHT,
+                crate::source::DISCARD_FROM_RIGHT,
+            ] {
+                app.say("");
+                press_on_row(&mut app, "lost\u{fffd}", from);
+                assert_eq!(
+                    &*app.message.borrow(),
+                    "Cellix can't handle this name; use git"
+                );
+                assert!(matches!(app.view.overlay, Overlay::None));
+            }
+        }
+        assert_eq!(staged_files(dir.path()), "");
+    }
+
+    /// Reads the panel's list again, whole.
+    fn listed_again(app: &mut App) {
+        app.source_settled();
+        waits_for(app, |app| !app.source.is_reading());
+    }
+
+    fn git_says(root: &Path, args: &[&str]) -> String {
+        let output = (std::process::Command::new("git").args(args))
+            .current_dir(root)
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    /// Discard asked of a file that became a folder, and answered once another client had staged
+    /// the folder and written in it again: that writing stays, and Stage on the row alone takes
+    /// nothing of the folder along (codex-review).
+    #[test]
+    fn a_stale_discard_never_throws_away_what_a_folder_there_holds() {
+        let (dir, mut app) = source_app();
+        let root = dir.path();
+        press_on_row(&mut app, "kept.txt", crate::source::DISCARD_FROM_RIGHT);
+        fs::remove_file(root.join("kept.txt")).unwrap();
+        fs::create_dir(root.join("kept.txt")).unwrap();
+        fs::write(root.join("kept.txt/notes"), "staged\n").unwrap();
+        git(root, &["add", "-A", "."]);
+        fs::write(root.join("kept.txt/notes"), "mine\n").unwrap();
+        let staged = git_says(root, &["ls-files", "-s"]);
+        app.press_button("Discard");
+        let said = app.message.borrow().to_string();
+        assert!(
+            said.starts_with("Discarded nothing: kept.txt is a folder now"),
+            "{said}"
+        );
+        let notes = || fs::read_to_string(root.join("kept.txt/notes")).unwrap();
+        assert_eq!(notes(), "mine\n");
+        assert_eq!(git_says(root, &["ls-files", "-s"]), staged);
+        git(root, &["reset", "-q", "HEAD"]);
+        listed_again(&mut app);
+        let before = git_says(root, &["ls-files", "-s"]);
+        let rows = |app: &App| app.source.unstaged().len();
+        assert_eq!(rows(&app), 3, "the file gone, its folder's, and fresh.txt");
+        press_on_row(&mut app, "kept.txt", crate::source::STAGE_FROM_RIGHT);
+        assert!(app.message.borrow().contains("use Stage All"));
+        assert_eq!(git_says(root, &["ls-files", "-s"]), before);
+        assert_eq!(notes(), "mine\n");
+    }
+
+    /// A row listed as new, whose file was staged from outside and written in again: Discard
+    /// asks nothing, says why, and the file and what's staged stay (codex-review).
+    #[test]
+    fn discard_on_a_row_that_is_old_by_now_asks_nothing_and_says_why() {
+        let (dir, mut app) = source_app();
+        let root = dir.path();
+        waits_for(&mut app, |app| !app.source.is_reading());
+        git(root, &["add", "fresh.txt"]);
+        fs::write(root.join("fresh.txt"), "more\n").unwrap();
+        let staged = git_says(root, &["ls-files", "-s"]);
+        press_on_row(&mut app, "fresh.txt", crate::source::DISCARD_FROM_RIGHT);
+        let said = app.message.borrow().to_string();
+        assert_eq!(said, "fresh.txt changed since it was listed: look again");
+        assert!(app.asking.is_none());
+        assert_eq!(
+            fs::read_to_string(root.join("fresh.txt")).unwrap(),
+            "more\n"
+        );
+        assert_eq!(git_says(root, &["ls-files", "-s"]), staged);
+    }
+
+    /// A new file git was only told of, by `git add -N`, is said to go before it does, in the
+    /// words an untracked one has.
+    #[test]
+    fn discarding_a_file_meant_to_be_added_says_it_will_be_deleted() {
+        let (dir, mut app) = source_app();
+        git(dir.path(), &["add", "-N", "fresh.txt"]);
+        listed_again(&mut app);
+        press_on_row(&mut app, "fresh.txt", crate::source::DISCARD_FROM_RIGHT);
+        let text = screen(&app).text();
+        assert!(text.contains("Discard changes to fresh.txt?"), "{text}");
+        assert!(text.contains("it will be deleted"), "{text}");
+        assert!(dir.path().join("fresh.txt").exists());
+        app.press_button("Discard");
+        assert!(!dir.path().join("fresh.txt").exists());
+        assert_eq!(git_says(dir.path(), &["ls-files"]), "kept.txt\n");
+    }
+
+    /// Commit with nothing staged takes a rename as one, and Unstage All leaves nothing of one
+    /// staged; its row says what it was called, and Discard says how it can be done (codex-review).
+    #[test]
+    fn a_rename_is_committed_and_taken_back_whole_from_source_control() {
+        let (dir, mut app) = source_app();
+        let root = dir.path();
+        git(root, &["add", "-A", "."]);
+        git(root, &["commit", "-q", "-m", "both"]);
+        fs::write(
+            root.join("my old.txt"),
+            "a line to know it by\nand another\n",
+        )
+        .unwrap();
+        git(root, &["add", "-A", "."]);
+        git(root, &["commit", "-q", "-m", "one to rename"]);
+        fs::rename(root.join("my old.txt"), root.join("new[1].txt")).unwrap();
+        git(root, &["add", "-N", "--", ":(literal)new[1].txt"]);
+        listed_again(&mut app);
+        // As much of it as the panel has room for.
+        let text = screen(&app).text();
+        assert!(text.contains("from my"), "{text}");
+        press_on_row(&mut app, "new[1].txt", crate::source::DISCARD_FROM_RIGHT);
+        let said = app.message.borrow().to_string();
+        let how = "Stage and unstage this rename, then discard each file by itself";
+        assert_eq!(said, how);
+        assert!(app.asking.is_none());
+        app.source.message = "Rename it".into();
+        app.commit_message();
+        let args = ["show", "--format=%s", "--name-status", "-M", "HEAD"];
+        let said = git_says(root, &args);
+        assert_eq!(said, "Rename it\n\nR100\tmy old.txt\tnew[1].txt\n");
+        assert_eq!(git_says(root, &["status", "--porcelain"]), "");
+        git(root, &["mv", "new[1].txt", "again.txt"]);
+        listed_again(&mut app);
+        let files = app.source.unstageable();
+        assert_eq!(files, [PathBuf::from("again.txt"), "new[1].txt".into()]);
+        cellix_review::unstage(root, &files).unwrap();
+        assert_eq!(
+            staged_files(root),
+            "",
+            "its removal isn't left for the next commit"
+        );
+    }
+
+    /// A change whose name can't be handed to git, beside a real file called what it's shown as:
+    /// Review lists and counts it with why, shows and changes nothing of the other file by it,
+    /// and that one is reviewed and staged as any (codex-review, for Windows).
+    #[test]
+    fn review_never_takes_an_unnameable_change_for_the_file_it_is_shown_as() {
+        let (dir, mut app) = source_app();
+        let (root, name) = (dir.path(), "lost\u{fffd}");
+        fs::write(root.join(name), "one\n").unwrap();
+        git(root, &["add", "-A", "."]);
+        git(root, &["commit", "-q", "-m", "all"]);
+        fs::write(root.join(name), "mine\n").unwrap();
+        app.run(Command::OpenDiff);
+        settle_disk(&mut app);
+        let review = app.review.as_mut().unwrap();
+        assert_eq!(review.changes.len(), 1);
+        let mut lost = review.changes[0].clone();
+        lost.carried = false;
+        review.changes.insert(0, lost);
+        for beside in [1, 0] {
+            app.review.as_mut().unwrap().select(beside);
+            let text = screen(&app).text();
+            assert_eq!(text.contains("mine"), beside == 1, "{text}");
+            assert_eq!(text.contains("[Keep]"), beside == 1, "{text}");
+            // Its row says why as far as there's room, and its own page says it whole.
+            assert!(text.contains("Cellix can't"), "{text}");
+            let whole = text.contains("Cellix can't handle this name; use git");
+            assert_eq!(whole, beside == 0, "{text}");
+            // Nor is the other file read for it.
+            let review = app.review.as_ref().unwrap();
+            assert_eq!(review.diff.hunks.is_empty(), beside == 0);
+        }
+        let review = app.review.as_mut().unwrap();
+        assert_eq!(review.absolute_path(), None);
+        assert_eq!(
+            review.accept(0),
+            Err("Cellix can't handle this name; use git".into())
+        );
+        app.reject(0, None);
+        assert_eq!(fs::read_to_string(root.join(name)).unwrap(), "mine\n");
+        assert_eq!(staged_files(root), "");
+        // Picked in Source Control, by name, it's the real one.
+        app.review.as_mut().unwrap().show_path(name.into());
+        assert!(!app.review.as_ref().unwrap().is_unnameable());
+        listed_again(&mut app);
+        assert_eq!(app.source.unstaged(), [PathBuf::from(name)]);
+        cellix_review::stage(root, &app.source.unstaged()).unwrap();
+        assert_ne!(staged_files(root), "");
     }
 
     #[test]

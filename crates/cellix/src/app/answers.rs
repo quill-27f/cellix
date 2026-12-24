@@ -139,7 +139,9 @@ impl App {
         let choice = (self.asking.as_ref())
             .map(|c| c.buttons[index].1.clone())
             .ok_or("That question was answered")?;
-        if matches!(choice, Choice::Cancel) {
+        // Text opened from a question comes to the front and stays, so it's no answer given for a
+        // moment in front of the file it was asked over.
+        if matches!(choice, Choice::Cancel | Choice::ShowText(_)) {
             self.asking = None;
             self.raised = None;
             self.choose(choice);

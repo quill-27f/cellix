@@ -10,8 +10,8 @@ use cellix_render::{
     BOTTOM_LEFT, BOTTOM_RIGHT, Bounds, Grid, Rect, Rgb, Style, TOP_LEFT, TOP_RIGHT,
 };
 use cellix_wire::review::{
-    Change, Comment, Evidence, FileDiff, LineUndo, Record, Row, RowKind, Side, Turn, Waiting,
-    name_from,
+    Change, Comment, Evidence, FileDiff, LineUndo, Record, Row, RowKind, Side, Turn, UNNAMEABLE,
+    Waiting, name_from,
 };
 
 use crate::theme::Theme;
@@ -574,8 +574,16 @@ impl<K: Copy> View<K> {
         self.top = (self.top as isize + delta).clamp(0, last.max(0)) as usize;
     }
 
+    /// The file shown, to read or write; None for one whose name only shows it.
     pub fn absolute_path(&self) -> Option<PathBuf> {
-        Some(self.root.join(self.current_path()?))
+        let change = self.changes.get(self.selected).filter(|c| c.carried)?;
+        Some(self.root.join(&change.path))
+    }
+
+    /// Whether the change shown is of a file whose name this system can't have: it's listed and
+    /// counted, and nothing here reads or changes it.
+    pub fn is_unnameable(&self) -> bool {
+        (self.changes.get(self.selected)).is_some_and(|change| !change.carried)
     }
 
     /// Whether a hunk's new text has already reached the index.
@@ -2119,7 +2127,9 @@ impl<K: Copy> View<K> {
                 let style = pick(*index == self.selected);
                 grid.fill(line, style);
                 let change = &self.changes[*index];
+                // The counts are by path, and a file that is called this has its own.
                 let stats = self.stats.get(&change.path).copied();
+                let stats = stats.filter(|_| change.carried);
                 self.file_row(grid, (list, y), change, stats, style, theme);
             }
         }
@@ -2156,6 +2166,16 @@ impl<K: Copy> View<K> {
                 grid.label_right(end, y, &shown, colour, 85);
                 end = end.saturating_sub(shown.len() as u16 + 1);
             }
+        }
+        if !change.carried {
+            // Greyed, with why beside it, as Source Control has it.
+            let quiet = Style {
+                fg: theme.gutter.fg,
+                ..style
+            };
+            let named = format!("{name}  {UNNAMEABLE}");
+            grid.label(list.x + 2, y, &named, quiet, end);
+            return;
         }
         grid.label(list.x + 2, y, &name, style, end);
         // The letter Source Control shows for it, in the same colours.
@@ -2218,6 +2238,14 @@ impl<K: Copy> View<K> {
             }
         }
         self.draw_title(grid, body, list.is_none(), theme);
+        if self.is_unnameable() {
+            let quiet = Style {
+                fg: theme.gutter.fg,
+                ..theme.sidebar
+            };
+            grid.label(body.x + 2, body.y + 2, UNNAMEABLE, quiet, body.right());
+            return;
+        }
         self.draw_cards(grid, body, theme, comments);
     }
 }
@@ -2237,6 +2265,7 @@ mod tests {
         view.changes = vec![Change {
             path: PathBuf::from("src/a.rs"),
             status: 'M',
+            carried: true,
         }];
         view.old = old.to_string();
         view.new = new.to_string();

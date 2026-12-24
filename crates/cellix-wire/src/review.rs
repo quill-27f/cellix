@@ -11,11 +11,18 @@ pub mod tasks;
 pub mod threads;
 pub mod todos;
 
+/// What's said of a file whose name this system can't have, or can't hand to git.
+pub const UNNAMEABLE: &str = "Cellix can't handle this name; use git";
+
 /// A file that differs from HEAD. `status` is `M`, `A`, `D` or `?`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Change {
     pub path: PathBuf,
     pub status: char,
+    /// Whether `path` is the file git named, as it was found where git's bytes became a path.
+    /// False for a name this system can't have: `path` only shows it, and nothing may read or
+    /// write by it.
+    pub carried: bool,
 }
 
 /// A reviewer's note on one line. `line` counts from 1, like the gutter does.

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use cellix_core::Buffer;
 use cellix_input::{Key, KeyEvent, MouseEvent, MouseKind};
 use cellix_render::{Font, Grid, Rect};
-use cellix_review::tasks::{self, Event as TaskEvent, Step};
+use cellix_review::tasks::{self, Event as TaskEvent, Step, TurnStep};
 
 use super::{
     App, Choice, Command, Confirm, Front, Overlay, Prompt, PromptAction, TAB_PADDING,
@@ -222,8 +222,7 @@ impl App {
                 MenuAction::Task(Act::ReviewTurn),
             ));
             items.push(
-                MenuItem::new("Undo Turn", MenuAction::Task(Act::UndoTurn))
-                    .when(turn.commit.is_some()),
+                MenuItem::new("Undo Turn", MenuAction::Task(Act::UndoTurn)).when(turn.can_undo()),
             );
             // The whole tree back to before it, where anything came after.
             if page.turns_after() > 0 || !page.others_after().is_empty() {
@@ -356,26 +355,64 @@ impl App {
                     );
                     return;
                 };
-                let files = page.changes_of(&turn).map(Vec::len);
-                let what = match files {
-                    Some(1) => "the file it changed".to_string(),
-                    Some(n) => format!("the {n} files it changed"),
-                    None => "the files it changed".to_string(),
-                };
+                if turn.end_unsaved() {
+                    self.say("This turn can't be undone: where it ended wasn't saved");
+                    return;
+                }
                 // Only what this turn wrote goes: later turns, this agent's and others', stay.
                 let later = page.turns_after() > 0 || !page.others_after().is_empty();
-                let detail = if later {
-                    format!(
-                        "Puts back {what}, keeping what came after. A checkpoint is kept, so you can redo."
-                    )
+                // The latest turn's work goes up to the tree as it is now, asked about: what
+                // comes while the question stands isn't its own (codex-review).
+                let root = page.root().to_path_buf();
+                let end = match &turn.until {
+                    Some(until) => Some(until.clone()),
+                    None => cellix_review::pin(&root, "Before undoing a turn"),
+                };
+                // The page's own rows are read in the background, and a file saved since isn't
+                // in them: the question says what would really go back (codex-review).
+                page.read_changes_later();
+                let Some(end) = end else {
+                    self.say("Could not save the current state");
+                    return;
+                };
+                let Some(changes) = cellix_review::differing(&root, &commit, &end) else {
+                    self.say("This turn can't be undone: git can't say what it changed");
+                    return;
+                };
+                if changes.is_empty() {
+                    self.say("This turn changed no files");
+                    return;
+                }
+                let what = match changes.len() {
+                    1 => "the file it changed".to_string(),
+                    n => format!("the {n} files it changed"),
+                };
+                let keeping = if later {
+                    ", keeping what came after"
                 } else {
-                    format!("Puts back {what}. A checkpoint is kept, so you can redo.")
+                    ""
+                };
+                let mut detail =
+                    format!("Puts back {what}{keeping}. A checkpoint is kept, so you can redo.\n");
+                const NAMED: usize = 6;
+                for change in changes.iter().take(NAMED) {
+                    detail.push_str(&format!("\n  {}", change.path.display()));
+                }
+                if changes.len() > NAMED {
+                    detail.push_str(&format!("\n  \u{2026}and {} more", changes.len() - NAMED));
+                }
+                let span = TurnSpan {
+                    root,
+                    at: turn.at,
+                    start: commit,
+                    end,
+                    latest: turn.until.is_none(),
                 };
                 self.put_question(Confirm {
                     title: format!("Undo turn {}?", turn.number),
                     detail,
                     buttons: vec![
-                        ("Undo", Choice::UndoTurnOnly(commit, turn.until.clone())),
+                        ("Undo", Choice::UndoTurnOnly(span)),
                         ("Cancel", Choice::Cancel),
                     ],
                     selected: 0,
@@ -431,13 +468,7 @@ impl App {
                     return;
                 };
                 let text = format!("$ {}\n\n{}", run.command, run.output);
-                let editor = Editor::new(
-                    Buffer::from_text(&text),
-                    self.view.measure.clone(),
-                    self.registry.clone(),
-                );
-                self.editors.push(editor);
-                self.set_active(self.editors.len() - 1);
+                self.show_text(&text);
             }
             Hit::Thread(id) => {
                 let Some(thread) = self.threads.iter().find(|t| t.id == id) else {
@@ -509,6 +540,233 @@ impl App {
             review.show_path(path);
         }
         self.review = Some(review);
+    }
+}
+
+/// The turn a question to undo it was about, as it stood then: where it began and ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct TurnSpan {
+    pub(super) root: PathBuf,
+    pub(super) at: u64,
+    pub(super) start: String,
+    /// The next turn's checkpoint, or for the latest one saved as the question was put.
+    pub(super) end: String,
+    pub(super) latest: bool,
+}
+
+impl TurnSpan {
+    /// Whether the log still says so of it. By another turn begun since, it ended elsewhere.
+    fn stands(&self) -> bool {
+        let tasks = tasks::tasks(&tasks::load(&self.root), tasks::plan_title);
+        let mut turns = tasks.iter().flat_map(|task| task.turns());
+        let same =
+            |turn: &&TurnStep| turn.at == self.at && turn.commit.as_deref() == Some(&self.start);
+        turns.find(same).is_some_and(|turn| {
+            if self.latest {
+                turn.ended.is_none()
+            } else {
+                turn.until.as_deref() == Some(&self.end)
+            }
+        })
+    }
+}
+
+impl App {
+    /// Takes back one turn as it was asked about, and says what was put back and what wasn't.
+    pub(super) fn undo_turn_asked(&mut self, span: &TurnSpan) {
+        if !span.stands() {
+            self.say("Could not undo: work went on since, so ask again");
+            return;
+        }
+        // Only the tree saved for the question becomes a point. A past turn's end is one already,
+        // or it's of a time or place that isn't undone here, and stays so (codex-review).
+        if span.latest
+            && let Err(why) = cellix_review::keep(&span.root, &span.start, &span.end)
+        {
+            self.say(format!("Could not undo: {why}"));
+            return;
+        }
+        match cellix_review::undo_turn(&span.root, &span.start, Some(&span.end)) {
+            Ok(undone) if undone.left.is_empty() => self.say(format!(
+                "Put back {} file{}, and saved a point to redo",
+                undone.files,
+                if undone.files == 1 { "" } else { "s" }
+            )),
+            Ok(undone) => {
+                let left = undone.left.len();
+                self.say(format!(
+                    "{} of {} files put back, {left} left as {}",
+                    undone.files,
+                    undone.files + left,
+                    if left == 1 { "it is" } else { "they are" }
+                ));
+                let why: Vec<String> = (undone.left.iter())
+                    .map(|left| format!("{}: {}", left.path.display(), left.why))
+                    .collect();
+                let title = match left {
+                    1 => "1 file couldn't be undone".to_string(),
+                    n => format!("{n} files couldn't be undone"),
+                };
+                let redo = (undone.files > 0).then_some("Saved a point to redo");
+                self.show_not_undone(title, &why, redo);
+            }
+            Err(why) => self.say_not_undone(&why),
+        }
+    }
+
+    /// Says an undo put nothing back, and why, a line for each file in the way.
+    pub(super) fn say_not_undone(&mut self, why: &str) {
+        let why: Vec<String> = why.lines().map(str::to_string).collect();
+        self.say(match &why[..] {
+            [one] => format!("Could not undo: {one}"),
+            many => format!("Could not undo: {} files are in the way", many.len()),
+        });
+        // Several are files in the way of going back to a point, which then does nothing.
+        let (title, after) = match why.len() {
+            1 => ("Could not undo".to_string(), None),
+            n => (
+                format!("{n} files couldn't be put back"),
+                Some("Nothing was changed"),
+            ),
+        };
+        self.show_not_undone(title, &why, after);
+    }
+
+    /// What an undo left and why, in the question's box: the status line has room for neither.
+    /// As many as fit stand there; where some don't, Show All opens them all as text, as a test's
+    /// output does. `after` stands under them.
+    fn show_not_undone(&mut self, title: String, why: &[String], after: Option<&str>) {
+        const AROUND: usize = 8;
+        let around = AROUND + after.map_or(0, |_| 2);
+        let room = usize::from(self.view.size.1).saturating_sub(around).max(1);
+        let width = super::CONFIRM_WIDTH.min(self.view.size.0);
+        let mut detail = String::new();
+        let mut shown = 0;
+        let words = f32::from(width.saturating_sub(4));
+        for one in why {
+            let one = broken(&*self.view.measure, one, words);
+            let more = if detail.is_empty() {
+                one.clone()
+            } else {
+                format!("{detail}\n{one}")
+            };
+            let rows = cellix_components::dialog::lines(&*self.view.measure, &more, width).len();
+            if rows + usize::from(shown + 1 < why.len()) > room {
+                break;
+            }
+            detail = more;
+            shown += 1;
+        }
+        let mut buttons = vec![("Close", Choice::Cancel)];
+        if shown < why.len() {
+            let all = format!("{title}\n\n{}\n", why.join("\n"));
+            buttons.push(("Show All", Choice::ShowText(all)));
+            let more = format!("\u{2026}and {} more", why.len() - shown);
+            detail = [detail, more]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n");
+        }
+        if let Some(after) = after {
+            detail = format!("{detail}\n\n{after}");
+        }
+        self.put_question(Confirm {
+            title,
+            detail,
+            buttons,
+            selected: 0,
+        });
+    }
+
+    /// Opens text of Cellix's own in a tab, to read, over whatever is in front but a proposal that
+    /// waits for its answer. Closing it goes back there.
+    pub(super) fn show_text(&mut self, text: &str) {
+        let editor = Editor::new(
+            Buffer::from_text(text),
+            self.view.measure.clone(),
+            self.registry.clone(),
+        );
+        let over = TextOver {
+            text: editor.object,
+            editor: self.editors.get(self.active()).map(|e| e.object),
+            task: self.task_shown(),
+            review: self.review.take_if(|review| !review.is_proposal()),
+        };
+        self.settings_page = None;
+        self.compass_page = None;
+        self.setup_page = None;
+        self.editors.push(editor);
+        self.set_active(self.editors.len() - 1);
+        self.text_over = Some(over);
+    }
+
+    /// Closes the text `show_text` opened, where it's editor `index` and still what was opened
+    /// last, and shows what it was opened over.
+    pub(super) fn close_text(&mut self, index: usize) -> bool {
+        let text = self.editors.get(index).map(|e| e.object);
+        let Some(over) = self.text_over.take_if(|over| Some(over.text) == text) else {
+            return false;
+        };
+        self.editors.remove(index);
+        let last = self.editors.len().saturating_sub(1);
+        let back = (over.editor).and_then(|o| self.editors.iter().position(|e| e.object == o));
+        for pane in &mut self.panes {
+            *pane = match (*pane).cmp(&index) {
+                std::cmp::Ordering::Less => *pane,
+                std::cmp::Ordering::Equal => back.unwrap_or(last),
+                std::cmp::Ordering::Greater => *pane - 1,
+            };
+        }
+        if over.task {
+            self.front_task();
+        }
+        if let Some(mut review) = over.review.filter(|_| self.review.is_none()) {
+            review.refresh();
+            self.review = Some(review);
+        }
+        true
+    }
+}
+
+/// `said` with a line break in each word wider than `room`, after a `/` where one is far enough
+/// along: a dialog wraps between words, and a long path lost its end at the edge.
+fn broken(measure: &dyn cellix_render::Measure, said: &str, room: f32) -> String {
+    let mut lines = String::new();
+    let mut line = String::new();
+    for c in said.chars() {
+        let word = line.rfind(' ').map_or(0, |at| at + 1);
+        let long =
+            c != ' ' && measure.width(&format!("{}{c}", &line[word..]), Font::default()) > room;
+        if long && word < line.len() {
+            let half = word + (line.len() - word) / 2;
+            let at = line
+                .rfind('/')
+                .filter(|at| *at > half)
+                .map_or(line.len(), |at| at + 1);
+            let rest = line.split_off(at);
+            lines.push_str(&line);
+            lines.push('\n');
+            line = rest;
+        }
+        line.push(c);
+    }
+    lines + &line
+}
+
+/// What text of Cellix's own was opened over, to go back to as it's closed. Going to another tab
+/// from it leaves this behind.
+pub(super) struct TextOver {
+    text: u64,
+    editor: Option<u64>,
+    task: bool,
+    review: Option<crate::review::Review>,
+}
+
+impl TextOver {
+    /// Whether an editor is the text's own.
+    pub(super) fn is_of(&self, editor: Option<u64>) -> bool {
+        editor == Some(self.text)
     }
 }
 
@@ -1110,6 +1368,357 @@ mod tests {
             "the later turn's file stays"
         );
         assert!(app.message.borrow().contains("Put back 1 file"));
+    }
+
+    /// The task's page with its last turn in front, its changes read.
+    fn at_the_latest(app: &mut App) {
+        app.run(Command::ShowAgentTask);
+        wait_for(app, "[Undo Turn]");
+    }
+
+    fn put_undo(app: &mut App) {
+        click_on(app, MouseKind::Left, "[Undo Turn]");
+        assert!(app.asking.is_some(), "{}", screen(app).text());
+    }
+
+    /// Another agent begins and writes while the question to undo the latest turn stands: its
+    /// yes is refused, and nothing of either goes. What's written with no turn begun isn't the
+    /// turn's either: it stays, and the turn's own goes (codex-review).
+    #[test]
+    fn undo_turn_takes_nothing_that_came_while_its_question_stood() {
+        let (dir, mut app) = worked_on();
+        let root = dir.path().canonicalize().unwrap();
+        at_the_latest(&mut app);
+        put_undo(&mut app);
+        let mut other = prompt(tasks::now(), "Add a page");
+        if let Event::Prompt { session, agent, .. } = &mut other {
+            (*session, *agent) = ("s2".into(), "Codex".into());
+        }
+        tasks::checkpoint_prompt(&root, "Add a page", Some((&root, other)));
+        fs::write(root.join("page.rs"), "by the other\n").unwrap();
+        app.press_button("Undo");
+        let said = app.message.borrow().to_string();
+        assert_eq!(said, "Could not undo: work went on since, so ask again");
+        assert!(root.join("page.rs").exists() && root.join("unpaid.rs").exists());
+
+        let (dir, mut app) = worked_on();
+        let root = dir.path().canonicalize().unwrap();
+        at_the_latest(&mut app);
+        put_undo(&mut app);
+        fs::write(root.join("mine.rs"), "by the person\n").unwrap();
+        app.press_button("Undo");
+        assert!(app.message.borrow().contains("Put back 1 file"));
+        assert!(root.join("mine.rs").exists() && !root.join("unpaid.rs").exists());
+    }
+
+    /// A path too long for a row of the list goes on in the next one: nothing of it is lost.
+    #[test]
+    fn a_long_path_an_undo_leaves_is_shown_whole() {
+        let long =
+            "docs/how-the-reader-batches/\u{f6}ts-items-under-load-and-then-some-more-of-it.md";
+        let said = format!("{long}: it's read-only");
+        let (_dir, app) = worked_on();
+        let measure = &*app.view.measure;
+        for room in [8.0, 36.0, 52.0] {
+            let broken = super::broken(measure, &said, room);
+            assert_eq!(broken.replace('\n', ""), said);
+            let rows = cellix_components::dialog::lines(measure, &broken, room as u16 + 4);
+            for row in &rows {
+                assert!(
+                    measure.width(row, cellix_render::Font::default()) <= room,
+                    "{rows:?}"
+                );
+            }
+        }
+        assert_eq!(
+            super::broken(measure, "a b.rs: it's read-only", 9.0),
+            "a b.rs: it's read-only"
+        );
+        let (_dir, mut app) = worked_on();
+        app.handle(Input::Resize(40, 24));
+        app.say_not_undone(&said);
+        let text = screen(&app).text();
+        let flat: String = text.split_whitespace().collect();
+        assert!(flat.contains("docs/how-the-reader-batches/"), "{text}");
+        assert!(text.contains("it's read-only"), "{text}");
+        let whole: String = super::broken(&*app.view.measure, &said, 36.0);
+        for row in whole.lines() {
+            assert!(
+                text.contains(row.split(' ').next().unwrap()),
+                "{row:?}:\n{text}"
+            );
+        }
+    }
+
+    /// Turns an older Cellix saved, which can't show where they were taken: trying to undo one, the
+    /// latest or one before it, changes nothing and makes none of them a point here
+    /// (codex-review).
+    #[test]
+    fn trying_to_undo_an_old_turn_makes_no_point_of_it() {
+        let (dir, mut app) = worked_on();
+        let root = dir.path().canonicalize().unwrap();
+        let saved = cellix_review::turns(&root);
+        assert_eq!(saved.len(), 2);
+        let mut listed = Process::new("git");
+        let listed = (listed.arg("-C").arg(&root))
+            .args(["for-each-ref", "--format=%(refname)", "refs/cellix/places/"])
+            .output()
+            .unwrap();
+        for name in String::from_utf8(listed.stdout).unwrap().lines() {
+            git(&root, &["update-ref", "-d", name]);
+        }
+        for (n, turn) in saved.iter().enumerate() {
+            let name = format!("refs/cellix/turns/{:010}", n + 1);
+            git(&root, &["update-ref", &name, &turn.commit]);
+        }
+        at_the_latest(&mut app);
+        for past in [false, true] {
+            if past {
+                click_on(&mut app, MouseKind::Left, "1  Add a refund");
+                wait_for(&mut app, "Turn 1");
+            }
+            put_undo(&mut app);
+            app.press_button("Cancel");
+            assert!(
+                cellix_review::turns(&root).is_empty(),
+                "cancelled, past: {past}"
+            );
+            put_undo(&mut app);
+            app.press_button("Undo");
+            let said = app.message.borrow().to_string();
+            assert!(said.starts_with("Could not undo: "), "{said}");
+            if app.asking.is_some() {
+                app.press_button("Close");
+            }
+            assert!(cellix_review::turns(&root).is_empty(), "past: {past}");
+            for turn in &saved {
+                assert!(cellix_review::restore(&root, &turn.commit).is_err());
+            }
+            let orders = fs::read_to_string(root.join("orders.rs")).unwrap();
+            assert!(orders.contains("refund_paid") && root.join("unpaid.rs").exists());
+        }
+    }
+
+    /// Show All brings the list in front of what was there, a file, the Task page or Review, and
+    /// closing it goes back (codex-review).
+    #[cfg(unix)]
+    #[test]
+    fn show_all_opens_in_front_and_closing_it_goes_back() {
+        use std::os::unix::fs::PermissionsExt;
+        for from_review in [false, true] {
+            let (dir, mut app) = worked_on();
+            let root = dir.path().canonicalize().unwrap();
+            for n in 1..=30 {
+                let file = root.join(format!("left{n:02}.rs"));
+                fs::write(&file, "made\n").unwrap();
+                fs::set_permissions(file, fs::Permissions::from_mode(0o444)).unwrap();
+            }
+            app.open(&root.join("orders.rs")).unwrap();
+            app.handle(Input::Resize(150, 24));
+            let there = if from_review {
+                app.run(Command::OpenDiff);
+                app.run(Command::UndoTurn);
+                app.press_button("Undo Turn");
+                "couldn't be put back"
+            } else {
+                at_the_latest(&mut app);
+                put_undo(&mut app);
+                app.press_button("Undo");
+                "couldn't be undone"
+            };
+            let shown = screen(&app).text();
+            assert!(shown.contains(there), "{shown}");
+            app.press_button("Show All");
+            let shown = screen(&app).text();
+            assert!(shown.contains("left01.rs: it's read-only"), "{shown}");
+            let whole = app.editor_mut().unwrap().buffer.text();
+            assert!(whole.contains("left30.rs: it's read-only"), "{whole}");
+            assert!(app.review.is_none() && !app.task_shown());
+            app.run(Command::CloseTab);
+            let shown = screen(&app).text();
+            assert!(!shown.contains("it's read-only"), "{shown}");
+            assert_eq!(
+                (app.review.is_some(), app.task_shown()),
+                (from_review, !from_review)
+            );
+            let front = app
+                .editor_mut()
+                .unwrap()
+                .buffer
+                .path()
+                .unwrap()
+                .to_path_buf();
+            assert_eq!(front, root.join("orders.rs"));
+        }
+    }
+
+    /// The question to undo a turn names what would go back, read as it's put: the page's own rows
+    /// are from before a file saved just now (codex-review). What it can't learn it doesn't ask.
+    #[test]
+    fn undo_turn_asks_about_the_files_that_would_go_back() {
+        let (dir, mut app) = worked_on();
+        let root = dir.path().canonicalize().unwrap();
+        at_the_latest(&mut app);
+        wait_for(&mut app, "CHANGED");
+        fs::write(root.join("mine.rs"), "by the person\n").unwrap();
+        put_undo(&mut app);
+        let asked = app.asking.as_ref().unwrap().detail.clone();
+        let saved = cellix_review::turns(&root).len();
+        assert!(
+            asked.starts_with("Puts back the 2 files it changed."),
+            "{asked}"
+        );
+        assert!(asked.contains("\n  mine.rs\n  unpaid.rs"), "{asked}");
+        // Cancelled, it leaves no point behind, which Review would take for the last turn.
+        app.press_button("Cancel");
+        assert_eq!(cellix_review::turns(&root).len(), saved);
+        assert_eq!(saved, 2);
+        put_undo(&mut app);
+        app.press_button("Undo");
+        assert!(!root.join("mine.rs").exists() && !root.join("unpaid.rs").exists());
+
+        let (dir, mut app) = worked_on();
+        let root = dir.path().canonicalize().unwrap();
+        at_the_latest(&mut app);
+        let turn = app.task_page.as_ref().unwrap().chosen_turn().unwrap();
+        let commit = turn.commit.clone().unwrap();
+        let object = root
+            .join(".git/objects")
+            .join(&commit[..2])
+            .join(&commit[2..]);
+        fs::remove_file(object).unwrap();
+        click_on(&mut app, MouseKind::Left, "[Undo Turn]");
+        assert!(app.asking.is_none());
+        let said = app.message.borrow().to_string();
+        assert_eq!(
+            said,
+            "This turn can't be undone: git can't say what it changed"
+        );
+    }
+
+    /// Undo Turn in a workspace that's a folder under the repository's top: the turn's own goes
+    /// back, and what came while the question stood stays, in the folder and beside it.
+    #[test]
+    fn undo_turn_in_a_folder_under_the_top_takes_only_the_turns_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let top = dir.path().canonicalize().unwrap();
+        let root = top.join("app");
+        fs::create_dir(&root).unwrap();
+        git(&top, &["init", "-q"]);
+        git(&top, &["config", "user.email", "t@example.com"]);
+        git(&top, &["config", "user.name", "T"]);
+        fs::write(root.join("f.rs"), "was\n").unwrap();
+        fs::write(top.join("f.rs"), "the top's\n").unwrap();
+        git(&top, &["add", "."]);
+        git(&top, &["commit", "-qm", "start"]);
+        let first = prompt(tasks::now() - MINUTE, "Change it");
+        tasks::checkpoint_prompt(&root, "Change it", Some((&root, first)));
+        fs::write(root.join("f.rs"), "now\n").unwrap();
+        fs::write(root.join("new.rs"), "new\n").unwrap();
+        let mut app = App::new(root.clone(), (150, 40));
+        at_the_latest(&mut app);
+        put_undo(&mut app);
+        fs::write(root.join("late.rs"), "late\n").unwrap();
+        fs::write(top.join("f.rs"), "late\n").unwrap();
+        app.press_button("Undo");
+        let said = app.message.borrow().to_string();
+        assert_eq!(said, "Put back 2 files, and saved a point to redo");
+        let read = |path: std::path::PathBuf| fs::read_to_string(path).ok();
+        assert_eq!(read(root.join("f.rs")).as_deref(), Some("was\n"));
+        assert_eq!(read(root.join("new.rs")), None);
+        assert_eq!(read(root.join("late.rs")).as_deref(), Some("late\n"));
+        assert_eq!(read(top.join("f.rs")).as_deref(), Some("late\n"));
+    }
+
+    /// A turn after which another began with no checkpoint saved isn't offered to undo, and says
+    /// why: what it changed can't be told from what came later (codex-review).
+    #[test]
+    fn a_turn_whose_end_wasnt_saved_isnt_undone() {
+        let (dir, mut app) = worked_on();
+        let root = dir.path().canonicalize().unwrap();
+        tasks::record(&root, &prompt(tasks::now(), "With no checkpoint")).unwrap();
+        fs::write(root.join("later.rs"), "later\n").unwrap();
+        app.run(Command::ShowAgentTask);
+        wait_for(&mut app, "With no checkpoint");
+        click_on(&mut app, MouseKind::Left, "2  Reject a refund");
+        let text = wait_for(&mut app, "no undo, its end wasn't saved");
+        assert!(!text.contains("[Undo Turn]"), "{text}");
+        app.use_task_hit(super::Hit::UndoTurn);
+        let said = app.message.borrow().to_string();
+        assert_eq!(
+            said,
+            "This turn can't be undone: where it ended wasn't saved"
+        );
+        assert!(app.asking.is_none());
+        assert!(root.join("unpaid.rs").exists() && root.join("later.rs").exists());
+    }
+
+    /// What an undo leaves is listed whole, each file with its reason, where it can be read: the
+    /// status line has the count. In a narrow window too; many are opened as text by Show All.
+    #[cfg(unix)]
+    #[test]
+    fn what_an_undo_leaves_is_listed_with_why_at_any_width() {
+        use std::os::unix::fs::PermissionsExt;
+        let flat = |app: &App| {
+            let text = screen(app).text();
+            text.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        for (width, files) in [(80, 2), (40, 2), (80, 30), (40, 30)] {
+            let (dir, mut app) = worked_on();
+            let root = dir.path().canonicalize().unwrap();
+            let name = |n: usize| format!("left{n:02}.rs");
+            for n in 1..=files {
+                fs::write(root.join(name(n)), "made\n").unwrap();
+            }
+            at_the_latest(&mut app);
+            put_undo(&mut app);
+            for n in 1..=files {
+                let readable = fs::Permissions::from_mode(0o444);
+                fs::set_permissions(root.join(name(n)), readable).unwrap();
+            }
+            app.handle(Input::Resize(width, 24));
+            app.press_button("Undo");
+            let said = app.message.borrow().to_string();
+            let count = format!(
+                "1 of {} files put back, {files} left as they are",
+                files + 1
+            );
+            assert_eq!(said, count);
+            let shown = flat(&app);
+            assert!(
+                shown.contains(&format!("{files} files couldn't be undone"))
+                    && shown.contains("Saved a point to redo"),
+                "{shown}"
+            );
+            assert!(shown.contains("left01.rs: it's read-only"), "{shown}");
+            if files == 2 {
+                assert!(shown.contains("left02.rs: it's read-only"), "{shown}");
+                app.press_button("Close");
+            } else {
+                assert!(
+                    shown.contains("\u{2026}and ") && shown.contains("[Close]"),
+                    "{shown}"
+                );
+                app.press_button("Show All");
+                let whole = app.editor_mut().unwrap().buffer.text();
+                assert!(whole.contains("left01.rs: it's read-only"), "{whole}");
+                assert!(whole.contains("left30.rs: it's read-only"), "{whole}");
+            }
+            // Going back to the point altogether does nothing, and lists what's in the way.
+            app.say_not_undone("a.rs: it's read-only\nb.rs: it's read-only");
+            let shown = flat(&app);
+            for said in [
+                "2 files couldn't be put back",
+                "a.rs: it's read-only",
+                "b.rs: it's read-only",
+                "Nothing was changed",
+            ] {
+                assert!(shown.contains(said), "{shown}");
+            }
+            assert!(!shown.contains("[Show All]"), "all of it is here: {shown}");
+            let said = app.message.borrow().to_string();
+            assert_eq!(said, "Could not undo: 2 files are in the way");
+        }
     }
 
     /// Undo puts the whole tree back, so it says when another agent's work goes with it.

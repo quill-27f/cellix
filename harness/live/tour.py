@@ -322,7 +322,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 686 if CELLS else 702
+SCENES_IN_ALL = 693 if CELLS else 709
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -3113,6 +3113,43 @@ def task_scenes(scratch):
     shoot("154-task-wide-light", show, cwd=root, size="150x44", background="eff1f5", **cache)
 
 
+def undo_left_scenes(scratch):
+    """What Undo Turn left as it is, a file and its reason each: read-only files, few and more
+    than the box has room for. Each scene undoes a turn of a project of its own."""
+    def scene(name, files, to=None, whole=False, **look):
+        root = f"{scratch}/{name}"
+        os.makedirs(root)
+        project(root)
+        for at, text in [(9, "Bound the queue"), (4, "Add a batch reader")]:
+            event = {"kind": "prompt", "at": int(time.time() * 1000) - at * 60_000, "session": "s1",
+                     "agent": "Claude Code", "text": text, "threads": 0}
+            env = {**os.environ, "CELLIX_TASK_EVENT": json.dumps(event), "CELLIX_TASK_ROOT": root}
+            subprocess.run([binary, "checkpoint", text], cwd=root, env=env, capture_output=True)
+        for path in ["src/batch.rs", *files]:
+            with open(f"{root}/{path}", "w") as f:
+                f.write("// made in the turn\n")
+        for path in files:
+            os.chmod(f"{root}/{path}", 0o444)
+        ask = ([*command("undo agent turn", F1), ["until", "Undo back to"]] if whole else
+               [*command("show agent task", F1), ["until", "Undo Turn"], ["wait", 0.5],
+                ["click", ["Undo Turn"]], ["until", "Undo turn 2?"]])
+        steps = [["wait", 1.0], *ask, ["wait", 0.6],
+                 *([["resize", *to], ["wait", 0.6]] if to else []),
+                 ["keys", "\r"], ["until", "couldn't be"], ["wait", 0.6]]
+        shoot(name, steps, cwd=root, env={"XDG_CACHE_HOME": tempfile.mkdtemp(prefix="cxt")}, **look)
+
+    few = ["src/reader.rs", "src/generated_bindings.rs", "NOTES.md"]
+    scene("155-undo-left", few)
+    scene("155-undo-left-light", few, background="eff1f5")
+    scene("155-undo-left-80", few, to=(80, 24))
+    scene("155-undo-left-40", few, to=(40, 24))
+    scene("155-undo-left-many", [f"src/part{n:02}.rs" for n in range(1, 31)], to=(80, 24))
+    # Going back to the point altogether, which does nothing with a file in the way.
+    scene("155-undo-stopped", few, whole=True)
+    long = ["docs/how-the-reader-batches-its-items-under-load.md", "src/reader.rs"]
+    scene("155-undo-left-long", long, to=(40, 24))
+
+
 def compass_projects(scratch):
     """Three projects for Compass, made with dates counted back from today so their status is
     what it says: atlas, worked on yesterday, with an open decision and an agent's note for
@@ -4664,6 +4701,7 @@ with scene_home.tour_root(binary) as made:
     agents_by_urgency(scratch)
     waits(scratch)
     task_scenes(scratch)
+    undo_left_scenes(scratch)
     team_scenes(scratch)
     lead_scenes(scratch)
     reviewer_scenes(scratch)

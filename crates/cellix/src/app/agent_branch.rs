@@ -233,15 +233,14 @@ impl App {
                 (seen, with)
             }
         };
-        let leave: Vec<String> = match with {
-            true => Vec::new(),
-            false => (seen.outside.iter()).map(|o| o.name.clone()).collect(),
-        };
+        let left_out = if with { &[][..] } else { &seen.outside[..] };
+        let leave: Vec<PathBuf> = left_out.iter().map(|o| o.path.clone()).collect();
+        let named_out: Vec<String> = left_out.iter().map(|o| o.name.clone()).collect();
         let message = format!("{}'s work in its worktree", record.agent);
         match agent_branch::merge(&root, &record, &message, through, &leave) {
             Merged::Done(into) => {
                 self.review = Some(self.new_review(root));
-                let left = match leave.as_slice() {
+                let left = match named_out.as_slice() {
                     [] => String::new(),
                     names => format!(", leaving {} in its worktree", named(names)),
                 };

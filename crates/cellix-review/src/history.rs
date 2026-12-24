@@ -1,16 +1,21 @@
 //! Checkpoints of the working tree, so review can ask what changed in an agent's turn and
 //! a turn can be undone. They live in private refs and never touch the branch or the index.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
+use std::ffi::OsString;
 use std::fs;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 
 use sha2::{Digest, Sha256};
 
-use crate::git::{Change, git, git_bytes, parse_name_status, parse_numstat, path_of};
+use crate::git::{
+    Change, UNNAMEABLE, at, attributes, command, fields, git, git_bytes, git_on, literal,
+    parse_name_status, parse_numstat, path_of, path_said, text_of,
+};
+use crate::look::{Held, New, OnDisk, from_top, held, on_disk, replace, standing, take_away};
 pub use cellix_wire::review::Turn;
 
 const PLACES: &str = "refs/cellix/places/";
@@ -29,10 +34,8 @@ const LOCK_WAIT: Duration = Duration::from_millis(1500);
 const TRIES: u64 = 16;
 
 /// Runs git with a private index, so a snapshot can't disturb what's staged, giving it `input`.
-fn git_with_index_fed(root: &Path, index: &Path, args: &[&str], input: &[u8]) -> Option<String> {
-    let mut child = Command::new("git")
-        .arg("-C")
-        .arg(root)
+fn git_with_index_fed(root: &Path, index: &Path, args: &[&str], input: &[u8]) -> Option<Vec<u8>> {
+    let mut child = command(root)
         .args(args)
         .env("GIT_INDEX_FILE", index)
         .stdin(Stdio::piped())
@@ -44,18 +47,17 @@ fn git_with_index_fed(root: &Path, index: &Path, args: &[&str], input: &[u8]) ->
     let fed = stdin.write_all(input).is_ok();
     drop(stdin);
     let output = child.wait_with_output().ok()?;
-    (fed && output.status.success())
-        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
+    (fed && output.status.success()).then_some(output.stdout)
 }
 
-fn git_with_index(root: &Path, index: &Path, args: &[&str]) -> Option<String> {
+fn git_with_index(root: &Path, index: &Path, args: &[&str]) -> Option<Vec<u8>> {
     git_with_index_fed(root, index, args, &[])
 }
 
 /// The tree object for the working directory as it stands, ignored files and untracked files
 /// over `LARGEST_UNTRACKED` aside.
 pub(crate) fn snapshot_tree(root: &Path) -> Option<String> {
-    let dir = PathBuf::from(git(root, &["rev-parse", "--absolute-git-dir"])?.trim());
+    let dir = path_said(root, &["rev-parse", "--absolute-git-dir"])?;
     // Kept from one checkpoint to the next, so git knows each file's size and time and hashes
     // only what changed. Rebuilt from scratch, every file was read again on every prompt.
     let index = dir.join("cellix-index");
@@ -117,26 +119,40 @@ fn snapshot_with(root: &Path, dir: &Path, index: &Path) -> Option<String> {
     if !git_with_index(root, index, &["ls-files", "-z", "."])?.is_empty() {
         git_with_index(root, index, &["add", "-u", "."])?;
     }
-    let untracked = git_with_index_fed(
-        root,
-        index,
-        &["ls-files", "-z", "-o", "--exclude-standard", "."],
-        &[],
-    )?;
-    let small: Vec<&str> = untracked
-        .split('\0')
-        .filter(|path| !path.is_empty())
-        .filter(|path| {
-            fs::symlink_metadata(root.join(path)).is_ok_and(|m| m.len() <= LARGEST_UNTRACKED)
-        })
-        .collect();
-    if !small.is_empty() {
-        let mut paths = small.join("\0").into_bytes();
-        paths.push(0);
-        let args = ["add", "--pathspec-from-file=-", "--pathspec-file-nul"];
-        git_with_index_fed(root, index, &args, &paths)?;
+    let list = || {
+        let args = ["ls-files", "-z", "-o", "--exclude-standard", "."];
+        git_with_index(root, index, &args)
+    };
+    let untracked = list()?;
+    let mut small = Vec::new();
+    let mut unseen = Vec::new();
+    for name in fields(&untracked) {
+        let size = path_of(name).and_then(|path| fs::symlink_metadata(root.join(path)).ok());
+        match size.map(|m| m.len()) {
+            Some(size) if size <= LARGEST_UNTRACKED => {
+                small.extend(literal(Path::new("")).as_encoded_bytes());
+                small.extend(name);
+                small.push(0);
+            }
+            Some(_) => {}
+            None => unseen.push(name),
+        }
     }
-    git_with_index(root, index, &["write-tree"])
+    // One left out unsaid would read as made by the turn once it can be seen, and undoing the
+    // turn would take it away. Gone in the meantime, it's rightly left out.
+    if !unseen.is_empty() {
+        let again = list()?;
+        let again = fields(&again);
+        if unseen.iter().any(|name| again.contains(name)) {
+            return None;
+        }
+    }
+    if !small.is_empty() {
+        let args = ["add", "--pathspec-from-file=-", "--pathspec-file-nul"];
+        git_with_index_fed(root, index, &args, &small)?;
+    }
+    let tree = git_with_index(root, index, &["write-tree"])?;
+    Some(text_of(tree).trim().to_string())
 }
 
 /// Holds a worktree's own id, in its own git dir.
@@ -326,14 +342,27 @@ pub fn checkpoint(root: &Path, label: &str) -> Option<Turn> {
     let tree = snapshot_tree(root)?;
     let refs = Here::new(root).and_then(|here| here.refs);
     let last = (refs.as_deref()).and_then(|refs| turns_in(root, refs).pop());
-    if let Some(turn) = &last {
-        let spec = format!("{}^{{tree}}", turn.commit);
-        if git(root, &["rev-parse", &spec]).is_some_and(|t| t.trim() == tree) {
-            return Some(turn.clone());
-        }
+    if let Some(turn) = last.as_ref().filter(|turn| holds(root, turn, &tree)) {
+        return Some(turn.clone());
     }
     let refs = refs.unwrap_or_else(|| format!("{PLACES}{NOWHERE}/"));
     let latest = last.or_else(|| turns_in(root, &refs).pop());
+    let commit = commit_of(root, &tree, label)?;
+    let number = claim(root, &refs, &commit, latest.map_or(1, |t| t.number + 1))?;
+    Some(Turn {
+        commit,
+        number,
+        label: label.to_string(),
+    })
+}
+
+/// Whether a checkpoint is of this very tree.
+fn holds(root: &Path, turn: &Turn, tree: &str) -> bool {
+    let spec = format!("{}^{{tree}}", turn.commit);
+    git(root, &["rev-parse", &spec]).is_some_and(|t| t.trim() == tree)
+}
+
+fn commit_of(root: &Path, tree: &str, label: &str) -> Option<String> {
     let identity = [
         "-c",
         "user.name=Cellix",
@@ -341,14 +370,31 @@ pub fn checkpoint(root: &Path, label: &str) -> Option<Turn> {
         "user.email=cellix@localhost",
     ];
     let mut args = identity.to_vec();
-    args.extend(["commit-tree", &tree, "-m", label]);
-    let commit = git(root, &args)?.trim().to_string();
-    let number = claim(root, &refs, &commit, latest.map_or(1, |t| t.number + 1))?;
-    Some(Turn {
-        commit,
-        number,
-        label: label.to_string(),
-    })
+    args.extend(["commit-tree", tree, "-m", label]);
+    Some(git(root, &args)?.trim().to_string())
+}
+
+/// The tree as it is now, for a question about it: no checkpoint until `keep` makes it one, so a
+/// question that's cancelled leaves none, and git clears it away in time.
+pub fn pin(root: &Path, label: &str) -> Option<String> {
+    let tree = snapshot_tree(root)?;
+    let last = turns(root).pop().filter(|turn| holds(root, turn, &tree));
+    last.map_or_else(|| commit_of(root, &tree, label), |turn| Some(turn.commit))
+}
+
+/// Makes what `pin` gave a checkpoint here, unless it's one, as the end of the turn that began at
+/// `start`. That has to be one here already: no commit is made one for being named beside a turn
+/// that can't be undone (codex-review).
+pub fn keep(root: &Path, start: &str, commit: &str) -> Result<(), String> {
+    taken_here(root, &[start])?;
+    let refs = Here::new(root).and_then(|here| here.refs).ok_or(NO_ID)?;
+    let turns = turns_in(root, &refs);
+    if turns.iter().any(|turn| turn.commit == commit) {
+        return Ok(());
+    }
+    let next = turns.last().map_or(1, |turn| turn.number + 1);
+    let kept = claim(root, &refs, commit, next).map(|_| ());
+    kept.ok_or_else(|| "Could not save the current state".into())
 }
 
 /// Gives `commit` the first checkpoint number from `first` that no other in `refs` has. A ref is
@@ -366,14 +412,39 @@ pub fn changed_since(root: &Path, commit: &str) -> Vec<Change> {
     let Some(tree) = snapshot_tree(root) else {
         return Vec::new();
     };
-    let args = ["diff-tree", "-r", "--name-status", "-z", commit, &tree];
-    git(root, &args).map_or_else(Vec::new, |output| parse_name_status(&output))
+    let args = [
+        "diff-tree",
+        "-r",
+        // Named from this folder, and only what's in it, where it's under the repository's top.
+        "--relative",
+        "--no-renames",
+        "--name-status",
+        "-z",
+        commit,
+        &tree,
+    ];
+    git_bytes(root, &args).map_or_else(Vec::new, |out| parse_name_status(&out))
 }
 
 /// Files that differ between two checkpoints, as one turn changed them.
 pub fn changed_between(root: &Path, from: &str, to: &str) -> Vec<Change> {
-    let args = ["diff-tree", "-r", "--name-status", "-z", from, to];
-    git(root, &args).map_or_else(Vec::new, |output| parse_name_status(&output))
+    differing(root, from, to).unwrap_or_default()
+}
+
+/// The same, or None where git can't say: that's never the same as nothing differing.
+pub fn differing(root: &Path, from: &str, to: &str) -> Option<Vec<Change>> {
+    let args = [
+        "diff-tree",
+        "-r",
+        // Named from this folder, and only what's in it, where it's under the repository's top.
+        "--relative",
+        "--no-renames",
+        "--name-status",
+        "-z",
+        from,
+        to,
+    ];
+    git_bytes(root, &args).map(|out| parse_name_status(&out))
 }
 
 /// Lines added and removed by file between two checkpoints.
@@ -384,72 +455,343 @@ pub fn numstat_between(root: &Path, from: &str, to: &str) -> HashMap<PathBuf, (u
 
 /// A file as it was at a commit, or empty if it didn't exist.
 pub fn text_at(root: &Path, commit: &str, path: &Path) -> String {
-    let spec = format!("{commit}:./{}", path.display());
-    git(root, &["show", &spec]).unwrap_or_default()
+    git_on(root, &["show"], &[at(commit, path)]).map_or_else(String::new, text_of)
 }
 
 /// Puts the tree back as it was at a checkpoint, after checkpointing it as it is now, so
-/// the undo can itself be undone. Returns how many files changed.
+/// the undo can itself be undone. Returns how many files changed, or why none did: a line for
+/// each file in the way.
 pub fn restore(root: &Path, commit: &str) -> Result<usize, String> {
     taken_here(root, &[commit])?;
-    checkpoint(root, "Before undoing a turn").ok_or("Could not save the current state")?;
-    let changes = changed_since(root, commit);
+    let undo = Undo::new(root, "Before undoing a turn")?;
+    let changes = differing(root, commit, &undo.redo.commit).ok_or(NO_DIFF)?;
+    undo.same_rules(&[commit], &changes)?;
+    let saved = saved(root, commit)?;
+    // All of them are looked at, and what goes back is read, before any is written: with one
+    // refused, none is.
+    let look = |change: &Change| {
+        let name = change.path.display();
+        if !change.carried {
+            return Err(format!("{name}: {UNNAMEABLE}"));
+        }
+        let way = "put it aside, then undo again";
+        standing(root, &change.path).map_err(|why| format!("{why}: {way}"))?;
+        let said = |why: String| format!("{name}: {why}");
+        let was = undo.side(&saved, change, 'A').map_err(said)?;
+        let (seen, now) = undo.here(&change.path).map_err(said)?;
+        if now == was {
+            return Ok(None);
+        }
+        undo.may_go(&change.path, &seen, now.as_ref())
+            .map_err(|why| format!("{name}: {why}: {way}"))?;
+        Ok(Some((seen, was)))
+    };
+    let (mut ready, mut refused) = (Vec::new(), Vec::new());
     for change in &changes {
-        let target = root.join(&change.path);
-        let spec = format!("{commit}:./{}", change.path.display());
-        let shown = Command::new("git")
-            .arg("-C")
-            .arg(root)
-            .args(["show", &spec])
-            .output()
-            .map_err(|e| e.to_string())?;
-        if shown.status.success() {
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            fs::write(&target, shown.stdout).map_err(|e| e.to_string())?;
-        } else {
-            fs::remove_file(&target).map_err(|e| e.to_string())?;
+        match look(change) {
+            Ok(Some((seen, was))) => ready.push((change, seen, was)),
+            Ok(None) => {}
+            Err(why) => refused.push(why),
         }
     }
-    Ok(changes.len())
+    if !refused.is_empty() {
+        return Err(refused.join("\n"));
+    }
+    for (done, (change, seen, was)) in ready.iter().enumerate() {
+        undo.put_back(&change.path, seen, was).map_err(|e| {
+            let before = match done {
+                0 => String::new(),
+                1 => "; 1 file was put back before it".into(),
+                n => format!("; {n} files were put back before it"),
+            };
+            format!("{}: {e}{before}", change.path.display())
+        })?;
+    }
+    Ok(ready.len())
 }
 
-/// What undoing one turn did: how many files it put back, and those it left as they are,
-/// because what came after changed the same lines.
+/// What's said where git can't compare two points.
+const NO_DIFF: &str = "Git can't say what changed, so nothing was";
+
+/// A file an undo left as it is, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Left {
+    pub path: PathBuf,
+    pub why: String,
+}
+
+/// What undoing one turn did: how many files it put back, and those it left as they are.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TurnUndone {
     pub files: usize,
-    pub left: Vec<PathBuf>,
+    pub left: Vec<Left>,
 }
 
-/// A file's bytes at a commit, or None where it didn't exist.
-fn bytes_at(root: &Path, commit: &str, path: &Path) -> Result<Option<Vec<u8>>, String> {
-    let spec = format!("{commit}:./{}", path.display());
-    let shown = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["show", &spec])
-        .output()
-        .map_err(|e| e.to_string())?;
-    Ok(shown.status.success().then_some(shown.stdout))
+/// A file in a checkpoint or on disk, a link by what it leads to. Whether it can be run is part
+/// of it where git records that, and is never so where it doesn't.
+#[derive(PartialEq, Eq)]
+enum Side {
+    File(Vec<u8>, bool),
+    Link(Vec<u8>),
 }
 
-/// `ours` with what `base` to `theirs` did put on it, as git's three-way file merge does, or
-/// None where the two change the same lines.
-fn merged(ours: &[u8], base: &[u8], theirs: &[u8]) -> Option<Vec<u8>> {
-    let dir = scratch()?;
+/// What a checkpoint holds, each with its mode.
+fn saved(root: &Path, commit: &str) -> Result<Held, String> {
+    held(root, &["ls-tree", "-r", "-z", commit])
+}
+
+/// An undo under way: the point it can be taken back to, and what that point holds.
+struct Undo<'a> {
+    root: &'a Path,
+    redo: Turn,
+    holds: Held,
+    /// This folder from the repository's top.
+    top: PathBuf,
+    /// Whether git records if a file can be run here.
+    runs: bool,
+}
+
+impl<'a> Undo<'a> {
+    fn new(root: &'a Path, label: &str) -> Result<Self, String> {
+        let redo = checkpoint(root, label).ok_or("Could not save the current state")?;
+        let recorded = git(root, &["config", "--type=bool", "--get", "core.filemode"]);
+        Ok(Self {
+            root,
+            holds: saved(root, &redo.commit)?,
+            redo,
+            top: from_top(root, Path::new("")).ok_or("Git can't say where this folder is")?,
+            runs: cfg!(unix) && recorded.is_none_or(|said| said.trim() != "false"),
+        })
+    }
+
+    /// Refuses where a `.gitattributes` on the way to a file in `changes` isn't the same in each
+    /// of `points`, in the point to redo and on disk. A point holds a file in git's form, and
+    /// only the rules of its time say how it stood: by others its line endings come out wrong, or
+    /// what a filter left of a document takes its place (codex-review). It's asked once, before
+    /// anything is written, so no undo goes by rules it changed itself.
+    fn same_rules(&self, points: &[&str], changes: &[Change]) -> Result<(), String> {
+        let files: BTreeSet<PathBuf> = (changes.iter())
+            .flat_map(|change| {
+                let file = self.top.join(&change.path);
+                let above: Vec<_> = file.ancestors().skip(1).map(Path::to_path_buf).collect();
+                above
+            })
+            .map(|folder| folder.join(".gitattributes"))
+            .collect();
+        let whole = |commit: &str| {
+            let args = ["ls-tree", "-r", "-z", "--full-tree", commit];
+            held(self.root, &args)
+        };
+        let redo = whole(&self.redo.commit)?;
+        let points = (points.iter())
+            .map(|commit| whole(commit))
+            .collect::<Result<Vec<_>, _>>()?;
+        let top = path_said(self.root, &["rev-parse", "--show-toplevel"])
+            .ok_or("Git can't say where this folder is")?;
+        for file in files {
+            let kept = redo.get(&file);
+            let same = points.iter().all(|point| point.get(&file) == kept)
+                && self.stands_as(&top, &file, kept.map(String::as_str));
+            if !same {
+                return Err(format!(
+                    "{} isn't what it was then, and it says how git writes files; use git",
+                    file.display()
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether a file on disk, named from the top, is what a point has under `meta`.
+    fn stands_as(&self, top: &Path, file: &Path, meta: Option<&str>) -> bool {
+        let found = match fs::symlink_metadata(top.join(file)) {
+            Err(e) => {
+                let gone = matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory);
+                return gone && meta.is_none();
+            }
+            Ok(found) => found,
+        };
+        let Some(meta) = meta.filter(|_| found.is_file()) else {
+            return false;
+        };
+        let now = git_on(top, &["hash-object", "--"], &[file.into()]).map(text_of);
+        now.is_some_and(|now| meta.split(' ').nth(2) == Some(now.trim()))
+    }
+
+    /// A file as `saved` has it, or None where `change` says it wasn't there, as `gone` stands
+    /// for: 'A' in the earlier of the two it's between, 'D' in the later. Git failing to give one
+    /// is never taken for there being none, which would have the person's file removed.
+    fn side(&self, saved: &Held, change: &Change, gone: char) -> Result<Option<Side>, String> {
+        match saved.get(&change.path) {
+            Some(meta) => self.held_as(&change.path, meta).map(Some),
+            None if change.status == gone => Ok(None),
+            None => Err("git can't say what it was".into()),
+        }
+    }
+
+    /// What a checkpoint holds of a file under `meta`, its mode and object: as a checkout would
+    /// write it out, with its line endings and encoding. One a filter changes is refused: what's
+    /// kept of it isn't the file, and no filter is run here.
+    fn held_as(&self, path: &Path, meta: &str) -> Result<Side, String> {
+        let mut meta = meta.split(' ');
+        let (mode, blob) = (meta.next(), meta.nth(1).unwrap_or_default());
+        const NO_TEXT: &str = "git can't give its text as it was";
+        match mode {
+            Some(mode @ ("100644" | "100755")) => {
+                match attributes(self.root, path, false) {
+                    Some([None, ..]) => {}
+                    Some([Some(name), ..]) => {
+                        return Err(format!(
+                            "git filters it ({name}), so the point to redo doesn't hold the file itself"
+                        ));
+                    }
+                    None => return Err("git can't say whether it filters it".into()),
+                }
+                // Attributes go by the name from the top.
+                let mut named = OsString::from("--path=");
+                named.push(self.top.join(path));
+                let args = ["cat-file", "--filters"];
+                let text = git_on(self.root, &args, &[named, blob.into()]).ok_or(NO_TEXT)?;
+                Ok(Side::File(text, self.runs && mode == "100755"))
+            }
+            Some("120000") => {
+                let to = git_bytes(self.root, &["cat-file", "blob", blob]);
+                Ok(Side::Link(to.ok_or(NO_TEXT)?))
+            }
+            _ => Err("it was no file".into()),
+        }
+    }
+
+    /// What stands at `path` now, as seen and by what it holds. A link is itself, never the file
+    /// it leads to.
+    fn here(&self, path: &Path) -> Result<(OnDisk, Option<Side>), String> {
+        let file = self.root.join(path);
+        if standing(self.root, path).is_err() {
+            let folder = fs::symlink_metadata(&file).is_ok_and(|at| at.is_dir());
+            return Err(if folder {
+                "a folder is in its place now".into()
+            } else {
+                "a folder above it isn't one now".into()
+            });
+        }
+        let unread = |e: std::io::Error| format!("it can't be read: {e}");
+        let seen = on_disk(&file).map_err(unread)?;
+        let side = match &seen {
+            OnDisk::Nothing => None,
+            OnDisk::Link(to) => Some(Side::Link(to.as_encoded_bytes().to_vec())),
+            OnDisk::File { mode, text } => {
+                let bytes = fs::read(&file).map_err(unread)?;
+                if Sha256::digest(&bytes)[..] != text[..] {
+                    return Err("it's being written now".into());
+                }
+                Some(Side::File(bytes, self.runs && mode & 0o100 != 0))
+            }
+        };
+        Ok((seen, side))
+    }
+
+    /// Whether what stands at `path` can be written over or taken away: only where the point to
+    /// redo holds just that, or it would be gone for good. A point leaves out what's large or
+    /// ignored, and git can keep a file in another form than it stands in (codex-review).
+    fn may_go(&self, path: &Path, seen: &OnDisk, now: Option<&Side>) -> Result<(), String> {
+        let Some(now) = now else {
+            return Ok(());
+        };
+        let held = (self.holds.get(path))
+            .ok_or("it isn't in the point to redo, being too large or ignored")?;
+        if self.held_as(path, held)? != *now {
+            return Err("the point to redo doesn't hold it as it stands".into());
+        }
+        let read_only = matches!(seen, OnDisk::File { .. })
+            && fs::symlink_metadata(self.root.join(path))
+                .map_err(|e| format!("it can't be read: {e}"))?
+                .permissions()
+                .readonly();
+        if read_only {
+            return Err("it's read-only".into());
+        }
+        Ok(())
+    }
+
+    /// Puts a file back in place of what was seen there, or takes that away, by its own name and
+    /// never through a link. Of the mode of a file that's there, only whether it can be run
+    /// changes, and only where git records that.
+    fn put_back(&self, path: &Path, seen: &OnDisk, was: &Option<Side>) -> Result<(), String> {
+        let put = match was {
+            None => take_away(self.root, path, seen),
+            Some(Side::File(text, runs)) => {
+                let mode = match seen {
+                    OnDisk::File { mode, .. } if cfg!(unix) => Some(self.mode(*mode, *runs)),
+                    _ => None,
+                };
+                let new = New::File(text.clone(), *runs, mode);
+                replace(self.root, path, &new, seen)
+            }
+            Some(Side::Link(to)) => {
+                let to = path_of(to).ok_or(UNNAMEABLE)?;
+                replace(self.root, path, &New::Link(to), seen)
+            }
+        };
+        put.map_err(|e| format!("it couldn't be written: {e}"))
+    }
+
+    /// The mode a file has, made to run or not. Whoever may read it may run it, as git does.
+    fn mode(&self, mode: u32, runs: bool) -> u32 {
+        let mode = mode & 0o7777;
+        match (self.runs, runs, mode & 0o100 != 0) {
+            (true, true, false) => mode | ((mode & 0o444) >> 2),
+            (true, false, true) => mode & !0o111,
+            _ => mode,
+        }
+    }
+
+    /// What to put back of one file a turn changed, from `then` to what it `was`, over what's
+    /// there `now`: all of it where nothing touched the file since, and else the turn's change
+    /// taken out of it, where the two don't overlap.
+    fn without(
+        &self,
+        now: &Option<Side>,
+        then: &Option<Side>,
+        was: Option<Side>,
+    ) -> Result<Option<Side>, String> {
+        if now == then {
+            return Ok(was);
+        }
+        match (now, then, &was) {
+            // A later change of whether it runs, alone or with others, would be lost.
+            (Some(Side::File(_, now)), Some(Side::File(_, then)), _) if now != then => {
+                Err("whether it can be run was changed since".into())
+            }
+            (Some(Side::File(now, _)), Some(Side::File(then, _)), Some(Side::File(was, runs))) => {
+                Ok(Some(Side::File(merged(now, then, was)?, *runs)))
+            }
+            (Some(Side::Link(_)), Some(Side::File(..)), _) => Err("it's a link now".into()),
+            (None, _, _) => Err("it was deleted since".into()),
+            _ => Err("it was changed since".into()),
+        }
+    }
+}
+
+/// `ours` with what `base` to `theirs` did put on it, as git's three-way file merge does, or why
+/// it can't be.
+fn merged(ours: &[u8], base: &[u8], theirs: &[u8]) -> Result<Vec<u8>, String> {
+    let failed = || "it was changed since, and git can't take the turn's change out".to_string();
+    let dir = scratch().ok_or_else(failed)?;
     let files = [("ours", ours), ("base", base), ("theirs", theirs)];
     for (name, bytes) in files {
-        fs::write(dir.path().join(name), bytes).ok()?;
+        fs::write(dir.path().join(name), bytes).map_err(|_| failed())?;
     }
     let output = Command::new("git")
         .current_dir(dir.path())
         .args(["merge-file", "-p", "--quiet", "ours", "base", "theirs"])
         .output()
-        .ok()?;
-    // The exit code is how many conflicts there were.
-    output.status.success().then_some(output.stdout)
+        .map_err(|_| failed())?;
+    match output.status.code() {
+        Some(0) => Ok(output.stdout),
+        // How many conflicts there were; above that, git failed, as on a file that's no text.
+        Some(1..=127) => Err("later work changed the same lines".into()),
+        _ => Err(failed()),
+    }
 }
 
 /// A folder of its own under the system's temporary one, for a merge's three files, which are
@@ -477,41 +819,40 @@ fn scratch() -> Option<tempfile::TempDir> {
 pub fn undo_turn(root: &Path, before: &str, after: Option<&str>) -> Result<TurnUndone, String> {
     let handed: Vec<&str> = [Some(before), after].into_iter().flatten().collect();
     taken_here(root, &handed)?;
-    let now =
-        checkpoint(root, "Before undoing a turn").ok_or("Could not save the current state")?;
-    let after = after.unwrap_or(&now.commit);
+    let undo = Undo::new(root, "Before undoing a turn")?;
+    let after = after.unwrap_or(&undo.redo.commit);
     let mut undone = TurnUndone::default();
-    for change in changed_between(root, before, after) {
-        let target = root.join(&change.path);
-        let was = bytes_at(root, before, &change.path)?;
-        let then = bytes_at(root, after, &change.path)?;
-        let here = fs::read(&target).ok();
-        let wanted = if here == then {
-            // Nothing touched it since the turn: as it was before.
-            Some(was)
-        } else {
-            // Changed since: the turn's change taken out of what's there, where the two
-            // don't overlap. A file made or removed on either side can't be merged.
-            match (&here, &then, &was) {
-                (Some(here), Some(then), Some(was)) => merged(here, then, was).map(Some),
-                _ => None,
+    let (saved_before, saved_after) = (saved(root, before)?, saved(root, after)?);
+    let changes = differing(root, before, after).ok_or(NO_DIFF)?;
+    undo.same_rules(&[before, after], &changes)?;
+    // What each goes back to is made out before any is written.
+    let ready: Vec<_> = (changes.iter())
+        .map(|change| {
+            if !change.carried {
+                return Err(UNNAMEABLE.to_string());
             }
-        };
-        match wanted {
-            Some(Some(bytes)) => {
-                if let Some(parent) = target.parent() {
-                    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-                }
-                fs::write(&target, bytes).map_err(|e| e.to_string())?;
-                undone.files += 1;
+            let was = undo.side(&saved_before, change, 'A')?;
+            let then = undo.side(&saved_after, change, 'D')?;
+            let (seen, now) = undo.here(&change.path)?;
+            // Gone back already, by the person or another undo: there's nothing to do.
+            if now == was {
+                return Ok(None);
             }
-            Some(None) => {
-                if target.exists() {
-                    fs::remove_file(&target).map_err(|e| e.to_string())?;
-                }
-                undone.files += 1;
-            }
-            None => undone.left.push(change.path.clone()),
+            undo.may_go(&change.path, &seen, now.as_ref())?;
+            Ok(Some((seen, undo.without(&now, &then, was)?)))
+        })
+        .collect();
+    for (change, ready) in changes.into_iter().zip(ready) {
+        let put = ready.and_then(|ready| match ready {
+            Some((seen, wanted)) => undo.put_back(&change.path, &seen, &wanted).map(|()| 1),
+            None => Ok(0),
+        });
+        match put {
+            Ok(files) => undone.files += files,
+            Err(why) => undone.left.push(Left {
+                path: change.path,
+                why,
+            }),
         }
     }
     Ok(undone)
@@ -991,7 +1332,7 @@ mod tests {
         for at in planted {
             let _ = fs::remove_file(at);
         }
-        assert_eq!(put.as_deref(), Some(&b"a\nb\n"[..]));
+        assert_eq!(put.as_deref(), Ok(&b"a\nb\n"[..]));
         let taken = fs::read_dir(elsewhere.path()).unwrap().count();
         assert_eq!(taken, 0, "written through a link");
         let made = scratch().unwrap();
@@ -1036,7 +1377,9 @@ mod tests {
 
         let undone = undo_turn(root, &first.commit, Some(&second.commit)).unwrap();
         assert_eq!(undone.files, 2, "{undone:?}");
-        assert_eq!(undone.left, [PathBuf::from("c.txt")]);
+        let left: Vec<_> = undone.left.iter().map(|l| (&*l.path, &*l.why)).collect();
+        let why = "later work changed the same lines";
+        assert_eq!(left, [(Path::new("c.txt"), why)]);
         assert_eq!(
             fs::read_to_string(root.join("a.txt")).unwrap(),
             lines(&["1", "2", "3", "4", "5", "6", "7", "eight"]),
@@ -1164,10 +1507,22 @@ mod tests {
             let root = dir.path();
             git(root, &["init", "-q"]).unwrap();
             fs::create_dir(root.join("sub")).unwrap();
-            fs::write(root.join("notes.txt"), "there before\n").unwrap();
-            fs::write(root.join("sub/deep.txt"), "there too\n").unwrap();
+            // The first name git lists, with a space before it, was read without the space, so
+            // it wasn't in the first point, and undoing the turn took it away (codex-review).
+            let mut there = vec![" notes.txt", "notes.txt", "sub/deep.txt"];
+            for name in ["last ", "tab\tin.txt", "line\nbreak", "page[1].txt"] {
+                // Windows has no such names.
+                if fs::write(root.join(name), "").is_ok() && root.join(name).is_file() {
+                    there.push(name);
+                }
+            }
+            for name in &there {
+                fs::write(root.join(name), format!("{name}, before\n")).unwrap();
+            }
             let turn = checkpoint(root, "First").unwrap();
-            fs::write(root.join("made.txt"), "by the turn\n").unwrap();
+            for name in [" a.txt", "made.txt", "page1.txt"] {
+                fs::write(root.join(name), "by the turn\n").unwrap();
+            }
             fs::write(root.join("sub/deep.txt"), "changed\n").unwrap();
             if whole {
                 restore(root, &turn.commit).unwrap();
@@ -1175,10 +1530,56 @@ mod tests {
                 undo_turn(root, &turn.commit, None).unwrap();
             }
             let read = |name: &str| fs::read_to_string(root.join(name)).ok();
-            assert_eq!(read("notes.txt").as_deref(), Some("there before\n"));
-            assert_eq!(read("sub/deep.txt").as_deref(), Some("there too\n"));
-            assert_eq!(read("made.txt"), None);
+            for name in there {
+                assert_eq!(read(name), Some(format!("{name}, before\n")), "{name:?}");
+            }
+            for name in [" a.txt", "made.txt", "page1.txt"] {
+                assert_eq!(read(name), None);
+            }
             assert!(git(root, &["rev-parse", "--verify", "-q", "HEAD"]).is_none());
+        }
+    }
+
+    /// A new file git lists and Cellix can't look at isn't left out unsaid: no point is taken.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cant_be_looked_at_is_never_left_out_unsaid() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = repo();
+        let root = dir.path();
+        let sub = root.join("sub");
+        fs::create_dir(&sub).unwrap();
+        fs::write(sub.join("f.txt"), "there\n").unwrap();
+        let open = |mode| fs::set_permissions(&sub, fs::Permissions::from_mode(mode)).unwrap();
+        // Its names can be read, and nothing of the files.
+        open(0o444);
+        let listed = git(root, &["ls-files", "-o", "--exclude-standard", "."]);
+        let taken = checkpoint(root, "Closed");
+        open(0o755);
+        assert_eq!(listed.as_deref(), Some("sub/f.txt\n"));
+        assert_eq!(taken, None);
+        let turn = checkpoint(root, "Open").unwrap();
+        assert_eq!(
+            text_at(root, &turn.commit, Path::new("sub/f.txt")),
+            "there\n"
+        );
+    }
+
+    /// The git dir's own name is kept to the byte too, a space at its end with it.
+    #[test]
+    fn a_git_dir_whose_name_ends_in_a_space_has_checkpoints() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("work");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("f.txt"), "was\n").unwrap();
+        let own = dir.path().join("own ");
+        let at = format!("--separate-git-dir={}", own.display());
+        git(&root, &["init", "-q", &at]).unwrap();
+        let turn = checkpoint(&root, "First").unwrap();
+        assert_eq!(text_at(&root, &turn.commit, Path::new("f.txt")), "was\n");
+        if own.join("HEAD").is_file() && !cfg!(windows) {
+            assert!(own.join("cellix-index").is_file());
+            assert!(!dir.path().join("own").exists());
         }
     }
 
