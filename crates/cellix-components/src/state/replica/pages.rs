@@ -35,12 +35,31 @@ impl Diff {
         self.colours.get(&id)
     }
 
+    fn held(&self) -> std::collections::HashSet<RowId> {
+        (self.rows.held())
+            .filter_map(|index| self.rows.row(index).map(|(id, _)| *id))
+            .collect()
+    }
+
     /// Lets go of colours of rows no longer held.
     fn prune(&mut self) {
-        let held: std::collections::HashSet<RowId> = (self.rows.held())
-            .filter_map(|index| self.rows.row(index).map(|(id, _)| *id))
-            .collect();
+        let held = self.held();
         self.colours.retain(|id, _| held.contains(id));
+    }
+
+    /// Takes the colours of the rows held, old side's and new side's: one scrolled away since
+    /// they were sent has none here.
+    fn colour(&mut self, rows: Vec<(RowId, Vec<Run>, Vec<Run>)>) -> Took {
+        let held = self.held();
+        let mut took = Took::Passed;
+        for (row, old, new) in rows {
+            let now = (old, new);
+            if held.contains(&row) && self.colours.get(&row) != Some(&now) {
+                self.colours.insert(row, now);
+                took = Took::Changed;
+            }
+        }
+        took
     }
 }
 
@@ -162,13 +181,10 @@ pub(super) fn change(
             took
         }
         Change::DiffColours { revision, rows, .. } => {
-            if revision != diff.rows.revision() {
-                Took::Passed
+            if revision == diff.rows.revision() {
+                diff.colour(rows)
             } else {
-                for (row, old, new) in rows {
-                    diff.colours.insert(row, (old, new));
-                }
-                Took::Changed
+                Took::Passed
             }
         }
         _ => Took::Passed,

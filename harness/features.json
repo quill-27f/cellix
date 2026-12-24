@@ -20886,6 +20886,13 @@
     "passes": true
   },
   {
+    "id": "review-colours-row-gone",
+    "milestone": 17,
+    "title": "Colours of a diff's row scrolled away since change nothing (#134)",
+    "test": "colours_of_a_row_scrolled_away_change_nothing",
+    "passes": true
+  },
+  {
     "id": "review-refused-0-41",
     "milestone": 17,
     "title": "A Cellix 0.41 window, at wire 1.46, has no Review opened for it (#134)",

@@ -248,6 +248,42 @@ fn a_page_is_said_to_change_only_when_it_did() {
     assert_eq!(replica.diff(PAGE).unwrap().head.title, "since a turn");
 }
 
+/// Colours sent before the server heard that their row was scrolled away change nothing here,
+/// and nor do those a row has already.
+#[test]
+fn colours_of_a_row_scrolled_away_change_nothing() {
+    let mut replica = offered(6);
+    let first = replica.watch_diff(PAGE, vec![Lines::new(0, 2)]).unwrap();
+    replica
+        .delta(delta(2, vec![rows(1, first.generation, 0, 2)]))
+        .unwrap();
+    let next = replica.watch_diff(PAGE, vec![Lines::new(4, 6)]).unwrap();
+    replica
+        .delta(delta(3, vec![rows(1, next.generation, 4, 6)]))
+        .unwrap();
+    assert!(shown(&replica)[0].is_none() && shown(&replica)[4].is_some());
+    let colours = |row: u64| Change::DiffColours {
+        id: PAGE,
+        revision: 1,
+        rows: vec![(
+            row,
+            Vec::new(),
+            vec![Run {
+                start: 0,
+                end: 4,
+                token: Token::Keyword,
+            }],
+        )],
+    };
+    let mut pages = |base, row| {
+        let applied = replica.delta(delta(base, vec![colours(row)])).unwrap();
+        applied.unwrap().pages
+    };
+    assert!(pages(4, 100).is_empty(), "of a row that went");
+    assert_eq!(pages(5, 104), [PAGE]);
+    assert!(pages(6, 104).is_empty(), "as they were");
+}
+
 #[test]
 fn a_page_gone_or_left_out_of_a_whole_snapshot_is_let_go() {
     let mut replica = offered(2);
