@@ -9,7 +9,7 @@ mod workspace;
 pub use buffer::{Buffer, ChangedOnDisk, History, OnDisk, content_hash};
 pub use ropey::Rope;
 pub use selection::{Motion, Selection, Selections, is_word};
-pub use workspace::{Entry, Match, Workspace, walk_files};
+pub use workspace::{Entry, Match, Replaced, Workspace, one_file, walk_files};
 
 /// The extensions of files a frame's editor opens as a page (`rendered::Dialect::of` reads no
 /// other): prose and tables, where brackets and quotes are typed as themselves.

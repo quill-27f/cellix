@@ -920,6 +920,7 @@ dependencies = [
  "ignore",
  "regex",
  "ropey",
+ "same-file",
  "serde",
  "serde_json",
  "tempfile",

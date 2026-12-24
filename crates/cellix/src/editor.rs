@@ -4155,6 +4155,8 @@ impl Editor {
         if self.buffer.incomplete() {
             return Err(io::Error::other("The file hasn't finished loading"));
         }
+        // Before any edit: a file that's never written isn't left with unsaved ones.
+        self.buffer.writable()?;
         if self.notebook.is_none() {
             let edits = self.rules.edits(&self.buffer.text());
             self.buffer.edit_ranges(&mut self.selections, &edits);
@@ -5022,6 +5024,9 @@ impl Editor {
     /// what the table now needs; what's returned is what it needs that this file can't load,
     /// having no preamble of its own.
     pub fn edit_cells(&mut self, edit: CellEdit) -> Option<Vec<Package>> {
+        if self.buffer.read_only {
+            return None;
+        }
         let block = self.cell_block()?;
         let (first, last, ..) = self.table_at_caret()?;
         let rope = self.buffer.rope();

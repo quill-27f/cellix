@@ -245,6 +245,12 @@ impl App {
                 line,
                 limit,
             } => {
+                if let Some(why) = self.acp_not_text(&path) {
+                    if let Some(tab) = self.dock.sessions[index].acp.as_mut() {
+                        tab.acp.session.reply(id, Err(why));
+                    }
+                    return;
+                }
                 // The file is read once, before the agent is given anything: what it's given
                 // where the file isn't open, and what Cellix keeps of the disk either way, so a
                 // save after this is one it hasn't seen, and its write is refused.
@@ -278,7 +284,9 @@ impl App {
                     .acp
                     .as_ref()
                     .map_or(0, |t| t.acp.session.entries.len());
-                let refused = (self.acp_typed_since(index, &path))
+                let refused = (self.acp_not_text(&path))
+                    .or_else(|| self.acp_read_only(&path))
+                    .or_else(|| self.acp_typed_since(index, &path))
                     .or_else(|| self.acp_changed_since(index, &path));
                 if let Some(why) = refused {
                     if let Some(tab) = self.dock.sessions[index].acp.as_mut() {
@@ -316,6 +324,34 @@ impl App {
         if let Some(tab) = self.dock.sessions[index].acp.as_mut() {
             tab.acp.session.reply(reply.0, reply.1);
         }
+    }
+
+    /// Why no agent may read or write `path` as text: it's open here as something else, a PDF in
+    /// a tab or a PDF or picture in the side pane. The tab holds none of it, and an agent given
+    /// that as its text wrote the file back empty (#208).
+    fn acp_not_text(&self, path: &Path) -> Option<String> {
+        let shown = self.dock.pdf.as_ref();
+        let tab = (self.editors.iter())
+            .filter(|e| e.buffer.stands_in())
+            .filter_map(|e| e.buffer.path());
+        tab.chain(shown.map(|view| view.path.as_path()))
+            .any(|p| same_file(p, path) || cellix_core::one_file(p, path))
+            .then(|| format!("{} isn't text", self.acp_name(path)))
+    }
+
+    /// Why no agent may write `path`: the page open here is read only.
+    fn acp_read_only(&self, path: &Path) -> Option<String> {
+        (self.editors.iter())
+            .filter(|e| e.buffer.read_only)
+            .filter_map(|e| e.buffer.path())
+            .any(|p| same_file(p, path) || cellix_core::one_file(p, path))
+            .then(|| format!("{} is read only in Cellix", self.acp_name(path)))
+    }
+
+    /// `path` as an agent is told of it: from the project's root.
+    fn acp_name(&self, path: &Path) -> String {
+        let name = path.strip_prefix(self.workspace.root()).unwrap_or(path);
+        name.display().to_string()
     }
 
     /// Keeps `path` as the agent in tab `index` now knows it on disk.

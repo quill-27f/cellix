@@ -713,6 +713,7 @@ dependencies = [
  "ignore",
  "regex",
  "ropey",
+ "same-file",
  "serde",
  "unicode-width",
 ]

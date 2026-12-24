@@ -2052,6 +2052,21 @@ fn row_chars(grid: &Grid, rect: Rect, y: u16) -> (String, Vec<u16>) {
     (text, columns)
 }
 
+/// The extensions of files shown as a picture, never as text.
+const PICTURES: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
+
+/// Whether the file at `path` is one edited as text: not a PDF, by its name or how it starts,
+/// nor a picture nor one that isn't UTF-8. One that can't be read is left to its opening to say why.
+pub(crate) fn is_text(path: &Path) -> bool {
+    let extension = (path.extension()).map(|e| e.to_string_lossy().to_lowercase());
+    if extension.is_some_and(|e| e == "pdf" || PICTURES.contains(&e.as_str())) {
+        return false;
+    }
+    std::fs::read(path).map_or(true, |bytes| {
+        !bytes.starts_with(b"%PDF-") && std::str::from_utf8(&bytes).is_ok()
+    })
+}
+
 pub struct App {
     /// What this window has of its own: its size, pointer, gestures, overlay and the
     /// hand-offs to its client (`app/view.rs`). Shared state stays on `App`.
@@ -2096,6 +2111,9 @@ pub struct App {
     /// With `--wait`: comments on this file are appended to it on exit, so an agent that
     /// only reads the file back still gets them.
     pub wait_file: Option<PathBuf>,
+    /// Whether that file's tab held it as text that may be written, as it was opened. `run`
+    /// refuses a PDF, a picture or a binary file before this.
+    wait_writable: bool,
     pub settings: Settings,
     /// Set in Vim mode. Other key handling stays the same underneath it.
     vim: Option<Vim>,
@@ -2726,6 +2744,7 @@ impl App {
             machine: Machine::here(),
             comments: SharedComments::default(),
             wait_file: None,
+            wait_writable: true,
             vim,
             neovim,
             neovim_file: None,
@@ -3121,12 +3140,11 @@ impl App {
         path: &Path,
         read: impl FnOnce(bool) -> io::Result<Buffer>,
     ) -> io::Result<()> {
-        let picture = ["png", "jpg", "jpeg", "gif", "webp"];
         let extension = path.extension().and_then(|e| e.to_str());
         if extension.is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
             return self.open_pdf(path);
         }
-        if extension.is_some_and(|e| picture.contains(&e.to_lowercase().as_str())) {
+        if extension.is_some_and(|e| PICTURES.contains(&e.to_lowercase().as_str())) {
             self.show_pdf(path);
             return Ok(());
         }
@@ -3212,8 +3230,7 @@ impl App {
             self.fit_pdf_tabs();
             return Ok(());
         }
-        let mut buffer = Buffer::open_as(path, "")?;
-        buffer.read_only = true;
+        let buffer = Buffer::stand_in(path)?;
         let mut editor = Editor::new(buffer, self.view.measure.clone(), self.registry.clone());
         editor.rendered = false;
         editor.minimap_on = false;
@@ -5216,7 +5233,16 @@ impl App {
                     }
                     saved
                 });
-                json!({"success": matches!(saved, Some(Ok(()))), "filePath": path}).to_string()
+                let failed = match saved {
+                    Some(Ok(())) => None,
+                    Some(Err(why)) => Some(why.to_string()),
+                    None => Some("it isn't open in a tab of Cellix's".to_string()),
+                };
+                match failed {
+                    None => json!({"success": true, "filePath": path}),
+                    Some(why) => json!({"success": false, "filePath": path, "message": why}),
+                }
+                .to_string()
             }
             "close_tab" => {
                 self.withdraw_diff(Some(&text_arg("tab_name")));
@@ -19684,17 +19710,30 @@ impl App {
             .filter(|e| e.buffer.is_dirty())
             .filter_map(|e| e.buffer.path().map(Path::to_path_buf))
             .collect();
-        match self
-            .workspace
-            .replace_all(&query, &with, self.search.options, &dirty)
-        {
-            Ok(count) => {
+        let read_only: Vec<PathBuf> = (self.editors.iter())
+            .filter(|e| e.buffer.read_only)
+            .filter_map(|e| e.buffer.path().map(Path::to_path_buf))
+            .collect();
+        let options = self.search.options;
+        match (self.workspace).replace_all(&query, &with, options, &dirty, &read_only) {
+            Ok(done) => {
                 let skipped = if dirty.is_empty() {
                     String::new()
                 } else {
                     format!(", skipped {} with unsaved edits", dirty.len())
                 };
-                self.say(format!("Replaced in {count} files{skipped}"));
+                let pdfs = match done.pdfs {
+                    0 => String::new(),
+                    1 => ", left 1 PDF as it is".to_string(),
+                    n => format!(", left {n} PDFs as they are"),
+                };
+                let pages = match done.read_only {
+                    0 => String::new(),
+                    1 => ", left 1 read-only page as it is".to_string(),
+                    n => format!(", left {n} read-only pages as they are"),
+                };
+                let count = done.changed;
+                self.say(format!("Replaced in {count} files{skipped}{pdfs}{pages}"));
             }
             Err(e) => self.say(format!("Could not replace: {e}")),
         }
@@ -23288,6 +23327,20 @@ impl App {
         }
     }
 
+    /// Takes `path`, just opened, as the file another program waits on. Whether its comments may
+    /// go into it is settled now, so closing the tab later changes nothing.
+    pub fn wait_on(&mut self, path: PathBuf) {
+        self.wait_writable = (self.editors.iter())
+            .any(|e| e.buffer.path() == Some(path.as_path()) && e.buffer.writable().is_ok());
+        self.wait_file = Some(path);
+    }
+
+    /// Whether another program waits on a file its comments can't go into: `finish` then ends
+    /// with them as its error, to say once the terminal is the person's again.
+    pub fn waits_on_a_page(&self) -> bool {
+        self.wait_file.is_some() && !self.wait_writable
+    }
+
     /// Writes comments into the `--wait` file. Called once, as the app exits. Says why the
     /// tabs and unsaved edits couldn't be kept, where they couldn't.
     pub fn finish(&self) -> io::Result<()> {
@@ -23307,6 +23360,15 @@ impl App {
         );
         if comments.is_empty() {
             return Ok(());
+        }
+        if !self.wait_writable {
+            let lines: String = (comments.iter())
+                .map(|c| format!("\n- Line {}: {}", c.line, c.text))
+                .collect();
+            return Err(io::Error::other(format!(
+                "{} isn't text to write into, so its comments are here:{lines}",
+                file_name_of(path)
+            )));
         }
         let text = std::fs::read_to_string(path)?;
         std::fs::write(path, append_comments(&text, &comments))
@@ -26390,6 +26452,10 @@ impl App {
         let Some(editor) = self.editor_mut() else {
             return;
         };
+        if editor.buffer.read_only {
+            self.say("This page is read only here");
+            return;
+        }
         let Some(block) = editor.cell_block() else {
             return;
         };
@@ -38173,6 +38239,75 @@ mod tests {
         assert_eq!(
             fs::read_to_string(plan).unwrap(),
             "# Plan\nstep one\n\n## Review comments\n\n- Line 2: split this step\n"
+        );
+    }
+
+    /// A page that isn't text to write, were it ever waited on for another program, keeps its
+    /// bytes though its tab is closed, and the comments made on it come back in the error the run
+    /// ends with, a line each (#208).
+    #[test]
+    fn a_waited_file_that_isnt_text_to_write_is_never_written() {
+        for name in ["words.pdf", "page.md"] {
+            for close in [false, true] {
+                let (dir, mut app) = project();
+                let path = dir.path().join(name);
+                fs::write(&path, "%PDF-1.4 all of it text\n").unwrap();
+                app.open(&path).unwrap();
+                let at = app.active();
+                app.editors[at].buffer.read_only = true;
+                app.wait_on(path.clone());
+                app.run(Command::AddComment);
+                typed(&mut app, "split this step");
+                enter(&mut app);
+                if close {
+                    app.run(Command::CloseTab);
+                }
+                let why = app.finish().unwrap_err().to_string();
+                assert!(why.contains(name), "{why}");
+                assert!(why.contains("\n- Line 1: split this step"), "{why}");
+                assert_eq!(
+                    fs::read_to_string(&path).unwrap(),
+                    "%PDF-1.4 all of it text\n"
+                );
+            }
+        }
+    }
+
+    /// Replace All leaves PDFs as they are, by their name in any case or by how they start, and
+    /// a page open read only, and says how many it left and why. A PDF whose bytes are all text
+    /// was rewritten, which breaks the places it keeps of its own parts (#208).
+    #[test]
+    fn replace_all_leaves_pdfs_and_read_only_pages() {
+        let (dir, mut app) = project();
+        let left = [
+            ("words.pdf", "%PDF-1.4 old words"),
+            ("LOUD.PDF", "old words"),
+            ("unnamed", "%PDF-1.4 old words"),
+            ("page.md", "old words"),
+        ];
+        for (name, text) in left {
+            fs::write(dir.path().join(name), text).unwrap();
+        }
+        fs::write(dir.path().join("a.txt"), "old\n").unwrap();
+        // The read-only page's file by another name is that page still.
+        fs::hard_link(dir.path().join("page.md"), dir.path().join("same.md")).unwrap();
+        app.open(&dir.path().join("words.pdf")).unwrap();
+        app.open(&dir.path().join("page.md")).unwrap();
+        let at = app.active();
+        app.editors[at].buffer.read_only = true;
+        search_for(&mut app, "old");
+        app.handle(Event::Key(KeyEvent::plain(Key::Tab)));
+        typed(&mut app, "newer");
+        enter(&mut app);
+        for (name, text) in left {
+            let now = fs::read_to_string(dir.path().join(name)).unwrap();
+            assert_eq!(now, text, "{name}");
+        }
+        let changed = fs::read_to_string(dir.path().join("a.txt")).unwrap();
+        assert_eq!(changed, "newer\n");
+        assert_eq!(
+            *app.message.borrow(),
+            "Replaced in 1 files, left 3 PDFs as they are, left 2 read-only pages as they are"
         );
     }
 
@@ -50110,6 +50245,56 @@ chmod +x terminal-browser"#,
         assert!(said.contains("\"success\":false"), "{said}");
         assert_eq!(fs::read_to_string(&path).unwrap(), "theirs\n");
         assert!(app.editors[app.active()].conflict);
+    }
+
+    /// An IDE agent's saveDocument never writes a file whose tab doesn't hold it as text to
+    /// save, and says why: a PDF, a picture, a binary file, one still loading, one read only.
+    /// A PDF was left empty, and the agent told it was saved (#208).
+    #[test]
+    fn an_ide_save_leaves_a_file_its_tab_holds_no_text_of() {
+        let (dir, mut app) = project();
+        fs::write(
+            dir.path().join(".editorconfig"),
+            "[*]\ntrim_trailing_whitespace = true\ninsert_final_newline = true\n",
+        )
+        .unwrap();
+        let files: [(&str, &[u8]); 6] = [
+            ("scan.pdf", b"%PDF-1.7\n\xff\xfe\x00 pages"),
+            ("words.PDF", b"%PDF-1.4 all of it text  "),
+            ("picture.png", b"\x89PNG\r\n\x1a\n\xff"),
+            ("data.bin", b"\xff\xfe\x00\x01"),
+            ("loading.txt", b"the first part  "),
+            ("shown.txt", b"read only  "),
+        ];
+        for (name, bytes) in files {
+            let path = dir.path().join(name);
+            fs::write(&path, bytes).unwrap();
+            let was = fs::metadata(&path).unwrap();
+            let opened = app.open(&path);
+            assert_eq!(opened.is_err(), name == "data.bin", "{name}");
+            let active = app.active();
+            if let Some(editor) = app.editors.get_mut(active) {
+                match name {
+                    "loading.txt" => editor.buffer.hold_tail_for_test(),
+                    "shown.txt" => editor.buffer.read_only = true,
+                    _ => {}
+                }
+            }
+            let (call, answer) = ide("saveDocument", json!({ "filePath": path }));
+            app.ide_call(call);
+            let said = answer.recv().unwrap().join("");
+            assert_eq!(fs::read(&path).unwrap(), bytes, "{name}");
+            let said: Value = serde_json::from_str(&said).unwrap();
+            assert_eq!(said["success"], json!(false), "{name}");
+            assert!(!said["message"].as_str().unwrap().is_empty(), "{name}");
+            let now = fs::metadata(&path).unwrap();
+            assert_eq!(now.modified().unwrap(), was.modified().unwrap(), "{name}");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                assert_eq!(now.ino(), was.ino(), "{name}");
+            }
+        }
     }
 
     /// No writer goes round Save's check: the file a save is checked against moves only on a

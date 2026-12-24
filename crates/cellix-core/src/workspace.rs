@@ -43,6 +43,32 @@ pub struct Workspace {
     expanded: BTreeSet<PathBuf>,
 }
 
+/// Whether two paths lead to one file now, by the file itself: a hard link's name differs, and
+/// its path however it's written out, but a write to it is a write to the other.
+pub fn one_file(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let id = |path: &Path| fs::metadata(path).map(|m| (m.dev(), m.ino()));
+        matches!((id(a), id(b)), (Ok(a), Ok(b)) if a == b)
+    }
+    #[cfg(not(unix))]
+    {
+        same_file::is_same_file(a, b).unwrap_or(false)
+    }
+}
+
+/// What a Replace All did: files changed, and files holding the words that it left.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Replaced {
+    pub changed: usize,
+    pub pdfs: usize,
+    pub read_only: usize,
+}
+
 impl Workspace {
     pub fn new(root: PathBuf) -> Self {
         Self {
@@ -202,17 +228,20 @@ impl Workspace {
         found
     }
 
-    /// Replaces `query` in every file except `skip`, and returns how many changed.
+    /// Replaces `query` in every file except `skip`, and says how many changed. A PDF, by its
+    /// name or by how it starts, is left: it keeps the places of its own parts, which other
+    /// words would move. So is a page in `read_only`.
     pub fn replace_all(
         &self,
         query: &str,
         with: &str,
         options: Options,
         skip: &[PathBuf],
-    ) -> io::Result<usize> {
-        let mut changed = 0;
+        read_only: &[PathBuf],
+    ) -> io::Result<Replaced> {
+        let mut done = Replaced::default();
         let Ok(matcher) = options.matcher(query) else {
-            return Ok(changed);
+            return Ok(done);
         };
         for path in self.files() {
             if skip.contains(&path) {
@@ -221,12 +250,22 @@ impl Workspace {
             let Ok(text) = fs::read_to_string(&path) else {
                 continue;
             };
-            if matcher.is_match(&text) {
+            if !matcher.is_match(&text) {
+                continue;
+            }
+            let named = path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+            if named || text.starts_with("%PDF-") {
+                done.pdfs += 1;
+            } else if read_only.iter().any(|page| one_file(page, &path)) {
+                done.read_only += 1;
+            } else {
                 fs::write(&path, options.replace_all(&matcher, &text, with))?;
-                changed += 1;
+                done.changed += 1;
             }
         }
-        Ok(changed)
+        Ok(done)
     }
 
     pub fn create_file(&self, path: &Path) -> io::Result<()> {
@@ -412,7 +451,8 @@ mod tests {
             ..Options::default()
         };
         assert_eq!(workspace.search("foo", whole).len(), 1);
-        workspace.replace_all("foo", "bar", whole, &[]).unwrap();
+        let done = workspace.replace_all("foo", "bar", whole, &[], &[]);
+        assert_eq!(done.unwrap().changed, 1);
         let text = fs::read_to_string(dir.path().join("a.txt")).unwrap();
         assert_eq!(text, "bar Foo food\n");
     }

@@ -20345,5 +20345,68 @@
     "title": "Git's answer on a file's attributes counts only for the path asked (#134)",
     "test": "gits_attributes_are_read_only_for_the_path_asked",
     "passes": true
+  },
+  {
+    "id": "ide-save-no-text",
+    "milestone": 17,
+    "title": "An IDE save leaves a file its tab holds no text of (#208)",
+    "test": "an_ide_save_leaves_a_file_its_tab_holds_no_text_of",
+    "passes": true
+  },
+  {
+    "id": "no-save-writes-pdf",
+    "milestone": 17,
+    "title": "No save of any kind writes a PDF (#208)",
+    "test": "no_save_of_any_kind_writes_a_pdf",
+    "passes": true
+  },
+  {
+    "id": "acp-not-text",
+    "milestone": 17,
+    "title": "An ACP agent never reads or writes a PDF or picture open here as text (#208)",
+    "test": "an_acp_agent_never_reads_or_writes_a_file_shown_as_something_other_than_text",
+    "passes": true
+  },
+  {
+    "id": "acp-read-only-page",
+    "milestone": 17,
+    "title": "An ACP agent reads a read-only page and never writes it (#208)",
+    "test": "an_acp_agent_reads_a_read_only_page_and_never_writes_it",
+    "passes": true
+  },
+  {
+    "id": "wait-refuses-not-text",
+    "milestone": 17,
+    "title": "--wait refuses a file that isn't text before opening any (#208)",
+    "test": "wait_refuses_a_file_that_isnt_text",
+    "passes": true
+  },
+  {
+    "id": "wait-text-only",
+    "milestone": 17,
+    "title": "A --wait file that isn't text to write is never written (#208)",
+    "test": "a_waited_file_that_isnt_text_to_write_is_never_written",
+    "passes": true
+  },
+  {
+    "id": "wait-page-said",
+    "milestone": 17,
+    "title": "A --wait read-only page's comments are said as Cellix ends (#208)",
+    "test": "a_waited_read_only_pages_comments_are_said_as_cellix_ends",
+    "passes": true
+  },
+  {
+    "id": "replace-all-pdf",
+    "milestone": 17,
+    "title": "Replace All leaves PDFs and read-only pages (#208)",
+    "test": "replace_all_leaves_pdfs_and_read_only_pages",
+    "passes": true
+  },
+  {
+    "id": "read-only-cells",
+    "milestone": 17,
+    "title": "A read-only page's cells take no colours (#208)",
+    "test": "a_read_only_pages_cells_take_no_colours",
+    "passes": true
   }
 ]

@@ -332,6 +332,88 @@ fn an_acp_agent_writes_a_crlf_file_twice_in_a_row() {
     );
 }
 
+/// A file open here as something other than text is never handed to an agent as empty text, nor
+/// written over by what it makes of that: a PDF whose bytes aren't text, one whose bytes all are,
+/// one reached by another name, a link to it or the same file's, and a picture. Each request is answered with why, through the
+/// protocol's own messages, and the file keeps its bytes (#208).
+#[test]
+#[cfg(unix)]
+fn an_acp_agent_never_reads_or_writes_a_file_shown_as_something_other_than_text() {
+    let files: [(&str, &str, &[u8]); 6] = [
+        ("scan.pdf", "scan.pdf", b"%PDF-1.7\n\xff\xfe\x00 pages"),
+        ("words.PDF", "words.PDF", b"%PDF-1.4 all of it text\n"),
+        ("held.pdf", "link.pdf", b"%PDF-1.4 all of it text\n"),
+        ("held.pdf", "hard.pdf", b"%PDF-1.4 all of it text\n"),
+        ("held.pdf", "hard.pdf", b"%PDF-1.7\n\xff\xfe\x00 pages"),
+        ("shot.png", "shot.png", b"\x89PNG\r\n\x1a\n\xff"),
+    ];
+    for (name, asked, bytes) in files {
+        let (dir, mut app) = project();
+        let path = dir.path().join(name);
+        fs::write(&path, bytes).unwrap();
+        match asked {
+            "link.pdf" => std::os::unix::fs::symlink(&path, dir.path().join(asked)).unwrap(),
+            "hard.pdf" => fs::hard_link(&path, dir.path().join(asked)).unwrap(),
+            _ => {}
+        }
+        app.open(&path).unwrap();
+        let said = edit_by_agent(&mut app, asked);
+        assert_eq!(fs::read(&path).unwrap(), bytes, "{name}");
+        assert!(
+            said.contains(&format!("read refused: {asked} isn't text")),
+            "{said}"
+        );
+        assert!(
+            said.contains(&format!("write refused: {asked} isn't text")),
+            "{said}"
+        );
+        assert!(!task_log(dir.path()).contains(asked), "no change is noted");
+    }
+}
+
+/// A page open read only can be read by an agent and not written, with why (#208).
+#[test]
+#[cfg(unix)]
+fn an_acp_agent_reads_a_read_only_page_and_never_writes_it() {
+    for asked in ["notes.txt", "hard.txt"] {
+        let (dir, mut app) = project();
+        let notes = dir.path().join("notes.txt");
+        fs::hard_link(&notes, dir.path().join("hard.txt")).unwrap();
+        app.open(&notes).unwrap();
+        let at = app.active();
+        app.editors[at].buffer.read_only = true;
+        let said = edit_by_agent(&mut app, asked);
+        assert_eq!(fs::read_to_string(&notes).unwrap(), "remember the milk\n");
+        assert!(!said.contains("read refused"), "{said}");
+        assert!(
+            said.contains(&format!("write refused: {asked} is read only in Cellix")),
+            "{said}"
+        );
+    }
+}
+
+/// Has the stand-in read `file` and, allowed by the person, write it with a line added. What
+/// its conversation says.
+#[cfg(unix)]
+fn edit_by_agent(app: &mut App, file: &str) -> String {
+    let command = format!("{} {file}", fake_command());
+    app.settings.agents[0].command.clone_from(&command);
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let added = app.settings.agents.clone();
+    app.agents.look_for_agents(&added, &[], &path);
+    app.open_agent(&command);
+    let index = app.dock.sessions.len() - 1;
+    assert!(app.dock.sessions[index].acp.is_some());
+    until_shown(app, "Enter to send");
+    send(app, "please edit it");
+    until_shown(app, "Fake ACP asks to edit a file");
+    let (x, y) = lit_allow(app);
+    press(app, x + 1, y);
+    until_shown(app, "Done.");
+    let tab = app.dock.sessions[index].acp.as_ref().unwrap();
+    format!("{:?}", tab.acp.session.entries)
+}
+
 /// Words the person typed into the open file after the agent read it are never lost under
 /// its write: the write is refused, the buffer keeps them, and the file on disk stays.
 #[test]

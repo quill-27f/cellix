@@ -2089,7 +2089,21 @@ pub struct Options {
 
 /// Opens the requested files and runs until the user quits.
 pub fn run(options: Options) -> io::Result<()> {
-    let paths = options.paths;
+    let mut paths = options.paths;
+    // Before a screen is opened or a server asked, and all of them before the first is opened.
+    // Each by its own name and by what it leads to, which is what's opened.
+    if options.wait {
+        for path in paths.iter_mut().filter(|p| p.is_file()) {
+            let target = dunce::canonicalize(&*path)?;
+            if !crate::app::is_text(path) || !crate::app::is_text(&target) {
+                let name = path.display();
+                return Err(io::Error::other(format!(
+                    "--wait hands back text files; open {name} with: cellix {name}"
+                )));
+            }
+            *path = target;
+        }
+    }
     let named = paths.iter().find(|p| p.is_dir()).cloned();
     let root = dunce::canonicalize(named.clone().map_or_else(std::env::current_dir, Ok)?)?;
     // Started at home with nothing named, there's no project here: what's running on the
@@ -3091,7 +3105,7 @@ pub fn run(options: Options) -> io::Result<()> {
     // terminal: a write to one that's gone or not read, or a change of its modes from behind
     // another job, which stops Cellix, comes after them, never before. What a failed keep
     // says goes out after the terminal is given back, on standard error.
-    let mut finished = Ok(());
+    let mut finished = std::mem::replace(&mut spaces.unwritten, Ok(()));
     // Claimed again, as an error can leave the loop before its own claim. Where the stop's
     // watch has claimed the end, it's ending Cellix with what the last save kept, and keeping
     // now could be cut half-way: the loop gives it time, and keeps nothing.

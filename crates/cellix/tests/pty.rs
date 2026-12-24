@@ -2145,6 +2145,27 @@ fn wait_blocks_until_closed() {
     assert!(text.ends_with("- Line 1: nice\n"), "{text}");
 }
 
+/// Comments on a page that's read only can't go back in it, so they're said where Cellix ends,
+/// on the screen it leaves, and it ends as a failure (#208).
+#[test]
+fn a_waited_read_only_pages_comments_are_said_as_cellix_ends() {
+    let dir = project();
+    let folder = dir.path().join(".cellix/transcripts");
+    std::fs::create_dir_all(&folder).unwrap();
+    let page = folder.join("claude-1.md");
+    std::fs::write(&page, "# Chat\nstep\n").unwrap();
+    let mut screen = Screen::start(dir.path(), &["--wait", ".cellix/transcripts/claude-1.md"]);
+    screen.wait_for("step");
+    screen.send(b"\x1bc"); // Alt+C on line 1
+    screen.wait_for("Comment on line 1");
+    screen.send(b"nice\r");
+    screen.wait_for("\u{25c6}");
+    screen.send(b"\x11");
+    screen.wait_for("- Line 1: nice");
+    assert!(!screen.wait_end().success());
+    assert_eq!(std::fs::read_to_string(&page).unwrap(), "# Chat\nstep\n");
+}
+
 /// Windows has no hang-up signal.
 #[test]
 #[cfg(unix)]

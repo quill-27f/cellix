@@ -3704,3 +3704,88 @@ fn a_hook_notes_the_persons_answer_and_links_the_work_after_it() {
 #[cfg(test)]
 #[path = "../../test_env.rs"]
 mod test_env;
+
+/// `cellix --wait` hands a text back to the program that asked, so a file that isn't one is
+/// refused before anything is opened, whichever of the files it is, and nothing is written
+/// anywhere. A PDF whose bytes are all text was handed back with Markdown after it (#208).
+#[test]
+fn wait_refuses_a_file_that_isnt_text() {
+    fn all_in(folder: &std::path::Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(folder).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                found.extend(all_in(&path));
+                found.push((path, Vec::new()));
+            } else {
+                found.push((path.clone(), std::fs::read(path).unwrap()));
+            }
+        }
+        found.sort();
+        found
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (root, home) = (dir.path().join("project"), dir.path().join("home"));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    for (name, bytes) in [
+        ("a.md", &b"# Plan\n"[..]),
+        ("a.pdf", b"%PDF-1.7\n\xff\xfe pages"),
+        ("b.pdf", b"%PDF-1.4 all of it text\n"),
+        ("scan.PDF", b"all of it text\n"),
+        ("paper", b"%PDF-1.4 all of it text\n"),
+        ("shot.png", b"\x89PNG\r\n\x1a\n\xff"),
+        ("data.bin", b"\xff\xfe\x00\x01"),
+    ] {
+        std::fs::write(root.join(name), bytes).unwrap();
+    }
+    // A link says nothing of what it leads to.
+    let mut asked = vec![
+        (vec!["a.pdf"], "a.pdf"),
+        (vec!["b.pdf"], "b.pdf"),
+        (vec!["a.md", "b.pdf"], "b.pdf"),
+        (vec!["b.pdf", "a.md"], "b.pdf"),
+        (vec!["scan.PDF"], "scan.PDF"),
+        (vec!["paper"], "paper"),
+        (vec!["shot.png"], "shot.png"),
+        (vec!["data.bin"], "data.bin"),
+    ];
+    #[cfg(unix)]
+    {
+        std::fs::write(root.join("words.png"), "all of it text\n").unwrap();
+        for (target, link) in [("scan.PDF", "note"), ("words.png", "drawing")] {
+            std::os::unix::fs::symlink(root.join(target), root.join(link)).unwrap();
+            asked.push((vec!["a.md", link], link));
+            asked.push((vec![link, "a.md"], link));
+        }
+        // And one named as a PDF that leads to text.
+        std::os::unix::fs::symlink(root.join("a.md"), root.join("link.pdf")).unwrap();
+        asked.push((vec!["link.pdf"], "link.pdf"));
+    }
+    let before = all_in(dir.path());
+    for (files, named) in asked {
+        let output = Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .current_dir(&root)
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("XDG_CONFIG_HOME", home.join("config"))
+            .env("XDG_CACHE_HOME", home.join("cache"))
+            .env("XDG_DATA_HOME", home.join("data"))
+            .env("TMPDIR", &home)
+            .arg("--wait")
+            .args(&files)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{files:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr).trim_end(),
+            format!("cellix: --wait hands back text files; open {named} with: cellix {named}")
+        );
+        assert!(output.stdout.is_empty(), "no screen was opened: {files:?}");
+        assert!(
+            all_in(dir.path()) == before,
+            "something was written: {files:?}"
+        );
+    }
+}

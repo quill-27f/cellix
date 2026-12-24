@@ -676,6 +676,46 @@ mod tests {
         assert_eq!(fs::read_to_string(&a).unwrap(), "xone\n");
     }
 
+    /// Whatever asks for the save, a PDF's tab is never written, though it were marked unsaved:
+    /// it stands in for the file and holds none of it (#208).
+    #[test]
+    fn no_save_of_any_kind_writes_a_pdf() {
+        let (dir, mut app) = project(r#"{"auto_save": "on_focus_change"}"#);
+        let pdf = dir.path().join("scan.pdf");
+        let bytes = b"%PDF-1.7\n\xff\xfe pages";
+        fs::write(&pdf, bytes).unwrap();
+        app.open(&dir.path().join("a.txt")).unwrap();
+        app.open(&pdf).unwrap();
+        let at = app.active();
+        type Asks = fn(&mut App, usize, &Path);
+        let saves: [(&str, Asks); 9] = [
+            ("Save", |app, _, _| app.run(Command::Save)),
+            ("auto save", |app, _, _| app.window_left()),
+            ("a pause", |app, _, path| app.save_quietly(path, false)),
+            ("after formatting", |app, _, path| app.save_path(path)),
+            ("Save on Quit", |app, _, _| drop(app.save_dirty(false))),
+            ("Track Changes", |app, _, _| {
+                app.run(Command::ToggleTracking);
+            }),
+            ("Overwrite", |app, at, path| {
+                let over = cellix_core::OnDisk::read(path).unwrap().0;
+                let _ = app.editors[at].save_over(over);
+            }),
+            ("the editor", |app, at, _| drop(app.editors[at].save())),
+            ("the buffer", |app, at, _| {
+                drop(app.editors[at].buffer.save());
+            }),
+        ];
+        for (name, save) in saves {
+            let editor = &mut app.editors[at];
+            (editor.buffer).restore_unsaved(&mut editor.selections, "not the PDF");
+            assert!(editor.buffer.is_dirty());
+            save(&mut app, at, &pdf);
+            assert_eq!(fs::read(&pdf).unwrap(), bytes, "{name}");
+            app.asking = None;
+        }
+    }
+
     /// Nothing but the person's own act puts a question in front of one up (claude-1's rule
     /// for #138 with #107, 2): with an agent's site question up, a language server's answer, a
     /// timer and the server letting a quit go each change nothing, and each leaves what the

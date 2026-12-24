@@ -1449,7 +1449,9 @@ A standalone PDF opens as a document tab of the main editor, as Markdown and TeX
 decision, 28 November 2026, built the same day). The tab shows the reader with its own page, zoom
 and scroll; reopening the file brings that tab forward; two papers have a tab each, their pages and
 annotations independent; closing, reopening and restoring a workspace follow any file. The tab's
-buffer is an empty read-only stand-in, never read or saved, and its status bar says its page ("PDF
+buffer is an empty read-only stand-in, never read, and refused where every save is written
+(`Buffer::write`), whoever asks for one; an ACP agent's read or write of it is refused too, and
+Replace All leaves every PDF; its status bar says its page ("PDF
 Page n of m") rather than a text buffer's counts. The reader stays read-only, its notes and comments
 outside the PDF. The side pane shows a PDF only when a build or an explicit Preview asks for one,
 with SyncTeX to its source, not as a second way a PDF file opens. Ask, Document Notes and a jump
@@ -5326,7 +5328,8 @@ or why it couldn't. The file comes out from behind Review, a maximized pane or t
 drawer, as it does for Claude Code's IDE `openFile`.
 Comments reach an agent through `cellix comments [--take]` as JSON. With `--wait` they are
 also appended to the file as a "Review comments" section, because `$VISUAL` only returns
-the file. `cellix comments` lists the review's comments on code alone; `cellix comments
+the file. `--wait` hands back
+text files only: a PDF, a picture or a file that isn't UTF-8 among them is refused before anything opens. `cellix comments` lists the review's comments on code alone; `cellix comments
 --waiting` lists everything an agent hasn't had, a document's comments and kept suggestions
 too, and takes nothing, so the prompt hook still hands each over once. The Claude Code mod
 counts "N comments waiting", and /cellix-send and Send start a turn, by `--waiting` (falling

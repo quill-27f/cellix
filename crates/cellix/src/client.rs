@@ -354,8 +354,13 @@ impl Space {
     /// As an editor for another program (`--wait`), the file it waits on. Only ever local.
     pub fn set_wait_file(&mut self, path: PathBuf) {
         if let Self::Local(app) = self {
-            app.wait_file = Some(path);
+            app.wait_on(path);
         }
+    }
+
+    /// Whether its end says comments that couldn't go into their file (`App::waits_on_a_page`).
+    pub fn waits_on_a_page(&self) -> bool {
+        matches!(self, Self::Local(app) if app.waits_on_a_page())
     }
 
     /// Keys the embedded Desktop window may announce from this snapshot.
