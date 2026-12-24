@@ -313,6 +313,7 @@ impl App {
                 .and_then(|parent| crate::team_core::member_index(&self.dock.sessions, parent))
                 .map(|index| self.dock.sessions[index].tab_key()),
             formerly: Vec::new(),
+            under: None,
         };
         let index = self.spawn_session(&display, &argv, &env, &start.folder, Some(member))?;
         // A helper has no tab of its own: it stands under its agent in the Agents list, and
@@ -337,7 +338,8 @@ impl App {
     pub(super) fn parent_row(&self, session: &Session) -> Option<String> {
         let sessions = &self.dock.sessions;
         let own = sessions.iter().position(|s| std::ptr::eq(s, session));
-        let index = crate::team_core::parent_for(sessions, session.member.as_ref()?, own)?;
+        // Where the person put it, while that one runs: shown so, and only shown (#250).
+        let index = crate::team_core::shown_under(sessions, own?)?;
         Self::row_key(&sessions[index])
     }
 
@@ -349,7 +351,7 @@ impl App {
         let sessions = &self.dock.sessions;
         let has_helpers = |s: &Session| {
             let mut children = (0..sessions.len())
-                .filter_map(|i| crate::team_core::parent_index(sessions, i).map(|p| &sessions[p]));
+                .filter_map(|i| crate::team_core::shown_under(sessions, i).map(|p| &sessions[p]));
             children.any(|p| std::ptr::eq(p, s))
         };
         // Its own row stands for it once its hooks have said something. Linked to its

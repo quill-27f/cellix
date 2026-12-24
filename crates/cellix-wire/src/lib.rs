@@ -134,6 +134,26 @@ pub fn encode<T: Serialize>(msg: &T) -> io::Result<Vec<u8>> {
     rmp_serde::to_vec_named(msg).map_err(invalid)
 }
 
+/// Reads a value that only says how something is shown: one that can't be read, as from
+/// another version or a file gone wrong, is as none, and never costs what it stands in
+/// (`#[serde(default, deserialize_with = "cellix_wire::or_default")]`).
+pub fn or_default<'de, D, T>(from: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de> + Default,
+{
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Read<T> {
+        Good(T),
+        Other(serde::de::IgnoredAny),
+    }
+    Ok(match serde::Deserialize::deserialize(from)? {
+        Read::Good(value) => value,
+        Read::Other(_) => T::default(),
+    })
+}
+
 /// A message read from `payload`. One a newer peer added, with data this side doesn't know,
 /// reads as the enum's `Unknown` arm, which has `#[serde(other)]`: MessagePack carries such a
 /// variant as a map of its name to its data, which serde can't pass over, so it's read again

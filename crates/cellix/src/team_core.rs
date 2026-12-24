@@ -715,6 +715,18 @@ pub(crate) fn set_role(
 /// page open all the while said nobody was the role (#198). True when one changed.
 pub(crate) fn reread_roles(sessions: &mut [Session]) -> bool {
     let mut changed = false;
+    // And whom the person put it under, which another window may have kept (to-do #250).
+    for session in sessions.iter_mut().filter(|s| !s.exited) {
+        let Some(kept) = session.socket().and_then(crate::hold::under_kept) else {
+            continue;
+        };
+        if let Some(member) = &mut session.member
+            && member.under != kept
+        {
+            member.under = kept;
+            changed = true;
+        }
+    }
     for session in sessions.iter_mut().filter(|s| !s.exited) {
         let Some(kept) = session.socket().and_then(crate::hold::role_kept) else {
             continue;
@@ -901,6 +913,7 @@ impl Team {
             role: None,
             parent_key: None,
             formerly: Vec::new(),
+            under: None,
         })
     }
 
@@ -2175,23 +2188,7 @@ pub(crate) fn parent_for(
 ) -> Option<usize> {
     let live = |i: &usize| Some(*i) != own && !sessions[*i].exited;
     if let Some(job) = &member.parent_key {
-        let running = (0..sessions.len())
-            .filter(live)
-            .find(|i| sessions[*i].tab_key() == *job);
-        if running.is_some() {
-            return running;
-        }
-        let resumed =
-            |i: &usize| (sessions[*i].member.as_ref()).is_some_and(|m| m.formerly.contains(job));
-        let mut from = (0..sessions.len()).filter(live).filter(resumed);
-        let first = from.next()?;
-        return Some(from.fold(first, |a, b| {
-            if started_before(&sessions[b], &sessions[a]) {
-                b
-            } else {
-                a
-            }
-        }));
+        return kept_by(sessions, job, own);
     }
     let name = member.parent.as_deref()?;
     let parent = (0..sessions.len())
@@ -2203,9 +2200,92 @@ pub(crate) fn parent_for(
     }
 }
 
+/// The running agent whose session is `job`, by its `Session::tab_key`, but `own`: while that
+/// session runs, it; once it's gone, the running agent resumed from it, the one resumed first
+/// where two were. Never by a name.
+fn kept_by(sessions: &[Session], job: &str, own: Option<usize>) -> Option<usize> {
+    let live = |i: &usize| Some(*i) != own && !sessions[*i].exited;
+    let running = (0..sessions.len())
+        .filter(live)
+        .find(|i| sessions[*i].tab_key() == job);
+    if running.is_some() {
+        return running;
+    }
+    let resumed = |i: &usize| {
+        (sessions[*i].member.as_ref()).is_some_and(|m| m.formerly.iter().any(|j| j == job))
+    };
+    let mut from = (0..sessions.len()).filter(live).filter(resumed);
+    let first = from.next()?;
+    Some(from.fold(first, |a, b| {
+        if started_before(&sessions[b], &sessions[a]) {
+            b
+        } else {
+            a
+        }
+    }))
+}
+
 /// The running agent that started the session at `index` (`parent_for`).
 pub(crate) fn parent_index(sessions: &[Session], index: usize) -> Option<usize> {
     parent_for(sessions, sessions[index].member.as_ref()?, Some(index))
+}
+
+/// The agent the session at `index` stands under where the lists show it: the running one the
+/// person put it under ("Put Under", `Member::under`), else the one that started it
+/// (`parent_index`). For showing only: who it ends with, who is told of it and who may wait on
+/// it go by `parent_index`, and an agent can't set it (to-do #250).
+pub(crate) fn shown_under(sessions: &[Session], index: usize) -> Option<usize> {
+    chosen_under(sessions, index).or_else(|| parent_index(sessions, index))
+}
+
+/// The running agent the person put the session at `index` under, while that one runs and
+/// doesn't itself stand under it.
+pub(crate) fn chosen_under(sessions: &[Session], index: usize) -> Option<usize> {
+    let chosen = (sessions[index].member.as_ref()).and_then(|m| m.under.as_deref())?;
+    kept_by(sessions, chosen, Some(index)).filter(|lead| !reaches(sessions, *lead, index))
+}
+
+/// Whether the session at `from` stands under `top` where it's shown, at any depth: what keeps
+/// a choice from putting an agent under one of its own.
+pub(crate) fn reaches(sessions: &[Session], from: usize, top: usize) -> bool {
+    let mut at = Some(from);
+    for _ in 0..=sessions.len() {
+        let Some(i) = at else {
+            return false;
+        };
+        if i == top {
+            return true;
+        }
+        let chosen = (sessions[i].member.as_ref()).and_then(|m| m.under.as_deref());
+        at = chosen
+            .and_then(|key| kept_by(sessions, key, Some(i)))
+            .or_else(|| parent_index(sessions, i));
+    }
+    // A loop the records make, as starters that started each other: treated as reaching.
+    true
+}
+
+/// The name of the agent that started the session at `index`, where that one has ended here and
+/// the person hasn't put it under another: what it stands with others under, as "Started by
+/// claude-2, ended" (to-do #250).
+pub(crate) fn ended_lead(sessions: &[Session], index: usize) -> Option<&str> {
+    let session = &sessions[index];
+    let member = session.member.as_ref()?;
+    let parent = member.parent.as_deref()?;
+    let shown = shown_under(sessions, index);
+    (!session.exited && shown.is_none()).then_some(parent)
+}
+
+/// The others started by the same ended agent as the one at `index` (`ended_lead`), by the
+/// same start's key where the records keep one: what one press puts under an agent together.
+pub(crate) fn ended_lead_helpers(sessions: &[Session], index: usize) -> Vec<usize> {
+    let Some(parent) = ended_lead(sessions, index) else {
+        return Vec::new();
+    };
+    let key = |i: usize| (sessions[i].member.as_ref()).and_then(|m| m.parent_key.as_deref());
+    (0..sessions.len())
+        .filter(|i| ended_lead(sessions, *i) == Some(parent) && key(*i) == key(index))
+        .collect()
 }
 
 /// Whether `a` started before `b`: by when their hosts began, where both are held, as that

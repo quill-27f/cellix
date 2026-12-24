@@ -919,7 +919,15 @@ fn take_name(socket: &Path) -> io::Result<std::fs::File> {
 static NAME: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
 
 /// The files a host keeps beside its socket, by extension.
-const BESIDE: [&str; 6] = ["json", "log", "agent", "pid", TEST_NAME, super::ROLE];
+const BESIDE: [&str; 7] = [
+    "json",
+    "log",
+    "agent",
+    "pid",
+    TEST_NAME,
+    super::ROLE,
+    super::UNDER,
+];
 
 /// Beside a host a test started, the test's name, from what its test helpers set in
 /// [`TEST_NAME_VAR`] on what they start: a host a test left running says which one in the
@@ -2911,6 +2919,112 @@ mod tests {
         let kept = folder.join(super::super::STOPPED).join("1-2.json");
         assert!(!socket.with_extension(super::super::ROLE).exists());
         assert_eq!(role(&kept).as_deref(), Some("designer"));
+    }
+
+    /// Whom the person put an agent under is kept beside its host, by that one's key: read as
+    /// its member's, taken out again, refused where it's no key, and put aside with its notes
+    /// when it stops, so a resume still knows it (#250).
+    #[test]
+    fn whom_an_agent_is_put_under_is_kept_beside_its_host() {
+        use super::super::{UNDER, member_of, set_under, under_kept};
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("sessions");
+        let (socket, _held) = left_entry(&folder, true);
+        let job = Job {
+            name: "Claude Code".into(),
+            argv: vec!["claude".into()],
+            env: Vec::new(),
+            folder: folder.clone(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: Some(super::super::Member {
+                name: "gate".into(),
+                kind: "claude".into(),
+                parent: Some("claude-2".into()),
+                ..Default::default()
+            }),
+        };
+        let member = |socket: &Path| member_of(socket, &job).unwrap();
+        assert_eq!(under_kept(&socket), None, "nothing kept");
+        set_under(&socket, Some("99434-882482000")).unwrap();
+        assert_eq!(member(&socket).under.as_deref(), Some("99434-882482000"));
+        assert_eq!(member(&socket).parent.as_deref(), Some("claude-2"));
+        for bad in ["../lead", "", "a b", ".x", "a/b"] {
+            assert!(set_under(&socket, Some(bad)).is_err(), "{bad}");
+        }
+        assert_eq!(member(&socket).under.as_deref(), Some("99434-882482000"));
+        // What's there but names nothing is as one taken out.
+        std::fs::write(socket.with_extension(UNDER), "../../etc").unwrap();
+        assert_eq!(under_kept(&socket), Some(None));
+        set_under(&socket, None).unwrap();
+        assert_eq!(under_kept(&socket), Some(None));
+        assert_eq!(member(&socket).under, None);
+
+        set_under(&socket, Some("1-1")).unwrap();
+        assert!(put_aside(&socket, true), "not all of it was put aside");
+        let kept = folder.join(super::super::STOPPED).join("1-2.json");
+        assert!(!socket.with_extension(UNDER).exists());
+        assert_eq!(member(&kept).under.as_deref(), Some("1-1"));
+    }
+
+    /// How an agent is shown never costs it its resume: a value there that can't be read is as
+    /// none, whichever it is, and the rest of its job is read as ever. Refusing the whole job
+    /// for one took the record away, and a dead host's log with it (codex-review on #250).
+    #[test]
+    fn a_display_value_that_cant_be_read_never_costs_a_stopped_session() {
+        use serde_json::json;
+        let bad = [
+            json!(256),
+            json!(-1),
+            json!("yes"),
+            json!({"a": 1}),
+            json!([[1]]),
+            json!(1.5),
+            json!(null),
+        ];
+        for (field, value) in bad.iter().map(|v| ("under", v)) {
+            if value.is_string() {
+                continue;
+            }
+            let dir = tempfile::tempdir().unwrap();
+            let folder = dir.path().join("sessions");
+            let (socket, _held) = left_entry(&folder, true);
+            let mut member = json!({
+                "name": "gate", "kind": "claude", "parent": "claude-2", "later": {"b": 2},
+                "under": "7-7",
+            });
+            member[field] = value.clone();
+            let notes = socket.with_extension("json");
+            let mut job: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&notes).unwrap()).unwrap();
+            job["member"] = member;
+            std::fs::write(&notes, job.to_string()).unwrap();
+            std::fs::write(socket.with_extension("log"), "what it said").unwrap();
+
+            assert!(put_aside(&socket, true), "{field} {value}: not put aside");
+            let listed = stopped(&folder);
+            assert_eq!(listed.len(), 1, "{field} {value}: still there to resume");
+            let aside = folder.join(super::super::STOPPED).join("1-2.json");
+            assert!(aside.exists(), "{field} {value}: its notes survive");
+            let log = std::fs::read_to_string(aside.with_extension("log")).unwrap();
+            assert_eq!(log, "what it said", "{field} {value}: and its log");
+            let member = listed[0].member().expect("who it was");
+            assert_eq!(
+                (&*member.name, member.parent.as_deref()),
+                ("gate", Some("claude-2"))
+            );
+            assert_eq!(member.under, None, "{field} {value}");
+            // What's written next holds good values alone.
+            let mut again = listed[0].job.clone();
+            again.member = Some(member.clone());
+            let again = serde_json::to_value(&again).unwrap();
+            let kept = &again["member"];
+            assert!(kept["under"].is_null());
+            assert_eq!(
+                serde_json::from_value::<super::super::Member>(kept.clone()).unwrap(),
+                member
+            );
+        }
     }
 
     /// A lock come free says its host ended, but not that the socket beside it was that host's:

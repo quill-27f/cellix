@@ -557,6 +557,7 @@ mod desk {
                     .and_then(|parent| crate::team_core::member_index(&self.sessions, parent))
                     .map(|index| self.sessions[index].tab_key()),
                 formerly: Vec::new(),
+                under: None,
             };
             let job = Job {
                 name: display.clone(),

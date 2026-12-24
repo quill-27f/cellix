@@ -448,6 +448,7 @@ impl App {
         if self.away_at(i).is_some() {
             items.remove(0);
         }
+        items.extend(self.put_under_items(i));
         for right in [true, false] {
             items.push(
                 MenuItem::new(

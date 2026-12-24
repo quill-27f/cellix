@@ -592,6 +592,13 @@ const PAN_HINT: std::time::Duration = std::time::Duration::from_secs(5);
 const PAN_HINT_TEXT: &str = "Drag to move around · Shift+scroll goes sideways";
 /// What a menu, question or prompt says when what it was opened on went meanwhile (#134).
 const TAB_GONE: &str = "That tab was closed meanwhile, so nothing was done.";
+/// The agents a menu would have moved in the lists aren't those it named as it opened.
+const GROUP_CHANGED: &str = "Those agents changed since the menu opened, so nothing was moved.";
+
+/// Whether two groups hold the same agents, in whatever order.
+fn same(a: &[usize], b: &[usize]) -> bool {
+    a.len() == b.len() && a.iter().all(|i| b.contains(i))
+}
 const REPLY_GONE: &str = "That reply was deleted or changed meanwhile, so nothing was done.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22107,6 +22114,7 @@ impl App {
             parent_key: (parent.and_then(|parent| self.member_index(parent)))
                 .map(|index| self.dock.sessions[index].tab_key()),
             formerly: Vec::new(),
+            under: None,
         });
         self.dock.sessions[index].tabbed = parent.is_none();
     }
@@ -22236,11 +22244,194 @@ impl App {
                 MenuAction::SendToBackground(tab),
             ));
         }
+        items.extend(self.put_under_items(index));
         items.push(MenuItem::new("Rename…", MenuAction::RenameSession(tab)).after_rule());
         items.push(MenuItem::new("Stop…", MenuAction::StopSession(tab)).when(running));
         self.show_menu(at, items);
         // Its row stays lit while the menu is open: the menu is at the row under the press.
         self.view.menu_row = Some((at.0, at.1.saturating_sub(1)));
+    }
+
+    /// What an agent's row menu offers to show it under another, and to take it out again
+    /// (to-do #250): Put Under, listing the agents running here; for one whose starter has
+    /// ended, Put All N from that one Under, for every agent it started; and where the person
+    /// put it under one, Take Out from Under it. Only the person's press does any of it, and
+    /// only for showing: nothing here gives the other a right over it.
+    pub(super) fn put_under_items(&self, index: usize) -> Vec<MenuItem> {
+        use crate::team_core::{ended_lead, ended_lead_helpers};
+        let sessions = &self.dock.sessions;
+        let session = &sessions[index];
+        let Some(member) = session.member.as_ref().filter(|_| !session.exited) else {
+            return Vec::new();
+        };
+        let mut items = Vec::new();
+        let one = self.put_under_leads(index, &[index]);
+        if !one.is_empty() {
+            items.push(MenuItem::submenu("Put Under", one).after_rule());
+        }
+        let together = ended_lead_helpers(sessions, index);
+        if let Some(gone) = ended_lead(sessions, index)
+            && together.len() > 1
+        {
+            let all = self.put_under_leads(index, &together);
+            if !all.is_empty() {
+                let mut item = MenuItem::submenu("Put All Under", all);
+                item.label = format!("Put All {} from {gone} Under", together.len()).into();
+                items.push(item);
+            }
+        }
+        // The way back, while a choice of the person's is kept, whether or not that one runs.
+        if let Some(chosen) = member.under.as_deref() {
+            let name = crate::team_core::chosen_under(sessions, index)
+                .and_then(|lead| sessions[lead].called())
+                .unwrap_or("an Ended Agent");
+            let with = self.put_under_key(chosen);
+            let mut out = MenuItem::new(
+                format!("Take Out from Under {name}"),
+                MenuAction::TakeOutFromUnder {
+                    of: vec![SessionOf(session.local_id)],
+                    from: chosen.to_string(),
+                },
+            );
+            out.rule = items.is_empty();
+            items.push(out);
+            if with.len() > 1 {
+                items.push(MenuItem::new(
+                    format!("Take All {} Out from Under {name}", with.len()),
+                    MenuAction::TakeOutFromUnder {
+                        of: self.sessions_of(&with),
+                        from: chosen.to_string(),
+                    },
+                ));
+            }
+        }
+        items
+    }
+
+    /// The agents running here kept under the one of this key.
+    fn put_under_key(&self, key: &str) -> Vec<usize> {
+        let sessions = &self.dock.sessions;
+        (0..sessions.len())
+            .filter(|i| !sessions[*i].exited)
+            .filter(|i| {
+                (sessions[*i].member.as_ref()).and_then(|m| m.under.as_deref()) == Some(key)
+            })
+            .collect()
+    }
+
+    /// The tabs of the sessions at `of`, which stay theirs as others come and go.
+    fn sessions_of(&self, of: &[usize]) -> Vec<SessionOf> {
+        (of.iter())
+            .map(|i| SessionOf(self.dock.sessions[*i].local_id))
+            .collect()
+    }
+
+    /// Where the agents a menu named are now: none where one of them has ended.
+    fn still_running(&self, of: &[SessionOf]) -> Option<Vec<usize>> {
+        let sessions = &self.dock.sessions;
+        (of.iter())
+            .map(|tab| (sessions.iter()).position(|s| s.local_id == tab.0 && !s.exited))
+            .collect()
+    }
+
+    /// What Put Under does as it's pressed: moves the agents its menu named, all of them or,
+    /// where one has ended or is no longer of that group, none, and says so. Looked up again
+    /// at the press, a group that had changed under an open menu moved agents nobody named
+    /// (codex-review on #250).
+    fn put_named_under(&mut self, of: &[SessionOf], lead: SessionOf) {
+        let Some(lead) = self.session_now(lead) else {
+            return;
+        };
+        let now = self.still_running(of).filter(|now| {
+            let group = crate::team_core::ended_lead_helpers(&self.dock.sessions, now[0]);
+            !self.dock.sessions[lead].exited && (now.len() == 1 || same(now, &group))
+        });
+        match now {
+            Some(now) => self.put_under(&now, Some(lead)),
+            None => self.say(GROUP_CHANGED),
+        }
+    }
+
+    /// `put_named_under`, for taking them out from under the one kept by `from`.
+    fn take_named_out(&mut self, of: &[SessionOf], from: &str) {
+        let group = self.put_under_key(from);
+        let now = self.still_running(of).filter(|now| match now[..] {
+            [one] => group.contains(&one),
+            _ => same(now, &group),
+        });
+        match now {
+            Some(now) => self.put_under(&now, None),
+            None => self.say(GROUP_CHANGED),
+        }
+    }
+
+    /// The agents running here that those at `of` can be shown under, as items that do it:
+    /// `index` is the one whose row or tab the menu is.
+    fn put_under_leads(&self, index: usize, of: &[usize]) -> Vec<MenuItem> {
+        use crate::team_core::{reaches, shown_under};
+        let sessions = &self.dock.sessions;
+        let named = self.sessions_of(of);
+        let now = shown_under(sessions, index).filter(|_| of.len() == 1);
+        // Any agent running here with a name, but none that stands under one of these.
+        (0..sessions.len())
+            .filter(|i| !of.contains(i) && !sessions[*i].exited)
+            .filter(|i| !of.iter().any(|o| reaches(sessions, *i, *o)))
+            .filter(|i| now != Some(*i))
+            // A choice kept beside a host outlasts this Cellix, and a tab's number doesn't:
+            // the next Cellix's tab of that number is another agent.
+            .filter(|i| {
+                let kept = of.iter().any(|o| sessions[*o].socket().is_some());
+                !kept || sessions[*i].kept_as().is_some()
+            })
+            .filter_map(|i| {
+                let name = sessions[i].called()?.to_string();
+                let lead = SessionOf(sessions[i].local_id);
+                let of = named.clone();
+                Some(MenuItem::new(name, MenuAction::PutUnder { of, lead }))
+            })
+            .collect()
+    }
+
+    /// Shows the agents at `targets` under the one at `lead`, or takes them out with `None`. The
+    /// choice is kept beside each one's host, so every window and the next Cellix show it; what
+    /// its start recorded stays as it was (to-do #250).
+    pub(crate) fn put_under(&mut self, targets: &[usize], lead: Option<usize>) {
+        use crate::team_core::reaches;
+        let sessions = &self.dock.sessions;
+        // Never under itself or one of its own, however the menu was reached.
+        if lead.is_some_and(|l| (targets.iter()).any(|i| *i == l || reaches(sessions, l, *i))) {
+            return self.say(GROUP_CHANGED);
+        }
+        let key = lead.map(|l| sessions[l].tab_key());
+        let lead_name = lead.and_then(|l| sessions[l].called()).map(str::to_string);
+        let mut failed = None;
+        for &i in targets {
+            let session = &mut self.dock.sessions[i];
+            if let Some(socket) = session.socket()
+                && let Err(e) = crate::hold::set_under(socket, key.as_deref())
+            {
+                failed = Some(e.to_string());
+                continue;
+            }
+            if let Some(member) = &mut session.member {
+                member.under = key.clone();
+            }
+        }
+        let count = targets.len();
+        let said = match (&lead_name, failed) {
+            (_, Some(e)) => format!("Couldn't keep where it's shown: {e}"),
+            (Some(lead), None) if count == 1 => {
+                format!("Shown under {lead}: only shown, {lead} can't stop or answer for it")
+            }
+            (Some(lead), None) => {
+                format!(
+                    "{count} shown under {lead}: only shown, {lead} can't stop or answer for them"
+                )
+            }
+            (None, None) if count == 1 => "Taken out: shown under what started it again".into(),
+            (None, None) => format!("{count} taken out: shown under what started them again"),
+        };
+        self.say(said);
     }
 
     /// Opens the agent at `index` where it can be read and typed to (`look_at_agent`).
@@ -26554,6 +26745,8 @@ impl App {
                     self.rename_session(index);
                 }
             }
+            MenuAction::PutUnder { of, lead } => self.put_named_under(&of, lead),
+            MenuAction::TakeOutFromUnder { of, from } => self.take_named_out(&of, &from),
             MenuAction::CloseAllTabs => {
                 self.close_task_page();
                 self.close_tabs_except(None);
@@ -45267,7 +45460,7 @@ chmod +x terminal-browser"#,
 
     /// Whether the host whose words are `heard` was told to stop, given a moment to hear it.
     #[cfg(unix)]
-    fn killed(heard: &Arc<std::sync::Mutex<Vec<u8>>>) -> bool {
+    pub(super) fn killed(heard: &Arc<std::sync::Mutex<Vec<u8>>>) -> bool {
         std::thread::sleep(std::time::Duration::from_millis(300));
         heard.lock().unwrap().windows(5).any(|f| f == b"k\0\0\0\0")
     }
@@ -45662,6 +45855,7 @@ chmod +x terminal-browser"#,
                 role: None,
                 parent_key: None,
                 formerly: Vec::new(),
+                under: None,
             }),
         };
         let heard = earlier_host(dir.path(), &job);
@@ -45694,7 +45888,7 @@ chmod +x terminal-browser"#,
     /// after a moment, saying first that its program ended where `said`, and nothing where
     /// not, as a host whose viewer it dropped. What it's sent is kept (`killed`).
     #[cfg(unix)]
-    fn current_host(
+    pub(super) fn current_host(
         dir: &Path,
         name: &str,
         job: &crate::hold::Job,
@@ -45772,6 +45966,7 @@ chmod +x terminal-browser"#,
                 role: None,
                 parent_key: parent.map(|(_, key)| key.to_string()),
                 formerly: Vec::new(),
+                under: None,
             }),
         };
         // Its connection goes without a word of its end.
@@ -45896,6 +46091,7 @@ chmod +x terminal-browser"#,
                 role: None,
                 parent_key: key.map(str::to_string),
                 formerly: Vec::new(),
+                under: None,
             }),
         };
         let folder = crate::hold::folder_of(dir.path());
@@ -46055,6 +46251,7 @@ chmod +x terminal-browser"#,
                 role: None,
                 parent_key: key.map(str::to_string),
                 formerly: Vec::new(),
+                under: None,
             }),
         };
         let folder = crate::hold::folder_of(dir.path());
@@ -46177,6 +46374,7 @@ chmod +x terminal-browser"#,
                 role: None,
                 parent_key: None,
                 formerly: Vec::new(),
+                under: None,
             }),
         };
         let _hidden = current_host(dir.path(), "5-5", &job("hidden", None), None);
@@ -47303,6 +47501,7 @@ chmod +x terminal-browser"#,
             role: None,
             parent_key: None,
             formerly: Vec::new(),
+            under: None,
         });
         fs::write(&notes, serde_json::to_vec(&job).unwrap()).unwrap();
         let fake = dir.path().join("fake-agent");

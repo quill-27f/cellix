@@ -395,7 +395,7 @@ impl Stopped {
     /// Forgets it, once it has been resumed, started fresh or closed.
     pub fn forget(&self) {
         for extension in [
-            "json", "log", "agent", "pid", "quit", MOVING, UNSURE, CLAIMED, "test", ROLE,
+            "json", "log", "agent", "pid", "quit", MOVING, UNSURE, CLAIMED, "test", ROLE, UNDER,
         ] {
             let _ = std::fs::remove_file(self.notes.with_extension(extension));
         }
@@ -446,7 +446,22 @@ pub struct Member {
     /// whose starter's job is gone stands under the live one that holds it here (#199).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub formerly: Vec<String>,
+    /// The agent the person chose to show it under, by that one's `Session::tab_key`: for
+    /// showing only. It gives that agent no right to end, answer or approve for it, and it
+    /// doesn't end with it; `parent` and `parent_key` stay as its start recorded them. Kept
+    /// beside its socket (`UNDER`), where only a press of the person's writes it (to-do
+    /// #250, "Put Under"). One that can't be read is none, and never costs the job it's in.
+    #[serde(
+        default,
+        deserialize_with = "cellix_wire::or_default",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub under: Option<String>,
 }
+
+/// Beside a host's socket, the key of the agent the person chose to show it under, or an empty
+/// file where they took it out again (`Member::under`).
+pub const UNDER: &str = "under";
 
 /// How many earlier hosts a resumed one remembers.
 pub const FORMERLY: usize = 8;
@@ -498,7 +513,52 @@ fn linked_role(socket: &Path) -> Option<Option<String>> {
 pub fn member_of(socket: &Path, job: &Job) -> Option<Member> {
     let mut member = job.member.clone()?;
     member.role = role_of(socket, job);
+    if let Some(under) = under_kept(socket) {
+        member.under = under;
+    }
     Some(member)
+}
+
+/// Whether `key` can name an agent's session as `Session::tab_key` gives it: a host's socket's
+/// stem or a tab's number, never a path.
+fn is_key(key: &str) -> bool {
+    (1..=128).contains(&key.len())
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+        && !key.starts_with('.')
+}
+
+/// The agent the person chose to show the host at `socket` under, as kept beside it: none
+/// where nothing is, `Some(None)` where they took it out again or what's there names nothing.
+pub fn under_kept(socket: &Path) -> Option<Option<String>> {
+    let path = socket.with_extension(UNDER);
+    #[cfg(unix)]
+    let bytes = host::read_plain(&path, 256).ok()?;
+    #[cfg(not(unix))]
+    let bytes = std::fs::read(&path).ok()?;
+    let said = String::from_utf8(bytes).ok().map(|s| s.trim().to_string());
+    Some(said.filter(|s| is_key(s)))
+}
+
+/// Keeps beside the host at `socket` the agent the person chose to show it under, by its key,
+/// or that they took it out with `None`: written whole, then renamed into place, as a role is.
+pub fn set_under(socket: &Path, key: Option<&str>) -> std::io::Result<()> {
+    if let Some(key) = key
+        && !is_key(key)
+    {
+        let said = format!("{key} can't name an agent");
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, said));
+    }
+    let path = socket.with_extension(UNDER);
+    let part = socket.with_extension(format!("{UNDER}-{}", std::process::id()));
+    #[cfg(unix)]
+    host::write_plain(&part, key.unwrap_or("").as_bytes())?;
+    #[cfg(not(unix))]
+    std::fs::write(&part, key.unwrap_or(""))?;
+    std::fs::rename(&part, &path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&part);
+    })
 }
 
 /// Links the host at `socket` to the harness role `role`, or unlinks it with `None`, for this

@@ -107,6 +107,7 @@ fn start(
         role: None,
         parent_key: None,
         formerly: Vec::new(),
+        under: None,
     });
     tab.tabbed = parent.is_none();
     tab.agent_session = Some(session.to_string());
@@ -642,9 +643,10 @@ fn each_row_shows_the_name_agents_reach_it_by_then_its_title() {
         });
     // Its title is cut to the room there is, its start kept. The name is followed by a space,
     // which tells its row from the stand-ins' files the Explorer lists, "claude-1.heard".
-    let (name, title) = (row.find("claude-gate "), row.find("Cellix"));
+    // The start page beside it says "Cellix" too, so the title is looked for after the name.
+    let after = row.split_once("claude-gate ").map(|(_, after)| after);
     assert!(
-        matches!((name, title), (Some(n), Some(t)) if n < t),
+        after.is_some_and(|after| after.trim_start().starts_with("Cellix ter")),
         "the name, then the title: {row:?}"
     );
     let lead = (0..grid.height())
@@ -922,6 +924,7 @@ fn a_helper_ends_with_its_starter_resumed_then_closed() {
         role: None,
         parent_key: None,
         formerly: vec!["1-1".into()],
+        under: None,
     };
     let gone = crate::dock::Gone {
         member: resumed,
@@ -1022,4 +1025,250 @@ fn a_row_that_needs_you_opens_on_its_question() {
         "{}",
         screen(&app).text()
     );
+}
+
+/// A lead's place taken by another agent (to-do #250): three helpers whose records name a lead
+/// that has ended, by its name alone as before 0.40, each under a host of its own. Nothing puts
+/// them under another by itself, a later agent of the ended one's name included. The person's
+/// Put All from one helper's menu shows all three under claude-1, and it's kept beside each
+/// host, so the next Cellix shows them there too. It's for showing only: what started them
+/// stays as recorded, `cellix agent ls` says the same, and claude-1 closed ends none of them.
+#[test]
+#[cfg(unix)]
+fn put_under_shows_an_ended_leads_helpers_under_another_and_only_shows_them() {
+    use super::tests::{current_host, killed};
+    let (dir, mut app) = project();
+    let job = |name: &str, parent: Option<&str>| crate::hold::Job {
+        name: name.to_string(),
+        argv: vec!["agent".to_string()],
+        env: Vec::new(),
+        folder: dir.path().to_path_buf(),
+        size: (80, 24),
+        pixels: (0, 0),
+        member: Some(crate::hold::Member {
+            name: name.to_string(),
+            kind: "command".to_string(),
+            parent: parent.map(str::to_string),
+            outlive: false,
+            away: None,
+            role: None,
+            parent_key: None,
+            formerly: Vec::new(),
+            under: None,
+        }),
+    };
+    const HELPERS: [&str; 3] = ["gate", "ports", "desk"];
+    let lead = current_host(dir.path(), "1-1", &job("claude-1", None), None);
+    let helpers: Vec<_> = (HELPERS.iter().zip(["2-2", "3-3", "4-4"]))
+        .map(|(name, host)| current_host(dir.path(), host, &job(name, Some("claude-2")), None))
+        .collect();
+    // Named as the ended one was, and started after its helpers.
+    let _later = current_host(dir.path(), "9-9", &job("claude-2", None), None);
+    app.rejoin_sessions();
+    settle(&mut app);
+    let of = |app: &App, name: &str| {
+        (app.dock.sessions.iter())
+            .position(|s| s.called() == Some(name))
+            .unwrap_or_else(|| panic!("{name} runs here"))
+    };
+    let shown = |app: &App, name: &str| {
+        crate::team_core::shown_under(&app.dock.sessions, of(app, name))
+            .and_then(|i| app.dock.sessions[i].called().map(str::to_string))
+    };
+    let said = |app: &App| app.team.team_list(&app.dock.sessions);
+    let parents = |app: &App| {
+        let list = said(app);
+        let list = list.as_array().expect("a list").clone();
+        (list.iter())
+            .map(|a| (a["name"].clone(), a["parent"].clone()))
+            .collect::<Vec<_>>()
+    };
+    let before = parents(&app);
+    for name in HELPERS {
+        assert_eq!(shown(&app, name), None, "{name} stands on its own");
+    }
+
+    // From one helper's row, all three.
+    app.run(Command::ListAgents);
+    let row = row_at(&app, "G gate ");
+    press(&mut app, MouseKind::Right, row);
+    let item = row_at(&app, "Put All 3 from claude-2 Under");
+    press(&mut app, MouseKind::Left, item);
+    let menu = screen(&app).text();
+    let (_, y) = item;
+    // Its list starts on its own row, to whichever side has the room.
+    let lead_item = (y..y + 4)
+        .find_map(|at_y| {
+            let row = screen(&app).row_text(at_y);
+            let at = row.find("claude-1")?;
+            Some((row[..at].chars().count() as u16, at_y))
+        })
+        .unwrap_or_else(|| panic!("the agents running here: {menu}"));
+    press(&mut app, MouseKind::Left, lead_item);
+    settle(&mut app);
+    for name in HELPERS {
+        assert_eq!(shown(&app, name).as_deref(), Some("claude-1"), "{name}");
+        assert_eq!(parent_name(&app, of(&app, name)), None, "{name}'s record");
+        let row = (app.agent_rows().into_iter())
+            .find(|r| r.name == name)
+            .expect("its row");
+        assert_eq!(row.parent.as_deref(), Some("member:claude-1"), "{name}");
+    }
+    assert_eq!(parents(&app), before, "what `agent ls` says is as it was");
+
+    // The next Cellix, from what's kept beside each host.
+    let mut next = App::new(dir.path().to_path_buf(), (131, 30));
+    next.rejoin_sessions();
+    settle(&mut next);
+    for name in HELPERS {
+        assert_eq!(shown(&next, name).as_deref(), Some("claude-1"), "{name}");
+    }
+    // Taken out in that window, one is on its own again there and in this one.
+    let gate = of(&next, "gate");
+    next.put_under(&[gate], None);
+    assert_eq!(shown(&next, "gate"), None);
+    crate::team_core::reread_roles(&mut app.dock.sessions);
+    assert_eq!(shown(&app, "gate"), None, "this window follows");
+    assert_eq!(shown(&app, "ports").as_deref(), Some("claude-1"));
+
+    // claude-1 closed: it ends, and none of those shown under it.
+    let index = of(&app, "claude-1");
+    app.dock.close(index);
+    for _ in 0..40 {
+        app.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(killed(&lead), "claude-1 was closed");
+    for (heard, name) in helpers.iter().zip(HELPERS) {
+        assert!(
+            !killed(heard),
+            "{name} ended with one it was only shown under"
+        );
+        assert_eq!(shown(&app, name), None, "{name} is on its own again");
+    }
+    let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
+}
+
+/// Put Under never makes a ring: an agent isn't offered under one that stands under it, and
+/// where two windows kept both ways round, each stands where its record says (to-do #250).
+#[test]
+#[cfg(unix)]
+fn put_under_never_puts_an_agent_under_one_of_its_own() {
+    use crate::team_core::{reaches, shown_under};
+    let (dir, mut app) = project();
+    let one = start(
+        dir.path(),
+        &mut app,
+        ("claude-1", None, "one"),
+        ("✳ One", "one-ready"),
+    );
+    let two = start(
+        dir.path(),
+        &mut app,
+        ("claude-2", None, "two"),
+        ("✳ Two", "two-ready"),
+    );
+    as_job(&mut app, one, "1-1", |_| {});
+    as_job(&mut app, two, "2-2", |_| {});
+    app.put_under(&[two], Some(one));
+    assert_eq!(shown_under(&app.dock.sessions, two), Some(one));
+    assert!(reaches(&app.dock.sessions, two, one));
+    app.put_under(&[one], Some(two));
+    assert_eq!(
+        shown_under(&app.dock.sessions, one),
+        None,
+        "not under its own"
+    );
+    // Both kept, as from two windows at once.
+    as_job(&mut app, one, "1-1", |m| m.under = Some("2-2".into()));
+    assert_eq!(shown_under(&app.dock.sessions, one), None);
+    assert_eq!(shown_under(&app.dock.sessions, two), None);
+    assert_eq!(
+        crate::agents::ordered(&app.agent_rows()).len(),
+        2,
+        "both listed"
+    );
+    // The one it's put under resumed, in a job of its own: it follows.
+    as_job(&mut app, one, "7-7", |m| {
+        m.under = None;
+        m.formerly = vec!["1-1".into()];
+    });
+    assert_eq!(shown_under(&app.dock.sessions, two), Some(one));
+}
+
+/// A menu moves the agents it named as it opened, or none: with one of them moved, or ended,
+/// while it stood open, its Take All or Put All took along or left out agents by what the
+/// group had become (codex-review on #250).
+#[test]
+#[cfg(unix)]
+fn put_under_moves_the_agents_its_menu_named_or_none() {
+    use crate::team_core::shown_under;
+    let (dir, mut app) = project();
+    let mut at = Vec::new();
+    for (i, name) in ["lead-a", "lead-b", "gate", "ports", "desk"]
+        .iter()
+        .enumerate()
+    {
+        let index = start(
+            dir.path(),
+            &mut app,
+            (name, None, name),
+            ("✳ Tab", "up-ready"),
+        );
+        as_job(&mut app, index, &format!("{i}-{i}"), |m| {
+            if i > 1 {
+                m.parent = Some("gone".into());
+                m.parent_key = Some("9-9".into());
+            }
+        });
+        at.push(index);
+    }
+    let (a, b, helpers) = (at[0], at[1], [at[2], at[3], at[4]]);
+    let action = |app: &App, index: usize, label: &str, inside: Option<&str>| {
+        let items = app.put_under_items(index);
+        let item =
+            (items.iter().find(|i| i.label == label)).unwrap_or_else(|| panic!("no {label:?}"));
+        let item = inside.map_or(item, |name| {
+            (item.sub.iter().find(|i| i.label == name)).expect("the lead")
+        });
+        item.action.clone().expect("what it does")
+    };
+    let under = |app: &App| helpers.map(|i| shown_under(&app.dock.sessions, i));
+
+    // All three, from the ended one's line; one is put elsewhere while the menu is open.
+    let all = action(
+        &app,
+        helpers[0],
+        "Put All 3 from gone Under",
+        Some("lead-a"),
+    );
+    app.put_under(&[helpers[1]], Some(b));
+    app.menu_action(all.clone());
+    assert_eq!(under(&app), [None, Some(b), None], "none is moved");
+    assert!(
+        app.message
+            .borrow()
+            .contains("changed since the menu opened")
+    );
+    app.put_under(&[helpers[1]], None);
+    app.menu_action(all);
+    assert_eq!(under(&app), [Some(a); 3], "the same three again");
+
+    // Take All, with one of them moved to another meanwhile: it and the rest stay.
+    let all = action(&app, helpers[0], "Take All 3 Out from Under lead-a", None);
+    let one = action(&app, helpers[0], "Take Out from Under lead-a", None);
+    app.put_under(&[helpers[0]], Some(b));
+    for old in [all, one] {
+        app.say("");
+        app.menu_action(old);
+        assert_eq!(under(&app), [Some(b), Some(a), Some(a)]);
+        assert!(
+            app.message
+                .borrow()
+                .contains("changed since the menu opened")
+        );
+    }
+    let all = action(&app, helpers[1], "Take All 2 Out from Under lead-a", None);
+    app.menu_action(all);
+    assert_eq!(under(&app), [Some(b), None, None]);
 }

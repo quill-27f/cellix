@@ -4162,6 +4162,11 @@ it said "1 sessions" over nine. An agent that puts its name aside to start one
 (`env -u CELLIX_NAME cellix agent run`) starts it for the person, with a tab of its own: its call
 is still known to come from its session, but a parent is only what a caller names itself.
 
+Put Under, in an agent's menu, shows it under another agent, or all of an ended lead's helpers at
+once. It's what is shown and nothing else: who started an agent, who may read or stop it, whose wait
+it answers and what `cellix agent ls` says stay as they were. The choice is kept beside the agent's
+host by the other's job, never by a name or a tab's number, which another agent can have later.
+
 An agent's name in any terminal's text, as in what one agent said to another, is a way to it:
 Ctrl+click on the name of a live agent opens a helper in peek, over the tab where the name was,
 and brings one with a tab of its own to the front, as their rows in the Agents list do. Other

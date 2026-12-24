@@ -20177,5 +20177,40 @@
     "title": "A workspace card that waits on the person says so in the amber",
     "test": "a_card_that_waits_on_you_says_so_in_the_amber",
     "passes": true
+  },
+  {
+    "id": "put-under-shows-only",
+    "milestone": 17,
+    "title": "Put Under in an agent's menu shows it, or all an ended lead's helpers, under another agent: kept over a restart, never by a name, and it gives no right over them",
+    "test": "put_under_shows_an_ended_leads_helpers_under_another_and_only_shows_them",
+    "passes": true
+  },
+  {
+    "id": "put-under-no-ring",
+    "milestone": 17,
+    "title": "Put Under never puts an agent under one of its own, and follows the chosen agent when it's resumed",
+    "test": "put_under_never_puts_an_agent_under_one_of_its_own",
+    "passes": true
+  },
+  {
+    "id": "put-under-kept-beside-host",
+    "milestone": 17,
+    "title": "Whom an agent is put under is kept beside its host as a key, never a path, and taken out again",
+    "test": "whom_an_agent_is_put_under_is_kept_beside_its_host",
+    "passes": true
+  },
+  {
+    "id": "display-value-never-costs-a-resume",
+    "milestone": 17,
+    "title": "How an agent is shown never costs a stopped session its resume, its log or its notes, whatever is kept there",
+    "test": "a_display_value_that_cant_be_read_never_costs_a_stopped_session",
+    "passes": true
+  },
+  {
+    "id": "put-under-moves-what-the-menu-named",
+    "milestone": 17,
+    "title": "Put Under and Take Out move the agents the menu named as it opened, or none",
+    "test": "put_under_moves_the_agents_its_menu_named_or_none",
+    "passes": true
   }
 ]

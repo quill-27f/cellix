@@ -142,6 +142,20 @@ pub enum Action {
     SendToBackground(SessionOf),
     /// Asks before stopping an agent.
     StopSession(SessionOf),
+    /// Shows agents under another in the lists, and only shows them there: the person's Put
+    /// Under, for one agent or for every one the same ended agent started (to-do #250). It
+    /// gives the other no right over them. They're those the menu named as it opened: where
+    /// they've changed since, nothing is moved.
+    PutUnder {
+        of: Vec<SessionOf>,
+        lead: SessionOf,
+    },
+    /// Takes agents out from under the one the person put them under, by the key it was kept
+    /// by: one, or every one put under it, as the menu named them.
+    TakeOutFromUnder {
+        of: Vec<SessionOf>,
+        from: String,
+    },
     PlaceSession(SessionOf, usize, Option<bool>),
     /// Brings a tab of the side pane to the front, from the list of every tab.
     PaneTab(crate::dock::PaneTab),
