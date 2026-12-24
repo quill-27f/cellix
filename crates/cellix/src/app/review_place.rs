@@ -62,9 +62,6 @@ pub(super) struct Version {
     pub(super) revision: u64,
 }
 
-/// What an agent is told whose change it has proposed anew.
-const REPLACED: &str = "replaced by a newer proposal";
-
 /// A proposed change, by the number that names it alone.
 struct Change {
     number: u64,
@@ -80,17 +77,24 @@ impl Change {
         self.reply.send(vec!["DIFF_REJECTED".to_string(), tab]);
     }
 
-    fn replaced(self) {
-        let answer = ["DIFF_REJECTED", &self.tab, REPLACED].map(String::from);
-        self.reply.send(answer.into());
+    /// Whether it's `from`'s, on `tab`: two agents may each have a tab of one name.
+    fn is_of(&self, tab: Option<&str>, from: &Weak<()>) -> bool {
+        tab.is_none_or(|tab| tab == self.tab) && self.from.ptr_eq(from)
     }
 
-    /// Whether it's `from`'s, on `tab`. Two agents may each have a tab of one name; one whose
-    /// connection has closed waits for nothing, and gives way to whoever has the name now.
-    fn is_of(&self, tab: Option<&str>, from: &Weak<()>) -> bool {
-        tab.is_none_or(|tab| tab == self.tab)
-            && (self.from.ptr_eq(from) || self.from.strong_count() == 0)
+    /// Whether the connection it came by has closed, so nobody waits for its answer.
+    fn is_left(&self) -> bool {
+        self.from.strong_count() == 0
     }
+}
+
+/// What came of a change an agent proposed.
+#[derive(Debug, Default)]
+pub(super) struct Proposed {
+    /// Whether it has the place now.
+    pub(super) placed: bool,
+    /// The tab of the one it's a new version of.
+    pub(super) replaced: Option<String>,
 }
 
 struct Waiting {
@@ -199,11 +203,12 @@ impl ReviewPlace {
         Some(Version { number, revision })
     }
 
-    /// Takes a change an agent proposes, and says whether it has the place now. Another that
+    /// Takes a change an agent proposes. Another that
     /// waits stays, and this one is next after those before it. The same agent's same tab
     /// again is a new version of the one before, waiting or in the queue: it takes that one's
-    /// turn, the old is rejected, and the others stay as they are.
-    pub(super) fn propose(&mut self, call: IdeCall, make: Make) -> bool {
+    /// turn, the old is rejected, and the others stay as they are. Those whose agent has left
+    /// are to be gone first (`drop_left`).
+    pub(super) fn propose(&mut self, call: IdeCall, make: Make) -> Proposed {
         let tab = (call.args["tab_name"].as_str())
             .unwrap_or_default()
             .to_string();
@@ -215,22 +220,37 @@ impl ReviewPlace {
             args: call.args,
             reply: Reply(Some(call.reply)),
         };
+        if change.is_left() {
+            change.reject();
+            return Proposed::default();
+        }
         let older = |old: &Change| old.is_of(Some(&change.tab), &change.from);
         if let Some(old) = self.queue.iter_mut().find(|old| older(old)) {
-            std::mem::replace(old, change).replaced();
-            return false;
+            let replaced = Some(change.tab.clone());
+            std::mem::replace(old, change).reject();
+            return Proposed {
+                placed: false,
+                replaced,
+            };
         }
+        let mut replaced = None;
         match self.waiting.take() {
             Some(waiting) if !older(&waiting.change) => {
                 self.waiting = Some(waiting);
                 self.queue.push_back(change);
-                return false;
+                return Proposed::default();
             }
-            Some(old) => old.change.replaced(),
+            Some(old) => {
+                old.change.reject();
+                replaced = Some(change.tab.clone());
+            }
             None => {}
         }
         self.place(change, make);
-        true
+        Proposed {
+            placed: true,
+            replaced,
+        }
     }
 
     fn place(&mut self, change: Change, make: Make) {
@@ -282,7 +302,16 @@ impl ReviewPlace {
         from: &Weak<()>,
         make: Make,
     ) -> (usize, bool) {
-        let wanted = |change: &Change| change.is_of(tab, from);
+        self.close(|change| change.is_of(tab, from), make)
+    }
+
+    /// Closes every change whose connection has closed, wherever it is, as nobody waits for
+    /// its answer. Says whether the one that waited went.
+    pub(super) fn drop_left(&mut self, make: Make) -> bool {
+        self.close(Change::is_left, make).1
+    }
+
+    fn close(&mut self, wanted: impl Fn(&Change) -> bool, make: Make) -> (usize, bool) {
         let mut closed = 0;
         for change in std::mem::take(&mut self.queue) {
             if wanted(&change) {
@@ -300,6 +329,15 @@ impl ReviewPlace {
         self.gone(placed, make);
         (closed + 1, true)
     }
+}
+
+/// A connection that stays open for as long as the test runs.
+#[cfg(test)]
+pub(super) fn a_connection() -> Weak<()> {
+    thread_local! {
+        static OPEN: std::sync::Arc<()> = std::sync::Arc::new(());
+    }
+    OPEN.with(std::sync::Arc::downgrade)
 }
 
 /// Cellix goes with changes still waiting: nothing was approved, so each is rejected.

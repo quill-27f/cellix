@@ -343,7 +343,7 @@ fn a_change_that_came_over_a_discards_question_waits_through_it() {
                 "new_file_contents": "proposed\n", "tab_name": "t",
             }),
             reply,
-            from: std::sync::Weak::new(),
+            from: super::review_place::a_connection(),
         });
         if refused {
             fs::write(folder.join("late"), "since\n").unwrap();

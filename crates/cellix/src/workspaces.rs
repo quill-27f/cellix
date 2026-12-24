@@ -1673,7 +1673,7 @@ impl Workspaces {
     fn draw_terminal(&self, grid: &mut Grid) {
         // Each draw is shown as it's written: one without the layer takes its rows away.
         let now = self.press_clock().0;
-        self.layer_draws.borrow_mut().begin(false, now);
+        let record = crate::rows_shown::Recording::begin(&self.layer_draws, false, now);
         if self.choosing {
             grid.with_cells(self.measure().in_cells(), |grid| self.draw_choice(grid));
             return;
@@ -1687,7 +1687,9 @@ impl Workspaces {
                 app.draw_hidden();
             }
             self.space().draw_foot(grid);
-            grid.with_cells(self.measure().in_cells(), |grid| self.draw_layer(grid));
+            grid.with_cells(self.measure().in_cells(), |grid| {
+                self.draw_layer(grid, &record);
+            });
         } else {
             self.space().draw(grid);
             self.folds.borrow_mut().clear();
@@ -2816,10 +2818,9 @@ impl Workspaces {
         crate::above::draw(grid, self.layer_area(), (layer, &shown), look)
     }
 
-    fn draw_layer(&self, grid: &mut Grid) {
+    fn draw_layer(&self, grid: &mut Grid, record: &crate::rows_shown::Recording) {
         let laid = self.lay_out_layer(Some(grid));
-        let draws = self.layer_draws.borrow();
-        self.layer_rows.borrow_mut().drew(&draws, laid.lines());
+        self.layer_rows.borrow_mut().note(record, laid.lines());
         // Timed from their presenting, not from here (`present_answer_buttons`).
         *self.answer_drawn.borrow_mut() = (laid.spots.iter())
             .filter_map(|(rect, hit)| self.answer_button(*rect, hit))

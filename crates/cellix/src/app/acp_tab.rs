@@ -965,7 +965,13 @@ impl App {
     }
 
     /// Draws the ACP agent's tab `index` in its body, `screen`.
-    pub(super) fn draw_acp(&self, grid: &mut Grid, screen: Rect, index: usize) {
+    pub(super) fn draw_acp(
+        &self,
+        grid: &mut Grid,
+        screen: Rect,
+        index: usize,
+        record: crate::rows_shown::Record,
+    ) {
         let Some(session) = self.dock.sessions.get(index) else {
             return;
         };
@@ -982,8 +988,8 @@ impl App {
         if let Some(card) = places.card {
             let laid = self.acp_asking_laid(tab, card.w, places.card_rows);
             // Rows read since the last frame are read before this one says what's left.
-            {
-                let draws = self.view.draws.borrow();
+            if let Some(record) = record {
+                let draws = record.draws();
                 let look = (self.clock.now(), self.dialog_arm);
                 // Mid-draw: this draw's own rows aren't in yet, and take none away.
                 let drawing = draws.number();
@@ -1026,7 +1032,7 @@ impl App {
             });
         }
         if let Some(drawn) = drawn_card {
-            self.record_card(grid, session, tab, drawn);
+            self.record_card(grid, (session, tab), drawn, record);
         }
     }
 
@@ -1037,15 +1043,18 @@ impl App {
     fn record_card(
         &self,
         grid: &mut Grid,
-        session: &Session,
-        tab: &acp::Tab,
+        (session, tab): (&Session, &acp::Tab),
         (card, laid, words_whole, reading): (
             Rect,
             Option<AskLaid>,
             bool,
             Option<super::team::Reading>,
         ),
+        record: crate::rows_shown::Record,
     ) {
+        let Some(record) = record else {
+            return;
+        };
         // Which request it asks, for its buttons to answer that one or none (0.39.2).
         let Some(ask) = &tab.acp.session.ask else {
             return;
@@ -1059,9 +1068,8 @@ impl App {
             .collect();
         let y = card.bottom().saturating_sub(2);
         let nudge = self.card_button_nudge();
-        let draws = self.view.draws.borrow();
         (self.view.ask_shown.borrow_mut()).drew(
-            &draws,
+            record,
             grid,
             (card, &what, words_whole),
             (y, nudge, shown),

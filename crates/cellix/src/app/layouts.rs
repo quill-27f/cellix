@@ -727,7 +727,7 @@ impl App {
         }
     }
 
-    pub(super) fn draw_groups(&self, grid: &mut Grid) -> bool {
+    pub(super) fn draw_groups(&self, grid: &mut Grid, record: crate::rows_shown::Record) -> bool {
         let groups = self.group_rects();
         if groups.is_empty() {
             return false;
@@ -743,7 +743,7 @@ impl App {
             let screen = self.program_rect(r);
             if let Some(i) = shown {
                 if self.dock.active == Some(i) {
-                    self.draw_pane_view(grid, (r, screen, screen));
+                    self.draw_pane_view(grid, (r, screen, screen), record);
                 } else {
                     let from = grid.painted_so_far();
                     self.draw_program(

@@ -474,7 +474,7 @@ impl App {
         self.card_buttons_right(area, &CONSENT_BUTTONS)
     }
 
-    pub(super) fn draw_consent(&self, grid: &mut Grid) {
+    pub(super) fn draw_consent(&self, grid: &mut Grid, record: crate::rows_shown::Record) {
         if !self.asking_consent() {
             return;
         }
@@ -624,13 +624,12 @@ impl App {
         grid.nudge_since(buttons, nudge);
         // Which question it asks, and its buttons as drawn: a press answers that question
         // with the button the window showed, or nothing (0.39.2).
-        if let Some(card) = self.front_card_number() {
+        if let (Some(card), Some(record)) = (self.front_card_number(), record) {
             let shown = (self.consent_buttons(area).into_iter().enumerate())
                 .map(|(i, (cells, x))| (i, x, cells))
                 .collect();
-            let draws = self.view.draws.borrow();
             (self.view.consent_shown.borrow_mut()).drew(
-                &draws,
+                record,
                 grid,
                 (area, &card, words_whole),
                 (y, nudge, shown),
@@ -831,13 +830,13 @@ impl<B: Copy + PartialEq> CardShown<B> {
     /// column, its cells).
     pub(super) fn drew(
         &mut self,
-        draws: &crate::rows_shown::Draws,
+        record: &crate::rows_shown::Recording,
         grid: &mut Grid,
         (area, what, words_whole): (Rect, &str, bool),
         (y, nudge, buttons): (u16, f32, Vec<(B, u16, String)>),
         reading: Option<Reading>,
     ) {
-        let number = draws.number();
+        let number = record.draws().number();
         if self.drawing.0 != number {
             self.drawing = (number, Vec::new());
         }
@@ -868,13 +867,13 @@ impl<B: Copy + PartialEq> CardShown<B> {
 
     /// The draw going on is done, as `grid` shows it: each card it drew stands whole where
     /// nothing drew over it since, and each button where its own cells do.
-    pub(super) fn check(&mut self, draws: &crate::rows_shown::Draws, grid: &Grid) {
-        if self.drawing.0 == draws.number() {
-            self.record(draws, grid);
+    pub(super) fn check(&mut self, record: &crate::rows_shown::Recording, grid: &Grid) {
+        if self.drawing.0 == record.draws().number() {
+            self.record(record, grid);
         }
     }
 
-    fn record(&mut self, draws: &crate::rows_shown::Draws, grid: &Grid) {
+    fn record(&mut self, record: &crate::rows_shown::Recording, grid: &Grid) {
         let mut lines = Vec::new();
         for card in &self.drawing.1 {
             let area = card.area;
@@ -940,7 +939,7 @@ impl<B: Copy + PartialEq> CardShown<B> {
                 lines.push((row, seen.clone()));
             }
         }
-        self.rows.drew(draws, lines);
+        self.rows.note(record, lines);
     }
 
     /// Forgets what the window was shown: drawn at another size, it stands elsewhere now, so

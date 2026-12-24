@@ -20415,5 +20415,26 @@
     "title": "A new version of a queued change takes the old one's turn",
     "test": "a_new_version_of_a_queued_change_takes_its_turn",
     "passes": true
+  },
+  {
+    "id": "measuring-shows-nothing",
+    "milestone": 17,
+    "title": "What Find and a menu draw to measure never counts as shown",
+    "test": "a_draw_that_only_measures_shows_nothing",
+    "passes": true
+  },
+  {
+    "id": "change-goes-with-its-agent",
+    "milestone": 17,
+    "title": "A proposed change goes when its agent leaves, and holds nobody's turn",
+    "test": "a_change_whose_agent_left_takes_no_new_versions",
+    "passes": true
+  },
+  {
+    "id": "refusal-makes-a-frame",
+    "milestone": 17,
+    "title": "A refused answer gets a frame of its own, though nothing on the window differs",
+    "test": "a_change_refused_in_the_same_pixels_gets_a_frame_of_its_own",
+    "passes": true
   }
 ]

@@ -126,6 +126,7 @@ mod zooming;
 use self::todos_form::TodoForm;
 use self::view::LetGo;
 pub use self::view::View;
+use crate::rows_shown::{Record, Recording};
 use crate::theme::Theme;
 use crate::threads::{self, Draft, Hit as ThreadHit};
 use crate::toolbar::{self, Bar, Tool};
@@ -695,20 +696,10 @@ const PROPOSING: &str = "Claude Code is proposing a change";
 const WITHDRAWN: &str = "That change was withdrawn";
 
 /// What's said to an answer refused because the change isn't what this window last showed: a
-/// newer one has its place, its text has changed, or it hasn't been seen yet. Each has two
-/// wordings, said in turn (`View::change_refused`).
-const CHANGE_NEWER: [&str; 2] = [
-    "A newer change took its place; look again",
-    "Look again: a newer change took its place",
-];
-const CHANGE_MOVED: [&str; 2] = [
-    "This change isn't as you saw it; look again",
-    "Look again: this change isn't as you saw it",
-];
-const CHANGE_NOT_SEEN: [&str; 2] = [
-    "Look at the change first, then answer",
-    "First look at the change, then answer",
-];
+/// newer one has its place, its text has changed, or it hasn't been seen yet.
+const CHANGE_NEWER: &str = "A newer change took its place; look again";
+const CHANGE_MOVED: &str = "This change isn't as you saw it; look again";
+const CHANGE_NOT_SEEN: &str = "Look at the change first, then answer";
 
 /// A plan an agent is waiting on an answer for.
 struct PendingPlan {
@@ -1406,7 +1397,7 @@ impl App {
     /// workspaces: what it showed is gone, and stands its time again once it shows.
     pub(crate) fn draw_hidden(&self) {
         let now = self.clock.now();
-        self.view.draws.borrow_mut().begin(self.shown_on_ack, now);
+        Recording::begin(&self.view.draws, self.shown_on_ack, now);
     }
 
     /// The time on this app's clock, and how long a row must stand before a press on it that
@@ -1428,6 +1419,30 @@ impl App {
             self.dialog_shown(view, number);
         }
         self.dialog_stood();
+    }
+
+    /// An agent proposes `new` for the file at `path`: what it's answered with.
+    pub(crate) fn propose_for_test(
+        &mut self,
+        path: &Path,
+        new: &str,
+    ) -> std::sync::mpsc::Receiver<Vec<String>> {
+        let (reply, answer) = std::sync::mpsc::channel();
+        self.ide_call(IdeCall {
+            tool: "openDiff".into(),
+            args: json!({
+                "old_file_path": path, "new_file_path": path, "new_file_contents": new,
+                "tab_name": "a",
+            }),
+            reply,
+            from: review_place::a_connection(),
+        });
+        answer
+    }
+
+    /// Neovim's command line has the foot, and whatever else is said is behind it.
+    pub(crate) fn neovim_says_for_test(&mut self, line: &str) {
+        self.neovim_line = line.to_string();
     }
 
     /// What the status bar says now.
@@ -4347,7 +4362,10 @@ impl App {
 
     /// Notes what the To-dos list's rows show in this draw, and the buttons drawn on them,
     /// which the window shows now or when its client says it has (`crate::rows_shown`).
-    fn note_todo_rows(&self, area: Rect) {
+    fn note_todo_rows(&self, area: Rect, record: Record) {
+        let Some(record) = record else {
+            return;
+        };
         let measure = self.view.measure.clone();
         let rows = self
             .todos
@@ -4356,8 +4374,7 @@ impl App {
             .into_iter()
             .map(|(y, seen, buttons)| (y, crate::todos::Shown(seen), buttons))
             .collect();
-        let draws = self.view.draws.borrow();
-        self.view.todo_rows.borrow_mut().drew_with(&draws, rows);
+        self.view.todo_rows.borrow_mut().note_with(record, rows);
     }
 
     /// What the row at `y` showed on the window, if a press made at `x` as `hit` still acts
@@ -5387,9 +5404,24 @@ impl App {
     /// Takes a change an agent wants to make, which waits until it's answered: in view, or,
     /// behind a page or the pane, as one put aside does, with the bar's words.
     fn propose(&mut self, call: IdeCall) {
+        self.drop_left_changes();
         let make = self.change_maker();
-        if self.review.propose(call, &make) {
+        let proposed = self.review.propose(call, &make);
+        // The agent's told only that the old one was rejected: its answer has no place for why.
+        if let Some(tab) = proposed.replaced {
+            self.log(&format!("{tab}: rejected, replaced by a newer proposal"));
+        }
+        if proposed.placed {
             self.change_came();
+        }
+    }
+
+    /// Changes whose agent has left go, before any is looked for: nobody waits for their
+    /// answer, and nothing takes their turn but the next in line.
+    fn drop_left_changes(&mut self) {
+        let make = self.change_maker();
+        if self.review.drop_left(&make) {
+            self.next_change();
         }
     }
 
@@ -5457,18 +5489,17 @@ impl App {
         (self.change_presented() == Some(front)).then_some(front)
     }
 
-    /// Says why an answer did nothing. The words are never those of the refusal before, as a
-    /// change that looks like the one it replaced makes no frame of its own, and is presented
-    /// with these.
+    /// Says why an answer did nothing, and asks for a frame, whatever that shows: a change that
+    /// looks like the one it replaced makes none of its own, and could never be presented.
     fn refuse_answer(&self) {
+        self.view.wants_frame.set(true);
         let words = match (self.change_presented(), self.review.version()) {
             (Some(seen), Some(now)) if seen.number == now.number => CHANGE_MOVED,
-            (Some(_), _) => CHANGE_NEWER,
-            (None, _) => CHANGE_NOT_SEEN,
+            (Some(_), Some(_)) => CHANGE_NEWER,
+            _ if self.review.waiting().is_none() => WITHDRAWN,
+            _ => CHANGE_NOT_SEEN,
         };
-        let other = self.view.change_refused.get();
-        self.view.change_refused.set(!other);
-        self.say(words[usize::from(other)]);
+        self.say(words);
     }
 
     /// Whether a change waits that this window doesn't show.
@@ -5521,6 +5552,7 @@ impl App {
         if !self.asked_here() {
             return None;
         }
+        self.drop_left_changes();
         if self.review.waiting().is_none() {
             self.say("No proposed change is waiting");
             return None;
@@ -5586,6 +5618,7 @@ impl App {
     /// covers meanwhile is shown first, and one whose text has changed since is to be looked
     /// at again, the question still up with what was typed.
     fn reject_with_reason(&mut self, asked: Version, mut prompt: Prompt) {
+        self.drop_left_changes();
         if self.review.waiting() != Some(asked.number) {
             self.withdrawn_with(prompt.input.trim().to_string());
         } else if self.change_answerable() == Some(asked) {
@@ -5632,6 +5665,7 @@ impl App {
     /// Closes diffs that Claude Code no longer needs, usually because they were answered
     /// in its own prompt. Returns how many went.
     fn withdraw_diff(&mut self, tab: Option<&str>, from: &std::sync::Weak<()>) -> usize {
+        self.drop_left_changes();
         let make = self.change_maker();
         let (closed, waited) = self.review.withdraw(tab, from, &make);
         if waited {
@@ -7142,7 +7176,7 @@ impl App {
         }
         let hazards = |app: &App| {
             let mut grid = Grid::new(app.view.size.0, app.view.size.1, app.background());
-            app.draw(&mut grid);
+            app.draw_measured(&mut grid);
             grid.layer_hazards(&*app.view.measure).len()
         };
         let mut best = (hazards(self), 0i16);
@@ -7661,6 +7695,7 @@ impl App {
         for line in crate::private::unfenced() {
             self.log(&line);
         }
+        self.drop_left_changes();
         // Whichever way what stood over it closed.
         self.return_change();
         self.close_stale_question();
@@ -11581,8 +11616,17 @@ impl App {
         self.view.draws.borrow().number()
     }
 
+    /// Whether this window's next draw is to make a frame though nothing in it differs
+    /// (`refuse_answer`).
+    pub(crate) fn wants_frame(&mut self) -> bool {
+        self.view.wants_frame.get()
+    }
+
     /// Draw `number` of this window made a frame, or none since nothing visible changed.
     pub(crate) fn draw_made(&mut self, number: u64, frame: bool) {
+        if frame {
+            self.view.wants_frame.set(false);
+        }
         self.view.draws.borrow_mut().made(number, frame);
     }
 
@@ -11659,7 +11703,7 @@ impl App {
             .or(confirm.safe().filter(|i| shown.contains(i)))
     }
 
-    fn draw_confirm(&self, grid: &mut Grid, asked: &Confirm) {
+    fn draw_confirm(&self, grid: &mut Grid, asked: &Confirm, record: Record) {
         let withheld = self.confirm_in_view(asked);
         let confirm = withheld.as_ref().unwrap_or(asked);
         let look = cellix_components::look::Look {
@@ -11674,7 +11718,7 @@ impl App {
         let pick = dialog::picked(&indexes, &shown);
         // What this draw shows, which keys and presses answer against once the window has
         // it on the screen, and the placement a window times (`Frame::dialog`).
-        {
+        if record.is_some() {
             // The question asked, whatever this window withholds of it.
             let question = self.confirm_id(asked);
             let mut drawn = self.view.dialog_drawn.borrow_mut();
@@ -12067,7 +12111,8 @@ impl App {
         }
     }
 
-    /// Draws such a screen as it stands, or `tall`, into a grid with room for all of it.
+    /// Draws such a screen as it stands, or `tall`, into a grid with room for all of it, to be
+    /// read there and never shown.
     fn looked_draw(&self, grid: &mut Grid, looked: Looked, tall: bool) {
         let stretch = |rect: Rect| {
             if tall {
@@ -12082,7 +12127,7 @@ impl App {
                 if let (Some(area), Some(screen), Some(panel)) =
                     (self.dock_area(), self.dock_screen(), self.dock_panel())
                 {
-                    self.draw_pane_view(grid, (area, stretch(screen), stretch(panel)));
+                    self.draw_pane_view(grid, (area, stretch(screen), stretch(panel)), None);
                 }
             }
             Looked::Review => {
@@ -12090,7 +12135,6 @@ impl App {
                     let comments = self.comments.lock().map(|c| c.clone()).unwrap_or_default();
                     review.suggested.replace(self.suggestions());
                     review.draw(grid, stretch(self.main_area()), None, theme, &comments);
-                    self.note_hunks_drawn(review);
                 }
             }
             Looked::Task => {
@@ -18946,8 +18990,8 @@ impl App {
         }
     }
 
-    fn draw_dock(&self, grid: &mut Grid) {
-        if self.draw_groups(grid) {
+    fn draw_dock(&self, grid: &mut Grid, record: Record) {
+        if self.draw_groups(grid, record) {
             return;
         }
         let (Some(area), Some(screen)) = (self.dock_area(), self.dock_screen()) else {
@@ -18997,7 +19041,7 @@ impl App {
             grid.hairline(line, theme.border);
         }
         let panel = self.dock_panel().unwrap_or(screen);
-        self.draw_pane_view(grid, (area, screen, panel));
+        self.draw_pane_view(grid, (area, screen, panel), record);
         // A program's first row is painted the pane's ground from the line down, under what
         // it drew (`inset_program`), which took the line with it: beside the file
         // `draw_sheets` draws it again, and under the file this does, or a column of it was
@@ -19150,7 +19194,12 @@ impl App {
     /// What's in front of the pane, under its tabs: a list on `panel`, or a session, the
     /// preview or a log on `screen`. Find draws a list this way into a grid tall enough for
     /// all of it, to read every row it holds.
-    fn draw_pane_view(&self, grid: &mut Grid, (area, screen, panel): (Rect, Rect, Rect)) {
+    fn draw_pane_view(
+        &self,
+        grid: &mut Grid,
+        (area, screen, panel): (Rect, Rect, Rect),
+        record: Record,
+    ) {
         let theme = &self.view.theme;
         if let (Front::Pdf, Some(view)) = (self.dock.front, &self.dock.pdf) {
             view.draw(grid, screen, self.view.measure.in_cells(), theme);
@@ -19184,7 +19233,7 @@ impl App {
         match self.dock.session().filter(|_| !self.dock.listing()) {
             Some(session) if session.acp.is_some() => {
                 if let Some(index) = self.dock.active {
-                    self.draw_acp(grid, screen, index);
+                    self.draw_acp(grid, screen, index, record);
                 }
             }
             Some(session) => {
@@ -24213,21 +24262,21 @@ impl App {
     }
 
     /// Notes the hunks Review drew in this draw, for a press to go by once they're shown.
-    fn note_hunks_drawn(&self, review: &Review) {
-        let draws = self.view.draws.borrow();
-        self.view
-            .hunk_rows
-            .borrow_mut()
-            .drew_with(&draws, review.hunks_drawn());
+    fn note_hunks_drawn(&self, review: &Review, record: Record) {
+        let Some(record) = record else {
+            return;
+        };
+        (self.view.hunk_rows.borrow_mut()).note_with(record, review.hunks_drawn());
         // And the change it is, where it's one: a press on Accept is for that one.
         let change = self.change_in_front().map(|version| (0, version));
-        (self.view.change_drawn.borrow_mut()).drew(&draws, change.into_iter().collect());
+        (self.view.change_drawn.borrow_mut()).note(record, change.into_iter().collect());
     }
 
     fn click_review(&mut self, x: u16, y: u16) {
         let clicks = self.count_click(x, y);
         let area = self.main_area();
         let suggested = self.suggestions();
+        self.drop_left_changes();
         let placed = self.review.placed();
         let answerable = self.change_answerable();
         let Some(review) = self.review.as_mut() else {
@@ -28605,23 +28654,32 @@ impl App {
         }
         // This draw's number, for the rows it draws: shown now in a window this process
         // draws, and once its frame is acknowledged in a server's.
-        self.view
-            .draws
-            .borrow_mut()
-            .begin(self.shown_on_ack, self.clock.now());
-        grid.with_cells(self.view.measure.in_cells(), |grid| self.draw_all(grid));
+        let record = Recording::begin(&self.view.draws, self.shown_on_ack, self.clock.now());
+        grid.with_cells(self.view.measure.in_cells(), |grid| {
+            self.draw_all(grid, Some(&record));
+        });
         self.finish_caret(grid);
         // A card something drew over in this draw is hidden in it (`team::CardShown::check`):
         // checked against the grid as it goes to the window, after everything drawn.
         {
-            let draws = self.view.draws.borrow();
-            self.view.consent_shown.borrow_mut().check(&draws, grid);
-            self.view.ask_shown.borrow_mut().check(&draws, grid);
+            self.view.consent_shown.borrow_mut().check(&record, grid);
+            self.view.ask_shown.borrow_mut().check(&record, grid);
         }
     }
 
-    fn draw_all(&self, grid: &mut Grid) {
-        self.view.drew_dialog.set(None);
+    /// Draws this window into a grid nobody sees, to measure what's on it: nothing of it is
+    /// noted as shown.
+    fn draw_measured(&self, grid: &mut Grid) {
+        grid.with_cells(self.view.measure.in_cells(), |grid| {
+            self.draw_all(grid, None)
+        });
+        self.finish_caret(grid);
+    }
+
+    fn draw_all(&self, grid: &mut Grid, record: Record) {
+        if record.is_some() {
+            self.view.drew_dialog.set(None);
+        }
         grid.turn = self.turn();
         grid.bands = self.tile_bands();
         grid.cursor = None;
@@ -28634,9 +28692,9 @@ impl App {
         if self.agents_layout() {
             self.draw_agents_header(grid);
             self.draw_own_rail(grid);
-            self.draw_dock(grid);
+            self.draw_dock(grid, record);
             self.draw_status(grid);
-            self.draw_above(grid);
+            self.draw_above(grid, record);
             return;
         }
         let sheet = self.sheet_area();
@@ -28711,7 +28769,7 @@ impl App {
                     let measure = self.view.measure.clone();
                     self.todos
                         .draw(grid, area, self.view.hover, (theme, measure.as_ref()));
-                    self.note_todo_rows(area);
+                    self.note_todo_rows(area, record);
                 }
                 SidebarView::Source => {
                     let branch = self.branch.as_deref();
@@ -28723,7 +28781,7 @@ impl App {
             }
             self.raise_sidebar_heading(grid, painted, area);
         }
-        self.draw_dock(grid);
+        self.draw_dock(grid, record);
         // A crowded window's drawer stops at the pane's edge, so the pane's column of the
         // frame still shows: painted as the pane's sheet, it stood as a band of the sheet's
         // colour past the pane's round corners.
@@ -28736,7 +28794,7 @@ impl App {
             self.draw_sheet_edges(grid);
             self.draw_status(grid);
             self.draw_pane_actions(grid);
-            self.draw_above(grid);
+            self.draw_above(grid, record);
             return;
         }
         // A drawer that covers the window leaves nothing of a page to draw: the page's own
@@ -28759,14 +28817,14 @@ impl App {
             self.draw_sheet_edges(grid);
             self.draw_status(grid);
             self.draw_pane_actions(grid);
-            self.draw_above(grid);
+            self.draw_above(grid, record);
             return;
         }
         if !page_hidden && (self.draw_compass_page(grid) || self.draw_setup_page(grid)) {
             self.draw_sheet_edges(grid);
             self.draw_status(grid);
             self.draw_pane_actions(grid);
-            self.draw_above(grid);
+            self.draw_above(grid, record);
             return;
         }
         if let Some(review) = self.review.as_ref().filter(|_| !page_hidden) {
@@ -28779,18 +28837,18 @@ impl App {
             // on the frame, so the sheet's own edge is what's between them.
             review.suggested.replace(self.suggestions());
             review.draw(grid, area, self.view.hover, theme, &comments);
-            self.note_hunks_drawn(review);
+            self.note_hunks_drawn(review, record);
             self.draw_sheet_edges(grid);
             self.draw_status(grid);
             self.draw_pane_actions(grid);
-            self.draw_above(grid);
+            self.draw_above(grid, record);
             return;
         }
         if !page_hidden && self.draw_task_page(grid, theme) {
             self.draw_sheet_edges(grid);
             self.draw_status(grid);
             self.draw_pane_actions(grid);
-            self.draw_above(grid);
+            self.draw_above(grid, record);
             return;
         }
         if drawer_over_main {
@@ -28802,7 +28860,7 @@ impl App {
             // which kept their room, and left out, the tab stood 17 columns in after nothing
             // (0.39.2, the person's Desktop beside a browser).
             self.draw_actions(grid, true);
-            self.draw_above(grid);
+            self.draw_above(grid, record);
             return;
         }
         self.draw_tabs(grid);
@@ -28877,7 +28935,7 @@ impl App {
         self.draw_side(grid);
         self.draw_signature(grid);
         self.draw_pane_actions(grid);
-        self.draw_above(grid);
+        self.draw_above(grid, record);
     }
 
     /// What stands over the window, whatever is laid out under it: the corner's card (the one
@@ -28886,16 +28944,16 @@ impl App {
     /// Every way `draw_all` goes ends here: the pane filling the window drew no peek, and the
     /// person's press on a row opened nothing they could see; the agents layout had no corner
     /// card, and a drawer over the page no peek, card or tip (#199).
-    fn draw_above(&self, grid: &mut Grid) {
+    fn draw_above(&self, grid: &mut Grid, record: Record) {
         if self.offering_linger() {
             self.draw_linger(grid);
         } else {
             self.draw_offer(grid);
         }
         self.draw_peek(grid);
-        self.draw_consent(grid);
+        self.draw_consent(grid, record);
         self.draw_tab_drag(grid);
-        self.draw_overlay(grid);
+        self.draw_overlay(grid, record);
         self.draw_tooltip(grid);
     }
 
@@ -30096,17 +30154,17 @@ impl App {
         self.fit_dock();
     }
 
-    fn draw_overlay(&self, grid: &mut Grid) {
+    fn draw_overlay(&self, grid: &mut Grid, record: Record) {
         if self.view.direct_desktop
             && (self.asking.is_some() || !matches!(self.view.overlay, Overlay::None))
         {
-            grid.over_background(|grid| self.draw_overlay_content(grid));
+            grid.over_background(|grid| self.draw_overlay_content(grid, record));
         } else {
-            self.draw_overlay_content(grid);
+            self.draw_overlay_content(grid, record);
         }
     }
 
-    fn draw_overlay_content(&self, grid: &mut Grid) {
+    fn draw_overlay_content(&self, grid: &mut Grid, record: Record) {
         let theme = &self.view.theme;
         self.draw_dock_drag(grid);
         self.draw_sidebar_drag(grid);
@@ -30181,7 +30239,7 @@ impl App {
         if let Some(confirm) = &self.asking {
             grid.caret = None;
             grid.cursor = None;
-            self.draw_confirm(grid, confirm);
+            self.draw_confirm(grid, confirm, record);
             self.saw_question();
         }
     }
@@ -32876,10 +32934,8 @@ impl App {
             .filter(|d| d.moving)
             .map(|d| self.landing_said(&d));
         self.view.status_browser.set(None);
-        // Why an answer was refused is said whatever else is: the change is presented with it.
-        let refused = [CHANGE_NEWER, CHANGE_MOVED, CHANGE_NOT_SEEN]
-            .iter()
-            .any(|words| words.contains(&message.as_str()));
+        // Why an answer was refused comes before what the browser says.
+        let refused = [CHANGE_NEWER, CHANGE_MOVED, CHANGE_NOT_SEEN].contains(&message.as_str());
         let browser = self
             .browser_status()
             .filter(|_| landing.is_none() && self.neovim_line.is_empty() && !refused);
@@ -49418,7 +49474,7 @@ chmod +x terminal-browser"#,
     fn ide(tool: &str, args: Value) -> (IdeCall, std::sync::mpsc::Receiver<Vec<String>>) {
         let (reply, answer) = std::sync::mpsc::channel();
         let tool = tool.to_string();
-        let from = std::sync::Weak::new();
+        let from = super::review_place::a_connection();
         (
             IdeCall {
                 tool,

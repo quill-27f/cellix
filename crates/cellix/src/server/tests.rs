@@ -4431,6 +4431,96 @@ fn welcomed(held: &Held) -> ViewId {
         .expect("welcomed")
 }
 
+/// A change that looks like the one it replaced makes no frame, so its window still shows the
+/// old one: an answer there is refused, a frame goes for that, though the foot says something
+/// else and nothing on it differs, and once it's acknowledged the change is answered. The new
+/// one could never be presented, or was saved unseen (codex-review on 8ae5df6da).
+#[test]
+fn a_change_refused_in_the_same_pixels_gets_a_frame_of_its_own() {
+    let (dir, mut core) = core();
+    let path = dir.path().join("notes.txt");
+    let mut client = attach(&mut core, (150, 36));
+    let mut held = Held::default();
+    let mut now = Instant::now();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    core.app_mut().neovim_says_for_test(":set number");
+    let _old = core.app_mut().propose_for_test(&path, "a new line\n");
+    // As an agent's call does, it has the window drawn again; where the pointer is changes
+    // nothing on it.
+    let point = ClientMsg::Input(cellix_wire::Input::Mouse {
+        steps: 1,
+        kind: cellix_wire::MouseKind::Move,
+        x: 75.0,
+        y: 20.5,
+        mods: cellix_wire::Mods::default(),
+    });
+    client.send(&point).unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    // Git is read off the loop, and what it says is in the pixels compared below.
+    let reading = std::time::Instant::now();
+    let mut before = 0;
+    while held.frames != before {
+        assert!(reading.elapsed() < Duration::from_secs(20), "never still");
+        before = held.frames;
+        std::thread::sleep(Duration::from_millis(300));
+        client.send(&point).unwrap();
+        settle(&mut core, &mut client, &mut held, &mut now);
+    }
+    let text = text_of(held.mirror.grid());
+    assert!(
+        text.contains("[Accept]") && text.contains(":set number"),
+        "{text}"
+    );
+    let grid = held.mirror.grid();
+    let (x, y) = (0..grid.height())
+        .find_map(|y| {
+            let row = grid.row_text(y);
+            let at = row.find("[Accept]")?;
+            Some((row[..at].chars().count() as u16 + 1, y))
+        })
+        .unwrap();
+    let press = |client: &mut ClientConn| {
+        for kind in [cellix_wire::MouseKind::Left, cellix_wire::MouseKind::Up] {
+            client
+                .send(&ClientMsg::Input(cellix_wire::Input::Mouse {
+                    steps: 1,
+                    kind,
+                    x: f32::from(x),
+                    y: f32::from(y) + 0.5,
+                    mods: cellix_wire::Mods::default(),
+                }))
+                .unwrap();
+        }
+    };
+    let new = core.app_mut().propose_for_test(&path, "a new line\n");
+    let (frames, draws) = (held.frames, core.grid_draws);
+    client.send(&point).unwrap();
+    settle(&mut core, &mut client, &mut held, &mut now);
+    assert!(core.grid_draws > draws, "it wasn't drawn");
+    assert_eq!(held.frames, frames, "it looks the same: no frame");
+    for time in 1..=3 {
+        press(&mut client);
+        now += FRAME_GAP * 2;
+        core.step(now);
+        assert!(new.try_recv().is_err(), "saved unseen");
+        let frames = held.frames;
+        // Taken, and not acknowledged: it isn't on the screen yet.
+        held.take(&mut client, false);
+        assert!(held.frames > frames, "no frame came of refusal {time}");
+        assert_eq!(
+            text_of(held.mirror.grid()),
+            text,
+            "the foot had room to say why"
+        );
+    }
+    let seq = core.clients[0].sender.seq();
+    client.send(&ClientMsg::Ack { seq }).unwrap();
+    press(&mut client);
+    now += FRAME_GAP * 2;
+    core.step(now);
+    assert_eq!(new.try_recv().unwrap(), ["FILE_SAVED", "a new line\n"]);
+}
+
 /// A question asked while its window is covered isn't seen there, however long its frames were
 /// acknowledged; once the window is shown again and takes the frame after, it is (#185).
 #[test]

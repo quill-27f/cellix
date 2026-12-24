@@ -2131,6 +2131,9 @@ impl Core {
             // from the last question's (Codex's batch 8 review, 1).
             client.sender.restart();
         }
+        if self.app.with_view(view, App::wants_frame) {
+            client.sender.restart();
+        }
         let mut made = client.sender.frame_owned(next, scroll, &mut client.sent);
         if let Some(id) = drawn
             && made.is_some()

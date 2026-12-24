@@ -35,6 +35,7 @@
     reason = "0.39.2's surfaces come in their own commits, each using a part: drop this once Clippy is clean without it"
 )]
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
@@ -65,7 +66,7 @@ const UNSEEN: Duration = Duration::from_secs(10 * 365 * 24 * 60 * 60);
 impl Draws {
     /// A draw starts: its number. A window that shows what it draws (`on_ack` false) shows it
     /// now; a server's shows it when its frame is acknowledged (`shown`).
-    pub(crate) fn begin(&mut self, on_ack: bool, now: Instant) -> u64 {
+    fn begin(&mut self, on_ack: bool, now: Instant) -> u64 {
         self.number += 1;
         if !on_ack {
             self.shown(self.number, now);
@@ -180,6 +181,27 @@ impl Draws {
     }
 }
 
+/// A draw that makes what a window shows, begun: only by one of these does a surface note what
+/// it drew. A draw that only measures, as Find reading a page into a grid of its own, has none
+/// to pass on, so nothing it draws can be taken for what the person saw: it was, and a change
+/// nobody had seen was accepted (codex-review on 8ae5df6da).
+pub(crate) struct Recording<'a>(&'a RefCell<Draws>);
+
+/// What a draw is given to note its rows by: none in one that measures.
+pub(crate) type Record<'a> = Option<&'a Recording<'a>>;
+
+impl<'a> Recording<'a> {
+    /// A window's draw starts (`Draws::begin`).
+    pub(crate) fn begin(draws: &'a RefCell<Draws>, on_ack: bool, now: Instant) -> Self {
+        draws.borrow_mut().begin(on_ack, now);
+        Self(draws)
+    }
+
+    pub(crate) fn draws(&self) -> std::cell::Ref<'a, Draws> {
+        self.0.borrow()
+    }
+}
+
 /// A row as drawn: its `y`, its identity, and its buttons, each as (which, first column, the
 /// column after its last).
 pub(crate) type Row<K, B> = (u16, K, Vec<(B, u16, u16)>);
@@ -216,17 +238,27 @@ impl<K, B> Default for RowsShown<K, B> {
 }
 
 impl<K: PartialEq + Clone, B: Copy> RowsShown<K, B> {
+    /// Notes `rows` as this surface drew them in the draw `record` is of, with no buttons.
+    pub(crate) fn note(&mut self, record: &Recording, rows: Vec<(u16, K)>) {
+        self.drew(&record.draws(), rows);
+    }
+
+    /// The same, with each row's buttons (`drew_with`).
+    pub(crate) fn note_with(&mut self, record: &Recording, rows: Vec<Row<K, B>>) {
+        self.drew_with(&record.draws(), rows);
+    }
+
     /// This surface drew `rows` in the draw going on (`Draws::begin`), with no buttons. A draw
     /// it isn't in drew none of its rows, so they're gone from the window once that draw is
     /// shown.
-    pub(crate) fn drew(&mut self, draws: &Draws, rows: Vec<(u16, K)>) {
+    fn drew(&mut self, draws: &Draws, rows: Vec<(u16, K)>) {
         let rows = rows.into_iter().map(|(y, key)| (y, key, Vec::new()));
         self.drew_with(draws, rows.collect());
     }
 
     /// The same, with each row's buttons as drawn in this draw: only those really drawn, so a
     /// button shown on hover is listed only in a draw with the hover.
-    pub(crate) fn drew_with(&mut self, draws: &Draws, rows: Vec<Row<K, B>>) {
+    fn drew_with(&mut self, draws: &Draws, rows: Vec<Row<K, B>>) {
         let number = draws.number();
         // The draw going on is shown already in a window this process draws, and this
         // surface is in it.

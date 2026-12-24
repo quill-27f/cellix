@@ -9424,3 +9424,11 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - A refused answer says why, in one of two wordings by turns, ahead of the browser's line: a change that looks like the one it replaced makes no frame otherwise, and could never be presented.
 - An agent's new version of a change takes the old one's turn wherever that is, in the queue too, and the old is told "replaced by a newer proposal", a third item after its tab. Two agents' tabs of one name are two changes, and one agent closing its tabs leaves another's; one whose connection has closed gives way to whoever has the name.
 - Tests that rested on the fault, answering with no draw between, now draw first: `a_new_version_of_a_change_leaves_the_next_in_line`, `rejecting_every_hunk_rejects_the_proposal` and `a_rejected_hunk_leaves_the_rest_of_the_proposal`. The random walk drew before every step; its two windows now draw and present as steps of their own, and it presses hunks.
+
+## 2026-12-24 · Only a window's own draw says what it showed (to-do #267, codex-review's HOLD on 8ae5df6da; claude-leads)
+
+- Find reads the page it's on by drawing it into grids of its own, and a menu tries its places so. Both noted what they drew as shown: with a change replaced, Find and Esc, or a right-click, let Accept save the new one unseen. A surface now notes its rows only by a `Recording`, which only the start of a window's draw makes; a draw that measures has none to pass on. So with Review's hunks, the cards' buttons, the To-dos' rows and a dialog's buttons alike.
+- A change whose agent's connection has closed goes, in front, aside or in the queue, before any other is looked for and on each tick. Only the same connection's same tab is replaced: a dead one of that name took the new version, and the old stayed in front.
+- A refusal asks for the frame itself (`View::wants_frame`), whatever the foot has room for, so its two wordings by turns are gone. Nothing withdrawn is called replaced.
+- The agent is told `DIFF_REJECTED` and its tab, as in 0.41.0; that a newer proposal replaced it goes to the server's log.
+- The random walk has two connections that end and start, Find as a step, and frames only where the server would make one.

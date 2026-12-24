@@ -212,9 +212,9 @@ pub struct View {
     >,
     /// The proposed change this window showed in Review, by its number, as its one row (#267).
     pub(super) change_drawn: std::cell::RefCell<crate::rows_shown::RowsShown<super::Version>>,
-    /// Which wording the last press refused for a change was told with: the next has the
-    /// other, so a refusal always makes a frame, and the change is presented with it.
-    pub(super) change_refused: std::cell::Cell<bool>,
+    /// The next draw is to make a frame, though it be the same as the last
+    /// (`App::refuse_answer`): cleared once one has.
+    pub(super) wants_frame: std::cell::Cell<bool>,
     /// Where its bar says a proposed change waits out of view, which a press brings back.
     pub(super) change_line_at: std::cell::Cell<Option<(u16, u16)>>,
     /// Desktop's page's rows as this window showed them: what a press on one acts on.
@@ -412,7 +412,7 @@ impl View {
             draws: std::cell::RefCell::default(),
             hunk_rows: std::cell::RefCell::default(),
             change_drawn: std::cell::RefCell::default(),
-            change_refused: std::cell::Cell::new(false),
+            wants_frame: std::cell::Cell::new(false),
             change_line_at: std::cell::Cell::new(None),
             page_rows: std::cell::RefCell::default(),
             consent_shown: std::cell::RefCell::default(),
@@ -815,18 +815,15 @@ impl App {
             *grid = Grid::new(width, height, app.background());
             // A draw that isn't `App::draw` is numbered as it is, so the rows it draws are
             // shown when its own frame is (`crate::rows_shown`; claude-desk's catch).
-            let begin = |app: &App| {
-                let now = app.clock.now();
-                app.view.draws.borrow_mut().begin(app.shown_on_ack, now);
-            };
             if app.view.page.is_some() && app.nothing_over() {
-                begin(app);
+                let now = app.clock.now();
+                let record =
+                    crate::rows_shown::Recording::begin(&app.view.draws, app.shown_on_ack, now);
                 app.draw_foot(grid);
                 let laid = app.draw_desktop_page(Some(grid));
-                let draws = app.view.draws.borrow();
-                app.view.page_rows.borrow_mut().drew(&draws, laid.lines());
+                app.view.page_rows.borrow_mut().note(&record, laid.lines());
             } else if app.view.above.get().is_some() {
-                begin(app);
+                app.draw_hidden();
                 app.draw_foot(grid);
             } else {
                 app.draw(grid);
