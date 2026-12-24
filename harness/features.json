@@ -20345,5 +20345,19 @@
     "title": "Git's answer on a file's attributes counts only for the path asked (#134)",
     "test": "gits_attributes_are_read_only_for_the_path_asked",
     "passes": true
+  },
+  {
+    "id": "turns-nothing-tracked",
+    "milestone": 17,
+    "title": "A folder with nothing tracked yet has checkpoints (#275)",
+    "test": "a_folder_with_nothing_tracked_yet_has_checkpoints",
+    "passes": true
+  },
+  {
+    "id": "undo-new-repository",
+    "milestone": 17,
+    "title": "Undo in a new repository keeps what was there before (#275)",
+    "test": "undo_in_a_new_repository_keeps_what_was_there_before",
+    "passes": true
   }
 ]

@@ -9400,3 +9400,7 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - In it: Keep refuses filtered files (#277), and the validation test's stand-in counts right on Ubuntu 26.04. Small on purpose, so the filter fix doesn't wait.
 - Not in it: #267 and #265, now for 0.41.2; the strict rule for where Keep stages (#270); paths in a workspace below its repository's top (#275).
 - codex-review's small point left: a filter driver configured under the name "set" gets the "isn't set up here" words, not the uncertain ones. Keep refuses either way.
+
+## 2026-12-24 · A turn is saved where git tracks nothing yet (#275, claude-pages)
+
+- In a new repository, or a workspace folder of new files only, no turn was ever saved, so there was none to look at or undo: `git add -u .` fails where git tracks nothing. Found by the tests of the entry after this one.

@@ -108,7 +108,10 @@ fn snapshot_with(root: &Path, dir: &Path, index: &Path) -> Option<String> {
         }
     }
     // What's already in it, tracked or added by an earlier checkpoint, as it stands now.
-    git_with_index(root, index, &["add", "-u", "."])?;
+    // Git refuses to when it's nothing yet, as in a new repository or a folder of new files.
+    if !git_with_index(root, index, &["ls-files", "-z", "."])?.is_empty() {
+        git_with_index(root, index, &["add", "-u", "."])?;
+    }
     let untracked = git_with_index_fed(
         root,
         index,
@@ -525,6 +528,53 @@ mod tests {
             git(dir.path(), &["diff", "--cached", "--name-only"]).unwrap(),
             ""
         );
+    }
+
+    /// In a repository with no commit yet, undoing a turn takes back what the turn did and leaves
+    /// what was there before the first one.
+    #[test]
+    fn undo_in_a_new_repository_keeps_what_was_there_before() {
+        for whole in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            git(root, &["init", "-q"]).unwrap();
+            fs::create_dir(root.join("sub")).unwrap();
+            fs::write(root.join("notes.txt"), "there before\n").unwrap();
+            fs::write(root.join("sub/deep.txt"), "there too\n").unwrap();
+            let turn = checkpoint(root, "First").unwrap();
+            fs::write(root.join("made.txt"), "by the turn\n").unwrap();
+            fs::write(root.join("sub/deep.txt"), "changed\n").unwrap();
+            if whole {
+                restore(root, &turn.commit).unwrap();
+            } else {
+                undo_turn(root, &turn.commit, None).unwrap();
+            }
+            let read = |name: &str| fs::read_to_string(root.join(name)).ok();
+            assert_eq!(read("notes.txt").as_deref(), Some("there before\n"));
+            assert_eq!(read("sub/deep.txt").as_deref(), Some("there too\n"));
+            assert_eq!(read("made.txt"), None);
+            assert!(git(root, &["rev-parse", "--verify", "-q", "HEAD"]).is_none());
+        }
+    }
+
+    /// Where git tracks nothing yet, in a new repository or a folder of new files, a turn is
+    /// saved like any other: git refused to look for changes there, and none was.
+    #[test]
+    fn a_folder_with_nothing_tracked_yet_has_checkpoints() {
+        let (new, dir) = (tempfile::tempdir().unwrap(), repo());
+        git(new.path(), &["init", "-q"]).unwrap();
+        let sub = dir.path().join("sub");
+        fs::create_dir(&sub).unwrap();
+        for root in [new.path(), &sub] {
+            checkpoint(root, "Nothing there").unwrap();
+            fs::write(root.join("f.txt"), "was\n").unwrap();
+            let turn = checkpoint(root, "First").unwrap();
+            assert_eq!(text_at(root, &turn.commit, Path::new("f.txt")), "was\n");
+            fs::write(root.join("f.txt"), "now\n").unwrap();
+            let turn = checkpoint(root, "Second").unwrap();
+            assert_eq!(text_at(root, &turn.commit, Path::new("f.txt")), "now\n");
+            assert_eq!(turns(root).len(), 3);
+        }
     }
 
     #[test]
