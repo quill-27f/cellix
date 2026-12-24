@@ -20310,5 +20310,12 @@
     "title": "The line that says what a waiting agent asks has its words in the middle of its wash",
     "test": "the_asking_lines_words_stand_in_the_middle_of_their_wash",
     "passes": true
+  },
+  {
+    "id": "agents-name-on-times-line",
+    "milestone": 17,
+    "title": "An agent's name in the side pane's list stands on the line of the time beside it",
+    "test": "a_name_stands_on_its_times_line",
+    "passes": true
   }
 ]

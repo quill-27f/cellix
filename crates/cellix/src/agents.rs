@@ -2111,7 +2111,10 @@ fn draw_row(
     };
     let stop = (cells.floor() as u16).max(side + 3);
     let text = crate::context::elide(&row.name, f32::from(stop - side - 2), measure);
+    // On the line of the quieter words after it and of how long ago.
+    let named = grid.painted_so_far();
     let mut after = grid.label(side + 2, y, &text, name, stop);
+    grid.lift_since(named, crate::measures::rise_to(DETAIL_SIZE, measure));
     let bold = Font {
         bold: name.bold,
         ..Font::default()

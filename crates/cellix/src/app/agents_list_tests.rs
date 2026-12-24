@@ -369,6 +369,78 @@ fn a_helper_stands_under_the_agent_that_started_it() {
     );
 }
 
+/// An agent's name stands on the line of the time at its row's end, bold or not, on every row
+/// with room: it stood 2 px under it (ui-expert, 0.41). Measured in the picture.
+#[test]
+fn a_name_stands_on_its_times_line() {
+    use cellix_render::{FontMeasure, Paint, Rasterizer, SoftwareRasterizer, UNIT};
+    let (_dir, mut app) = project();
+    for (session, state) in [("a", AgentState::Working), ("b", AgentState::Idle)] {
+        app.tab_for("Claude Code", session);
+        app.serve(Request::Agent(AgentEvent {
+            session: session.into(),
+            agent: "Claude Code".into(),
+            state,
+            detail: "Ready".into(),
+            folder: "/w".into(),
+            pid: None,
+            transcript: String::new(),
+            name: String::new(),
+            prompt: String::new(),
+            by: None,
+        }));
+    }
+    app.run(cellix_input::Command::ListAgents);
+    for (wide, tall, set) in [(17, 50, 36), (19, 56, 40), (17, 54, 36), (17, 37, 36)] {
+        app.set_measure(std::rc::Rc::new(
+            FontMeasure::new(wide, tall).with_type_row(set),
+        ));
+        let grid = screen(&app);
+        let mut raster = SoftwareRasterizer::new(wide, tall)
+            .expect("fonts are in the binary")
+            .with_type_row(set);
+        let mut seen = 0;
+        for y in 0..grid.height() {
+            let words: Vec<(&str, i32, bool)> = (grid.paint_on_row(y))
+                .filter_map(|p| match p {
+                    Paint::Text {
+                        text,
+                        x,
+                        align_right,
+                        ..
+                    } => Some((&**text, *x, *align_right)),
+                    _ => None,
+                })
+                .collect();
+            let name = words
+                .iter()
+                .find(|(text, _, _)| text.starts_with("claude-"));
+            let time = words.iter().find(|(text, _, _)| *text == "<1m");
+            let (Some(name), Some(time)) = (name, time) else {
+                continue;
+            };
+            seen += 1;
+            let image = raster.row(&grid, y);
+            // The foot of the ink in two columns from `x`, of letters with no tails.
+            let foot = |x: i32| {
+                let from = (x * wide as i32 / UNIT) as usize;
+                let at = |x: usize, y: usize| image.rgb[(y * image.width + x) * 3];
+                (0..image.height)
+                    .rev()
+                    .find(|y| {
+                        (from + 2..from + 2 * wide - 4)
+                            .any(|x| at(x, *y).abs_diff(at(from - 3, *y)) > 60)
+                    })
+                    .expect("ink")
+            };
+            assert!(time.2, "the time ends at its column");
+            let (name, time) = (foot(name.1), foot(time.1 - 2 * UNIT));
+            assert_eq!(name, time, "the name's foot and the time's at {tall}");
+        }
+        assert!(seen >= 2, "both rows at {tall}: {seen}");
+    }
+}
+
 /// Every agent has a row, however long the chain it stands at the end of, and one asking there
 /// brings the whole family up; agents the records have under one another in a ring have
 /// theirs, each once (codex-review on #250).

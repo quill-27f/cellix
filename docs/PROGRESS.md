@@ -9376,3 +9376,4 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 ## 2026-12-24 · Words on their lines: the asking line and the agents' names (claude-leads)
 
 - The line at the top of an asking agent's pane, "Codex is asking to run cargo publish", has its words and its dot in the middle of its wash: they stood 7 px under its top and 18 over its foot. The wash still starts under the tabs' line, as since 0.39.
+- In the side pane's list an agent's name stands on the line of the time at its row's end, and of the quieter words after it: it stood 2 px under them.

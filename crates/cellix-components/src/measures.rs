@@ -303,6 +303,24 @@ pub fn rows_to_columns(measure: &dyn Measure) -> f32 {
     let (wide, tall) = measure.cell_pixels().unwrap_or((1, 2));
     tall as f32 / wide.max(1) as f32
 }
+/// How far under a line's middle its letters stand, of their own size: half of what the
+/// interface's font keeps over its baseline less what it keeps under it.
+const BASELINE: f32 = 0.364;
+
+/// How far words of the full size are raised, in rows, to stand on the line of words `size` a
+/// hundred beside them. Each stands in its row's middle by its own size, so the smaller stand
+/// higher, up to 2 px. Each baseline is a whole pixel, the one over where it falls, as
+/// letters are set; no rise where there are no pixels.
+pub fn rise_to(size: u8, measure: &dyn Measure) -> f32 {
+    let Some((_, row)) = measure.cell_pixels() else {
+        return 0.0;
+    };
+    let row = row as f32;
+    let letters = row / measure.row_air().max(1.0) * cellix_render::INTERFACE_SIZE;
+    let foot = |size: f32| (row / 2.0 + letters * BASELINE * size / 100.0).floor();
+    (foot(100.0) - foot(f32::from(size))) / row
+}
+
 /// How far the words typed in a text box are raised in it, in rows: 2 px. Words stand with
 /// their capitals in the middle of their row, so their tails reach 4 px further down than
 /// their heads reach up, and in a box nine tenths of a row that put a "g" on its lower edge.
