@@ -20347,6 +20347,90 @@
     "passes": true
   },
   {
+    "id": "turns-own-worktree",
+    "milestone": 17,
+    "title": "A worktree never undoes another worktree's turn (#275)",
+    "test": "a_worktree_never_undoes_another_worktrees_turn",
+    "passes": true
+  },
+  {
+    "id": "turns-own-folder",
+    "milestone": 17,
+    "title": "A folder's turns and its top's are apart (#275)",
+    "test": "a_folders_turns_and_its_tops_are_apart",
+    "passes": true
+  },
+  {
+    "id": "turns-older",
+    "milestone": 17,
+    "title": "A turn saved before 0.41.2 is never undone (#275)",
+    "test": "an_older_turn_is_never_undone",
+    "passes": true
+  },
+  {
+    "id": "turns-moved",
+    "milestone": 17,
+    "title": "Turns move with their worktree and go with it (#275)",
+    "test": "turns_move_with_their_worktree_and_go_with_it",
+    "passes": true
+  },
+  {
+    "id": "turns-copied",
+    "milestone": 17,
+    "title": "A copied repository has its own turns from then on (#275)",
+    "test": "a_copied_repository_has_its_own_turns_from_then_on",
+    "passes": true
+  },
+  {
+    "id": "turns-shared-git-dir",
+    "milestone": 17,
+    "title": "Folders that share a git dir have no turns (#275)",
+    "test": "folders_that_share_a_git_dir_have_no_turns",
+    "passes": true
+  },
+  {
+    "id": "turns-submodule",
+    "milestone": 17,
+    "title": "A submodule has turns and a copy of its folder none (#275)",
+    "test": "a_submodule_has_turns_and_a_copy_of_its_folder_none",
+    "passes": true
+  },
+  {
+    "id": "turns-folder-place",
+    "milestone": 17,
+    "title": "Every folder has a place of its own for its turns (#275)",
+    "test": "every_folder_has_a_place_of_its_own_for_its_turns",
+    "passes": true
+  },
+  {
+    "id": "turns-id-once",
+    "milestone": 17,
+    "title": "A worktree's id is made once (#275)",
+    "test": "a_worktrees_id_is_made_once",
+    "passes": true
+  },
+  {
+    "id": "turns-no-id",
+    "milestone": 17,
+    "title": "Without an id no turn is offered (#275)",
+    "test": "without_an_id_no_turn_is_offered",
+    "passes": true
+  },
+  {
+    "id": "turns-label",
+    "milestone": 17,
+    "title": "A turn's words never say where it was taken (#275)",
+    "test": "a_turns_words_never_say_where_it_was_taken",
+    "passes": true
+  },
+  {
+    "id": "undo-turn-own-worktree",
+    "milestone": 17,
+    "title": "Undo Turn takes this worktree's turn and not a later one of another (#275)",
+    "test": "undo_turn_takes_this_worktrees_turn_and_not_a_later_one_of_another",
+    "passes": true
+  },
+  {
     "id": "turns-nothing-tracked",
     "milestone": 17,
     "title": "A folder with nothing tracked yet has checkpoints (#275)",

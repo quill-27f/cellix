@@ -9404,3 +9404,11 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 ## 2026-12-24 · A turn is saved where git tracks nothing yet (#275, claude-pages)
 
 - In a new repository, or a workspace folder of new files only, no turn was ever saved, so there was none to look at or undo: `git add -u .` fails where git tracks nothing. Found by the tests of the entry after this one.
+
+## 2026-12-24 · A worktree undoes its own turns only (#275, claude-pages)
+
+- All worktrees of a repository share its refs, Cellix's checkpoints among them. After an agent's turn in one, Undo Turn in another without Review open took that turn as its latest: its files became the other worktree's, and files only it had were taken away. 0.41.1 does that, and versions before it.
+- Checkpoints are now kept in refs of the place they were taken in, `refs/cellix/places/<worktree's id>/<folder>/<number>`: an id made up once in the worktree's own git dir, and a hash of the workspace's folder from its top. Only a commit that is one of those now can be undone. The id and not a path: git gives a removed worktree's name and folder to the next one of that name. A moved repository or worktree keeps its turns, and a copied repository those it was copied with.
+- A folder has turns only where its git dir proves it is that one's: a `.git` folder of its own, a linked worktree git's own note points back to, or a submodule. Copies whose `.git` only names a git dir, as after `git init --separate-git-dir`, all share it, and are offered none.
+- Turns from before, in `refs/cellix/turns/`, can't show which worktree or folder they're from, and are never undone: one taken in a folder knows nothing of the untracked files at the top, and undone there it took them away. Undo Turn says so where there are only such ones, and works again from the next prompt on. None is deleted, and an older Cellix beside this one goes on with its own.
+- Unverified: two folders that differ in a byte that's no text, whose test only Linux builds. A removed worktree's checkpoints stay in the repository; nothing clears them, as before.

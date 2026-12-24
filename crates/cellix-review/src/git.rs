@@ -62,6 +62,24 @@ pub(crate) fn git_within(
     args: &[&str],
     most: Option<std::time::Duration>,
 ) -> Option<String> {
+    printed(root, args, most).map(|out| String::from_utf8_lossy(&out).into_owned())
+}
+
+/// `git`, with what it printed to the byte, as a path must be.
+pub(crate) fn git_bytes(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
+    printed(root, args, None)
+}
+
+/// A path as git prints it. None where this system can't have a path of those bytes.
+pub(crate) fn path_of(bytes: &[u8]) -> Option<PathBuf> {
+    #[cfg(unix)]
+    let path = Some(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(bytes));
+    #[cfg(not(unix))]
+    let path = std::str::from_utf8(bytes).ok();
+    path.map(PathBuf::from)
+}
+
+fn printed(root: &Path, args: &[&str], most: Option<std::time::Duration>) -> Option<Vec<u8>> {
     use std::io::Read;
     if ENDED.load(std::sync::atomic::Ordering::SeqCst) {
         return None;
@@ -113,7 +131,7 @@ pub(crate) fn git_within(
     let out = out?;
     status
         .filter(std::process::ExitStatus::success)
-        .map(|_| String::from_utf8_lossy(&out).into_owned())
+        .map(|_| out)
 }
 
 /// Waits for the git `child`, whose group is `group`, to end, for at most `most` if given:

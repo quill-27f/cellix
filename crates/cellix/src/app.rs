@@ -19452,7 +19452,9 @@ impl App {
                     selected: 0,
                 });
             }
-            None => self.say("No agent turns recorded here yet"),
+            None => self.say(
+                cellix_review::why_no_turns(root).unwrap_or("No agent turns recorded here yet"),
+            ),
         }
     }
 
@@ -37715,6 +37717,58 @@ mod tests {
         assert!(
             said.contains("Git filters this file (hide); stage the whole file in Source Control"),
             "{said}"
+        );
+    }
+
+    /// Undo Turn with an agent working in another worktree of the repository, whose turn is the
+    /// latest and has the same words: it undoes this one's own, and a file only this one has
+    /// stays. Turns from before that was told say so.
+    #[test]
+    fn undo_turn_takes_this_worktrees_turn_and_not_a_later_one_of_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let (a, b) = (root.join("a"), root.join("b"));
+        fs::create_dir(&a).unwrap();
+        fs::write(a.join("f.txt"), "was\n").unwrap();
+        git(&a, &["init", "-q"]);
+        git(&a, &["config", "user.email", "t@example.com"]);
+        git(&a, &["config", "user.name", "Tester"]);
+        git(&a, &["add", "."]);
+        git(&a, &["commit", "-q", "-m", "base"]);
+        git(
+            &a,
+            &["worktree", "add", "-q", "-b", "b", &b.display().to_string()],
+        );
+        fs::write(a.join("only-a.txt"), "mine\n").unwrap();
+        cellix_review::checkpoint(&a, "Do it").unwrap();
+        fs::write(a.join("f.txt"), "by a's turn\n").unwrap();
+        fs::write(b.join("f.txt"), "in b\n").unwrap();
+        cellix_review::checkpoint(&b, "Do it").unwrap();
+        let mut app = App::new(a.clone(), (120, 40));
+        settle_disk(&mut app);
+        app.run(Command::UndoTurn);
+        app.press_button("Undo Turn");
+        let read = |path: PathBuf| fs::read_to_string(path).ok();
+        assert_eq!(read(a.join("f.txt")).as_deref(), Some("was\n"));
+        assert_eq!(read(a.join("only-a.txt")).as_deref(), Some("mine\n"));
+        assert_eq!(read(b.join("f.txt")).as_deref(), Some("in b\n"));
+
+        // Only turns an older Cellix saved: none is offered, and it says why.
+        let refs = "refs/cellix/places/";
+        let listed = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&a)
+            .args(["for-each-ref", "--format=%(refname)", refs])
+            .output()
+            .unwrap();
+        for name in String::from_utf8(listed.stdout).unwrap().lines() {
+            git(&a, &["update-ref", "-d", name]);
+        }
+        git(&a, &["update-ref", "refs/cellix/turns/0000000001", "HEAD"]);
+        app.run(Command::UndoTurn);
+        assert_eq!(
+            &*app.message.borrow(),
+            "Turns saved before 0.41.2 can't be undone safely; use git"
         );
     }
 

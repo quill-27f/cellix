@@ -136,7 +136,7 @@ fn the_prompt_hook_checkpoints_without_holding_the_prompt() {
             &[
                 "for-each-ref",
                 "--format=%(objectname)",
-                "refs/cellix/turns/",
+                "refs/cellix/places/",
             ],
         );
         if !turns.trim().is_empty() || Instant::now() > deadline {

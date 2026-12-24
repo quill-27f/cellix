@@ -1040,6 +1040,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "sha2",
  "similar",
  "tempfile",
  "windows-sys 0.61.2",
