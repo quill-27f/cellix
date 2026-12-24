@@ -6376,6 +6376,7 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   A window or a server before 1.47 has no Review on the state route; the rest works.
   A snapshot starts every page again, with no row, range or anchor kept, and a `Fill` names the
   snapshot it follows (`Fill.reset`): one from before is dropped.
+  A window holds one file's page, so its end words speak for that file only.
 - What stays open after a press, a menu, a question or a prompt, names what it was opened on by
   what it is, never by its place in a list that can change meanwhile (frame route, #134): a
   file's tab by its editor (`menu::TabOf`), a side pane's tab by its session's number

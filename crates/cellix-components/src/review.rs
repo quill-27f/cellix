@@ -1041,6 +1041,10 @@ impl<K: Copy> View<K> {
         if let Some(next) = self.changes.get(self.selected + 1) {
             return format!("End of this file. Next: {}", next.path.display());
         }
+        // A state window holds this file's page alone: others may have changed.
+        if self.page.is_some() {
+            return "End of this file's changes.".to_string();
+        }
         // A turn's review is a comparison of checkpoints: there's nothing on it to commit,
         // and its page has no commit control to point at. The working tree's changes do
         // commit, from the palette's own command, which the page names.
@@ -2456,8 +2460,12 @@ mod tests {
     }
 
     fn drawn(view: &View<u8>, width: u16) -> Grid {
-        let area = Rect::new(0, 0, width, 16);
-        let mut grid = Grid::new(width, 16, Style::default());
+        drawn_to(view, width, 16)
+    }
+
+    fn drawn_to(view: &View<u8>, width: u16, rows: u16) -> Grid {
+        let area = Rect::new(0, 0, width, rows);
+        let mut grid = Grid::new(width, rows, Style::default());
         view.draw(&mut grid, area, None, &Theme::default(), &[]);
         grid
     }
@@ -2469,21 +2477,26 @@ mod tests {
         let framed = framed();
         for width in [40, 88] {
             let page = paged(&framed, &[]);
+            let whole = drawn(&framed, width).text();
+            let at = |text: &str, words: &str| text.lines().position(|l| l.contains(words));
+            // Up to the end words, which a window says of its one file alone.
+            let end = at(&whole, "every change").expect("the end words") as u16;
             assert_eq!(
-                drawn(&page, width),
-                drawn(&framed, width),
+                drawn_to(&page, width, end),
+                drawn_to(&framed, width, end),
                 "at {width} columns"
             );
             let holed = paged(&framed, &[4]);
             let text = drawn(&holed, width).text();
             assert!(!text.contains("three();"), "{text}");
-            let whole = drawn(&framed, width).text();
-            let at = |text: &str, words: &str| text.lines().position(|l| l.contains(words));
             assert_eq!(at(&text, "two();"), at(&whole, "two();"), "{text}");
-            assert!(at(&whole, "every change").is_some(), "{whole}");
+            // It holds one file of what may be many: it speaks for that one only, and gives
+            // no advice on committing (codex-review on #134's first slice, 2).
+            assert!(!text.contains("every change"), "{text}");
+            assert!(!text.contains("Commit"), "{text}");
             assert_eq!(
-                at(&text, "every change"),
-                at(&whole, "every change"),
+                at(&text, "End of this file's changes."),
+                Some(usize::from(end)),
                 "the card keeps its height"
             );
             let hole = at(&whole, "three();").unwrap();

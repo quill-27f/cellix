@@ -187,13 +187,13 @@ fn scrolling_a_long_diff_end_to_end_keeps_the_cache_to_its_ranges() {
         client.input(wheel.clone());
         settle(&mut core, &mut [&mut client]);
         most = most.max(page(&client).rows.held().count());
-        if text_of(&client.grid).contains("every change") {
+        if text_of(&client.grid).contains("End of this file's changes.") {
             break;
         }
     }
     let shown = text_of(&client.grid);
     assert!(
-        shown.contains("every change"),
+        shown.contains("End of this file's changes."),
         "never reached the end:\n{shown}"
     );
     assert!(shown.contains("row 392 changed"), "{shown}");
