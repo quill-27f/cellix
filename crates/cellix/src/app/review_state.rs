@@ -4,7 +4,51 @@
 
 use super::*;
 use cellix_components::review::Fixed;
-use cellix_wire::review::{Basis, DiffHead, HunkHead, Row, RowKind};
+use cellix_wire::review::{Basis, DiffHead, HunkHead, Row, RowKind, Side};
+
+/// The file as git's index held it at one state of the index.
+pub(crate) struct Staged {
+    path: PathBuf,
+    /// The index's tree as the Review last read it, and, where git can't say, as in a merge,
+    /// which reading that was.
+    tree: Result<String, u64>,
+    text: String,
+}
+
+/// The longest line sent whole: past it a line is cut and says how long it is. Cards don't
+/// wrap or scroll sideways, so nobody reads this far, and a batch holds several.
+const LINE_MOST: usize = 64 * 1024;
+
+/// A row as a window is sent it: each side's text cut where it's too long to send whole,
+/// after words that say its true length.
+fn sent(row: &Row) -> Row {
+    let cut = |side: &Side| {
+        let long = side.text.len();
+        if long <= LINE_MOST {
+            return side.clone();
+        }
+        let start = &side.text[..side.text.floor_char_boundary(LINE_MOST)];
+        let said = format!("(a line of {long} bytes, its start) ");
+        let (by, end) = (said.chars().count(), start.chars().count());
+        Side {
+            number: side.number,
+            text: said + start,
+            changed: (side.changed.iter())
+                .filter(|(from, _)| *from < end)
+                .map(|(from, to)| (from + by, (*to).min(end) + by))
+                .collect(),
+            moved: side.moved,
+        }
+    };
+    match row {
+        Row::Header(hunk) => Row::Header(*hunk),
+        Row::Line { left, right, kind } => Row::Line {
+            left: left.as_ref().map(cut),
+            right: right.as_ref().map(cut),
+            kind: *kind,
+        },
+    }
+}
 
 /// Lines a row draws as cards: a header one, a paired row one a side, an unchanged line one.
 pub(crate) fn drawn(row: &Row) -> u32 {
@@ -37,6 +81,7 @@ impl App {
     /// Closes Review in this state window alone. Nothing it showed is answered or changed.
     pub(crate) fn state_close_review(&mut self) {
         self.view.state_review = None;
+        *self.view.state_index.borrow_mut() = None;
     }
 
     /// Takes in what the state windows' Reviews read in the background; says whether anything
@@ -57,6 +102,21 @@ impl App {
         std::iter::once(&mut self.view)
             .chain(self.views.parked_views_mut())
             .filter_map(|view| view.state_review.as_mut())
+    }
+
+    /// The file `review` shows as staged, read again only once the index has changed: it's a
+    /// git process, and a page of a hundred hunks asked for one each, for every row request.
+    fn state_staged(&self, review: &Review) -> Option<std::cell::Ref<'_, Option<Staged>>> {
+        let path = review.current_path()?;
+        let tree = review.staged_tree.clone().ok_or(review.reads());
+        let held = &self.view.state_index;
+        let same = (held.borrow().as_ref()).is_some_and(|s| s.path == path && s.tree == tree);
+        if !same {
+            let text = (review.index)(&review.root, path);
+            let path = path.to_path_buf();
+            *held.borrow_mut() = Some(Staged { path, tree, text });
+        }
+        Some(held.borrow())
     }
 
     /// The file this state window's Review shows, as its diff page's head and rows: a change
@@ -87,14 +147,21 @@ impl App {
                 },
             }
         };
+        // A proposal's kept hunks are its own, and what's fixed is never staged.
+        let live = !review.is_proposal() && review.fixed.is_none();
+        let staged = live.then(|| self.state_staged(review)).flatten();
+        let staged = staged.as_ref().and_then(|s| s.as_ref());
         let hunks = (review.diff.hunks.iter().enumerate())
             .map(|(h, hunk)| HunkHead {
                 hunk: *hunk,
                 label: review.hunk_label(h),
-                kept: review.is_accepted(h),
+                kept: match staged {
+                    Some(staged) => review.staged_in(h, &staged.text),
+                    None => review.is_accepted(h),
+                },
             })
             .collect();
-        let rows = review.diff.rows.clone();
+        let rows: Vec<Row> = review.diff.rows.iter().map(sent).collect();
         Some((
             DiffHead {
                 path,
@@ -111,6 +178,16 @@ impl App {
             rows,
         ))
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static INDEX_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn index_reads() -> usize {
+    INDEX_READS.get()
 }
 
 #[cfg(test)]
@@ -135,6 +212,18 @@ impl App {
             reply,
         });
         answer
+    }
+
+    /// Counts each reading of git's index the state windows' Review makes from here on
+    /// (`index_reads`).
+    pub(crate) fn count_index_reads(&mut self) {
+        INDEX_READS.set(0);
+        if let Some(review) = &mut self.view.state_review {
+            review.index = |root, path| {
+                INDEX_READS.set(INDEX_READS.get() + 1);
+                cellix_review::index_text(root, path)
+            };
+        }
     }
 
     /// Whether the workspace's own Review shows, as a frame window draws it.

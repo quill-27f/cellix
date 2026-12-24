@@ -36,6 +36,8 @@ pub struct Review {
     /// A commit message typed and not committed, as what was staged changed meanwhile: the
     /// next Commit starts with it (#193).
     pub commit_draft: Option<String>,
+    /// How many readings it has taken in.
+    reads: u64,
 }
 
 impl std::ops::Deref for Review {
@@ -228,6 +230,7 @@ impl Review {
             reading: None,
             wanted: None,
             commit_draft: None,
+            reads: 0,
         };
         review.refresh();
         review
@@ -279,6 +282,7 @@ impl Review {
             reading: None,
             wanted: None,
             commit_draft: None,
+            reads: 0,
         };
         review.reload_proposal();
         review.proposal = Some(vec![false; review.diff.hunks.len()]);
@@ -343,6 +347,11 @@ impl Review {
         });
     }
 
+    /// How many readings it has taken in: what it knows of git is as of the last.
+    pub fn reads(&self) -> u64 {
+        self.reads
+    }
+
     /// Whether a background read is still out.
     pub fn is_reading(&self) -> bool {
         self.reading.is_some()
@@ -359,6 +368,7 @@ impl Review {
     }
 
     fn apply(&mut self, reading: Reading) {
+        self.reads += 1;
         let current = self
             .wanted
             .take()

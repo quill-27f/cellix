@@ -6377,6 +6377,8 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   A snapshot starts every page again, with no row, range or anchor kept, and a `Fill` names the
   snapshot it follows (`Fill.reset`): one from before is dropped.
   A window holds one file's page, so its end words speak for that file only.
+  Rows share the batch's byte budget with the documents' lines, a watch is sent nothing outside
+  its ranges, and a side of a line over 64 KiB is cut after words that say its length.
 - What stays open after a press, a menu, a question or a prompt, names what it was opened on by
   what it is, never by its place in a list that can change meanwhile (frame route, #134): a
   file's tab by its editor (`menu::TabOf`), a side pane's tab by its session's number

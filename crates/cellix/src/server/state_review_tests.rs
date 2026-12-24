@@ -3,7 +3,7 @@
 //! as the frame route's view does; one before 47 is never sent a page. A page's rows change
 //! by edits from the revision the window holds, and a watch of an older one gets no rows.
 
-use super::state::{Link, Shared};
+use super::state::{self, Link, Shared};
 use super::state_harness::*;
 use super::*;
 use cellix_components::state::Client;
@@ -373,4 +373,98 @@ fn a_window_before_1_47_is_refused_review() {
         assert_eq!(!why.is_empty(), refused, "{minor}: {why:?}");
         assert!(!core.app().frame_review_open(), "{minor}");
     }
+}
+
+/// What git's index holds of the file is read once for each state of the index, not once a
+/// hunk each time a window asks for rows (codex-review on #134's first slice, 10): it's a git
+/// process each time, on the server's own thread.
+#[test]
+fn a_page_of_100_hunks_reads_gits_index_once() {
+    let (_dir, mut core, _) = repo(800, 8);
+    let mut client = StateClient::attach_at(&mut core, (88, 24), REVIEW_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    open_review(&mut core, &mut client);
+    assert_eq!(page(&client).head.hunks.len(), 100);
+    core.app_mut().count_index_reads();
+    let area = client.state.window.review.area;
+    for _ in 0..10 {
+        client.input(Input::Mouse {
+            kind: MouseKind::ScrollDown,
+            steps: 8,
+            x: f32::from(area.x + 5),
+            y: f32::from(area.y + 5),
+            mods: Mods::default(),
+        });
+        core.step(Instant::now());
+        client.take();
+    }
+    let reads = crate::app::review_state::index_reads();
+    assert!(reads <= 1, "{reads} readings for ten watches");
+}
+
+/// A batch of rows is counted in bytes with the files' lines beside it, and a line too long
+/// to send whole is cut and says how long it is (codex-review, 10): one of many MiB would
+/// otherwise pass what a frame may hold, and end the window's connection.
+#[test]
+fn a_huge_line_in_a_diff_is_cut_and_says_its_length() {
+    let (dir, mut core, new) = repo(40, 10);
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let long = 4 * state::BATCH_TEXT_MOST;
+    let many: String = (0..60)
+        .map(|n| format!("{n} {}\n", "y".repeat(60 * 1024)))
+        .collect();
+    let text = format!("{}\n{many}{new}", "x".repeat(long));
+    std::fs::write(root.join("long.txt"), text).unwrap();
+    let mut client = StateClient::attach_at(&mut core, (120, 30), REVIEW_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    client.largest = 0;
+    ask_for_review(&mut client);
+    settle_until(&mut core, &mut [&mut client], |c| {
+        text_of(&c[0].grid).contains("59 yyy")
+            || text_of(&c[0].grid).contains(&format!("{long} bytes"))
+    });
+    settle(&mut core, &mut [&mut client]);
+    let shown = text_of(&client.grid);
+    assert!(shown.contains(&format!("{long} bytes")), "{shown}");
+    assert!(shown.contains("xxxx"), "its start: {shown}");
+    assert!(
+        client.largest < state::BATCH_TEXT_MOST + 256 * 1024,
+        "a message of {} bytes",
+        client.largest
+    );
+    let rows = &page(&client).rows;
+    assert!((0..20).all(|i| rows.row(i).is_some()), "all it shows came");
+}
+
+/// A watch gets the rows it looks at: any others it says it needs aren't sent (codex-review,
+/// 10).
+#[test]
+fn a_need_outside_what_a_watch_looks_at_is_passed_over() {
+    let (_dir, mut core, _) = repo(400, 8);
+    let mut client = StateClient::attach_at(&mut core, (88, 24), REVIEW_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    open_review(&mut core, &mut client);
+    let generation = page(&client).rows.generation() + 1;
+    client.send(&ClientMsg::Watch(Watch {
+        id: client.state.window.review.id.unwrap(),
+        generation,
+        ranges: vec![Lines::new(100, 104)],
+        need: vec![Lines::new(90, 102), Lines::new(200, 300)],
+        resolution: 0,
+        revision: page(&client).rows.revision(),
+    }));
+    let mut sent = Vec::new();
+    for _ in 0..6 {
+        core.step(Instant::now());
+        while let Some(msg) = client.conn.try_recv() {
+            sent.push(msg);
+        }
+    }
+    let rows: Vec<Lines> = (diff_changes(&sent).into_iter())
+        .filter_map(|c| match c {
+            Change::DiffRows(fill) if fill.generation == generation => Some(fill.lines()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rows, [Lines::new(100, 102)]);
 }

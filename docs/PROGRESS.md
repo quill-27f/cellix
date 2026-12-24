@@ -9410,3 +9410,23 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - Unverified: presses on the page (keep, discard, a hunk's place) wait for 1.47's presses; the
   title's basis isn't drawn yet; `View.measure` is unset in a state window. Not yet in the tour.
 - Next: colours, then the presses.
+
+## 2026-12-24 · codex-review's findings on Review's page (#134, claude-pages)
+
+- A page over the panes let keys, palette commands, Find and suggestions reach the file it hides
+  (Settings and Compass since 0.40.0, with CELLIX_STATE=on). One rule holds them all now, in the
+  window and again in the server, on 0.40.1's `App::file_hidden()`.
+- Review in a state window ran the App's toggle, which could answer a proposal nobody had seen, and
+  showed in every window. It's the window's own now and only opens. A window before 1.47 is refused.
+- A snapshot starts a page again; a scroll into rows not yet here stays there; rows added outside the
+  watch aren't kept; git's index is read once for each state of it, where ten requests on 100 hunks
+  read it 1000 times; batches count rows in bytes, and a huge line is cut and says its length.
+- Changed tests: a state window's Review ends in "End of this file's changes.", so two tests that
+  looked for "every change" look for that. The server's Review test opens it in its window.
+- Proven: 22 of the new and changed tests failed on the code before, then 301 server, Review and
+  state tests, all 294 of cellix-components, cellix-wire's and Clippy passed (guard jobs
+  pages-134-red, -green, -last). `a_page_sent_again_by_a_snapshot_is_asked_for_again` passed before too.
+- Unverified: `harness/x verify` and Linux haven't run on it, and it isn't in the tour. The basis of a
+  diff that isn't the working tree's still isn't drawn (finding 2's other half). The 1.47 golden
+  doesn't cover `Fill.reset`. Don't Save still closes a file a page hides, as its question names it.
+- Next: the palette test, colours, then the presses.

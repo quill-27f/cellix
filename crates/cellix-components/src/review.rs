@@ -643,10 +643,17 @@ impl<K: Copy> View<K> {
         if let Some(page) = &self.page {
             return page.hunks.get(hunk).is_some_and(|h| h.kept);
         }
-        let (Some(path), Some(h)) = (self.current_path(), self.diff.hunks.get(hunk)) else {
+        let Some(path) = self.current_path() else {
             return false;
         };
-        let index = (self.index)(&self.root, path);
+        self.staged_in(hunk, &(self.index)(&self.root, path))
+    }
+
+    /// Whether a hunk's new text is in `index`, the file as staged.
+    pub fn staged_in(&self, hunk: usize, index: &str) -> bool {
+        let Some(h) = self.diff.hunks.get(hunk) else {
+            return false;
+        };
         if index == self.new {
             return true;
         }

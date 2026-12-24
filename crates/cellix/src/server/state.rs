@@ -568,7 +568,7 @@ impl Link {
         objects.extend(self.programs.objects(app, &mut budget));
         objects.extend(self.compass.object(app, Instant::now()));
         objects.extend(self.settings.object(app));
-        objects.extend(self.review.object(app, self.seq + 1));
+        objects.extend(self.review.object(app, self.seq + 1, &mut budget));
         self.seq += 1;
         self.note_pages(true);
         // A snapshot starts the count again: nothing sent before it is waited for.
@@ -849,7 +849,7 @@ impl Link {
         changes.extend(self.symbols_came(app));
         changes.extend(self.compass.change(app, Instant::now()));
         changes.extend(self.settings.change(app));
-        changes.extend(self.review.changes(app));
+        changes.extend(self.review.changes(app, &mut budget));
         if changes.is_empty() && self.through == self.told_through {
             return None;
         }

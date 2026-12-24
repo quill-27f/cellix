@@ -121,6 +121,8 @@ pub struct View {
     /// it here does neither in another, and never touches the workspace's (`App::review`),
     /// which frame windows share and a proposal waits in (codex-review, 8 on #134).
     pub(super) state_review: Option<Review>,
+    /// The file it shows as git's index holds it, read once for each state of the index.
+    pub(super) state_index: std::cell::RefCell<Option<review_state::Staged>>,
     /// A press in the Preview, until it's let go.
     pub(super) preview_press: Option<PreviewPress>,
     /// The PDF a press in the pages belongs to, until it is let go, so a drag that leaves
@@ -378,6 +380,7 @@ impl View {
             tab_drag: None,
             state_hides: None,
             state_review: None,
+            state_index: std::cell::RefCell::default(),
             preview_press: None,
             pdf_drag: None,
             file_drag: None,
