@@ -32,6 +32,12 @@ const APPEND_MOST: usize = 256;
 /// (`BATCH_TEXT_MOST`).
 const ROWS_MOST: u32 = 512;
 
+/// The most bytes a run of colour takes in a message, which names its fields: the names, their
+/// marks, the widest offsets and the longest kind.
+const RUN_BYTES: usize = 37;
+/// The most a row's colours take beside their runs: its identity and the marks of its two sides.
+const COLOURS_BYTES: usize = 16;
+
 /// About the bytes a row takes in a message: its text and its marks.
 fn cost(row: &Row) -> usize {
     match row {
@@ -74,6 +80,9 @@ struct Sent {
     coloured: HashMap<RowId, u64>,
     /// Colours are owed: a snapshot carries none, and a batch may have had no room.
     plain: bool,
+    /// The window was told to let go of every row and hasn't watched again: it holds none that
+    /// colours could be of.
+    dropped: bool,
 }
 
 impl Sent {
@@ -127,6 +136,9 @@ impl Sent {
     /// window has some to let go of.
     fn colours(&mut self, app: &App, budget: &mut usize) -> Option<Change> {
         self.plain = false;
+        if self.dropped {
+            return None;
+        }
         let owed = |row: u32| self.need.iter().any(|n| n.start <= row && row < n.end);
         let mut out = Vec::new();
         for range in &self.ranges {
@@ -153,7 +165,8 @@ impl Sent {
                         self.plain = true;
                         break;
                     }
-                    *budget = budget.saturating_sub(16 + 12 * (old.len() + new.len()));
+                    *budget =
+                        budget.saturating_sub(COLOURS_BYTES + RUN_BYTES * (old.len() + new.len()));
                     out.push((id, old, new));
                 }
                 self.coloured.insert(id, hash);
@@ -238,6 +251,7 @@ impl ReviewLink {
         sent.need.clear();
         sent.coloured.clear();
         sent.plain = true;
+        sent.dropped = false;
         let (fills, left) = sent.fills(&sent.ranges.clone(), budget);
         sent.need = left;
         Some(Object::Diff {
@@ -262,6 +276,7 @@ impl ReviewLink {
             sent.need.clear();
             return true;
         }
+        sent.dropped = false;
         // Rows still owed go only where this watch still looks, with what it asks for.
         // Nothing it asks for outside what it looks at is sent.
         let mut need = within(&sent.need, &watch.ranges);
@@ -333,12 +348,19 @@ impl ReviewLink {
                         reset: self.reset,
                         coloured: HashMap::new(),
                         plain: false,
+                        dropped: false,
                     });
                     out.push(Change::DiffHead(Box::new(new.head())));
                 }
             }
         }
         out
+    }
+
+    /// How many rows it keeps the colours' hashes of.
+    #[cfg(test)]
+    pub fn coloured(&self) -> usize {
+        self.sent.as_ref().map_or(0, |sent| sent.coloured.len())
     }
 
     /// Whether rows, or their colours, are still owed past a batch's budget.
@@ -375,7 +397,9 @@ impl Sent {
             if kept < self.rows.len() {
                 edits.push(Edit::Truncate { rows: kept as u32 });
             }
-            self.rows.truncate(kept);
+            for (gone, _) in self.rows.drain(kept..) {
+                self.coloured.remove(&gone);
+            }
             self.rows.extend(fresh.iter().cloned());
             if !fresh.is_empty() {
                 edits.push(Edit::Append(fresh));
@@ -403,6 +427,7 @@ impl Sent {
                 self.rows.push((id, row));
             }
             self.coloured.clear();
+            self.dropped = true;
             vec![Edit::Invalidate]
         };
         self.revision += 1;
@@ -414,5 +439,53 @@ impl Sent {
             edits,
             head: self.head(),
         })))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cellix_wire::state::Token;
+
+    /// The batch's budget counts colours by the most they can take on the wire.
+    #[test]
+    fn a_run_of_colour_never_takes_more_than_its_budget() {
+        let kinds = [
+            Token::Keyword,
+            Token::String,
+            Token::Comment,
+            Token::Function,
+            Token::Type,
+            Token::Number,
+            Token::Constant,
+            Token::Attribute,
+            Token::Heading,
+            Token::Unknown,
+        ];
+        let bytes = |runs: Vec<Run>| {
+            let row: (RowId, Vec<Run>, Vec<Run>) = (RowId::MAX, runs.clone(), runs);
+            cellix_wire::encode(&row).unwrap().len()
+        };
+        let widest = (kinds.iter())
+            .map(|&token| {
+                let (start, end) = (u32::MAX - 1, u32::MAX);
+                cellix_wire::encode(&Run { start, end, token })
+                    .unwrap()
+                    .len()
+            })
+            .max();
+        assert_eq!(widest, Some(RUN_BYTES));
+        let run = Run {
+            start: u32::MAX - 1,
+            end: u32::MAX,
+            token: Token::Attribute,
+        };
+        for many in [0, 1, 2048] {
+            let took = bytes(vec![run; many]);
+            assert!(
+                took <= COLOURS_BYTES + 2 * many * RUN_BYTES,
+                "{many}: {took}"
+            );
+        }
     }
 }

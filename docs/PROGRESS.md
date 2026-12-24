@@ -9547,3 +9547,24 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
   "Compass went" already on its way as the person comes back to it without closing it there can
   still put the page away.
 - Next: Review's presses, Keep first, with these two for the look.
+
+## 2026-12-24: #134 on 0.41.0, and codex-review's five points on the diff's colours
+
+- The line stands on 0.41.0 (7b563d31e). Review's pages are wire 1.47 in all of it, and not 1.45 as
+  they were made: 0.41.0 calls itself 1.46 and has none, so a gate at 45 would have had a new window
+  offer Review on a 0.41 server, and a new server send its page to a 0.41 window. Three tests hold
+  the gate against 46 by its number. The presses go into 1.47 too; #195 is to take 1.48.
+- A run of colour counts by the most it takes on the wire, its fields' names too: 14 long lines of
+  code went out as one batch of 1,035,437 bytes, past the 786,432 a test allows.
+- The server lets go of the colours of rows a change cut off: a small file changed in place kept
+  them for good. After an `Invalidate` it sends none before the window has watched again.
+- Colours that come for a row scrolled away since, or that it has already, change nothing.
+- Two tests proved less than they said. The plain text one stopped before any line had come; the
+  scrolling one would have held if nothing had scrolled or no snapshot had come.
+- Proven: each test red with its fix taken back, then green (-r12). On that tree (-r12-whole): the `cellix`
+  lib suite 2681 passed, 6 ignored; cellix-components 309; cellix-wire's all; Desktop 398 passed and
+  none failed on frames, 397 and one failed on the state route; Clippy and fmt clean.
+- Unverified: `harness/x verify`, Linux and Windows. No pictures again after the rebase.
+- Still red on the state route: `desktop_starts_the_approved_project_lead_in_local_and_ssh_workspaces`
+  (#269).
+- Next: Review's presses, Keep first.

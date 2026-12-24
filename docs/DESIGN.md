@@ -6424,6 +6424,9 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   A row's colours follow it (`Change::DiffColours`), each side's by its own file's highlighting and
   by byte within the text sent: once for each row looked at, again as they change, after a
   snapshot, which carries none, and for a row asked for again. A side is sent 2048 runs at most.
+  Each run counts against the batch by the most it can take on the wire (`RUN_BYTES`), and after
+  an `Invalidate` none go before the window has watched again. The page is 1.47 and not 1.45, as
+  it was made: 0.41.0 came out as 1.46 without it.
 - What stays open after a press, a menu, a question or a prompt, names what it was opened on by
   what it is, never by its place in a list that can change meanwhile (frame route, #134): a
   file's tab by its editor (`menu::TabOf`), a side pane's tab by its session's number

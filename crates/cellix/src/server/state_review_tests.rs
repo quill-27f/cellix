@@ -685,6 +685,9 @@ fn a_diffs_colours_come_with_rows_scrolled_to_and_after_a_snapshot() {
         c[0].state.window.review.id.is_some() && coloured(c[0])
     });
     let area = client.state.window.review.area;
+    let second = |client: &StateClient| page(client).rows.row(1).map(|(id, _)| *id);
+    let before = second(&client);
+    assert!(before.is_some());
     for kind in [MouseKind::ScrollDown, MouseKind::ScrollUp] {
         for _ in 0..40 {
             client.input(Input::Mouse {
@@ -701,13 +704,24 @@ fn a_diffs_colours_come_with_rows_scrolled_to_and_after_a_snapshot() {
                 text_of(&client.grid)
             );
         }
+        // The row went as it was scrolled away, and is the same one back.
+        let back = matches!(kind, MouseKind::ScrollUp)
+            .then_some(before)
+            .flatten();
+        assert_eq!(second(&client), back);
     }
     let last_good = client.state.replica.seq;
     client.send(&ClientMsg::Resync(cellix_wire::state::Resync {
         last_good,
         ids: Vec::new(),
     }));
-    settle(&mut core, &mut [&mut client]);
+    let mut again = false;
+    for _ in 0..6 {
+        core.step(Instant::now());
+        again |= (take_noting(&mut client).iter())
+            .any(|m| matches!(m, ServerMsg::Snapshot(s) if s.seq > last_good));
+    }
+    assert!(again, "no snapshot came");
     assert!(coloured(&client), "after a snapshot");
     assert!(!pieces(&client, Kind::Keyword)[0].is_empty());
 }
@@ -737,12 +751,120 @@ fn a_cut_lines_colours_stand_on_its_words_and_plain_text_has_none() {
     settle(&mut core, &mut [&mut client]);
     ask_for_review(&mut client);
     let deadline = Instant::now() + Duration::from_secs(60);
-    while client.state.window.review.id.is_none() || page(&client).rows.is_empty() {
+    // Its lines have come, and then nothing more for a few steps.
+    let (mut lines, mut quiet) = (false, 0);
+    while !lines || quiet < 5 {
         core.step(Instant::now());
         let sent = diff_changes(&take_noting(&mut client));
         let colours = |c: &Change| matches!(c, Change::DiffColours { .. });
         assert!(!sent.iter().any(colours), "{sent:?}");
-        assert!(Instant::now() < deadline, "no page came");
+        lines |= sent.iter().any(|c| {
+            matches!(c, Change::DiffRows(fill)
+                if fill.rows.iter().any(|(_, row)| matches!(row, Row::Line { .. })))
+        });
+        quiet = if sent.is_empty() { quiet + 1 } else { 0 };
+        assert!(Instant::now() < deadline, "no lines came");
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// Colours past what a batch has room for follow in the next ones: each run is counted by what
+/// it takes on the wire, names and all, so no batch goes over (codex-review on b539e5502).
+#[test]
+fn more_colours_than_a_batch_holds_follow_in_the_next_ones() {
+    let old = "fn main() {}\n";
+    let long = format!("{}\n", "let a = 1; ".repeat(1000));
+    let (_dir, mut core) = code_repo(old, &format!("{old}{}", long.repeat(14)));
+    let mut client = StateClient::attach_at(&mut core, (120, 40), REVIEW_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    client.largest = 0;
+    let before = client.down[0];
+    ask_for_review(&mut client);
+    let coloured = |client: &StateClient| {
+        let diff = page(client);
+        (diff.rows.held())
+            .filter_map(|index| diff.colours(diff.rows.row(index)?.0))
+            .filter(|(_, new)| new.len() >= 2000)
+            .count()
+    };
+    settle_until(&mut core, &mut [&mut client], |c| {
+        c[0].state.window.review.id.is_some() && coloured(c[0]) == 14
+    });
+    assert!(
+        client.down[0] - before > state::BATCH_TEXT_MOST,
+        "it fits one"
+    );
+    assert!(
+        client.largest < state::BATCH_TEXT_MOST + 256 * 1024,
+        "{} bytes in one batch",
+        client.largest
+    );
+}
+
+/// A small file that changes in place again and again is never watched again, its new rows
+/// coming with the edits: what's kept of its colours stays with the rows it has.
+#[test]
+fn a_file_changed_in_place_keeps_colours_of_its_own_rows_only() {
+    use cellix_wire::state::Token as Kind;
+    let old = "fn one() {\n    let a = 1;\n    // plain\n    let b = 2;\n}\n";
+    let new = |n: usize| old.replace("a = 1", &format!("a = {}", 100 + n));
+    let (dir, mut core) = code_repo(old, &new(0));
+    let mut client = StateClient::attach_at(&mut core, (88, 30), REVIEW_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    ask_for_review(&mut client);
+    for n in 0..8 {
+        std::fs::write(dir.path().join("code.rs"), new(n)).unwrap();
+        settle_until(&mut core, &mut [&mut client], |c| {
+            text_of(&c[0].grid).contains(&format!("a = {}", 100 + n))
+                && !pieces(c[0], Kind::Keyword)[1].is_empty()
+        });
+        let kept = core.clients[0].state.as_ref().unwrap().review.coloured();
+        let rows = page(&client).rows.held().count();
+        assert!(
+            kept <= rows,
+            "change {n}: colours of {kept} rows, {rows} held"
+        );
+    }
+}
+
+/// After a change that has the window let go of every row, no colours come before the rows
+/// they're of: they were sent at once, for rows it had just dropped, and again after them.
+#[test]
+fn colours_wait_for_the_rows_after_a_page_is_let_go_of() {
+    use cellix_wire::page::Edit;
+    let line = |n: usize, by: &str| format!("let a{n} = {n}{by};\n");
+    let text = |by: &str| -> String {
+        (0..400)
+            .map(|n| line(n, if n % 4 == 0 { by } else { "" }))
+            .collect()
+    };
+    let (dir, mut core) = code_repo(&text(""), &text("0"));
+    let mut client = StateClient::attach_at(&mut core, (88, 24), REVIEW_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    ask_for_review(&mut client);
+    let any = |client: &StateClient| {
+        client.state.window.review.id.is_some()
+            && !pieces(client, cellix_wire::state::Token::Keyword)[1].is_empty()
+    };
+    settle_until(&mut core, &mut [&mut client], |c| any(c[0]));
+    std::fs::write(dir.path().join("code.rs"), text("7")).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let (mut let_go, mut rows, mut colours) = (false, false, false);
+    while !colours {
+        core.step(Instant::now());
+        for change in diff_changes(&take_noting(&mut client)) {
+            match change {
+                Change::DiffEdits(e) if e.edits.contains(&Edit::Invalidate) => let_go = true,
+                Change::DiffRows(_) if let_go => rows = true,
+                Change::DiffColours { .. } if let_go => {
+                    assert!(rows, "colours of rows the window let go of");
+                    colours = true;
+                }
+                _ => {}
+            }
+        }
+        assert!(Instant::now() < deadline, "{let_go} {rows}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(any(&client));
 }

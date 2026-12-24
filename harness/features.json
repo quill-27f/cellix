@@ -20886,6 +20886,34 @@
     "passes": true
   },
   {
+    "id": "review-colours-budget",
+    "milestone": 17,
+    "title": "A run of colour is counted by the most it takes on the wire (#134)",
+    "test": "a_run_of_colour_never_takes_more_than_its_budget",
+    "passes": true
+  },
+  {
+    "id": "review-colours-over-batches",
+    "milestone": 17,
+    "title": "More colours than a batch holds follow in the next ones, none over its size (#134)",
+    "test": "more_colours_than_a_batch_holds_follow_in_the_next_ones",
+    "passes": true
+  },
+  {
+    "id": "review-colours-own-rows",
+    "milestone": 17,
+    "title": "A diff changed in place again and again keeps colours of its own rows only (#134)",
+    "test": "a_file_changed_in_place_keeps_colours_of_its_own_rows_only",
+    "passes": true
+  },
+  {
+    "id": "review-colours-after-rows",
+    "milestone": 17,
+    "title": "After a diff page is let go of, no colours come before its rows (#134)",
+    "test": "colours_wait_for_the_rows_after_a_page_is_let_go_of",
+    "passes": true
+  },
+  {
     "id": "review-colours-row-gone",
     "milestone": 17,
     "title": "Colours of a diff's row scrolled away since change nothing (#134)",
