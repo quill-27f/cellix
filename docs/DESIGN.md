@@ -6375,9 +6375,12 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   each batch notes the pages it carries, and a page changes there only as the window applies that
   batch, or as the window says it closed the page itself. A snapshot adds to what's on its way
   and never clears it, and how many batches may be on their way (`Link::acked`) is a separate
-  number. Desktop opens and closes Compass by its summary, so the batch after one that changes it
-  carries that; its Show Compass from outside the window is a request, and only the page's own
-  close (`Action::Close` on `COMPASS`, 1.47) says that it went.
+  number. Desktop opens and closes Compass by its summary, ahead of the batch after it. One sent as open
+  counts as shown from its sending till the window has applied the batch after the summary that
+  closes it, or says it closed the page itself (`Action::Close` on `COMPASS`, 1.47): Show Compass
+  from outside the window is only a request. Desktop's window follows only what a summary says
+  anew, so one on its way as the person closes the page doesn't bring it back, and over a new
+  link it follows the server again. It stops a picture, a path or a drop behind a page itself.
   What was typed before a page reached the window lands, and what was sent from under one that
   is going is refused. A paste or drop refused says so and keeps no copy. Raw input is refused
   while a page only frame windows show is up, naming the page, since it would act on that page:

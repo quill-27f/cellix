@@ -20786,5 +20786,19 @@
     "title": "A state window offers Review Changes, by palette or key, only where its server sends diff pages (#134)",
     "test": "review_changes_is_offered_only_by_a_server_that_sends_diff_pages",
     "passes": true
+  },
+  {
+    "id": "state-compass-counts-from-summary",
+    "milestone": 17,
+    "title": "Compass counts as shown on Desktop from the summary that opens it, and a paste under it reaches no file (#134)",
+    "test": "compass_counts_on_desktop_from_the_summary_that_opens_it",
+    "passes": true
+  },
+  {
+    "id": "desktop-state-compass-news",
+    "milestone": 17,
+    "title": "Desktop's window opens Compass only by what a summary says anew, and keeps pastes from behind a page (#134)",
+    "test": "desktop_state_window_opens_compass_only_by_news_and_keeps_pastes_from_behind_it",
+    "passes": true
   }
 ]

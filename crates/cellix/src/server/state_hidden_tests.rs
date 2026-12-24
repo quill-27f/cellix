@@ -613,10 +613,10 @@ fn compass_on_desktop_hides_the_file_as_its_window_heard() {
 #[derive(Default)]
 struct Held {
     msgs: std::collections::VecDeque<ServerMsg>,
-    /// Compass, as the last summary it took said.
+    /// Compass, as the last summary it took said, whatever became of that summary since
+    /// (Desktop hands each on): one with nothing new changes nothing.
     compass: Option<bool>,
-    /// It opened Compass by a summary, and hasn't taken the batch after it: the server counts
-    /// from that batch, and till then the window's own rule alone keeps its input.
+    /// It opened Compass by a summary, and hasn't taken the batch after it.
     opening: bool,
 }
 
@@ -728,13 +728,19 @@ fn a_page_counts_by_the_snapshot_the_window_took_in_not_by_a_later_one() {
     }
 }
 
-/// A Desktop window with Compass's page up, as its summary said, and taken in.
-fn desktop_compass() -> (tempfile::TempDir, Core, StateClient, ObjectId, Held) {
-    let (dir, mut core, mut client, id) = edited();
+/// A Desktop window with an edited file in front.
+fn desktop() -> (tempfile::TempDir, Core, StateClient, ObjectId) {
+    let (dir, mut core, client, id) = edited();
     core.clients[0].kind = ClientKind::Desktop;
     let view = core.clients[0].view;
     core.app_mut()
         .with_view(view, |app| app.view.desktop = true);
+    (dir, core, client, id)
+}
+
+/// A Desktop window with Compass's page up, as its summary said, and taken in.
+fn desktop_compass() -> (tempfile::TempDir, Core, StateClient, ObjectId, Held) {
+    let (dir, mut core, mut client, id) = desktop();
     client.send(&ClientMsg::Command(WireCommand::ShowCompass(true)));
     let mut held = Held::default();
     passing(&mut core, &mut client, &mut held);
@@ -842,6 +848,8 @@ fn no_order_of_pages_and_batches_opens_a_hidden_file_or_shuts_one_for_good() {
             let op = random(16);
             trace.push(op);
             match op {
+                // Something else changed: a summary with nothing new of Compass.
+                12 => core.clients[0].summary = None,
                 0 => core.app_mut().with_view(view, App::state_open_review),
                 1 => core.app_mut().with_view(view, App::state_close_review),
                 2 => core.app_mut().with_view(view, App::state_settings_close),
@@ -862,7 +870,7 @@ fn no_order_of_pages_and_batches_opens_a_hidden_file_or_shuts_one_for_good() {
                     core.step(now);
                     let taken = buffer_text(&core, "long.txt").contains(&words);
                     assert!(
-                        over.is_none() || held.opening || !taken,
+                        over.is_none() || !taken,
                         "seed {seed}, turn {turn}: taken under {over:?}, after {trace:?}"
                     );
                 }
@@ -976,6 +984,55 @@ fn close_tab_from_a_state_window_closes_its_page_not_the_file_behind() {
                 }
             }
         }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Desktop opens Compass by a summary, ahead of the batch after it. From that summary on, the
+/// page counts, whatever the App's own view says by then (codex-review on cae95130e, 23): a
+/// picture, a path or a drop sent under it reaches no file, and lands once the page went.
+#[test]
+fn compass_counts_on_desktop_from_the_summary_that_opens_it() {
+    let ask = |open| ClientMsg::Command(WireCommand::ShowCompass(open));
+    let mut wrong = Vec::new();
+    for what in 0..7 {
+        let (_dir, mut core, mut client, id) = desktop();
+        let mut held = Held::default();
+        passing(&mut core, &mut client, &mut held);
+        client.send(&ask(true));
+        let mut now = Instant::now() + Duration::from_secs(3);
+        for _ in 0..40 {
+            now += Duration::from_millis(100);
+            core.step(now);
+            held.hear(&mut client);
+        }
+        while !covered(&client) {
+            assert!(!held.msgs.is_empty(), "no summary opened it");
+            held.next(&mut client);
+        }
+        assert!(held.opening, "the batch after it was taken too");
+        let root = root_of(&core);
+        let text = buffer_text(&core, "long.txt");
+        let (label, msg) = pastes(&root).swap_remove(what);
+        client.send(&ask(false));
+        client.send(&msg);
+        core.step(now);
+        if buffer_text(&core, "long.txt") != text || root.join(crate::app::PASTED).exists() {
+            wrong.push(label);
+            continue;
+        }
+        for _ in 0..12 {
+            now += Duration::from_millis(300);
+            core.step(now);
+            held.all(&mut client);
+        }
+        assert!(!covered(&client), "{label}: it never went");
+        send(&mut client, id, insert("after "));
+        core.step(now);
+        assert!(
+            buffer_text(&core, "long.txt").starts_with("after "),
+            "{label}"
+        );
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }

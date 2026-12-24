@@ -34,6 +34,9 @@ pub(super) struct Route {
     pub(super) dirty: bool,
     /// Desktop's own measure, made for the cell and font it's for.
     measure: Option<(Key, std::rc::Rc<dyn Measure>)>,
+    /// Compass, as the last summary on this link said, kept apart from `CellixView::summary`,
+    /// which is handed on: only a change opens or closes the window's page.
+    compass: Option<bool>,
 }
 
 /// What a measure is made for: the cell's width, row and line in pixels, and the family.
@@ -78,6 +81,7 @@ impl CellixView {
             .or_else(|| self.route.kept.take().map(|(kept, _)| kept));
         self.route.kept = kept.zip(minor);
         self.route.dirty = false;
+        self.route.compass = None;
     }
 
     /// Whether the window draws from the workspace's data.
@@ -105,7 +109,7 @@ impl CellixView {
         let problems = client.problems.len();
         let out = client.take(msg);
         // A new window, which opens Compass's page where the server's view has it open.
-        if start && self.summary.as_ref().is_some_and(|s| s.compass) {
+        if start && route.compass == Some(true) {
             client.window.show_compass(&client.replica, true);
         }
         if snapshot && client.started() && client.problems.len() == problems {
@@ -135,6 +139,13 @@ impl CellixView {
         let (input, pasted) = match msg {
             ClientMsg::Input(input) => (input.clone(), None),
             ClientMsg::Paste(Paste::Text(text)) => (Input::Text(text.clone()), Some(text)),
+            // The server puts these in the file, so one from behind a page stops here.
+            ClientMsg::Paste(_) | ClientMsg::Drop { .. } => {
+                let client = self.route.client.as_mut();
+                let kept = client.is_some_and(|client| client.window.keeps_paste());
+                self.route.dirty |= kept;
+                return kept;
+            }
             _ => return false,
         };
         // Presses land where the window last drew, so it has drawn what's shown.
@@ -170,8 +181,12 @@ impl CellixView {
     }
 
     /// Opens or closes the window's Compass page as the server's view has it, as Desktop's
-    /// Show Compass left it there.
+    /// Show Compass left it there, where a summary says so anew: one with nothing new of it,
+    /// on its way as the person closed the page, doesn't bring it back.
     pub(super) fn state_compass(&mut self, open: bool) {
+        if self.route.compass.replace(open) == Some(open) {
+            return;
+        }
         if let Some(client) = &mut self.route.client {
             client.window.show_compass(&client.replica, open);
             self.route.dirty = true;

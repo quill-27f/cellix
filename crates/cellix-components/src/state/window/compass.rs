@@ -92,6 +92,16 @@ impl Window {
         }
     }
 
+    /// Keeps a picture, a path or a drop, which the server would put in the file, from behind
+    /// a page of this window's, and says so. Says whether it did.
+    pub fn keeps_paste(&mut self) -> bool {
+        let kept = self.over().is_some();
+        if kept {
+            self.said = Some("The file is behind a page, so nothing was pasted".into());
+        }
+        kept
+    }
+
     /// The status row's button: opens All projects, or closes the page, and says so to the
     /// server's view.
     pub(super) fn press_compass_button(&mut self, replica: &Replica) -> Vec<Out> {

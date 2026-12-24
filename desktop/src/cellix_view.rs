@@ -848,14 +848,7 @@ impl CellixView {
                     }
                     // Show Compass, as the server's view now has it: a window drawn from
                     // data opens or closes its own page to match (#115 step 5).
-                    let compass = summary.compass;
-                    if self
-                        .summary
-                        .as_ref()
-                        .is_none_or(|prior| prior.compass != compass)
-                    {
-                        self.state_compass(compass);
-                    }
+                    self.state_compass(summary.compass);
                     self.summary = Some(summary);
                 }
                 ServerMsg::Said(said) => self.heard.push(Heard::Said(said)),

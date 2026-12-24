@@ -157,7 +157,6 @@ pub(super) struct Link {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Pages {
     settings: Option<bool>,
-    compass: Option<bool>,
     /// Review's page, by its identity: a window that closed one stays closed to it.
     review: Option<Option<ObjectId>>,
 }
@@ -176,24 +175,29 @@ struct Shows {
     /// Compass, as Desktop's window was last told in a summary: it opens or closes the page
     /// by one that says something new.
     told: Option<bool>,
-    /// The same, for the next batch to carry: the window has had the summary by then.
-    compass_next: Option<bool>,
+    /// Those summaries, in order, each with the batch sent after it once there is one: the
+    /// window has heard of it by the time it applies that. One that opens the page counts as
+    /// shown from its sending, whatever was asked or said since.
+    news: VecDeque<(Option<u64>, bool)>,
 }
 
 impl Shows {
     /// The page in front, as the window stands them over one another.
     fn over(&self) -> Option<Over> {
+        let compass = self.compass || self.news.iter().any(|(_, open)| *open);
         [
             (self.settings, Over::Settings),
-            (self.compass, Over::Compass),
+            (compass, Over::Compass),
             (self.review, Over::Review),
         ]
         .into_iter()
         .find_map(|(open, page)| open.then_some(page))
     }
 
-    fn sent(&mut self, seq: u64, mut pages: Pages) {
-        pages.compass = self.compass_next.take();
+    fn sent(&mut self, seq: u64, pages: Pages) {
+        for (after, _) in self.news.iter_mut().filter(|(after, _)| after.is_none()) {
+            *after = Some(seq);
+        }
         if pages != Pages::default() {
             self.on_the_way.push_back((seq, pages));
         }
@@ -203,9 +207,14 @@ impl Shows {
     fn applied(&mut self, seq: u64) {
         while let Some((_, pages)) = self.on_the_way.front().filter(|(at, _)| *at <= seq) {
             self.settings = pages.settings.unwrap_or(self.settings);
-            self.compass = pages.compass.unwrap_or(self.compass);
             self.review = pages.review.map_or(self.review, |id| id.is_some());
             self.on_the_way.pop_front();
+        }
+        while let Some((Some(after), open)) = self.news.front().copied()
+            && after <= seq
+        {
+            self.compass = open;
+            self.news.pop_front();
         }
     }
 
@@ -220,28 +229,31 @@ impl Shows {
         }
     }
 
-    /// The window closed Compass's page itself. Desktop's opens it by a summary, ahead of the
-    /// batch that carries it: that batch, still on its way, doesn't bring it back.
+    /// The window closed Compass's page itself. Where it's not known to have applied a batch
+    /// since it opened, the first summary that opened it is the one it closed; any later one
+    /// still counts.
     fn closed_compass(&mut self) {
-        if std::mem::take(&mut self.compass) {
-            return;
-        }
-        let mut on_the_way = self.on_the_way.iter_mut().map(|(_, p)| &mut p.compass);
-        match on_the_way.find(|compass| compass.is_some()) {
-            Some(first) => *first = first.filter(|open| !*open),
-            None => self.compass_next = self.compass_next.filter(|open| !*open),
+        if !std::mem::take(&mut self.compass)
+            && let Some(at) = self.news.iter().position(|(_, open)| *open)
+        {
+            self.news.remove(at);
         }
     }
 
     /// Desktop's window was sent a summary that says whether Compass is open. Says whether a
     /// batch is to follow for it.
     fn told_compass(&mut self, open: bool) -> bool {
-        if self.told.replace(open) != Some(open) {
-            let sent = self.on_the_way.iter().rev().find_map(|(_, p)| p.compass);
-            let coming = sent.unwrap_or(self.compass);
-            self.compass_next = (coming != open).then_some(open);
+        let new = self.told.replace(open) != Some(open);
+        let coming = self.news.back().map_or(self.compass, |(_, last)| *last);
+        if new && (open || coming) {
+            self.news.push_back((None, open));
         }
-        self.compass_next.is_some()
+        self.awaits_batch()
+    }
+
+    /// Whether a summary's news of Compass still has no batch after it.
+    fn awaits_batch(&self) -> bool {
+        self.news.iter().any(|(after, _)| after.is_none())
     }
 }
 
@@ -660,7 +672,6 @@ impl Link {
         // Whole: a page it doesn't have isn't there.
         let pages = Pages {
             settings: Some(self.settings.shown()),
-            compass: None,
             review: Some(self.review.shown()),
         };
         self.shows.sent(self.seq, pages);
@@ -973,7 +984,7 @@ impl Link {
             }
             changes.push(change);
         }
-        let compass = self.shows.compass_next.is_some();
+        let compass = self.shows.awaits_batch();
         if changes.is_empty() && self.through == self.told_through && !compass {
             return None;
         }
