@@ -48,6 +48,11 @@ impl CompassPart {
     pub fn is_open(&self) -> bool {
         self.page.is_some()
     }
+
+    /// Whether the page is to be open, as this window last said it or was told.
+    pub fn is_shown(&self) -> bool {
+        self.shown
+    }
 }
 
 /// The workspace's folder, as the server sent it with Compass.

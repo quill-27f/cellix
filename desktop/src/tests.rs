@@ -1975,6 +1975,110 @@ fn a_missing_local_runtime_can_be_reopened_from_the_banner() {
     assert_ne!(app.tabs[0].client.identity().unwrap(), "f".repeat(32));
 }
 
+/// Global Compass closed by its ×, left and asked for again before the server's next summary
+/// opens again on that one press, though the server says first that it went and then that it's
+/// open, and Desktop reads the two apart (codex-review on #134's c9f5aec4f).
+#[test]
+#[cfg(unix)]
+fn compass_asked_for_again_stays_when_the_servers_two_answers_are_read_apart() {
+    use cellix_wire::state::{Object, Shell, Snapshot, Start};
+    use cellix_wire::{ClientMsg, ServerMsg, Summary, WireCommand};
+    use std::io::Write as _;
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    let entry = Bookmark {
+        name: "Orchard".into(),
+        directory: dir.path().display().to_string(),
+        space: app.space.clone(),
+        ..Default::default()
+    };
+    let mut client = Terminal::fake_wire(dir.path());
+    client.fake_state();
+    let mut server = client.fake_link();
+    app.open_client(entry, client);
+    let bytes = crate::cellix_view::fake::bytes;
+    server
+        .write_all(&bytes(&[
+            crate::cellix_view::fake::welcome(&"a".repeat(32)),
+            ServerMsg::StateStart(Start {
+                version: cellix_wire::state::VERSION,
+                epoch: 1,
+                kinds: vec!["Shell".into(), "Compass".into()],
+                minor: cellix_wire::MINOR,
+            }),
+            ServerMsg::Snapshot(Snapshot {
+                epoch: 1,
+                seq: 1,
+                objects: vec![
+                    Object::Shell(Shell::default()),
+                    Object::Compass(Box::default()),
+                ],
+                through: 0,
+            }),
+        ]))
+        .unwrap();
+    // One summary, read by a poll of its own, and what Desktop draws then.
+    let tell = |app: &mut Desktop, server: &mut std::os::unix::net::UnixStream, compass| {
+        let before = app.tabs[0].client.summary_read_at();
+        let summary = Summary {
+            compass,
+            ..Summary::default()
+        };
+        server
+            .write_all(&bytes(&[ServerMsg::Summary(summary)]))
+            .unwrap();
+        let end = Instant::now() + Duration::from_secs(10);
+        while app.tabs[0].client.summary_read_at() == before {
+            app.tabs[0].tick(&ctx);
+            assert!(Instant::now() < end, "the summary was never read");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        frame(app, &ctx, None);
+        frame(app, &ctx, None);
+    };
+    // The last thing the server heard of Compass, and whether the window closed its page itself.
+    let asked = |server: &std::os::unix::net::UnixStream| {
+        let (mut last, mut closed, mut server) = (None, false, server);
+        while let Ok(cellix_wire::Incoming::Msg(msg)) = cellix_wire::read(&mut server) {
+            match cellix_wire::decode(&msg) {
+                Ok(ClientMsg::Command(WireCommand::ShowCompass(open))) => last = Some(open),
+                Ok(ClientMsg::Act(act)) => {
+                    closed |= act.target == cellix_wire::state::COMPASS
+                        && matches!(act.action, cellix_wire::state::Action::Close);
+                }
+                _ => {}
+            }
+        }
+        (last, closed)
+    };
+    tell(&mut app, &mut server, false);
+    assert_eq!(app.tabs[0].client.compass_state(), Some(false));
+    app.toggle_page(Page::Compass);
+    frame(&mut app, &ctx, None);
+    tell(&mut app, &mut server, true);
+    assert_eq!(app.tabs[0].client.compass_state(), Some(true));
+    assert!(app.page == Page::Compass);
+    assert_eq!(asked(&server), (Some(true), false));
+    // Closed in the window, as its × closes it: Escape would be Desktop's own.
+    frame(&mut app, &ctx, Some((Modifiers::CTRL, Key::W)));
+    frame(&mut app, &ctx, None);
+    assert_eq!(asked(&server), (Some(false), true), "it wasn't closed");
+    app.page = Page::Session;
+    frame(&mut app, &ctx, None);
+    app.toggle_page(Page::Compass);
+    frame(&mut app, &ctx, None);
+    frame(&mut app, &ctx, None);
+    assert_eq!(asked(&server).0, Some(true), "it wasn't asked for again");
+    tell(&mut app, &mut server, false);
+    assert!(app.page == Page::Compass, "the first answer put it away");
+    tell(&mut app, &mut server, true);
+    assert!(app.page == Page::Compass);
+    assert_eq!(app.tabs[0].client.compass_state(), Some(true));
+    assert_ne!(asked(&server).0, Some(false), "the ask was taken back");
+}
+
 #[test]
 fn compass_keeps_the_machine_selector_between_visits_without_a_live_editor() {
     let dir = tempfile::tempdir().unwrap();

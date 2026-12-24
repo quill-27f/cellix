@@ -6381,7 +6381,9 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   from outside the window is only a request. Desktop's window follows only what a summary says
   anew, so one on its way as the person closes the page doesn't bring it back, and over a new
   link it follows the server again. Asked for again since the window closed it itself, it's told
-  first that the page went, so one press opens it. It stops a picture, a path or a drop behind a page itself.
+  first that the page went, so one press opens it. Desktop's own Compass page reads it as closed
+  from the press on its × (`CellixView::closed_compass`), so the two words read by polls of their
+  own don't put away the page asked for meanwhile. It stops a picture, a path or a drop behind a page itself.
   What was typed before a page reached the window lands, and what was sent from under one that
   is going is refused. A paste or drop refused says so and keeps no copy. Raw input is refused
   while a page only frame windows show is up, naming the page, since it would act on that page:

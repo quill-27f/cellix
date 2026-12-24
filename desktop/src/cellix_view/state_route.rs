@@ -193,6 +193,22 @@ impl CellixView {
         }
     }
 
+    /// Whether the person closed the window's Compass page since the last summary, which still
+    /// says it's open. It stays closed till a summary says anew that it's open, so what asks
+    /// for it meanwhile goes on waiting, and one that says it went, read on its own, is no
+    /// answer to that.
+    pub(crate) fn closed_compass(&self) -> bool {
+        self.route.compass == Some(true)
+            && (self.route.client.as_ref())
+                .is_some_and(|client| client.started() && !client.window.compass.is_shown())
+    }
+
+    /// Has it offer the state route, as `CELLIX_STATE=on` does.
+    #[cfg(all(test, unix))]
+    pub(crate) fn offer_state(&mut self) {
+        self.route.offer = cellix_wire::state::VERSION;
+    }
+
     /// The window's new size, and the lines it now wants.
     pub(super) fn state_resize(&mut self) {
         let size = self.window_size();

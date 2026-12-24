@@ -20849,5 +20849,12 @@
     "title": "A state window's Review with nothing to show names the turn it compares with (#134)",
     "test": "a_review_with_nothing_since_a_turn_names_the_turn",
     "passes": true
+  },
+  {
+    "id": "compass-reopen-split-reads",
+    "milestone": 17,
+    "title": "Compass asked for again stays when the server's two answers are read apart (#134)",
+    "test": "compass_asked_for_again_stays_when_the_servers_two_answers_are_read_apart",
+    "passes": true
   }
 ]
