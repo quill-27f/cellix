@@ -689,8 +689,10 @@ impl Workspaces {
 
     /// Acknowledges all that's held: nothing that was waiting is left.
     pub fn acknowledge_held(&mut self) {
-        // Not one switched to since, which no write has shown.
-        if (self.seen_held.take()).is_some_and(|root| self.space().root() == root) {
+        // Not one switched to since, which no write has shown; and none is left once a quit read
+        // with the rest has taken the last.
+        let front = self.list.get(self.active).map(|w| w.space.root());
+        if (self.seen_held.take()).is_some_and(|root| front == Some(root.as_path())) {
             self.show_seen(true);
         }
         if let Some(layer) = self.layer_held.take() {

@@ -20548,5 +20548,12 @@
     "title": "A press made before a switch answers nothing in the workspace switched to",
     "test": "a_press_made_before_a_switch_answers_nothing_in_the_workspace_switched_to",
     "passes": true
+  },
+  {
+    "id": "quit-as-a-frame-is-written",
+    "milestone": 17,
+    "title": "A quit that waited while a frame was written ends without a panic",
+    "test": "a_quit_that_waited_as_a_frame_was_written_ends_quietly",
+    "passes": true
   }
 ]

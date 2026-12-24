@@ -3474,6 +3474,22 @@ mod tests {
         assert!(answers[1].try_recv().is_err());
     }
 
+    /// A quit that waited while a frame was written takes the last workspace away, and the
+    /// frame held is acknowledged after it: there's none left to have shown it, and Cellix ends
+    /// rather than panics (codex-review on 33769ec8a, 1).
+    #[test]
+    fn a_quit_that_waited_as_a_frame_was_written_ends_quietly() {
+        let (_dir, mut spaces) = embedded_spaces();
+        let mut backend = Glides::default();
+        let (_, shown) = frame(&mut spaces, &mut backend, SCROLL_PRESENT).unwrap();
+        spaces.hold(shown.expect("written"));
+        spaces.handle(Event::Key(cellix_input::KeyEvent::ctrl('q')));
+        assert!(spaces.quit && spaces.list.is_empty(), "the last one went");
+        spaces.acknowledge_held();
+        spaces.no_input_waiting();
+        assert!(spaces.quit);
+    }
+
     fn desktop_request(key: char) -> ct::Event {
         ct::Event::Key(CtKey::new(
             KeyCode::Char(key),

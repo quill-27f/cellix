@@ -9476,3 +9476,7 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - The look for input after a frame is written had no time given, and on Linux such a look reads nothing: a press that came during the write was found only after the new frame was acknowledged. It goes by `LOOK` now. Of the six looks there are, one more could go by zero: `wait_for_input`'s plain wait, with something due already. It takes `LOOK` at least. The others had time: its two for a woken window, the one between two events of a read, and the folder chooser's, a second long.
 - Known: `LOOK` is a tenth of a millisecond. A Linux machine that stops Cellix for longer than that just there still misses a key.
 - `a_press_in_a_split_read_takes_no_button_that_moved_there` adds what the last entry's first fix hadn't: the press inside a split read, in the terminal's own window.
+
+## 2026-12-25 · A quit that waited while a frame was written ends quietly (to-do #267, codex-review's 1 on 33769ec8a; claude-leads)
+
+- The acknowledgement held from that write goes after the quit is read, and asked the workspace in front whether it was still the one shown. With the last workspace gone there's none, and Cellix panicked once its work was kept. It looks for one now, and does nothing without it. A fault of the entry above, in no release.
