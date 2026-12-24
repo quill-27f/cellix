@@ -203,10 +203,10 @@ impl Window {
         let Some(diff) = replica.diff(id) else {
             return;
         };
-        self.review.view.changes = vec![Change {
-            path: PathBuf::from(&diff.head.path),
-            status: 'M',
-        }];
+        // A head that names no file is a Review with nothing to show, and draws as one.
+        let path = Some(PathBuf::from(&diff.head.path)).filter(|p| !p.as_os_str().is_empty());
+        let changes = path.map(|path| Change { path, status: 'M' });
+        self.review.view.changes = changes.into_iter().collect();
         self.review.view.selected = 0;
         self.review.view.page = Some(page_of(diff));
         self.review.place(replica);

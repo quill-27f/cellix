@@ -11,7 +11,7 @@ use cellix_render::CellMeasure;
 use cellix_wire::state::{Action, Change, Lines, Object, REVIEW_SINCE, SHELL, Watch};
 use cellix_wire::{Input, Mods, MouseKind};
 
-fn git(dir: &Path, args: &[&str]) {
+pub(super) fn git(dir: &Path, args: &[&str]) {
     let done = std::process::Command::new("git")
         .arg("-C")
         .arg(dir)
@@ -467,4 +467,50 @@ fn a_need_outside_what_a_watch_looks_at_is_passed_over() {
         })
         .collect();
     assert_eq!(rows, [Lines::new(100, 102)]);
+}
+
+/// A Review with nothing to show is a page that says so, with its tab and × (14): opened on
+/// a clean folder and as the last change goes, at any width. Closed, it never comes by itself
+/// over the person's work when something changes later; open, it shows what changed.
+#[test]
+fn a_review_with_nothing_to_show_says_so_and_stays_closed_once_closed() {
+    for width in [40, 88, 140] {
+        let (dir, mut core, new) = repo(40, 10);
+        let long = dir.path().join("long.txt");
+        git(dir.path(), &["checkout", "-q", "long.txt"]);
+        let mut client = StateClient::attach_at(&mut core, (width, 30), REVIEW_SINCE);
+        settle(&mut core, &mut [&mut client]);
+        ask_for_review(&mut client);
+        let empty = |client: &StateClient| {
+            let shown = text_of(&client.grid);
+            let tabs = shown.lines().next().unwrap_or_default().to_string();
+            assert!(client.state.window.review.id.is_some(), "no page: {shown}");
+            assert!(shown.contains("No changes to review"), "{width}: {shown}");
+            assert!(tabs.contains("Review") && tabs.contains('\u{d7}'), "{tabs}");
+        };
+        settle(&mut core, &mut [&mut client]);
+        empty(&client);
+        // Something changes while it's open: it shows it, and that nothing's left again.
+        std::fs::write(&long, &new).unwrap();
+        settle_until(&mut core, &mut [&mut client], |c| {
+            text_of(&c[0].grid).contains("row 000 changed")
+        });
+        git(dir.path(), &["checkout", "-q", "long.txt"]);
+        settle_until(&mut core, &mut [&mut client], |c| {
+            text_of(&c[0].grid).contains("No changes to review")
+        });
+        empty(&client);
+        client.key(Key::Esc, false);
+        settle(&mut core, &mut [&mut client]);
+        std::fs::write(&long, &new).unwrap();
+        let view = core.clients[0].view;
+        let end = Instant::now() + Duration::from_secs(4);
+        while Instant::now() < end {
+            settle(&mut core, &mut [&mut client]);
+            assert!(client.state.window.review.id.is_none(), "it came back");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let open = (core.app_mut()).with_view(view, |app| app.state_review());
+        assert!(open.is_none(), "it goes on being read");
+    }
 }

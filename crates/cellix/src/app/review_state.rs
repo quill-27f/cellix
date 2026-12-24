@@ -115,14 +115,26 @@ impl App {
     }
 
     /// The file this state window's Review shows, as its diff page's head and rows: a change
-    /// an agent proposes while one waits, else the workspace's. None where Review isn't open
-    /// in this window or shows no file.
+    /// an agent proposes while one waits, else the workspace's. One with nothing to show has a
+    /// head that names no file, so the window has a page that says so and can be closed. None
+    /// where Review isn't open in this window.
     pub(crate) fn state_review(&self) -> Option<(DiffHead, Vec<Row>)> {
         let own = self.view.state_review.as_ref()?;
         let review = (self.review.as_ref())
             .filter(|r| r.is_proposal())
             .unwrap_or(own);
-        let path = review.current_path()?.to_string_lossy().into_owned();
+        let Some(path) = review.current_path() else {
+            let nothing = DiffHead {
+                path: String::new(),
+                basis: Basis::Tree,
+                title: String::new(),
+                hunks: Vec::new(),
+                new_lines: 0,
+                drawn: 0,
+            };
+            return Some((nothing, Vec::new()));
+        };
+        let path = path.to_string_lossy().into_owned();
         let basis = if review.is_proposal() {
             Basis::Proposal
         } else {

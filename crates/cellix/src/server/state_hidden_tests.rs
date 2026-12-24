@@ -401,6 +401,36 @@ fn a_page_taken_away_hides_the_file_until_the_window_has_applied_it() {
     }
 }
 
+/// The same as the last change goes from under a Review: its page is still what the window
+/// shows, so the file stays hidden, before the window has heard and after, till it's closed.
+#[test]
+fn a_review_whose_last_change_goes_hides_the_file_till_its_closed() {
+    let (dir, mut core, mut client, id) = edited();
+    put_over(&mut core, &mut client, "Review");
+    super::state_review_tests::git(dir.path(), &["checkout", "-q", "long.txt"]);
+    let view = core.clients[0].view;
+    unread(&mut core, |core| {
+        let shown = (core.app_mut()).with_view(view, |app| app.state_review());
+        shown.is_none_or(|(head, _)| head.path.is_empty())
+    });
+    let text = buffer_text(&core, "long.txt");
+    send(&mut client, id, insert("early "));
+    for _ in 0..3 {
+        core.step(Instant::now());
+    }
+    assert_eq!(buffer_text(&core, "long.txt"), text, "before it heard");
+    settle(&mut core, &mut [&mut client]);
+    assert!(covered(&client), "an empty Review is still a page");
+    send(&mut client, id, insert("late "));
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(buffer_text(&core, "long.txt"), text, "after it heard");
+    client.key(Key::Esc, false);
+    client.typed("z");
+    settle(&mut core, &mut [&mut client]);
+    let now = buffer_text(&core, "long.txt");
+    assert!(now.starts_with("yzrow 000"), "{now:.20}");
+}
+
 /// A page closed and opened again before the server has drawn once (13): the window shows it,
 /// it closes, the file takes edits, and it opens again.
 #[test]

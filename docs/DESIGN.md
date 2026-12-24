@@ -6385,7 +6385,8 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   A window or a server before 1.47 has no Review on the state route; the rest works.
   A snapshot starts every page again, with no row, range or anchor kept, and a `Fill` names the
   snapshot it follows (`Fill.reset`): one from before is dropped.
-  A window holds one file's page, so its end words speak for that file only.
+  A window holds one file's page, so its end words speak for that file only. A Review with
+  nothing to show has a head that names no file, which draws as "No changes to review".
   Rows share the batch's byte budget with the documents' lines, a watch is sent nothing outside
   its ranges, and a side of a line over 64 KiB is cut after words that say its length.
 - What stays open after a press, a menu, a question or a prompt, names what it was opened on by

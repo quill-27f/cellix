@@ -1314,7 +1314,9 @@ impl<K: Copy> View<K> {
             .map(|p| p.to_string_lossy().into_owned())
         else {
             // Nothing changed here, but an agent's worktree has work: the list has it.
-            let said = if self.branches.is_empty() {
+            let said = if self.page.is_some() {
+                "No changes to review"
+            } else if self.branches.is_empty() {
                 "No changes"
             } else {
                 "No changes in the project · an agent's work is in the list"

@@ -20632,5 +20632,19 @@
     "title": "A state window's Discard is refused unless that window was asked about that file at that revision (#134)",
     "test": "a_discard_with_no_question_put_to_that_window_is_refused",
     "passes": true
+  },
+  {
+    "id": "review-state-window-empty",
+    "milestone": 17,
+    "title": "A state window's Review with nothing to show says so, and once closed never comes back by itself (#134)",
+    "test": "a_review_with_nothing_to_show_says_so_and_stays_closed_once_closed",
+    "passes": true
+  },
+  {
+    "id": "review-emptied-hides",
+    "milestone": 17,
+    "title": "A Review whose last change went hides the file till it's closed (#134)",
+    "test": "a_review_whose_last_change_goes_hides_the_file_till_its_closed",
+    "passes": true
   }
 ]
