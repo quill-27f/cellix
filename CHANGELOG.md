@@ -2,6 +2,26 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.41.0] - 2026-12-24
+
+Before you update:
+- **Programs already running keep the old way of taking a size until they end.** The fixes to sizes below reach a terminal or an agent started after the update.
+- **A proposed change can still be answered or lost out of sight.** While an agent waits for your answer to a change, opening Settings, a sidebar page or Compass, or pressing Esc, can put the change away: it can then only be rejected. Answer it while you see it. A fix is under way.
+
+### Added
+- **Helpers stand under the agent that started them, in its colour.** A lead has a colour of its own, cyan or orchid, on its row, on the lines its helpers hang from and at the start of each helper's tab, in the side pane and in the agents layout. It keeps the colour when Cellix restarts.
+- **Fold a lead's helpers away** with the arrow after its name. Folded, it says how many there are, and still says when one of them needs you.
+- **Put Under**, in an agent's menu, shows an agent under another. When a lead has ended, its helpers stay together under a quiet line, and Put Under moves them all at once. It changes only what's shown: who may read, stop or answer an agent stays as it was.
+
+### Changed
+- **What needs you says so the same way everywhere**: an agent's row, Compass and the notifications use the same words, shape and colour. A failure's red is stronger on the dark theme.
+
+### Fixed
+- **A new size always reaches a running terminal or agent.** After a zoom, a change of font or a resize, a program could keep its old size until you typed in it.
+- **`cellix attach` passes on its terminal's new size**, and typing no longer brings the old one back.
+- **Words stand in the middle of their boxes** in the agents layout, and in the line that says what an agent asks. Agents' names stand level with the time beside them.
+- **An idle agent's dot keeps clear of a tab's shortened name** in the agents layout.
+
 ## [0.40.1] - 2026-12-24
 
 Before you update:

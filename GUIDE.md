@@ -361,6 +361,13 @@ it needs you, fails or ends, and a helper ends with it. Helpers have no tabs: ea
 agent in the Agents list, and a click opens it live over the pane, with Open in Tab. Ctrl+click an
 agent's name in a terminal does the same.
 
+A lead, an agent with helpers, has a colour of its own: a bar before its row, the lines its
+helpers hang from, and a bar at the start of each helper's tab. The arrow after its name folds
+them away; folded, it says how many there are and whether one needs you. When a lead has ended,
+helpers that run on stand under a line that says who started them. **Put Under** in an agent's
+menu shows it under another agent, and on that line moves all of them. It changes only what's
+shown: who may read, stop or answer an agent stays as it was.
+
 Review with… in Review starts an agent on your changes as a reviewer. What it finds stands under
 the lines it's about, with Keep and Dismiss, and what you keep becomes your comment.
 

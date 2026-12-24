@@ -9377,3 +9377,9 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 
 - The line at the top of an asking agent's pane, "Codex is asking to run cargo publish", has its words and its dot in the middle of its wash: they stood 7 px under its top and 18 over its foot. The wash still starts under the tabs' line, as since 0.39.
 - In the side pane's list an agent's name stands on the line of the time at its row's end, and of the quieter words after it: it stood 2 px under them.
+
+## 2026-12-24 · 0.41.0: sizes that always arrive, and helpers under their lead (claude-1)
+
+- In it: a new size reaches a running program (#257, #259), helpers under their lead in its colour with folding and Put Under (#154, #250, #251), and words in the middle of their boxes.
+- Not in it: a waiting change put aside rather than lost (#267) and an unreadable session record kept (#265), which are for 0.41.1; the state route's Review (#134), for 0.42; Chrome's icons beside the address (#182), which wait for a look on a real screen.
+- Not tried: a live window older than wire 1.46 on this server, and attach over a real SSH connection.

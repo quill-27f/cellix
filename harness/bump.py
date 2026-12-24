@@ -34,7 +34,9 @@ if old == new:
 
 edit("Cargo.toml", lambda t: t.replace(f'version = "{old}"', f'version = "{new}"', 1))
 edit("desktop/Cargo.toml", lambda t: t.replace(f'version = "{old}"', f'version = "{new}"', 1))
-crates = sorted(os.listdir(os.path.join(root, "crates")))
+# crates/ also holds test_env.rs, which is no crate.
+crates = sorted(c for c in os.listdir(os.path.join(root, "crates"))
+                if os.path.exists(os.path.join(root, "crates", c, "Cargo.toml")))
 for crate in crates:
     manifest = f"crates/{crate}/Cargo.toml"
     with open(os.path.join(root, manifest)) as f:

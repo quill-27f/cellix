@@ -51,7 +51,8 @@ a question goes to the exact tab that asked, and in the terminal a request's row
 Allow is on the request's own card, where all of it shows. Each
 notification wears a pill that says what it wants: amber **APPROVE** or **ANSWER**, red **FAILED**,
 green **DONE**. Whatever needs you is amber and red means a failure only. Each agent has a row in the
-Agents list, named as other agents reach it, with its helpers under it, in the terminal and in Desktop.
+Agents list, named as other agents reach it, with its helpers under it in its own colour, in the terminal and in Desktop.
+The arrow after a lead's name folds its helpers away, and **Put Under** shows an agent under another.
 A press opens it wherever you are, and **Send to Background** lets it run on without a tab. The
 Agents list shows each agent's context and tokens, Cellix warns before a context compacts, and Blame
 and the Timeline name the agent that made a change.
@@ -94,7 +95,7 @@ running for the next one. Quitting the last window keeps your unsaved edits and 
 **Stop and Quit**, offered where agents run, ends the workspace. After an update, `cellix server restart` (or **Server: Restart Workspace
 Server** in the palette) moves a folder to the new Cellix and keeps its agents and unsaved edits;
 `cellix server ls` shows what runs on the machine, and a hung server is replaced once you confirm.
-The state route, where a window draws from the workspace's data, is opt-in in 0.40 with
+The state route, where a window draws from the workspace's data, is opt-in in 0.41 with
 `CELLIX_STATE=on`.
 
 Use **Ctrl+Shift+P** to find commands. In supported graphical terminals,
