@@ -6374,6 +6374,8 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   toggles and answers no proposal, and Esc, its tab's ×, Ctrl+W or opening a file from the tree
   closes it there alone. Leaving a proposal is to be an act of its own that names the proposal.
   A window or a server before 1.47 has no Review on the state route; the rest works.
+  A snapshot starts every page again, with no row, range or anchor kept, and a `Fill` names the
+  snapshot it follows (`Fill.reset`): one from before is dropped.
 - What stays open after a press, a menu, a question or a prompt, names what it was opened on by
   what it is, never by its place in a list that can change meanwhile (frame route, #134): a
   file's tab by its editor (`menu::TabOf`), a side pane's tab by its session's number

@@ -542,6 +542,9 @@ pub struct Replica {
     programs: HashMap<ObjectId, Prog>,
     /// The diff pages this window was offered or watches (#134).
     diffs: HashMap<ObjectId, Diff>,
+    /// The batch of the last snapshot, which rows of a page name: any made before it are
+    /// passed over (`Fill::reset`).
+    reset: u64,
     /// The newest watch generation of each object, kept past letting it go so a late answer
     /// to an older watch is still known as one.
     generations: HashMap<ObjectId, u32>,
@@ -559,6 +562,8 @@ pub struct Replica {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Applied {
     pub seq: u64,
+    /// It was a snapshot: every page in it starts again.
+    pub snapshot: bool,
     pub shell: bool,
     pub docs: Vec<ObjectId>,
     /// Folders that came or changed (1.16).
@@ -834,6 +839,7 @@ impl Replica {
         self.unreadable = 0;
         let mut applied = Applied {
             seq: snapshot.seq,
+            snapshot: true,
             ..Applied::default()
         };
         if let Some(shell) = shell {
@@ -895,6 +901,7 @@ impl Replica {
             }
         }
         self.seq = snapshot.seq;
+        self.reset = snapshot.seq;
         self.through = self.through.max(snapshot.through);
         Ok(applied)
     }
@@ -1164,7 +1171,13 @@ impl Replica {
                 | Change::DiffRows(_)
                 | Change::DiffEdits(_)
                 | Change::DiffColours { .. }) => {
-                    pages::change(&mut diff_work, &self.diffs, change, &mut applied)?;
+                    pages::change(
+                        &mut diff_work,
+                        &self.diffs,
+                        self.reset,
+                        change,
+                        &mut applied,
+                    )?;
                 }
                 Change::Unknown(_) => {
                     // The snapshot asked for is the repair: unreadable too, and it gives up.

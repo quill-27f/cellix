@@ -50,12 +50,14 @@ fn line(n: usize) -> Row {
     }
 }
 
-/// Rows `from..to` at `revision`, row `n`'s identity `n + 100 * revision`.
+/// Rows `from..to` at `revision`, row `n`'s identity `n + 100 * revision`, made after the
+/// snapshot at batch 1 that `offered` starts from.
 fn rows(revision: u64, generation: u32, from: u32, to: u32) -> Change {
     Change::DiffRows(Fill {
         id: PAGE,
         revision,
         generation,
+        reset: 1,
         first: from,
         rows: (from..to)
             .map(|n| (u64::from(n) + 100 * revision, line(n as usize + 1)))
@@ -263,4 +265,55 @@ fn a_snapshot_restarts_the_page_and_an_older_fill_after_it_lands_nowhere() {
         "nothing of revision 1"
     );
     assert_eq!(replica.diff(PAGE).unwrap().rows.generation(), newest);
+}
+
+/// A snapshot is a reset, whatever its pages are called (codex-review on #134's first slice,
+/// 3): one that sends the page again under the same identity and revision starts it empty,
+/// with none of the rows, the watch's ranges or the scroll's anchor from before, and a fill
+/// made before it never lands on it, though every number it names is right.
+#[test]
+fn a_fill_from_before_a_snapshot_never_lands_though_the_page_is_named_the_same() {
+    let mut replica = offered(3);
+    let generation = replica
+        .watch_diff(PAGE, vec![Lines::new(0, 3)])
+        .unwrap()
+        .generation;
+    let before = rows(1, generation, 0, 3);
+    replica.delta(delta(2, vec![before.clone()])).unwrap();
+    replica.diff_mut(PAGE).unwrap().rows.anchor(102, 2);
+    let mut fresh = Fill {
+        id: PAGE,
+        revision: 1,
+        generation,
+        reset: 5,
+        first: 0,
+        rows: vec![(500, line(77))],
+    };
+    let applied = replica
+        .snapshot(Snapshot {
+            epoch: 4,
+            seq: 5,
+            objects: vec![
+                Object::Shell(Shell::default()),
+                Object::Diff {
+                    head: head(1, 3),
+                    fills: vec![fresh.clone()],
+                },
+            ],
+            through: 0,
+        })
+        .unwrap();
+    assert_eq!(applied.pages, [PAGE]);
+    let now = [Some("line 77".into()), None, None];
+    assert_eq!(shown(&replica), now);
+    assert_eq!(replica.diff(PAGE).unwrap().rows.anchor_index(), None);
+    replica.delta(delta(5, vec![before])).unwrap();
+    assert_eq!(shown(&replica), now, "rows from before the snapshot");
+    // One made after it, for the watch the server still answers, does.
+    fresh.first = 1;
+    fresh.rows = vec![(501, line(78))];
+    replica
+        .delta(delta(6, vec![Change::DiffRows(fresh)]))
+        .unwrap();
+    assert_eq!(shown(&replica)[1], Some("line 78".into()));
 }

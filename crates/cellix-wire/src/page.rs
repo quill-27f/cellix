@@ -34,8 +34,16 @@ pub struct Fill<R> {
     pub id: ObjectId,
     pub revision: u64,
     pub generation: u32,
+    /// The batch of the last snapshot sent before it, which started every page again: rows
+    /// made before that snapshot never land on what it sent, whatever they're numbered.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub reset: u64,
     pub first: u32,
     pub rows: Vec<(RowId, R)>,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 impl<R> Fill<R> {

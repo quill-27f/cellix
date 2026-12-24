@@ -568,7 +568,7 @@ impl Link {
         objects.extend(self.programs.objects(app, &mut budget));
         objects.extend(self.compass.object(app, Instant::now()));
         objects.extend(self.settings.object(app));
-        objects.extend(self.review.object(app));
+        objects.extend(self.review.object(app, self.seq + 1));
         self.seq += 1;
         self.note_pages(true);
         // A snapshot starts the count again: nothing sent before it is waited for.

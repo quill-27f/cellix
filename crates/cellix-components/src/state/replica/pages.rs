@@ -79,8 +79,9 @@ impl Replica {
         self.unwatch(id)
     }
 
-    /// A diff page as a snapshot sends it, in place of what was held of it: the watch it
-    /// answers and the anchor stay, and its fills are taken as a delta's would be.
+    /// A diff page as a snapshot sends it. A snapshot is a reset: the page starts empty,
+    /// with nothing of what was held under its identity, no rows, ranges or anchor, but for
+    /// the count of its watches, which the server still answers.
     pub(super) fn snapshot_diff(
         &self,
         head: Head,
@@ -88,17 +89,10 @@ impl Replica {
     ) -> Result<(ObjectId, Diff), Problem> {
         let id = head.id;
         let bad = |why: String| Problem::Resync { ids: vec![id], why };
-        let mut diff = match self.diffs.get(&id) {
-            Some(held) => Diff {
-                head: head.of.clone(),
-                rows: held.rows.clone(),
-                colours: HashMap::new(),
-            },
-            None => Diff::new(head.of.clone()),
-        };
+        let mut diff = Diff::new(head.of.clone());
         let sent = fills.iter().map(|f| f.generation).max().unwrap_or(0);
         let generation = self.generations.get(&id).copied().unwrap_or(sent);
-        diff.rows.restart(head.revision, head.rows, generation);
+        diff.rows = Rows::started(head.revision, head.rows, generation);
         for fill in fills {
             if fill.id != id {
                 return Err(bad("rows of another page in its snapshot".into()));
@@ -110,11 +104,12 @@ impl Replica {
 }
 
 /// A diff page's change, taken into the batch's working copies: `work` holds each page this
-/// batch changed, copied from `held` once. A head for a page not held offers it; anything else
+/// batch changed, copied from `held` once, and `reset` the snapshot held. A head for a page not held offers it; anything else
 /// for one not held is passed over, let go of since.
 pub(super) fn change(
     work: &mut HashMap<ObjectId, Diff>,
     held: &HashMap<ObjectId, Diff>,
+    reset: u64,
     change: Change,
     applied: &mut Applied,
 ) -> Result<(), Problem> {
@@ -140,6 +135,8 @@ pub(super) fn change(
             diff.head = head.of;
             diff.rows.head(head.revision, head.rows)
         }
+        // Made before the snapshot this replica started from: it's of another page.
+        Change::DiffRows(fill) if fill.reset != reset => Took::Passed,
         Change::DiffRows(fill) => diff.rows.fill(fill).map_err(bad)?,
         Change::DiffEdits(edits) => {
             let edits = *edits;

@@ -20520,5 +20520,12 @@
     "title": "Another window's Settings, Compass or Review keeps nothing from a file this state window draws (#134)",
     "test": "another_windows_page_keeps_nothing_from_a_file_this_one_draws",
     "passes": true
+  },
+  {
+    "id": "review-state-window-reset",
+    "milestone": 17,
+    "title": "Rows made before a snapshot never land on the page it sends, though it's named the same (#134)",
+    "test": "a_fill_from_before_a_snapshot_never_lands_though_the_page_is_named_the_same",
+    "passes": true
   }
 ]

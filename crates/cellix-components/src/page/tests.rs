@@ -13,6 +13,7 @@ fn fill(
         id: 40,
         revision,
         generation,
+        reset: 0,
         first,
         rows: rows.to_vec(),
     }

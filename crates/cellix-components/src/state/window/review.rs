@@ -171,6 +171,12 @@ impl Window {
                 ..ReviewPart::default()
             };
         }
+        if applied.snapshot {
+            // A page it sends again starts again, whatever it's called: nothing asked for or
+            // stood on before holds. The scroll keeps its line till the person moves it.
+            self.review.asked.clear();
+            self.review.anchor = None;
+        }
         for id in &applied.pages {
             let shown = [self.review.id, self.review.closed].contains(&Some(*id));
             if !shown && replica.diff(*id).is_some() {

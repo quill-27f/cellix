@@ -98,14 +98,15 @@ impl<R: Clone> Rows<R> {
         }
     }
 
-    /// The page as a snapshot sends it: its head at `revision`, nothing held, and `generation`
-    /// the newest watch sent. What the watch looks at and the anchor stay.
-    pub fn restart(&mut self, revision: u64, rows: u32, generation: u32) {
-        self.revision = revision;
-        self.len = rows;
-        self.held.clear();
-        self.coming.clear();
-        self.generation = generation;
+    /// The page as a snapshot sends it: its head at `revision`, nothing held or looked at,
+    /// and `generation` the newest watch sent.
+    pub fn started(revision: u64, rows: u32, generation: u32) -> Self {
+        Self {
+            revision,
+            len: rows,
+            generation,
+            ..Self::default()
+        }
     }
 
     /// The rows of `ranges` not held: what a watch of them asks for. With no head, all of

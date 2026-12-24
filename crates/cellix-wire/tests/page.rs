@@ -75,6 +75,7 @@ fn round<T: Serialize + serde::de::DeserializeOwned>(msg: &T) -> T {
 #[test]
 fn a_diff_pages_head_rows_edits_and_colours_read_back_as_written() {
     let fill = Fill {
+        reset: 9,
         id: PAGE,
         revision: 2,
         generation: 3,
@@ -152,6 +153,7 @@ enum Older {
 fn a_peer_without_pages_reads_them_as_unknown_and_the_rest_of_the_batch_stands() {
     let changes = vec![
         Change::DiffRows(Fill {
+            reset: 9,
             id: PAGE,
             revision: 1,
             generation: 1,

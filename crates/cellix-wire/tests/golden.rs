@@ -1485,6 +1485,7 @@ fn golden_review() -> Vec<Either> {
             21,
             9,
             Change::DiffRows(Fill {
+                reset: 0,
                 id: PAGE,
                 revision: 1,
                 generation: 1,

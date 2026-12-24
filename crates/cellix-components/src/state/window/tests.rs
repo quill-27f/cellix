@@ -9,6 +9,7 @@ use super::*;
 use cellix_render::{CellMeasure, RegionKind, region};
 
 mod hidden;
+mod review;
 
 const A: ObjectId = 7;
 const B: ObjectId = 8;

@@ -36,6 +36,8 @@ struct Sent {
     generation: u32,
     ranges: Vec<Lines>,
     need: Vec<Lines>,
+    /// The batch of the window's last snapshot, which its rows name (`Fill::reset`).
+    reset: u64,
 }
 
 impl Sent {
@@ -65,6 +67,7 @@ impl Sent {
                     id: self.id,
                     revision: self.revision,
                     generation: self.generation,
+                    reset: self.reset,
                     first: start,
                     rows: self.rows[start as usize..stop as usize].to_vec(),
                 });
@@ -83,11 +86,16 @@ impl Sent {
 pub(crate) struct ReviewLink {
     on: bool,
     sent: Option<Sent>,
+    /// The batch of the window's last snapshot: a page starts again with each.
+    reset: u64,
 }
 
 impl ReviewLink {
     pub fn new(on: bool) -> Self {
-        Self { on, sent: None }
+        Self {
+            on,
+            ..Self::default()
+        }
     }
 
     pub fn on(&self) -> bool {
@@ -105,14 +113,17 @@ impl ReviewLink {
     }
 
     /// The page and the rows the window watches, for a snapshot, which starts the window again
-    /// at its head: the page as it stands now, the window's watch kept.
-    pub fn object(&mut self, app: &App) -> Option<Object> {
+    /// at its head: the page as it stands now, the window's watch kept. `batch` is the
+    /// snapshot's, which rows sent from here on name.
+    pub fn object(&mut self, app: &App, batch: u64) -> Option<Object> {
+        self.reset = batch;
         if !self.on {
             return None;
         }
         // Whatever changed is in the head and rows the snapshot sends.
         let _ = self.changes(app);
         let sent = self.sent.as_mut()?;
+        sent.reset = batch;
         sent.need.clear();
         let mut budget = ROWS_MOST;
         let (fills, left) = sent.fills(&sent.ranges.clone(), &mut budget);
@@ -194,6 +205,7 @@ impl ReviewLink {
                         generation: 0,
                         ranges: Vec::new(),
                         need: Vec::new(),
+                        reset: self.reset,
                     });
                     out.push(Change::DiffHead(Box::new(new.head())));
                 }
