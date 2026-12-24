@@ -1540,12 +1540,14 @@ impl Held {
             .unwrap_or_default()
     }
 
-    pub fn resize(&self, size: (u16, u16), pixels: (u16, u16)) {
+    /// Asks for a size for the program. Says whether that was queued: it isn't while too much
+    /// waits to be sent, as a huge paste to a host that isn't reading.
+    pub fn resize(&self, size: (u16, u16), pixels: (u16, u16)) -> bool {
         let mut payload = Vec::with_capacity(8);
         for number in [size.0, size.1, pixels.0, pixels.1] {
             payload.extend(number.to_be_bytes());
         }
-        let _ = send_frame(&mut self.out.clone(), RESIZE, &payload);
+        send_frame(&mut self.out.clone(), RESIZE, &payload).is_ok()
     }
 
     /// Leaves it running, as a window closing does: the connection ends for every copy of it.

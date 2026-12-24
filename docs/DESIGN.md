@@ -3122,7 +3122,9 @@ Each program in the side pane runs under a small host of its own: Cellix re-run 
 `cellix session-host`, which owns the PTY and a Unix socket and keeps recent output, in memory
 and in a log beside the socket. So Cellix can quit, or an SSH connection drop, and the next Cellix
 in that folder finds it with what it printed. With several windows on one program, whoever types
-last sizes it; a connection that has asked for no size, as a look at whether the host answers,
+last sizes it, though its own later resize waits for its next input: the host can't tell a
+person's keys from what a window sends by itself, as a focus report or a terminal's reply, so it
+doesn't keep who typed last. A connection that has asked for no size, as a look at whether the host answers,
 isn't counted, and a window left alone with it gives it its size at once. Quitting offers Keep Running. A dropped connection
 keeps everything, since nobody can be asked. Closing or quitting a window lets its workspace go
 on, asking nothing (#107): its server keeps the unsaved edits, writes them with their undo

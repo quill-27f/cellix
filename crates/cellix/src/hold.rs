@@ -1016,7 +1016,7 @@ mod host {
             match *self {}
         }
 
-        pub fn resize(&self, _size: (u16, u16), _pixels: (u16, u16)) {
+        pub fn resize(&self, _size: (u16, u16), _pixels: (u16, u16)) -> bool {
             match *self {}
         }
 

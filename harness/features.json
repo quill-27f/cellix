@@ -20121,5 +20121,26 @@
     "title": "cellix attach gives the program its terminal's size as it changes, and typing keeps it (#259)",
     "test": "an_attached_terminals_new_size_reaches_the_program_and_typing_keeps_it",
     "passes": true
+  },
+  {
+    "id": "hold-size-turned-watching",
+    "milestone": 17,
+    "title": "A window that turns to watching leaves a held program the other window's size",
+    "test": "a_window_that_turns_to_watching_leaves_the_program_the_others_size",
+    "passes": true
+  },
+  {
+    "id": "hold-size-killed",
+    "milestone": 17,
+    "title": "A window that is killed leaves a held program the other window's size",
+    "test": "a_window_that_is_killed_leaves_the_program_the_others_size",
+    "passes": true
+  },
+  {
+    "id": "attach-size-asked-again",
+    "milestone": 17,
+    "title": "cellix attach asks again for a size its queue had no room for",
+    "test": "a_size_the_queue_had_no_room_for_is_asked_for_again",
+    "passes": true
   }
 ]

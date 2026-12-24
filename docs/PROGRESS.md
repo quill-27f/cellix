@@ -9324,3 +9324,10 @@ Unproven: no test looks at the card's fill (the pictures did); Linux; the tour (
 - `cellix attach`, which a tab on another machine runs over SSH, typed on one connection to the program's host and sent later sizes on a second. The host took them for two windows and held the second's size back, so the program stayed at the size the terminal had when it was attached, and typing gave it that size again. It all goes on one connection now.
 - Test: `an_attached_terminals_new_size_reaches_the_program_and_typing_keeps_it` runs the real `cellix attach` in a terminal, resizes it, then types. Red before: the program never heard of the new size.
 - Unverified: over a real SSH connection. Targeted tests only; claude-1 verifies the batch.
+
+## 2026-12-24: Whose size a shared program has once a window goes (claude-zoom)
+
+- Two tests codex-review asked for over b01af15e7, which passed with no change to the host: a window that turns to watching, and one killed with SIGKILL, each leave the program the other window's size.
+- A limit older than this, in DESIGN now and not fixed: with two windows both asking for a size, the last typist's own resize waits for its next input. Keeping who typed last was tried and taken out after codex-review's reading. All input looks the same to the host, so a focus report, a terminal's reply or an agent's message would have made a window nobody typed in the owner of every later size. A right fix needs a person's input marked on its way to the host, with older hosts still served; `cellix attach` passes on one stream of both and couldn't mark it.
+- `cellix attach` took a size for sent even when the queue to the host was full, as with a huge paste the host isn't reading, and never sent it again (codex-review). `Held::resize` says whether it was queued, and attach asks again until it is. Test: `a_size_the_queue_had_no_room_for_is_asked_for_again`, on a full queue. A window's own resize (`dock.rs`) still doesn't look.
+- Targeted tests only; claude-1 verifies the batch.

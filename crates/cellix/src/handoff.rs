@@ -1328,26 +1328,17 @@ pub fn attach(socket: &Path) -> i32 {
     {
         return 1;
     }
-    let size = terminal_size();
-    if let Some((size, pixels)) = size {
-        held.resize(size, pixels);
-    }
+    let mut last = None;
+    pass_size(&held, terminal_size(), &mut last);
     let Ok(mut keys) = held.keys() else {
         return 1;
     };
     // A new size reaches the program as the terminal changes, on the connection that types: the
     // host takes two for two windows, and held one's size back for the other's (#259).
     std::thread::spawn(move || {
-        let mut last = size;
         loop {
             std::thread::sleep(std::time::Duration::from_millis(200));
-            let now = terminal_size();
-            if now != last
-                && let Some((size, pixels)) = now
-            {
-                held.resize(size, pixels);
-            }
-            last = now;
+            pass_size(&held, terminal_size(), &mut last);
         }
     });
     std::thread::spawn(move || {
@@ -1365,9 +1356,25 @@ pub fn attach(socket: &Path) -> i32 {
     code
 }
 
+/// A terminal's size in cells, then in pixels.
+#[cfg(unix)]
+type TerminalSize = ((u16, u16), (u16, u16));
+
+/// Asks `held` for the size the terminal has `now`, unless that's the `last` it was asked for:
+/// one that couldn't be queued isn't, so the next look asks again.
+#[cfg(unix)]
+fn pass_size(held: &crate::hold::Held, now: Option<TerminalSize>, last: &mut Option<TerminalSize>) {
+    if now != *last
+        && let Some((size, pixels)) = now
+        && held.resize(size, pixels)
+    {
+        *last = now;
+    }
+}
+
 /// The terminal's size, in cells and pixels, as the system has it.
 #[cfg(unix)]
-fn terminal_size() -> Option<((u16, u16), (u16, u16))> {
+fn terminal_size() -> Option<TerminalSize> {
     // SAFETY: an all-zero winsize is a valid value of it, and TIOCGWINSZ writes only into it.
     let mut size: libc::winsize = unsafe { std::mem::zeroed() };
     let got = unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut size) };
@@ -1499,6 +1506,39 @@ pub fn plan_author(root: &Path) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    /// A size asked for while too much waits to be sent is asked for again once there's room.
+    #[test]
+    #[cfg(unix)]
+    fn a_size_the_queue_had_no_room_for_is_asked_for_again() {
+        use std::io::{Read, Write};
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("1-1.sock");
+        let host = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let held = crate::hold::Held::connect_as(&socket, None).unwrap();
+        let (mut host, _) = host.accept().unwrap();
+        // Nothing reads yet, so a paste of all the queue holds stays in it.
+        let paste = vec![b'x'; crate::outbox::MOST - 5];
+        held.keys().unwrap().write_all(&paste).unwrap();
+        let now = Some(((90, 20), (900, 400)));
+        let mut last = None;
+        super::pass_size(&held, now, &mut last);
+        assert_eq!(last, None, "it was taken for sent");
+        let mut read = vec![0; paste.len() + 5];
+        host.read_exact(&mut read).unwrap();
+        // Read by the host, it leaves the queue a moment later.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while last.is_none() {
+            assert!(std::time::Instant::now() < deadline, "never sent");
+            super::pass_size(&held, now, &mut last);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        super::pass_size(&held, now, &mut last);
+        drop(held);
+        let mut rest = [0; 13];
+        host.read_exact(&mut rest).unwrap();
+        assert_eq!(rest, [b'r', 0, 0, 0, 8, 0, 90, 0, 20, 3, 132, 1, 144]);
+    }
+
     /// A start whose host failed once its program may have run says so, as its own: the side
     /// that sent it then never takes it as refused (Codex's 68ef337a review, 3), nor an answer
     /// that doesn't say for sure that nothing started (Codex's 0efc280e review, 6).

@@ -728,6 +728,51 @@ for line in sys.stdin:
     child.wait().unwrap();
 }
 
+/// A window whose size the program had, and which only watches from then on, leaves the other's.
+#[test]
+fn a_window_that_turns_to_watching_leaves_the_program_the_others_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("held");
+    let held = start(&folder, &job("Watching", SAYS_SIZE, dir.path()));
+    let _ends = Ends(held.stopper());
+    let (seen, _) = attach(&held);
+    read_until(&seen, "ready");
+    held.resize((100, 30), (1000, 600));
+    read_until(&seen, "30 100");
+
+    let other = Held::connect(&held.socket).unwrap();
+    other.resize((80, 24), (800, 480));
+    other.keys().unwrap().write_all(b"x").unwrap();
+    read_until(&seen, "24 80");
+    other.watch().unwrap();
+    read_until(&seen, "30 100");
+}
+
+/// So does one that ends with no word, as a killed Cellix does.
+#[test]
+fn a_window_that_is_killed_leaves_the_program_the_others_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("held");
+    let held = start(&folder, &job("Killed", SAYS_SIZE, dir.path()));
+    let _ends = Ends(held.stopper());
+    let (seen, _) = attach(&held);
+    read_until(&seen, "ready");
+    held.resize((100, 30), (1000, 600));
+    read_until(&seen, "30 100");
+
+    let (mut child, terminal, shown) = attached(&held.socket, (80, 24));
+    read_until(&shown, "30 100");
+    // The size it asks for goes before what it types.
+    let mut keys = terminal.take_writer().unwrap();
+    keys.write_all(b"x").unwrap();
+    read_until(&seen, "24 80");
+    let pid = child.process_id().unwrap() as i32;
+    // SAFETY: the test's own child, not yet waited for.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
+    read_until(&seen, "30 100");
+    child.wait().unwrap();
+}
+
 /// A program that asked to hear of focus (DECSET 1004), as Claude Code does as it starts, is
 /// still known to have asked by a Cellix that joins after the asking has gone from what the
 /// host keeps: it's asked again ahead of what's kept, so that Cellix tells the program where the
