@@ -20814,5 +20814,12 @@
     "title": "A state window opens nothing only frames can draw, and says so (#134)",
     "test": "a_state_window_opens_nothing_only_frames_can_draw",
     "passes": true
+  },
+  {
+    "id": "offer-waits-for-the-machine",
+    "milestone": 17,
+    "title": "Desktop offers its newer Cellix once it has said where the workspace is (#134)",
+    "test": "the_offer_waits_while_the_server_restarts_and_while_the_link_is_stale",
+    "passes": true
   }
 ]
