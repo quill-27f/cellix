@@ -4540,6 +4540,13 @@ impl Dock {
         under.map(|tab| tab.x)
     }
 
+    /// The place among the sessions of the one whose tab is under `x`: none over a view's tab.
+    pub fn session_at(&self, area: Rect, x: u16) -> Option<usize> {
+        let mut tabs = self.tabs(area).into_iter();
+        let index = tabs.position(|(start, end)| x >= start && x < end)?;
+        (index < self.sessions.len()).then_some(index)
+    }
+
     /// The number of the tab under `x`, counting from 1 as Ctrl+number does.
     pub fn tab_number_at(&self, area: Rect, x: u16) -> Option<usize> {
         let tabs = self.tab_rects(area);
@@ -5150,6 +5157,15 @@ impl Dock {
             };
             let mark = face.icon.map(marked);
             let cut = cuts[index];
+            // A helper's tab starts with its lead's colour, as in the agents layout.
+            let slot = (index.checked_sub(views.len()))
+                .and_then(|at| crate::team_core::lead_over(&self.sessions, at));
+            let bar = |grid: &mut Grid| {
+                if let Some(slot) = slot {
+                    let at = (f32::from(tab.x) + 0.3, tab.x);
+                    crate::agents::lead_bar(grid, at, area.y, slot, (measure, theme), style);
+                }
+            };
             // Two tabs behind the one in front, side by side, have a hairline between them, so
             // the state at the end of one is never read as the next one's, and the room a tab
             // keeps for its × reads as its own: whole, an unselected tab's 54 px after its
@@ -5189,6 +5205,7 @@ impl Dock {
                 }
                 before = Some((tab.right(), ink.filter(|_| quiet).map(|ink| ink.1)));
                 last_ink = ink.map(|ink| ink.1);
+                bar(grid);
                 describe(grid);
                 continue;
             }
@@ -5196,6 +5213,7 @@ impl Dock {
             if on && tab.w > CLOSE_WIDTH + 1 {
                 front_tab(grid, tab, theme, measure.in_cells());
             }
+            bar(grid);
             let parts = self.parts(face, tab, (hugs, fit == Fit::Front), measure);
             if let Some(mark) = mark {
                 tab_icon(grid, mark, parts.icon, area.y, style);

@@ -1251,6 +1251,7 @@ impl Core {
                     | WireCommand::ElementComment { .. }
                     | WireCommand::BrowserTaken(true)
                     | WireCommand::LookAtAgent(_)
+                    | WireCommand::FoldAgent(_)
                     | WireCommand::ReviveAll
                     | WireCommand::OpenProjectCompass(_)
                     | WireCommand::ScheduleBrief { .. }
@@ -1728,6 +1729,9 @@ impl Core {
             WireCommand::Say(text) => self.app.with_view(view, |app| app.say(text)),
             WireCommand::LookAtAgent(session) | WireCommand::ShowAgent { session, .. } => {
                 self.app.with_view(view, |app| app.look_at_agent(&session))
+            }
+            WireCommand::FoldAgent(session) => {
+                self.app.with_view(view, |app| app.fold_agent(&session))
             }
             WireCommand::Attend(key) => self.app.with_view(view, |app| app.attend(&key)),
             // A window before 1.34 names what it lets go of by key alone, which can't say which
@@ -2410,6 +2414,18 @@ fn for_answers(summary: &mut cellix_wire::Summary, answers: bool) {
 fn for_peer(summary: &mut Summary, minor: u16) {
     for item in &mut summary.inbox {
         item.kind = item.kind.for_minor(minor);
+    }
+    // The line over an ended lead's helpers would be one more agent there: they stand on their
+    // own, as they did (#250).
+    if minor < cellix_wire::LEADS_SINCE {
+        let lines: Vec<String> = (summary.agents.iter())
+            .filter(|row| row.heading)
+            .map(|row| row.session.clone())
+            .collect();
+        summary.agents.retain(|row| !row.heading);
+        for row in &mut summary.agents {
+            row.parent = row.parent.take().filter(|over| !lines.contains(over));
+        }
     }
 }
 

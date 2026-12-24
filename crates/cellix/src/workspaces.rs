@@ -213,6 +213,9 @@ pub struct Workspaces {
     /// This window's draws, and the layer's rows as each showed them: a press on a row acts on
     /// the row the person saw there (`crate::rows_shown`, claude-5 for 0.39.2).
     layer_draws: std::cell::RefCell<crate::rows_shown::Draws>,
+    /// Where each lead's chevron was last drawn in the agents layout's list, with its
+    /// workspace's place and its row's id.
+    folds: std::cell::RefCell<Vec<(Rect, usize, String)>>,
     layer_rows: std::cell::RefCell<crate::rows_shown::RowsShown<crate::above::Line>>,
     /// Each Allow and Deny the layer last drew.
     answer_drawn: std::cell::RefCell<Vec<AnswerButton>>,
@@ -240,7 +243,33 @@ enum LayoutRow {
     Agents,
     Group(usize),
     /// An agent of a workspace, and how deep it stands: a helper one under its agent.
-    Agent(usize, Box<crate::agents::Row>, u8),
+    Agent(usize, Box<crate::agents::Row>, RailLine),
+}
+
+/// How an agent's row stands in the agents layout's list: the lines it hangs from, step by
+/// step and whether each goes on (`agents::threads`), and how many a folded lead has under it.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RailLine {
+    pub goes: Vec<bool>,
+    pub folded: Option<usize>,
+}
+
+impl RailLine {
+    /// The rows of a list `rail` columns wide, in its order, each as it's shown.
+    pub(crate) fn of(rows: &[crate::agents::Row], rail: u16) -> Vec<(crate::agents::Row, Self)> {
+        use crate::agents::{all_under, as_shown, ordered, steps_in, threads};
+        let order = ordered(rows);
+        let steps: Vec<u8> = (order.iter())
+            .map(|(_, depth)| steps_in(*depth, rail))
+            .collect();
+        (order.iter().enumerate())
+            .map(|(at, (row, _))| {
+                let folded = (row.family.folded == Some(true)).then(|| all_under(row, rows).len());
+                let goes = threads(&steps, at);
+                (as_shown(row, rows), Self { goes, folded })
+            })
+            .collect()
+    }
 }
 
 impl LayoutRow {
@@ -287,6 +316,7 @@ impl Workspaces {
             agents_look: Instant::now(),
             layer: None,
             layer_draws: std::cell::RefCell::default(),
+            folds: std::cell::RefCell::default(),
             layer_rows: std::cell::RefCell::default(),
             answer_drawn: std::cell::RefCell::default(),
             answer_note: None,
@@ -768,6 +798,15 @@ impl Workspaces {
             if !self.space().desktop() && m.y == 0 && m.x >= self.space().agents_rail() - 5 {
                 self.space_mut().run(Command::OpenWorkspace);
                 self.settle();
+            } else if let Some((index, id)) = {
+                let folds = self.folds.borrow();
+                let on = folds.iter().find(|(cells, ..)| cells.contains(m.x, m.y));
+                on.map(|(_, index, id)| (*index, id.clone()))
+            } {
+                // A lead's chevron folds its helpers away, whichever workspace is in front.
+                if let Some(entry) = self.list.get_mut(index) {
+                    entry.space.fold_agent(&id);
+                }
             } else if let Some((index, agent)) = self
                 .visible_layout_rows()
                 .get(m.y as usize)
@@ -1456,9 +1495,9 @@ impl Workspaces {
             rows.push(LayoutRow::Group(i));
             // By what needs the person, each agent's helpers right under it: sorted on their
             // own, they stood apart from the agent that started them (to-do #128).
-            let ordered = crate::agents::ordered(&agents);
-            let ordered = (ordered.into_iter()).map(|(a, depth)| (Box::new(a.clone()), depth));
-            rows.extend(ordered.map(|(a, depth)| LayoutRow::Agent(i, a, depth)));
+            let rail = self.space().agents_rail();
+            let listed = RailLine::of(&agents, rail).into_iter();
+            rows.extend(listed.map(|(a, line)| LayoutRow::Agent(i, Box::new(a), line)));
         }
         rows
     }
@@ -1476,14 +1515,13 @@ impl Workspaces {
             }
             _ => false,
         };
-        if let LayoutRow::Agent(_, a, depth) = row {
-            paint_rail_agent(
-                grid,
-                (y, rail),
-                (a, *depth, active),
-                theme,
-                measure.as_ref(),
-            );
+        if let LayoutRow::Agent(i, a, line) = row {
+            let look = (theme, measure.as_ref());
+            let shown = (a.as_ref(), line.goes.as_slice(), active);
+            let fold = paint_rail_agent(grid, (y, rail), shown, line.folded, look.0, look.1);
+            if let Some(cells) = fold {
+                self.folds.borrow_mut().push((cells, *i, a.session.clone()));
+            }
             return;
         }
         let mut base = theme.activity;
@@ -1652,6 +1690,7 @@ impl Workspaces {
             grid.with_cells(self.measure().in_cells(), |grid| self.draw_layer(grid));
         } else {
             self.space().draw(grid);
+            self.folds.borrow_mut().clear();
             if self.space().agents_layout() {
                 for (y, row) in self
                     .visible_layout_rows()
@@ -2372,10 +2411,11 @@ impl Workspaces {
 pub(crate) fn paint_rail_agent(
     grid: &mut Grid,
     (y, rail): (u16, u16),
-    (a, depth, active): (&crate::agents::Row, u8, bool),
+    (a, goes, active): (&crate::agents::Row, &[bool], bool),
+    folded: Option<usize>,
     theme: &Theme,
     measure: &dyn Measure,
-) {
+) -> Option<Rect> {
     use crate::agents::Urgency;
     let cells = measure.in_cells();
     let right = rail - 3;
@@ -2412,13 +2452,39 @@ pub(crate) fn paint_rail_agent(
     // A helper's mark stands under its agent's name, with the line bent round from its
     // agent's mark, as in the side pane: two columns in, its line was hardly seen and joined
     // nothing (the review of to-do #128's pictures).
-    let depth = depth.min(3);
+    let depth = goes.len() as u8;
     let indent = 4 * u16::from(depth);
     let mark_x = 2.5 + 3.5 * f32::from(depth);
-    if depth > 0 {
-        let from = mark_x - 3.5 + 1.0;
-        let cell = 3 + 4 * u16::from(depth - 1);
-        crate::agents::paint_elbow(grid, y, ((from, mark_x), cell), (measure, theme), base);
+    let places = |step: u8| {
+        // Down from the middle of the mark over it, as that mark is painted.
+        let from = 3.2 + 3.5 * f32::from(step);
+        ((from, from + 2.8), 3 + 4 * u16::from(step))
+    };
+    let look = (measure, theme);
+    crate::agents::paint_thread(grid, (y, 1), &places, (goes, a.family), look, base);
+    if a.family.heading {
+        // A quiet line, no agent: a press on it offers to put those under it under another.
+        let words = Font {
+            size: 85,
+            ..Font::default()
+        };
+        let offer = measure.width(crate::agents::PUT_UNDER, words);
+        let end = f32::from(right);
+        let both = 2.0 + measure.width(&a.name, words) + offer + 1.0 <= end;
+        let stop = if both { end - offer - 1.0 } else { end };
+        let said = cellix_components::measures::elide_in(&a.name, stop - 2.0, words, measure);
+        grid.label_at(2.0, 2, y, &said, dim, stop.ceil() as u16, 85);
+        if both {
+            let accent = Style {
+                fg: theme.accent,
+                ..base
+            };
+            grid.label_right_at(end, right, y, crate::agents::PUT_UNDER, accent, 85);
+        }
+        return None;
+    }
+    if let Some(slot) = a.family.leads {
+        crate::agents::lead_bar(grid, (1.0, 1), y, slot, look, base);
     }
     let mark = |grid: &mut Grid, m: Mark| {
         let x = (right - 1) as f32;
@@ -2465,14 +2531,41 @@ pub(crate) fn paint_rail_agent(
     // The terminal keeps the full state words for readers who can't distinguish the dots.
     // The terminal's state words need a list wide enough to keep names beside them.
     let words = cells && right >= 28;
-    let end = if words { right - 12 } else { right - 2 };
+    // What an agent needs is said in the pill its notification has, where the list has room
+    // for it beside a name; a narrow one keeps the dot (#250's board A). Its time ends before
+    // the pill, and the name a column before the time.
+    let want = crate::agents::want_of(a);
+    let pill = (a.urgency == Urgency::NeedsYou && right >= 28).then(|| {
+        let wide = crate::agents::said_width(want, measure);
+        f32::from(right) - wide - if cells { 1.0 } else { 0.8 }
+    });
+    let end = match pill {
+        Some(at) => at.floor() as u16,
+        None if words => right - 12,
+        None => right - 2,
+    };
     let stop = end.saturating_sub(time.len() as u16 + 1);
-    let title = crate::context::elide(&a.name, stop.saturating_sub(6 + indent) as f32, measure);
+    // As far after its mark on a helper's row as on its lead's.
+    let name_x = 6.0 + if cells { 4.0 } else { 3.5 } * f32::from(depth);
     let from = grid.painted_so_far();
     let size = if grid.roomy { 92 } else { 100 };
-    let bold = a.urgency == Urgency::NeedsYou;
-    let after = grid.label_at(
-        f32::from(6 + indent),
+    // A lead is bold, as in the side pane's list, and so is one that needs the person.
+    let bold = a.urgency == Urgency::NeedsYou || a.family.leads.is_some();
+    let font = Font {
+        size,
+        bold,
+        ..Font::default()
+    };
+    // A lead's name gives way to its chevron, and to the count after it.
+    let chevron = match (a.family.folded, folded) {
+        (None, _) => 0.0,
+        (_, None) => 3.0,
+        (_, Some(count)) => 4.0 + count.to_string().len() as f32,
+    };
+    let room = f32::from(stop.saturating_sub(6 + indent)) - chevron;
+    let title = cellix_components::measures::elide_in(&a.name, room, font, measure);
+    let mut after = grid.label_at(
+        name_x,
         6 + indent,
         y,
         &title,
@@ -2480,15 +2573,18 @@ pub(crate) fn paint_rail_agent(
         stop,
         size,
     );
+    let mut fold = None;
+    if a.family.folded.is_some() {
+        let x = name_x + measure.width(&title, font) + 0.6;
+        let (cells, next) =
+            crate::agents::draw_fold(grid, (x, after), y, (folded, stop), measure, dim);
+        after = next.1;
+        fold = Some(cells);
+    }
     // A helper says it is one, quietly, after its name, where there's room, as the side
     // pane's list has it.
     if depth > 0 && title == a.name {
-        let font = Font {
-            size,
-            bold,
-            ..Font::default()
-        };
-        let x = f32::from(6 + indent) + measure.width(&title, font) + crate::agents::HELPER_GAP;
+        let x = name_x + measure.width(&title, font) + crate::agents::HELPER_GAP;
         let word = Font {
             size: 85,
             ..Font::default()
@@ -2501,6 +2597,21 @@ pub(crate) fn paint_rail_agent(
     // Keep the baseline stable as the selection changes.
     if grid.roomy {
         grid.lift_since(from, 0.05);
+    }
+    if let Some(at) = pill {
+        grid.label_right_at(at, end, y, &time, dim, 87);
+        let from = grid.paint.len();
+        crate::agents::draw_needs_you(grid, (f32::from(right), y), want, look, base.bg);
+        // It stands on the row's own fill here: as tall as a pill with the row to itself, it
+        // all but filled that, two outlines a pixel or two apart.
+        for paint in &mut grid.paint[from..] {
+            if let cellix_render::Paint::Panel { inset, radius, .. } = paint {
+                *inset = true;
+                // Half its own height: rounder than that, its ends come to a point.
+                *radius = 40;
+            }
+        }
+        return fold;
     }
     let time_cell = if cells && !words {
         right - 2
@@ -2521,6 +2632,7 @@ pub(crate) fn paint_rail_agent(
         );
     }
     mark(grid, dot);
+    fold
 }
 
 fn label(grid: &mut Grid, (x, y): (f32, u16), text: &str, style: Style, right: u16) {
@@ -4137,6 +4249,120 @@ mod tests {
         }
     }
 
+    /// In the agents layout's list a press on a lead's chevron folds its helpers away under
+    /// it, with how many there are, and leaves what the panes show alone; a press on the rest
+    /// of its row opens it as ever (#250).
+    #[test]
+    fn a_leads_chevron_in_the_layouts_list_folds_its_helpers() {
+        let (_dir, first, _) = projects();
+        let mut spaces = spaces();
+        spaces.open(first);
+        spaces.handle(Event::Resize(184, 44));
+        spaces.app_mut().team_member_for_test("lead", None);
+        spaces.app_mut().team_member_for_test("gate", Some("lead"));
+        spaces.app_mut().team_member_for_test("ports", Some("lead"));
+        spaces.app_mut().team_member_for_test("other", None);
+        spaces.app_mut().run(Command::Layout(2));
+        let names = |spaces: &Workspaces| -> Vec<String> {
+            let rows = spaces.layout_rows().into_iter();
+            rows.filter_map(|row| match row {
+                LayoutRow::Agent(_, a, _) => Some(a.name.clone()),
+                _ => None,
+            })
+            .collect()
+        };
+        let chevron = |spaces: &Workspaces| {
+            screen(spaces);
+            let folds = spaces.folds.borrow();
+            assert_eq!(folds.len(), 1, "{folds:?}");
+            (folds[0].0.x + 1, folds[0].0.y)
+        };
+        assert_eq!(&names(&spaces)[..3], ["lead", "gate", "ports"]);
+        // Whose terminal the panes have in front.
+        let front = |spaces: &Workspaces| -> Vec<String> {
+            let rows = spaces.app().agent_rows().into_iter();
+            rows.filter(|row| spaces.app().layout_session_active(&row.session))
+                .map(|row| row.name)
+                .collect()
+        };
+        let shown = front(&spaces);
+        let at = chevron(&spaces);
+        assert!(screen(&spaces).row_text(at.1).contains("lead ▾"));
+        click(&mut spaces, MouseKind::Left, at);
+        assert_eq!(names(&spaces)[0], "lead");
+        assert!(!names(&spaces).iter().any(|n| n == "gate" || n == "ports"));
+        assert_eq!(front(&spaces), shown, "nothing was opened");
+        let at = chevron(&spaces);
+        let row = screen(&spaces).row_text(at.1);
+        assert!(row.contains("lead ▸ 2"), "{row}");
+        click(&mut spaces, MouseKind::Left, at);
+        assert_eq!(&names(&spaces)[..3], ["lead", "gate", "ports"]);
+    }
+
+    /// In the layout's list, on rows taller than the terminal's line, a lead's bar stands in
+    /// about six tenths of its row and is wide enough to read as a colour, and the pill of one
+    /// that asks keeps clear of the fill of the row it stands on (#250, the pictures' review).
+    #[test]
+    fn a_leads_bar_and_pill_keep_their_size_in_a_tall_row() {
+        use cellix_render::{FontMeasure, Paint, UNIT, inset, stood};
+        let (wide, row, line) = (19.0, 56.0, 40.0);
+        let measure = FontMeasure::new(19, 56).with_type_row(40);
+        let theme = Theme::default();
+        let agent = crate::agents::Row {
+            icon: Icon::AgentClaude,
+            name: "claude-1".into(),
+            urgency: crate::agents::Urgency::NeedsYou,
+            since: None,
+            detail: String::new(),
+            session: "s1".into(),
+            family: crate::agents::Family {
+                leads: Some(0),
+                folded: Some(true),
+                ..Default::default()
+            },
+            parent: None,
+            usage: None,
+            warn: false,
+            title: String::new(),
+        };
+        let mut grid = Grid::new(40, 3, theme.activity);
+        grid.roomy = true;
+        paint_rail_agent(
+            &mut grid,
+            (1, 38),
+            (&agent, &[], false),
+            Some(2),
+            &theme,
+            &measure,
+        );
+        let panel = |colour: Rgb| {
+            grid.paint.iter().find_map(|p| match p {
+                Paint::Panel {
+                    bounds,
+                    fill: Some(fill),
+                    inset: held,
+                    radius,
+                    ..
+                } if *fill == colour => {
+                    let place = if *held { inset } else { stood };
+                    let (top, tall) = place(bounds.y, bounds.h, row, line);
+                    let round = f32::from(*radius) * line / 100.0;
+                    assert!(round <= tall / 2.0 + 0.1, "{round} px corners on {tall} px");
+                    Some((top, tall, bounds.w as f32 / UNIT as f32 * wide))
+                }
+                _ => None,
+            })
+        };
+        let (top, tall, across) = panel(theme.lead(0)).expect("the bar");
+        assert!((32.0..=36.0).contains(&tall), "{tall} px tall");
+        assert!((5.0..=6.5).contains(&across), "{across} px wide");
+        assert!((top + tall / 2.0 - row * 1.5).abs() <= 1.0, "in its middle");
+        let (lit_top, lit_tall, _) = panel(theme.row_hover).expect("the row's fill");
+        let (top, tall, _) = panel(theme.approval).expect("the pill");
+        assert!(top - lit_top >= 5.0, "{top} under {lit_top}");
+        assert!(lit_top + lit_tall - (top + tall) >= 5.0);
+    }
+
     #[test]
     fn agents_layout_lists_projects_and_moves_the_foot() {
         let (_dir, first, second) = projects();
@@ -4163,7 +4389,7 @@ mod tests {
             "api-server",
             "infra",
             "AGENTS",
-            "needs you",
+            crate::above::approval_word(),
             "notes.txt",
             "Files",
             "Changes",
@@ -4171,7 +4397,7 @@ mod tests {
             assert!(text.contains(word), "{text}")
         }
         assert!(
-            text.find("needs you").unwrap() < text.find("working").unwrap(),
+            text.find(crate::above::approval_word()).unwrap() < text.find("working").unwrap(),
             "{text}"
         );
         assert!(!bar(&spaces).contains("api-server"));
@@ -4215,7 +4441,7 @@ mod tests {
         )));
         let rows = spaces.visible_layout_rows();
         for (id, icon, state) in [
-            ("s1", Icon::AgentClaude, "needs you"),
+            ("s1", Icon::AgentClaude, crate::above::approval_word()),
             ("s2", Icon::AgentCodex, "working"),
         ] {
             let y = rows
@@ -4227,14 +4453,34 @@ mod tests {
             assert!(grid.paint_on_row(y).any(
                 |p| matches!(p,Paint::Icon{icon:shown,bounds,..} if *shown==icon && bounds.x<5*UNIT)
             ));
-            assert!(
-                grid.paint_on_row(y)
-                    .any(|p| matches!(p,Paint::Text{align_right:true,x,..} if *x==33*UNIT))
-            );
-            assert!(
-                grid.paint_on_row(y)
-                    .any(|p| matches!(p,Paint::Spinner{bounds,..} if bounds.x==34*UNIT))
-            );
+            // One that needs the person has the pill its notification has, its time before it.
+            let time = (grid.paint_on_row(y)).find_map(|p| match p {
+                Paint::Text {
+                    align_right: true,
+                    x,
+                    ..
+                } => Some(*x),
+                _ => None,
+            });
+            let time = time.expect("its time");
+            let amber = spaces.theme().approval;
+            let mark = (grid.paint_on_row(y)).find_map(|p| match p {
+                Paint::Panel {
+                    bounds,
+                    fill: Some(fill),
+                    ..
+                } if *fill == amber => Some(*bounds),
+                Paint::Spinner { bounds, .. } => Some(*bounds),
+                _ => None,
+            });
+            if id == "s1" {
+                // On cells the pill is its words: the time a column before them.
+                assert!(mark.is_none(), "no dot beside the pill");
+                let row: String = grid.row_text(y).chars().take(38).collect();
+                assert!(row.contains(&format!("<1m ◉ {state}")), "{row:?}");
+            } else {
+                assert_eq!((time, mark.expect("its state").x), (33 * UNIT, 34 * UNIT));
+            }
             click(&mut spaces, MouseKind::Left, (34, y));
             assert!(spaces.app().layout_session_active(id));
             assert!(screen(&spaces).paint_on_row(y).any(|p|matches!(p,Paint::Panel{fill:Some(color),bounds,..} if *color==spaces.theme().row_active && bounds.x==UNIT)));

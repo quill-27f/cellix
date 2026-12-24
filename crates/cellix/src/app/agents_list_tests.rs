@@ -327,6 +327,7 @@ fn a_helper_stands_under_the_agent_that_started_it() {
         usage: None,
         warn: false,
         title: String::new(),
+        family: Default::default(),
     };
     let rows = vec![
         row("idle", Urgency::Idle, None),
@@ -366,6 +367,144 @@ fn a_helper_stands_under_the_agent_that_started_it() {
             ("idle", 0)
         ]
     );
+}
+
+/// Every agent has a row, however long the chain it stands at the end of, and one asking there
+/// brings the whole family up; agents the records have under one another in a ring have
+/// theirs, each once (codex-review on #250).
+#[test]
+fn every_agent_has_a_row_however_deep_it_stands() {
+    use crate::agents::{Row, Urgency, ordered, steps_in};
+    let row = |name: String, urgency, parent: Option<String>| Row {
+        icon: cellix_render::Icon::AgentCodex,
+        name: name.clone(),
+        urgency,
+        since: None,
+        detail: String::new(),
+        session: name,
+        parent,
+        usage: None,
+        warn: false,
+        title: String::new(),
+        family: Default::default(),
+    };
+    let mut rows = vec![row("busy".into(), Urgency::Working, None)];
+    rows.extend((0..14).map(|i| {
+        let over = (i > 0).then(|| format!("a{}", i - 1));
+        let asks = if i == 13 {
+            Urgency::NeedsYou
+        } else {
+            Urgency::Idle
+        };
+        row(format!("a{i}"), asks, over)
+    }));
+    let order = ordered(&rows);
+    let names: Vec<&str> = order.iter().map(|(r, _)| r.name.as_str()).collect();
+    let mut expected: Vec<String> = (0..14).map(|i| format!("a{i}")).collect();
+    expected.push("busy".into());
+    assert_eq!(names, expected);
+    assert_eq!(order[13].1, 13);
+    assert_eq!(steps_in(order[13].1, 40), 2, "drawn no further in");
+    // In the panel, under the one heading.
+    let (_dir, mut app) = project();
+    app.run(cellix_input::Command::ListAgents);
+    let grid = {
+        let mut grid = Grid::new(60, 44, app.background());
+        let area = cellix_render::Rect::new(0, 0, 60, 44);
+        let theme = crate::theme::Theme::default();
+        let look = (
+            &cellix_render::CellMeasure as &dyn cellix_render::Measure,
+            &theme,
+        );
+        app.agents
+            .draw(&mut grid, area, (0, &rows, 0.0), None, look);
+        grid
+    };
+    let text = grid.text();
+    let at = |word: &str| text.find(word).unwrap_or_else(|| panic!("{word}: {text}"));
+    assert!(at("NEEDS YOU") < at("a13") && at("a13") < at("WORKING"));
+
+    let ring = vec![
+        row("x".into(), Urgency::Idle, Some("y".into())),
+        row("y".into(), Urgency::Idle, Some("x".into())),
+        row("self".into(), Urgency::Idle, Some("self".into())),
+        row("top".into(), Urgency::Idle, None),
+    ];
+    let mut names: Vec<&str> = ordered(&ring)
+        .iter()
+        .map(|(r, _)| r.name.as_str())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["self", "top", "x", "y"]);
+}
+
+/// A lead folded over a helper that asks says which of them asks and what, on a row as tall
+/// as that takes, never its own words under the helper's pill (codex-review on #250).
+#[test]
+fn a_folded_lead_says_which_helper_asks_and_what() {
+    use crate::agents::{Family, Row, Urgency};
+    let row = |name: &str, urgency, detail: &str, parent: Option<&str>, folded| Row {
+        icon: cellix_render::Icon::AgentCodex,
+        name: name.to_string(),
+        urgency,
+        since: None,
+        detail: detail.to_string(),
+        session: name.to_string(),
+        parent: parent.map(str::to_string),
+        usage: None,
+        warn: false,
+        title: String::new(),
+        family: Family {
+            folded,
+            ..Family::default()
+        },
+    };
+    let (_dir, mut app) = project();
+    app.run(cellix_input::Command::ListAgents);
+    // One whose own words take a second row, and one whose don't.
+    for own in ["Compiling 40%", "Working"] {
+        let mut rows = vec![
+            row("lead", Urgency::Working, own, None, Some(true)),
+            row("ports", Urgency::NeedsYou, "Run lsof?", Some("lead"), None),
+            row("gate", Urgency::Idle, "", Some("lead"), None),
+            row("after", Urgency::NeedsYou, "Which port?", None, None),
+        ];
+        let draw = |app: &App, rows: &[Row]| {
+            let mut grid = Grid::new(60, 44, app.background());
+            let area = cellix_render::Rect::new(0, 0, 60, 44);
+            let theme = crate::theme::Theme::default();
+            let look = (
+                &cellix_render::CellMeasure as &dyn cellix_render::Measure,
+                &theme,
+            );
+            app.agents.draw(&mut grid, area, (0, rows, 0.0), None, look);
+            (0..44).map(|y| grid.row_text(y)).collect::<Vec<_>>()
+        };
+        let said = draw(&app, &rows);
+        let lead = said
+            .iter()
+            .position(|l| l.contains("lead"))
+            .expect("the lead");
+        assert!(said[lead + 1].contains("ports: Run lsof?"), "{said:#?}");
+        assert!(said[lead + 2].contains("after"), "{said:#?}");
+        assert!(!said.iter().any(|l| l.contains("Compiling")), "{said:#?}");
+        // A press on either of its rows is on it, and the next row is the next one's.
+        let area = cellix_render::Rect::new(0, 0, 60, 44);
+        for (y, name) in [(lead, "lead"), (lead + 1, "lead"), (lead + 2, "after")] {
+            let hit = app.agents.hit(area, y as u16, 0, &rows);
+            let on = matches!(&hit, Some(crate::agents::Hit::Agent(id)) if id == name);
+            assert!(on, "row {y}: {name}");
+        }
+        // Answered, it says its own again.
+        rows[1].urgency = Urgency::Idle;
+        rows[1].detail.clear();
+        let said = draw(&app, &rows);
+        assert_eq!(
+            said.iter().any(|l| l.contains("Compiling")),
+            own != "Working"
+        );
+        assert!(!said.iter().any(|l| l.contains("ports:")), "{said:#?}");
+    }
 }
 
 /// What an agent that needs the person says is what a notification says (#154): the pill of

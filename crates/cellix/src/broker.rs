@@ -558,6 +558,7 @@ mod desk {
                     .map(|index| self.sessions[index].tab_key()),
                 formerly: Vec::new(),
                 under: None,
+                lead: Default::default(),
             };
             let job = Job {
                 name: display.clone(),

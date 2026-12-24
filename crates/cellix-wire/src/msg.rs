@@ -443,6 +443,8 @@ pub enum WireCommand {
     },
     /// Look at this agent's row, by its session id.
     LookAtAgent(String),
+    /// Fold a lead's helpers away under it in the lists, or show them, by its row's id. (1.46)
+    FoldAgent(String),
     /// Go to what waits under this key.
     Attend(String),
     /// Let go of what waits under this key.

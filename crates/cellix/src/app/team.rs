@@ -75,7 +75,9 @@ impl App {
             return false;
         }
         self.roles_read = Some(Instant::now());
+        // A lead's colour is given here, in what the person looks at, never by the broker.
         crate::team_core::reread_roles(&mut self.dock.sessions)
+            | crate::team_core::colour_leads(&mut self.dock.sessions)
     }
 
     /// Whether a call, a card or a note is under way, or an agent was just given a message:
@@ -314,6 +316,7 @@ impl App {
                 .map(|index| self.dock.sessions[index].tab_key()),
             formerly: Vec::new(),
             under: None,
+            lead: Default::default(),
         };
         let index = self.spawn_session(&display, &argv, &env, &start.folder, Some(member))?;
         // A helper has no tab of its own: it stands under its agent in the Agents list, and
@@ -394,6 +397,7 @@ impl App {
                     usage: session.usage.clone(),
                     warn: session.parent_unreached,
                     title,
+                    family: Default::default(),
                 })
             })
             .collect()

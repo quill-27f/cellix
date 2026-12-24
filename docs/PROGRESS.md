@@ -9354,3 +9354,14 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 ## 2026-12-24 · An idle agent's dot clear of its cut title (to-do #251; claude-leads)
 
 - #251: a tab in the agents layout keeps an idle agent's dot clear of its cut title with pixels too.
+
+## 2026-12-24 · Lead colours, folding and an ended lead's line (to-do #250, board A; claude-leads)
+
+- A lead with helpers has a colour of its own on its row, its helpers' lines and their tabs, kept beside its session; a chevron folds its helpers away; an ended lead's helpers stand under one quiet line. Protocol 1.46 carries it to windows.
+- That line has no state of its own: its helpers stand in the section of the one that wants the person most, which counts them and not the line. They had stood under IDLE while they worked (claude-1's verify, `pty_an_outliving_helpers_row_opens_it_after_its_starter_and_the_server_have_gone`).
+- The agents layout's list says what an agent needs in #154's pill where it's wide enough. Two tests there looked for "needs you" and now look for the pill.
+- Tour scenes: `250-leads-*`.
+- After ui-expert's review of the pictures: the bar is as wide and tall as the board's (it was half as wide and stood in 43% of a tall row), the layout's pill keeps 6 px of the row's fill over and under it, leads are bold in the layout's list too, and its helpers' names stand as far from their marks as leads' do. The chevron's letter had taken the place of one of the name's in the text under the pixels.
+- After codex-review: a lead's colour and its fold are each read on their own, as whom an agent is under is. Every agent has a row however deep it stands; only the indentation has an end. Folded over a helper that asks, a lead says which helper and what, at that row's height. A window from before 1.46 gets an ended lead's helpers without the line over them.
+- A lead's colour and fold are found again by the next Cellix, tested through its own start after the first lead had ended meanwhile.
+- Unverified: no full verify, no Linux run, no Desktop, no live window of an older version. In the agents layout's list a folded lead says only that a helper needs the person, not which: its rows are one line.

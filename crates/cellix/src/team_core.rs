@@ -727,6 +727,18 @@ pub(crate) fn reread_roles(sessions: &mut [Session]) -> bool {
             changed = true;
         }
     }
+    // And how each lead is shown.
+    for session in sessions.iter_mut().filter(|s| !s.exited) {
+        let Some(kept) = session.socket().and_then(crate::hold::lead_kept) else {
+            continue;
+        };
+        if let Some(member) = &mut session.member
+            && member.lead != kept
+        {
+            member.lead = kept;
+            changed = true;
+        }
+    }
     for session in sessions.iter_mut().filter(|s| !s.exited) {
         let Some(kept) = session.socket().and_then(crate::hold::role_kept) else {
             continue;
@@ -914,6 +926,7 @@ impl Team {
             parent_key: None,
             formerly: Vec::new(),
             under: None,
+            lead: Default::default(),
         })
     }
 
@@ -2263,6 +2276,76 @@ pub(crate) fn reaches(sessions: &[Session], from: usize, top: usize) -> bool {
     }
     // A loop the records make, as starters that started each other: treated as reaching.
     true
+}
+
+/// The lead at the top of the family the session at `index` is shown in: itself, where it
+/// stands under none.
+pub(crate) fn top_lead(sessions: &[Session], index: usize) -> usize {
+    let mut top = index;
+    for _ in 0..sessions.len() {
+        match shown_under(sessions, top) {
+            Some(over) if over != index => top = over,
+            _ => break,
+        }
+    }
+    top
+}
+
+/// The slot of the colour of the lead the session at `index` stands under, for its tab: none
+/// where it stands under none.
+pub(crate) fn lead_over(sessions: &[Session], index: usize) -> Option<u8> {
+    shown_under(sessions, index)?;
+    let top = sessions.get(top_lead(sessions, index))?;
+    top.member.as_ref()?.lead.colour
+}
+
+/// How many colours leads have. A third lead takes the first's again: the line its helpers
+/// hang from and their tips say whose they are (claude-1's ruling, #250).
+pub(crate) const LEAD_COLOURS: u8 = 2;
+
+/// Gives each lead shown with helpers a colour of its own, the least used among the leads
+/// here, where it has none yet. Once given it's kept, so others that come and go don't move
+/// it, nor does a restart. True when one was given.
+pub(crate) fn colour_leads(sessions: &mut [Session]) -> bool {
+    let mut tops: Vec<usize> = (0..sessions.len())
+        .filter(|i| !sessions[*i].exited && shown_under(sessions, *i).is_some())
+        .map(|i| top_lead(sessions, i))
+        .collect();
+    tops.sort_unstable();
+    tops.dedup();
+    let colour = |s: &Session| s.member.as_ref().and_then(|m| m.lead.colour);
+    let mut changed = false;
+    for &top in &tops {
+        if colour(&sessions[top]).is_some() || sessions[top].member.is_none() {
+            continue;
+        }
+        let used = |c: u8| {
+            (tops.iter())
+                .filter(|i| colour(&sessions[**i]).map(|k| k % LEAD_COLOURS) == Some(c))
+                .count()
+        };
+        let pick = (0..LEAD_COLOURS).min_by_key(|c| used(*c)).unwrap_or(0);
+        changed |= set_lead(&mut sessions[top], |look| look.colour = Some(pick)).is_ok();
+    }
+    changed
+}
+
+/// Changes how `session` is shown as a lead, here and beside its host.
+pub(crate) fn set_lead(
+    session: &mut Session,
+    change: impl FnOnce(&mut crate::hold::LeadLook),
+) -> std::io::Result<()> {
+    let Some(mut look) = session.member.as_ref().map(|m| m.lead) else {
+        return Ok(());
+    };
+    change(&mut look);
+    if let Some(socket) = session.socket() {
+        crate::hold::set_lead(socket, look)?;
+    }
+    if let Some(member) = &mut session.member {
+        member.lead = look;
+    }
+    Ok(())
 }
 
 /// The name of the agent that started the session at `index`, where that one has ended here and

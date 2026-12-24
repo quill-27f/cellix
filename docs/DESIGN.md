@@ -4162,6 +4162,20 @@ it said "1 sessions" over nine. An agent that puts its name aside to start one
 (`env -u CELLIX_NAME cellix agent run`) starts it for the person, with a tab of its own: its call
 is still known to come from its session, but a parent is only what a caller names itself.
 
+A lead with helpers has a colour of its own (#250, board A, picked 23 December 2026): a bar before
+its row, the lines its helpers hang from, and a bar at the start of each helper's tab, in the pane's
+tab row and the agents layout's panes. There are two, cyan and orchid, taken round again for a third
+lead: more would be a rainbow. Whose a helper is can be told without the colour: by the lines in
+the lists, and in the pane's tab row by the tab's tip, "Started by claude-1". The agents layout's
+tabs have no tips; its list stands beside them. The colour is given when a lead first has a helper, the one fewest leads here
+wear, and kept beside its session with whether it's folded, so neither others that come and go nor a
+restart moves it. A helper's helpers wear the top lead's colour, a step further in; a deeper one
+stands at the second step, and in a list under 28 columns all stand at one. Only the top lead folds,
+by the chevron after its name, and folded it says how many are under it and the most urgent of what
+they say. Where the lead isn't here any more, its helpers stand under one quiet line, "Started by
+claude-2, not here now", which is no agent and isn't counted; a press on it offers Put Under. The
+line has no state either: they stand in the section of the one among them that wants the person most.
+
 Put Under, in an agent's menu, shows it under another agent, or all of an ended lead's helpers at
 once. It's what is shown and nothing else: who started an agent, who may read or stop it, whose wait
 it answers and what `cellix agent ls` says stay as they were. The choice is kept beside the agent's

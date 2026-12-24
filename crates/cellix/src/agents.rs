@@ -331,6 +331,89 @@ pub struct Row {
     /// said quietly after `name`, which is the one other agents reach it by (#199). Empty
     /// where that's the name itself.
     pub title: String,
+    pub family: Family,
+}
+
+/// How a row stands among a lead and its helpers (#250).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Family {
+    /// The colour of the lead over it, on the line it hangs from: none under a heading, or
+    /// under nothing.
+    pub hangs: Option<u8>,
+    /// Its own colour, where it's a lead with helpers and stands under none itself.
+    pub leads: Option<u8>,
+    /// Whether its helpers are folded away under it; none where it has none to fold.
+    pub folded: Option<bool>,
+    /// It's no agent but the quiet line over those whose starter isn't here (`ENDED_ROW`).
+    pub heading: bool,
+}
+
+/// What the id of the line over an ended lead's helpers starts with.
+pub const ENDED_ROW: &str = "ended:";
+
+/// What that line offers at its end.
+pub(crate) const PUT_UNDER: &str = "Put Under…";
+
+/// Whether `row` is an agent nothing here is shown over: one the person started, or one whose
+/// starter isn't here, which only a heading stands over.
+pub fn on_its_own(row: &Row, rows: &[Row]) -> bool {
+    !row.family.heading && parent_of(row, rows).is_none_or(|over| over.family.heading)
+}
+
+/// Every row under `row`, at any depth.
+pub fn all_under<'a>(row: &Row, rows: &'a [Row]) -> Vec<&'a Row> {
+    let mut found: Vec<&Row> = Vec::new();
+    let mut over = vec![row.session.as_str()];
+    while let Some(id) = over.pop() {
+        for child in rows.iter().filter(|c| c.parent.as_deref() == Some(id)) {
+            if child.session != row.session && !found.iter().any(|f| f.session == child.session) {
+                over.push(&child.session);
+                found.push(child);
+            }
+        }
+    }
+    found
+}
+
+/// The row as it's drawn: folded, a lead says the most urgent of what it and those under it
+/// say, and whose words those are where it's one of theirs.
+pub(crate) fn as_shown(row: &Row, rows: &[Row]) -> Row {
+    let mut shown = row.clone();
+    if row.family.folded == Some(true)
+        && let Some(most) = all_under(row, rows).into_iter().min_by_key(|r| r.urgency)
+        && most.urgency < row.urgency
+    {
+        shown.urgency = most.urgency;
+        shown.warn = most.warn;
+        shown.detail = match most.detail.as_str() {
+            _ if !most.tells() => String::new(),
+            "" => most.name.clone(),
+            said => format!("{}: {said}", most.name),
+        };
+    }
+    shown
+}
+
+/// The most steps in a helper stands: one deeper stands at this step, under its own starter
+/// still. In a list narrower than `NARROW_LIST` columns every helper stands one step in.
+const STEPS_IN: u8 = 2;
+const NARROW_LIST: u16 = 28;
+
+/// How many steps in a row `depth` deep is drawn in a list `width` columns wide.
+pub(crate) fn steps_in(depth: u8, width: u16) -> u8 {
+    depth.min(if width < NARROW_LIST { 1 } else { STEPS_IN })
+}
+
+/// For each step over the row at `at` of a list drawn `steps` in, first to last, whether the
+/// line at that step goes on under it to a row further down.
+pub(crate) fn threads(steps: &[u8], at: usize) -> Vec<bool> {
+    (1..=steps[at])
+        .map(|step| {
+            (steps[at + 1..].iter())
+                .take_while(|s| **s >= step)
+                .any(|s| *s == step)
+        })
+        .collect()
 }
 
 /// What hooks say that's no more than the state a row's mark already shows.
@@ -369,16 +452,15 @@ fn nested(row: &Row, rows: &[Row]) -> bool {
 }
 
 /// The section an agent and its helpers stand in: its own state's, or where a helper of it
-/// needs the person, "NEEDS YOU", so what asks is never under a quieter heading.
-fn family_urgency(row: &Row, rows: &[Row], depth: u8) -> Urgency {
-    let children = rows
-        .iter()
-        .filter(|c| c.parent.as_deref() == Some(&row.session) && nested(c, rows));
-    let asking = depth < 8
-        && children
-            .into_iter()
-            .any(|c| family_urgency(c, rows, depth + 1) == Urgency::NeedsYou);
-    if asking {
+/// needs the person, "NEEDS YOU", so what asks is never under a quieter heading. The line over
+/// an ended lead's helpers is no agent and has no state: they stand where the one that wants
+/// the person most would.
+fn family_urgency(row: &Row, rows: &[Row]) -> Urgency {
+    let under = all_under(row, rows);
+    if row.family.heading {
+        let most = under.iter().map(|r| r.urgency).min();
+        most.unwrap_or(row.urgency)
+    } else if under.iter().any(|r| r.urgency == Urgency::NeedsYou) {
         Urgency::NeedsYou
     } else {
         row.urgency
@@ -388,27 +470,39 @@ fn family_urgency(row: &Row, rows: &[Row], depth: u8) -> Urgency {
 /// The rows in the list's order: by urgency, the most first, and in the order they came
 /// within that; each row's helpers straight under it, deeper by one, in the same order, so a
 /// section holds agents and their helpers stand with them. Returns each row with how deep it
-/// stands.
+/// stands. Each is there once, however deep, but one folded away under its lead: only how far
+/// in a row is drawn has an end (`steps_in`). Past a depth, rows were left out (codex-review
+/// on #250).
 pub fn ordered(rows: &[Row]) -> Vec<(&Row, u8)> {
-    let mut tops: Vec<&Row> = rows.iter().filter(|row| !nested(row, rows)).collect();
-    tops.sort_by_key(|row| family_urgency(row, rows, 0));
-    let mut out = Vec::new();
-    fn under<'a>(row: &'a Row, depth: u8, rows: &'a [Row], out: &mut Vec<(&'a Row, u8)>) {
-        out.push((row, depth));
-        if depth > 8 {
-            return;
+    let mut seen = vec![false; rows.len()];
+    let mut families: Vec<Vec<(&Row, u8)>> = Vec::new();
+    // Those nothing stands over, then any the records have under one another in a ring.
+    let tops = (0..rows.len()).filter(|i| !nested(&rows[*i], rows));
+    for top in tops.chain(0..rows.len()) {
+        let mut family = Vec::new();
+        let mut next = vec![(top, 0u8, false)];
+        while let Some((at, depth, hidden)) = next.pop() {
+            if std::mem::replace(&mut seen[at], true) {
+                continue;
+            }
+            let row = &rows[at];
+            if !hidden {
+                family.push((row, depth));
+            }
+            let hidden = hidden || row.family.folded == Some(true);
+            let under = (0..rows.len()).rev();
+            next.extend(
+                under
+                    .filter(|i| rows[*i].parent.as_deref() == Some(&row.session))
+                    .map(|i| (i, depth.saturating_add(1), hidden)),
+            );
         }
-        for child in rows
-            .iter()
-            .filter(|c| c.parent.as_deref() == Some(&row.session) && nested(c, rows))
-        {
-            under(child, depth + 1, rows, out);
+        if !family.is_empty() {
+            families.push(family);
         }
     }
-    for row in tops {
-        under(row, 0, rows, &mut out);
-    }
-    out
+    families.sort_by_key(|family| family_urgency(family[0].0, rows));
+    families.into_iter().flatten().collect()
 }
 
 /// The line at the top of an asking agent's pane, from who asks and what its news says it
@@ -554,6 +648,8 @@ pub fn like_of(offered: &Offered) -> &str {
 #[derive(Default)]
 pub struct Agents {
     pub running: Vec<AgentEvent>,
+    /// Where each lead's chevron was last drawn, and the lead's row's id.
+    pub folds: std::cell::RefCell<Vec<(Rect, String)>>,
     pub worktrees: Vec<Worktree>,
     /// The worktrees being listed, off the main thread: each takes a `git status` of its own,
     /// and a repository with a hundred of them held the Agents tab for seconds as it opened.
@@ -871,7 +967,7 @@ impl Agents {
         let mut current = Urgency::Idle;
         for (row, depth) in &order {
             if *depth == 0 {
-                current = family_urgency(row, rows, 0);
+                current = family_urgency(row, rows);
             }
             sections.push(current);
         }
@@ -885,7 +981,7 @@ impl Agents {
             if lines.len() > 1 {
                 lines.push(Line::Gap);
             }
-            let agents = section.iter().filter(|at| order[**at].1 == 0).count();
+            let agents = (section.iter().filter(|at| on_its_own(order[**at].0, rows))).count();
             lines.push(Line::Group(urgency, agents));
             lines.extend(section.into_iter().map(Line::Agent));
         }
@@ -893,7 +989,7 @@ impl Agents {
         // told, where their transcripts say: a quota or a compaction came as a surprise
         // (to-do 27). A press on one brings its tab forward, as its row above does.
         let used: Vec<usize> = (0..order.len())
-            .filter(|at| order[*at].1 == 0 && order[*at].0.usage.is_some())
+            .filter(|at| on_its_own(order[*at].0, rows) && order[*at].0.usage.is_some())
             .collect();
         if !used.is_empty() {
             lines.push(Line::Gap);
@@ -979,7 +1075,7 @@ impl Agents {
         let mut room = height;
         let mut fit = 0;
         for line in lines.iter().rev() {
-            let rows = self.height(line, &order);
+            let rows = self.height(line, &order, agents);
             if rows > room {
                 break;
             }
@@ -989,13 +1085,18 @@ impl Agents {
         lines.len() - fit
     }
 
+    /// Whether (`x`, `y`) is on the chevron of the lead whose row is `id`, as last drawn.
+    pub fn on_fold(&self, x: u16, y: u16, id: &str) -> bool {
+        (self.folds.borrow().iter()).any(|(cells, of)| of == id && cells.contains(x, y))
+    }
+
     /// What's at row `y`, with the first `scrolled` lines of the panel above its top.
     pub fn hit(&self, area: Rect, y: u16, scrolled: usize, agents: &[Row]) -> Option<Hit> {
         let mut top = area.y;
         let scrolled = scrolled.min(self.last_top(area.h, agents));
         let order = ordered(agents);
         for line in self.lines(agents).into_iter().skip(scrolled) {
-            let rows = self.height(&line, &order);
+            let rows = self.height(&line, &order, agents);
             if y >= top && y < top + rows {
                 return match line {
                     Line::Start(index) => Some(Hit::Start(self.installed[index].program.clone())),
@@ -1021,14 +1122,14 @@ impl Agents {
         None
     }
 
-    fn height(&self, line: &Line, order: &[(&Row, u8)]) -> u16 {
+    fn height(&self, line: &Line, order: &[(&Row, u8)], rows: &[Row]) -> u16 {
         if self.docked {
             return 1;
         }
         match line {
             // What one that needs you is asking is on the row under it, and so is anything
             // else one says that's more than its state's own word.
-            Line::Agent(at) if order[*at].0.tells() => 2,
+            Line::Agent(at) if as_shown(order[*at].0, rows).tells() => 2,
             Line::Agent(_) => 1,
             // One worktree is just this folder, so it needs no second line to tell them apart.
             Line::Tree(_) if self.worktrees.len() > 1 => 2,
@@ -1056,7 +1157,10 @@ impl Agents {
         let scrolled = scrolled.min(self.last_top(area.h, agents));
         let order = ordered(agents);
         // Whether any row shows a state at its end, so the rows keep that column's room.
-        let states = order.iter().any(|(row, _)| row.urgency != Urgency::Idle);
+        let states = agents.iter().any(|row| row.urgency != Urgency::Idle);
+        let steps: Vec<u8> = (order.iter().map(|(_, depth)| steps_in(*depth, area.w))).collect();
+        // Only this list's: Desktop's agents layout draws another beside it.
+        (self.folds.borrow_mut()).retain(|(cells, _)| !area.contains(cells.x, cells.y));
         let dim = Style {
             fg: theme.gutter.fg,
             ..theme.sidebar
@@ -1064,7 +1168,7 @@ impl Agents {
         let side = area.x + 2;
         let mut y = area.y;
         for line in self.lines(agents).into_iter().skip(scrolled) {
-            let rows = self.height(&line, &order);
+            let rows = self.height(&line, &order, agents);
             if y + rows > area.bottom() {
                 break;
             }
@@ -1145,8 +1249,41 @@ impl Agents {
                     // started it.
                     let from = parent_of(row, agents).filter(|_| depth == 0);
                     let from = from.map(|parent| parent.name.as_str());
-                    let at = (area, y, end, states);
-                    draw_row(grid, at, (row, depth, from), (measure, theme));
+                    let goes = threads(&steps, at);
+                    let depth = steps[at];
+                    let under = Family {
+                        hangs: row.family.hangs,
+                        ..Family::default()
+                    };
+                    let places = |step: u8| {
+                        let cell = area.x + 2 + 2 * u16::from(step);
+                        ((f32::from(cell) + 0.9, f32::from(cell + 2)), cell)
+                    };
+                    let look = (measure, theme);
+                    paint_thread(
+                        grid,
+                        (y, rows),
+                        &places,
+                        (&goes, under),
+                        look,
+                        theme.sidebar,
+                    );
+                    let shown = as_shown(row, agents);
+                    if row.family.heading {
+                        draw_heading(grid, (area, y, end), &row.name, look);
+                    } else {
+                        if let Some(slot) = row.family.leads {
+                            let x = f32::from(area.x) + 1.1;
+                            lead_bar(grid, (x, area.x + 1), y, slot, look, theme.sidebar);
+                        }
+                        let count =
+                            (row.family.folded == Some(true)).then(|| all_under(row, agents).len());
+                        let at = (area, y, end, states);
+                        let fold = draw_row(grid, at, (&shown, depth, from), count, look);
+                        if let Some(cells) = fold {
+                            self.folds.borrow_mut().push((cells, row.session.clone()));
+                        }
+                    }
                     grid.tag(
                         start,
                         RegionKind::ListRow,
@@ -1160,7 +1297,7 @@ impl Agents {
                         let at = x as f32;
                         // Where it meets another agent is said in the warning colour, as the
                         // attention lines are.
-                        let style = if row.warn {
+                        let style = if shown.warn {
                             Style {
                                 fg: theme.warning(),
                                 ..dim
@@ -1168,7 +1305,15 @@ impl Agents {
                         } else {
                             dim
                         };
-                        grid.label_at(at, x, y + 1, &row.detail, style, area.right(), DETAIL_SIZE);
+                        grid.label_at(
+                            at,
+                            x,
+                            y + 1,
+                            &shown.detail,
+                            style,
+                            area.right(),
+                            DETAIL_SIZE,
+                        );
                     }
                 }
                 Line::Tree(index) => {
@@ -1853,27 +1998,10 @@ fn draw_row(
     grid: &mut Grid,
     (area, y, row_end, states): (Rect, u16, f32, bool),
     (row, depth, from): (&Row, u8, Option<&str>),
+    folded: Option<usize>,
     (measure, theme): (&dyn Measure, &Theme),
-) {
+) -> Option<Rect> {
     let side = area.x + 2 + 2 * u16::from(depth);
-    if depth > 0 {
-        let elbow = side.saturating_sub(2);
-        let line = mix(theme.text.fg, theme.sidebar.bg, ELBOW_SHARE);
-        if measure.in_cells() {
-            let line = Style {
-                fg: line,
-                ..theme.sidebar
-            };
-            grid.put_str(elbow, y, "└", line, elbow + 1);
-        } else {
-            let x = elbow as f32 + 0.9;
-            let top = y as f32 - ELBOW_TOP;
-            let down = Bounds::cells(x, top, 0.0, 0.5 + ELBOW_TOP);
-            grid.hairline(down, line);
-            let across = (side as f32 - ELBOW_END - x).max(0.2);
-            grid.hairline(Bounds::cells(x, y as f32 + 0.5, across, 0.0), line);
-        }
-    }
     let color = crate::dock::icon_colour(row.icon, theme);
     // Any other program's square has its initial, the letter itself on cells.
     if let Some(letter) = crate::dock::initial(row.icon, &row.name) {
@@ -1936,7 +2064,8 @@ fn draw_row(
         Urgency::NeedsYou | Urgency::Idle => {}
     }
     if row.urgency == Urgency::NeedsYou {
-        draw_needs_you(grid, (row_end, y), want_of(row), (measure, theme));
+        let look = (measure, theme);
+        draw_needs_you(grid, (row_end, y), want_of(row), look, theme.sidebar.bg);
     }
     // Every row keeps the chip's room for its state, an idle row's empty, so how long ago is
     // one column down the list: one kind of value to a column. At an idle row's end, its time
@@ -1978,7 +2107,19 @@ fn draw_row(
     };
     let stop = (cells.floor() as u16).max(side + 3);
     let text = crate::context::elide(&row.name, f32::from(stop - side - 2), measure);
-    let after = grid.label(side + 2, y, &text, name, stop);
+    let mut after = grid.label(side + 2, y, &text, name, stop);
+    let bold = Font {
+        bold: name.bold,
+        ..Font::default()
+    };
+    let mut x = (side + 2) as f32 + measure.width(&text, bold) + HELPER_GAP;
+    let mut fold = None;
+    if row.family.folded.is_some() {
+        let at = (x - 0.4, after);
+        let (cells, next) = draw_fold(grid, at, y, (folded, stop), measure, dim);
+        (x, after) = next;
+        fold = Some(cells);
+    }
     // After its name, quietly: what its tab is called, its conversation's title or the
     // name the person gave it, cut to the room there is and gone first in a narrow pane,
     // so the name stays whole (#199). A helper with no such title says it is one, under its
@@ -1987,20 +2128,15 @@ fn draw_row(
         _ if !row.title.is_empty() => row.title.clone(),
         Some(parent) => format!("from {parent}"),
         None if depth > 0 => HELPER.to_string(),
-        None => return,
+        None => return fold,
     };
     if text != row.name {
-        return;
+        return fold;
     }
     let font = Font {
         size: DETAIL_SIZE,
         ..Font::default()
     };
-    let bold = Font {
-        bold: name.bold,
-        ..Font::default()
-    };
-    let x = (side + 2) as f32 + measure.width(&text, bold) + HELPER_GAP;
     let room = f32::from(stop) - x;
     // As `elide_in` cuts, to the room or less: on cells a title cut to fit fills the room
     // exactly, and taking only what's narrower than it dropped every cut title there.
@@ -2008,43 +2144,198 @@ fn draw_row(
     let shown = if fits(&said) {
         said
     } else if row.title.is_empty() {
-        return;
+        return fold;
     } else {
         // Cut where it's said in the smaller letters, and only where enough stays to read.
         let cut = cellix_components::measures::elide_in(&said, room, font, measure);
         if cut.chars().count() < TITLE_LEAST || !fits(&cut) {
-            return;
+            return fold;
         }
         cut
     };
     grid.label_at(x, after + 1, y, &shown, dim, stop, DETAIL_SIZE);
+    fold
 }
 
 /// The fewest letters of an agent's title its row shows, its "…" among them: fewer read as
 /// nothing, and it gives way whole (#199).
 const TITLE_LEAST: usize = 6;
 
-/// The line bent round from an agent's mark to its helper's on row `y`, as the side pane's
-/// list draws it: down from under the mark's middle at `from` to the row's middle, then across
-/// to `ELBOW_END` short of the helper's mark at `to`, in the side pane's elbow colour; a "└" in
-/// column `cell` on cells. The agents layout's lists draw it so too.
-pub(crate) fn paint_elbow(
+/// The lines a helper's row hangs from, on the `rows` rows from `y`: at its own step, down from
+/// under its agent's mark and across to its own, and on down where another stands under the
+/// same agent; at each step over that, down past it where that agent has more. `places` gives a
+/// step's line's column and where it ends across, and its cell. In the lead's colour, or the
+/// quiet one under a heading; "├", "└" and "│" on cells. Both lists of agents draw it so.
+pub(crate) fn paint_thread(
     grid: &mut Grid,
-    y: u16,
-    ((from, to), cell): ((f32, f32), u16),
+    (y, rows): (u16, u16),
+    places: &dyn Fn(u8) -> ((f32, f32), u16),
+    (goes, family): (&[bool], Family),
     (measure, theme): (&dyn Measure, &Theme),
     ground: Style,
 ) {
-    let line = mix(theme.text.fg, ground.bg, ELBOW_SHARE);
+    let line = match family.hangs {
+        Some(slot) => theme.lead(slot),
+        None => mix(theme.text.fg, ground.bg, ELBOW_SHARE),
+    };
+    for (i, on) in goes.iter().enumerate() {
+        let own = i + 1 == goes.len();
+        let ((from, to), cell) = places(i as u8);
+        if measure.in_cells() {
+            let style = Style { fg: line, ..ground };
+            let mark = match (own, on) {
+                (true, true) => "├",
+                (true, false) => "└",
+                (false, true) => "│",
+                (false, false) => continue,
+            };
+            grid.put_str(cell, y, mark, style, cell + 1);
+            for under in (y + 1..y + rows).filter(|_| *on) {
+                grid.put_str(cell, under, "│", style, cell + 1);
+            }
+            continue;
+        }
+        if !own && !on {
+            continue;
+        }
+        let top = f32::from(y) - ELBOW_TOP;
+        let middle = f32::from(y) + 0.5;
+        let foot = if *on { f32::from(y + rows) } else { middle };
+        grid.hairline(Bounds::cells(from, top, 0.0, foot - top), line);
+        if own {
+            let across = (to - ELBOW_END - from).max(0.2);
+            grid.hairline(Bounds::cells(from, middle, across, 0.0), line);
+        }
+    }
+}
+
+/// How wide a lead's bar is, of a column, and how much of its row it stands in. Counted in
+/// pixels it was half as wide on a dense screen, and read as a tick, not as a colour.
+const BAR_WIDTH: f32 = 0.28;
+const BAR_TALL: f32 = 0.6;
+
+/// The upright bar in a lead's colour at column `x` of row `y`: before the lead's own row, and
+/// at the start of each of its helpers' tabs. "▎" in `cell` on cells.
+pub(crate) fn lead_bar(
+    grid: &mut Grid,
+    (x, cell): (f32, u16),
+    y: u16,
+    slot: u8,
+    (measure, theme): (&dyn Measure, &Theme),
+    ground: Style,
+) {
+    let fg = theme.lead(slot);
     if measure.in_cells() {
-        let style = Style { fg: line, ..ground };
-        grid.put_str(cell, y, "└", style, cell + 1);
+        grid.put_str(cell, y, "▎", Style { fg, ..ground }, cell + 1);
         return;
     }
-    let top = y as f32 - ELBOW_TOP;
-    grid.hairline(Bounds::cells(from, top, 0.0, 0.5 + ELBOW_TOP), line);
-    let across = (to - ELBOW_END - from).max(0.2);
-    grid.hairline(Bounds::cells(from, y as f32 + 0.5, across, 0.0), line);
+    // What's shorter than a row keeps the height it has on the terminal's own line, so a
+    // taller row is asked for by as much more.
+    let tall = BAR_TALL * measure.row_air();
+    grid.paint.push(cellix_render::Paint::Panel {
+        bounds: Bounds::cells(x, f32::from(y) + (1.0 - tall) / 2.0, BAR_WIDTH, tall),
+        radius: 4,
+        fill: Some(fg),
+        border: None,
+        shadow: false,
+        dashed: false,
+        inset: true,
+    });
+}
+
+/// The chevron after a lead's name, pointing right with how many are under it while they're
+/// folded away. Gives the cells a press on it finds, and where what follows stands.
+pub(crate) fn draw_fold(
+    grid: &mut Grid,
+    (x, cell): (f32, u16),
+    y: u16,
+    (folded, stop): (Option<usize>, u16),
+    measure: &dyn Measure,
+    dim: Style,
+) -> (Rect, (f32, u16)) {
+    let (icon, fallback) = if folded.is_some() {
+        (Icon::ChevronRight, "▸")
+    } else {
+        (Icon::ChevronDown, "▾")
+    };
+    // Its letter stands a column after the name's own cells: from where it's painted, it took
+    // the place of one of the name's letters, and on cells it read as its last.
+    let letter = cell + 1;
+    let at = if measure.in_cells() {
+        f32::from(letter)
+    } else {
+        x
+    };
+    if letter < stop {
+        let painted = Style {
+            painted: !measure.in_cells(),
+            ..dim
+        };
+        grid.put_str(letter, y, fallback, painted, stop);
+    }
+    if !measure.in_cells() && at.ceil() as u16 + 2 <= stop {
+        let size = cellix_render::SMALL_GLYPH;
+        grid.paint.push(cellix_render::Paint::Icon {
+            bounds: Bounds::cells(at, f32::from(y) + (1.0 - size) / 2.0, 2.0, size),
+            icon,
+            color: dim.fg,
+        });
+    }
+    let press = Rect::new((at.floor() as u16).saturating_sub(1), y, 4, 1);
+    let (mut next, mut next_cell) = (at + 2.2, letter + 2);
+    if let Some(count) = folded {
+        let said = count.to_string();
+        let font = Font {
+            size: DETAIL_SIZE,
+            ..Font::default()
+        };
+        if measure.in_cells() {
+            next = f32::from(next_cell);
+        }
+        next_cell = grid.label_at(next, next_cell, y, &said, dim, stop, DETAIL_SIZE) + 1;
+        next += measure.width(&said, font) + HELPER_GAP;
+    }
+    (press, (next, next_cell))
+}
+
+/// The quiet line over an ended lead's helpers, with what it offers at its end where there's
+/// room for both.
+fn draw_heading(
+    grid: &mut Grid,
+    (area, y, end): (Rect, u16, f32),
+    name: &str,
+    (measure, theme): (&dyn Measure, &Theme),
+) {
+    let dim = Style {
+        fg: theme.gutter.fg,
+        ..theme.sidebar
+    };
+    let accent = Style {
+        fg: theme.accent,
+        ..theme.sidebar
+    };
+    let font = Font {
+        size: DETAIL_SIZE,
+        ..Font::default()
+    };
+    let side = area.x + 2;
+    let offer = measure.width(PUT_UNDER, font);
+    let room = end - f32::from(side);
+    let both = measure.width(name, font) + offer + 2.0 <= room;
+    let stop = if both { end - offer - 1.0 } else { end };
+    let said = cellix_components::measures::elide_in(name, stop - f32::from(side), font, measure);
+    grid.label_at(
+        f32::from(side),
+        side,
+        y,
+        &said,
+        dim,
+        stop.ceil() as u16,
+        DETAIL_SIZE,
+    );
+    if both {
+        grid.label_right_at(end, end.floor() as u16, y, PUT_UNDER, accent, DETAIL_SIZE);
+    }
 }
 
 /// The word after a helper's name, and the room before it, in cells.
@@ -2053,7 +2344,7 @@ pub(crate) const HELPER_GAP: f32 = 1.0;
 
 /// What an agent that needs the person wants: an answer where it asks a question ("Claude
 /// asks: ..."), an approval otherwise; the pill a notification of it wears (#154).
-fn want_of(row: &Row) -> cellix_components::want::Want {
+pub(crate) fn want_of(row: &Row) -> cellix_components::want::Want {
     use cellix_components::want::Want;
     match row.detail.find(" asks: ") {
         Some(at) if at <= 24 => Want::Question,
@@ -2069,7 +2360,7 @@ fn chip_width(measure: &dyn Measure) -> f32 {
 /// How wide that pill is at a row's end, saying what `want` does. On cells it's what it says,
 /// so it ends where the row's other words do: a notification's stands from the left of the
 /// longest verb's room, and "ASKS" from there ended three cells short.
-fn said_width(want: cellix_components::want::Want, measure: &dyn Measure) -> f32 {
+pub(crate) fn said_width(want: cellix_components::want::Want, measure: &dyn Measure) -> f32 {
     if measure.in_cells() {
         crate::above::said_pill(measure, 0.0, want).said_cells()
     } else {
@@ -2079,14 +2370,15 @@ fn said_width(want: cellix_components::want::Want, measure: &dyn Measure) -> f32
 
 /// The pill that says what an agent needs of the person, at the end of its row: the one a
 /// notification of it has, with its shape, its verb and the approval amber.
-fn draw_needs_you(
+pub(crate) fn draw_needs_you(
     grid: &mut Grid,
     (end, y): (f32, u16),
     want: cellix_components::want::Want,
     (measure, theme): (&dyn Measure, &Theme),
+    ground: Rgb,
 ) {
     let left = end - said_width(want, measure);
-    crate::above::said_pill(measure, left, want).draw(grid, y, theme, theme.sidebar.bg);
+    crate::above::said_pill(measure, left, want).draw(grid, y, theme, ground);
 }
 
 /// `color` over `ground` at `share` of its strength.
@@ -2102,6 +2394,25 @@ fn mix(color: Rgb, ground: Rgb, share: f32) -> Rgb {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A helper's line goes on past it only where another hangs from the same step, and a
+    /// deeper one keeps the step over it going; steps stop at two, and at one in a narrow list.
+    #[test]
+    fn a_helpers_line_goes_on_only_to_the_next_one() {
+        let steps = [0, 1, 2, 2, 1, 0, 1];
+        assert_eq!(threads(&steps, 0), Vec::<bool>::new());
+        assert_eq!(threads(&steps, 1), [true]);
+        assert_eq!(threads(&steps, 2), [true, true]);
+        assert_eq!(threads(&steps, 3), [true, false]);
+        assert_eq!(
+            threads(&steps, 4),
+            [false],
+            "the next lead's helper isn't its"
+        );
+        assert_eq!(threads(&steps, 6), [false]);
+        assert_eq!([0, 1, 2, 3].map(|d| steps_in(d, 40)), [0, 1, 2, 2]);
+        assert_eq!([0, 1, 2, 3].map(|d| steps_in(d, 24)), [0, 1, 1, 1]);
+    }
 
     #[test]
     fn the_asking_line_says_what_is_asked() {
@@ -2239,6 +2550,7 @@ p3\nccodex\nfcwd\nn/work/project/sub\n";
                 usage: None,
                 warn: false,
                 title: String::new(),
+                family: Default::default(),
             })
             .collect();
         let found = (0..area.h)
@@ -2284,6 +2596,7 @@ p3\nccodex\nfcwd\nn/work/project/sub\n";
             usage: None,
             warn: false,
             title: String::new(),
+            family: Default::default(),
         };
         let rows = vec![
             row("lead", Urgency::Working, None),
@@ -2308,6 +2621,97 @@ p3\nccodex\nfcwd\nn/work/project/sub\n";
         assert_eq!(name("lead"), (words, true), "doing something");
         assert_eq!(name("reviewer"), (words, false), "a helper");
         assert_eq!(name("quiet one"), (words, false), "idle");
+    }
+
+    /// The line over an ended lead's helpers has no state of its own: they stand in the section
+    /// of the one among them that wants the person most, and that section counts them and not
+    /// the line. It stood under IDLE, whatever they did (claude-1's verify of #250). A lead
+    /// that's here stands by its own state, but for a helper of it that asks.
+    #[test]
+    fn an_ended_leads_helpers_stand_where_the_strongest_of_them_would() {
+        let agents = Agents {
+            installed: vec![Offered::built_in(SHELL.0, SHELL.1)],
+            ..Agents::default()
+        };
+        let row = |name: &str, urgency, parent: Option<&str>| Row {
+            icon: crate::dock::program_icon("Codex", false, false),
+            name: name.to_string(),
+            urgency,
+            since: None,
+            detail: String::new(),
+            session: name.to_string(),
+            parent: parent.map(str::to_string),
+            usage: None,
+            warn: false,
+            title: String::new(),
+            family: Default::default(),
+        };
+        // The sections as they're listed, each with its number, and the rows of each.
+        let sections = |rows: &[Row]| -> Vec<(String, Vec<String>)> {
+            let mut found: Vec<(String, Vec<String>)> = Vec::new();
+            for line in agents.lines(rows) {
+                match line {
+                    Line::Group(urgency, count) => {
+                        found.push((format!("{} {count}", urgency.heading()), Vec::new()));
+                    }
+                    Line::Agent(at) => {
+                        let name = ordered(rows)[at].0.name.clone();
+                        found.last_mut().expect("under a heading").1.push(name);
+                    }
+                    _ => {}
+                }
+            }
+            found
+        };
+        use Urgency::{Done, Idle, NeedsYou, Working};
+        for (states, heading) in [
+            (vec![NeedsYou], "NEEDS YOU 1"),
+            (vec![Working], "WORKING 1"),
+            (vec![Done], "DONE 1"),
+            (vec![Idle], "IDLE 1"),
+            (vec![Idle, Working], "WORKING 2"),
+            (vec![Working, NeedsYou], "NEEDS YOU 2"),
+            (vec![Working, Done], "DONE 2"),
+        ] {
+            let mut line = row("Started by lead, not here now", Idle, None);
+            line.family.heading = true;
+            let mut rows = vec![line.clone()];
+            let names = ["kid", "other"];
+            for (name, state) in names.iter().zip(&states) {
+                rows.push(row(name, *state, Some(&line.session)));
+            }
+            let mut listed = vec![line.name.clone()];
+            listed.extend(names[..states.len()].iter().map(|n| n.to_string()));
+            assert_eq!(
+                sections(&rows),
+                [(heading.to_string(), listed)],
+                "{states:?}"
+            );
+        }
+        // Beside others: before one that's idle, and with one that works.
+        let mut line = row("ended", Idle, None);
+        line.family.heading = true;
+        let rows = [
+            row("quiet", Idle, None),
+            line,
+            row("kid", Working, Some("ended")),
+            row("busy", Working, None),
+        ];
+        let said = |heading: &str, names: &[&str]| {
+            let names = names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+            (heading.to_string(), names)
+        };
+        assert_eq!(
+            sections(&rows),
+            [
+                said("WORKING 2", &["ended", "kid", "busy"]),
+                said("IDLE 1", &["quiet"])
+            ]
+        );
+        for (helper, heading) in [(Working, "IDLE 1"), (NeedsYou, "NEEDS YOU 1")] {
+            let rows = [row("lead", Idle, None), row("kid", helper, Some("lead"))];
+            assert_eq!(sections(&rows), [said(heading, &["lead", "kid"])]);
+        }
     }
 
     /// What can be started is listed as the + menu lists it: the terminal first, a rule, then

@@ -20219,5 +20219,75 @@
     "title": "A tab's state in the agents layout stands after its cut title, never over it",
     "test": "a_tabs_state_stands_clear_of_its_cut_title",
     "passes": true
+  },
+  {
+    "id": "lead-keeps-colour",
+    "milestone": 17,
+    "title": "A lead with helpers has a colour of its own that its helpers' lines and tabs wear, kept as other leads come and go",
+    "test": "a_lead_keeps_its_colour_as_others_come_and_go",
+    "passes": true
+  },
+  {
+    "id": "lead-folds",
+    "milestone": 17,
+    "title": "A press on a lead's chevron folds its helpers away under it, and its row says how many there are and the most urgent of what they ask",
+    "test": "a_folded_lead_says_how_many_and_the_most_urgent",
+    "passes": true
+  },
+  {
+    "id": "ended-lead-helpers-section",
+    "milestone": 17,
+    "title": "An ended lead's helpers stand in the section of the one that wants the person most, and the line over them isn't counted",
+    "test": "an_ended_leads_helpers_stand_where_the_strongest_of_them_would",
+    "passes": true
+  },
+  {
+    "id": "ended-lead-line",
+    "milestone": 17,
+    "title": "An ended lead's helpers stand under one quiet line that says whose they were and offers whom to put them under",
+    "test": "an_ended_leads_helpers_stand_under_a_line_that_offers_put_under",
+    "passes": true
+  },
+  {
+    "id": "lead-folds-in-layout",
+    "milestone": 17,
+    "title": "In the agents layout's list a press on a lead's chevron folds its helpers away and leaves the panes alone",
+    "test": "a_leads_chevron_in_the_layouts_list_folds_its_helpers",
+    "passes": true
+  },
+  {
+    "id": "lead-bar-and-pill-size",
+    "milestone": 17,
+    "title": "In the layout's list a lead's bar and its pill keep their size on rows taller than the terminal's line",
+    "test": "a_leads_bar_and_pill_keep_their_size_in_a_tall_row",
+    "passes": true
+  },
+  {
+    "id": "lead-look-after-restart",
+    "milestone": 17,
+    "title": "A lead's colour and fold are there again in the next Cellix",
+    "test": "a_leads_colour_and_fold_are_there_in_the_next_cellix",
+    "passes": true
+  },
+  {
+    "id": "every-agent-has-a-row",
+    "milestone": 17,
+    "title": "Every agent has a row in the list, however deep it stands under others",
+    "test": "every_agent_has_a_row_however_deep_it_stands",
+    "passes": true
+  },
+  {
+    "id": "folded-lead-says-who-asks",
+    "milestone": 17,
+    "title": "A folded lead says which of its helpers asks and what",
+    "test": "a_folded_lead_says_which_helper_asks_and_what",
+    "passes": true
+  },
+  {
+    "id": "older-window-no-ended-line",
+    "milestone": 17,
+    "title": "A window from before 1.46 lists an ended lead's helpers without the line over them",
+    "test": "an_older_window_gets_an_ended_leads_helpers_without_their_line",
+    "passes": true
   }
 ]

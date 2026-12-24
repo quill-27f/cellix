@@ -1078,6 +1078,10 @@ impl App {
                 detail: row.detail,
                 session: row.session,
                 parent: row.parent,
+                hangs: row.family.hangs,
+                leads: row.family.leads,
+                folded: row.family.folded,
+                heading: row.family.heading,
             })
             .collect();
         let inbox = (self.inbox.items.iter())

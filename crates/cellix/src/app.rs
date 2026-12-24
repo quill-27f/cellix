@@ -17964,6 +17964,11 @@ impl App {
                     Some(AgentHit::Start(program)) => self.start_from_list(&program),
                     Some(AgentHit::OwnWorktree) => self.toggle_own_worktree(),
                     Some(AgentHit::Worktree(path)) => self.review_worktree(path),
+                    // The chevron after a lead's name folds its helpers away; the rest of its
+                    // row opens it.
+                    Some(AgentHit::Agent(id)) if self.agents.on_fold(x, y, &id) => {
+                        self.fold_agent(&id);
+                    }
                     Some(AgentHit::Agent(id)) => self.look_at_agent(&id),
                     Some(AgentHit::Role(index)) => self.press_role(index),
                     Some(AgentHit::NewRole) => self.ask_where_new_role((screen.x + 1, y + 1)),
@@ -22115,6 +22120,7 @@ impl App {
                 .map(|index| self.dock.sessions[index].tab_key()),
             formerly: Vec::new(),
             under: None,
+            lead: Default::default(),
         });
         self.dock.sessions[index].tabbed = parent.is_none();
     }
@@ -22197,11 +22203,119 @@ impl App {
                     usage: tab.and_then(|s| s.usage.clone()),
                     warn,
                     title,
+                    family: Default::default(),
                 }
             })
             .collect();
         rows.extend(self.helper_rows());
-        rows
+        self.with_families(rows)
+    }
+
+    /// The rows with how each stands among its lead and that one's helpers (#250): the lead's
+    /// colour on its own row and on those under it, whether they're folded away, and a quiet
+    /// line over the agents whose starter isn't here, together, by the same start.
+    fn with_families(&self, rows: Vec<crate::agents::Row>) -> Vec<crate::agents::Row> {
+        use crate::agents::{ENDED_ROW, Family, Row, Urgency};
+        use crate::team_core::{ended_lead, shown_under, top_lead};
+        let sessions = &self.dock.sessions;
+        let look = |i: usize| sessions[i].member.as_ref().map(|m| m.lead);
+        let mut out: Vec<Row> = Vec::with_capacity(rows.len());
+        for mut row in rows {
+            let Some(index) = self.agent_tab(&row.session) else {
+                out.push(row);
+                continue;
+            };
+            let over = shown_under(sessions, index);
+            let helped = (0..sessions.len())
+                .any(|i| !sessions[i].exited && shown_under(sessions, i) == Some(index));
+            row.family = Family {
+                hangs: over.and_then(|_| look(top_lead(sessions, index))?.colour),
+                leads: (look(index).filter(|_| helped && over.is_none())).and_then(|l| l.colour),
+                folded: (look(index).filter(|_| helped && over.is_none())).map(|l| l.folded),
+                heading: false,
+            };
+            if row.parent.is_none()
+                && let Some(gone) = ended_lead(sessions, index)
+            {
+                let key = (sessions[index].member.as_ref())
+                    .and_then(|m| m.parent_key.as_deref())
+                    .unwrap_or_default();
+                let id = format!("{ENDED_ROW}{gone}:{key}");
+                if !out.iter().any(|r| r.session == id) {
+                    out.push(Row {
+                        icon: Icon::Agents,
+                        name: format!("Started by {gone}, not here now"),
+                        urgency: Urgency::Idle,
+                        since: None,
+                        detail: String::new(),
+                        session: id.clone(),
+                        parent: None,
+                        usage: None,
+                        warn: false,
+                        title: String::new(),
+                        family: Family {
+                            heading: true,
+                            ..Family::default()
+                        },
+                    });
+                }
+                row.parent = Some(id);
+            }
+            out.push(row);
+        }
+        out
+    }
+
+    /// Folds a lead's helpers away under it, or shows them again, by its row's id. Kept beside
+    /// its session, so every window and the next Cellix show it the same.
+    pub(crate) fn fold_agent(&mut self, id: &str) {
+        let Some(index) = self.agent_tab(id) else {
+            return;
+        };
+        let session = &mut self.dock.sessions[index];
+        if let Err(e) = crate::team_core::set_lead(session, |look| look.folded = !look.folded) {
+            self.say(format!("Couldn't keep it folded: {e}"));
+        }
+    }
+
+    /// The line over an ended lead's helpers, pressed: the agents running here, to show them
+    /// all under one. `id` is the line's, and `at` where the menu hangs.
+    fn open_ended_menu(&mut self, id: &str, at: (u16, u16)) {
+        let row = self.agent_rows().into_iter();
+        let under = (row.filter(|r| r.parent.as_deref() == Some(id)))
+            .find_map(|r| self.agent_tab(&r.session));
+        let Some(index) = under else {
+            return;
+        };
+        let together = crate::team_core::ended_lead_helpers(&self.dock.sessions, index);
+        let leads = self.put_under_leads(index, &together);
+        if leads.is_empty() {
+            self.say("No other agent runs here to show them under");
+            return;
+        }
+        self.show_menu(at, leads);
+        self.view.menu_row = Some((at.0, at.1.saturating_sub(1)));
+    }
+
+    /// Who the agent of the session at `index` was started by, and whom the person put it
+    /// under where that's another, as its tab's tip says it.
+    pub(super) fn started_by(&self, index: usize) -> Option<String> {
+        use crate::team_core::{chosen_under, parent_index};
+        let sessions = &self.dock.sessions;
+        let name = |i: usize| sessions[i].called().map(str::to_string);
+        let member = sessions.get(index)?.member.as_ref()?;
+        let starter = parent_index(sessions, index)
+            .and_then(name)
+            .or_else(|| member.parent.clone());
+        let chosen = chosen_under(sessions, index).and_then(name);
+        match (starter, chosen) {
+            (Some(by), Some(under)) if by != under => {
+                Some(format!("Started by {by}, shown under {under}"))
+            }
+            (Some(by), _) => Some(format!("Started by {by}")),
+            (None, Some(under)) => Some(format!("Shown under {under}")),
+            (None, None) => None,
+        }
     }
 
     /// A press on an agent in the list: it opens where it can be read and typed to, whatever
@@ -22209,6 +22323,11 @@ impl App {
     /// with none opens in peek, over whatever the pane shows, or, with no name to peek by,
     /// is given a tab. One that can't be found says so: a press never does nothing (#199).
     pub(crate) fn look_at_agent(&mut self, id: &str) {
+        // The line over an ended lead's helpers offers to put them under another.
+        if id.starts_with(crate::agents::ENDED_ROW) {
+            let (x, y) = self.view.hover.unwrap_or((4, 2));
+            return self.open_ended_menu(id, (x, y + 1));
+        }
         // A helper that hasn't said anything yet goes by its name, and a part of what a
         // program said by its program's tab.
         match self.agent_tab(id) {
@@ -22223,6 +22342,9 @@ impl App {
     /// What a right click on an agent's row offers: what its press does, and the rest that
     /// can be done with it (#199).
     fn open_agent_menu(&mut self, id: &str, at: (u16, u16)) {
+        if id.starts_with(crate::agents::ENDED_ROW) {
+            return self.open_ended_menu(id, at);
+        }
         let Some(index) = self.agent_tab(id) else {
             return self.look_at_agent(id);
         };
@@ -28562,7 +28684,9 @@ impl App {
             // The key that shows it, the last of what the tip says.
             let key = (self.dock.tab_number_at(title, x))
                 .and_then(|n| crate::dock::tab_key(n, self.dock.tab_count()));
-            if context.is_none() && whole.is_none() && key.is_none() {
+            // Whose helper it is, which its bar says in a colour alone.
+            let by = (self.dock.session_at(title, x)).and_then(|index| self.started_by(index));
+            if context.is_none() && whole.is_none() && key.is_none() && by.is_none() {
                 return None;
             }
             let start = f32::from(self.dock.tab_start_at(title, x).unwrap_or(x));
@@ -28575,7 +28699,7 @@ impl App {
             let room = end - left - wide("");
             let wrap =
                 |text: &str| wrap_tip(text, room, |text| self.view.measure.width(text, font));
-            let mut said: Vec<String> = whole.iter().map(|t| wrap(t)).collect();
+            let mut said: Vec<String> = whole.iter().chain(by.iter()).map(|t| wrap(t)).collect();
             if let Some(context) = context {
                 if self.view.measure.in_cells() {
                     said.extend(
@@ -45856,6 +45980,7 @@ chmod +x terminal-browser"#,
                 parent_key: None,
                 formerly: Vec::new(),
                 under: None,
+                lead: Default::default(),
             }),
         };
         let heard = earlier_host(dir.path(), &job);
@@ -45967,6 +46092,7 @@ chmod +x terminal-browser"#,
                 parent_key: parent.map(|(_, key)| key.to_string()),
                 formerly: Vec::new(),
                 under: None,
+                lead: Default::default(),
             }),
         };
         // Its connection goes without a word of its end.
@@ -46092,6 +46218,7 @@ chmod +x terminal-browser"#,
                 parent_key: key.map(str::to_string),
                 formerly: Vec::new(),
                 under: None,
+                lead: Default::default(),
             }),
         };
         let folder = crate::hold::folder_of(dir.path());
@@ -46252,6 +46379,7 @@ chmod +x terminal-browser"#,
                 parent_key: key.map(str::to_string),
                 formerly: Vec::new(),
                 under: None,
+                lead: Default::default(),
             }),
         };
         let folder = crate::hold::folder_of(dir.path());
@@ -46375,6 +46503,7 @@ chmod +x terminal-browser"#,
                 parent_key: None,
                 formerly: Vec::new(),
                 under: None,
+                lead: Default::default(),
             }),
         };
         let _hidden = current_host(dir.path(), "5-5", &job("hidden", None), None);
@@ -47502,6 +47631,7 @@ chmod +x terminal-browser"#,
             parent_key: None,
             formerly: Vec::new(),
             under: None,
+            lead: Default::default(),
         });
         fs::write(&notes, serde_json::to_vec(&job).unwrap()).unwrap();
         let fake = dir.path().join("fake-agent");

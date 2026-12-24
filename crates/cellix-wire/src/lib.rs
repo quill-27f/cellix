@@ -53,8 +53,11 @@ pub const MAJOR: u16 = 1;
 /// status bar's words end over a server; 1.42 the problems' count in a state window's shell (#153);
 /// 1.43 a press on a Settings row checked against the list as its window painted it (#134), and a
 /// research paper's figures in a state window's Compass; 1.44 a window that says when it's
-/// covered (#185).
-pub const MINOR: u16 = 44;
+/// covered (#185); 1.46 a lead's colour and its helpers' folding in the lists of agents (#250).
+pub const MINOR: u16 = 46;
+/// The first minor whose window knows a line in the lists of agents that is no agent
+/// (`AgentRow::heading`).
+pub const LEADS_SINCE: u16 = 46;
 /// The first minor whose Desktop answers the page audits (failures, layout, axe).
 pub const AUDITS_SINCE: u16 = 36;
 /// The first minor whose window reports its forwards and can be told to stop one (Ports).

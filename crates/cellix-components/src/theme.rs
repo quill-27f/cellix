@@ -480,6 +480,18 @@ impl Theme {
         self.accent
     }
 
+    /// The colour of a lead agent and its helpers, by the slot it was given: cyan and orchid,
+    /// taken round again. Neither is a state's, a tool's or the accent's, and each reads at
+    /// 4.5 to 1 on the frame, the sheet and a picked row (#250).
+    pub fn lead(&self, slot: u8) -> Rgb {
+        match (self.is_light(), slot % 2) {
+            (false, 0) => Rgb(0x4C, 0xC9, 0xE0),
+            (false, _) => Rgb(0xE5, 0x8A, 0xD8),
+            (true, 0) => Rgb(0x0A, 0x6C, 0x7F),
+            (true, _) => Rgb(0x9C, 0x2B, 0x8C),
+        }
+    }
+
     /// A warning, beside an error in the deleted colour. Dark, graphite's yellow, quieter than
     /// its red, which what changed wore until it was blue; light, the attention colour.
     pub fn warning(&self) -> Rgb {

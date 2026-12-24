@@ -50,6 +50,18 @@ pub struct AgentRow {
     pub session: String,
     /// The agent that started it, by session id.
     pub parent: Option<String>,
+    /// The slot of the colour of the lead over it, where one is. (1.46)
+    #[serde(default, deserialize_with = "crate::or_default")]
+    pub hangs: Option<u8>,
+    /// The slot of its own colour, where it's a lead with helpers. (1.46)
+    #[serde(default, deserialize_with = "crate::or_default")]
+    pub leads: Option<u8>,
+    /// Whether a lead's helpers are folded away; none where it has none. (1.46)
+    #[serde(default, deserialize_with = "crate::or_default")]
+    pub folded: Option<bool>,
+    /// It's no agent but the line over those whose starter isn't here. (1.46)
+    #[serde(default, deserialize_with = "crate::or_default")]
+    pub heading: bool,
 }
 
 /// What waits, as `inbox::Kind` has it.

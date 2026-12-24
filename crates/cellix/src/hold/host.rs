@@ -919,7 +919,7 @@ fn take_name(socket: &Path) -> io::Result<std::fs::File> {
 static NAME: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
 
 /// The files a host keeps beside its socket, by extension.
-const BESIDE: [&str; 7] = [
+const BESIDE: [&str; 8] = [
     "json",
     "log",
     "agent",
@@ -927,6 +927,7 @@ const BESIDE: [&str; 7] = [
     TEST_NAME,
     super::ROLE,
     super::UNDER,
+    super::LEAD,
 ];
 
 /// Beside a host a test started, the test's name, from what its test helpers set in
@@ -2958,6 +2959,20 @@ mod tests {
         assert_eq!(under_kept(&socket), Some(None));
         set_under(&socket, None).unwrap();
         assert_eq!(under_kept(&socket), Some(None));
+        // Its colour and fold as a lead, beside that and apart from it.
+        let look = super::super::LeadLook {
+            colour: Some(1),
+            folded: true,
+        };
+        assert_eq!(member(&socket).lead, Default::default());
+        super::super::set_lead(&socket, look).unwrap();
+        assert_eq!(member(&socket).lead, look);
+        std::fs::write(socket.with_extension(super::super::LEAD), "half a").unwrap();
+        assert_eq!(
+            super::super::lead_kept(&socket),
+            None,
+            "nothing it says is taken"
+        );
         assert_eq!(member(&socket).under, None);
 
         set_under(&socket, Some("1-1")).unwrap();
@@ -2982,8 +2997,9 @@ mod tests {
             json!(1.5),
             json!(null),
         ];
-        for (field, value) in bad.iter().map(|v| ("under", v)) {
-            if value.is_string() {
+        let fields = ["under", "lead", "colour", "folded"];
+        for (field, value) in fields.iter().flat_map(|f| bad.iter().map(move |v| (*f, v))) {
+            if field == "under" && value.is_string() {
                 continue;
             }
             let dir = tempfile::tempdir().unwrap();
@@ -2991,9 +3007,12 @@ mod tests {
             let (socket, _held) = left_entry(&folder, true);
             let mut member = json!({
                 "name": "gate", "kind": "claude", "parent": "claude-2", "later": {"b": 2},
-                "under": "7-7",
+                "under": "7-7", "lead": {"colour": 1, "folded": true, "later": 3},
             });
-            member[field] = value.clone();
+            match field {
+                "under" | "lead" => member[field] = value.clone(),
+                _ => member["lead"][field] = value.clone(),
+            }
             let notes = socket.with_extension("json");
             let mut job: serde_json::Value =
                 serde_json::from_slice(&std::fs::read(&notes).unwrap()).unwrap();
@@ -3013,17 +3032,40 @@ mod tests {
                 (&*member.name, member.parent.as_deref()),
                 ("gate", Some("claude-2"))
             );
-            assert_eq!(member.under, None, "{field} {value}");
+            // Only the one that can't be read is none.
+            let under = (field != "under").then_some("7-7");
+            assert_eq!(member.under.as_deref(), under, "{field} {value}");
+            let colour = (!["lead", "colour"].contains(&field)).then_some(1);
+            assert_eq!(member.lead.colour, colour, "{field} {value}");
+            let folded = !["lead", "folded"].contains(&field);
+            assert_eq!(member.lead.folded, folded, "{field} {value}");
             // What's written next holds good values alone.
             let mut again = listed[0].job.clone();
             again.member = Some(member.clone());
             let again = serde_json::to_value(&again).unwrap();
             let kept = &again["member"];
-            assert!(kept["under"].is_null());
+            assert!(kept["under"].is_null() || kept["under"] == "7-7");
+            let look = &kept["lead"];
+            assert!(look.is_null() || look["folded"].is_boolean());
+            assert!(look["colour"].is_null() || look["colour"] == 1);
             assert_eq!(
                 serde_json::from_value::<super::super::Member>(kept.clone()).unwrap(),
                 member
             );
+
+            // The same beside a live host's socket.
+            if ["colour", "folded"].contains(&field) {
+                let mut look = json!({"colour": 1, "folded": true});
+                look[field] = value.clone();
+                let beside = socket.with_extension(super::super::LEAD);
+                std::fs::write(&beside, look.to_string()).unwrap();
+                let look = super::super::lead_kept(&socket).expect("the other value is read");
+                assert_eq!(
+                    (look.colour, look.folded),
+                    (colour, folded),
+                    "{field} {value}"
+                );
+            }
         }
     }
 

@@ -234,6 +234,7 @@ fn a_helper_in_peek_has_the_keys_while_it_is_open() {
         parent_key: None,
         formerly: Vec::new(),
         under: None,
+        lead: Default::default(),
     });
     app.dock.sessions[helper].tabbed = false;
     app.dock.active = Some(lead);

@@ -222,8 +222,9 @@ impl Card {
         use crate::app::TileState;
         let since_words = |at: Instant| crate::inbox::age(at, Instant::now());
         let root = from.root.to_path_buf();
-        let tops: Vec<&crate::agents::Row> =
-            from.rows.iter().filter(|r| r.parent.is_none()).collect();
+        let tops: Vec<&crate::agents::Row> = (from.rows.iter())
+            .filter(|r| crate::agents::on_its_own(r, &from.rows))
+            .collect();
         let agents = tops
             .iter()
             .map(|row| {

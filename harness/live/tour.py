@@ -2377,6 +2377,122 @@ def team_scenes(scratch):
             shoot(name, steps, CODE_FILE, **{"size": "150x44", **extra}, env=env)
 
 
+def lead_scenes(scratch):
+    """Two leads with helpers under them in the lists and the tab rows (#250): each lead's
+    colour, one folded, and one that has ended while its helper goes on. Stand-ins on PATH:
+    Claude Code's starts gate and ports, Gemini's starts desk to outlive it, all through the
+    real `cellix agent run`, and ports then asks the person something."""
+    tools = f"{scratch}/lead-bin"
+    os.makedirs(tools)
+
+    def hook(kind, said, agent):
+        named = "" if agent == "claude" else f" --agent {agent}"
+        return (f"printf '%s' '{json.dumps(said)}' | sed \"s/NAME/$CELLIX_NAME/\" "
+                f"| sh -c \"'{binary}' hook{named} {kind} >/dev/null; true\"\n")
+
+    session = {"session_id": "lead-NAME", "cwd": ROOT}
+    scripts = {
+        # A second Claude Code is the third lead, with one helper.
+        "claude": 'if [ "$CELLIX_NAME" = claude-2 ]; then\n'
+        + hook("prompt", {**session, "prompt": "Notes"}, "claude")
+        + f"'{binary}' agent run --name notes codex 'Write the notes' >/dev/null\n"
+          "printf 'Notes started.\\n'\nexec sleep 300\nfi\n"
+        + hook("prompt", {**session, "prompt": "Release"}, "claude")
+        + f"'{binary}' agent run --name gate codex 'Run the gate' >/dev/null\n"
+          f"'{binary}' agent run --name ports codex 'Check the ports' >/dev/null\n"
+          "printf 'Both started.\\n'\nexec sleep 300\n",
+        "gemini": hook("prompt", {**session, "prompt": "Desktop"}, "Gemini")
+        + f"'{binary}' agent run --outlive-parent --name desk codex 'Try Desktop' >/dev/null\n"
+          "printf 'Desk started.\\n'\n"
+          f"while [ ! -e '{tools}/stop' ]; do sleep 0.2; done\n",
+        "codex": hook("session-start", session, "Codex")
+        # In the scenes of deeper families, gate starts a helper of its own once it's told to,
+        # so its question never comes among the others'.
+        + f"if [ \"$CELLIX_NAME\" = gate ] && [ -e '{tools}/deeper' ]; then\n"
+          f"while [ ! -e '{tools}/probe' ]; do sleep 0.2; done\n"
+          f"'{binary}' agent run --name probe codex 'Probe it' >/dev/null; fi\n"
+        + 'if [ "$CELLIX_NAME" = ports ]; then sleep 1\n'
+        + hook("notify", {**session, "notification_type": "permission_prompt",
+                          "message": "Codex needs your permission to run lsof"}, "Codex")
+        + "fi\nwhile IFS= read -r line; do printf 'got: %s\\n' \"$line\"; done\n",
+    }
+    for name, script in scripts.items():
+        with open(f"{tools}/{name}", "w") as f:
+            f.write("#!/bin/sh\n" + script)
+        os.chmod(f"{tools}/{name}", 0o755)
+    allow = [["until", "wants to start"], ["wait", 0.6], ["click", *ON("Allow", 1, 0, -1)],
+             ["gone", "wants to start"]]
+    started = [*command("Open Claude Code", F1), *allow, *allow, ["until", "Both started"],
+               *command("Open Gemini CLI", F1), *allow, ["until", "Desk started"], ["wait", 2.0]]
+    listed = [*started, *LIST_AGENTS, ["until", "desk"], ["wait", 1.0]]
+    layout = [*started, *command("Layout: Agents", F1), ["until", "WORKSPACES"], ["wait", 1.2]]
+    folded = [*layout, ["click", *ON("claude-1", 7)], ["until", "\u25b8 2"], ["wait", 0.6]]
+    # Its letters are whole columns there, so its chevron stands further along.
+    folded_cells = [*layout, ["click", *ON("claude-1", 9)], ["until", "\u25b8 2"], ["wait", 0.6]]
+    # In the side pane's list, where it says which helper asks, and what.
+    folded_list = [*listed, ["click", *ON("claude-1", 7)], ["until", "\u25b8 2"], ["wait", 0.6]]
+    folded_list_cells = [*listed, ["click", *ON("claude-1", 9)], ["until", "\u25b8 2"], ["wait", 0.6]]
+    # A helper with a tab of its own, which starts with its lead's colour.
+    tabbed = [*listed, ["click", *ON("gate", 1, 0, -1)], ["until", "Open in Tab"],
+              ["click", *ON("Open in Tab")], ["gone", "Open in Tab"], ["wait", 1.0]]
+    orchid = [*listed, ["click", *ON("desk", 1, 0, -1)], ["until", "Open in Tab"],
+              ["click", *ON("Open in Tab")], ["gone", "Open in Tab"], ["wait", 1.0]]
+    tabbed_layout = [*tabbed, *command("Layout: Agents", F1), ["until", "WORKSPACES"], ["wait", 1.2]]
+    # A helper of a helper, and a third lead, which wears the first's colour again.
+    deeper = [["run", f"rm -f '{tools}/probe'"], *started,
+              ["run", f"touch '{tools}/probe'"], *allow, ["wait", 1.0],
+              *command("Open Claude Code", F1), *allow, ["until", "Notes started"], ["wait", 2.0]]
+    deeper_listed = [*deeper, *LIST_AGENTS, ["until", "probe"], ["until", "notes"], ["wait", 1.0]]
+    deeper_layout = [*deeper, *command("Layout: Agents", F1), ["until", "WORKSPACES"],
+                     ["until", "probe"], ["wait", 1.2]]
+    # In a list this narrow the text under the pixels has the state's word over the names.
+    deeper_narrow = [*deeper, *command("Layout: Agents", F1), ["until", "WORKSPACES"], ["wait", 2.0]]
+    ended = [*listed, ["run", f"touch '{tools}/stop'"], ["until", "not here now"], ["wait", 1.0]]
+    light = {"background": "eff1f5"}
+    cells = {"CELLIX_TIER": "cells"}
+    scenes = [
+        ("250-leads-list", listed, {}),
+        ("250-leads-list-light", listed, light),
+        ("250-leads-list-cells", listed, cells),
+        ("250-leads-list-narrow", listed, {"size": "100x40"}),
+        ("250-leads-ended", ended, {}),
+        ("250-leads-layout", layout, {"size": "180x44"}),
+        ("250-leads-layout-light", layout, {"size": "180x44", **light}),
+        ("250-leads-layout-cells", layout, {"size": "180x44", **cells}),
+        ("250-leads-layout-narrow-light", layout, {"size": "96x46", **light}),
+        ("250-leads-folded", folded, {"size": "180x44"}),
+        ("250-leads-folded-light", folded, {"size": "180x44", **light}),
+        ("250-leads-folded-cells", folded_cells, {"size": "180x44", **cells}),
+        ("250-leads-folded-list", folded_list, {}),
+        ("250-leads-folded-list-light", folded_list, light),
+        ("250-leads-folded-list-narrow", folded_list, {"size": "100x40"}),
+        ("250-leads-folded-list-cells", folded_list_cells, cells),
+        ("250-leads-ended-light", ended, light),
+        ("250-leads-deeper-list", deeper_listed, {}),
+        ("250-leads-deeper-layout", deeper_layout, {"size": "180x44"}),
+        ("250-leads-deeper-layout-light", deeper_layout, {"size": "180x44", **light}),
+        ("250-leads-deeper-layout-narrow", deeper_narrow, {"size": "96x46"}),
+        ("250-leads-tab-orchid-light", orchid, {"size": "180x44", **light}),
+        ("250-leads-tab", tabbed, {"size": "180x44"}),
+        ("250-leads-layout-tab", tabbed_layout, {"size": "180x44"}),
+        ("250-leads-layout-tab-light", tabbed_layout, {"size": "180x44", **light}),
+    ]
+    for name, steps, extra in scenes:
+        extra = dict(extra)
+        if os.path.exists(f"{tools}/stop"):
+            os.unlink(f"{tools}/stop")
+        if "deeper" in name:
+            open(f"{tools}/deeper", "w").close()
+        elif os.path.exists(f"{tools}/deeper"):
+            os.unlink(f"{tools}/deeper")
+        env = {"PATH": f"{tools}:{os.environ['PATH']}"}
+        if "CELLIX_TIER" in extra:
+            env["CELLIX_TIER"] = extra.pop("CELLIX_TIER")
+        with tempfile.TemporaryDirectory(prefix="cxt") as sockets:
+            env["TMPDIR"] = sockets
+            shoot(name, steps, CODE_FILE, **{"size": "150x44", **extra}, env=env)
+
+
 def reviewer_scenes(scratch):
     """Review with an agent: the menu from Review's list, and what the agent suggests under
     its line. Codex is a stand-in on PATH that leaves one finding through the real
@@ -2883,7 +2999,7 @@ def agents_by_urgency(scratch):
     # Gemini CLI's row, the last place its tab's name is said.
     scenes = [
         ("250-layout-agents", [*told, *command("Layout: Agents", F1),
-                               ["until", "WORKSPACES"], ["until", "needs you"]], {"CELLIX_LAYOUT_TOUR":"1"}),
+                               ["until", "WORKSPACES"], ["until", "ASKS"]], {"CELLIX_LAYOUT_TOUR":"1"}),
         ("253-layout-agents-narrow", [*narrow_told, *command("Layout: Agents", F1),
                                      ["until", "WORKSPACES"], ["wait", 0.6]],
          {"CELLIX_LAYOUT_TOUR": "1", "size": "96x46"}),
@@ -4547,6 +4663,7 @@ with scene_home.tour_root(binary) as made:
     waits(scratch)
     task_scenes(scratch)
     team_scenes(scratch)
+    lead_scenes(scratch)
     reviewer_scenes(scratch)
     review_release_scenes(scratch)
     usage_scene(scratch)

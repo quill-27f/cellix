@@ -224,10 +224,8 @@ impl App {
     }
     /// The agents in the list this workspace draws, in its order, with how deep each stands:
     /// by what needs the person, each agent's helpers right under it.
-    fn own_rail_rows(&self) -> Vec<(crate::agents::Row, u8)> {
-        let rows = self.agent_rows();
-        let ordered = crate::agents::ordered(&rows).into_iter();
-        ordered.map(|(row, depth)| (row.clone(), depth)).collect()
+    fn own_rail_rows(&self) -> Vec<(crate::agents::Row, crate::workspaces::RailLine)> {
+        crate::workspaces::RailLine::of(&self.agent_rows(), self.agents_rail())
     }
     /// The agents layout's list in Desktop, down the window's left under the header: each
     /// agent a row as the terminal's list has it, a helper a step in under its agent.
@@ -251,17 +249,24 @@ impl App {
             grid.label_at(2.0, 2, 1, "No agents running", quiet, rail - 2, 89);
         }
         let shown = rows.iter().enumerate().skip(self.own_rail_top(rows.len()));
-        for (i, (row, depth)) in shown.take(self.own_rail_room()) {
+        // The Agents tab keeps its own there, beside this list.
+        (self.agents.folds.borrow_mut()).retain(|(cells, _)| cells.x >= rail);
+        for (i, (row, line)) in shown.take(self.own_rail_room()) {
             let y = 1 + (i - self.own_rail_top(rows.len())) as u16;
             let active = self.layout_session_active(&row.session);
             let measure = self.view.measure.as_ref();
-            crate::workspaces::paint_rail_agent(
+            let fold = crate::workspaces::paint_rail_agent(
                 grid,
                 (y, rail),
-                (row, *depth, active),
+                (row, line.goes.as_slice(), active),
+                line.folded,
                 theme,
                 measure,
             );
+            if let Some(cells) = fold {
+                let folds = &self.agents.folds;
+                folds.borrow_mut().push((cells, row.session.clone()));
+            }
         }
     }
     /// A press on the list Desktop's workspace draws: the agent on that row is looked at, its
@@ -291,7 +296,11 @@ impl App {
             MouseKind::Left => {
                 if let Some((row, _)) = rows.get(top + usize::from(mouse.y - 1)) {
                     let id = row.session.clone();
-                    self.look_at_agent(&id);
+                    if self.agents.on_fold(mouse.x, mouse.y, &id) {
+                        self.fold_agent(&id);
+                    } else {
+                        self.look_at_agent(&id);
+                    }
                 }
             }
             _ => {}
@@ -629,6 +638,12 @@ impl App {
             t.y,
             style,
         );
+        // A helper's tab starts with its lead's colour.
+        if let Some(slot) = crate::team_core::lead_over(&self.dock.sessions, i).filter(|_| t.w >= 6)
+        {
+            let at = (t.x as f32 + 0.5, t.x);
+            crate::agents::lead_bar(grid, at, t.y, slot, (measure, theme), style);
+        }
         let idle = mark.is_none()
             && t.w >= 6
             && !session.exited

@@ -4365,6 +4365,48 @@ fn a_requests_words_go_only_to_a_window_that_answers_from_its_list() {
     assert_eq!(kept.occurrence, 3, "Go to Tab and × still name it");
 }
 
+/// The line over an ended lead's helpers goes to no window that would list it as an agent:
+/// one from before 1.46 gets those helpers on their own (#250).
+#[test]
+fn an_older_window_gets_an_ended_leads_helpers_without_their_line() {
+    let row = |session: &str, parent: Option<&str>, heading| cellix_wire::AgentRow {
+        icon: cellix_render::Icon::AgentCodex,
+        name: session.into(),
+        urgency: cellix_wire::Urgency::Idle,
+        ago_ms: None,
+        detail: String::new(),
+        session: session.into(),
+        parent: parent.map(str::to_string),
+        hangs: None,
+        leads: None,
+        folded: None,
+        heading,
+    };
+    let summary = Summary {
+        agents: vec![
+            row("ended:claude-2:", None, true),
+            row("gate", Some("ended:claude-2:"), false),
+            row("lead", None, false),
+            row("ports", Some("lead"), false),
+        ],
+        ..Summary::default()
+    };
+    let read = |minor: u16| {
+        let mut read = summary.clone();
+        for_peer(&mut read, minor);
+        read.agents
+    };
+    assert_eq!(read(cellix_wire::LEADS_SINCE), summary.agents);
+    let older: Vec<_> = (read(cellix_wire::LEADS_SINCE - 1).into_iter())
+        .map(|row| (row.session, row.parent))
+        .collect();
+    let expected = [("gate", None), ("lead", None), ("ports", Some("lead"))];
+    assert_eq!(
+        older,
+        expected.map(|(id, over)| (id.to_string(), over.map(str::to_string)))
+    );
+}
+
 /// A client of `core` at `size` that says when it's covered (1.44), attached: covered until
 /// it says it isn't.
 fn attach_covering(core: &mut Core, size: (u16, u16)) -> ClientConn {

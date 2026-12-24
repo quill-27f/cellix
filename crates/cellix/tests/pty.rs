@@ -8012,6 +8012,7 @@ fn native_workers_pull_pinned_work_in_both_directions_without_replaying_a_lost_o
                         parent_key: None,
                         formerly: Vec::new(),
                         under: None,
+                        lead: Default::default(),
                     }),
                 },
             )
@@ -8744,6 +8745,7 @@ fn parallel_stage_assignments_respect_the_contract_and_own_separate_git_checkout
                         parent_key: None,
                         formerly: Vec::new(),
                         under: None,
+                        lead: Default::default(),
                     }),
                 },
             )
@@ -9765,6 +9767,7 @@ fn a_scheduled_brief_recommendation_reaches_its_bound_session_with_its_criteria(
                     parent_key: None,
                     formerly: Vec::new(),
                     under: None,
+                    lead: Default::default(),
                 }),
             },
         )

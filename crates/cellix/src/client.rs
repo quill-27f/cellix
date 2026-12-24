@@ -834,6 +834,14 @@ impl Space {
         }
     }
 
+    /// Folds a lead's helpers away under it in the lists, or shows them again.
+    pub fn fold_agent(&mut self, id: &str) {
+        match self {
+            Self::Local(app) => app.as_person(|app| app.fold_agent(id)),
+            Self::Remote(remote) => remote.command(WireCommand::FoldAgent(id.to_string())),
+        }
+    }
+
     pub fn look_at_agent(&mut self, id: &str) {
         match self {
             Self::Local(app) => app.as_person(|app| app.look_at_agent(id)),
@@ -2960,6 +2968,12 @@ impl Remote {
                 usage: None,
                 warn: false,
                 title: String::new(),
+                family: crate::agents::Family {
+                    hangs: row.hangs,
+                    leads: row.leads,
+                    folded: row.folded,
+                    heading: row.heading,
+                },
             })
             .collect()
     }

@@ -108,6 +108,7 @@ fn start(
         parent_key: None,
         formerly: Vec::new(),
         under: None,
+        lead: Default::default(),
     });
     tab.tabbed = parent.is_none();
     tab.agent_session = Some(session.to_string());
@@ -925,6 +926,7 @@ fn a_helper_ends_with_its_starter_resumed_then_closed() {
         parent_key: None,
         formerly: vec!["1-1".into()],
         under: None,
+        lead: Default::default(),
     };
     let gone = crate::dock::Gone {
         member: resumed,
@@ -1055,6 +1057,7 @@ fn put_under_shows_an_ended_leads_helpers_under_another_and_only_shows_them() {
             parent_key: None,
             formerly: Vec::new(),
             under: None,
+            lead: Default::default(),
         }),
     };
     const HELPERS: [&str; 3] = ["gate", "ports", "desk"];
@@ -1090,7 +1093,7 @@ fn put_under_shows_an_ended_leads_helpers_under_another_and_only_shows_them() {
 
     // From one helper's row, all three.
     app.run(Command::ListAgents);
-    let row = row_at(&app, "G gate ");
+    let row = row_at(&app, "gate helper");
     press(&mut app, MouseKind::Right, row);
     let item = row_at(&app, "Put All 3 from claude-2 Under");
     press(&mut app, MouseKind::Left, item);
@@ -1271,4 +1274,264 @@ fn put_under_moves_the_agents_its_menu_named_or_none() {
     let all = action(&app, helpers[1], "Take All 2 Out from Under lead-a", None);
     app.menu_action(all);
     assert_eq!(under(&app), [Some(b), None, None]);
+}
+
+/// Leads with helpers under them, started here: each lead and helper by name, its lead's name
+/// and its job. Gives their places among the tabs.
+#[cfg(unix)]
+fn families(dir: &Path, app: &mut App, agents: &[(&str, Option<&str>, &str)]) -> Vec<usize> {
+    let mut places = Vec::new();
+    for (name, lead, job) in agents {
+        let ready = format!("{name}-ready");
+        // Idle by its title, as Claude Code's says it: what it does comes from its hooks.
+        let title = format!("✳ {name}");
+        let index = start(dir, app, (name, *lead, name), (&title, &ready));
+        let key = lead.and_then(|lead| {
+            let (_, _, job) = agents.iter().find(|(name, ..)| *name == lead)?;
+            Some((*job).to_string())
+        });
+        as_job(app, index, job, |m| m.parent_key = key);
+        places.push(index);
+    }
+    crate::team_core::colour_leads(&mut app.dock.sessions);
+    places
+}
+
+#[cfg(unix)]
+fn row_of(app: &App, name: &str) -> crate::agents::Row {
+    let mut rows = app.agent_rows().into_iter();
+    rows.find(|r| r.name == name)
+        .unwrap_or_else(|| panic!("{name}'s row"))
+}
+
+/// A lead has a colour of its own from its first helper on, which its helpers' lines and tabs
+/// wear at any depth: the next lead takes another, a third the first's again, and none moves
+/// as others come and go (#250).
+#[test]
+#[cfg(unix)]
+fn a_lead_keeps_its_colour_as_others_come_and_go() {
+    use crate::team_core::{colour_leads, lead_over};
+    let (dir, mut app) = project();
+    let at = families(
+        dir.path(),
+        &mut app,
+        &[
+            ("one", None, "1-1"),
+            ("one-a", Some("one"), "1-2"),
+            ("one-a-i", Some("one-a"), "1-3"),
+            ("alone", None, "4-4"),
+            ("two", None, "2-1"),
+            ("two-a", Some("two"), "2-2"),
+        ],
+    );
+    let own = |app: &App, name: &str| row_of(app, name).family;
+    assert_eq!(own(&app, "one").leads, Some(0));
+    assert_eq!(own(&app, "two").leads, Some(1));
+    assert_eq!(own(&app, "alone"), crate::agents::Family::default());
+    // A helper with one of its own wears the top lead's, and has none itself.
+    assert_eq!(own(&app, "one-a").hangs, Some(0));
+    assert_eq!(own(&app, "one-a").leads, None);
+    assert_eq!(own(&app, "one-a").folded, None, "only the top one folds");
+    assert_eq!(own(&app, "one-a-i").hangs, Some(0));
+    assert_eq!(lead_over(&app.dock.sessions, at[2]), Some(0));
+    assert_eq!(lead_over(&app.dock.sessions, at[0]), None);
+
+    // The first lead's helpers end: the second keeps its own, and so does the first.
+    for index in [at[1], at[2]] {
+        app.dock.sessions[index].exited = true;
+    }
+    assert!(!colour_leads(&mut app.dock.sessions), "nothing given again");
+    assert_eq!(own(&app, "two").leads, Some(1));
+    let kept = |app: &App, i: usize| app.dock.sessions[i].member.as_ref().unwrap().lead.colour;
+    assert_eq!(kept(&app, at[0]), Some(0));
+    // Another becomes a lead: the colour no lead shown here wears.
+    app.put_under(&[at[4]], Some(at[3]));
+    colour_leads(&mut app.dock.sessions);
+    assert_eq!(own(&app, "alone").leads, Some(0));
+    assert_eq!(
+        lead_over(&app.dock.sessions, at[5]),
+        Some(0),
+        "by the top one"
+    );
+    assert_eq!(
+        kept(&app, at[4]),
+        Some(1),
+        "two's own is kept for when it leads again"
+    );
+}
+
+/// A press on the chevron after a lead's name folds its helpers away and never opens it; its
+/// row then says how many there are and the most urgent of what they say, and a press shows
+/// them again (#250).
+#[test]
+#[cfg(unix)]
+fn a_folded_lead_says_how_many_and_the_most_urgent() {
+    let (dir, mut app) = project();
+    families(
+        dir.path(),
+        &mut app,
+        &[
+            ("lead", None, "1-1"),
+            ("gate", Some("lead"), "1-2"),
+            ("ports", Some("gate"), "1-3"),
+        ],
+    );
+    // Each by its name, as its hooks say it.
+    for (name, state) in [
+        ("lead", AgentState::Working),
+        ("ports", AgentState::NeedsYou),
+    ] {
+        let Request::Agent(event) = said(name.into(), state) else {
+            unreachable!()
+        };
+        app.serve(Request::Agent(AgentEvent {
+            name: name.into(),
+            ..event
+        }));
+    }
+    settle(&mut app);
+    app.run(Command::ListAgents);
+    let listed = |app: &App| {
+        let rows = app.agent_rows();
+        let order = crate::agents::ordered(&rows);
+        order
+            .iter()
+            .map(|(r, _)| r.name.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(listed(&app), ["lead", "gate", "ports"]);
+    let chevron = |app: &App| {
+        screen(app);
+        let folds = app.agents.folds.borrow();
+        assert_eq!(folds.len(), 1, "the top lead's alone: {folds:?}");
+        (folds[0].0.x + 1, folds[0].0.y)
+    };
+    let front = app.dock.active;
+    let on = chevron(&app);
+    press(&mut app, MouseKind::Left, on);
+    assert_eq!(listed(&app), ["lead"]);
+    assert_eq!(app.dock.active, front, "nothing was opened");
+    let rows = app.agent_rows();
+    let shown = crate::agents::as_shown(&row_of(&app, "lead"), &rows);
+    assert_eq!(shown.urgency, crate::agents::Urgency::NeedsYou);
+    let (_, y) = chevron(&app);
+    let said = screen(&app).row_text(y);
+    assert!(said.contains("▸ 2"), "how many: {said:?}");
+    assert!(
+        said.contains(crate::above::approval_word()),
+        "what's asked: {said:?}"
+    );
+
+    let on = chevron(&app);
+    press(&mut app, MouseKind::Left, on);
+    assert_eq!(listed(&app), ["lead", "gate", "ports"]);
+}
+
+/// Helpers whose starter isn't here stand together under a quiet line that says whose they
+/// were, which is no agent: it isn't counted, and a press on it offers whom to put them under
+/// (#250).
+#[test]
+#[cfg(unix)]
+fn an_ended_leads_helpers_stand_under_a_line_that_offers_put_under() {
+    let (dir, mut app) = project();
+    let at = families(
+        dir.path(),
+        &mut app,
+        &[
+            ("claude-1", None, "1-1"),
+            ("gate", None, "2-2"),
+            ("ports", None, "3-3"),
+        ],
+    );
+    for index in [at[1], at[2]] {
+        let member = app.dock.sessions[index].member.as_mut().unwrap();
+        member.parent = Some("claude-2".into());
+        member.parent_key = Some("9-9".into());
+    }
+    settle(&mut app);
+    let rows = app.agent_rows();
+    let lines: Vec<_> = rows.iter().filter(|r| r.family.heading).collect();
+    assert_eq!(lines.len(), 1, "one for both");
+    assert!(lines[0].name.contains("claude-2"), "{}", lines[0].name);
+    for name in ["gate", "ports"] {
+        let row = row_of(&app, name);
+        assert_eq!(row.parent.as_ref(), Some(&lines[0].session));
+        assert_eq!(row.family.hangs, None, "in no lead's colour");
+        assert!(crate::agents::on_its_own(&row, &rows), "{name} is counted");
+    }
+    assert!(
+        !crate::agents::on_its_own(lines[0], &rows),
+        "the line isn't"
+    );
+    app.run(Command::ListAgents);
+    let line = row_at(&app, "Started by claude-2");
+    press(&mut app, MouseKind::Left, line);
+    let lead = row_at(&app, "claude-1");
+    press(&mut app, MouseKind::Left, lead);
+    settle(&mut app);
+    assert_eq!(
+        row_of(&app, "gate").family.hangs,
+        row_of(&app, "claude-1").family.leads
+    );
+    assert!(
+        !app.agent_rows().iter().any(|r| r.family.heading),
+        "the line is gone"
+    );
+}
+
+/// A lead's colour and whether it's folded are there again in the next Cellix, read back as
+/// it picks up what still runs: not given anew, which would have been the first colour, since
+/// the lead that wore it has ended by then (#250, claude-1's third note on board A).
+#[test]
+#[cfg(unix)]
+fn a_leads_colour_and_fold_are_there_in_the_next_cellix() {
+    use super::tests::current_host;
+    let (dir, mut app) = project();
+    let job = |name: &str, parent: Option<(&str, &str)>| crate::hold::Job {
+        name: name.to_string(),
+        argv: vec!["agent".to_string()],
+        env: Vec::new(),
+        folder: dir.path().to_path_buf(),
+        size: (80, 24),
+        pixels: (0, 0),
+        member: Some(crate::hold::Member {
+            name: name.to_string(),
+            kind: "command".to_string(),
+            parent: parent.map(|(name, _)| name.to_string()),
+            parent_key: parent.map(|(_, key)| key.to_string()),
+            ..Default::default()
+        }),
+    };
+    let _hosts = [
+        current_host(dir.path(), "1-1", &job("one", None), None),
+        current_host(dir.path(), "1-2", &job("one-a", Some(("one", "1-1"))), None),
+        current_host(dir.path(), "2-1", &job("two", None), None),
+        current_host(dir.path(), "2-2", &job("two-a", Some(("two", "2-1"))), None),
+    ];
+    app.rejoin_sessions();
+    settle(&mut app);
+    crate::team_core::colour_leads(&mut app.dock.sessions);
+    assert_eq!(row_of(&app, "one").family.leads, Some(0));
+    let two = row_of(&app, "two");
+    assert_eq!(two.family.leads, Some(1));
+    app.fold_agent(&two.session);
+    assert_eq!(row_of(&app, "two").family.folded, Some(true));
+    drop(app);
+
+    // The first lead and its helper end while no Cellix runs.
+    let folder = crate::hold::folder_of(dir.path());
+    for entry in std::fs::read_dir(&folder).unwrap().flatten() {
+        if entry.file_name().to_string_lossy().starts_with("1-") {
+            std::fs::remove_file(entry.path()).unwrap();
+        }
+    }
+    let mut next = App::new(dir.path().to_path_buf(), (100, 30));
+    next.restore_state();
+    next.rejoin_sessions();
+    settle(&mut next);
+    crate::team_core::colour_leads(&mut next.dock.sessions);
+    let two = row_of(&next, "two").family;
+    assert_eq!((two.leads, two.folded), (Some(1), Some(true)));
+    assert_eq!(row_of(&next, "two-a").family.hangs, Some(1));
+    let _ = std::fs::remove_dir_all(folder);
 }

@@ -789,6 +789,7 @@ fn start_here(
             parent_key: None,
             formerly: Vec::new(),
             under: None,
+            lead: Default::default(),
         }),
     };
     let sessions = crate::hold::folder_of(root);

@@ -396,6 +396,7 @@ impl Stopped {
     pub fn forget(&self) {
         for extension in [
             "json", "log", "agent", "pid", "quit", MOVING, UNSURE, CLAIMED, "test", ROLE, UNDER,
+            LEAD,
         ] {
             let _ = std::fs::remove_file(self.notes.with_extension(extension));
         }
@@ -457,6 +458,69 @@ pub struct Member {
         skip_serializing_if = "Option::is_none"
     )]
     pub under: Option<String>,
+    /// How it's shown while others stand under it: its colour and whether it's folded. Kept
+    /// beside its socket (`LEAD`), and carried by a resume (to-do #250).
+    #[serde(
+        default,
+        deserialize_with = "cellix_wire::or_default",
+        skip_serializing_if = "LeadLook::is_plain"
+    )]
+    pub lead: LeadLook,
+}
+
+/// How a lead is shown: which of the lead colours is its own, given when it first has a helper
+/// and kept from then on, and whether its helpers are folded away under it. Each is read on
+/// its own: one that can't be is as none, and costs neither the other nor the job they're in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeadLook {
+    #[serde(
+        default,
+        deserialize_with = "cellix_wire::or_default",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub colour: Option<u8>,
+    #[serde(default, deserialize_with = "cellix_wire::or_default")]
+    pub folded: bool,
+}
+
+impl LeadLook {
+    fn is_plain(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Beside a host's socket, how its agent is shown as a lead (`Member::lead`).
+pub const LEAD: &str = "lead";
+
+/// How the agent of the host at `socket` is shown as a lead, as kept beside it: none where
+/// nothing is, or what's there says nothing of it.
+pub fn lead_kept(socket: &Path) -> Option<LeadLook> {
+    let path = socket.with_extension(LEAD);
+    #[cfg(unix)]
+    let bytes = host::read_plain(&path, 256).ok()?;
+    #[cfg(not(unix))]
+    let bytes = std::fs::read(&path).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// Keeps beside the host at `socket` how its agent is shown as a lead.
+pub fn set_lead(socket: &Path, look: LeadLook) -> std::io::Result<()> {
+    let said = serde_json::to_vec(&look).map_err(std::io::Error::other)?;
+    write_beside(socket, LEAD, &said)
+}
+
+/// Writes `bytes` beside `socket` under `extension`: whole, then renamed into place, so a
+/// reader never sees half of them.
+fn write_beside(socket: &Path, extension: &str, bytes: &[u8]) -> std::io::Result<()> {
+    let path = socket.with_extension(extension);
+    let part = socket.with_extension(format!("{extension}-{}", std::process::id()));
+    #[cfg(unix)]
+    host::write_plain(&part, bytes)?;
+    #[cfg(not(unix))]
+    std::fs::write(&part, bytes)?;
+    std::fs::rename(&part, &path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&part);
+    })
 }
 
 /// Beside a host's socket, the key of the agent the person chose to show it under, or an empty
@@ -516,6 +580,9 @@ pub fn member_of(socket: &Path, job: &Job) -> Option<Member> {
     if let Some(under) = under_kept(socket) {
         member.under = under;
     }
+    if let Some(look) = lead_kept(socket) {
+        member.lead = look;
+    }
     Some(member)
 }
 
@@ -550,15 +617,7 @@ pub fn set_under(socket: &Path, key: Option<&str>) -> std::io::Result<()> {
         let said = format!("{key} can't name an agent");
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, said));
     }
-    let path = socket.with_extension(UNDER);
-    let part = socket.with_extension(format!("{UNDER}-{}", std::process::id()));
-    #[cfg(unix)]
-    host::write_plain(&part, key.unwrap_or("").as_bytes())?;
-    #[cfg(not(unix))]
-    std::fs::write(&part, key.unwrap_or(""))?;
-    std::fs::rename(&part, &path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&part);
-    })
+    write_beside(socket, UNDER, key.unwrap_or("").as_bytes())
 }
 
 /// Links the host at `socket` to the harness role `role`, or unlinks it with `None`, for this
