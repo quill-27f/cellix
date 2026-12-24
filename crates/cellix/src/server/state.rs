@@ -444,8 +444,8 @@ fn matches_in(buffer: &Buffer, query: &str, options: Options) -> (Vec<Match>, Op
     (matches, None)
 }
 
-fn hash_of(runs: &Vec<Run>) -> u64 {
-    use std::hash::{Hash, Hasher};
+pub(super) fn hash_of(runs: &impl std::hash::Hash) -> u64 {
+    use std::hash::Hasher;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     runs.hash(&mut hasher);
     hasher.finish()
@@ -468,7 +468,7 @@ fn move_colours(held: &mut BTreeMap<u32, u64>, first: u32, before: u32, after: u
 }
 
 /// The wire's name for a kind of code.
-fn token(token: cellix_lang::Token) -> Token {
+pub(super) fn token(token: cellix_lang::Token) -> Token {
     use cellix_lang::Token as T;
     match token {
         T::Keyword => Token::Keyword,

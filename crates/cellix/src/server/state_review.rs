@@ -10,10 +10,17 @@
 //! watch naming an older revision is one sent before those edits came: it's answered by
 //! nothing, and the window watches again once it has them. A change only to what the head
 //! says of the hunks goes as the head, at the same revision.
+//!
+//! How the rows are coloured goes after them in the same batch, for the rows the window looks
+//! at and holds, each once and again only as its colours change.
+
+use std::collections::{HashMap, HashSet};
 
 use cellix_wire::page::{Edit, Edits, Fill, Head, RowId};
 use cellix_wire::review::{DiffHead, Row, Side};
-use cellix_wire::state::{Change, Lines, Object, ObjectId, Watch};
+use cellix_wire::state::{Change, Lines, Object, ObjectId, Run, Watch};
+
+use super::state::{hash_of, token};
 
 use crate::App;
 
@@ -63,6 +70,10 @@ struct Sent {
     need: Vec<Lines>,
     /// The batch of the window's last snapshot, which its rows name (`Fill::reset`).
     reset: u64,
+    /// The rows looked at whose colours the window has, each with a hash of them.
+    coloured: HashMap<RowId, u64>,
+    /// Colours are owed: a snapshot carries none, and a batch may have had no room.
+    plain: bool,
 }
 
 impl Sent {
@@ -109,6 +120,63 @@ impl Sent {
             }
         }
         (fills, left)
+    }
+
+    /// The colours the window hasn't been sent, or that changed, of the rows it looks at and
+    /// has been sent, within the batch's `budget`. A row with none is said only where the
+    /// window has some to let go of.
+    fn colours(&mut self, app: &App, budget: &mut usize) -> Option<Change> {
+        self.plain = false;
+        let owed = |row: u32| self.need.iter().any(|n| n.start <= row && row < n.end);
+        let mut out = Vec::new();
+        for range in &self.ranges {
+            for row in range.start..range.end.min(self.rows.len() as u32) {
+                let id = self.rows[row as usize].0;
+                if owed(row) {
+                    continue;
+                }
+                let [old, new] = app.state_review_runs(row as usize).map(|side| {
+                    let run = |(start, end, kind)| Run {
+                        start,
+                        end,
+                        token: token(kind),
+                    };
+                    side.into_iter().map(run).collect::<Vec<Run>>()
+                });
+                let hash = hash_of(&(&old, &new));
+                let held = self.coloured.get(&id);
+                if held == Some(&hash) {
+                    continue;
+                }
+                if held.is_some() || !(old.is_empty() && new.is_empty()) {
+                    if *budget == 0 {
+                        self.plain = true;
+                        break;
+                    }
+                    *budget = budget.saturating_sub(16 + 12 * (old.len() + new.len()));
+                    out.push((id, old, new));
+                }
+                self.coloured.insert(id, hash);
+            }
+        }
+        (!out.is_empty()).then_some(Change::DiffColours {
+            id: self.id,
+            revision: self.revision,
+            rows: out,
+        })
+    }
+
+    /// Lets go of the colours of rows the window doesn't hold any more: those it no longer
+    /// looks at, and those it asks for again.
+    fn forget_colours(&mut self) {
+        let within =
+            |ranges: &[Lines], row: u32| ranges.iter().any(|r| r.start <= row && row < r.end);
+        let kept: HashSet<RowId> = (self.ranges.iter())
+            .flat_map(|r| r.start..r.end.min(self.rows.len() as u32))
+            .filter(|row| !within(&self.need, *row))
+            .map(|row| self.rows[row as usize].0)
+            .collect();
+        self.coloured.retain(|id, _| kept.contains(id));
     }
 }
 
@@ -168,6 +236,8 @@ impl ReviewLink {
         let sent = self.sent.as_mut()?;
         sent.reset = batch;
         sent.need.clear();
+        sent.coloured.clear();
+        sent.plain = true;
         let (fills, left) = sent.fills(&sent.ranges.clone(), budget);
         sent.need = left;
         Some(Object::Diff {
@@ -205,6 +275,7 @@ impl ReviewLink {
             }
         }
         sent.need = merged;
+        sent.forget_colours();
         true
     }
 
@@ -222,6 +293,8 @@ impl ReviewLink {
             sent.need = left;
             out.extend(fills.into_iter().map(Change::DiffRows));
         }
+        // After the rows, so they're of the revision the window holds by then.
+        out.extend((self.sent.as_mut()).and_then(|sent| sent.colours(app, budget)));
         out
     }
 
@@ -258,6 +331,8 @@ impl ReviewLink {
                         ranges: Vec::new(),
                         need: Vec::new(),
                         reset: self.reset,
+                        coloured: HashMap::new(),
+                        plain: false,
                     });
                     out.push(Change::DiffHead(Box::new(new.head())));
                 }
@@ -266,9 +341,9 @@ impl ReviewLink {
         out
     }
 
-    /// Whether rows are still owed past a batch's budget.
+    /// Whether rows, or their colours, are still owed past a batch's budget.
     pub fn owed(&self) -> bool {
-        self.sent.as_ref().is_some_and(|s| !s.need.is_empty())
+        (self.sent.as_ref()).is_some_and(|s| !s.need.is_empty() || s.plain)
     }
 }
 
@@ -327,6 +402,7 @@ impl Sent {
                 };
                 self.rows.push((id, row));
             }
+            self.coloured.clear();
             vec![Edit::Invalidate]
         };
         self.revision += 1;

@@ -3,7 +3,8 @@
 //! texts and git's index stay here.
 
 use super::*;
-use cellix_components::review::Fixed;
+use cellix_components::review::{Fixed, LineTokens};
+use cellix_lang::Token;
 use cellix_wire::review::{Basis, DiffHead, HunkHead, Row, RowKind, Side};
 
 /// The file as git's index held it at one state of the index.
@@ -19,6 +20,42 @@ pub(crate) struct Staged {
 /// wrap or scroll sideways, so nobody reads this far, and a batch holds several.
 const LINE_MOST: usize = 64 * 1024;
 
+/// The most runs of colour a side is sent: a card shows no more of a line than its width, and a
+/// minified one has tens of thousands.
+const RUNS_MOST: usize = 2048;
+
+/// The words before a cut line, which say its true length.
+fn cut_words(long: usize) -> String {
+    format!("(a line of {long} bytes, its start) ")
+}
+
+/// A side's kinds of code by byte within the text the window is sent of it (`sent`).
+fn side_runs(side: &Side, tokens: Option<&LineTokens<Token>>) -> Vec<(u32, u32, Token)> {
+    let Some(tokens) = tokens.filter(|t| !t.is_empty()) else {
+        return Vec::new();
+    };
+    let long = side.text.len();
+    let (by, text) = match long <= LINE_MOST {
+        true => (0, side.text.as_str()),
+        false => (
+            cut_words(long).len(),
+            &side.text[..side.text.floor_char_boundary(LINE_MOST)],
+        ),
+    };
+    let bytes: Vec<usize> = (text.char_indices().map(|(at, _)| at))
+        .chain([text.len()])
+        .collect();
+    let last = bytes.len() - 1;
+    (tokens.iter())
+        .take(RUNS_MOST)
+        .filter(|(from, to, _)| *from < last && from < to)
+        .map(|(from, to, token)| {
+            let (start, end) = (bytes[*from] + by, bytes[(*to).min(last)] + by);
+            (start as u32, end as u32, *token)
+        })
+        .collect()
+}
+
 /// A row as a window is sent it: each side's text cut where it's too long to send whole,
 /// after words that say its true length.
 fn sent(row: &Row) -> Row {
@@ -28,7 +65,7 @@ fn sent(row: &Row) -> Row {
             return side.clone();
         }
         let start = &side.text[..side.text.floor_char_boundary(LINE_MOST)];
-        let said = format!("(a line of {long} bytes, its start) ");
+        let said = cut_words(long);
         let (by, end) = (said.chars().count(), start.chars().count());
         Side {
             number: side.number,
@@ -114,15 +151,40 @@ impl App {
         Some(held.borrow())
     }
 
+    /// The Review this state window shows: a change an agent proposes while one waits, else its
+    /// own, where it's open.
+    fn state_review_shown(&self) -> Option<&Review> {
+        let own = self.view.state_review.as_ref()?;
+        Some(
+            (self.review.as_ref())
+                .filter(|r| r.is_proposal())
+                .unwrap_or(own),
+        )
+    }
+
+    /// The kinds of code of row `index` of the page `state_review` gives, its old side's then
+    /// its new side's, by byte within the text sent.
+    pub(crate) fn state_review_runs(&self, index: usize) -> [Vec<(u32, u32, Token)>; 2] {
+        let Some(review) = self.state_review_shown() else {
+            return Default::default();
+        };
+        let Some(Row::Line { left, right, .. }) = review.diff.rows.get(index) else {
+            return Default::default();
+        };
+        let runs = |side: &Option<Side>, tokens: &[LineTokens<Token>]| {
+            (side.as_ref()).map_or_else(Vec::new, |side| {
+                side_runs(side, side.number.checked_sub(1).and_then(|n| tokens.get(n)))
+            })
+        };
+        [runs(left, &review.tokens.0), runs(right, &review.tokens.1)]
+    }
+
     /// The file this state window's Review shows, as its diff page's head and rows: a change
     /// an agent proposes while one waits, else the workspace's. One with nothing to show has a
     /// head that names no file, so the window has a page that says so and can be closed. None
     /// where Review isn't open in this window.
     pub(crate) fn state_review(&self) -> Option<(DiffHead, Vec<Row>)> {
-        let own = self.view.state_review.as_ref()?;
-        let review = (self.review.as_ref())
-            .filter(|r| r.is_proposal())
-            .unwrap_or(own);
+        let review = self.state_review_shown()?;
         let basis = if review.is_proposal() {
             Basis::Proposal
         } else {

@@ -20863,5 +20863,26 @@
     "title": "A diff page is said to change only when it did (#134)",
     "test": "a_page_is_said_to_change_only_when_it_did",
     "passes": true
+  },
+  {
+    "id": "state-review-colours",
+    "milestone": 17,
+    "title": "A state window's diff is coloured as code, again as it changes (#134)",
+    "test": "a_state_window_colours_a_diffs_code_and_again_as_it_changes",
+    "passes": true
+  },
+  {
+    "id": "state-review-colours-scrolled",
+    "milestone": 17,
+    "title": "A diff's colours come with rows scrolled to and after a snapshot (#134)",
+    "test": "a_diffs_colours_come_with_rows_scrolled_to_and_after_a_snapshot",
+    "passes": true
+  },
+  {
+    "id": "state-review-colours-cut",
+    "milestone": 17,
+    "title": "A cut line's colours stand on its words, and plain text has none (#134)",
+    "test": "a_cut_lines_colours_stand_on_its_words_and_plain_text_has_none",
+    "passes": true
   }
 ]

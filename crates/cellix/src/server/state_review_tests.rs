@@ -8,6 +8,7 @@ use super::state_harness::*;
 use super::*;
 use cellix_components::state::Client;
 use cellix_render::CellMeasure;
+use cellix_wire::review::Row;
 use cellix_wire::state::{Action, Change, Lines, Object, REVIEW_SINCE, SHELL, Watch};
 use cellix_wire::{Input, Mods, MouseKind};
 
@@ -565,4 +566,178 @@ fn a_review_with_nothing_since_a_turn_names_the_turn() {
     settle_until(&mut core, &mut [&mut client], |c| {
         text_of(&c[0].grid).contains("Edits since \u{201c}fix the queue\u{201d} show up here")
     });
+}
+
+/// A folder whose `code.rs` was `old` at its last commit and is `new` now.
+fn code_repo(old: &str, new: &str) -> (tempfile::TempDir, Core) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    std::fs::write(root.join("code.rs"), old).unwrap();
+    git(&root, &["init", "-q"]);
+    git(&root, &["config", "user.email", "t@example.com"]);
+    git(&root, &["config", "user.name", "Tester"]);
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "base"]);
+    std::fs::write(root.join("code.rs"), new).unwrap();
+    let app = App::new(root, (100, 30));
+    (dir, Core::new(app, None))
+}
+
+/// The pieces of the rows held that are coloured as `kind`, the old sides' then the new's.
+fn pieces(client: &StateClient, kind: cellix_wire::state::Token) -> [Vec<String>; 2] {
+    let diff = page(client);
+    let mut out = [Vec::new(), Vec::new()];
+    for index in diff.rows.held() {
+        let Some((id, Row::Line { left, right, .. })) = diff.rows.row(index) else {
+            continue;
+        };
+        let Some((old, new)) = diff.colours(*id) else {
+            continue;
+        };
+        for (out, (side, runs)) in out.iter_mut().zip([(left, old), (right, new)]) {
+            for piece in runs.iter().filter(|r| r.token == kind) {
+                let text = &side.as_ref().expect("a side with colours").text;
+                out.push(text[piece.start as usize..piece.end as usize].to_string());
+            }
+        }
+    }
+    out
+}
+
+/// A diff's rows are coloured as code on the state route, each side by its own file, as frames
+/// colour them; again as the file changes, a comment put round them included; and nothing is
+/// sent twice while nothing changes.
+#[test]
+fn a_state_window_colours_a_diffs_code_and_again_as_it_changes() {
+    use cellix_wire::state::Token as Kind;
+    let old = "fn one() {\n    let a = 1;\n    let b = 2;\n    let c = 3;\n}\n";
+    let new = old.replace("let b = 2", "let \u{e9}b = 22");
+    let (dir, mut core) = code_repo(old, &new);
+    let mut client = StateClient::attach_at(&mut core, (88, 30), REVIEW_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    ask_for_review(&mut client);
+    settle_until(&mut core, &mut [&mut client], |c| {
+        text_of(&c[0].grid).contains("b = 22") && !pieces(c[0], Kind::Keyword)[1].is_empty()
+    });
+    let words = ["fn", "let", "let", "let"].map(String::from).to_vec();
+    assert_eq!(pieces(&client, Kind::Keyword), [words.clone(), words]);
+    let theme = client.state.window.theme;
+    let shown = |client: &StateClient, words: &str| {
+        let text = text_of(&client.grid);
+        let (y, line) = (text.lines().enumerate())
+            .find(|(_, line)| line.contains(words))
+            .unwrap_or_else(|| panic!("no {words:?}: {text}"));
+        let x = line[..line.find(words).unwrap()].chars().count();
+        client.grid.cell(x as u16, y as u16).style.fg
+    };
+    assert_eq!(shown(&client, "let \u{e9}b"), theme.keyword);
+    // Nothing more comes while nothing changes.
+    for _ in 0..5 {
+        core.step(Instant::now());
+        let more = diff_changes(&take_noting(&mut client));
+        assert!(more.is_empty(), "{more:?}");
+    }
+    // A comment put round them takes the new side's lines, and the old side keeps its own.
+    let commented = (new.replace("    let a", "    /* let a")).replace("c = 3;", "c = 3; */");
+    std::fs::write(dir.path().join("code.rs"), commented).unwrap();
+    settle_until(&mut core, &mut [&mut client], |c| {
+        text_of(&c[0].grid).contains("/* let a") && !pieces(c[0], Kind::Comment)[1].is_empty()
+    });
+    let [was, now] = pieces(&client, Kind::Keyword);
+    assert!(was.iter().any(|w| w == "let"), "{was:?}");
+    assert!(!now.iter().any(|w| w == "let"), "{now:?}");
+}
+
+/// Rows scrolled away and back are coloured each time they come, and every row held is; a
+/// snapshot, which carries no colours, is followed by them.
+#[test]
+fn a_diffs_colours_come_with_rows_scrolled_to_and_after_a_snapshot() {
+    use cellix_wire::state::Token as Kind;
+    let line = |n: usize, by: &str| format!("let a{n} = {n}{by};\n");
+    let old: String = (0..400).map(|n| line(n, "")).collect();
+    let new: String = (0..400)
+        .map(|n| line(n, if n % 8 == 0 { "0" } else { "" }))
+        .collect();
+    let (_dir, mut core) = code_repo(&old, &new);
+    let mut client = StateClient::attach_at(&mut core, (88, 24), REVIEW_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    ask_for_review(&mut client);
+    let coloured = |client: &StateClient| {
+        let diff = page(client);
+        let mut lines = 0;
+        for index in diff.rows.held() {
+            if let Some((id, Row::Line { .. })) = diff.rows.row(index) {
+                let runs = diff.colours(*id);
+                if runs.is_none_or(|(old, new)| old.is_empty() && new.is_empty()) {
+                    return false;
+                }
+                lines += 1;
+            }
+        }
+        lines > 10
+    };
+    settle_until(&mut core, &mut [&mut client], |c| {
+        c[0].state.window.review.id.is_some() && coloured(c[0])
+    });
+    let area = client.state.window.review.area;
+    for kind in [MouseKind::ScrollDown, MouseKind::ScrollUp] {
+        for _ in 0..40 {
+            client.input(Input::Mouse {
+                kind,
+                steps: 4,
+                x: f32::from(area.x + area.w / 2),
+                y: f32::from(area.y + area.h / 2),
+                mods: Mods::default(),
+            });
+            settle(&mut core, &mut [&mut client]);
+            assert!(
+                coloured(&client),
+                "rows without colours:\n{}",
+                text_of(&client.grid)
+            );
+        }
+    }
+    let last_good = client.state.replica.seq;
+    client.send(&ClientMsg::Resync(cellix_wire::state::Resync {
+        last_good,
+        ids: Vec::new(),
+    }));
+    settle(&mut core, &mut [&mut client]);
+    assert!(coloured(&client), "after a snapshot");
+    assert!(!pieces(&client, Kind::Keyword)[0].is_empty());
+}
+
+/// A line cut for its length is coloured in the place its start was moved to, by no more runs
+/// than a card could use, and a file that isn't code is sent no colours.
+#[test]
+fn a_cut_lines_colours_stand_on_its_words_and_plain_text_has_none() {
+    use cellix_wire::state::Token as Kind;
+    let old = "let a = 1;\n";
+    let long = "let \u{e9} = 1; ".repeat(80 * 1024);
+    let (_dir, mut core) = code_repo(old, &format!("{long}\n"));
+    let mut client = StateClient::attach_at(&mut core, (120, 30), REVIEW_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    client.largest = 0;
+    ask_for_review(&mut client);
+    settle_until(&mut core, &mut [&mut client], |c| {
+        text_of(&c[0].grid).contains("bytes, its start")
+            && !pieces(c[0], Kind::Keyword)[1].is_empty()
+    });
+    let words = &pieces(&client, Kind::Keyword)[1];
+    assert!(words.iter().all(|w| w == "let"), "{words:?}");
+    assert!((100..=2048).contains(&words.len()), "{}", words.len());
+    assert!(client.largest < state::BATCH_TEXT_MOST + 256 * 1024);
+    let (_dir, mut core, _) = repo(40, 10);
+    let mut client = StateClient::attach_at(&mut core, (88, 30), REVIEW_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    ask_for_review(&mut client);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while client.state.window.review.id.is_none() || page(&client).rows.is_empty() {
+        core.step(Instant::now());
+        let sent = diff_changes(&take_noting(&mut client));
+        let colours = |c: &Change| matches!(c, Change::DiffColours { .. });
+        assert!(!sent.iter().any(colours), "{sent:?}");
+        assert!(Instant::now() < deadline, "no page came");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }

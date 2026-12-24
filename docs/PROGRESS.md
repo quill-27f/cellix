@@ -9521,3 +9521,29 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
   that one failed; Clippy and fmt for both (pages-134-r8).
 - Unverified: `harness/x verify`, Linux, Windows, and Desktop's suite on the frame route.
 - Next: the empty page's words on the canvas, the diff's colours, then the presses.
+
+## 2026-12-24: #134, Review with nothing to show, Compass asked for again, and the diff's colours
+
+- A Review with nothing to show says so as the canvas has it (ReviewEmpty134): a clear row, a bold
+  line, and a quiet one that follows what it's compared with, a turn by its name. The same on both
+  routes, under Undo where a frame shows what was discarded last. The person hasn't picked yet:
+  claude-1 had it built as drawn. `reviews_title_is_drawn_by_the_clients_measure_with_one_close`
+  asserted quiet words beside the title there, and asserts the new look now.
+- Desktop's Compass closed by its × reads as closed at once, not at the server's next summary, so
+  one asked for again stays when the server's "it went" and "it's open" are read by separate polls.
+- A diff's rows are coloured as code on the state route, each side by its own file. The colours go
+  after the rows, once each and again only as they change. A page is marked as changed only when
+  something of it did.
+- Proven: each new test red on the old code and green on the new (-r9); 24 pictures of the
+  page with and without changes, no new air finding (tour). The whole `cellix` lib suite 2652 passed,
+  6 ignored, cellix-components' 307; Desktop 397 passed and one failed on the state route, 398 passed
+  and none failed on frames (-r9-whole). Clippy then refused one closure in `Sent::colours`; it and
+  each commit alone were checked after (-r9-each).
+- Unverified: `harness/x verify`, Linux and Windows.
+- Still red on the state route: `desktop_starts_the_approved_project_lead_in_local_and_ssh_workspaces`.
+  It sets a project up, and a state window has no setup page (#269).
+- Left as they were: a wide frame keeps its empty CHANGES column beside the page, which the board
+  hasn't. No picture shows code's colours on a changed line yet: the scenes' file is Markdown. A
+  "Compass went" already on its way as the person comes back to it without closing it there can
+  still put the page away.
+- Next: Review's presses, Keep first, with these two for the look.

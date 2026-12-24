@@ -6421,6 +6421,9 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   and Reject, and the rest none (`review::Offers`), a basis this side doesn't know among them.
   Rows share the batch's byte budget with the documents' lines, a watch is sent nothing outside
   its ranges, and a side of a line over 64 KiB is cut after words that say its length.
+  A row's colours follow it (`Change::DiffColours`), each side's by its own file's highlighting and
+  by byte within the text sent: once for each row looked at, again as they change, after a
+  snapshot, which carries none, and for a row asked for again. A side is sent 2048 runs at most.
 - What stays open after a press, a menu, a question or a prompt, names what it was opened on by
   what it is, never by its place in a list that can change meanwhile (frame route, #134): a
   file's tab by its editor (`menu::TabOf`), a side pane's tab by its session's number
