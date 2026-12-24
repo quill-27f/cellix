@@ -9414,3 +9414,13 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 ## 2026-12-24 · The agents layout's header has all its words on one line (for 0.41.1; claude-leads)
 
 - "AGENTS" and the words after it stood 1 or 2 px lower than Files and Changes, which were raised for the file's chip. Each is now raised by its own size onto that line. The test reads the feet of the letters as drawn, in Desktop's pixels and three terminals'.
+
+## 2026-12-24 · A proposed change is answered only as the window showed it (to-do #267, codex-review's HOLD on d57bb80d0; claude-leads)
+
+- Every way to answer goes through one gate (`change_answerable`): a press, a hunk's button, a key, a command and a typed reason. The change there now must be the one this window last presented, with its text as it was then. Commands went by the place alone, so a second Accept saved the next change unseen.
+- A hunk dropped in one window changes what every answer sends. Another window's answer waits until it has shown that; a reason being typed there stays, for the change as it now is. The last hunk decided answers with its own press.
+- Presented means on the screen by its client's word, and not covered or unfocused, by the rule a card's buttons have (`rows_shown::stood`). That function let a row pass while covered where no standing time was asked; it no longer does.
+- A command from no window, or from one that has gone, answers nothing.
+- A refused answer says why, in one of two wordings by turns, ahead of the browser's line: a change that looks like the one it replaced makes no frame otherwise, and could never be presented.
+- An agent's new version of a change takes the old one's turn wherever that is, in the queue too, and the old is told "replaced by a newer proposal", a third item after its tab. Two agents' tabs of one name are two changes, and one agent closing its tabs leaves another's; one whose connection has closed gives way to whoever has the name.
+- Tests that rested on the fault, answering with no draw between, now draw first: `a_new_version_of_a_change_leaves_the_next_in_line`, `rejecting_every_hunk_rejects_the_proposal` and `a_rejected_hunk_leaves_the_rest_of_the_proposal`. The random walk drew before every step; its two windows now draw and present as steps of their own, and it presses hunks.

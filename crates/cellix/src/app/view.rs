@@ -211,7 +211,10 @@ pub struct View {
         crate::rows_shown::RowsShown<crate::review::HunkSeen, crate::review::HunkButton>,
     >,
     /// The proposed change this window showed in Review, by its number, as its one row (#267).
-    pub(super) change_drawn: std::cell::RefCell<crate::rows_shown::RowsShown<u64>>,
+    pub(super) change_drawn: std::cell::RefCell<crate::rows_shown::RowsShown<super::Version>>,
+    /// Which wording the last press refused for a change was told with: the next has the
+    /// other, so a refusal always makes a frame, and the change is presented with it.
+    pub(super) change_refused: std::cell::Cell<bool>,
     /// Where its bar says a proposed change waits out of view, which a press brings back.
     pub(super) change_line_at: std::cell::Cell<Option<(u16, u16)>>,
     /// Desktop's page's rows as this window showed them: what a press on one acts on.
@@ -409,6 +412,7 @@ impl View {
             draws: std::cell::RefCell::default(),
             hunk_rows: std::cell::RefCell::default(),
             change_drawn: std::cell::RefCell::default(),
+            change_refused: std::cell::Cell::new(false),
             change_line_at: std::cell::Cell::new(None),
             page_rows: std::cell::RefCell::default(),
             consent_shown: std::cell::RefCell::default(),
@@ -480,6 +484,9 @@ pub(super) struct Views {
     /// The view that sent the last key or press: it sizes the side pane's programs, as tmux's
     /// `window-size latest` does, since a terminal has one size.
     pub(super) sizing: ViewId,
+    /// The view `with_view` was last asked for, while it runs: None in it for one that has
+    /// gone, whose work then runs under another's view.
+    asked: Option<Option<ViewId>>,
     /// A state window that acted on a program since a frame window last acted (1.30): it
     /// sizes the programs it shows, each to the area it gives it, and no frame view fits the
     /// side pane's programs to its own layout meanwhile.
@@ -502,6 +509,7 @@ impl Default for Views {
             parked: Vec::new(),
             next: 1,
             sizing: 0,
+            asked: None,
             programs_by: None,
             program_copies: Vec::new(),
         }
@@ -702,6 +710,24 @@ impl App {
     /// Runs `f` with `view` in `App::view`: what it handles, draws or takes is that view's.
     /// An unknown view runs `f` under the one in `App::view`.
     pub fn with_view<R>(&mut self, view: ViewId, f: impl FnOnce(&mut App) -> R) -> R {
+        let known =
+            view == self.views.current || self.views.parked.iter().any(|(id, _)| *id == view);
+        let before = self.views.asked.replace(known.then_some(view));
+        let out = self.run_in_view(view, f);
+        self.views.asked = before;
+        out
+    }
+
+    /// Whether what runs now was asked in the window in `App::view`: a server's window is
+    /// named by `with_view`, and one this process draws is the only one.
+    pub(super) fn asked_here(&self) -> bool {
+        match self.views.asked {
+            Some(view) => view == Some(self.views.current),
+            None => !self.shown_on_ack,
+        }
+    }
+
+    fn run_in_view<R>(&mut self, view: ViewId, f: impl FnOnce(&mut App) -> R) -> R {
         let current = self.views.current;
         if view == current {
             return f(self);

@@ -10,6 +10,7 @@
 //! which nobody said (`Reply`).
 
 use std::collections::VecDeque;
+use std::sync::Weak;
 use std::sync::mpsc::Sender;
 
 use cellix_agent::ide::IdeCall;
@@ -53,10 +54,22 @@ impl Drop for Reply {
     }
 }
 
+/// A change as a window shows it: which, and which text it would answer with, as a hunk
+/// dropped in another window leaves the number as it was (codex-review on d57bb80d0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Version {
+    pub(super) number: u64,
+    pub(super) revision: u64,
+}
+
+/// What an agent is told whose change it has proposed anew.
+const REPLACED: &str = "replaced by a newer proposal";
+
 /// A proposed change, by the number that names it alone.
 struct Change {
     number: u64,
     tab: String,
+    from: Weak<()>,
     args: Value,
     reply: Reply,
 }
@@ -65,6 +78,18 @@ impl Change {
     fn reject(self) {
         let tab = self.tab.clone();
         self.reply.send(vec!["DIFF_REJECTED".to_string(), tab]);
+    }
+
+    fn replaced(self) {
+        let answer = ["DIFF_REJECTED", &self.tab, REPLACED].map(String::from);
+        self.reply.send(answer.into());
+    }
+
+    /// Whether it's `from`'s, on `tab`. Two agents may each have a tab of one name; one whose
+    /// connection has closed waits for nothing, and gives way to whoever has the name now.
+    fn is_of(&self, tab: Option<&str>, from: &Weak<()>) -> bool {
+        tab.is_none_or(|tab| tab == self.tab)
+            && (self.from.ptr_eq(from) || self.from.strong_count() == 0)
     }
 }
 
@@ -144,6 +169,12 @@ impl ReviewPlace {
         }
     }
 
+    /// The tabs of the changes in the queue, in their turn.
+    #[cfg(test)]
+    pub(super) fn queued_tabs(&self) -> impl Iterator<Item = &str> {
+        self.queue.iter().map(|change| &*change.tab)
+    }
+
     /// What a change that's aside waits for.
     pub(super) fn aside_until(&self) -> Option<Until> {
         let (_, until) = self.waiting.as_ref()?.aside.as_ref()?;
@@ -161,9 +192,17 @@ impl ReviewPlace {
         waiting.aside.is_none().then_some(waiting.change.number)
     }
 
+    /// The change that has the place, as it is now.
+    pub(super) fn version(&self) -> Option<Version> {
+        let number = self.placed()?;
+        let revision = self.review.as_ref()?.proposed_revision();
+        Some(Version { number, revision })
+    }
+
     /// Takes a change an agent proposes, and says whether it has the place now. Another that
-    /// waits stays, and this one is next after those before it. The same tab again is a new
-    /// version of the one that waits: the old is rejected, and the queue stays as it is.
+    /// waits stays, and this one is next after those before it. The same agent's same tab
+    /// again is a new version of the one before, waiting or in the queue: it takes that one's
+    /// turn, the old is rejected, and the others stay as they are.
     pub(super) fn propose(&mut self, call: IdeCall, make: Make) -> bool {
         let tab = (call.args["tab_name"].as_str())
             .unwrap_or_default()
@@ -172,16 +211,22 @@ impl ReviewPlace {
         let change = Change {
             number: self.last,
             tab,
+            from: call.from,
             args: call.args,
             reply: Reply(Some(call.reply)),
         };
+        let older = |old: &Change| old.is_of(Some(&change.tab), &change.from);
+        if let Some(old) = self.queue.iter_mut().find(|old| older(old)) {
+            std::mem::replace(old, change).replaced();
+            return false;
+        }
         match self.waiting.take() {
-            Some(waiting) if waiting.change.tab != change.tab => {
+            Some(waiting) if !older(&waiting.change) => {
                 self.waiting = Some(waiting);
                 self.queue.push_back(change);
                 return false;
             }
-            Some(old) => old.change.reject(),
+            Some(old) => old.change.replaced(),
             None => {}
         }
         self.place(change, make);
@@ -229,10 +274,15 @@ impl ReviewPlace {
         }
     }
 
-    /// Closes the changes of `tab`, or all, which their agent no longer waits on. Says how
-    /// many went, and whether the one that waited did.
-    pub(super) fn withdraw(&mut self, tab: Option<&str>, make: Make) -> (usize, bool) {
-        let wanted = |change: &Change| tab.is_none_or(|t| t == change.tab);
+    /// Closes the changes of `from`'s `tab`, or all of `from`'s, which it no longer waits on.
+    /// Says how many went, and whether the one that waited did.
+    pub(super) fn withdraw(
+        &mut self,
+        tab: Option<&str>,
+        from: &Weak<()>,
+        make: Make,
+    ) -> (usize, bool) {
+        let wanted = |change: &Change| change.is_of(tab, from);
         let mut closed = 0;
         for change in std::mem::take(&mut self.queue) {
             if wanted(&change) {

@@ -359,9 +359,11 @@ impl<K: PartialEq + Clone, B: Copy> RowsShown<K, B> {
 }
 
 /// A row shown `since` has stood long enough by `now` for a press that loses or starts
-/// something: `arm` is `DIALOG_ARM`, or nothing in a unit test that doesn't ask for it.
+/// something: `arm` is `DIALOG_ARM`, or nothing in a unit test that doesn't ask for it. One
+/// in a window that can't be seen now never has, however short `arm` is (`Draws::seen_since`).
 pub(crate) fn stood(since: Instant, now: Instant, arm: Duration) -> bool {
-    now.saturating_duration_since(since) >= arm
+    now.checked_duration_since(since)
+        .is_some_and(|stood| stood >= arm)
 }
 
 #[cfg(test)]

@@ -132,7 +132,7 @@ use crate::toolbar::{self, Bar, Tool};
 use available::GitNow;
 use cellix_agent::context::Agent as ContextAgent;
 use gitops::GitChoice;
-use review_place::{ReviewPlace, Until};
+use review_place::{ReviewPlace, Until, Version};
 use worktree::{NewWorktree, WorktreeChoice};
 
 /// Columns the rail takes. Five where icons are painted, which is the room a 24 pt icon and
@@ -626,7 +626,7 @@ enum PromptAction {
     RejectHunk(HunkSeen),
     /// Turn down the change Claude Code proposed, with the reason going to it.
     /// The change it was asked about, by its number.
-    RejectProposal(u64),
+    RejectProposal(Version),
     NewBranch,
     Image,
     Link,
@@ -693,6 +693,22 @@ const PROPOSING: &str = "Claude Code is proposing a change";
 
 /// What's said to an answer for a change that has gone, or that a new version replaced.
 const WITHDRAWN: &str = "That change was withdrawn";
+
+/// What's said to an answer refused because the change isn't what this window last showed: a
+/// newer one has its place, its text has changed, or it hasn't been seen yet. Each has two
+/// wordings, said in turn (`View::change_refused`).
+const CHANGE_NEWER: [&str; 2] = [
+    "A newer change took its place; look again",
+    "Look again: a newer change took its place",
+];
+const CHANGE_MOVED: [&str; 2] = [
+    "This change isn't as you saw it; look again",
+    "Look again: this change isn't as you saw it",
+];
+const CHANGE_NOT_SEEN: [&str; 2] = [
+    "Look at the change first, then answer",
+    "First look at the change, then answer",
+];
 
 /// A plan an agent is waiting on an answer for.
 struct PendingPlan {
@@ -5222,10 +5238,12 @@ impl App {
                 json!({"success": matches!(saved, Some(Ok(()))), "filePath": path}).to_string()
             }
             "close_tab" => {
-                self.withdraw_diff(Some(&text_arg("tab_name")));
+                self.withdraw_diff(Some(&text_arg("tab_name")), &call.from);
                 "TAB_CLOSED".to_string()
             }
-            "closeAllDiffTabs" => format!("CLOSED_{}_DIFF_TABS", self.withdraw_diff(None)),
+            "closeAllDiffTabs" => {
+                format!("CLOSED_{}_DIFF_TABS", self.withdraw_diff(None, &call.from))
+            }
             tool => format!("Cellix doesn't have {tool}"),
         };
         let _ = call.reply.send(vec![answer]);
@@ -5410,13 +5428,47 @@ impl App {
         self.in_drawer() && self.compact()
     }
 
-    /// The change this window really shows, as the draw decides it: only that one is answered
-    /// from here, by a key, a command, a menu or Review's own buttons.
-    fn change_in_front(&self) -> Option<u64> {
+    /// The change this window's next draw shows. What it has shown already, and so what may
+    /// be answered from here, is `change_answerable`'s to say.
+    fn change_in_front(&self) -> Option<Version> {
         let drawn = self.page_in_front() == Some("review")
             && !self.pane_over_main()
             && !self.drawer_over_page();
-        self.review.placed().filter(|_| drawn)
+        self.review.version().filter(|_| drawn)
+    }
+
+    /// The change this window last presented to the person, with its text as it was then: on
+    /// its screen, by its client's word, and where it can be seen, as a card's buttons are
+    /// (`rows_shown::stood`). None while it's covered or unfocused.
+    fn change_presented(&self) -> Option<Version> {
+        let draws = self.view.draws.borrow();
+        let mut drawn = self.view.change_drawn.borrow_mut();
+        let (version, since) = drawn.at(&draws, 0)?;
+        let seen = crate::rows_shown::stood(since, self.clock.now(), std::time::Duration::ZERO);
+        seen.then_some(*version)
+    }
+
+    /// The one gate for every way to answer, by a press, a key, a command or a reason typed:
+    /// the change there now, where it's what this window last presented and the answer comes
+    /// from this window. By the place alone, a second command saved a change nobody had seen
+    /// (codex-review on d57bb80d0).
+    fn change_answerable(&self) -> Option<Version> {
+        let front = self.change_in_front().filter(|_| self.asked_here())?;
+        (self.change_presented() == Some(front)).then_some(front)
+    }
+
+    /// Says why an answer did nothing. The words are never those of the refusal before, as a
+    /// change that looks like the one it replaced makes no frame of its own, and is presented
+    /// with these.
+    fn refuse_answer(&self) {
+        let words = match (self.change_presented(), self.review.version()) {
+            (Some(seen), Some(now)) if seen.number == now.number => CHANGE_MOVED,
+            (Some(_), _) => CHANGE_NEWER,
+            (None, _) => CHANGE_NOT_SEEN,
+        };
+        let other = self.view.change_refused.get();
+        self.view.change_refused.set(!other);
+        self.say(words[usize::from(other)]);
     }
 
     /// Whether a change waits that this window doesn't show.
@@ -5463,18 +5515,23 @@ impl App {
         }
     }
 
-    /// The change a key or a command answers now: the one in front. One that isn't is only
-    /// shown, as nothing is answered that isn't in view.
+    /// The change a key or a command answers now (`change_answerable`). One out of view is
+    /// only shown, and one asked for by no window at all does nothing.
     fn change_to_answer(&mut self) -> Option<u64> {
+        if !self.asked_here() {
+            return None;
+        }
         if self.review.waiting().is_none() {
             self.say("No proposed change is waiting");
             return None;
         }
-        let front = self.change_in_front();
-        if front.is_none() {
+        let answerable = self.change_answerable();
+        if self.change_in_front().is_none() {
             self.show_waiting_change();
+        } else if answerable.is_none() {
+            self.refuse_answer();
         }
-        front
+        Some(answerable?.number)
     }
 
     fn accept_proposal(&mut self) {
@@ -5489,10 +5546,10 @@ impl App {
         }
     }
 
-    /// Accepts change `number`, which this window shows, as far as the person kept it.
+    /// Accepts change `number`, which `change_answerable` let through, as far as the person
+    /// kept it: the last hunk's own press has changed its text since.
     fn accept_change(&mut self, number: u64) {
-        let Some(review) =
-            (self.review.as_ref()).filter(|_| self.change_in_front() == Some(number))
+        let Some(review) = (self.review.as_ref()).filter(|_| self.review.placed() == Some(number))
         else {
             self.say(WITHDRAWN);
             return;
@@ -5526,16 +5583,23 @@ impl App {
 
     /// Rejects the change `prompt` asked about, with the reason typed in it. One that has gone
     /// takes the question with it and leaves the words on the clipboard; one that something
-    /// covers meanwhile is shown first, the question still up.
-    fn reject_with_reason(&mut self, number: u64, prompt: Prompt) {
-        if self.review.waiting() != Some(number) {
+    /// covers meanwhile is shown first, and one whose text has changed since is to be looked
+    /// at again, the question still up with what was typed.
+    fn reject_with_reason(&mut self, asked: Version, mut prompt: Prompt) {
+        if self.review.waiting() != Some(asked.number) {
             self.withdrawn_with(prompt.input.trim().to_string());
-        } else if self.change_in_front() != Some(number) {
-            self.show_waiting_change();
-            self.view.overlay = Overlay::Prompt(prompt);
-        } else {
+        } else if self.change_answerable() == Some(asked) {
             self.note_rejection(0, prompt.input.trim());
-            self.reject_change(number);
+            self.reject_change(asked.number);
+        } else {
+            match self.change_in_front() {
+                None => self.show_waiting_change(),
+                Some(now) => {
+                    self.refuse_answer();
+                    prompt.action = PromptAction::RejectProposal(now);
+                }
+            }
+            self.view.overlay = Overlay::Prompt(prompt);
         }
     }
 
@@ -5556,8 +5620,8 @@ impl App {
         let Overlay::Prompt(prompt) = &self.view.overlay else {
             return;
         };
-        if let PromptAction::RejectProposal(number) = prompt.action
-            && self.review.waiting() != Some(number)
+        if let PromptAction::RejectProposal(asked) = prompt.action
+            && self.review.waiting() != Some(asked.number)
         {
             let typed = prompt.input.trim().to_string();
             self.view.overlay = Overlay::None;
@@ -5567,9 +5631,9 @@ impl App {
 
     /// Closes diffs that Claude Code no longer needs, usually because they were answered
     /// in its own prompt. Returns how many went.
-    fn withdraw_diff(&mut self, tab: Option<&str>) -> usize {
+    fn withdraw_diff(&mut self, tab: Option<&str>, from: &std::sync::Weak<()>) -> usize {
         let make = self.change_maker();
-        let (closed, waited) = self.review.withdraw(tab, &make);
+        let (closed, waited) = self.review.withdraw(tab, from, &make);
         if waited {
             self.next_change();
         }
@@ -13311,8 +13375,8 @@ impl App {
                 }
                 Ok(())
             }
-            PromptAction::RejectProposal(number) => {
-                self.reject_with_reason(*number, prompt);
+            PromptAction::RejectProposal(asked) => {
+                self.reject_with_reason(*asked, prompt);
                 return;
             }
             PromptAction::Stash(keep) => {
@@ -24156,7 +24220,7 @@ impl App {
             .borrow_mut()
             .drew_with(&draws, review.hunks_drawn());
         // And the change it is, where it's one: a press on Accept is for that one.
-        let change = self.change_in_front().map(|number| (0, number));
+        let change = self.change_in_front().map(|version| (0, version));
         (self.view.change_drawn.borrow_mut()).drew(&draws, change.into_iter().collect());
     }
 
@@ -24165,6 +24229,7 @@ impl App {
         let area = self.main_area();
         let suggested = self.suggestions();
         let placed = self.review.placed();
+        let answerable = self.change_answerable();
         let Some(review) = self.review.as_mut() else {
             return;
         };
@@ -24178,16 +24243,12 @@ impl App {
         let drawn = {
             let draws = self.view.draws.borrow();
             let mut drawn = self.view.change_drawn.borrow_mut();
-            drawn.at(&draws, 0).map(|(number, _)| *number)
+            drawn.at(&draws, 0).map(|(version, _)| version.number)
         };
         // What the window showed has gone, or a change came in its place since: what's pressed
         // was the other's, wherever it is now.
         if drawn != placed {
-            self.say(if drawn.is_some() {
-                WITHDRAWN
-            } else {
-                PROPOSING
-            });
+            self.refuse_answer();
             return;
         }
         let (button, row_shown) = {
@@ -24197,6 +24258,15 @@ impl App {
                 .map(|(seen, button, since)| (seen.clone(), button, since));
             (button, rows.at(&draws, y).is_some())
         };
+        let decides = matches!(
+            hit,
+            Some(Hit::AcceptProposal | Hit::RejectProposal | Hit::Accept(_) | Hit::Reject(_))
+        );
+        // Its text as this window showed it, too: a hunk dropped in another moves the rest.
+        if placed.is_some() && answerable.is_none() && (decides || button.is_some()) {
+            self.refuse_answer();
+            return;
+        }
         if button.is_some() || matches!(hit, Some(Hit::Accept(_) | Hit::Reject(_))) {
             let why = match &button {
                 None if row_shown => return,
@@ -24231,7 +24301,7 @@ impl App {
             Some(
                 on @ (Hit::AcceptProposal | Hit::RejectProposal | Hit::Accept(_) | Hit::Reject(_)),
             ) if review.is_proposal() => {
-                let Some(number) = drawn else {
+                let Some(version) = answerable else {
                     return;
                 };
                 let decided = match (on, self.review.as_mut()) {
@@ -24239,12 +24309,13 @@ impl App {
                     (Hit::Accept(hunk), Some(review)) => review.keep_proposed(hunk),
                     (Hit::Reject(hunk), Some(review)) => review.drop_proposed(hunk),
                     _ => {
-                        self.ask(REJECT_ASK, PromptAction::RejectProposal(number));
+                        self.ask(REJECT_ASK, PromptAction::RejectProposal(version));
                         false
                     }
                 };
+                // The last hunk decided answers at once, with what this press made of the text.
                 if decided {
-                    self.accept_change(number);
+                    self.accept_change(version.number);
                 }
             }
             Some(Hit::AcceptProposal | Hit::RejectProposal) => {}
@@ -32805,9 +32876,13 @@ impl App {
             .filter(|d| d.moving)
             .map(|d| self.landing_said(&d));
         self.view.status_browser.set(None);
+        // Why an answer was refused is said whatever else is: the change is presented with it.
+        let refused = [CHANGE_NEWER, CHANGE_MOVED, CHANGE_NOT_SEEN]
+            .iter()
+            .any(|words| words.contains(&message.as_str()));
         let browser = self
             .browser_status()
-            .filter(|_| landing.is_none() && self.neovim_line.is_empty());
+            .filter(|_| landing.is_none() && self.neovim_line.is_empty() && !refused);
         let browser = browser.as_deref();
         let hints;
         // Which other windows have it open, longest wording first (`elsewhere_forms`).
@@ -49343,7 +49418,16 @@ chmod +x terminal-browser"#,
     fn ide(tool: &str, args: Value) -> (IdeCall, std::sync::mpsc::Receiver<Vec<String>>) {
         let (reply, answer) = std::sync::mpsc::channel();
         let tool = tool.to_string();
-        (IdeCall { tool, args, reply }, answer)
+        let from = std::sync::Weak::new();
+        (
+            IdeCall {
+                tool,
+                args,
+                reply,
+                from,
+            },
+            answer,
+        )
     }
 
     fn diff_args(dir: &TempDir, tab: &str, new: &str) -> Value {
@@ -64121,6 +64205,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
     fn rejecting_every_hunk_rejects_the_proposal() {
         let (dir, mut app) = project();
         let answer = propose(&mut app, diff_args(&dir, "t", "first line\nsecond\n"));
+        let _ = screen(&app);
         app.run(Command::RejectProposal);
         assert_eq!(answer.try_recv().unwrap(), vec!["DIFF_REJECTED", "t"]);
     }
@@ -64553,6 +64638,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert_eq!(review.diff.hunks.len(), 2);
         assert!(!review.drop_proposed(0), "one hunk is still undecided");
         assert!(review.keep_proposed(0));
+        let _ = screen(&app);
         app.run(Command::AcceptProposal);
         let answer = answer.try_recv().unwrap();
         assert_eq!(answer[0], "FILE_SAVED");

@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Weak};
 
 use cellix_input::{Command, Event, Key, KeyEvent, Mods, MouseEvent, MouseKind};
 use cellix_render::Grid;
@@ -25,6 +26,17 @@ fn screen(app: &App) -> Grid {
 }
 
 fn propose(app: &mut App, dir: &TempDir, tab: &str, new: &str) -> Receiver<Vec<String>> {
+    propose_from(app, dir, &Weak::new(), tab, new)
+}
+
+/// The same, from the agent whose connection is `from`.
+fn propose_from(
+    app: &mut App,
+    dir: &TempDir,
+    from: &Weak<()>,
+    tab: &str,
+    new: &str,
+) -> Receiver<Vec<String>> {
     let path = dir.path().join("alpha.txt");
     let (reply, answer) = std::sync::mpsc::channel();
     app.ide_call(IdeCall {
@@ -34,6 +46,7 @@ fn propose(app: &mut App, dir: &TempDir, tab: &str, new: &str) -> Receiver<Vec<S
             "tab_name": tab,
         }),
         reply,
+        from: from.clone(),
     });
     answer
 }
@@ -198,7 +211,7 @@ fn a_change_withdrawn_while_aside_leaves_the_page_in_front() {
     let (dir, mut app) = project();
     let _first = propose(&mut app, &dir, "t", "second\n");
     app.run(Command::OpenSettings);
-    assert_eq!(app.withdraw_diff(Some("t")), 1);
+    assert_eq!(app.withdraw_diff(Some("t"), &Weak::new()), 1);
     assert!(app.settings_page.is_some());
     assert!(!foot(&app).contains(WAITS), "{}", foot(&app));
     app.run(Command::OpenSettings);
@@ -208,7 +221,7 @@ fn a_change_withdrawn_while_aside_leaves_the_page_in_front() {
     let _one = propose(&mut app, &dir, "one", "second\n");
     let _two = propose(&mut app, &dir, "two", "third\n");
     app.run(Command::ShowTodos);
-    assert_eq!(app.withdraw_diff(Some("one")), 1);
+    assert_eq!(app.withdraw_diff(Some("one"), &Weak::new()), 1);
     assert!(shown(&app), "the next in line");
     assert!(!foot(&app).contains(WAITS), "{}", foot(&app));
 }
@@ -288,7 +301,7 @@ fn nothing_answers_a_change_this_window_does_not_show() {
                         let _gone = propose(&mut app, &dir, "gone", "third\n");
                         let answer = propose(&mut app, &dir, "a", "second\n");
                         put_over(&mut app, over);
-                        assert_eq!(app.withdraw_diff(Some("gone")), 1);
+                        assert_eq!(app.withdraw_diff(Some("gone"), &Weak::new()), 1);
                         answer
                     }
                 };
@@ -366,8 +379,13 @@ fn a_new_version_of_a_change_leaves_the_next_in_line() {
         let new = propose(&mut app, &dir, "a", "fourth\n");
         assert_eq!(old.try_recv().unwrap()[0], "DIFF_REJECTED");
         assert!(next.try_recv().is_err() && new.try_recv().is_err());
+        if aside {
+            app.run(Command::OpenDiff);
+        }
+        assert!(shown(&app));
         app.run(Command::AcceptProposal);
         assert_eq!(new.try_recv().unwrap(), ["FILE_SAVED", "fourth\n"]);
+        assert!(shown(&app));
         app.run(Command::AcceptProposal);
         assert_eq!(next.try_recv().unwrap(), ["FILE_SAVED", "third\n"]);
     }
@@ -417,7 +435,7 @@ fn a_reason_for_a_change_that_went_reaches_no_other() {
                 propose(&mut app, &dir, "a", "third\n")
             } else {
                 let other = propose(&mut app, &dir, "b", "third\n");
-                assert_eq!(app.withdraw_diff(Some("a")), 1);
+                assert_eq!(app.withdraw_diff(Some("a"), &Weak::new()), 1);
                 other
             };
             assert_eq!(first.try_recv().unwrap()[0], "DIFF_REJECTED");
@@ -449,7 +467,7 @@ fn a_press_drawn_for_a_replaced_change_answers_nothing() {
         let new = propose(&mut app, &dir, "a", "third\n");
         press(&mut app, at);
         assert!(new.try_recv().is_err(), "{button}");
-        assert!(app.message.borrow().contains("That change was withdrawn"));
+        assert!(app.message.borrow().contains("newer change took its place"));
         assert!(!screen(&app).text().contains("Why reject it?"), "{button}");
         // Drawn since, the same press is for the new one.
         press(&mut app, at);
@@ -478,14 +496,281 @@ fn another_window_leaves_this_ones_words_where_they_are() {
     assert!(shown(&app), "{row}");
 }
 
-/// Whatever comes in whatever order, each agent gets one answer, never one the person gave
-/// with its change out of view, and none waits with nothing here to show it.
+/// Draws `view` as its server does, and says which draw that was.
+fn drawn(app: &mut App, view: super::view::ViewId) -> (u64, Grid) {
+    let mut grid = Grid::new(1, 1, app.background());
+    app.draw_view(view, &mut grid);
+    let number = app.with_view(view, |app| {
+        let number = app.draw_number();
+        app.draw_made(number, true);
+        number
+    });
+    (number, grid)
+}
+
+/// Draws `view`, and has its client say it's on the screen.
+fn presented(app: &mut App, view: super::view::ViewId) -> Grid {
+    let (number, grid) = drawn(app, view);
+    app.draw_shown(view, number);
+    grid
+}
+
+/// A second command before the next change has been drawn answers nothing: it saved one the
+/// person had never seen (codex-review's HOLD on d57bb80d0, 1).
+#[test]
+fn a_second_answer_before_the_next_change_is_drawn_answers_nothing() {
+    for way in [
+        Command::AcceptProposal,
+        Command::RejectProposal,
+        Command::OpenDiff,
+    ] {
+        let (dir, mut app) = project();
+        let first = propose(&mut app, &dir, "a", "second\n");
+        assert!(shown(&app));
+        let next = propose(&mut app, &dir, "b", "third\n");
+        app.run(way);
+        app.run(way);
+        assert!(first.try_recv().is_ok(), "{way:?}");
+        assert!(next.try_recv().is_err(), "{way:?} answered one unseen");
+        assert!(app.message.borrow().contains("newer change took its place"));
+        assert!(shown(&app));
+        app.run(way);
+        assert!(next.try_recv().is_ok(), "{way:?}");
+    }
+}
+
+/// A key meant for a change that has been replaced answers nothing, though the new one looks
+/// the same. And each refusal makes a frame, by which the change is presented: its words are
+/// never those of the one before.
+#[test]
+fn a_key_meant_for_a_replaced_change_says_why_it_did_nothing() {
+    for way in [
+        Command::AcceptProposal,
+        Command::RejectProposal,
+        Command::OpenDiff,
+    ] {
+        let (dir, mut app) = project();
+        let _old = propose(&mut app, &dir, "a", "second\n");
+        let mut before = foot(&app);
+        for _ in 0..3 {
+            let new = propose(&mut app, &dir, "a", "second\n");
+            app.run(way);
+            assert!(new.try_recv().is_err(), "{way:?}");
+            let said = foot(&app);
+            assert!(said.contains("newer change took its place"), "{said}");
+            assert_ne!(said, before, "{way:?}: no frame would come of it");
+            before = said;
+        }
+    }
+}
+
+/// Of two windows, each answers by what its own screen shows, as its client says it does: one
+/// that lags answers nothing, drawn or not, until the new change is on it.
+#[test]
+fn a_window_that_lags_answers_only_what_its_screen_shows() {
+    let (dir, mut app) = project();
+    app.shown_on_ack = true;
+    let (here, other) = (app.views.current, app.add_view_sized((150, 36)));
+    let _old = propose(&mut app, &dir, "a", "second\n");
+    presented(&mut app, here);
+    presented(&mut app, other);
+    let new = propose(&mut app, &dir, "a", "third\n");
+    presented(&mut app, here);
+    app.with_view(other, |app| app.run(Command::AcceptProposal));
+    assert!(new.try_recv().is_err(), "its screen has the old one");
+    let (number, _) = drawn(&mut app, other);
+    app.with_view(other, |app| app.run(Command::RejectProposal));
+    assert!(new.try_recv().is_err(), "drawn, and not on its screen yet");
+    app.draw_shown(other, number);
+    app.with_view(other, |app| app.run(Command::AcceptProposal));
+    assert_eq!(new.try_recv().unwrap(), ["FILE_SAVED", "third\n"]);
+}
+
+/// A command from no window, or one from a window that has gone, is nobody's answer, though
+/// another window shows the change.
+#[test]
+fn a_command_from_no_window_answers_nothing() {
+    let (dir, mut app) = project();
+    app.shown_on_ack = true;
+    let here = app.views.current;
+    let gone = app.add_view_sized((150, 36));
+    let answer = propose(&mut app, &dir, "a", "second\n");
+    presented(&mut app, here);
+    app.remove_view(gone);
+    for way in [
+        Command::AcceptProposal,
+        Command::RejectProposal,
+        Command::OpenDiff,
+    ] {
+        app.run(way);
+        app.with_view(gone, |app| app.run(way));
+        assert!(answer.try_recv().is_err(), "{way:?}");
+    }
+    app.with_view(here, |app| app.run(Command::AcceptProposal));
+    assert!(answer.try_recv().is_ok());
+}
+
+/// A window that's covered or unfocused presents nothing: an answer waits until it's seen.
+#[test]
+fn a_covered_window_answers_nothing() {
+    let (dir, mut app) = project();
+    let answer = propose(&mut app, &dir, "a", "second\n");
+    let at = find(&screen(&app), SHOWN);
+    app.rows_unseen();
+    app.run(Command::AcceptProposal);
+    press(&mut app, at);
+    assert!(answer.try_recv().is_err());
+    let said = app.message.borrow().clone();
+    assert!(said.contains("look at the change") || said.contains("Look at the change"));
+    app.rows_seen_again();
+    app.run(Command::AcceptProposal);
+    assert!(answer.try_recv().is_ok());
+}
+
+/// The file's lines, and a change to two of them that `tag` tells from others.
+fn two_hunks(dir: &TempDir, tag: &str) -> (String, String) {
+    let old: String = (0..40).map(|i| format!("line {i}\n")).collect();
+    fs::write(dir.path().join("alpha.txt"), &old).unwrap();
+    let new = (old.replace("line 2\n", &format!("two {tag}\n")))
+        .replace("line 30\n", &format!("thirty {tag}\n"));
+    (old, new)
+}
+
+/// Review's buttons that say `word`, from the top: the whole change's, then each hunk's.
+fn buttons(grid: &Grid, word: &str) -> Vec<(u16, u16)> {
+    (0..grid.height() - 1)
+        .filter_map(|y| {
+            let row = grid.row_text(y);
+            let at = row.find(word)?;
+            Some((row[..at].chars().count() as u16 + 1, y))
+        })
+        .collect()
+}
+
+/// A hunk dropped in one window changes what every answer sends, so the other's go by the
+/// text it showed: it accepted one it had never shown (codex-review's HOLD, 2). The reason
+/// being typed there stays, for the change as it is now.
+#[test]
+fn a_hunk_dropped_in_one_window_is_seen_in_the_other_before_it_answers() {
+    for way in ["accept", "reason", "hunk"] {
+        let (dir, mut app) = project();
+        app.shown_on_ack = true;
+        let (here, other) = (app.views.current, app.add_view_sized((150, 36)));
+        let (_, new) = two_hunks(&dir, "x");
+        let answer = propose(&mut app, &dir, "a", &new);
+        let at = presented(&mut app, here);
+        let there = presented(&mut app, other);
+        assert_eq!(buttons(&there, "Reject").len(), 3, "{}", there.text());
+        if way == "reason" {
+            app.with_view(here, |app| press(app, buttons(&at, "Reject")[0]));
+            presented(&mut app, here);
+            app.with_view(here, |app| typed(app, "too much"));
+            presented(&mut app, here);
+        }
+        app.with_view(other, |app| press(app, buttons(&there, "Reject")[1]));
+        let left = new.replace("two x\n", "line 2\n");
+        assert_eq!(app.review.as_ref().unwrap().proposed_text(), left);
+        let act = |app: &mut App, at: &Grid| {
+            app.with_view(here, |app| match way {
+                "accept" => app.run(Command::AcceptProposal),
+                "reason" => app.handle(Event::Key(KeyEvent::plain(Key::Enter))),
+                _ => press(app, *buttons(at, "Reject").last().unwrap()),
+            });
+        };
+        act(&mut app, &at);
+        assert!(answer.try_recv().is_err(), "{way}: by what it no longer is");
+        assert_eq!(app.review.as_ref().unwrap().proposed_text(), left, "{way}");
+        let now = presented(&mut app, here);
+        assert!(
+            now.text().to_lowercase().contains("isn't as you saw it"),
+            "{way}: {}",
+            now.text()
+        );
+        if way == "reason" {
+            assert!(now.text().contains("too much"), "{}", now.text());
+        }
+        act(&mut app, &now);
+        let answer = answer.try_recv().unwrap_or_else(|_| panic!("{way}"));
+        match way {
+            "accept" => assert_eq!(answer, ["FILE_SAVED", &left]),
+            _ => assert_eq!(answer, ["DIFF_REJECTED", "a"], "{way}"),
+        }
+    }
+}
+
+/// The last hunk decided answers with its own press, once, by the text it was pressed on.
+#[test]
+fn the_last_hunk_decided_answers_at_once() {
+    let (dir, mut app) = project();
+    let (_, new) = two_hunks(&dir, "x");
+    let answer = propose(&mut app, &dir, "a", &new);
+    let at = buttons(&screen(&app), "[Accept]")[1];
+    press(&mut app, at);
+    assert!(answer.try_recv().is_err(), "one is left");
+    let at = *buttons(&screen(&app), "Reject").last().unwrap();
+    press(&mut app, at);
+    let left = new.replace("thirty x\n", "line 30\n");
+    assert_eq!(answer.try_recv().unwrap(), ["FILE_SAVED", &left]);
+    assert!(answer.try_recv().is_err());
+    assert!(app.review.is_none());
+}
+
+/// A new version of a change still in the queue takes its turn there: the old one was offered
+/// first, and could be saved (codex-review's HOLD, 3). Another agent's tab of that name is
+/// another change, until its connection has closed.
+#[test]
+fn a_new_version_of_a_queued_change_takes_its_turn() {
+    let (dir, mut app) = project();
+    let (one, two) = (Arc::new(()), Arc::new(()));
+    let (from, stranger) = (Arc::downgrade(&one), Arc::downgrade(&two));
+    let front = propose_from(&mut app, &dir, &from, "a", "a\n");
+    let old = propose_from(&mut app, &dir, &from, "b", "b old\n");
+    let last = propose_from(&mut app, &dir, &from, "c", "c\n");
+    let same_name = propose_from(&mut app, &dir, &stranger, "b", "b of another\n");
+    let new = propose_from(&mut app, &dir, &from, "b", "b new\n");
+    assert_eq!(
+        old.try_recv().unwrap(),
+        ["DIFF_REJECTED", "b", "replaced by a newer proposal"]
+    );
+    assert_eq!(app.withdraw_diff(Some("a"), &stranger), 0, "not its own");
+    for (answer, text) in [
+        (&front, "a\n"),
+        (&new, "b new\n"),
+        (&last, "c\n"),
+        (&same_name, "b of another\n"),
+    ] {
+        assert!(shown(&app), "{text}");
+        app.run(Command::AcceptProposal);
+        assert_eq!(answer.try_recv().unwrap(), ["FILE_SAVED", text]);
+    }
+    assert!(old.try_recv().is_err(), "answered once");
+
+    let left = propose_from(&mut app, &dir, &from, "a", "left\n");
+    drop(one);
+    let again = propose_from(&mut app, &dir, &stranger, "a", "again\n");
+    assert_eq!(left.try_recv().unwrap()[0], "DIFF_REJECTED");
+    assert!(shown(&app));
+    app.run(Command::AcceptProposal);
+    assert_eq!(again.try_recv().unwrap(), ["FILE_SAVED", "again\n"]);
+}
+
+/// Whatever comes in whatever order, in two windows that each draw and present when they do,
+/// every agent gets one answer: never one for a change, or a text, that the window it was
+/// given in didn't have on its screen, and none waits with nothing here to show it. Presses
+/// land where that window's screen has the buttons.
 #[test]
 fn every_change_gets_one_answer_in_any_order() {
-    // How often a change was accepted, rejected, asked for unseen, and replaced or withdrawn:
-    // a walk that never got to them would prove nothing.
-    let mut met = [0; 4];
-    for seed in 1..=24u64 {
+    /// What a window's screen has: its grid, and the change on it by its tag and text.
+    #[derive(Clone, Default)]
+    struct Screen {
+        grid: Option<Grid>,
+        change: Option<(String, String)>,
+    }
+    // How often a change was accepted, rejected, not answered though asked, replaced or
+    // withdrawn, answered by its last hunk, and proposed anew from the queue: a walk that
+    // never got to them would prove nothing.
+    let mut met = [0; 6];
+    for seed in 1..=32u64 {
         let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
         let mut dice = |sides: usize| {
             state ^= state << 13;
@@ -495,128 +780,197 @@ fn every_change_gets_one_answer_in_any_order() {
         };
         let (dir, mut app) = project();
         app.tab_for("Codex", "one");
+        // Half as a server's windows, whose clients say when a frame is on the screen.
+        app.shown_on_ack = seed % 2 == 0;
+        let views = [app.views.current, app.add_view_sized((150, 36))];
+        let mut screens = [Screen::default(), Screen::default()];
+        let mut sent: [Option<(u64, Screen)>; 2] = [None, None];
         // What each agent proposed, and how many answers it has had.
         let mut agents: Vec<(String, Receiver<Vec<String>>, usize)> = Vec::new();
-        let mut steps = Vec::new();
-        for step in 0..60 {
-            let grid = screen(&app);
-            let front = grid.text().contains(SHOWN).then(|| {
-                let review = app.review.as_ref().expect("shown");
-                review.proposed_text().to_string()
-            });
-            let did = dice(21);
-            let mut asks = false;
-            let mut withdraws = false;
+        let mut steps: Vec<String> = Vec::new();
+        for step in 0..120 {
+            let at = dice(2);
+            let view = views[at];
+            let screen = screens[at].clone();
+            let (mut asks, mut withdraws, mut hunk) = (false, false, false);
+            // Presses on hunks, draws and presenting most, as a window has them: a change is
+            // decided hunk by hunk only where nothing else comes between.
+            let did = match dice(60) {
+                n @ 0..=30 => n,
+                31..=40 => 11 + dice(2),
+                41..=50 => 14,
+                _ => 21,
+            };
             let what = match did {
-                0..=3 => {
+                0..=2 => {
                     let tab = ["a", "b", "c"][dice(3)];
-                    let text = format!("{seed} {step}\n");
+                    let tag = format!("{seed}-{step}");
+                    let (_, text) = two_hunks(&dir, &tag);
+                    let queued = app.review.queued_tabs().any(|of| of == tab);
+                    met[5] += usize::from(queued);
                     let answer = propose(&mut app, &dir, tab, &text);
-                    agents.push((text, answer, 0));
+                    agents.push((tag, answer, 0));
                     withdraws = true;
                     format!("propose on {tab}")
                 }
-                4 => {
+                3 => {
                     let tab = ["a", "b", "c"][dice(3)];
-                    app.withdraw_diff(Some(tab));
+                    app.withdraw_diff(Some(tab), &Weak::new());
                     withdraws = true;
                     format!("withdraw {tab}")
                 }
-                5 => {
-                    app.hide_sidebar();
+                4 | 5 => {
+                    app.with_view(view, App::hide_sidebar);
                     "hide the sidebar".into()
                 }
                 6 => {
-                    app.handle(Event::Tick);
+                    app.with_view(view, |app| app.handle(Event::Tick));
                     "tick".into()
                 }
                 7 => {
-                    esc(&mut app);
+                    app.with_view(view, esc);
                     "Esc".into()
                 }
                 8 => {
                     asks = true;
-                    app.handle(Event::Key(KeyEvent::plain(Key::Enter)));
+                    app.with_view(view, |app| {
+                        app.handle(Event::Key(KeyEvent::plain(Key::Enter)));
+                    });
                     "Enter".into()
                 }
-                9 | 10 if front.is_some() => {
-                    let button = ["[Accept]", "Reject"][did - 9];
-                    let at = (0..grid.height()).any(|y| grid.row_text(y).contains(button));
-                    if at {
-                        asks = true;
-                        press(&mut app, find(&grid, button));
+                9..=12 => {
+                    let (word, index) = [
+                        ("[Accept]", 0),
+                        ("Reject", 0),
+                        ("[Accept]", 1),
+                        ("Reject", 1),
+                    ][did - 9];
+                    let spots = (screen.grid.as_ref()).map(|grid| buttons(grid, word));
+                    let spot = (spots.as_ref())
+                        .filter(|_| screen.change.is_some())
+                        .and_then(|spots| match index {
+                            0 => spots.first(),
+                            _ => spots.get(1 + dice(spots.len().max(2) - 1)),
+                        });
+                    if let Some(spot) = spot {
+                        (asks, hunk) = (true, index == 1);
+                        app.with_view(view, |app| press(app, *spot));
                     }
-                    format!("press {button}")
+                    format!("press {word} {index}")
                 }
                 // A Review of the person's own, as a discard or a merge leaves.
-                11 => {
+                13 => {
                     let review = app.new_review(dir.path().to_path_buf());
-                    app.show_review(review);
+                    app.with_view(view, |app| app.show_review(review));
                     "show another Review".into()
+                }
+                14..=20 => {
+                    let (number, grid) = drawn(&mut app, view);
+                    let change = grid.text().contains(SHOWN).then(|| {
+                        let text = app.review.as_ref().expect("shown").proposed_text();
+                        let tag = (text.lines())
+                            .find_map(|l| l.strip_prefix("two ").or(l.strip_prefix("thirty ")))
+                            .expect("a hunk is left");
+                        (tag.to_string(), text.to_string())
+                    });
+                    let unseen = app.with_view(view, |app| app.change_unseen());
+                    assert!(
+                        app.review.waiting().is_none() || change.is_some() || unseen,
+                        "nothing shows it: seed {seed}: {}",
+                        steps.join(", ")
+                    );
+                    let now = Screen {
+                        grid: Some(grid),
+                        change,
+                    };
+                    if app.shown_on_ack {
+                        sent[at] = Some((number, now));
+                    } else {
+                        screens[at] = now;
+                    }
+                    "draw".into()
+                }
+                21 | 22 => {
+                    if let Some((number, now)) = sent[at].take() {
+                        app.draw_shown(view, number);
+                        screens[at] = now;
+                    }
+                    "present".into()
                 }
                 n => {
                     let command = [
                         Command::OpenSettings,
                         Command::ShowTodos,
                         Command::ShowCompass,
-                        Command::ShowSourceControl,
                         Command::MaximizePane,
                         Command::ToggleSidebar,
                         Command::AcceptProposal,
                         Command::RejectProposal,
                         Command::OpenDiff,
-                    ][n.saturating_sub(12).min(8)];
+                    ][n - 23];
                     asks = true;
-                    app.run(command);
+                    app.with_view(view, |app| app.run(command));
                     format!("{command:?}")
                 }
             };
-            met[2] += usize::from(asks && front.is_none() && app.review.waiting().is_some());
-            steps.push(what);
+            steps.push(format!("{at}: {what}"));
             let said = || format!("seed {seed}: {}", steps.join(", "));
-            for (text, answer, had) in &mut agents {
+            let mut answered = 0;
+            for (tag, answer, had) in &mut agents {
                 while let Ok(answer) = answer.try_recv() {
                     *had += 1;
                     assert_eq!(*had, 1, "a second answer: {}", said());
-                    let by_the_person = asks && front.as_ref() == Some(text);
                     let kept = answer[0] == "FILE_SAVED";
-                    met[match (by_the_person, kept) {
-                        (true, true) => 0,
-                        (true, false) => 1,
-                        _ => 3,
-                    }] += 1;
-                    assert!(
-                        by_the_person || (withdraws && !kept),
-                        "{answer:?} for one out of view: {}",
-                        said()
-                    );
+                    let seen = (screen.change.as_ref()).filter(|(of, _)| asks && of == tag);
+                    let Some((_, text)) = seen else {
+                        assert!(
+                            withdraws && !kept,
+                            "{answer:?} for one not on its screen: {}",
+                            said()
+                        );
+                        met[3] += 1;
+                        continue;
+                    };
+                    answered += 1;
+                    met[usize::from(!kept)] += 1;
+                    if kept && answer[1] != *text {
+                        // Its press on the last hunk drops that one and answers.
+                        let dropped = [("two", 2), ("thirty", 30)].map(|(word, line)| {
+                            text.replace(&format!("{word} {tag}\n"), &format!("line {line}\n"))
+                        });
+                        assert!(
+                            hunk && dropped.contains(&answer[1]),
+                            "sent a text its screen didn't have: {}",
+                            said()
+                        );
+                    }
+                    met[4] += usize::from(hunk);
                 }
             }
+            met[2] += usize::from(asks && answered == 0 && app.review.waiting().is_some());
             // What has the place while a change is said to is that change, and no other Review.
             let proposal = app.review.as_ref().is_some_and(|r| r.is_proposal());
             assert_eq!(proposal, app.review.placed().is_some(), "{}", said());
             let open = agents.iter().filter(|(.., had)| *had == 0).count();
             assert_eq!(open > 0, app.review.waiting().is_some(), "{}", said());
-            assert!(
-                open == 0 || shown(&app) || app.change_unseen(),
-                "nothing shows it: {}",
-                said()
-            );
         }
         // Whatever is over it, asking for it shows it, and each is answered in its turn.
         for _ in 0..agents.len() * 2 {
             if app.review.waiting().is_none() {
                 break;
             }
-            app.view.overlay = super::Overlay::None;
-            app.run(Command::AcceptProposal);
+            app.with_view(views[0], |app| {
+                app.view.overlay = super::Overlay::None;
+                app.run(Command::AcceptProposal);
+            });
+            presented(&mut app, views[0]);
         }
-        for (text, answer, had) in &agents {
+        for (tag, answer, had) in &agents {
             let now = answer.try_iter().count();
-            assert_eq!(had + now, 1, "{text:?}: seed {seed}: {}", steps.join(", "));
+            assert_eq!(had + now, 1, "{tag}: seed {seed}: {}", steps.join(", "));
         }
     }
-    assert!(met.iter().all(|times| *times >= 20), "{met:?}");
+    assert!(met.iter().all(|times| *times >= 15), "{met:?}");
 }
 
 /// Cellix going with changes waiting rejects each: nothing was approved.

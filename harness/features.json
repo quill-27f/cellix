@@ -20387,5 +20387,33 @@
     "title": "The agents layout's header has all its words on one line, in every measure",
     "test": "the_headers_words_stand_on_one_line_in_every_measure",
     "passes": true
+  },
+  {
+    "id": "change-answered-as-presented",
+    "milestone": 17,
+    "title": "A proposed change is answered only once the window it's answered in has shown it",
+    "test": "a_second_answer_before_the_next_change_is_drawn_answers_nothing",
+    "passes": true
+  },
+  {
+    "id": "change-answered-as-its-text-was",
+    "milestone": 17,
+    "title": "A hunk dropped in one window is seen in another before that one answers",
+    "test": "a_hunk_dropped_in_one_window_is_seen_in_the_other_before_it_answers",
+    "passes": true
+  },
+  {
+    "id": "change-refusal-says-why",
+    "milestone": 17,
+    "title": "An answer that's refused says why, and makes the frame the change is presented with",
+    "test": "a_key_meant_for_a_replaced_change_says_why_it_did_nothing",
+    "passes": true
+  },
+  {
+    "id": "change-replaced-in-its-turn",
+    "milestone": 17,
+    "title": "A new version of a queued change takes the old one's turn",
+    "test": "a_new_version_of_a_queued_change_takes_its_turn",
+    "passes": true
   }
 ]

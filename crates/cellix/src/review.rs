@@ -36,6 +36,8 @@ pub struct Review {
     /// A commit message typed and not committed, as what was staged changed meanwhile: the
     /// next Commit starts with it (#193).
     pub commit_draft: Option<String>,
+    /// Counts a proposal's text as it changes (`proposed_revision`).
+    revision: u64,
 }
 
 impl std::ops::Deref for Review {
@@ -228,6 +230,7 @@ impl Review {
             reading: None,
             wanted: None,
             commit_draft: None,
+            revision: 0,
         };
         review.refresh();
         review
@@ -279,13 +282,20 @@ impl Review {
             reading: None,
             wanted: None,
             commit_draft: None,
+            revision: 0,
         };
         review.reload_proposal();
         review.proposal = Some(vec![false; review.diff.hunks.len()]);
         review
     }
 
+    /// Which text a proposal would answer with: another number once that has changed.
+    pub fn proposed_revision(&self) -> u64 {
+        self.revision
+    }
+
     fn reload_proposal(&mut self) {
+        self.revision += 1;
         self.diff = cellix_review::file_diff(&self.old, &self.new);
         if let Some(path) = self.current_path().map(Path::to_path_buf) {
             self.tokens = (
