@@ -1395,27 +1395,37 @@ impl App {
         let fixed = (prefix.chars().count() + suffix.chars().count()) as u16;
         let room = text_end.saturating_sub(start + fixed);
         let name = crate::context::elide(&name, room as f32, self.view.measure.as_ref());
+        // Where the folder's name has no room left, what follows it starts the line, without
+        // the dot that stood between them.
+        let said = if name.is_empty() || name == "…" {
+            format!("{prefix}{}", suffix.trim_start_matches(" · "))
+        } else {
+            format!("{prefix}{name}{suffix}")
+        };
         grid.label_at(f32::from(title), title, 0, "AGENTS", strong, start, 85);
-        grid.label_at(
-            start as f32,
-            start,
-            0,
-            &format!("{prefix}{name}{suffix}"),
-            dim,
-            text_end,
-            89,
-        );
+        grid.label_at(start as f32, start, 0, &said, dim, text_end, 89);
+        // The names, their marks with them, stand on one line, raised so the file's, tails and all, stands in the
+        // middle of its chip in whatever pixels it's drawn with: Desktop's and a terminal's.
+        let rise = if grid.roomy {
+            crate::measures::ink_rise(91, self.view.measure.as_ref())
+        } else {
+            0.0
+        };
         for (cell, action) in buttons {
             match action {
                 HeaderAction::Files => {
                     let x = cell.x + 2;
+                    let from = grid.painted_so_far();
                     grid.small_glyph(cell.x as f32, 0, Icon::File, dim.fg, "▤", dim);
                     grid.label_at(x as f32, x, 0, "Files", dim, cell.right(), 91);
+                    grid.lift_since(from, rise);
                 }
                 HeaderAction::Changes(count) => {
                     let x = cell.x + 2;
+                    let from = grid.painted_so_far();
                     grid.small_glyph(cell.x as f32, 0, Icon::Git, dim.fg, "⎇", dim);
                     grid.label_at(x as f32, x, 0, "Changes", dim, x + 8, 91);
+                    grid.lift_since(from, rise);
                     let chip = Style {
                         fg: theme.button_text,
                         bg: if self.view.measure.in_cells() {
@@ -1426,35 +1436,41 @@ impl App {
                         bold: true,
                         ..dim
                     };
-                    let width = self
-                        .view
-                        .measure
-                        .width(
-                            &count,
-                            Font {
-                                size: 82,
-                                bold: true,
-                                ..Font::default()
-                            },
-                        )
-                        .max(1.);
-                    grid.row_chip(
-                        ((x + 8) as f32 - 0.65, (x + 8) as f32 + width + 0.65),
-                        0,
-                        theme.accent,
-                    );
-                    grid.label_at((x + 8) as f32, x + 8, 0, &count, chip, cell.right(), 82);
+                    let font = Font {
+                        size: 82,
+                        bold: true,
+                        ..Font::default()
+                    };
+                    let count_width = self.view.measure.width(&count, font);
+                    let width = count_width.max(1.);
+                    let from = f32::from(x + 8);
+                    grid.row_chip((from - 0.65, from + width + 0.65), 0, theme.accent);
+                    // One digit is narrower than the column its chip keeps for it.
+                    let first = from + (width - count_width) / 2.;
+                    // Digits have no tails: a capital's height in the middle, as a button's.
+                    let from = grid.painted_so_far();
+                    grid.label_at(first, x + 8, 0, &count, chip, cell.right(), 82);
+                    grid.centre_span_since(from);
                 }
                 HeaderAction::File { name, dirty } => {
                     let x = cell.x + 1;
                     let at = x + if dirty { 2 } else { 0 };
                     grid.chip(cell.x as f32, 0, cell.w as f32, theme.row_active);
+                    // Letters are narrower than their columns: what the chip holds stands in
+                    // its middle, never closer to its start than a column.
+                    let font = Font {
+                        size: 91,
+                        ..Font::default()
+                    };
+                    let holds = f32::from(at - x) + self.view.measure.width(&name, font);
+                    let air = ((f32::from(cell.w) - holds) / 2.).max(1.);
+                    let first = f32::from(cell.x) + air;
                     if dirty {
-                        grid.dot(x as f32, 0, 0.65, theme.git_modified, dim);
+                        grid.dot(first, 0, 0.65, theme.git_modified, dim);
                     }
                     let from = grid.painted_so_far();
                     grid.label_at(
-                        at as f32,
+                        first + f32::from(at - x),
                         at,
                         0,
                         &name,
@@ -1465,15 +1481,7 @@ impl App {
                         cell.right() - 1,
                         91,
                     );
-                    if grid.roomy {
-                        // Centre the ink, including the tail of a q, in the file chip.
-                        let lift = if self.view.direct_desktop {
-                            0.04
-                        } else {
-                            0.0625
-                        };
-                        grid.lift_since(from, lift);
-                    }
+                    grid.lift_since(from, rise);
                 }
                 HeaderAction::Layouts => self.draw_header_icon(grid, cell, Icon::Layout, dim),
             }
@@ -1950,6 +1958,156 @@ fn a_tabs_state_stands_clear_of_its_cut_title() {
         }
     }
     assert!(cut > 20, "titles were cut");
+}
+
+/// The agents layout's header, at any width: its line never starts with the dot that stands
+/// between two things, and the file's name in its chip stands on the line of Files and Changes
+/// beside it, in the chip's middle (the person's rule on words in boxes, 0.41).
+#[cfg(all(test, unix))]
+#[test]
+fn the_layouts_header_starts_with_words_and_its_file_stands_on_their_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("queue.rs");
+    std::fs::write(&file, "fn main() {}\n").unwrap();
+    let (mut chips, mut counts) = (0, 0);
+    for width in 80u16..=190 {
+        let mut app = agents_at(width, 44);
+        app.set_measure(std::rc::Rc::new(
+            cellix_render::FontMeasure::new(19, 56).with_type_row(40),
+        ));
+        app.open(&file).unwrap();
+        app.run(Command::Layout(2));
+        let mut grid = Grid::new(width, 44, app.background());
+        grid.roomy = true;
+        app.draw_agents_header(&mut grid);
+        let words: Vec<(String, i32)> = (grid.paint_on_row(0))
+            .filter_map(|p| match p {
+                Paint::Text { text, y, .. } => Some((text.clone(), *y)),
+                _ => None,
+            })
+            .collect();
+        for (text, _) in &words {
+            assert!(!text.trim_start().starts_with('·'), "{text:?} at {width}");
+        }
+        let line = |word: &str| words.iter().find(|(text, _)| text == word).map(|(_, y)| *y);
+        if let (Some(file), Some(files)) = (line("queue.rs"), line("Files")) {
+            assert_eq!(file, files, "one line at {width}");
+            // As far from its chip's start as from its end, the count of changes too.
+            let row: Vec<&Paint> = grid.paint_on_row(0).collect();
+            let count = (row.iter().enumerate())
+                .find_map(|(i, p)| match p {
+                    Paint::Text { text, .. } if text == "Changes" => Some(i + 2),
+                    _ => None,
+                })
+                .expect("Changes, then its count's chip and the count");
+            let file = (row.iter())
+                .position(|p| matches!(p, Paint::Text { text, .. } if text == "queue.rs"))
+                .unwrap();
+            let counted = matches!(row.get(count), Some(Paint::Text { text, .. })
+                if text.parse::<usize>().is_ok());
+            for at in [Some(file), counted.then_some(count)].into_iter().flatten() {
+                let chip = (row[..at].iter().rev())
+                    .find_map(|p| match p {
+                        Paint::Panel { bounds, .. } => Some(*bounds),
+                        _ => None,
+                    })
+                    .expect("its chip");
+                let Paint::Text { x, font, text, .. } = row[at] else {
+                    unreachable!()
+                };
+                let unit = cellix_render::UNIT as f32;
+                let wide = app.view.measure.width(text, *font) * unit;
+                let before = (x - chip.x) as f32;
+                let after = (chip.x + chip.w - x) as f32 - wide;
+                let off = (before - after).abs();
+                assert!(off <= 2.0, "{text}: {before} and {after} at {width}");
+            }
+            counts += usize::from(counted);
+            chips += 1;
+        }
+    }
+    assert!(chips > 20, "the chip was there: {chips}");
+    assert!(counts > 20, "the count was there: {counts}");
+}
+
+/// What the header's chips hold stands in their middle by its ink, in Desktop's pixels and in
+/// terminals': the file's name from its capitals' tops to its tails' feet, and the count by its
+/// digit. Centred for a terminal alone, the name stood 10 px under its chip's top in Desktop
+/// and 6 over its foot (claude-1's check of 0.41).
+#[cfg(all(test, unix))]
+#[test]
+fn the_headers_chips_hold_their_ink_in_the_middle_in_every_measure() {
+    use cellix_render::{FontMeasure, Rasterizer, Rgb, SoftwareRasterizer, UNIT};
+    let dir = tempfile::tempdir().unwrap();
+    // A capital's height and a tail in one name.
+    let file = dir.path().join("happy.rs");
+    std::fs::write(&file, "fn main() {}\n").unwrap();
+    for (wide, tall, set, desktop) in [
+        (16, 50, 36, true),
+        (17, 50, 36, false),
+        (19, 56, 40, false),
+        (17, 54, 36, false),
+    ] {
+        let mut app = agents_at(150, 44);
+        app.set_measure(std::rc::Rc::new(
+            FontMeasure::new(wide, tall).with_type_row(set),
+        ));
+        app.view.direct_desktop = desktop;
+        app.open(&file).unwrap();
+        app.run(Command::Layout(2));
+        let mut grid = Grid::new(150, 44, app.background());
+        grid.roomy = true;
+        app.draw_agents_header(&mut grid);
+        let image = (SoftwareRasterizer::new(wide, tall).unwrap())
+            .with_type_row(set)
+            .row(&grid, 0);
+        let row: Vec<&Paint> = grid.paint_on_row(0).collect();
+        let mut seen = 0;
+        for (at, paint) in row.iter().enumerate() {
+            let Paint::Text { text, x, color, .. } = paint else {
+                continue;
+            };
+            let count = text.parse::<usize>().is_ok();
+            if text != "happy.rs" && !count {
+                continue;
+            }
+            let Some(Paint::Panel {
+                fill: Some(fill), ..
+            }) = (row[..at].iter().rev()).find(|p| matches!(p, Paint::Panel { .. }))
+            else {
+                panic!("{text} has no chip");
+            };
+            seen += 1;
+            let pixel = |x: usize, y: usize| {
+                let i = (y * image.width + x) * 3;
+                Rgb(image.rgb[i], image.rgb[i + 1], image.rgb[i + 2])
+            };
+            let left = (*x as f32 * wide as f32 / UNIT as f32) as usize;
+            let right = left + wide * if count { 1 } else { 5 };
+            // The chip's own height, in a column of it before the words.
+            let chip: Vec<usize> = (0..image.height)
+                .filter(|y| pixel(left - 4, *y) == *fill)
+                .collect();
+            // More than half way from the chip's colour to the words'.
+            let far = |a: Rgb, b: Rgb| {
+                i32::from(a.0.abs_diff(b.0))
+                    + i32::from(a.1.abs_diff(b.1))
+                    + i32::from(a.2.abs_diff(b.2))
+            };
+            let ink: Vec<usize> = (chip[0]..=chip[chip.len() - 1])
+                .filter(|y| {
+                    (left..right).any(|x| far(pixel(x, *y), *fill) * 2 > far(*color, *fill))
+                })
+                .collect();
+            let above = ink[0] - chip[0];
+            let below = chip[chip.len() - 1] - ink[ink.len() - 1];
+            assert!(
+                above.abs_diff(below) <= 1 && above.min(below) >= if count { 6 } else { 8 },
+                "{text}: {above} over and {below} under at {wide}x{tall}"
+            );
+        }
+        assert_eq!(seen, 2, "the file and the count at {wide}x{tall}");
+    }
 }
 
 #[cfg(all(test, unix))]

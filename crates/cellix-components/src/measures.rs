@@ -131,6 +131,18 @@ pub fn words_in_row(measure: &dyn Measure) -> Option<(f32, f32)> {
     Some((lead + CAPS * line, lead + TAILS * line))
 }
 
+/// How far words of `size` a hundred are raised, in rows, for their ink to stand in the middle
+/// of a box in their row's middle: a capital's top as far under the box's top as a tail's foot
+/// is over its foot, in the pixels `measure` draws with. None where there are no pixels.
+pub fn ink_rise(size: u8, measure: &dyn Measure) -> f32 {
+    let Some((_, row)) = measure.cell_pixels() else {
+        return 0.0;
+    };
+    let line = row as f32 / measure.row_air().max(1.0) * f32::from(size) / 100.0;
+    let rise = ((CAPS + TAILS) / 2.0 - 0.5) * line;
+    rise.round() / row as f32
+}
+
 /// A card's parts where a row has room, in rows: how far its words are raised over its
 /// buttons, so `DIALOG_GAP` stands between `last` and them, and how far into its first row
 /// its panel starts and how far short of its last row's end it stops, so its title's

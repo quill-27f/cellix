@@ -505,6 +505,24 @@ fn a_folded_lead_says_which_helper_asks_and_what() {
         );
         assert!(!said.iter().any(|l| l.contains("ports:")), "{said:#?}");
     }
+    // The pill is the helper's own, however long the name before what it asks.
+    let long = "a-helper-with-quite-a-long-name";
+    for (detail, want) in [
+        (
+            "Claude asks: Which port?",
+            cellix_components::want::Want::Question,
+        ),
+        ("Run lsof?", cellix_components::want::Want::Approval),
+    ] {
+        let rows = [
+            row("lead", Urgency::Working, "Working", None, Some(true)),
+            row(long, Urgency::NeedsYou, detail, Some("lead"), None),
+        ];
+        let shown = crate::agents::as_shown(&rows[0], &rows);
+        assert_eq!(shown.detail, format!("{long}: {detail}"));
+        assert_eq!(crate::agents::want_of(&shown), want);
+        assert_eq!(crate::agents::want_of(&rows[1]), want);
+    }
 }
 
 /// What an agent that needs the person says is what a notification says (#154): the pill of

@@ -2547,7 +2547,6 @@ pub(crate) fn paint_rail_agent(
     let stop = end.saturating_sub(time.len() as u16 + 1);
     // As far after its mark on a helper's row as on its lead's.
     let name_x = 6.0 + if cells { 4.0 } else { 3.5 } * f32::from(depth);
-    let from = grid.painted_so_far();
     let size = if grid.roomy { 92 } else { 100 };
     // A lead is bold, as in the side pane's list, and so is one that needs the person.
     let bold = a.urgency == Urgency::NeedsYou || a.family.leads.is_some();
@@ -2592,11 +2591,6 @@ pub(crate) fn paint_rail_agent(
         if x + measure.width(crate::agents::HELPER, word) < f32::from(stop) {
             grid.label_at(x, after + 1, y, crate::agents::HELPER, dim, stop, 85);
         }
-    }
-    // Leave room under descenders inside the selected row.
-    // Keep the baseline stable as the selection changes.
-    if grid.roomy {
-        grid.lift_since(from, 0.05);
     }
     if let Some(at) = pill {
         grid.label_right_at(at, end, y, &time, dim, 87);
@@ -4312,7 +4306,7 @@ mod tests {
             icon: Icon::AgentClaude,
             name: "claude-1".into(),
             urgency: crate::agents::Urgency::NeedsYou,
-            since: None,
+            since: Some(Instant::now()),
             detail: String::new(),
             session: "s1".into(),
             family: crate::agents::Family {
@@ -4357,6 +4351,17 @@ mod tests {
         assert!((32.0..=36.0).contains(&tall), "{tall} px tall");
         assert!((5.0..=6.5).contains(&across), "{across} px wide");
         assert!((top + tall / 2.0 - row * 1.5).abs() <= 1.0, "in its middle");
+        // Its name stands on the line of the count and the time beside it.
+        let lines: Vec<i32> = (grid.paint.iter())
+            .filter_map(|p| match p {
+                Paint::Text { text, y, .. } if ["claude-1", "2", "<1m"].contains(&&**text) => {
+                    Some(*y)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lines.len(), 3, "the name, the count and the time");
+        assert!(lines.iter().all(|y| *y == lines[0]), "one line: {lines:?}");
         let (lit_top, lit_tall, _) = panel(theme.row_hover).expect("the row's fill");
         let (top, tall, _) = panel(theme.approval).expect("the pill");
         assert!(top - lit_top >= 5.0, "{top} under {lit_top}");

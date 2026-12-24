@@ -520,6 +520,9 @@
     "'STA' left of a line": 0,
     "'here and finish tasks' right of a line": 1
   },
+  "199-agents-narrow-needs-you": {
+    "ink at 64x256 right of a line": 0
+  },
   "199-agents-row-menu": {
     "'HA' left of a line": 1,
     "'STA' left of a line": 0
@@ -2378,6 +2381,12 @@
   "cells-250-layout-agents": {
     "'og tags ●' above a line": 4,
     "'og tags' above a line": 4
+  },
+  "cells-250-leads-folded-cells": {
+    "'gemini-1 ▾' above a line": 5
+  },
+  "cells-250-leads-layout-cells": {
+    "'gemini-1 ▾' above a line": 5
   },
   "cells-251-compass-configured-architecture-cells": {
     "'󶊐󶊔' above a line": 5

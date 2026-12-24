@@ -346,6 +346,9 @@ pub struct Family {
     pub folded: Option<bool>,
     /// It's no agent but the quiet line over those whose starter isn't here (`ENDED_ROW`).
     pub heading: bool,
+    /// Folded, and speaking for a helper that needs the person: what that one wants, read from
+    /// its own words before its name goes before them (`as_shown`).
+    pub asks: Option<cellix_components::want::Want>,
 }
 
 /// What the id of the line over an ended lead's helpers starts with.
@@ -385,6 +388,7 @@ pub(crate) fn as_shown(row: &Row, rows: &[Row]) -> Row {
     {
         shown.urgency = most.urgency;
         shown.warn = most.warn;
+        shown.family.asks = (most.urgency == Urgency::NeedsYou).then(|| want_of(most));
         shown.detail = match most.detail.as_str() {
             _ if !most.tells() => String::new(),
             "" => most.name.clone(),
@@ -2346,10 +2350,10 @@ pub(crate) const HELPER_GAP: f32 = 1.0;
 /// asks: ..."), an approval otherwise; the pill a notification of it wears (#154).
 pub(crate) fn want_of(row: &Row) -> cellix_components::want::Want {
     use cellix_components::want::Want;
-    match row.detail.find(" asks: ") {
+    (row.family.asks).unwrap_or_else(|| match row.detail.find(" asks: ") {
         Some(at) if at <= 24 => Want::Question,
         _ => Want::Approval,
-    }
+    })
 }
 
 /// How wide the pill that says an agent needs the person is, in columns: a notification's.

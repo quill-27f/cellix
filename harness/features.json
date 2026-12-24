@@ -20289,5 +20289,19 @@
     "title": "A window from before 1.46 lists an ended lead's helpers without the line over them",
     "test": "an_older_window_gets_an_ended_leads_helpers_without_their_line",
     "passes": true
+  },
+  {
+    "id": "layouts-header-chips-ink",
+    "milestone": 17,
+    "title": "What the agents layout's header chips hold stands in their middle by its ink, in Desktop and in terminals",
+    "test": "the_headers_chips_hold_their_ink_in_the_middle_in_every_measure",
+    "passes": true
+  },
+  {
+    "id": "layout-header-on-one-line",
+    "milestone": 17,
+    "title": "The agents layout's header starts with words at any width, and its file stands on the line of Files and Changes",
+    "test": "the_layouts_header_starts_with_words_and_its_file_stands_on_their_line",
+    "passes": true
   }
 ]

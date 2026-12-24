@@ -9365,3 +9365,10 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - After codex-review: a lead's colour and its fold are each read on their own, as whom an agent is under is. Every agent has a row however deep it stands; only the indentation has an end. Folded over a helper that asks, a lead says which helper and what, at that row's height. A window from before 1.46 gets an ended lead's helpers without the line over them.
 - A lead's colour and fold are found again by the next Cellix, tested through its own start after the first lead had ended meanwhile.
 - Unverified: no full verify, no Linux run, no Desktop, no live window of an older version. In the agents layout's list a folded lead says only that a helper needs the person, not which: its rows are one line.
+
+## 2026-12-24 · Words centred in the agents layout (claude-leads)
+
+- The names in the agents layout's list stand on the line of the count and the time beside them (they stood 2 px over it), the file's name stands in the middle of its chip in the header, both ways, on the line of Files and Changes, the count of changes stands in the middle of its own, both by their ink in Desktop's pixels and a terminal's alike (the name had stood 10 px under its chip's top in Desktop and 6 over its foot, claude-1's check), and the header no longer starts with a stray dot where the folder's name has no room.
+- A folded lead's pill is read from its helper's own question, before the helper's name goes in front of it: a long name had turned ANSWER into ASKS (codex-review).
+- Air, accepted by claude-1's ruling: the tail of "gemini-1"'s g on cells, 5 px over the row's edge (`250-leads-layout-cells`, `250-leads-folded-cells`), and `199-agents-narrow-needs-you`, whose finding is on 0.40.1 too.
+- The idle dot's 2.6 to 1 in light stays: its colour is `theme.disabled`, which menus and every disabled word share.

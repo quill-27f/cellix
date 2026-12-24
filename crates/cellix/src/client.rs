@@ -2973,6 +2973,7 @@ impl Remote {
                     leads: row.leads,
                     folded: row.folded,
                     heading: row.heading,
+                    asks: None,
                 },
             })
             .collect()

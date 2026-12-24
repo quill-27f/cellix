@@ -22233,6 +22233,7 @@ impl App {
                 leads: (look(index).filter(|_| helped && over.is_none())).and_then(|l| l.colour),
                 folded: (look(index).filter(|_| helped && over.is_none())).map(|l| l.folded),
                 heading: false,
+                asks: None,
             };
             if row.parent.is_none()
                 && let Some(gone) = ended_lead(sessions, index)
