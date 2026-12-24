@@ -175,6 +175,9 @@ struct Shows {
     /// Compass, as Desktop's window was last told in a summary: it opens or closes the page
     /// by one that says something new.
     told: Option<bool>,
+    /// The window closed the page itself since a summary last said: asked for again, a summary
+    /// that says it's open is no news, till one says it went.
+    closed: bool,
     /// Those summaries, in order, each with the batch sent after it once there is one: the
     /// window has heard of it by the time it applies that. One that opens the page counts as
     /// shown from its sending, whatever was asked or said since.
@@ -233,6 +236,7 @@ impl Shows {
     /// since it opened, the first summary that opened it is the one it closed; any later one
     /// still counts.
     fn closed_compass(&mut self) {
+        self.closed = true;
         if !std::mem::take(&mut self.compass)
             && let Some(at) = self.news.iter().position(|(_, open)| *open)
         {
@@ -243,6 +247,7 @@ impl Shows {
     /// Desktop's window was sent a summary that says whether Compass is open. Says whether a
     /// batch is to follow for it.
     fn told_compass(&mut self, open: bool) -> bool {
+        self.closed = false;
         let new = self.told.replace(open) != Some(open);
         let coming = self.news.back().map_or(self.compass, |(_, last)| *last);
         if new && (open || coming) {
@@ -777,6 +782,11 @@ impl Link {
     /// closes Compass's page. Says whether a batch is to follow for it.
     pub fn told_compass(&mut self, open: bool) -> bool {
         self.shows.told_compass(open)
+    }
+
+    /// Whether the window closed Compass's page itself since it was last told of it.
+    pub fn closed_compass(&self) -> bool {
+        self.shows.closed
     }
 
     /// Tells the window something its own action's reply doesn't: what the App said as it

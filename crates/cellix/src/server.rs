@@ -2432,8 +2432,14 @@ impl Core {
             // then report the current ages only if something actually changed.
             let minor = client.minor;
             let answers = client.answers_from_list();
+            // Desktop's window closed Compass itself: asked for again since, the page is news,
+            // though the last summary said it was open too.
+            let closed = client.kind == ClientKind::Desktop
+                && (client.state.as_ref()).is_some_and(state::Link::closed_compass);
             let update = self.app.with_view(client.view, |app| {
-                if let Some(at) = client.summary_at {
+                if let Some(at) = client.summary_at
+                    && !closed
+                {
                     let mut previous = app.summary_at(at);
                     for_peer(&mut previous, minor);
                     for_answers(&mut previous, answers);
@@ -2449,10 +2455,21 @@ impl Core {
                 Some(own)
             });
             if let Some(mut summary) = update {
+                let again = closed && summary.compass;
                 if client.kind == ClientKind::Desktop
                     && let Some(link) = &mut client.state
                 {
+                    if again {
+                        link.told_compass(false);
+                    }
                     client.stale |= link.told_compass(summary.compass);
+                }
+                if again {
+                    // Told first that it went, as the window opens it only by a change.
+                    let mut went = summary.clone();
+                    went.compass = false;
+                    went.announce = Some(Vec::new());
+                    client.send(&ServerMsg::Summary(went));
                 }
                 // Delivery is an effect, excluded from snapshot equality so
                 // consuming it never schedules another wake or summary.

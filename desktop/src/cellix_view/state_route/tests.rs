@@ -1221,11 +1221,13 @@ fn desktop_state_window_opens_compass_only_by_news_and_keeps_pastes_from_behind_
         assert!(sent(&mut view, &server, paste).contains(paste));
     }
     hear(&mut view, &mut server, false, "three");
+    assert!(!up(&view), "still closed");
     hear(&mut view, &mut server, true, "four");
     assert!(up(&view), "asked for again");
     sent(&mut view, &server, &close);
     let mut server = connect(&mut view, 2);
     fake::until(&mut view, &ctx, |v, _| v.route.shown && v.drawing_state());
+    assert!(!up(&view), "nothing of the old link's opens it");
     hear(&mut view, &mut server, true, "five");
     assert!(up(&view), "over a new link it follows the server");
     assert!(wrong.is_empty(), "{wrong:#?}");

@@ -20828,5 +20828,12 @@
     "title": "A file opened or closed in a state window leaves the page a frame window shows, and what's typed there (#134)",
     "test": "a_file_opened_or_closed_in_a_state_window_leaves_a_frames_page",
     "passes": true
+  },
+  {
+    "id": "compass-opens-again-at-once",
+    "milestone": 17,
+    "title": "Compass asked for again right after its × opens on that one press (#134)",
+    "test": "compass_asked_for_again_right_after_its_close_opens",
+    "passes": true
   }
 ]

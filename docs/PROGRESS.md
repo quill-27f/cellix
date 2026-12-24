@@ -9501,3 +9501,23 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - Left as they were: a file opened from a state window puts a frame's Compass, setup and Task page
   away, as from any window, and looking at an agent opens a peek only frames draw.
 - Next: why two Desktop tests fail on the state route, the diff's colours, then the presses.
+
+## 2026-12-24: #134, what codex-review left on 23 and 24, and the two Desktop tests
+
+- A refusal of a state window's own act is said in that window alone; the bar the frame windows
+  share keeps its words. Refusals were in both.
+- A file opened or closed in a state window leaves the App's Compass, setup and Task pages, with
+  what's typed into setup. Close Tab sent for a file closed that page in place of the file, which
+  the audit of 24 had called harmless.
+- Compass asked for again right after its × opens on that press, where the last entry said it didn't.
+- `over_ssh_an_older_servers_bar_offers_desktops_cellix_and_a_press_restarts_into_it` failed because a
+  state window drew before Desktop had said which machine it's on, so the offer read as this
+  computer's for a draw. The offer waits for that now, on both routes, and the test passes.
+- `desktop_starts_the_approved_project_lead_in_local_and_ssh_workspaces` still fails on the state
+  route: it sets a project up, and a state window has no setup page. It needs a page of its own per
+  window, its drawing in cellix-components, a wire object with its acts, and two menus. Not built.
+- Proven: each new check failed on the code before (guard jobs pages-134-r7-red, -r8-red). After, the
+  whole `cellix` lib suite: 2647 passed, 6 ignored; Desktop's suite on the state route: 396 passed,
+  that one failed; Clippy and fmt for both (pages-134-r8).
+- Unverified: `harness/x verify`, Linux, Windows, and Desktop's suite on the frame route.
+- Next: the empty page's words on the canvas, the diff's colours, then the presses.

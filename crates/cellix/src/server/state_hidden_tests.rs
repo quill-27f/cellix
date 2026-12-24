@@ -1256,6 +1256,45 @@ fn a_state_window_opens_nothing_only_frames_can_draw() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// Compass closed by its × and asked for again before a summary could say it went: the
+/// person's own request is news, so it opens on that one press, and counts as shown.
+#[test]
+fn compass_asked_for_again_right_after_its_close_opens() {
+    for apart in [false, true] {
+        let (_dir, mut core, mut client, id, mut held) = desktop_compass();
+        let root = root_of(&core);
+        let mut now = Instant::now() + Duration::from_secs(3);
+        client.key(Key::Char('w'), true);
+        assert!(!covered(&client), "closed here");
+        if apart {
+            core.step(now);
+            now += Duration::from_millis(1);
+        }
+        client.send(&ClientMsg::Command(WireCommand::ShowCompass(true)));
+        for _ in 0..12 {
+            core.step(now);
+            held.all(&mut client);
+            now += Duration::from_millis(300);
+        }
+        assert!(covered(&client), "apart {apart}: it never opened");
+        let text = buffer_text(&core, "long.txt");
+        let (_, msg) = pastes(&root).swap_remove(1);
+        client.send(&msg);
+        core.step(now);
+        assert_eq!(buffer_text(&core, "long.txt"), text, "apart {apart}");
+        client.key(Key::Char('w'), true);
+        for _ in 0..12 {
+            now += Duration::from_millis(300);
+            core.step(now);
+            held.all(&mut client);
+        }
+        assert!(!covered(&client), "apart {apart}: closed again");
+        send(&mut client, id, insert("after "));
+        core.step(now);
+        assert!(buffer_text(&core, "long.txt").starts_with("after "));
+    }
+}
+
 /// A file opened or closed from a state window leaves the page a frame window shows, and the
 /// answers typed into it, and the file is opened or closed all the same (codex-review on
 /// cc8f92229, 24).
