@@ -2345,6 +2345,63 @@ fn the_palette_sends_the_agents_and_the_terminal_to_the_shell() {
     }
 }
 
+/// Git: Review Changes is offered, and sent to the shell, only by a window whose server sends
+/// Review's diff pages (1.47, #134): before it, the palette doesn't list it, and neither the
+/// palette nor its key sends it, so the window says nothing it can't do.
+#[test]
+fn review_changes_is_offered_only_by_a_server_that_sends_diff_pages() {
+    use cellix_wire::state::{REVIEW_SINCE, SHELL};
+    let mut f = fixture("one\n");
+    let out = f.window.resize(&mut f.replica, (80, 24));
+    f.take(out);
+    f.draw();
+    for (minor, offered) in [(REVIEW_SINCE - 1, false), (REVIEW_SINCE, true)] {
+        f.replica.minor = minor;
+        f.input(Input::Key {
+            key: Key::Char('p'),
+            mods: Mods {
+                ctrl: true,
+                shift: true,
+                ..Mods::default()
+            },
+            repeat: false,
+        });
+        // Not its whole name, which the field would show whatever the list has.
+        f.input(Input::Text("review chan".into()));
+        let shown = (0..24).map(|y| f.row(y)).collect::<Vec<_>>().join("\n");
+        assert_eq!(
+            shown.contains("Git: Review Changes"),
+            offered,
+            "{minor}: {shown}"
+        );
+        f.sent.clear();
+        f.key(Key::Enter, false);
+        f.key(Key::Esc, false);
+        let review = |f: &Fixture| {
+            (f.acts().iter())
+                .filter(|a| a.target == SHELL && a.action == Action::Command("open_diff".into()))
+                .count()
+        };
+        assert_eq!(
+            review(&f),
+            usize::from(offered),
+            "{minor}: from the palette"
+        );
+        // And as the key that runs it, where the palette isn't open.
+        f.sent.clear();
+        let ran = f.window.command(
+            &mut f.replica,
+            cellix_input::Command::OpenDiff,
+            &CellMeasure,
+        );
+        assert_eq!(ran.is_some(), offered, "{minor}: by its key");
+        if let Some(out) = ran {
+            f.take(out);
+        }
+        assert_eq!(review(&f), usize::from(offered), "{minor}: by its key");
+    }
+}
+
 /// A refusal that says what it's about (1.30) drops only what waited for those lines of that
 /// document under that watch: typing, Save and a copy waiting in another file, or for other
 /// lines, go on once their lines come (Codex's batch 7 review, 5).

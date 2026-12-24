@@ -20779,5 +20779,12 @@
     "title": "Review's list in a state window goes with its files, with no half line (#134)",
     "test": "reviews_list_goes_with_its_files_and_draws_no_half_line",
     "passes": true
+  },
+  {
+    "id": "state-palette-review-gate",
+    "milestone": 17,
+    "title": "A state window offers Review Changes, by palette or key, only where its server sends diff pages (#134)",
+    "test": "review_changes_is_offered_only_by_a_server_that_sends_diff_pages",
+    "passes": true
   }
 ]
