@@ -6370,6 +6370,10 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   state window runs, for the pages that window has taken in (`App::acting`), so another
   window's page keeps nothing from a file this one draws, and what was typed before the page
   reached the window still lands.
+- **Wire 1.47: Review's page (#134).** Review is each state window's own: opening it never
+  toggles and answers no proposal, and Esc, its tab's ×, Ctrl+W or opening a file from the tree
+  closes it there alone. Leaving a proposal is to be an act of its own that names the proposal.
+  A window or a server before 1.47 has no Review on the state route; the rest works.
 - What stays open after a press, a menu, a question or a prompt, names what it was opened on by
   what it is, never by its place in a list that can change meanwhile (frame route, #134): a
   file's tab by its editor (`menu::TabOf`), a side pane's tab by its session's number

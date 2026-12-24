@@ -129,7 +129,7 @@ fn a_command_for_the_workspace_runs_though_a_page_hides_the_file_it_names() {
 /// The page closed, the file takes edits again at once.
 #[test]
 fn the_server_takes_edits_again_once_the_page_is_closed() {
-    for page in PAGES.into_iter().filter(|p| *p != "Review") {
+    for page in PAGES {
         let (_dir, mut core, mut client, _) = edited();
         put_over(&mut core, &mut client, page);
         client.key(Key::Esc, false);
@@ -160,5 +160,31 @@ fn an_edit_sent_before_the_page_reached_the_window_lands() {
         send(&mut client, id, insert("late "));
         settle(&mut core, &mut [&mut client]);
         assert_eq!(buffer_text(&core, "long.txt"), text, "{page}");
+    }
+}
+
+/// A page hides the file in the window that shows it, and in no other: another window's
+/// Settings, Compass or Review, or the workspace's own Review on frames, keeps nothing from a
+/// file this one draws.
+#[test]
+fn another_windows_page_keeps_nothing_from_a_file_this_one_draws() {
+    for page in ["Settings", "Compass", "Review", "a frame window's Review"] {
+        let (_dir, mut core, mut client, id) = edited();
+        if page.starts_with("a frame") {
+            core.app_mut().run(cellix_input::Command::OpenDiff);
+        } else {
+            let mut other = StateClient::attach(&mut core, (120, 30));
+            settle(&mut core, &mut [&mut client, &mut other]);
+            put_over(&mut core, &mut other, page);
+        }
+        settle(&mut core, &mut [&mut client]);
+        assert!(!covered(&client), "{page}");
+        client.typed("z");
+        settle(&mut core, &mut [&mut client]);
+        let text = buffer_text(&core, "long.txt");
+        assert!(text.starts_with("yzrow 000"), "{page}: {text:.20}");
+        send(&mut client, id, Action::Command("undo".into()));
+        let reply = answered(&mut core, &mut client);
+        assert_ne!(buffer_text(&core, "long.txt"), text, "{page}: {reply:?}");
     }
 }

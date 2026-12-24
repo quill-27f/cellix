@@ -1,5 +1,5 @@
 //! Review on the state route (#134): a window that reads diff pages is sent the file its view's
-//! Review shows as a page, its head first, then the rows it watches by ranges at the head's
+//! own Review shows as a page, its head first, then the rows it watches by ranges at the head's
 //! revision. Each window has its own page, numbered as documents are, whose rows keep their
 //! identities while they're unchanged and never reuse one.
 //!
@@ -97,6 +97,11 @@ impl ReviewLink {
     /// Whether the window has been sent a page that's still there.
     pub fn shown(&self) -> bool {
         self.sent.is_some()
+    }
+
+    /// Whether `id` is the page this window was sent.
+    pub fn shows(&self, id: ObjectId) -> bool {
+        self.sent.as_ref().is_some_and(|sent| sent.id == id)
     }
 
     /// The page and the rows the window watches, for a snapshot, which starts the window again

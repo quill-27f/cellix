@@ -124,12 +124,18 @@ impl App {
         let title = (cellix_components::commands::COMMANDS.iter())
             .find(|(_, c)| *c == command)
             .map_or(id, |(title, _)| title);
+        // Review opens in this window, whatever the workspace's own shows and whatever the
+        // window aimed it at: it never toggles, so asking twice doesn't close it, and it
+        // answers no proposal.
+        if cellix_components::commands::on_review(command) {
+            self.state_open_review();
+            return Ok(());
+        }
         if target == cellix_wire::state::SHELL {
             // The agents and the terminal work on the workspace, with no file open as well,
-            // Settings opens in the window, and Review over the workspace's changes (1.47).
+            // and Settings opens in the window.
             if !cellix_components::commands::on_workspace(command)
                 && !cellix_components::commands::on_window(command)
-                && !cellix_components::commands::on_review(command)
             {
                 return Err(format!("{title} works on a file: send it to the file"));
             }

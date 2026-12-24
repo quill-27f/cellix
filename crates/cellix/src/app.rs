@@ -4992,7 +4992,9 @@ impl App {
             }
         }
         let searched = self.search.poll();
-        let reviewed = self.review.as_mut().is_some_and(Review::poll) | self.poll_task_page();
+        let reviewed = self.review.as_mut().is_some_and(Review::poll)
+            | self.poll_state_reviews()
+            | self.poll_task_page();
         let installed = self.poll_install()
             | self.poll_browser()
             | self.poll_browser_socket()
@@ -7628,6 +7630,7 @@ impl App {
             if let Some(review) = self.review.as_mut().filter(|r| !r.is_reading()) {
                 review.refresh_later();
             }
+            self.refresh_state_reviews();
             self.refresh_task_page();
         }
     }

@@ -117,6 +117,10 @@ pub struct View {
     /// While an act from a state window runs, whether a page hides the files in that window
     /// (`App::file_hidden`). None for a window the App draws, whose pages are the App's own.
     pub(super) state_hides: Option<bool>,
+    /// Review as a state window (1.47) has it open: this window's own, so opening or closing
+    /// it here does neither in another, and never touches the workspace's (`App::review`),
+    /// which frame windows share and a proposal waits in (codex-review, 8 on #134).
+    pub(super) state_review: Option<Review>,
     /// A press in the Preview, until it's let go.
     pub(super) preview_press: Option<PreviewPress>,
     /// The PDF a press in the pages belongs to, until it is let go, so a drag that leaves
@@ -373,6 +377,7 @@ impl View {
             autoscroll: None,
             tab_drag: None,
             state_hides: None,
+            state_review: None,
             preview_press: None,
             pdf_drag: None,
             file_drag: None,
@@ -488,6 +493,10 @@ pub(super) struct Views {
 
 impl Views {
     /// The views not in front, each as it was left.
+    pub(super) fn parked_views_mut(&mut self) -> impl Iterator<Item = &mut View> {
+        self.parked.iter_mut().map(|(_, view)| view)
+    }
+
     pub(super) fn parked_views(&self) -> impl Iterator<Item = &View> {
         self.parked.iter().map(|(_, view)| view)
     }

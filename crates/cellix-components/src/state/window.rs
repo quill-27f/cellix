@@ -1734,9 +1734,10 @@ impl Window {
                 Some(Hit::Close(id)) => self.act_on(replica, id, Action::Close),
                 Some(Hit::Entry(row)) => {
                     match self.tree.press(replica, row, (mods.ctrl, mods.shift)) {
-                        // The file comes in front of Compass's page, which closes.
+                        // The file comes in front of Compass's page or Review's, which closes.
                         Some(Pressed::File(path)) => {
                             let mut out = self.close_compass();
+                            out.extend(self.close_review(replica));
                             out.extend(self.open(replica, path));
                             out
                         }

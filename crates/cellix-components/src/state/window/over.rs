@@ -64,6 +64,9 @@ impl Window {
                 return Some(self.close_settings(replica));
             }
             Over::Compass if command == Command::CloseTab => return Some(self.close_compass()),
+            Over::Review if command == Command::CloseTab => {
+                return Some(self.close_review(replica));
+            }
             Over::Settings => "Settings",
             Over::Compass => "Compass",
             Over::Review => "Review",

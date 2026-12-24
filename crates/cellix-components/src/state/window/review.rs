@@ -9,11 +9,11 @@ use std::path::PathBuf;
 
 use cellix_render::{Bounds, Grid, Icon, Rect};
 use cellix_wire::review::{Change, Row};
-use cellix_wire::state::{Lines, ObjectId, Run, Token};
-use cellix_wire::{ClientMsg, Input, MouseKind};
+use cellix_wire::state::{Action, Lines, ObjectId, Run, Token};
+use cellix_wire::{ClientMsg, Input, Key, MouseKind};
 
 use super::super::replica::{Applied, Diff, Replica};
-use super::{Layout, Out, Window, token_colour};
+use super::{Hit, Layout, Out, Window, token_colour};
 use crate::look::Look;
 use crate::review::{LineTokens, Page, View};
 use crate::tabs;
@@ -25,6 +25,9 @@ const WHEEL_LINES: usize = 3;
 pub struct ReviewPart {
     /// The page shown, once one is offered.
     pub id: Option<ObjectId>,
+    /// The page closed here last: what the server sent of it before it heard doesn't bring
+    /// it back.
+    closed: Option<ObjectId>,
     /// What draws it: the frame route's view, given the page in place of the files.
     pub view: View<Token>,
     /// The row the cards' top line stands on, by its place, and how many drawn lines into it:
@@ -51,6 +54,7 @@ impl Default for ReviewPart {
     fn default() -> Self {
         Self {
             id: None,
+            closed: None,
             // A state window is told what's kept, and never reads git's index.
             view: View::new(PathBuf::new(), token_colour, |_, _| String::new()),
             anchor: None,
@@ -161,14 +165,15 @@ impl Window {
         if let Some(id) = self.review.id
             && replica.diff(id).is_none()
         {
-            let area = self.review.area;
             self.review = ReviewPart {
-                area,
+                area: self.review.area,
+                closed: self.review.closed,
                 ..ReviewPart::default()
             };
         }
         for id in &applied.pages {
-            if self.review.id != Some(*id) && replica.diff(*id).is_some() {
+            let shown = [self.review.id, self.review.closed].contains(&Some(*id));
+            if !shown && replica.diff(*id).is_some() {
                 self.review.id = Some(*id);
                 self.review.anchor = None;
                 self.review.asked.clear();
@@ -262,23 +267,62 @@ impl Window {
             ),
             look.theme.border,
         );
-        tabs::draw_page(grid, look, row, "Review", Icon::Git);
+        let tab = tabs::draw_page(grid, look, row, "Review", Icon::Git);
+        let close = tab.right().saturating_sub(3).max(tab.x);
+        let close = Rect::new(close, tab.y, tab.right() - close, 1);
+        self.hits.push((close, Hit::Close(id)));
+        self.hits.push((tab, Hit::Tab(id)));
         self.review.area = area;
         let hover = self.hover.filter(|(x, y)| area.contains(*x, *y));
         (self.review.view).draw(grid, area, hover, look.theme, &[]);
         true
     }
 
-    /// The wheel over the cards scrolls them; the scroll stays on the row at their top as the
+    /// Closes Review here at once, and on the server for this window alone: what it showed is
+    /// neither answered nor changed.
+    pub(super) fn close_review(&mut self, replica: &Replica) -> Vec<Out> {
+        let Some(id) = self.review.id else {
+            return Vec::new();
+        };
+        self.review = ReviewPart {
+            area: self.review.area,
+            closed: Some(id),
+            ..ReviewPart::default()
+        };
+        self.act_on(replica, id, Action::Close)
+    }
+
+    /// Esc, or a press on its tab's x, closes the page. The wheel over the cards scrolls them; the scroll stays on the row at their top as the
     /// page changes. A press on them does nothing yet (1.47). None for the window.
     pub(super) fn review_input(
         &mut self,
         replica: &mut Replica,
         input: &Input,
     ) -> Option<Vec<Out>> {
-        self.review.id?;
+        let id = self.review.id?;
         let area = self.review.area;
         match input {
+            Input::Key { key: Key::Esc, .. } if !self.side.focused => {
+                Some(self.close_review(replica))
+            }
+            Input::Mouse {
+                kind: kind @ (MouseKind::Left | MouseKind::Middle),
+                x,
+                y,
+                ..
+            } if self
+                .layout()
+                .tabs
+                .contains(x.max(0.0) as u16, y.max(0.0) as u16) =>
+            {
+                match self.hit(x.max(0.0) as u16, y.max(0.0) as u16) {
+                    Some(Hit::Close(on)) if on == id => Some(self.close_review(replica)),
+                    Some(Hit::Tab(on)) if on == id && *kind == MouseKind::Middle => {
+                        Some(self.close_review(replica))
+                    }
+                    _ => Some(Vec::new()),
+                }
+            }
             Input::Mouse {
                 kind: kind @ (MouseKind::ScrollDown | MouseKind::ScrollUp),
                 x,

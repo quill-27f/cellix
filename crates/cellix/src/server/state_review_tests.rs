@@ -104,7 +104,7 @@ fn diff_changes(msgs: &[ServerMsg]) -> Vec<Change> {
 #[test]
 fn a_window_before_1_47_is_never_sent_a_diff_page() {
     let (_dir, mut core, _) = repo(40, 10);
-    core.app_mut().run(Command::OpenDiff);
+    core.app_mut().state_open_review();
     let deadline = Instant::now() + Duration::from_secs(60);
     while core.app().state_review().is_none() {
         assert!(Instant::now() < deadline, "Review never read the change");
@@ -276,4 +276,101 @@ pub(super) fn ask_for_review(client: &mut StateClient) {
     let act = Action::Command("open_diff".into());
     let out = client.state.window.act_on(replica, SHELL, act);
     client.out(out);
+}
+
+/// Opening Review never decides anything (codex-review on #134's first slice, 8): a change an
+/// agent proposed while the command was on its way still waits for its answer, however often
+/// Review is opened and closed, and the window that opens Review is shown it.
+#[test]
+fn opening_review_in_a_state_window_never_answers_a_proposal() {
+    let (_dir, mut core, _) = repo(40, 10);
+    let mut client = StateClient::attach_at(&mut core, (88, 30), REVIEW_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    // The person asks as the proposal comes: the window hasn't shown it.
+    let answer = (core.app_mut()).propose_to(Path::new("long.txt"), "row 000 proposed\n");
+    ask_for_review(&mut client);
+    settle_until(&mut core, &mut [&mut client], |c| {
+        text_of(&c[0].grid).contains("row 000 proposed")
+    });
+    assert_eq!(
+        page(&client).head.basis,
+        cellix_wire::review::Basis::Proposal
+    );
+    assert!(answer.try_recv().is_err(), "opening it answered it");
+    ask_for_review(&mut client);
+    settle(&mut core, &mut [&mut client]);
+    assert!(answer.try_recv().is_err(), "opening it again answered it");
+    assert!(client.state.window.review.id.is_some(), "it stays open");
+    client.key(Key::Esc, false);
+    settle(&mut core, &mut [&mut client]);
+    assert!(client.state.window.review.id.is_none(), "closed");
+    assert!(answer.try_recv().is_err(), "closing it answered it");
+}
+
+/// Which window has Review open is that window's own (codex-review, 8): another isn't given
+/// the page, nor a frame window the workspace's; opened again it stays; and Esc, or its tab's
+/// x, closes it there alone, the file back in front, and late rows don't bring it back.
+#[test]
+fn review_opens_in_the_window_that_asked_and_closes_there() {
+    let (_dir, mut core, _) = repo(60, 15);
+    let mut a = StateClient::attach_at(&mut core, (88, 30), REVIEW_SINCE);
+    let mut b = StateClient::attach_at(&mut core, (88, 30), REVIEW_SINCE);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    open_review(&mut core, &mut a);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(b.state.window.review.id.is_none(), "B was given A's page");
+    assert!(
+        !core.app().frame_review_open(),
+        "a frame window was given it"
+    );
+
+    ask_for_review(&mut a);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(a.state.window.review.id.is_some(), "opening closed it");
+
+    open_review(&mut core, &mut b);
+    let (pages, first) = (page(&b).rows.revision(), a.state.window.review.id);
+    a.key(Key::Esc, false);
+    assert!(a.state.window.review.id.is_none(), "closed at once");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(a.state.window.review.id.is_none(), "it came back");
+    assert!(first.is_some_and(|id| a.state.replica.diff(id).is_none()));
+    assert!(b.state.window.review.id.is_some(), "A's Esc closed B's");
+    assert_eq!(page(&b).rows.revision(), pages);
+
+    // Its tab's x, in B.
+    let row: String = (0..88)
+        .map(|x| b.grid.cell(x, 0).symbol.as_str().to_string())
+        .collect();
+    let x = row.chars().position(|c| c == '\u{d7}').expect("its x") as f32;
+    b.input(Input::Mouse {
+        kind: MouseKind::Left,
+        steps: 1,
+        x: x + 0.5,
+        y: 0.5,
+        mods: Mods::default(),
+    });
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(b.state.window.review.id.is_none(), "{row}");
+    // And again, a page of its own.
+    open_review(&mut core, &mut a);
+    assert_ne!(a.state.window.review.id, first);
+}
+
+/// Review opens for a window that reads its page (codex-review, 9): one from before 1.47 that
+/// asks is refused, and no Review opens on the server for it.
+#[test]
+fn a_window_before_1_47_is_refused_review() {
+    for (minor, refused) in [(REVIEW_SINCE - 1, true), (REVIEW_SINCE, false)] {
+        let (_dir, mut core, _) = repo(40, 10);
+        let mut client = StateClient::attach_at(&mut core, (88, 30), minor);
+        settle(&mut core, &mut [&mut client]);
+        ask_for_review(&mut client);
+        settle(&mut core, &mut [&mut client]);
+        let why: Vec<_> = (client.replies.iter())
+            .filter_map(|r| r.correction.clone())
+            .collect();
+        assert_eq!(!why.is_empty(), refused, "{minor}: {why:?}");
+        assert!(!core.app().frame_review_open(), "{minor}");
+    }
 }

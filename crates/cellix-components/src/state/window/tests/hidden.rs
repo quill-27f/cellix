@@ -186,8 +186,7 @@ fn nothing_typed_pressed_or_run_reaches_a_file_a_page_hides() {
     }
 }
 
-/// Closing the tab under a page closes the page, never the file behind it: Settings and
-/// Compass go, as on frames, and Review, which has no close here yet, stays.
+/// Closing the tab under a page closes the page, never the file behind it.
 #[test]
 fn closing_the_tab_under_a_page_never_closes_the_hidden_file() {
     for over in EVERY {
@@ -197,16 +196,12 @@ fn closing_the_tab_under_a_page_never_closes_the_hidden_file() {
         f.key(Key::Char('w'), true);
         assert_eq!(on_the_file(&f), [], "{over:?}");
         let shown = f.grid.text();
-        assert_eq!(shown.contains("oned"), over != Over::Review, "{shown}");
+        assert!(shown.contains("oned"), "{over:?}: {shown}");
         // The page gone, the file is in front and this one is its own.
         let close = cellix_input::Command::CloseTab;
         let out = f.window.command(&mut f.replica, close, &CellMeasure);
         f.take(out.unwrap_or_default());
-        let closed = on_the_file(&f);
-        match over {
-            Over::Review => assert_eq!(closed, [], "{over:?}"),
-            _ => assert_eq!(closed, [Action::Close], "{over:?}"),
-        }
+        assert_eq!(on_the_file(&f), [Action::Close], "{over:?}");
     }
 }
 

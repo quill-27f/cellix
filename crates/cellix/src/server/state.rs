@@ -919,6 +919,11 @@ impl Link {
                 app.state_settings_close();
                 Ok(())
             }
+            // 1.47's Review, closed in the window that shows it.
+            Action::Close if self.review.shows(id) => {
+                app.state_close_review();
+                Ok(())
+            }
             Action::Close => app.state_close(id).map_err(|why| (Outcome::Rejected, why)),
             Action::Open(name) => app
                 .state_open(&name)
@@ -930,6 +935,14 @@ impl Link {
             | Action::Answer(_)
             | Action::AnswerSeen { .. }
                 if !self.tree.on() =>
+            {
+                Err((Outcome::Rejected, "Not something this server does".into()))
+            }
+            // 1.47's Review, for a window that reads its page.
+            Action::Command(command)
+                if !self.review.on()
+                    && cellix_components::commands::by_id(&command)
+                        .is_some_and(cellix_components::commands::on_review) =>
             {
                 Err((Outcome::Rejected, "Not something this server does".into()))
             }

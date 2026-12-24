@@ -20499,5 +20499,26 @@
     "title": "An edit sent before a page reached the state window still lands (#134)",
     "test": "an_edit_sent_before_the_page_reached_the_window_lands",
     "passes": true
+  },
+  {
+    "id": "review-state-window-opens-only",
+    "milestone": 17,
+    "title": "Opening Review in a state window answers no proposed change (#134)",
+    "test": "opening_review_in_a_state_window_never_answers_a_proposal",
+    "passes": true
+  },
+  {
+    "id": "review-state-window-own",
+    "milestone": 17,
+    "title": "Review opens in the state window that asked for it and closes there alone (#134)",
+    "test": "review_opens_in_the_window_that_asked_and_closes_there",
+    "passes": true
+  },
+  {
+    "id": "state-window-other-page",
+    "milestone": 17,
+    "title": "Another window's Settings, Compass or Review keeps nothing from a file this state window draws (#134)",
+    "test": "another_windows_page_keeps_nothing_from_a_file_this_one_draws",
+    "passes": true
   }
 ]
