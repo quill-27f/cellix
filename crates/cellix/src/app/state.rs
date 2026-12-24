@@ -18,9 +18,6 @@ pub(crate) struct Behalf {
     pub reviews: bool,
 }
 
-/// Said to a state window whose raw input came while a page only frame windows show was up.
-const ANOTHERS_PAGE: &str = "Another window's page has the keyboard, so nothing was done";
-
 impl App {
     /// Has the App act for `view` as the state window `behalf`, or as a window it draws itself
     /// where that's None. Gives what it stood for before, to put back.
@@ -47,17 +44,24 @@ impl App {
     }
 
     /// Refuses raw input from a state window while a page of the workspace's own is up, which
-    /// that window doesn't show: it would act on the page. Says whether it did.
+    /// that window doesn't show: it would act on the page. Says which page, and that it's
+    /// another window's. Says whether it did. It goes once raw input has the window's own scope.
     pub(super) fn refused_anothers_page(&self) -> bool {
-        let up = self.review.is_some()
-            || self.setup_page.is_some()
-            || self.compass_page.is_some()
-            || self.task_shown();
-        let refused = self.view.behalf.is_some() && up;
-        if refused {
-            self.say(ANOTHERS_PAGE);
-        }
-        refused
+        // As they stand over one another.
+        let pages = [
+            (self.review.is_some(), "Review"),
+            (self.setup_page.is_some(), "Set Up"),
+            (self.compass_page.is_some(), "Compass"),
+            (self.task_shown(), "Task"),
+        ];
+        let up = pages.iter().find(|(up, _)| *up);
+        let Some((_, page)) = up.filter(|_| self.view.behalf.is_some()) else {
+            return false;
+        };
+        self.say(format!(
+            "{page} is open in another window, so nothing was done: close it there first"
+        ));
+        true
     }
 
     /// Refuses what a state window pastes or drops while a page of its own hides its file, and

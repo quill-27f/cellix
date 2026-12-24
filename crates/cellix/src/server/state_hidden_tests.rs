@@ -358,6 +358,32 @@ fn a_raw_key_never_reaches_the_workspaces_own_review() {
     assert!(core.app().frame_review_open(), "it closed a frame's Review");
 }
 
+/// The words that refuse a raw key name the page in the way and that it's another window's,
+/// and answer no action of the window's own: its serials start at 1, and this one's is 0.
+#[test]
+fn a_refused_raw_key_says_which_page_of_another_window_is_in_the_way() {
+    use cellix_input::Command;
+    for (command, page) in [
+        (Command::OpenDiff, "Review"),
+        (Command::ShowAgentTask, "Task"),
+    ] {
+        let (_dir, mut core, mut client, _) = edited();
+        core.app_mut().run(command);
+        settle(&mut core, &mut [&mut client]);
+        client.send(&ClientMsg::Input(Input::Key {
+            key: Key::Esc,
+            mods: Mods::default(),
+            repeat: false,
+        }));
+        settle(&mut core, &mut [&mut client]);
+        let said = client.state.window.said.clone().unwrap_or_default();
+        assert!(
+            said.contains(&format!("{page} is open in another window")),
+            "{page}: {said:?}"
+        );
+    }
+}
+
 /// Steps the server without the window reading anything, until `done`.
 fn unread(core: &mut Core, done: impl Fn(&mut Core) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(60);

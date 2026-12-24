@@ -719,6 +719,8 @@ pub enum Outcome {
 /// The answer to an `Act` that a delta doesn't answer by itself.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reply {
+    /// The `Act`'s serial. 0 means nobody's request: no `Act` has it, since they count from 1,
+    /// so a window shows the words and takes them for the answer to nothing it asked.
     pub serial: u64,
     pub outcome: Outcome,
     /// The target's revision after it.

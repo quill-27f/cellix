@@ -20681,5 +20681,12 @@
     "title": "Diff rows that name their snapshot keep the bytes 1.47 wrote (#134)",
     "test": "rows_that_name_their_snapshot_are_written_as_1_47_wrote_them",
     "passes": true
+  },
+  {
+    "id": "state-raw-key-names-page",
+    "milestone": 17,
+    "title": "A raw key refused in a state window names the page of another window that's in the way (#134)",
+    "test": "a_refused_raw_key_says_which_page_of_another_window_is_in_the_way",
+    "passes": true
   }
 ]

@@ -6375,7 +6375,9 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   the window has applied the batch that says so (`Over`), and one the window opened or closed
   itself at once; Desktop opens Compass by its summary, so a batch follows one that changes it.
   What was typed before a page reached the window lands, and what was sent from under one that
-  is going is refused. A paste or drop refused says so and keeps no copy. Undo in a state window
+  is going is refused. A paste or drop refused says so and keeps no copy. Raw input is refused
+  while a page only frame windows show is up, naming the page, since it would act on that page:
+  this goes once raw input has the window's own scope. Undo in a state window
   is of its file, never a frame Review's discarded hunk or the comments' last action.
   `Action::Discard` throws a changed file away only as the answer to the question put to that
   window about that file at that revision; with nothing unsaved it closes, as Close does.
