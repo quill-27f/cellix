@@ -3039,6 +3039,17 @@ fn the_editor_and_the_side_pane_are_sheets_on_the_frame() {
     assert!(edges(&f).is_empty(), "none on cells");
 }
 
+/// Past the grid's right edge, where a terminal lets a row's picture run on over its padding,
+/// is the frame's colour, as on the frame route: an added row of Review's ran on past the
+/// sheet's line to the window's edge (108-state-review-88).
+#[test]
+fn past_a_state_windows_right_edge_is_the_frames_colour() {
+    let mut f = with_program();
+    let theme = f.window.theme;
+    f.window.draw(&f.replica, &mut f.grid, &Pictures);
+    assert_eq!(f.grid.edge, Some(theme.activity.bg));
+}
+
 /// The commands the window sent its server, in order.
 fn commands(f: &Fixture) -> Vec<cellix_wire::WireCommand> {
     (f.sent.iter())

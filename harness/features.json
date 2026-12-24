@@ -20758,5 +20758,12 @@
     "title": "A cut title fits its room in whole letters (#134)",
     "test": "a_cut_fits_its_room_in_whole_letters",
     "passes": true
+  },
+  {
+    "id": "state-window-edge",
+    "milestone": 17,
+    "title": "Past a state window's right edge is the frame's colour (#134)",
+    "test": "past_a_state_windows_right_edge_is_the_frames_colour",
+    "passes": true
   }
 ]

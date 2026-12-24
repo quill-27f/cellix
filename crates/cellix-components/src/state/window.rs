@@ -873,6 +873,8 @@ impl Window {
         // Rows of Cellix's own, taller than the terminal's line, as the frame route's grid
         // says: a field or a button then stands in the middle of its row.
         grid.roomy = crate::measures::roomy(measure);
+        // The terminal's padding at the right is the frame's, as on the frame route.
+        grid.edge = Some(theme.activity.bg);
         self.hits.clear();
         let layout = self.layout();
         let active = self.active();
