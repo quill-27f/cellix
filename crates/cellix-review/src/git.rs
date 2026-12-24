@@ -740,41 +740,130 @@ pub fn stage_patch(root: &Path, path: &Path, patch: &str) -> Result<(), String> 
     }
 }
 
-/// Refuses a file git changes by more than its line endings as it's staged: a hunk of it as it
-/// is on disk would go in as it is, a secret a filter takes out with it. Git is asked by the
-/// attributes on disk and by those staged, and where either can't be told, nothing is staged.
-fn unfiltered(root: &Path, path: &Path) -> Result<(), String> {
-    for from in [&[][..], &["--cached"]] {
-        let output = Command::new("git")
-            .arg("-C")
-            .arg(root)
-            .args(["check-attr", "-z"])
-            .args(from)
-            .args(["filter", "ident", "working-tree-encoding", "--"])
-            .arg(path)
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| e.to_string())?;
-        // "<path>\0<attribute>\0<value>\0" for each.
-        let said = String::from_utf8_lossy(&output.stdout).into_owned();
-        let fields: Vec<&str> = said.split_terminator('\0').collect();
-        if !output.status.success() || fields.len() != 9 {
-            return Err(
-                "Git doesn't say whether it filters this file; stage the whole file in Source Control"
-                    .into(),
-            );
+/// What git printed for `args`, to the byte, with its exit code. None where it said anything on
+/// the side: a warning can mean an attribute or a setting it passed over.
+fn quietly(root: &Path, args: &[&str], path: Option<&Path>) -> Option<(i32, Vec<u8>)> {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(root).args(args);
+    if let Some(path) = path {
+        command.arg("--").arg(path);
+    }
+    let output = command.stdin(Stdio::null()).output().ok()?;
+    let code = output.status.code()?;
+    output.stderr.is_empty().then_some((code, output.stdout))
+}
+
+/// `git check-attr -z`'s answer, "<path>\0<attribute>\0<value>\0" for each, as attributes and
+/// their values. None where any of it is about another path than the one asked for.
+fn attributes_said<'a>(said: &'a [u8], path: &Path) -> Option<Vec<(&'a [u8], &'a [u8])>> {
+    if said.is_empty() {
+        return Some(Vec::new());
+    }
+    let fields: Vec<&[u8]> = said.strip_suffix(b"\0")?.split(|b| *b == 0).collect();
+    let (fields, []) = fields.as_chunks::<3>() else {
+        return None;
+    };
+    (fields.iter())
+        .map(|[of, name, value]| {
+            (*of == path.as_os_str().as_encoded_bytes()).then_some((*name, *value))
+        })
+        .collect()
+}
+
+/// The filter, `ident` and encoding git's attributes name for a file, by those on disk or those
+/// staged. None where git can't say, or says it in words that could mean two things.
+fn attributes(root: &Path, path: &Path, staged: bool) -> Option<[Option<String>; 3]> {
+    let asked = |what: &[&str]| {
+        let mut args = vec!["check-attr", "-z"];
+        args.extend(staged.then_some("--cached"));
+        args.extend(what);
+        let (code, said) = quietly(root, &args, Some(path))?;
+        (code == 0).then_some(said)
+    };
+    let said = asked(&["filter", "ident", "working-tree-encoding"])?;
+    let [
+        (b"filter", filter),
+        (b"ident", ident),
+        (b"working-tree-encoding", encoding),
+    ] = attributes_said(&said, path)?[..]
+    else {
+        return None;
+    };
+    let text = |value: &[u8]| String::from_utf8(value.to_vec()).ok();
+    // Git prints a filter by the name of "unset" as it prints that there's none: with a command
+    // under that name it can't be told which it is.
+    let filter = match text(filter)? {
+        word if matches!(&*word, "unset" | "unspecified") => {
+            if filter_is_set_up(root, &word)? {
+                return None;
+            }
+            None
         }
-        for [_, attribute, value] in fields.as_chunks::<3>().0 {
-            let why = match (*attribute, *value) {
-                (_, "unspecified" | "unset") => continue,
-                ("filter", name) => format!("Git filters this file ({name})"),
-                ("ident", _) => "Git writes its own $Id$ into this file".to_string(),
-                (_, name) => format!("Git stores this file in another encoding ({name})"),
-            };
-            return Err(format!("{why}; stage the whole file in Source Control"));
+        name => Some(name),
+    };
+    let ident = Some(text(ident)?).filter(|word| !matches!(&**word, "unset" | "unspecified"));
+    let encoding = match text(encoding)? {
+        // Named that, it's among all the file has; with none named, it isn't.
+        word if word == "unspecified" => {
+            let all = asked(&["-a"])?;
+            let named = |(name, _): &(&[u8], &[u8])| *name == b"working-tree-encoding";
+            if attributes_said(&all, path)?.iter().any(named) {
+                return None;
+            }
+            None
+        }
+        // Turned off, or an encoding by that name, which git fails on.
+        word if matches!(&*word, "unset" | "set") => return None,
+        // Git takes an empty one as none.
+        word => Some(word).filter(|word| !word.is_empty()),
+    };
+    Some([filter, ident, encoding])
+}
+
+/// Whether git's settings have a command that filter `name` runs as a file is staged. None where
+/// git can't say.
+fn filter_is_set_up(root: &Path, name: &str) -> Option<bool> {
+    for kind in ["clean", "process"] {
+        let key = format!("filter.{name}.{kind}");
+        match quietly(root, &["config", "--get", &key], None)? {
+            // Git takes an empty one as none.
+            (0, command) if !command.trim_ascii().is_empty() => return Some(true),
+            // 1 is git's "not set".
+            (0 | 1, _) => {}
+            _ => return None,
         }
     }
-    Ok(())
+    Some(false)
+}
+
+/// Refuses a file git changes by more than its line endings as it's staged: a hunk of it as it
+/// is on disk would go in as it is, a secret a filter takes out with it. Staging the whole file
+/// goes by the attributes on disk, so the person is sent there only where those and the staged
+/// ones agree and the filter has a command here; else that could stage the secret too.
+fn unfiltered(root: &Path, path: &Path) -> Result<(), String> {
+    let unsaid =
+        "Git doesn't say whether it filters this file; check its Git attributes before staging";
+    let disk = attributes(root, path, false).ok_or(unsaid)?;
+    if disk != attributes(root, path, true).ok_or(unsaid)? {
+        return Err("Git's attributes for this file differ between the disk and what's staged; check .gitattributes before staging".into());
+    }
+    let why = match disk {
+        [None, None, None] => return Ok(()),
+        [Some(name), ..] => {
+            // "set" is `filter` with no name, and an empty name is none: neither has a command.
+            let named = !matches!(&*name, "" | "set");
+            if !named || !filter_is_set_up(root, &name).ok_or(unsaid)? {
+                let name = if name.is_empty() { "no name" } else { &name };
+                return Err(format!(
+                    "Git filters this file ({name}), but that filter isn't set up here; set it up before staging"
+                ));
+            }
+            format!("Git filters this file ({name})")
+        }
+        [_, Some(_), _] => "Git writes its own $Id$ into this file".into(),
+        [_, _, Some(name)] => format!("Git stores this file in another encoding ({name})"),
+    };
+    Err(format!("{why}; stage the whole file in Source Control"))
 }
 
 /// Commits what's staged. Returns git's first line of output.
@@ -906,79 +995,186 @@ pub(crate) mod tests {
         assert!(blame.ends_with("Tester: first"), "{blame}");
     }
 
+    /// f.txt with `attributes`, those staged and those on disk, and a secret in it that isn't
+    /// in the index: a filter took it out of the committed one, where there is one.
+    fn with_attributes(staged: &str, disk: &str, tracked: bool, clean: &str) -> tempfile::TempDir {
+        let dir = repo();
+        let root = dir.path();
+        let write = |name: &str, text: &str| fs::write(root.join(name), text).unwrap();
+        git(root, &["config", "filter.hide.clean", clean]).unwrap();
+        if tracked {
+            write(".gitattributes", "f.txt filter=hide\n");
+            write("f.txt", "key=SECRET\nold\n");
+            git(root, &["add", "f.txt"]).unwrap();
+            git(root, &["commit", "-q", "-m", "f"]).unwrap();
+            // Away while the attributes are staged: git would read it by them, and fail on some.
+            fs::remove_file(root.join("f.txt")).unwrap();
+        }
+        write(".gitattributes", staged);
+        git(root, &["add", ".gitattributes"]).unwrap();
+        write(".gitattributes", disk);
+        write("f.txt", "key=SECRET\nnew\n");
+        dir
+    }
+
+    fn objects(root: &Path) -> String {
+        let args = ["cat-file", "--batch", "--batch-all-objects"];
+        git(root, &args).unwrap()
+    }
+
+    /// Stages f.txt's first hunk, and says what it said: neither the index nor git's objects
+    /// may have changed.
+    fn refused(root: &Path) -> String {
+        let path = Path::new("f.txt");
+        let index = || fs::read(root.join(".git/index")).unwrap();
+        let before = (index(), objects(root));
+        let (old, new) = (head_text(root, path), "key=SECRET\nnew\n");
+        let diff = crate::file_diff(&old, new);
+        let patch = crate::hunk_patch(path, &old, new, &diff.hunks[0]);
+        let said = stage_patch(root, path, &patch).unwrap_err();
+        assert!((index(), objects(root)) == before, "{said}");
+        assert!(!objects(root).contains("SECRET"));
+        said
+    }
+
+    const REDACT: &str = "sed s/SECRET/REDACTED/";
+
     /// A file git filters on its way in isn't staged by a hunk, tracked or new: the hunk would
-    /// take in what the filter takes out, as a secret, or a large file's contents for its
-    /// pointer. Nothing of it reaches the index or git's objects. Source Control's whole-file
-    /// staging, where the person is sent, goes through the filter.
+    /// take in what the filter takes out. What's said sends the person on to stage the whole
+    /// file only where that goes through a filter that's set up; the attributes are as they
+    /// were at the press.
     #[test]
     fn a_hunk_of_a_file_git_filters_is_not_staged() {
-        let clean = "sed s/SECRET/REDACTED/";
-        let pointer = "sh -c 'cat >/dev/null; echo pointer'";
-        let path = Path::new("f.txt");
-        for (clean, stored) in [(clean, "key=REDACTED\nnew\n"), (pointer, "pointer\n")] {
-            for tracked in [true, false] {
-                for staged_attributes in [true, false] {
-                    let dir = repo();
-                    let root = dir.path();
-                    git(root, &["config", "filter.hide.clean", clean]).unwrap();
-                    fs::write(root.join(".gitattributes"), "f.txt filter=hide\n").unwrap();
-                    git(root, &["add", ".gitattributes"]).unwrap();
-                    if tracked {
-                        fs::write(root.join("f.txt"), "key=SECRET\nold\n").unwrap();
-                        git(root, &["add", "."]).unwrap();
-                        git(root, &["commit", "-q", "-m", "f"]).unwrap();
-                    }
-                    // Named by the index alone, or by the disk alone.
-                    if staged_attributes {
-                        fs::write(root.join(".gitattributes"), "").unwrap();
-                    } else {
-                        git(root, &["rm", "-q", "--cached", ".gitattributes"]).unwrap();
-                    }
-                    let new = "key=SECRET\nnew\n";
-                    fs::write(root.join("f.txt"), new).unwrap();
-                    let index = || git(root, &["ls-files", "--stage"]).unwrap();
-                    let before = index();
-                    let old = head_text(root, path);
-                    let diff = crate::file_diff(&old, new);
-                    for hunk in &diff.hunks {
-                        let patch = crate::hunk_patch(path, &old, new, hunk);
-                        let done = stage_patch(root, path, &patch);
-                        assert_eq!(
-                            done,
-                            Err("Git filters this file (hide); stage the whole file in Source Control".into())
-                        );
-                    }
-                    assert_eq!(index(), before, "tracked: {tracked}");
-                    let objects = || {
-                        let args = ["cat-file", "--batch", "--batch-all-objects"];
-                        git(root, &args).unwrap()
-                    };
-                    assert!(!objects().contains("SECRET"));
-                    // The way out: the whole file, through the filter, as the disk names it.
-                    fs::write(root.join(".gitattributes"), "f.txt filter=hide\n").unwrap();
-                    stage(root, &[path.to_path_buf()]).unwrap();
-                    assert_eq!(index_text(root, path), stored);
-                    assert!(!objects().contains("SECRET"));
-                }
+        let hide = "f.txt filter=hide\n";
+        let whole = "stage the whole file in Source Control";
+        let differ = "Git's attributes for this file differ between the disk and what's staged; check .gitattributes before staging";
+        let unsaid =
+            "Git doesn't say whether it filters this file; check its Git attributes before staging";
+        let absent = |name: &str| {
+            format!(
+                "Git filters this file ({name}), but that filter isn't set up here; set it up before staging"
+            )
+        };
+        // The same on disk and staged, and what's said of it.
+        let both = |line: &'static str, says: String| (line, line, says);
+        let cases = [
+            both("f.txt filter\n", absent("set")),
+            both("f.txt filter=\n", absent("no name")),
+            both("f.txt working-tree-encoding\n", unsaid.into()),
+            both("f.txt -working-tree-encoding\n", unsaid.into()),
+            both("f.txt working-tree-encoding=unset\n", unsaid.into()),
+            both("f.txt working-tree-encoding=unspecified\n", unsaid.into()),
+            // Git warns of the line it passes over.
+            both("!f.txt filter=hide\n", unsaid.into()),
+            (hide, hide, format!("Git filters this file (hide); {whole}")),
+            (hide, "", differ.into()),
+            ("", hide, differ.into()),
+            (hide, "f.txt filter=other\n", differ.into()),
+            both("f.txt filter=absent\n", absent("absent")),
+            (
+                "f.txt ident\n",
+                "f.txt ident\n",
+                format!("Git writes its own $Id$ into this file; {whole}"),
+            ),
+            (
+                "f.txt working-tree-encoding=UTF-16\n",
+                "f.txt working-tree-encoding=UTF-16\n",
+                format!("Git stores this file in another encoding (UTF-16); {whole}"),
+            ),
+        ];
+        for tracked in [true, false] {
+            for (staged, disk, says) in &cases {
+                let dir = with_attributes(staged, disk, tracked, REDACT);
+                assert_eq!(refused(dir.path()), *says, "tracked: {tracked}");
+            }
+            // An index git can't read, so it can't say what's staged.
+            let dir = with_attributes(hide, hide, tracked, REDACT);
+            fs::write(dir.path().join(".git/index"), "nothing").unwrap();
+            assert_eq!(refused(dir.path()), unsaid);
+            // A filter by the name of a state: git prints the one as the other.
+            for (word, line) in [
+                ("unset", "f.txt filter=unset\n"),
+                ("unspecified", "f.txt filter=unspecified\n"),
+                ("set", "f.txt filter=set\n"),
+            ] {
+                let dir = with_attributes(line, line, tracked, REDACT);
+                git(
+                    dir.path(),
+                    &["config", &format!("filter.{word}.clean"), REDACT],
+                )
+                .unwrap();
+                let says = if word == "set" {
+                    absent(word)
+                } else {
+                    unsaid.into()
+                };
+                assert_eq!(refused(dir.path()), says);
             }
         }
-        // Git's other changes to a file's text, and git failing to say.
-        for (attribute, says) in [
-            ("ident", "$Id$"),
-            ("working-tree-encoding=UTF-16", "(UTF-16)"),
-        ] {
-            let dir = repo();
-            fs::write(
-                dir.path().join(".gitattributes"),
-                format!("f.txt {attribute}\n"),
-            )
-            .unwrap();
-            assert!(unfiltered(dir.path(), path).is_err_and(|e| e.contains(says)));
-            assert_eq!(unfiltered(dir.path(), Path::new("g.txt")), Ok(()));
+        // A filter set up as a process is one, and an empty command is none.
+        let dir = with_attributes(hide, hide, false, "");
+        assert_eq!(filter_is_set_up(dir.path(), "hide"), Some(false));
+        git(dir.path(), &["config", "filter.hide.process", "hide"]).unwrap();
+        assert_eq!(filter_is_set_up(dir.path(), "hide"), Some(true));
+        // Another file there is staged as ever, and so is one whose attributes are turned off.
+        let free = |path: &str| unfiltered(dir.path(), Path::new(path));
+        assert_eq!(free("g.txt"), Ok(()));
+        let off = "* filter=hide ident\nf.txt -filter -ident !working-tree-encoding\né.txt !filter !ident working-tree-encoding=\n";
+        fs::write(dir.path().join(".gitattributes"), off).unwrap();
+        git(dir.path(), &["add", ".gitattributes"]).unwrap();
+        assert_eq!((free("f.txt"), free("é.txt")), (Ok(()), Ok(())));
+        assert!(free("g.txt").is_err());
+        // A folder of the repository names its files from itself, as Review does.
+        fs::create_dir(dir.path().join("sub")).unwrap();
+        fs::write(dir.path().join("sub/.gitattributes"), "f.txt filter=hide\n").unwrap();
+        git(dir.path(), &["add", "sub"]).unwrap();
+        let said = unfiltered(&dir.path().join("sub"), Path::new("f.txt"));
+        assert!(said.is_err_and(|e| e.starts_with("Git filters this file (hide)")));
+        // A name that isn't text is asked for, and answered for, as it is.
+        #[cfg(unix)]
+        {
+            let name = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"g\xff.txt");
+            let said = unfiltered(dir.path(), Path::new(name));
+            assert!(said.is_err_and(|e| e.starts_with("Git filters this file (hide)")));
         }
-        let none = tempfile::tempdir().unwrap();
-        fs::write(none.path().join(".git"), "nothing").unwrap();
-        assert!(unfiltered(none.path(), path).is_err_and(|e| e.contains("doesn't say")));
+    }
+
+    /// An answer about another path, or cut short, is none.
+    #[test]
+    fn gits_attributes_are_read_only_for_the_path_asked() {
+        let path = Path::new("f.txt");
+        let one = (&b"filter"[..], &b"hide"[..]);
+        assert_eq!(
+            attributes_said(b"f.txt\0filter\0hide\0", path),
+            Some(vec![one])
+        );
+        assert_eq!(attributes_said(b"", path), Some(Vec::new()));
+        for said in [
+            &b"sub/f.txt\0filter\0hide\0"[..],
+            b"f.txt\0filter\0hide\0g.txt\0ident\0set\0",
+            b"f.txt\0filter\0hide",
+            b"f.txt\0filter\0",
+        ] {
+            assert_eq!(attributes_said(said, path), None);
+        }
+    }
+
+    /// Staging the whole file, straight after a hunk of it was refused with that advice, stores
+    /// what the filter makes of it.
+    #[test]
+    fn a_whole_file_staged_after_its_hunk_was_refused_is_filtered() {
+        let hide = "f.txt filter=hide\n";
+        let pointer = "sh -c 'cat >/dev/null; echo pointer'";
+        for (clean, stored) in [(REDACT, "key=REDACTED\nnew\n"), (pointer, "pointer\n")] {
+            for tracked in [true, false] {
+                let dir = with_attributes(hide, hide, tracked, clean);
+                let root = dir.path();
+                assert!(refused(root).ends_with("stage the whole file in Source Control"));
+                stage(root, &[PathBuf::from("f.txt")]).unwrap();
+                assert_eq!(index_text(root, Path::new("f.txt")), stored);
+                assert!(!objects(root).contains("SECRET"));
+            }
+        }
     }
 
     #[test]
