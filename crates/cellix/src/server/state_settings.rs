@@ -13,11 +13,16 @@ use crate::App;
 pub(crate) struct SettingsLink {
     on: bool,
     sent: Option<Shown>,
+    /// The window closed the page it was sent, and hasn't been sent anything of it since.
+    closed: bool,
 }
 
 impl SettingsLink {
     pub fn new(on: bool) -> Self {
-        Self { on, sent: None }
+        Self {
+            on,
+            ..Self::default()
+        }
     }
 
     pub fn on(&self) -> bool {
@@ -29,11 +34,18 @@ impl SettingsLink {
         self.sent.is_some()
     }
 
+    /// The window closed the page itself: one opened since is sent whole, though it's as the
+    /// last one was.
+    pub fn close(&mut self) {
+        self.closed |= self.sent.take().is_some();
+    }
+
     /// The page, whole, for a snapshot, where it's open.
     pub fn object(&mut self, app: &App) -> Option<Object> {
         if !self.on {
             return None;
         }
+        self.closed = false;
         self.sent = app.state_settings();
         self.sent
             .clone()
@@ -46,7 +58,7 @@ impl SettingsLink {
             return None;
         }
         let now = app.state_settings();
-        if now == self.sent {
+        if !std::mem::take(&mut self.closed) && now == self.sent {
             return None;
         }
         self.sent = now.clone();

@@ -1203,7 +1203,41 @@ impl Core {
         }
     }
 
+    /// Takes a client's message, whatever it is. For a state window everything it does to the
+    /// App goes by what that window last showed (`App::stand_for`), said here once, so no
+    /// message can go round it; what the App says of one that isn't an action, whose reply
+    /// says it, goes to the window that sent it.
     fn take(&mut self, index: usize, msg: ClientMsg) {
+        let view = self.clients[index].view;
+        let Some(behalf) = self.clients[index].state.as_ref().map(state::Link::behalf) else {
+            return self.take_message(index, msg);
+        };
+        let told = matches!(
+            msg,
+            ClientMsg::Input(_)
+                | ClientMsg::Paste(_)
+                | ClientMsg::Drop { .. }
+                | ClientMsg::ClipboardAnswer { .. }
+                | ClientMsg::Transfer(_)
+                | ClientMsg::Command(WireCommand::Run(_) | WireCommand::Shortcut(_))
+        );
+        let before = told.then(|| self.app.take_said());
+        let was = self.app.stand_for(view, Some(behalf));
+        self.take_message(index, msg);
+        self.app.stand_for(view, was);
+        let Some(before) = before else {
+            return;
+        };
+        let said = self.app.take_said();
+        self.app.say(if said.is_empty() { &before } else { &said });
+        if !said.is_empty()
+            && let Some(link) = &mut self.clients[index].state
+        {
+            link.tell(said);
+        }
+    }
+
+    fn take_message(&mut self, index: usize, msg: ClientMsg) {
         // Once a window has let go, or the workspace's last quit is decided, nothing changes
         // it: what was kept as it let go is what there is, by keys or the state route alike
         // (Codex's recheck of #107, 6, and its third look, 9). Only what changes nothing is
@@ -1725,8 +1759,9 @@ impl Core {
                 .app
                 .with_view(view, |app| app.open_settings_scope(scope)),
             WireCommand::ShowCompass(show) => {
-                if let Some(link) = &mut self.clients[index].state {
-                    link.compass_open = show;
+                let client = &mut self.clients[index];
+                if let Some(link) = &mut client.state {
+                    link.show_compass(show, client.kind == ClientKind::Desktop);
                 }
                 self.app
                     .with_view(view, |app| app.set_compass_visible(show))
@@ -2333,6 +2368,8 @@ impl Core {
         let Some(link) = client.state.as_mut() else {
             return;
         };
+        // What comes late, as a language server's answer, goes by what the window shows too.
+        let was = app.stand_for(view, Some(link.behalf()));
         let (out, owed) = app.with_view(view, |app| {
             for (id, text) in app.take_program_copies(view) {
                 link.programs
@@ -2341,6 +2378,7 @@ impl Core {
             }
             link.due(app, shared)
         });
+        app.stand_for(view, was);
         client.stale = owed;
         for msg in &out {
             if !client.send(msg) {
@@ -2389,6 +2427,11 @@ impl Core {
                 Some(own)
             });
             if let Some(mut summary) = update {
+                if client.kind == ClientKind::Desktop
+                    && let Some(link) = &mut client.state
+                {
+                    client.stale |= link.told_compass(summary.compass);
+                }
                 // Delivery is an effect, excluded from snapshot equality so
                 // consuming it never schedules another wake or summary.
                 client.summary = Some(summary.clone());

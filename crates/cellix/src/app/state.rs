@@ -2,32 +2,79 @@
 //! the shell lists them, a document's text by its identity, and the edits, saves and closes
 //! a window sends as actions. Nothing here draws.
 
+use super::view::ViewId;
 use super::*;
 use cellix_wire::state::{Mark, ObjectId, ProgramTab, Shell, Tab};
 
-/// Which of its pages a state window has over its files, as far as its link knows: the ones
-/// the window has taken in, or opened itself. Each still has to be open here.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Covers {
-    pub settings: bool,
-    pub compass: bool,
-    pub review: bool,
+/// The state window the App acts for. What a window may do follows what that window last
+/// showed: its server link says that here (`server::state::Link::behalf`), once, as a message
+/// of the window's comes in and as its next batch is made, and everything the App then does or
+/// refuses for it reads it, never what another window, or the workspace itself, shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Behalf {
+    /// A page of its own stood over its files.
+    pub hidden: bool,
+    /// It reads Review's page (1.47), so Review opens in it.
+    pub reviews: bool,
 }
 
+/// Said to a state window whose raw input came while a page only frame windows show was up.
+const ANOTHERS_PAGE: &str = "Another window's page has the keyboard, so nothing was done";
+
 impl App {
-    /// Takes `act` from a state window with `covers` over its files: `file_hidden` answers for
-    /// that window while it runs, so what acts on a file is refused exactly where the window
-    /// draws none.
-    pub(crate) fn acting<T>(&mut self, covers: Covers, act: impl FnOnce(&mut Self) -> T) -> T {
-        // Desktop's page is the server's too, and may have gone since the window opened it.
-        let compass = covers.compass && (!self.view.desktop || self.projects_visible());
-        let hides = (covers.settings && self.settings_page.is_some())
-            || compass
-            || (covers.review && self.state_review_open());
-        let was = self.view.state_hides.replace(hides);
-        let done = act(self);
-        self.view.state_hides = was;
-        done
+    /// Has the App act for `view` as the state window `behalf`, or as a window it draws itself
+    /// where that's None. Gives what it stood for before, to put back.
+    pub(crate) fn stand_for(&mut self, view: ViewId, behalf: Option<Behalf>) -> Option<Behalf> {
+        let held = if self.views.current == view {
+            &mut self.view
+        } else {
+            let mut parked = self.views.parked.iter_mut();
+            &mut parked.find(|(id, _)| *id == view)?.1
+        };
+        std::mem::replace(&mut held.behalf, behalf)
+    }
+
+    /// Whether Undo now takes back the last action on the comments: they had the keyboard, in
+    /// a window the App draws. A state window's Undo is of the file it shows.
+    pub(super) fn undoes_comments(&self) -> bool {
+        self.view.behalf.is_none() && self.comments_have_undo()
+    }
+
+    /// Whether Undo now puts back the hunk discarded last in the workspace's own Review, which
+    /// only the windows the App draws show.
+    pub(super) fn undoes_discard(&self) -> bool {
+        self.view.behalf.is_none() && (self.review.as_ref()).is_some_and(|r| r.discarded.is_some())
+    }
+
+    /// Refuses raw input from a state window while a page of the workspace's own is up, which
+    /// that window doesn't show: it would act on the page. Says whether it did.
+    pub(super) fn refused_anothers_page(&self) -> bool {
+        let up = self.review.is_some()
+            || self.setup_page.is_some()
+            || self.compass_page.is_some()
+            || self.task_shown();
+        let refused = self.view.behalf.is_some() && up;
+        if refused {
+            self.say(ANOTHERS_PAGE);
+        }
+        refused
+    }
+
+    /// Refuses what a state window pastes or drops while a page of its own hides its file, and
+    /// says so: nothing is kept on disk of what was put nowhere. Says whether it did.
+    pub(super) fn refused_paste(&self) -> bool {
+        let refused = self.view.behalf.is_some_and(|b| b.hidden);
+        if refused {
+            let front = self.editors.get(self.active()).map(Editor::title);
+            let name = front.unwrap_or_else(|| "The file".into());
+            self.say(format!("{name} is behind a page, so nothing was pasted"));
+        }
+        refused
+    }
+
+    /// What the status bar says, taken from it.
+    pub(crate) fn take_said(&self) -> String {
+        std::mem::take(&mut *self.message.borrow_mut())
     }
 
     /// Refuses, in words to show, what acts on the file `index` while a page hides it.

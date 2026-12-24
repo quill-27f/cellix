@@ -6365,11 +6365,18 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
 - Nothing that acts on a file gets through unless that file's pane is drawn (#134). Settings,
   Compass and Review take the panes' place, and `Window::file()` is the document in front only
   while none of them does: keys, clicks, the palette, Find, suggestions, input that waited for
-  lines and answers that come late all ask it. Ctrl+W there closes the page, not the file. The
-  server refuses the same acts on its own: `App::file_hidden()` answers, while an act from a
-  state window runs, for the pages that window has taken in (`App::acting`), so another
-  window's page keeps nothing from a file this one draws, and what was typed before the page
-  reached the window still lands.
+  lines and answers that come late all ask it. Ctrl+W there closes the page, not the file.
+- **What a window may do follows what that window last showed (#134).** The server holds the same
+  rule on its own, whatever a window sends. `Core::take`, which every message passes, and
+  `Core::state_for`, which makes each batch, have the App stand for the window
+  (`App::stand_for`) with what its link says of it (`Link::behalf`). `file_hidden()`, Undo,
+  Review's command, a paste or drop and a language server's late answer all read that, never
+  the App's own pages or another window's. A page the server opened or took away counts once
+  the window has applied the batch that says so (`Over`), and one the window opened or closed
+  itself at once; Desktop opens Compass by its summary, so a batch follows one that changes it.
+  What was typed before a page reached the window lands, and what was sent from under one that
+  is going is refused. A paste or drop refused says so and keeps no copy. Undo in a state window
+  is of its file, never a frame Review's discarded hunk or the comments' last action.
 - **Wire 1.47: Review's page (#134).** Review is each state window's own: opening it never
   toggles and answers no proposal, and Esc, its tab's ×, Ctrl+W or opening a file from the tree
   closes it there alone. Leaving a proposal is to be an act of its own that names the proposal.

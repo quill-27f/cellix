@@ -63,11 +63,6 @@ pub(crate) fn drawn(row: &Row) -> u32 {
 }
 
 impl App {
-    /// Whether Review is open in this state window.
-    pub(super) fn state_review_open(&self) -> bool {
-        self.view.state_review.is_some()
-    }
-
     /// Opens Review in this state window, over the workspace's changes. It only opens: with
     /// Review open here already it stays as it is, and a change an agent proposed goes on
     /// waiting for its answer.
@@ -224,6 +219,29 @@ impl App {
                 cellix_review::index_text(root, path)
             };
         }
+    }
+
+    /// This window asked for its terminal's clipboard, as Paste from Clipboard does.
+    pub(crate) fn ask_for_clipboard(&mut self) {
+        self.view.asking_clipboard = Some(std::time::Instant::now());
+    }
+
+    /// An action on the comments that Undo would take back, the comments having the keyboard.
+    pub(crate) fn do_to_comments(&mut self) {
+        self.undoable("Comment kept", &[], |app| {
+            app.comments.lock().unwrap().push(cellix_review::Comment {
+                file: "long.txt".into(),
+                line: 1,
+                text: "kept".into(),
+                quote: String::new(),
+                removed: false,
+            });
+        });
+        assert!(self.comments_have_undo());
+    }
+
+    pub(crate) fn comments_wait_for_undo(&self) -> bool {
+        self.comments_have_undo()
     }
 
     /// Whether the workspace's own Review shows, as a frame window draws it.

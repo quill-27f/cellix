@@ -112,7 +112,7 @@ mod setup_ui;
 mod side;
 mod start;
 mod state;
-pub(crate) use state::Covers;
+pub(crate) use state::Behalf;
 pub(crate) mod state_surfaces;
 mod status_end;
 mod team;
@@ -5997,9 +5997,12 @@ impl App {
 
     /// Whether the file in front is behind a page (`on_page_view`, or the Task page): nothing
     /// typed, pasted or run then may change it, since the person can't see it change. A state
-    /// window draws its own pages, not the App's: for its acts it's what that window shows.
+    /// window draws its own pages, not the App's: for its acts it's what that window showed.
     pub(crate) fn file_hidden(&self) -> bool {
-        (self.view.state_hides).unwrap_or_else(|| self.on_page_view() || self.task_shown())
+        match self.view.behalf {
+            Some(window) => window.hidden,
+            None => self.on_page_view() || self.task_shown(),
+        }
     }
 
     /// Whether a question is being written in Ask Compass's box, on its page.
@@ -7002,6 +7005,9 @@ impl App {
             Event::Mouse(mouse) => mouse.kind != MouseKind::Move,
             _ => acts,
         };
+        if theirs && self.refused_anothers_page() {
+            return;
+        }
         self.blink_on(&event);
         let bidden = self.bid(self.bidden || theirs);
         let paged = self.desktop_page_input(&event);
@@ -7159,6 +7165,9 @@ impl App {
     }
 
     fn paste(&mut self, text: &str) {
+        if self.refused_paste() {
+            return;
+        }
         // A list or a box over everything has the keyboard, so it has what's pasted too,
         // whatever was being written under it.
         match &mut self.view.overlay {
@@ -7328,6 +7337,9 @@ impl App {
     /// Mac screenshot can be, is kept as PNG.
     pub fn paste_picture(&mut self, bytes: &[u8], mime: &str) {
         self.view.asking_clipboard = None;
+        if self.refused_paste() {
+            return;
+        }
         // Into the comment being written, where it stands on the card once it's sent.
         if self.dock.draft.is_some() && self.nothing_over() {
             let folder = self.workspace.root().join(PASTED);
@@ -7370,7 +7382,7 @@ impl App {
     /// pasted as the terminal would have, and the bar says what does cross.
     pub fn paste_copied_files(&mut self, paths: Vec<String>) {
         use cellix_term::clipboard::shell_escaped;
-        if paths.is_empty() {
+        if paths.is_empty() || self.refused_paste() {
             return;
         }
         let joined = |paths: &[String]| {
@@ -7421,8 +7433,14 @@ impl App {
                 .iter()
                 .map(|path| cellix_term::clipboard::shell_escaped(&path.display().to_string()))
                 .collect();
-            self.paste(&shown.join(" "));
             let folder = self.relative(&self.workspace.root().join(PASTED));
+            if self.refused_paste() {
+                self.say(format!(
+                    "A page is over the file, so nothing was pasted: what was fetched is in {folder}"
+                ));
+                return;
+            }
+            self.paste(&shown.join(" "));
             let names: Vec<String> = got
                 .iter()
                 .filter_map(|path| path.file_name())
@@ -13286,17 +13304,26 @@ impl App {
                 LetGo::Unkept | LetGo::NotServed => {}
             }
         }
+        // A state window's Review is its own, and only opens (`state_open_review`), however
+        // it's asked for.
+        if cellix_components::commands::on_review(command)
+            && let Some(window) = self.view.behalf
+        {
+            if window.reviews {
+                self.state_open_review();
+            } else {
+                self.say("This window can't show Review");
+            }
+            return;
+        }
         // Ctrl+Z with the comments in hand undoes their last action, not the document's.
-        if command == Command::Undo && self.comments_have_undo() {
+        if command == Command::Undo && self.undoes_comments() {
             self.undo_comment();
             return;
         }
         // Ctrl+Z in Review, after a discard, puts the hunk back: Review has no text of its own
         // to undo.
-        if command == Command::Undo
-            && !self.dock.focused
-            && self.review.as_ref().is_some_and(|r| r.discarded.is_some())
-        {
+        if command == Command::Undo && !self.dock.focused && self.undoes_discard() {
             self.undo_discard();
             return;
         }

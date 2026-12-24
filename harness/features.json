@@ -20555,5 +20555,75 @@
     "title": "A line too long to send whole is cut in a diff page and says its length (#134)",
     "test": "a_huge_line_in_a_diff_is_cut_and_says_its_length",
     "passes": true
+  },
+  {
+    "id": "state-server-every-message",
+    "milestone": 17,
+    "title": "Whatever a state window sends, Desktop's paste and drop too, changes nothing in a file its page hides, and says so (#134)",
+    "test": "nothing_a_window_sends_changes_a_file_its_page_hides",
+    "passes": true
+  },
+  {
+    "id": "state-server-paste-lands",
+    "milestone": 17,
+    "title": "What a state window pastes or drops lands in a file it shows (#134)",
+    "test": "what_a_window_pastes_and_drops_lands_in_a_file_it_shows",
+    "passes": true
+  },
+  {
+    "id": "review-by-name-own",
+    "milestone": 17,
+    "title": "Review run by its name or key opens in the state window that asked and leaves the workspace's alone (#134)",
+    "test": "review_run_by_its_name_or_key_is_that_windows_own",
+    "passes": true
+  },
+  {
+    "id": "state-raw-key-frame-review",
+    "milestone": 17,
+    "title": "A raw key from a state window never acts on a frame window's Review (#134)",
+    "test": "a_raw_key_never_reaches_the_workspaces_own_review",
+    "passes": true
+  },
+  {
+    "id": "state-page-going-hides",
+    "milestone": 17,
+    "title": "A page the server takes away hides the file until the state window has applied that (#134)",
+    "test": "a_page_taken_away_hides_the_file_until_the_window_has_applied_it",
+    "passes": true
+  },
+  {
+    "id": "state-page-reopened",
+    "milestone": 17,
+    "title": "Settings or Review closed and opened again at once shows, closes and opens again in a state window (#134)",
+    "test": "a_page_closed_and_opened_again_in_one_breath_shows_and_closes",
+    "passes": true
+  },
+  {
+    "id": "state-compass-desktop-hides",
+    "milestone": 17,
+    "title": "Compass on Desktop hides the file from when its window has heard it opened to when it heard it closed (#134)",
+    "test": "compass_on_desktop_hides_the_file_as_its_window_heard",
+    "passes": true
+  },
+  {
+    "id": "state-undo-frame-discard",
+    "milestone": 17,
+    "title": "Undo in a state window leaves a hunk discarded in a frame window's Review (#134)",
+    "test": "undo_in_a_state_window_leaves_a_frames_discarded_hunk",
+    "passes": true
+  },
+  {
+    "id": "state-undo-comments",
+    "milestone": 17,
+    "title": "Undo in a state window leaves the comments' last action (#134)",
+    "test": "undo_in_a_state_window_leaves_the_comments_as_they_are",
+    "passes": true
+  },
+  {
+    "id": "state-late-symbols-scope",
+    "milestone": 17,
+    "title": "A language server's late answer goes by the state window that asked (#134)",
+    "test": "a_late_language_server_answer_goes_by_the_window_that_asked",
+    "passes": true
   }
 ]

@@ -117,6 +117,11 @@ impl Sent {
 pub(crate) struct ReviewLink {
     on: bool,
     sent: Option<Sent>,
+    /// Pages the window closed, whose going it hasn't been sent.
+    gone: Vec<ObjectId>,
+    /// Pages this Review had before the one it has, another file's: a window that closes one
+    /// hadn't heard of the next.
+    before: Vec<ObjectId>,
     /// The batch of the window's last snapshot: a page starts again with each.
     reset: u64,
 }
@@ -138,9 +143,16 @@ impl ReviewLink {
         self.sent.is_some()
     }
 
-    /// Whether `id` is the page this window was sent.
+    /// Whether `id` is a page of the Review open in this window.
     pub fn shows(&self, id: ObjectId) -> bool {
-        self.sent.as_ref().is_some_and(|sent| sent.id == id)
+        self.sent.as_ref().is_some_and(|sent| sent.id == id) || self.before.contains(&id)
+    }
+
+    /// The window closed its Review: the page goes under the identity it had, and one opened
+    /// since, before a batch was made even, is another.
+    pub fn close(&mut self) {
+        self.gone.extend(self.sent.take().map(|sent| sent.id));
+        self.before.clear();
     }
 
     /// The page and the rows the window watches, for a snapshot, which starts the window again
@@ -215,7 +227,7 @@ impl ReviewLink {
 
     /// The page offered, its edits or head, or gone.
     fn edits(&mut self, app: &App, budget: &mut usize) -> Vec<Change> {
-        let mut out = Vec::new();
+        let mut out: Vec<Change> = self.gone.drain(..).map(Change::Gone).collect();
         let same = |sent: &Sent, head: &DiffHead| {
             sent.head.path == head.path && sent.head.basis == head.basis
         };
@@ -230,6 +242,9 @@ impl ReviewLink {
             now => {
                 if let Some(old) = self.sent.take() {
                     out.push(Change::Gone(old.id));
+                    // As many as can be on their way to the window.
+                    self.before.truncate(super::state::IN_FLIGHT as usize);
+                    self.before.insert(0, old.id);
                 }
                 if let Some((head, rows)) = now {
                     let rows: Vec<(RowId, Row)> = (1..).zip(rows).collect();

@@ -114,9 +114,9 @@ pub struct View {
     pub(super) autoscroll: Option<Autoscroll>,
     /// A tab pressed, and perhaps being dragged.
     pub(super) tab_drag: Option<TabDrag>,
-    /// While an act from a state window runs, whether a page hides the files in that window
-    /// (`App::file_hidden`). None for a window the App draws, whose pages are the App's own.
-    pub(super) state_hides: Option<bool>,
+    /// The state window the App acts for in this view, while it does (`App::stand_for`). None
+    /// for a window the App draws, whose pages are the App's own.
+    pub(super) behalf: Option<super::Behalf>,
     /// Review as a state window (1.47) has it open: this window's own, so opening or closing
     /// it here does neither in another, and never touches the workspace's (`App::review`),
     /// which frame windows share and a proposal waits in (codex-review, 8 on #134).
@@ -378,7 +378,7 @@ impl View {
             drag: Drag::None,
             autoscroll: None,
             tab_drag: None,
-            state_hides: None,
+            behalf: None,
             state_review: None,
             state_index: std::cell::RefCell::default(),
             preview_press: None,
@@ -481,7 +481,7 @@ pub(super) struct Views {
     /// The view in `App::view`.
     pub(super) current: ViewId,
     /// The others, each brought into `App::view` by `with_view` while it's handled or drawn.
-    parked: Vec<(ViewId, View)>,
+    pub(super) parked: Vec<(ViewId, View)>,
     next: ViewId,
     /// The view that sent the last key or press: it sizes the side pane's programs, as tmux's
     /// `window-size latest` does, since a terminal has one size.

@@ -5,8 +5,8 @@
 use super::state_harness::*;
 use super::state_review_tests::{ask_for_review, repo};
 use super::*;
-use cellix_wire::WireCommand;
 use cellix_wire::state::{Action, ObjectId, Outcome, Reply, SHELL};
+use cellix_wire::{Dropped, FileItem, Paste, Picture, WireCommand};
 
 const PAGES: [&str; 3] = ["Settings", "Compass", "Review"];
 
@@ -187,4 +187,357 @@ fn another_windows_page_keeps_nothing_from_a_file_this_one_draws() {
         let reply = answered(&mut core, &mut client);
         assert_ne!(buffer_text(&core, "long.txt"), text, "{page}: {reply:?}");
     }
+}
+
+/// What Desktop sends as the person pastes or drops, past the window drawn from data
+/// (`desktop/src/terminal/wire.rs`), and text, which that window takes itself.
+fn pastes(root: &Path) -> Vec<(&'static str, ClientMsg)> {
+    let here = root.join(".git/description").display().to_string();
+    let file = || FileItem {
+        name: "dropped.txt".into(),
+        bytes: b"dropped".to_vec(),
+    };
+    let drop = |item| ClientMsg::Drop {
+        x: 60.0,
+        y: 10.0,
+        items: vec![item],
+    };
+    vec![
+        ("a picture", ClientMsg::Paste(Paste::Picture(picture()))),
+        ("paths", ClientMsg::Paste(Paste::Paths(vec![here.clone()]))),
+        ("files", ClientMsg::Paste(Paste::Files(vec![file()]))),
+        ("text", ClientMsg::Paste(Paste::Text("pasted".into()))),
+        ("a dropped path", drop(Dropped::Path(here))),
+        ("a dropped file", drop(Dropped::File(file()))),
+        ("dropped text", drop(Dropped::Text("dropped".into()))),
+    ]
+}
+
+fn picture() -> Picture {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(5, 5, image::Rgba([90, 120, 150, 255]))
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    Picture {
+        mime: "image/png".into(),
+        bytes: bytes.into_inner(),
+    }
+}
+
+fn root_of(core: &Core) -> PathBuf {
+    core.app().workspace.root().to_path_buf()
+}
+
+/// Has the window ask for its terminal's clipboard, and gives the answer it would send.
+fn clipboard_answer(core: &mut Core) -> ClientMsg {
+    let client = &mut core.clients[0];
+    client.caps.clipboard_read = true;
+    client.reads = 7;
+    let view = client.view;
+    core.app_mut().with_view(view, App::ask_for_clipboard);
+    ClientMsg::ClipboardAnswer {
+        id: 7,
+        picture: Some(picture()),
+    }
+}
+
+/// Whatever a state window sends goes by what it shows, not its actions alone (codex-review
+/// on 09adc8a0c, 11): Desktop's paste and drop, raw keys and text, the clipboard's answer and
+/// a command by its name or shortcut change nothing in a file a page hides, keep no copy of
+/// what wasn't put anywhere, and what was pasted or dropped is said to have gone nowhere.
+#[test]
+fn nothing_a_window_sends_changes_a_file_its_page_hides() {
+    let raw = |label: &str| {
+        let command = |c| ClientMsg::Command(c);
+        match label {
+            "typed text" => ClientMsg::Input(Input::Text("zz".into())),
+            "a key" => ClientMsg::Input(Input::Key {
+                key: Key::Char('z'),
+                mods: Mods::default(),
+                repeat: false,
+            }),
+            "Run" => command(WireCommand::Run("Edit: Duplicate Line".into())),
+            "Run Undo" => command(WireCommand::Run("Edit: Undo".into())),
+            _ => command(WireCommand::Shortcut("Edit: Undo".into())),
+        }
+    };
+    let mut wrong = Vec::new();
+    for page in PAGES {
+        for what in 0..13 {
+            let (_dir, mut core, mut client, _) = edited();
+            let root = root_of(&core);
+            put_over(&mut core, &mut client, page);
+            let text = buffer_text(&core, "long.txt");
+            let (label, msg, told) = match what {
+                n @ 0..7 => {
+                    let (label, msg) = pastes(&root).swap_remove(n);
+                    (label, msg, true)
+                }
+                7 => ("the clipboard's answer", clipboard_answer(&mut core), true),
+                n => {
+                    let label = ["typed text", "a key", "Run", "Run Undo", "Shortcut"][n - 8];
+                    (label, raw(label), false)
+                }
+            };
+            client.state.window.said = None;
+            client.send(&msg);
+            settle(&mut core, &mut [&mut client]);
+            let same = buffer_text(&core, "long.txt") == text;
+            let kept = root.join(crate::app::PASTED).exists();
+            let said = client.state.window.said.clone();
+            let says = (said.as_ref()).is_some_and(|s| s.contains("behind a page"));
+            if !same || kept || (told && !says) {
+                wrong.push(format!(
+                    "{page}, {label}: unchanged {same}, a copy kept {kept}, said {said:?}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// With no page over the file, all of it still lands.
+#[test]
+fn what_a_window_pastes_and_drops_lands_in_a_file_it_shows() {
+    let mut wrong = Vec::new();
+    for what in 0..8 {
+        let (_dir, mut core, mut client, _) = edited();
+        let root = root_of(&core);
+        let text = buffer_text(&core, "long.txt");
+        let (label, msg) = match what {
+            7 => ("the clipboard's answer", clipboard_answer(&mut core)),
+            n => pastes(&root).swap_remove(n),
+        };
+        client.send(&msg);
+        settle(&mut core, &mut [&mut client]);
+        if buffer_text(&core, "long.txt") == text {
+            wrong.push(label);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Review asked for by its name or its key opens in the window that asked, and neither opens
+/// nor closes the workspace's own, which frame windows draw.
+#[test]
+fn review_run_by_its_name_or_key_is_that_windows_own() {
+    const NAME: &str = "Git: Review Changes";
+    for (by, open) in [("Run", false), ("Run", true), ("Shortcut", false)] {
+        let (_dir, mut core, mut client, _) = edited();
+        if open {
+            core.app_mut().run(cellix_input::Command::OpenDiff);
+        }
+        client.send(&ClientMsg::Command(match by {
+            "Run" => WireCommand::Run(NAME.into()),
+            _ => WireCommand::Shortcut(NAME.into()),
+        }));
+        settle(&mut core, &mut [&mut client]);
+        assert_eq!(core.app().frame_review_open(), open, "{by}, open {open}");
+        assert!(client.state.window.review.id.is_some(), "{by}, open {open}");
+    }
+}
+
+/// A raw key from a state window never acts on a page only frame windows show.
+#[test]
+fn a_raw_key_never_reaches_the_workspaces_own_review() {
+    let (_dir, mut core, mut client, _) = edited();
+    core.app_mut().run(cellix_input::Command::OpenDiff);
+    settle(&mut core, &mut [&mut client]);
+    client.send(&ClientMsg::Input(Input::Key {
+        key: Key::Esc,
+        mods: Mods::default(),
+        repeat: false,
+    }));
+    settle(&mut core, &mut [&mut client]);
+    assert!(core.app().frame_review_open(), "it closed a frame's Review");
+}
+
+/// Steps the server without the window reading anything, until `done`.
+fn unread(core: &mut Core, done: impl Fn(&mut Core) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !done(core) {
+        assert!(Instant::now() < deadline, "the workspace never got there");
+        core.step(Instant::now());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    for _ in 0..3 {
+        core.step(Instant::now());
+    }
+}
+
+/// A page the server takes away hides the file until the window has taken that in (18): what
+/// was sent from the old screen is refused, and what's sent after lands.
+#[test]
+fn a_page_taken_away_hides_the_file_until_the_window_has_applied_it() {
+    for page in ["Settings", "Review"] {
+        let (_dir, mut core, mut client, id) = edited();
+        put_over(&mut core, &mut client, page);
+        let view = core.clients[0].view;
+        core.app_mut().with_view(view, |app| match page {
+            "Settings" => app.state_settings_close(),
+            _ => app.state_close_review(),
+        });
+        core.stale_all();
+        unread(&mut core, |_| true);
+        assert!(covered(&client), "{page}: the window hasn't heard");
+        let text = buffer_text(&core, "long.txt");
+        send(&mut client, id, insert("early "));
+        for _ in 0..3 {
+            core.step(Instant::now());
+        }
+        assert_eq!(buffer_text(&core, "long.txt"), text, "{page}");
+        settle(&mut core, &mut [&mut client]);
+        assert!(!covered(&client), "{page}");
+        send(&mut client, id, insert("late "));
+        settle(&mut core, &mut [&mut client]);
+        let now = buffer_text(&core, "long.txt");
+        assert!(now.starts_with("late yrow 000"), "{page}: {now:.20}");
+    }
+}
+
+/// A page closed and opened again before the server has drawn once (13): the window shows it,
+/// it closes, the file takes edits, and it opens again.
+#[test]
+fn a_page_closed_and_opened_again_in_one_breath_shows_and_closes() {
+    for page in ["Settings", "Review"] {
+        let (_dir, mut core, mut client, _) = edited();
+        put_over(&mut core, &mut client, page);
+        let ask = |client: &mut StateClient| match page {
+            "Settings" => send(client, SHELL, Action::Command("open_settings".into())),
+            _ => ask_for_review(client),
+        };
+        let first = client.state.window.review.id;
+        client.key(Key::Esc, false);
+        ask(&mut client);
+        settle(&mut core, &mut [&mut client]);
+        assert!(covered(&client), "{page} never came back");
+        if page == "Review" {
+            assert_ne!(client.state.window.review.id, first, "a page of its own");
+        }
+        client.key(Key::Esc, false);
+        client.typed("z");
+        settle(&mut core, &mut [&mut client]);
+        assert!(!covered(&client), "{page}");
+        let text = buffer_text(&core, "long.txt");
+        assert!(text.starts_with("yzrow 000"), "{page}: {text:.20}");
+        ask(&mut client);
+        settle(&mut core, &mut [&mut client]);
+        assert!(covered(&client), "{page}, opened a third time");
+    }
+}
+
+/// `notes.txt` beside `long.txt`, in front of a state window with a letter typed in it.
+fn beside() -> (tempfile::TempDir, Core, StateClient) {
+    let (dir, mut core, _) = repo(40, 10);
+    let root = root_of(&core);
+    std::fs::write(root.join("notes.txt"), "one\n").unwrap();
+    core.app_mut().open(&root.join("long.txt")).unwrap();
+    core.app_mut().open(&root.join("notes.txt")).unwrap();
+    let mut client = StateClient::attach(&mut core, (120, 30));
+    settle(&mut core, &mut [&mut client]);
+    client.typed("y");
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(buffer_text(&core, "notes.txt"), "yone\n");
+    (dir, core, client)
+}
+
+/// Undo in a state window is of the file it shows (16): a hunk discarded in a frame window's
+/// Review stays discarded, for that window's own Undo to put back.
+#[test]
+fn undo_in_a_state_window_leaves_a_frames_discarded_hunk() {
+    let (_dir, mut core, mut client) = beside();
+    let long = root_of(&core).join("long.txt");
+    let mut frame = FrameClient::attach(&mut core, (120, 40));
+    frame.settle(&mut core);
+    frame.key(&mut core, Key::Char('g'), true);
+    let before = std::fs::read_to_string(&long).unwrap();
+    let shown = text_of(frame.mirror.grid());
+    let (y, line) = (shown.lines().enumerate())
+        .find(|(_, line)| line.contains("[Discard]"))
+        .unwrap_or_else(|| panic!("{shown}"));
+    let x = line[..line.find("[Discard]").unwrap()].chars().count();
+    for kind in [MouseKind::Left, MouseKind::Up] {
+        let (x, y) = (x as f32 + 1.5, y as f32 + 0.5);
+        let mods = Mods::default();
+        let steps = 1;
+        #[rustfmt::skip]
+        frame.send(&mut core, Input::Mouse { kind, steps, x, y, mods });
+    }
+    frame.typed(&mut core, "no");
+    frame.key(&mut core, Key::Enter, false);
+    let discarded = std::fs::read_to_string(&long).unwrap();
+    assert_ne!(discarded, before, "{}", text_of(frame.mirror.grid()));
+
+    settle(&mut core, &mut [&mut client]);
+    client.key(Key::Char('z'), true);
+    settle(&mut core, &mut [&mut client]);
+    let now = std::fs::read_to_string(&long).unwrap();
+    assert_eq!(now, discarded, "the frame's hunk was put back");
+    assert_eq!(buffer_text(&core, "notes.txt"), "one\n", "its own undone");
+    frame.settle(&mut core);
+    frame.key(&mut core, Key::Char('z'), true);
+    assert_eq!(std::fs::read_to_string(&long).unwrap(), before);
+}
+
+/// The same of the comments: an action on them in another window stays done.
+#[test]
+fn undo_in_a_state_window_leaves_the_comments_as_they_are() {
+    let (_dir, mut core, mut client) = beside();
+    core.app_mut().do_to_comments();
+    client.key(Key::Char('z'), true);
+    settle(&mut core, &mut [&mut client]);
+    assert!(core.app().comments_wait_for_undo(), "it undid the comments");
+    assert_eq!(buffer_text(&core, "notes.txt"), "one\n", "its own undone");
+}
+
+/// Desktop opens and closes Compass's page by the summary it's sent: the file is hidden from
+/// when the window has taken that in to when it has taken in that the page went, unless it
+/// closed the page itself.
+#[test]
+fn compass_on_desktop_hides_the_file_as_its_window_heard() {
+    let (_dir, mut core, mut client, id) = edited();
+    core.clients[0].kind = ClientKind::Desktop;
+    let view = core.clients[0].view;
+    core.app_mut()
+        .with_view(view, |app| app.view.desktop = true);
+    let show = |open| ClientMsg::Command(WireCommand::ShowCompass(open));
+    let starts = |core: &Core, with: &str| {
+        let text = buffer_text(core, "long.txt");
+        assert!(text.starts_with(with), "{with}: {text:.24}");
+    };
+    client.send(&show(true));
+    unread(&mut core, |_| true);
+    send(&mut client, id, insert("a"));
+    unread(&mut core, |_| true);
+    starts(&core, "ayrow 000");
+    // A summary waits its turn, and the batch after it is what says the window has it.
+    let taken = |core: &mut Core, client: &mut StateClient| {
+        let end = Instant::now() + Duration::from_millis(600);
+        while Instant::now() < end {
+            settle(core, &mut [client]);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    taken(&mut core, &mut client);
+    send(&mut client, id, insert("b"));
+    settle(&mut core, &mut [&mut client]);
+    starts(&core, "ayrow 000");
+    // Another way took the page from it.
+    (core.app_mut()).with_view(view, |app| app.set_compass_visible(false));
+    core.stale_all();
+    unread(&mut core, |_| true);
+    send(&mut client, id, insert("c"));
+    unread(&mut core, |_| true);
+    starts(&core, "ayrow 000");
+    taken(&mut core, &mut client);
+    send(&mut client, id, insert("d"));
+    settle(&mut core, &mut [&mut client]);
+    starts(&core, "dayrow 000");
+    // Opened, and closed by the window itself.
+    client.send(&show(true));
+    taken(&mut core, &mut client);
+    client.send(&show(false));
+    send(&mut client, id, insert("e"));
+    settle(&mut core, &mut [&mut client]);
+    starts(&core, "edayrow 000");
 }
