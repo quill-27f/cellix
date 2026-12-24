@@ -138,9 +138,9 @@ impl ReviewLink {
         self.on
     }
 
-    /// Whether the window has been sent a page that's still there.
-    pub fn shown(&self) -> bool {
-        self.sent.is_some()
+    /// The page the window has been sent that's still there.
+    pub fn shown(&self) -> Option<ObjectId> {
+        self.sent.as_ref().map(|sent| sent.id)
     }
 
     /// Whether `id` is a page of the Review open in this window.

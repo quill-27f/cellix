@@ -21,6 +21,7 @@ use super::state_review::ReviewLink;
 use super::state_settings::SettingsLink;
 use super::state_tree::{Asking, Folders, TreeLink};
 use crate::App;
+use crate::app::Over;
 use crate::app::state_surfaces::Stood;
 
 /// The first minor whose clients read folders and questions.
@@ -125,13 +126,8 @@ pub(super) struct Link {
     pub settings: SettingsLink,
     /// The diff page of the file its view's Review shows (#134).
     pub review: ReviewLink,
-    /// The pages the window last showed over its files.
-    settings_over: Over,
-    review_over: Over,
-    compass_over: Over,
-    /// Whether Compass's page is open, as Desktop's window was last told in its summary, by
-    /// which it opens and closes it.
-    compass_told: Option<bool>,
+    /// The pages the window shows over its files.
+    shows: Shows,
     /// Its client reads its view's key bindings in the shell (1.38).
     pub bindings: bool,
     /// Its client reads the workspace's problems in the shell (1.42).
@@ -157,45 +153,95 @@ pub(super) struct Link {
     symbols_owed: Option<SymbolsOwed>,
 }
 
-/// Whether one of a state window's pages stood over its files, as the window last showed it.
-#[derive(Debug, Default)]
-struct Over {
-    now: bool,
-    /// Batches the window hasn't applied that open the page or take it away, in order.
-    on_the_way: VecDeque<(u64, bool)>,
+/// What a batch says of the pages: each open or gone, or nothing of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Pages {
+    settings: Option<bool>,
+    compass: Option<bool>,
+    /// Review's page, by its identity: a window that closed one stays closed to it.
+    review: Option<Option<ObjectId>>,
 }
 
-impl Over {
-    /// As the window will have it once it has applied all it was sent.
-    fn coming(&self) -> bool {
-        self.on_the_way.back().map_or(self.now, |(_, open)| *open)
+/// The pages a state window shows over its files. Each changes only as the window applies
+/// the batch that carried it, or as the window says it opened or closed the page itself.
+/// How many batches may be on their way (`Link::acked`) is another matter, and never read here.
+#[derive(Debug, Default)]
+struct Shows {
+    settings: bool,
+    compass: bool,
+    review: bool,
+    /// What each batch not applied yet carries. One lost is taken in with the snapshot sent
+    /// in its place, so nothing here goes but by being applied.
+    on_the_way: VecDeque<(u64, Pages)>,
+    /// Compass, as Desktop's window was last told in a summary: it opens or closes the page
+    /// by one that says something new.
+    told: Option<bool>,
+    /// The same, for the next batch to carry: the window has had the summary by then.
+    compass_next: Option<bool>,
+}
+
+impl Shows {
+    /// The page in front, as the window stands them over one another.
+    fn over(&self) -> Option<Over> {
+        [
+            (self.settings, Over::Settings),
+            (self.compass, Over::Compass),
+            (self.review, Over::Review),
+        ]
+        .into_iter()
+        .find_map(|(open, page)| open.then_some(page))
     }
 
-    /// Batch `seq` leaves the page open or not. A snapshot takes the place of every batch not
-    /// applied.
-    fn sent(&mut self, seq: u64, open: bool, snapshot: bool) {
-        if snapshot {
-            self.on_the_way.clear();
-        }
-        if open != self.coming() {
-            self.on_the_way.push_back((seq, open));
+    fn sent(&mut self, seq: u64, mut pages: Pages) {
+        pages.compass = self.compass_next.take();
+        if pages != Pages::default() {
+            self.on_the_way.push_back((seq, pages));
         }
     }
 
-    /// The window applied every batch up to `acked`.
-    fn applied(&mut self, acked: u64) {
-        while let Some((seq, open)) = self.on_the_way.front().copied()
-            && seq <= acked
-        {
-            self.now = open;
+    /// The window has applied batch `seq`, and all it had to before it.
+    fn applied(&mut self, seq: u64) {
+        while let Some((_, pages)) = self.on_the_way.front().filter(|(at, _)| *at <= seq) {
+            self.settings = pages.settings.unwrap_or(self.settings);
+            self.compass = pages.compass.unwrap_or(self.compass);
+            self.review = pages.review.map_or(self.review, |id| id.is_some());
             self.on_the_way.pop_front();
         }
     }
 
-    /// The window opened or closed the page itself.
-    fn set(&mut self, open: bool) {
-        self.on_the_way.clear();
-        self.now = open;
+    /// The window closed Review's page `id` itself: what's on its way of that page doesn't
+    /// bring it back there, and what's on its way of another does.
+    fn closed_review(&mut self, id: ObjectId) {
+        self.review = false;
+        for (_, pages) in &mut self.on_the_way {
+            if pages.review == Some(Some(id)) {
+                pages.review = None;
+            }
+        }
+    }
+
+    /// The window closed Compass's page itself. Desktop's opens it by a summary, ahead of the
+    /// batch that carries it: that batch, still on its way, doesn't bring it back.
+    fn closed_compass(&mut self) {
+        if std::mem::take(&mut self.compass) {
+            return;
+        }
+        let mut on_the_way = self.on_the_way.iter_mut().map(|(_, p)| &mut p.compass);
+        match on_the_way.find(|compass| compass.is_some()) {
+            Some(first) => *first = first.filter(|open| !*open),
+            None => self.compass_next = self.compass_next.filter(|open| !*open),
+        }
+    }
+
+    /// Desktop's window was sent a summary that says whether Compass is open. Says whether a
+    /// batch is to follow for it.
+    fn told_compass(&mut self, open: bool) -> bool {
+        if self.told.replace(open) != Some(open) {
+            let sent = self.on_the_way.iter().rev().find_map(|(_, p)| p.compass);
+            let coming = sent.unwrap_or(self.compass);
+            self.compass_next = (coming != open).then_some(open);
+        }
+        self.compass_next.is_some()
     }
 }
 
@@ -472,10 +518,7 @@ impl Link {
             tree: TreeLink::default(),
             programs: ProgramLink::default(),
             compass: CompassLink::default(),
-            settings_over: Over::default(),
-            review_over: Over::default(),
-            compass_over: Over::default(),
-            compass_told: None,
+            shows: Shows::default(),
             settings: SettingsLink::default(),
             review: ReviewLink::default(),
             bindings: false,
@@ -614,7 +657,13 @@ impl Link {
         objects.extend(self.settings.object(app));
         objects.extend(self.review.object(app, self.seq + 1, &mut budget));
         self.seq += 1;
-        self.note_pages(true);
+        // Whole: a page it doesn't have isn't there.
+        let pages = Pages {
+            settings: Some(self.settings.shown()),
+            compass: None,
+            review: Some(self.review.shown()),
+        };
+        self.shows.sent(self.seq, pages);
         // A snapshot starts the count again: nothing sent before it is waited for.
         self.acked = self.seq - 1;
         self.told_through = self.through;
@@ -690,56 +739,32 @@ impl Link {
         }
     }
 
-    /// Notes, once a batch is made, which pages the window has from it on. A `snapshot`
-    /// stands for every batch the window hadn't taken in.
-    fn note_pages(&mut self, snapshot: bool) {
-        let compass = self.compass_told.unwrap_or(self.compass_over.coming());
-        for (over, open) in [
-            (&mut self.settings_over, self.settings.shown()),
-            (&mut self.review_over, self.review.shown()),
-            (&mut self.compass_over, compass),
-        ] {
-            over.sent(self.seq, open, snapshot);
-        }
-    }
-
     /// What the App goes by as it acts for this window: what the window last showed, as far
     /// as it has said. A page the server opened or took away counts once the window has
     /// applied the batch that says so; one the window opened or closed itself, at once.
     pub fn behalf(&self) -> crate::app::Behalf {
         crate::app::Behalf {
-            hidden: self.settings_over.now || self.review_over.now || self.compass_over.now,
+            over: self.shows.over(),
             reviews: self.review.on(),
         }
     }
 
     pub fn applied(&mut self, seq: u64) {
-        self.acked = self.acked.max(seq.min(self.seq));
-        for over in [
-            &mut self.settings_over,
-            &mut self.review_over,
-            &mut self.compass_over,
-        ] {
-            over.applied(self.acked);
-        }
+        let seq = seq.min(self.seq);
+        self.acked = self.acked.max(seq);
+        self.shows.applied(seq);
     }
 
-    /// The window opened or closed Compass's page itself. Desktop's waits to open it for a
-    /// summary that says it's open (`told_compass`).
-    pub fn show_compass(&mut self, open: bool, desktop: bool) {
-        if !desktop {
-            self.compass_over.set(open);
-        } else if !open {
-            self.compass_over.set(false);
-            self.compass_told = Some(false);
-        }
+    /// A terminal's window opened or closed Compass's page itself. Desktop's only asks, and
+    /// goes by its summary (`told_compass`).
+    pub fn show_compass(&mut self, open: bool) {
+        self.shows.compass = open;
     }
 
     /// Desktop's window was sent a summary, ahead of the next batch, by which it opens or
-    /// closes Compass's page. Says whether that's news, which a batch then follows.
+    /// closes Compass's page. Says whether a batch is to follow for it.
     pub fn told_compass(&mut self, open: bool) -> bool {
-        self.compass_told = Some(open);
-        self.compass_over.coming() != open
+        self.shows.told_compass(open)
     }
 
     /// Tells the window something its own action's reply doesn't: what the App said as it
@@ -934,16 +959,27 @@ impl Link {
         changes.extend(self.programs.changes(app, &mut budget));
         changes.extend(self.symbols_came(app));
         changes.extend(self.compass.change(app, Instant::now()));
-        changes.extend(self.settings.change(app));
-        changes.extend(self.review.changes(app, &mut budget));
-        let compass = (self.compass_told).is_some_and(|open| open != self.compass_over.coming());
+        let mut pages = Pages::default();
+        if let Some(change) = self.settings.change(app) {
+            pages.settings = Some(matches!(change, Change::Settings(_)));
+            changes.push(change);
+        }
+        for change in self.review.changes(app, &mut budget) {
+            match &change {
+                Change::DiffHead(head) => pages.review = Some(Some(head.id)),
+                Change::Gone(_) => pages.review = Some(None),
+                _ => {}
+            }
+            changes.push(change);
+        }
+        let compass = self.shows.compass_next.is_some();
         if changes.is_empty() && self.through == self.told_through && !compass {
             return None;
         }
         self.told_through = self.through;
         let base = self.seq;
         self.seq += 1;
-        self.note_pages(false);
+        self.shows.sent(self.seq, pages);
         Some(Delta {
             epoch: self.epoch,
             base,
@@ -1001,14 +1037,20 @@ impl Link {
             Action::Close if self.settings.on() && id == SETTINGS => {
                 app.state_settings_close();
                 self.settings.close();
-                self.settings_over.set(false);
+                self.shows.settings = false;
                 Ok(())
             }
             // 1.47's Review, closed in the window that shows it.
             Action::Close if self.review.shows(id) => {
                 app.state_close_review();
                 self.review.close();
-                self.review_over.set(false);
+                self.shows.closed_review(id);
+                Ok(())
+            }
+            // Compass's page, closed in the window that shows it (1.47).
+            Action::Close if self.compass.on() && id == COMPASS => {
+                app.set_compass_visible(false);
+                self.shows.closed_compass();
                 Ok(())
             }
             Action::Close => app.state_close(id).map_err(|why| (Outcome::Rejected, why)),

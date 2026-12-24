@@ -12,10 +12,18 @@ use cellix_wire::state::{Mark, ObjectId, ProgramTab, Shell, Tab};
 /// refuses for it reads it, never what another window, or the workspace itself, shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Behalf {
-    /// A page of its own stood over its files.
-    pub hidden: bool,
+    /// The page of its own that stood over its files.
+    pub over: Option<Over>,
     /// It reads Review's page (1.47), so Review opens in it.
     pub reviews: bool,
+}
+
+/// A page a state window stands over its files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Over {
+    Settings,
+    Compass,
+    Review,
 }
 
 impl App {
@@ -67,13 +75,27 @@ impl App {
     /// Refuses what a state window pastes or drops while a page of its own hides its file, and
     /// says so: nothing is kept on disk of what was put nowhere. Says whether it did.
     pub(super) fn refused_paste(&self) -> bool {
-        let refused = self.view.behalf.is_some_and(|b| b.hidden);
+        let refused = self.view.behalf.is_some_and(|b| b.over.is_some());
         if refused {
             let front = self.editors.get(self.active()).map(Editor::title);
             let name = front.unwrap_or_else(|| "The file".into());
             self.say(format!("{name} is behind a page, so nothing was pasted"));
         }
         refused
+    }
+
+    /// Whether what's pasted or dropped goes nowhere because of a page: a state window's own,
+    /// or one of Desktop's in this view, which that window may not have heard of yet. A state
+    /// window is told why, always.
+    pub(crate) fn page_keeps_paste(&self) -> bool {
+        if self.refused_paste() {
+            return true;
+        }
+        let up = self.view.page.is_some();
+        if up && self.view.behalf.is_some() {
+            self.say("A page is opening over the file, so nothing was pasted");
+        }
+        up
     }
 
     /// What the status bar says, taken from it.

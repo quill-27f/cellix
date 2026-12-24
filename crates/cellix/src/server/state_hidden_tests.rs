@@ -595,11 +595,311 @@ fn compass_on_desktop_hides_the_file_as_its_window_heard() {
     send(&mut client, id, insert("d"));
     settle(&mut core, &mut [&mut client]);
     starts(&core, "dayrow 000");
-    // Opened, and closed by the window itself.
+    // Opened, and closed by the window itself, by its key.
     client.send(&show(true));
     taken(&mut core, &mut client);
-    client.send(&show(false));
+    let replica = &client.state.replica;
+    client.state.window.show_compass(replica, true);
+    client.key(Key::Char('w'), true);
+    assert!(!covered(&client));
     send(&mut client, id, insert("e"));
     settle(&mut core, &mut [&mut client]);
     starts(&core, "edayrow 000");
+}
+
+/// What the server sent a window, handed over a message at a time, or lost. Where it's
+/// Desktop's, a summary that says something new of Compass opens or closes its page, as
+/// Desktop does.
+#[derive(Default)]
+struct Held {
+    msgs: std::collections::VecDeque<ServerMsg>,
+    /// Compass, as the last summary it took said.
+    compass: Option<bool>,
+    /// It opened Compass by a summary, and hasn't taken the batch after it: the server counts
+    /// from that batch, and till then the window's own rule alone keeps its input.
+    opening: bool,
+}
+
+impl Held {
+    fn hear(&mut self, client: &mut StateClient) {
+        while let Some(msg) = client.conn.try_recv() {
+            self.msgs.push_back(msg);
+        }
+    }
+
+    /// Hands the next message over.
+    fn next(&mut self, client: &mut StateClient) {
+        let Some(msg) = self.msgs.pop_front() else {
+            return;
+        };
+        if let ServerMsg::Summary(summary) = &msg {
+            if self.compass != Some(summary.compass) {
+                let replica = &client.state.replica;
+                client.state.window.show_compass(replica, summary.compass);
+                self.opening = summary.compass;
+            }
+            self.compass = Some(summary.compass);
+        }
+        if cellix_components::state::Client::wants(&msg) {
+            let batch = matches!(msg, ServerMsg::Delta(_) | ServerMsg::Snapshot(_));
+            let out = client.state.take(msg);
+            let applied = |o: &Out| matches!(o, Out::Send(ClientMsg::Applied { .. }));
+            self.opening &= !(batch && out.iter().any(applied));
+            client.out(out);
+        }
+    }
+
+    fn all(&mut self, client: &mut StateClient) {
+        self.hear(client);
+        while !self.msgs.is_empty() {
+            self.next(client);
+        }
+    }
+
+    /// Loses the next message, where it's a delta.
+    fn lose(&mut self) {
+        if matches!(self.msgs.front(), Some(ServerMsg::Delta(_))) {
+            self.msgs.pop_front();
+        }
+    }
+}
+
+/// A page is over the file from the batch that brought it, as the window took it in, whatever
+/// was sent since (codex-review on f0a1f1907, 20): two snapshots one after the other, the
+/// first alone taken in, and the act that follows goes by that one.
+#[test]
+fn a_page_counts_by_the_snapshot_the_window_took_in_not_by_a_later_one() {
+    use cellix_wire::state::Object;
+    for opens in [true, false] {
+        let (_dir, mut core, mut client, id) = edited();
+        let view = core.clients[0].view;
+        if !opens {
+            put_over(&mut core, &mut client, "Review");
+        }
+        core.app_mut().with_view(view, |app| {
+            if opens {
+                app.state_open_review();
+            } else {
+                app.state_close_review();
+            }
+        });
+        // Every batch that tells of it is lost, till a snapshot asked for has it so.
+        let (mut held, deadline) = (Held::default(), Instant::now() + Duration::from_secs(60));
+        let resync = ClientMsg::Resync(cellix_wire::state::Resync {
+            last_good: client.state.replica.seq,
+            ids: Vec::new(),
+        });
+        let tells = |msg: &ServerMsg| {
+            let ServerMsg::Snapshot(snapshot) = msg else {
+                return false;
+            };
+            let review = |o: &Object| matches!(o, Object::Diff { .. });
+            snapshot.objects.iter().any(review) == opens
+        };
+        let first = loop {
+            assert!(Instant::now() < deadline, "opens {opens}");
+            core.stale_all();
+            unread(&mut core, |_| true);
+            held.hear(&mut client);
+            held.msgs.clear();
+            client.send(&resync);
+            core.step(Instant::now());
+            held.hear(&mut client);
+            if let Some(at) = held.msgs.iter().position(tells) {
+                break held.msgs.remove(at).unwrap();
+            }
+        };
+        // Another is sent before it's taken in.
+        client.send(&resync);
+        core.step(Instant::now());
+        held.hear(&mut client);
+        assert!(
+            held.msgs.iter().any(tells),
+            "a second snapshot, opens {opens}"
+        );
+        held.msgs = [first].into();
+        held.next(&mut client);
+        assert_eq!(covered(&client), opens);
+        let text = buffer_text(&core, "long.txt");
+        send(&mut client, id, insert("now "));
+        core.step(Instant::now());
+        let taken = buffer_text(&core, "long.txt") != text;
+        assert_eq!(taken, !opens, "opens {opens}");
+    }
+}
+
+/// A Desktop window with Compass's page up, as its summary said, and taken in.
+fn desktop_compass() -> (tempfile::TempDir, Core, StateClient, ObjectId, Held) {
+    let (dir, mut core, mut client, id) = edited();
+    core.clients[0].kind = ClientKind::Desktop;
+    let view = core.clients[0].view;
+    core.app_mut()
+        .with_view(view, |app| app.view.desktop = true);
+    client.send(&ClientMsg::Command(WireCommand::ShowCompass(true)));
+    let mut held = Held::default();
+    passing(&mut core, &mut client, &mut held);
+    assert!(covered(&client), "Compass never opened");
+    (dir, core, client, id, held)
+}
+
+/// Two seconds of the server's clock pass, and the window takes all that came.
+fn passing(core: &mut Core, client: &mut StateClient, held: &mut Held) {
+    let now = Instant::now();
+    for quarter in 0..8 {
+        core.step(now + Duration::from_millis(250 * quarter));
+        held.all(client);
+    }
+}
+
+/// Desktop's Show Compass put away from outside the window only asks: the page is there till
+/// the summary says it went (21). A picture, a path or an edit in between reaches no file, and
+/// asked away and back at once, the page never went at all.
+#[test]
+fn compass_asked_away_on_desktop_hides_the_file_till_the_window_heard() {
+    let ask = |open| ClientMsg::Command(WireCommand::ShowCompass(open));
+    let mut wrong = Vec::new();
+    for what in 0..7 {
+        let (_dir, mut core, mut client, _, _held) = desktop_compass();
+        let root = root_of(&core);
+        let text = buffer_text(&core, "long.txt");
+        let (label, msg) = pastes(&root).swap_remove(what);
+        client.send(&ask(false));
+        client.send(&msg);
+        core.step(Instant::now());
+        if buffer_text(&core, "long.txt") != text || root.join(crate::app::PASTED).exists() {
+            wrong.push(label);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+
+    let (_dir, mut core, mut client, id, mut held) = desktop_compass();
+    let text = buffer_text(&core, "long.txt");
+    client.send(&ask(false));
+    client.send(&ask(true));
+    for _ in 0..2 {
+        passing(&mut core, &mut client, &mut held);
+        assert!(covered(&client), "nothing told it to go");
+        send(&mut client, id, insert("under "));
+        core.step(Instant::now());
+        assert_eq!(buffer_text(&core, "long.txt"), text);
+    }
+    client.send(&ask(false));
+    passing(&mut core, &mut client, &mut held);
+    assert!(!covered(&client));
+    send(&mut client, id, insert("shown "));
+    core.step(Instant::now());
+    assert!(buffer_text(&core, "long.txt").starts_with("shown "));
+}
+
+/// A paste or a drop while Compass's page is up on Desktop says why it went nowhere (21), and
+/// so does one that came before the window had heard that the page opened.
+#[test]
+fn a_paste_over_desktops_compass_says_why_it_went_nowhere() {
+    let mut wrong = Vec::new();
+    for heard in [true, false] {
+        for what in 0..7 {
+            let (_dir, mut core, mut client, _, _held) = desktop_compass();
+            let view = core.clients[0].view;
+            if !heard {
+                (core.app_mut()).with_view(view, |app| app.set_compass_visible(false));
+                let mut held = Held::default();
+                passing(&mut core, &mut client, &mut held);
+                client.send(&ClientMsg::Command(WireCommand::ShowCompass(true)));
+            }
+            let root = root_of(&core);
+            let text = buffer_text(&core, "long.txt");
+            let (label, msg) = pastes(&root).swap_remove(what);
+            client.state.window.said = None;
+            client.send(&msg);
+            settle(&mut core, &mut [&mut client]);
+            let said = client.state.window.said.clone().unwrap_or_default();
+            if !said.contains("nothing was pasted") || buffer_text(&core, "long.txt") != text {
+                wrong.push(format!("{label}, heard {heard}: {said:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Pages shown and closed by the server and by the window, batches late, lost and asked for
+/// again, in orders drawn from fixed seeds (20 and 21): the server never takes an edit sent
+/// while the window showed a page over the file, and takes one once no page is left.
+#[test]
+fn no_order_of_pages_and_batches_opens_a_hidden_file_or_shuts_one_for_good() {
+    for seed in 1..=10u64 {
+        let (_dir, mut core, mut client, id, mut held) = desktop_compass();
+        let view = core.clients[0].view;
+        let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let mut random = move |most: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % most
+        };
+        let mut now = Instant::now();
+        let mut trace = Vec::new();
+        for turn in 0..250 {
+            let op = random(16);
+            trace.push(op);
+            match op {
+                0 => core.app_mut().with_view(view, App::state_open_review),
+                1 => core.app_mut().with_view(view, App::state_close_review),
+                2 => core.app_mut().with_view(view, App::state_settings_close),
+                3 => send(&mut client, SHELL, Action::Command("open_settings".into())),
+                4 => send(&mut client, SHELL, Action::Command("open_diff".into())),
+                5 | 6 if covered(&client) => client.key(Key::Char('w'), true),
+                7 => client.send(&ClientMsg::Command(WireCommand::ShowCompass(true))),
+                8 => client.send(&ClientMsg::Command(WireCommand::ShowCompass(false))),
+                9 => client.send(&ClientMsg::Resync(cellix_wire::state::Resync {
+                    last_good: client.state.replica.seq,
+                    ids: Vec::new(),
+                })),
+                10 => held.lose(),
+                11 => {
+                    let words = format!("t{turn} ");
+                    let over = client.state.window.over();
+                    send(&mut client, id, insert(&words));
+                    core.step(now);
+                    let taken = buffer_text(&core, "long.txt").contains(&words);
+                    assert!(
+                        over.is_none() || held.opening || !taken,
+                        "seed {seed}, turn {turn}: taken under {over:?}, after {trace:?}"
+                    );
+                }
+                _ => {
+                    held.hear(&mut client);
+                    held.next(&mut client);
+                }
+            }
+            if random(3) == 0 {
+                core.stale_all();
+                now += Duration::from_millis(random(400));
+                core.step(now);
+                held.hear(&mut client);
+            }
+        }
+        // All of them put away, and heard of.
+        core.app_mut().with_view(view, |app| {
+            app.state_close_review();
+            app.state_settings_close();
+        });
+        client.send(&ClientMsg::Command(WireCommand::ShowCompass(false)));
+        let left = |client: &StateClient| client.state.window.over();
+        for _ in 0..12 {
+            core.stale_all();
+            now += Duration::from_millis(300);
+            core.step(now);
+            held.all(&mut client);
+            if left(&client).is_some() {
+                client.key(Key::Char('w'), true);
+            }
+        }
+        assert_eq!(left(&client), None, "seed {seed}");
+        send(&mut client, id, insert("last "));
+        core.step(now);
+        assert!(
+            buffer_text(&core, "long.txt").starts_with("last "),
+            "seed {seed}: refused for good after {trace:?}"
+        );
+    }
 }

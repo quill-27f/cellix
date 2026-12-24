@@ -20688,5 +20688,33 @@
     "title": "A raw key refused in a state window names the page of another window that's in the way (#134)",
     "test": "a_refused_raw_key_says_which_page_of_another_window_is_in_the_way",
     "passes": true
+  },
+  {
+    "id": "state-pages-by-applied",
+    "milestone": 17,
+    "title": "A state window's page counts by the batch it applied, not one sent since (#134)",
+    "test": "a_page_counts_by_the_snapshot_the_window_took_in_not_by_a_later_one",
+    "passes": true
+  },
+  {
+    "id": "state-compass-asked-away",
+    "milestone": 17,
+    "title": "Show Compass put away on Desktop hides the file till its window heard (#134)",
+    "test": "compass_asked_away_on_desktop_hides_the_file_till_the_window_heard",
+    "passes": true
+  },
+  {
+    "id": "state-paste-over-compass",
+    "milestone": 17,
+    "title": "A paste or drop over Desktop's Compass says why it went nowhere (#134)",
+    "test": "a_paste_over_desktops_compass_says_why_it_went_nowhere",
+    "passes": true
+  },
+  {
+    "id": "state-pages-any-order",
+    "milestone": 17,
+    "title": "No order of pages, lost batches and snapshots opens a hidden file to edits or shuts one for good (#134)",
+    "test": "no_order_of_pages_and_batches_opens_a_hidden_file_or_shuts_one_for_good",
+    "passes": true
   }
 ]

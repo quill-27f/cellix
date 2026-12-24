@@ -112,7 +112,7 @@ mod setup_ui;
 mod side;
 mod start;
 mod state;
-pub(crate) use state::Behalf;
+pub(crate) use state::{Behalf, Over};
 pub(crate) mod state_surfaces;
 mod status_end;
 mod team;
@@ -6000,7 +6000,7 @@ impl App {
     /// window draws its own pages, not the App's: for its acts it's what that window showed.
     pub(crate) fn file_hidden(&self) -> bool {
         match self.view.behalf {
-            Some(window) => window.hidden,
+            Some(window) => window.over.is_some(),
             None => self.on_page_view() || self.task_shown(),
         }
     }

@@ -1736,7 +1736,7 @@ impl Window {
                     match self.tree.press(replica, row, (mods.ctrl, mods.shift)) {
                         // The file comes in front of Compass's page or Review's, which closes.
                         Some(Pressed::File(path)) => {
-                            let mut out = self.close_compass();
+                            let mut out = self.close_compass(replica);
                             out.extend(self.close_review(replica));
                             out.extend(self.open(replica, path));
                             out

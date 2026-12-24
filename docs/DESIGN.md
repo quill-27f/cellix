@@ -6371,9 +6371,13 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   `Core::state_for`, which makes each batch, have the App stand for the window
   (`App::stand_for`) with what its link says of it (`Link::behalf`). `file_hidden()`, Undo,
   Review's command, a paste or drop and a language server's late answer all read that, never
-  the App's own pages or another window's. A page the server opened or took away counts once
-  the window has applied the batch that says so (`Over`), and one the window opened or closed
-  itself at once; Desktop opens Compass by its summary, so a batch follows one that changes it.
+  the App's own pages or another window's. There's one record of what a window shows (`Shows`):
+  each batch notes the pages it carries, and a page changes there only as the window applies that
+  batch, or as the window says it closed the page itself. A snapshot adds to what's on its way
+  and never clears it, and how many batches may be on their way (`Link::acked`) is a separate
+  number. Desktop opens and closes Compass by its summary, so the batch after one that changes it
+  carries that; its Show Compass from outside the window is a request, and only the page's own
+  close (`Action::Close` on `COMPASS`, 1.47) says that it went.
   What was typed before a page reached the window lands, and what was sent from under one that
   is going is refused. A paste or drop refused says so and keeps no copy. Raw input is refused
   while a page only frame windows show is up, naming the page, since it would act on that page:

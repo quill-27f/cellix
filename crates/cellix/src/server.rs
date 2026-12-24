@@ -1542,7 +1542,7 @@ impl Core {
                 };
                 self.app.with_view(view, |app| {
                     app.as_person(|app| {
-                        if app.view.page.is_some() {
+                        if app.page_keeps_paste() {
                             return;
                         }
                         for event in input::events(to, size) {
@@ -1760,8 +1760,10 @@ impl Core {
                 .with_view(view, |app| app.open_settings_scope(scope)),
             WireCommand::ShowCompass(show) => {
                 let client = &mut self.clients[index];
-                if let Some(link) = &mut client.state {
-                    link.show_compass(show, client.kind == ClientKind::Desktop);
+                if let Some(link) = &mut client.state
+                    && client.kind != ClientKind::Desktop
+                {
+                    link.show_compass(show);
                 }
                 self.app
                     .with_view(view, |app| app.set_compass_visible(show))
@@ -2537,7 +2539,7 @@ pub(crate) fn read_raw(r: &mut impl io::Read) -> io::Result<Option<Vec<u8>>> {
 }
 
 fn paste_into(app: &mut App, paste: Paste) {
-    if app.view.page.is_some() {
+    if app.page_keeps_paste() {
         return;
     }
     match paste {
