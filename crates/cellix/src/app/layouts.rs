@@ -1501,7 +1501,7 @@ impl App {
         }
         self.select_layout(1);
         self.dock.focused = false;
-        self.review = None;
+        self.leave_review(super::Until::Asked);
         if matches!(action, HeaderAction::Files) {
             self.show_explorer();
             self.view.show_sidebar = true;

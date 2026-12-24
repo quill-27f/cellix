@@ -20345,5 +20345,40 @@
     "title": "Git's answer on a file's attributes counts only for the path asked (#134)",
     "test": "gits_attributes_are_read_only_for_the_path_asked",
     "passes": true
+  },
+  {
+    "id": "waiting-change-put-aside",
+    "milestone": 17,
+    "title": "A proposed change an agent waits on is put aside while a page takes its place, said in the status bar, and comes back when that page closes",
+    "test": "a_waiting_change_comes_back_when_the_page_over_it_closes",
+    "passes": true
+  },
+  {
+    "id": "change-waits-said-narrow",
+    "milestone": 17,
+    "title": "The bar says a proposed change waits, and a press shows it, at any width",
+    "test": "the_bar_says_a_change_waits_at_any_width",
+    "passes": true
+  },
+  {
+    "id": "change-answered-in-view",
+    "milestone": 17,
+    "title": "A proposed change is accepted or rejected only where the window shows it; otherwise the first command shows it",
+    "test": "nothing_answers_a_change_this_window_does_not_show",
+    "passes": true
+  },
+  {
+    "id": "change-answer-names-its-change",
+    "milestone": 17,
+    "title": "A reason or a press meant for a change that went or was replaced answers no other",
+    "test": "a_reason_for_a_change_that_went_reaches_no_other",
+    "passes": true
+  },
+  {
+    "id": "change-one-answer-each",
+    "milestone": 17,
+    "title": "Every agent that proposes a change gets one answer, whatever comes in whatever order",
+    "test": "every_change_gets_one_answer_in_any_order",
+    "passes": true
   }
 ]

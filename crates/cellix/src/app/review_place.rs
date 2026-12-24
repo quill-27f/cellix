@@ -1,0 +1,265 @@
+//! Review's place in the main area, and the changes agents propose there and wait on (#267).
+//!
+//! Only this module sets what has the place. Set from twenty places, a change an agent waited
+//! on was lost, answered unseen, or answered as another. So Review comes and goes by `show`,
+//! `leave` and `bring_back`, a change comes by `propose`, and one is answered by its number
+//! (`answer`), which is never given again, not even to a new version of it on the same tab.
+//!
+//! What it keeps to: a change that waits is in its place or aside, with what brings it back.
+//! And each change is answered once, here: a sender dropped tells its agent it was rejected,
+//! which nobody said (`Reply`).
+
+use std::collections::VecDeque;
+use std::sync::mpsc::Sender;
+
+use cellix_agent::ide::IdeCall;
+use serde_json::Value;
+
+use crate::review::Review;
+
+/// What brings a waiting change's Review back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Until {
+    /// The page over it closes: Settings, Compass, Project setup, the Task page, a plan, or
+    /// another Review.
+    Page,
+    /// The sidebar closes: Review and the sidebar's own pages have one place between them.
+    Sidebar,
+    /// The person asks for it: they closed it themselves.
+    Asked,
+}
+
+/// What a change is made into when it's shown.
+pub(super) type Make<'a> = &'a dyn Fn(&Value) -> Review;
+
+/// An agent waiting for its answer. It's sent one before it's let go.
+struct Reply(Option<Sender<Vec<String>>>);
+
+impl Reply {
+    fn send(mut self, answer: Vec<String>) {
+        if let Some(sender) = self.0.take() {
+            // Its agent may have gone meanwhile, and then nobody waits.
+            let _ = sender.send(answer);
+        }
+    }
+}
+
+impl Drop for Reply {
+    fn drop(&mut self) {
+        debug_assert!(
+            self.0.is_none() || std::thread::panicking(),
+            "an agent was let go without an answer"
+        );
+    }
+}
+
+/// A proposed change, by the number that names it alone.
+struct Change {
+    number: u64,
+    tab: String,
+    args: Value,
+    reply: Reply,
+}
+
+impl Change {
+    fn reject(self) {
+        let tab = self.tab.clone();
+        self.reply.send(vec!["DIFF_REJECTED".to_string(), tab]);
+    }
+}
+
+struct Waiting {
+    change: Change,
+    /// Its Review, while it hasn't its place.
+    aside: Option<(Box<Review>, Until)>,
+}
+
+#[derive(Default)]
+pub(super) struct ReviewPlace {
+    review: Option<Review>,
+    waiting: Option<Waiting>,
+    /// Changes waiting their turn, because only one shows at a time.
+    queue: VecDeque<Change>,
+    last: u64,
+}
+
+impl ReviewPlace {
+    pub(super) fn as_ref(&self) -> Option<&Review> {
+        self.review.as_ref()
+    }
+
+    pub(super) fn as_mut(&mut self) -> Option<&mut Review> {
+        self.review.as_mut()
+    }
+
+    pub(super) fn is_some(&self) -> bool {
+        self.review.is_some()
+    }
+
+    pub(super) fn is_none(&self) -> bool {
+        self.review.is_none()
+    }
+
+    /// Shows `review`, which no agent waits on. A change that waits goes aside for it.
+    pub(super) fn show(&mut self, review: Review) {
+        self.leave(Until::Page);
+        self.review = Some(review);
+    }
+
+    /// Takes Review from its place. A change that waits is put aside `until`, and says so.
+    pub(super) fn leave(&mut self, until: Until) -> bool {
+        let review = self.review.take();
+        let Some(waiting) = &mut self.waiting else {
+            return false;
+        };
+        match (&mut waiting.aside, review) {
+            (aside @ None, Some(review)) => {
+                *aside = Some((Box::new(review), until));
+                true
+            }
+            // From page to page: the last over it is what it waits for.
+            (Some((_, waits)), _) => {
+                if *waits == Until::Page {
+                    *waits = until;
+                }
+                false
+            }
+            (None, None) => false,
+        }
+    }
+
+    /// Puts a change that waits aside back in its place.
+    pub(super) fn bring_back(&mut self) -> bool {
+        let Some((review, _)) = self.waiting.as_mut().and_then(|w| w.aside.take()) else {
+            return false;
+        };
+        self.review = Some(*review);
+        true
+    }
+
+    /// Has a change that's aside come back once the page over it closes.
+    pub(super) fn wait_for_page(&mut self) {
+        if let Some((_, until)) = self.waiting.as_mut().and_then(|w| w.aside.as_mut()) {
+            *until = Until::Page;
+        }
+    }
+
+    /// What a change that's aside waits for.
+    pub(super) fn aside_until(&self) -> Option<Until> {
+        let (_, until) = self.waiting.as_ref()?.aside.as_ref()?;
+        Some(*until)
+    }
+
+    /// The change that waits for its answer, in its place or aside.
+    pub(super) fn waiting(&self) -> Option<u64> {
+        Some(self.waiting.as_ref()?.change.number)
+    }
+
+    /// The change that has the place now. Whether a window shows it is the window's to say.
+    pub(super) fn placed(&self) -> Option<u64> {
+        let waiting = self.waiting.as_ref()?;
+        waiting.aside.is_none().then_some(waiting.change.number)
+    }
+
+    /// Takes a change an agent proposes, and says whether it has the place now. Another that
+    /// waits stays, and this one is next after those before it. The same tab again is a new
+    /// version of the one that waits: the old is rejected, and the queue stays as it is.
+    pub(super) fn propose(&mut self, call: IdeCall, make: Make) -> bool {
+        let tab = (call.args["tab_name"].as_str())
+            .unwrap_or_default()
+            .to_string();
+        self.last += 1;
+        let change = Change {
+            number: self.last,
+            tab,
+            args: call.args,
+            reply: Reply(Some(call.reply)),
+        };
+        match self.waiting.take() {
+            Some(waiting) if waiting.change.tab != change.tab => {
+                self.waiting = Some(waiting);
+                self.queue.push_back(change);
+                return false;
+            }
+            Some(old) => old.change.reject(),
+            None => {}
+        }
+        self.place(change, make);
+        true
+    }
+
+    fn place(&mut self, change: Change, make: Make) {
+        self.review = Some(make(&change.args));
+        self.waiting = Some(Waiting {
+            change,
+            aside: None,
+        });
+    }
+
+    /// Answers change `number`, and gives its place to the next in line. Nothing where it has
+    /// gone: what's there now is another's.
+    pub(super) fn answer(&mut self, number: u64, answer: Vec<String>, make: Make) -> bool {
+        let Some(waiting) = self.waiting.take_if(|w| w.change.number == number) else {
+            return false;
+        };
+        waiting.change.reply.send(answer);
+        self.gone(waiting.aside.is_none(), make);
+        true
+    }
+
+    /// Rejects change `number`, as `answer` does.
+    pub(super) fn reject(&mut self, number: u64, make: Make) -> bool {
+        let Some(tab) = (self.waiting.as_ref())
+            .filter(|w| w.change.number == number)
+            .map(|w| w.change.tab.clone())
+        else {
+            return false;
+        };
+        self.answer(number, vec!["DIFF_REJECTED".to_string(), tab], make)
+    }
+
+    /// The change that waited has its answer: its Review goes, where it had the place, and
+    /// what's in front instead of it stays unless another change comes.
+    fn gone(&mut self, placed: bool, make: Make) {
+        if placed {
+            self.review = None;
+        }
+        if let Some(next) = self.queue.pop_front() {
+            self.place(next, make);
+        }
+    }
+
+    /// Closes the changes of `tab`, or all, which their agent no longer waits on. Says how
+    /// many went, and whether the one that waited did.
+    pub(super) fn withdraw(&mut self, tab: Option<&str>, make: Make) -> (usize, bool) {
+        let wanted = |change: &Change| tab.is_none_or(|t| t == change.tab);
+        let mut closed = 0;
+        for change in std::mem::take(&mut self.queue) {
+            if wanted(&change) {
+                change.reject();
+                closed += 1;
+            } else {
+                self.queue.push_back(change);
+            }
+        }
+        let Some(waiting) = self.waiting.take_if(|w| wanted(&w.change)) else {
+            return (closed, false);
+        };
+        let placed = waiting.aside.is_none();
+        waiting.change.reject();
+        self.gone(placed, make);
+        (closed + 1, true)
+    }
+}
+
+/// Cellix goes with changes still waiting: nothing was approved, so each is rejected.
+impl Drop for ReviewPlace {
+    fn drop(&mut self) {
+        if let Some(waiting) = self.waiting.take() {
+            waiting.change.reject();
+        }
+        for change in self.queue.drain(..) {
+            change.reject();
+        }
+    }
+}

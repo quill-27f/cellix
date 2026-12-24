@@ -322,6 +322,51 @@ fn a_discard_names_what_git_doesnt_keep() {
     assert!(!folder.exists(), "named, it doesn't stop the discard");
 }
 
+/// Another agent's change that comes while the question is up is still there once it's
+/// answered, whichever way: Review took its place, and its agent waited on nothing
+/// (codex-review's 5 on 7e044d414).
+#[test]
+fn a_change_that_came_over_a_discards_question_waits_through_it() {
+    for refused in [false, true] {
+        let (dir, root) = repository();
+        let mut app = App::new(root.clone(), (240, 50));
+        let folder = start_codex(&mut app, dir.path(), "touch done", "done");
+        open_review(&mut app);
+        let list = app.main_area().x;
+        press(&mut app, "done", list);
+        press(&mut app, crate::review::DISCARD_WORK, list);
+        let (reply, answer) = std::sync::mpsc::channel();
+        app.ide_call(super::IdeCall {
+            tool: "openDiff".into(),
+            args: serde_json::json!({
+                "old_file_path": root.join("new.txt"), "new_file_path": root.join("new.txt"),
+                "new_file_contents": "proposed\n", "tab_name": "t",
+            }),
+            reply,
+        });
+        if refused {
+            fs::write(folder.join("late"), "since\n").unwrap();
+        }
+        app.press_button("Discard");
+        assert_eq!(folder.exists(), refused);
+        assert!(answer.try_recv().is_err());
+        app.handle(Event::Tick);
+        // Once what the discard said has gone.
+        app.say("");
+        // Behind the person's own Review it waits, said so, and is shown before it's answered.
+        let text = screen(&app).text();
+        assert!(
+            text.contains("A proposed change waits"),
+            "{refused}: {text}"
+        );
+        app.run(Command::AcceptProposal);
+        assert!(answer.try_recv().is_err(), "{refused}: answered unseen");
+        assert!(screen(&app).text().contains("PROPOSED CHANGE"));
+        app.run(Command::AcceptProposal);
+        assert_eq!(answer.try_recv().unwrap(), ["FILE_SAVED", "proposed\n"]);
+    }
+}
+
 /// A commit, an edited file or a new file that came in the agent's worktree after the
 /// question would have gone unseen: each stops the discard, with nothing stopped, and says
 /// what came. Asked again, it goes (#194).

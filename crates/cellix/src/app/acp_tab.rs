@@ -2081,7 +2081,7 @@ impl App {
                 let _ = editor.reload();
             }
         }
-        if let Some(review) = &mut self.review {
+        if let Some(review) = self.review.as_mut() {
             review.refresh();
         }
         self.say("Discarded the agent’s edit");

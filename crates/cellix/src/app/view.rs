@@ -210,6 +210,10 @@ pub struct View {
     pub(super) hunk_rows: std::cell::RefCell<
         crate::rows_shown::RowsShown<crate::review::HunkSeen, crate::review::HunkButton>,
     >,
+    /// The proposed change this window showed in Review, by its number, as its one row (#267).
+    pub(super) change_drawn: std::cell::RefCell<crate::rows_shown::RowsShown<u64>>,
+    /// Where its bar says a proposed change waits out of view, which a press brings back.
+    pub(super) change_line_at: std::cell::Cell<Option<(u16, u16)>>,
     /// Desktop's page's rows as this window showed them: what a press on one acts on.
     pub(crate) page_rows: std::cell::RefCell<crate::rows_shown::RowsShown<crate::above::Line>>,
     /// The consent card, and ACP agents' cards, as this window showed them: which question
@@ -404,6 +408,8 @@ impl View {
             todo_rows: std::cell::RefCell::default(),
             draws: std::cell::RefCell::default(),
             hunk_rows: std::cell::RefCell::default(),
+            change_drawn: std::cell::RefCell::default(),
+            change_line_at: std::cell::Cell::new(None),
             page_rows: std::cell::RefCell::default(),
             consent_shown: std::cell::RefCell::default(),
             ask_shown: std::cell::RefCell::default(),

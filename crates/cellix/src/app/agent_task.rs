@@ -48,7 +48,7 @@ impl App {
     /// Brings the Task page's tab to the front, as it was left.
     pub(super) fn front_task(&mut self) {
         if self.task_page.is_some() {
-            self.review = None;
+            self.leave_review(super::Until::Page);
             self.settings_page = None;
             self.task_shown = true;
         }
@@ -341,7 +341,7 @@ impl App {
                 let root = page.root().to_path_buf();
                 let mut review = self.new_review(root);
                 if review.show_turn(&first, None) {
-                    self.review = Some(review);
+                    self.show_review(review);
                 } else {
                     self.say("The task's first checkpoint is gone");
                 }
@@ -508,7 +508,7 @@ impl App {
         if let Some(path) = path {
             review.show_path(path);
         }
-        self.review = Some(review);
+        self.show_review(review);
     }
 }
 

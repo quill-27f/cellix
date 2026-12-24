@@ -190,7 +190,7 @@ impl App {
     pub(super) fn show_compass(&mut self) {
         self.search.focus = None;
         self.source.focused = false;
-        self.review = None;
+        self.leave_review(super::Until::Sidebar);
         self.view.sidebar_view = SidebarView::Compass;
         self.view.show_sidebar = true;
         self.view.drawer = self.view_drawer();
@@ -378,7 +378,7 @@ impl App {
             self.compass_page = Some(CompassPage::all(seen));
         }
         self.settings_page = None;
-        self.review = None;
+        self.leave_review(super::Until::Page);
         self.view.drawer = false;
         let picked = selected.or_else(|| self.compass.project(&root).and_then(view::default_event));
         if let Some(page) = &mut self.compass_page {

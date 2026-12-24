@@ -2495,6 +2495,73 @@ def lead_scenes(scratch):
             shoot(name, steps, CODE_FILE, **{"size": "150x44", **extra}, env=env)
 
 
+def waiting_change_scenes(scratch):
+    """A change an agent proposes and waits on, put aside by a page or Esc (#267). Claude Code
+    is a stand-in that proposes it through the real IDE connection, as Claude Code does, and
+    waits for the answer. Nothing it starts asks anything else."""
+    tools = f"{scratch}/proposes"
+    os.makedirs(tools, exist_ok=True)
+    with open(f"{tools}/claude", "w") as f:
+        f.write(f"#!{sys.executable}\n" + PROPOSES)
+    os.chmod(f"{tools}/claude", 0o755)
+    # In a narrow window the letters, narrower than their columns, stand beside the details
+    # where the text of the screen has them overlap: the words' start is what's sure.
+    waits = "A proposed change"
+    shown = [*command("Open Claude Code", F1), ["until", "[Accept]"], ["wait", 0.8]]
+    todos = [*shown, *command("Show To-dos", F1), ["until", waits], ["wait", 0.8]]
+    settings = [*shown, *command("Open Settings", F1), ["until", waits], ["wait", 0.8]]
+    back = [*todos, ["click", [waits]], ["until", "[Accept]"], ["wait", 0.8]]
+    light = {"background": "eff1f5"}
+    for name, steps, extra in [
+        ("267-change-shown", shown, {}),
+        ("267-change-aside-todos", todos, {}),
+        ("267-change-aside-todos-light", todos, light),
+        ("267-change-aside-todos-narrow", todos, {"size": "96x40"}),
+        ("267-change-aside-settings", settings, {}),
+        ("267-change-shown-light", shown, light),
+        ("267-change-aside-todos-cells", todos, {"CELLIX_TIER": "cells"}),
+        ("267-change-back", back, {}),
+    ]:
+        with tempfile.TemporaryDirectory(prefix="cxt") as sockets:
+            env = {"PATH": f"{tools}:{os.environ['PATH']}", "TMPDIR": sockets}
+            if "CELLIX_TIER" in extra:
+                env["CELLIX_TIER"] = extra.pop("CELLIX_TIER")
+            shoot(name, steps, CODE_FILE, **{"size": "150x44", **extra}, env=env)
+
+
+# A Claude Code that proposes one change to the first Rust file here and waits for the answer.
+PROPOSES = r"""
+import base64, glob, json, os, socket, struct, time
+print("Claude Code\n\n  Proposing a change", flush=True)
+port = int(os.environ["CLAUDE_CODE_SSE_PORT"])
+config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+with open(f"{config}/ide/{port}.lock") as f:
+    token = json.load(f)["authToken"]
+s = socket.create_connection(("127.0.0.1", port))
+key = base64.b64encode(os.urandom(16)).decode()
+s.sendall((f"GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\n"
+           f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
+           f"x-claude-code-ide-authorization: {token}\r\n\r\n").encode())
+assert b"101" in s.recv(4096)
+path = os.path.abspath((glob.glob("src/*.rs") or glob.glob("*.*"))[0])
+with open(path) as f:
+    lines = f.read().split("\n")
+lines[1:1] = ["// Retried once, then given up."]
+call = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+    "name": "openDiff", "arguments": {"old_file_path": path, "new_file_path": path,
+                                      "new_file_contents": "\n".join(lines),
+                                      "tab_name": "proposed"}}}).encode()
+mask = os.urandom(4)
+size = (bytes([0x80 | len(call)]) if len(call) < 126 else
+        bytes([0x80 | 126]) + struct.pack(">H", len(call)) if len(call) < 65536 else
+        bytes([0x80 | 127]) + struct.pack(">Q", len(call)))
+s.sendall(b"\x81" + size + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(call)))
+while s.recv(4096):
+    pass
+time.sleep(300)
+"""
+
+
 def reviewer_scenes(scratch):
     """Review with an agent: the menu from Review's list, and what the agent suggests under
     its line. Codex is a stand-in on PATH that leaves one finding through the real
@@ -4667,6 +4734,7 @@ with scene_home.tour_root(binary) as made:
     team_scenes(scratch)
     lead_scenes(scratch)
     reviewer_scenes(scratch)
+    waiting_change_scenes(scratch)
     review_release_scenes(scratch)
     usage_scene(scratch)
     ask_scenes(scratch)

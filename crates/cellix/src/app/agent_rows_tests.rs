@@ -581,7 +581,7 @@ fn the_card_asking_to_start_an_agent_answers_over_every_page() {
         ),
         (
             "over Review",
-            |app| app.review = Some(app.new_review(app.workspace.root().to_path_buf())),
+            |app| app.show_review(app.new_review(app.workspace.root().to_path_buf())),
             |app| app.review.is_some(),
         ),
         (
