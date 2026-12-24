@@ -20800,5 +20800,19 @@
     "title": "Desktop's window opens Compass only by what a summary says anew, and keeps pastes from behind a page (#134)",
     "test": "desktop_state_window_opens_compass_only_by_news_and_keeps_pastes_from_behind_it",
     "passes": true
+  },
+  {
+    "id": "state-window-leaves-frames-review",
+    "milestone": 17,
+    "title": "Settings in a state window leaves a frame window's Review and its proposal (#134)",
+    "test": "settings_in_a_state_window_leaves_a_frame_windows_review_and_proposal",
+    "passes": true
+  },
+  {
+    "id": "state-window-opens-no-frame-page",
+    "milestone": 17,
+    "title": "A state window opens nothing only frames can draw, and says so (#134)",
+    "test": "a_state_window_opens_nothing_only_frames_can_draw",
+    "passes": true
   }
 ]

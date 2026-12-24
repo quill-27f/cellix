@@ -925,6 +925,19 @@ fn a_state_window_never_answers_a_proposal() {
         for by in ["Run", "Shortcut", "Act"] {
             for shown in [false, true] {
                 let (dir, mut core, mut client, id) = edited();
+                // A key of its own, or the shortcut would go nowhere whatever the rule.
+                let view = core.clients[0].view;
+                let keybindings = [(name.to_string(), vec!["Ctrl+Alt+F9".to_string()])];
+                core.app_mut().with_view(view, |app| {
+                    app.use_keyboard(cellix_wire::Keyboard {
+                        keybindings: keybindings.into(),
+                        keymap: None,
+                        vscode_imported: None,
+                        vscode_found: false,
+                        mac: false,
+                    });
+                    assert!(app.has_shortcut(name), "{name}");
+                });
                 std::fs::write(dir.path().join("other.txt"), "theirs\n").unwrap();
                 let answer = (core.app_mut()).propose_to(Path::new("other.txt"), "changed\n");
                 if shown {
@@ -943,8 +956,10 @@ fn a_state_window_never_answers_a_proposal() {
                 let settled = answer.try_recv();
                 let waits = settled == Err(std::sync::mpsc::TryRecvError::Empty);
                 let said = client.state.window.said.clone();
-                // A shortcut no key has is nothing at all, so there's nothing to say of it.
-                if !waits || (said.is_none() && by != "Shortcut") {
+                let refused = said
+                    .as_deref()
+                    .is_some_and(|s| s.contains("so nothing was"));
+                if !waits || !refused {
                     wrong.push(format!("{by} {name}, shown {shown}: {settled:?}, {said:?}"));
                 }
             }
@@ -1033,6 +1048,180 @@ fn compass_counts_on_desktop_from_the_summary_that_opens_it() {
             buffer_text(&core, "long.txt").starts_with("after "),
             "{label}"
         );
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// What frame window `frame` shows, once it's up to date.
+fn seen_by(core: &mut Core, client: &mut StateClient, frame: &mut FrameClient) -> String {
+    for _ in 0..3 {
+        settle(core, &mut [client]);
+        frame.settle(core);
+    }
+    text_of(frame.mirror.grid())
+}
+
+/// Whether raw input from the state window is refused for `page`, up in another window.
+fn another_shows(core: &mut Core, client: &mut StateClient, page: &str) -> bool {
+    client.state.window.said = None;
+    client.send(&ClientMsg::Input(Input::Key {
+        key: Key::Esc,
+        mods: Mods::default(),
+        repeat: false,
+    }));
+    settle(core, &mut [client]);
+    let said = client.state.window.said.clone().unwrap_or_default();
+    said.contains(&format!("{page} is open in another window"))
+}
+
+/// Settings opened and closed in a state window leaves the Review a frame window shows, and
+/// the proposal waiting in it: the frame still shows the change and accepts its very text
+/// (codex-review on cae95130e, 24).
+#[test]
+fn settings_in_a_state_window_leaves_a_frame_windows_review_and_proposal() {
+    let named = |name: &str| ClientMsg::Command(WireCommand::Run(name.into()));
+    let mut wrong = Vec::new();
+    for by in ["Run", "OpenSettings", "Act"] {
+        for proposed in [true, false] {
+            let (dir, mut core, mut client, _) = edited();
+            std::fs::write(dir.path().join("other.txt"), "theirs\n").unwrap();
+            let mut frame = FrameClient::attach(&mut core, (120, 40));
+            let answer = if proposed {
+                Some((core.app_mut()).propose_to(Path::new("other.txt"), "changed by it\n"))
+            } else {
+                frame.conn.send(&named("Git: Review Changes")).unwrap();
+                None
+            };
+            let shown = if proposed { "changed by it" } else { "Discard" };
+            let before = seen_by(&mut core, &mut client, &mut frame);
+            assert!(before.contains(shown), "{by}: {before}");
+            match by {
+                "Run" => client.send(&named("Preferences: Open Settings")),
+                "OpenSettings" => client.send(&ClientMsg::Command(WireCommand::OpenSettings(
+                    cellix_wire::SettingsScope::Machine,
+                ))),
+                _ => send(&mut client, SHELL, Action::Command("open_settings".into())),
+            }
+            settle_until(&mut core, &mut [&mut client], |c| {
+                c[0].state.window.settings.is_some()
+            });
+            client.key(Key::Char('w'), true);
+            settle_until(&mut core, &mut [&mut client], |c| !covered(c[0]));
+            let after = seen_by(&mut core, &mut client, &mut frame);
+            if !after.contains(shown) {
+                wrong.push(format!("{by}, proposed {proposed}: gone from the frame"));
+            }
+            let Some(answer) = answer else { continue };
+            let accept = named("Agent: Accept Proposed Change");
+            frame.conn.send(&accept).unwrap();
+            seen_by(&mut core, &mut client, &mut frame);
+            let got = answer.try_recv();
+            if got
+                != Ok(vec![
+                    "FILE_SAVED".to_string(),
+                    "changed by it\n".to_string(),
+                ])
+            {
+                wrong.push(format!("{by}: accepted {got:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// What opens a page, a list or a picker only frames can draw is refused from a state window,
+/// in words, by every way it can be asked: it would be up there unseen, with nothing to close
+/// it, and it closed what a frame window showed (codex-review on cae95130e, 24).
+#[test]
+fn a_state_window_opens_nothing_only_frames_can_draw() {
+    use cellix_input::Command as C;
+    let named = |command: C| {
+        let found = crate::palette::COMMANDS.iter().find(|(_, c)| *c == command);
+        found.map(|(name, _)| ClientMsg::Command(WireCommand::Run((*name).into())))
+    };
+    let root = |core: &Core| root_of(core).display().to_string();
+    let mut wrong = Vec::new();
+    for what in 0..6 {
+        for by in ["Run", "Wire", "Act"] {
+            for theirs in ["", "Review", "Compass"] {
+                let (dir, mut core, mut client, id) = edited();
+                let (command, wire, act) = match what {
+                    0 => (
+                        Some(C::SetupProjectHarness),
+                        Some(WireCommand::SetupProjectHarness),
+                        "setup_project_harness",
+                    ),
+                    1 => (
+                        Some(C::AdoptProjectHarness),
+                        Some(WireCommand::AdoptProjectHarness),
+                        "adopt_project_harness",
+                    ),
+                    2 => (
+                        Some(C::ManageProjectHarness),
+                        Some(WireCommand::ManageProjectHarness),
+                        "manage_project_harness",
+                    ),
+                    3 => (Some(C::OpenWorkspace), Some(WireCommand::OpenWorkspace), ""),
+                    4 => (Some(C::ListAgents), None, ""),
+                    _ => (None, Some(WireCommand::OpenProjectCompass(root(&core))), ""),
+                };
+                let mut frame = FrameClient::attach(&mut core, (120, 40));
+                std::fs::write(dir.path().join("other.txt"), "theirs\n").unwrap();
+                let mut answer = None;
+                match theirs {
+                    "Review" => {
+                        let other = Path::new("other.txt");
+                        answer = Some(core.app_mut().propose_to(other, "changed by it\n"));
+                    }
+                    "Compass" => {
+                        let (view, root) = (core.clients[1].view, root_of(&core));
+                        core.app_mut()
+                            .with_view(view, |app| app.open_project_compass(root));
+                    }
+                    _ => {}
+                }
+                seen_by(&mut core, &mut client, &mut frame);
+                let label = format!("{what} by {by}, {theirs:?} up");
+                if !theirs.is_empty() {
+                    assert!(another_shows(&mut core, &mut client, theirs), "{label}");
+                }
+                client.state.window.said = None;
+                let msg = match by {
+                    "Run" => command.and_then(named),
+                    "Wire" => wire.map(ClientMsg::Command),
+                    _ if act.is_empty() => None,
+                    _ => {
+                        send(&mut client, id, Action::Command(act.into()));
+                        None
+                    }
+                };
+                match msg {
+                    Some(msg) => client.send(&msg),
+                    None if by == "Act" && !act.is_empty() => {}
+                    None => continue,
+                }
+                settle(&mut core, &mut [&mut client]);
+                let said = client.state.window.said.clone().unwrap_or_default();
+                if !said.contains("isn't something this window can do yet") {
+                    wrong.push(format!("{label}: said {said:?}"));
+                }
+                let view = core.clients[0].view;
+                if core.app_mut().with_view(view, |app| app.overlay_is_open()) {
+                    wrong.push(format!("{label}: a list is up"));
+                }
+                for page in ["Review", "Compass", "Set Up"] {
+                    if another_shows(&mut core, &mut client, page) != (page == theirs) {
+                        wrong.push(format!("{label}: {page} up isn't as it was"));
+                    }
+                }
+                if let Some(answer) = answer {
+                    let still = answer.try_recv();
+                    if still != Err(std::sync::mpsc::TryRecvError::Empty) {
+                        wrong.push(format!("{label}: {still:?}"));
+                    }
+                }
+            }
+        }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }

@@ -63,6 +63,14 @@ impl App {
         }
     }
 
+    /// Puts the Review the frame windows share away, as what's opened over it does. Never for
+    /// a state window, which has its own: the frame's, and the proposal waiting in it, stay.
+    pub(super) fn clear_review(&mut self) {
+        if self.view.behalf.is_none() {
+            self.review = None;
+        }
+    }
+
     /// The page in front in the state window acted for.
     pub(super) fn state_front(&self) -> Option<Over> {
         self.view.behalf.and_then(|window| window.over)

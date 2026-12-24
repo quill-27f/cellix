@@ -48,7 +48,7 @@ impl App {
     /// Brings the Task page's tab to the front, as it was left.
     pub(super) fn front_task(&mut self) {
         if self.task_page.is_some() {
-            self.review = None;
+            self.clear_review();
             self.settings_page = None;
             self.task_shown = true;
         }

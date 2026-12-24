@@ -22,7 +22,7 @@ impl App {
     pub(super) fn open_setup_page(&mut self, adopt: bool) {
         self.settings_page = None;
         self.compass_page = None;
-        self.review = None;
+        self.clear_review();
         if self.setup_page.is_some() {
             return;
         }
@@ -84,7 +84,7 @@ impl App {
                 Ok(manage) => {
                     self.settings_page = None;
                     self.compass_page = None;
-                    self.review = None;
+                    self.clear_review();
                     let mut page = SetupPage::managing(&root, manage);
                     // Approval or an earlier press in Manage already started the
                     // grant. Keep its one receiver and any roles waiting for it.
@@ -1305,7 +1305,7 @@ impl App {
         self.setup_page = Some(page);
         self.settings_page = None;
         self.compass_page = None;
-        self.review = None;
+        self.clear_review();
         "Opened the proposal in Cellix's Project setup, for the person to review".into()
     }
 

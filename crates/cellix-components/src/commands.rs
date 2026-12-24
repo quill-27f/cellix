@@ -557,7 +557,8 @@ pub enum Runs {
     Unseen,
 }
 
-/// The one table of what a state window's commands may do. There's no arm for the rest, so a
+/// The one table of what a state window's commands may do. One that opens what only frames can
+/// draw is refused, as nothing there would show it or close it. There's no arm for the rest, so a
 /// new command doesn't build until it's said here what it acts on.
 pub fn runs(command: Command) -> Runs {
     use Command::*;
@@ -578,12 +579,17 @@ pub fn runs(command: Command) -> Runs {
         | AcceptIncoming
         | AcceptBoth
         | Command::Format(_) => Runs::File,
-        OpenClaude | OpenCodex | OpenGemini | NewTerminal | ToggleTerminal | ListAgents
-        | OpenWorkspace | SetupProjectHarness | AdoptProjectHarness | ManageProjectHarness
-        | ImportVsCode | Quit => Runs::Workspace,
+        OpenClaude | OpenCodex | OpenGemini | NewTerminal | ToggleTerminal | ImportVsCode
+        | Quit => Runs::Workspace,
         AcceptProposal | RejectProposal | ApprovePlan | SendBackPlan | MergeAgentWork
         | DiscardAgentWork => Runs::Unseen,
-        Move(..)
+        // Each opens a page, a list or a picker only frames can draw.
+        ListAgents
+        | OpenWorkspace
+        | SetupProjectHarness
+        | AdoptProjectHarness
+        | ManageProjectHarness
+        | Move(..)
         | Newline
         | Type(..)
         | Indent

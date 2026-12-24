@@ -9476,3 +9476,28 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
   path cut at 40 columns (tests only). A paste in the moment between Desktop taking the summary
   that opens Compass and applying the batch after it isn't refused by the record.
 - Next: the palette test, the diff's colours, then the presses.
+
+## 2026-12-24: #134, codex-review's 23 and 24, and the older server's Review Changes
+
+- 23: Compass on Desktop counts as shown from the summary that opens it until the window has applied
+  its close, or closed the page itself. Before, a paste, a path or a drop between that summary and
+  the batch after it went into the file behind the page. Desktop also stops those itself, and an
+  unchanged summary on its way no longer brings back a page the person closed.
+- 24: Settings opened in a state window put away the Review every frame window shares, and an
+  agent's proposal in it was left unanswered for good. Nothing done for a state window touches it now.
+- What opens something only frames can draw is refused from a state window, in words: the three
+  harness commands, Open Folder, List Agents, and a project's Compass by name. Open Folder and
+  List Agents weren't in the finding: the audit of the allowed commands found them.
+- Changed tests: the random-order test has no exemption for Compass opening, and sends unchanged
+  summaries. The proposal test binds a key, as its Shortcut arm did nothing without one; that arm
+  passes on the code before too, so the rule already held there.
+- A state window on a server before 1.47 doesn't offer Review Changes: the test for it.
+- Proven: each new test failed on the code before (guard jobs pages-134-r6-red, -r6), and the random-order
+  test fails with the old record or with a window that reopens on an unchanged summary (-r6, -r6-whole).
+  After, the whole `cellix` lib suite: 2645 passed, 6 ignored, with Clippy and fmt (-r6-whole2);
+  cellix-components' 305. `harness/x desktop-state`: 395 passed, and the same two failed as on f0a1f1907.
+- Unverified: `harness/x verify`, Linux, Windows and Desktop's frame-route tests. Compass closed by
+  its × and asked for again before the server's next summary doesn't open: nothing it says is new.
+- Left as they were: a file opened from a state window puts a frame's Compass, setup and Task page
+  away, as from any window, and looking at an agent opens a peek only frames draw.
+- Next: why two Desktop tests fail on the state route, the diff's colours, then the presses.

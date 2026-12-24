@@ -274,7 +274,7 @@ impl App {
                 if !self.source_showing() {
                     self.run_here(Command::ShowSourceControl);
                 }
-                self.review = None;
+                self.clear_review();
                 if let Some(first) = files.first() {
                     let _ = self.open(&root.join(first));
                 }

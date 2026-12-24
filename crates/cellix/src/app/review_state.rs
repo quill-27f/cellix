@@ -220,6 +220,11 @@ impl App {
         answer
     }
 
+    /// Whether the shortcut `name` has a key here, so that sending it does something.
+    pub(crate) fn has_shortcut(&self, name: &str) -> bool {
+        self.workflow.keys.resolve(name).is_some()
+    }
+
     /// Counts each reading of git's index the state windows' Review makes from here on
     /// (`index_reads`).
     pub(crate) fn count_index_reads(&mut self) {

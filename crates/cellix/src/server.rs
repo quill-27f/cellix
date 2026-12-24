@@ -1219,7 +1219,15 @@ impl Core {
                 | ClientMsg::Drop { .. }
                 | ClientMsg::ClipboardAnswer { .. }
                 | ClientMsg::Transfer(_)
-                | ClientMsg::Command(WireCommand::Run(_) | WireCommand::Shortcut(_))
+                | ClientMsg::Command(
+                    WireCommand::Run(_)
+                        | WireCommand::Shortcut(_)
+                        | WireCommand::OpenWorkspace
+                        | WireCommand::SetupProjectHarness
+                        | WireCommand::AdoptProjectHarness
+                        | WireCommand::ManageProjectHarness
+                        | WireCommand::OpenProjectCompass(_)
+                )
         );
         let before = told.then(|| self.app.take_said());
         let was = self.app.stand_for(view, Some(behalf));
@@ -1818,6 +1826,12 @@ impl Core {
             }
             WireCommand::ReviveAll => {
                 self.app.with_view(view, App::revive_all);
+            }
+            // A project's page, which only frames can draw from here: a state window opens its
+            // own.
+            WireCommand::OpenProjectCompass(_) if self.clients[index].state.is_some() => {
+                let why = "Opening a project's Compass isn't something this window can do yet";
+                self.app.with_view(view, |app| app.say(why));
             }
             WireCommand::OpenProjectCompass(root) => self
                 .app

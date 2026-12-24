@@ -4245,7 +4245,7 @@ impl App {
     /// Shows Agent Context, for the agent running beside the file if there is one.
     fn show_agent_context(&mut self) {
         self.search.focus = None;
-        self.review = None;
+        self.clear_review();
         self.view.sidebar_view = SidebarView::Context;
         self.view.show_sidebar = true;
         self.view.drawer = self.view_drawer();
@@ -4263,7 +4263,7 @@ impl App {
     fn show_todos(&mut self) {
         self.search.focus = None;
         self.source.focused = false;
-        self.review = None;
+        self.clear_review();
         self.view.sidebar_view = SidebarView::Todos;
         self.view.show_sidebar = true;
         self.view.drawer = self.view_drawer();
@@ -5251,7 +5251,7 @@ impl App {
             .as_ref()
             .is_some_and(|review| review.is_proposal())
         {
-            self.review = None;
+            self.clear_review();
         }
         if self.view.maximized == Some(Maximized::Pane) {
             self.view.maximized = None;
@@ -13801,7 +13801,7 @@ impl App {
                 self.refresh_settings_agents();
                 self.refresh_shortcuts();
                 if !closing {
-                    self.review = None;
+                    self.clear_review();
                     self.view.drawer = false;
                 }
             }
@@ -13887,7 +13887,7 @@ impl App {
             }
             Command::ShowSourceControl => {
                 self.search.focus = None;
-                self.review = None;
+                self.clear_review();
                 self.view.sidebar_view = SidebarView::Source;
                 self.view.show_sidebar = true;
                 self.view.drawer = self.view_drawer();
@@ -13944,7 +13944,7 @@ impl App {
             }
             Command::ShowOutline => {
                 self.search.focus = None;
-                self.review = None;
+                self.clear_review();
                 self.view.sidebar_view = SidebarView::Outline;
                 self.view.show_sidebar = true;
                 self.view.drawer = self.view_drawer();
@@ -13988,7 +13988,7 @@ impl App {
                 let text = system_clipboard().unwrap_or_else(|| self.clipboard.clone());
                 self.paste(&text);
             }
-            Command::Cancel if self.review.is_some() => self.review = None,
+            Command::Cancel if self.review.is_some() => self.clear_review(),
             Command::Cancel if self.task_shown() => self.task_shown = false,
             Command::Cancel => {
                 if let Some(editor) = self.editor_mut() {
@@ -19495,7 +19495,7 @@ impl App {
     }
 
     fn show_search(&mut self, field: Field) {
-        self.review = None;
+        self.clear_review();
         self.view.sidebar_view = SidebarView::Search;
         self.view.show_sidebar = true;
         self.view.drawer = self.view_drawer();
@@ -19654,7 +19654,7 @@ impl App {
 
     fn show_explorer(&mut self) {
         self.search.focus = None;
-        self.review = None;
+        self.clear_review();
         self.view.sidebar_view = SidebarView::Explorer;
     }
 
@@ -19764,7 +19764,7 @@ impl App {
         let editor = Editor::new(buffer, self.view.measure.clone(), self.registry.clone());
         self.editors.push(editor);
         self.set_active(self.editors.len() - 1);
-        self.review = None;
+        self.clear_review();
     }
 
     fn click_search(&mut self, area: Rect, mouse: MouseEvent) {
@@ -21934,7 +21934,7 @@ impl App {
                 self.say("Another agent is waiting with a plan. It opens after this one");
             }
             Request::Plan { path, reply } => {
-                self.review = None;
+                self.clear_review();
                 // A plan still open from before shows the version that came.
                 if let Some(editor) = self
                     .editors
@@ -24150,7 +24150,7 @@ impl App {
             }
             Some(Hit::PreviousFile) => review.step_file(-1),
             Some(Hit::NextFile) => review.step_file(1),
-            Some(Hit::Close) => self.review = None,
+            Some(Hit::Close) => self.clear_review(),
             Some(Hit::Line(file, line, quote, removed)) => {
                 self.comment_quote = Some((quote, removed));
                 self.ask(
@@ -24159,7 +24159,7 @@ impl App {
                 );
             }
             Some(Hit::Text(file, line)) if clicks >= 2 => {
-                self.review = None;
+                self.clear_review();
                 let path = self.workspace.root().join(file);
                 if self.open(&path).is_ok() {
                     let area = self.focused_area();
