@@ -642,11 +642,10 @@ impl App {
                     | Icon::AgentCursor
                     | Icon::AgentKiro
             );
-        let mut stop = end.saturating_sub(if mark.is_some() || (idle && measure.in_cells()) {
-            3
-        } else {
-            0
-        });
+        // An idle agent's dot keeps its room on every tier, as a state's mark does: kept on
+        // cells alone, a title cut to its tab ran under the dot, "Release 0.39 and 0.40 au●.."
+        // (to-do #251).
+        let mut stop = end.saturating_sub(if mark.is_some() || idle { 3 } else { 0 });
         let mut next = icon_cell as f32 + 2.;
         let mut next_cell = icon_cell + 2;
         if t.w >= 8 && stop > start {
@@ -1885,6 +1884,57 @@ fn pane_strip_has_no_lone_divider_no_grey_underline_and_an_idle_dot() {
             .any(|p| matches!(p, Paint::Spinner { color, step: None, .. } if *color == app.view.theme.disabled)),
         "an idle dot"
     );
+}
+
+/// A tab's state stands after its title, never over it, however short the tab cuts the title
+/// (#251: an idle agent's dot stood on the end of a cut one).
+#[cfg(all(test, unix))]
+#[test]
+fn a_tabs_state_stands_clear_of_its_cut_title() {
+    use crate::dock::Doing;
+    let mut app = agents_at(190, 44);
+    in_pixels(&mut app);
+    app.dock.sessions[0].title =
+        Some("Release 0.39 and 0.40 autonomously, then the later ones".into());
+    let unit = cellix_render::UNIT;
+    let mut cut = 0;
+    for doing in [Doing::Idle, Doing::NeedsYou, Doing::Working] {
+        app.dock.sessions[0].doing = doing;
+        for width in 12u16..70 {
+            let tab = Rect::new(40, 5, width, 1);
+            let mut grid = Grid::new(190, 44, app.background());
+            app.draw_group_tab(&mut grid, 0, tab, true, false, true);
+            let (title, from, font) = grid
+                .paint_on_row(5)
+                .find_map(|p| match p {
+                    Paint::Text { text, x, font, .. } => Some((text.clone(), *x, *font)),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("a title at {width}"));
+            cut += usize::from(title.ends_with('…'));
+            let ends = from as f32 + app.view.measure.width(&title, font) * unit as f32;
+            // A spinner's or a dot's square, or a mark's icon after the tool's own.
+            let state = grid
+                .paint_on_row(5)
+                .filter_map(|p| match p {
+                    Paint::Spinner { bounds, .. } | Paint::Icon { bounds, .. } => Some(*bounds),
+                    _ => None,
+                })
+                .max_by_key(|b| b.x)
+                .expect("its state");
+            assert!(state.x > from, "{doing:?} at {width}: its state is shown");
+            assert!(
+                state.x as f32 >= ends,
+                "{doing:?} at {width}: {title:?} ends at {ends}, its state starts at {}",
+                state.x
+            );
+            assert!(
+                state.x + state.w <= i32::from(tab.right()) * unit,
+                "{doing:?} at {width}: inside its tab"
+            );
+        }
+    }
+    assert!(cut > 20, "titles were cut");
 }
 
 #[cfg(all(test, unix))]

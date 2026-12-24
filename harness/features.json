@@ -20212,5 +20212,12 @@
     "title": "Put Under and Take Out move the agents the menu named as it opened, or none",
     "test": "put_under_moves_the_agents_its_menu_named_or_none",
     "passes": true
+  },
+  {
+    "id": "agents-layout-tab-state-clear",
+    "milestone": 17,
+    "title": "A tab's state in the agents layout stands after its cut title, never over it",
+    "test": "a_tabs_state_stands_clear_of_its_cut_title",
+    "passes": true
   }
 ]

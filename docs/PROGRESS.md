@@ -9350,3 +9350,7 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - Put Under in an agent's menu shows it, or all of an ended lead's helpers, under another agent. Display only: rights, waits and `agent ls` read who started it, as before.
 - Three faults fixed on the way, in code not yet released: the choice was lost when a stopped agent was resumed (`UNDER` wasn't among what's kept beside a host); an agent with no kept session was remembered by its tab's number, which another can have after a restart; and of two agents resumed from one lead it could pick the wrong one.
 - After codex-review: whom an agent is shown under is read on its own, so a value there that can't be read is none and never fails its job. Before, it cost a stopped session its record, and a dead host's log with it. Put Under and Take Out carry the agents their menu named; where the group has changed since, nothing moves and the bar says so.
+
+## 2026-12-24 · An idle agent's dot clear of its cut title (to-do #251; claude-leads)
+
+- #251: a tab in the agents layout keeps an idle agent's dot clear of its cut title with pixels too.
