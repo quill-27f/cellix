@@ -427,7 +427,13 @@ fn draw(ui: &mut Ui, monitor: &mut Monitor) -> Option<Act> {
                 said
             };
             ui.add(egui::Label::new(said).truncate());
+            // Cut off, the sentence would lose what matters, so the short form stands in.
+            let body = egui::TextStyle::Body.resolve(ui.style()).size;
             if let Some(most) = &headline.most {
+                let most = match &headline.most_short {
+                    Some(short) if width(ui, most, body) > ui.available_width() => short,
+                    _ => most,
+                };
                 let most = egui::RichText::new(most).color(weak);
                 ui.add(egui::Label::new(most).truncate());
             }
@@ -664,11 +670,21 @@ fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Ro
 fn figures(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) {
     let weak = ui.visuals().weak_text_color();
     ui.horizontal_wrapped(|ui| {
-        for (name, value, graph) in model::figures(page, busy, narrow) {
-            // A figure goes to the next row whole, never its name without its number.
-            let gap = ui.spacing().item_spacing.x;
+        let mut said = model::figures(page, busy, narrow);
+        let gap = ui.spacing().item_spacing.x;
+        let needs = |ui: &Ui, (name, value, graph): &(&str, String, Option<bool>)| {
             let bars = if graph.is_some() { 96. + gap } else { 0. };
-            let needs = width(ui, name, 13.) + width(ui, &value, 13.) + gap + bars;
+            width(ui, name, 13.) + width(ui, value, 13.) + gap + bars
+        };
+        // Load is the first to go: one figure alone on a second row reads as something else.
+        let whole: f32 = said.iter().map(|f| needs(ui, f) + 12. + 2. * gap).sum();
+        if whole - 12. - 2. * gap > ui.available_width() {
+            said.retain(|(name, ..)| *name != "Load");
+        }
+        for figure in said {
+            let needs = needs(ui, &figure);
+            let (name, value, graph) = figure;
+            // A figure goes to the next row whole, never its name without its number.
             if ui.cursor().left() > ui.max_rect().left()
                 && ui.available_size_before_wrap().x < needs
             {
@@ -1089,5 +1105,34 @@ mod tests {
         long.workspaces[0].sessions[0].jobs[0].words = "cargo test ".repeat(20);
         monitor.readings.take(long, false, Instant::now());
         assert_eq!(at(&ctx, &mut monitor), before);
+    }
+
+    #[test]
+    fn desktop_says_the_heaviest_job_in_short_where_the_sentence_would_be_cut() {
+        let ctx = Context::default();
+        let mut monitor = Monitor::default();
+        let mut busy = leads("Ada");
+        busy.machine.short = true;
+        monitor.readings.take(busy.clone(), false, Instant::now());
+        let headline = model::headline(&busy, false);
+        let (most, short) = (headline.most.unwrap(), headline.most_short.unwrap());
+        for (wide, said) in [(1400., &most), (720., &short)] {
+            let mut texts = Vec::new();
+            // Twice: the first frame only measures.
+            for _ in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(wide, 720.))),
+                    ..Default::default()
+                };
+                let output = crate::tests::headless(&ctx, input, |ui| drop(draw(ui, &mut monitor)));
+                texts = (output.shapes.iter())
+                    .filter_map(|shape| match &shape.shape {
+                        egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                        _ => None,
+                    })
+                    .collect();
+            }
+            assert!(texts.iter().any(|t| t == said), "{wide}: {texts:?}");
+        }
     }
 }

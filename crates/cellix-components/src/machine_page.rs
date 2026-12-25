@@ -57,6 +57,8 @@ pub struct Headline {
     pub said: String,
     /// The job holding the most, said while memory is short.
     pub most: Option<String>,
+    /// The same in short, for where that doesn't fit: the job, where it is and what it holds.
+    pub most_short: Option<String>,
     /// The session that has it: its name, its workspace and its socket.
     pub holder: Option<(String, PathBuf, PathBuf)>,
 }
@@ -88,8 +90,17 @@ pub fn headline(busy: &Busy, narrow: bool) -> Headline {
     };
     let found = most(busy).filter(|_| machine.short);
     let folder = |at: usize| &busy.workspaces[at].folder;
+    let most_short = found.as_ref().map(|(at, _, job)| {
+        format!(
+            "{} in {}: {}",
+            job.words,
+            name_of(folder(*at)),
+            memory_said(job.load, false),
+        )
+    });
     Headline {
         said,
+        most_short,
         most: found.as_ref().map(|(at, _, job)| {
             format!(
                 "{} is held by {} in {}: {}",

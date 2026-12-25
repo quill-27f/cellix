@@ -113,7 +113,9 @@ fn headline(ink: &mut Ink, (x, r, right): (u16, u16, u16), busy: &Busy, narrow: 
     let theme = ink.theme;
     let quiet = theme.secondary_words();
     let machine = &busy.machine;
-    let Headline { said, most, holder } = model::headline(busy, narrow);
+    let Headline {
+        said, most, holder, ..
+    } = model::headline(busy, narrow);
     let color = if machine.short {
         theme.attention
     } else {
