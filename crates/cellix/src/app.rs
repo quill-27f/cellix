@@ -2534,9 +2534,6 @@ pub struct App {
     /// Whether the tour's made-up totals were looked for.
     #[cfg(debug_assertions)]
     scene_totals_read: bool,
-    /// The made-up machine a test names, where the environment would.
-    #[cfg(test)]
-    pub(crate) scene_for_test: Option<String>,
     agents_looked: bool,
     /// Whether VS Code's user folder was found under the home folder, so the welcome page
     /// offers to bring its settings across.
@@ -3213,8 +3210,6 @@ impl App {
             memory_short: None,
             #[cfg(debug_assertions)]
             scene_totals_read: false,
-            #[cfg(test)]
-            scene_for_test: None,
             agents_looked: false,
             vscode_found: false,
             server_words: Vec::new(),

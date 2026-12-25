@@ -1012,30 +1012,27 @@ fn a_narrow_rows_button_takes_no_press_before_it_has_been_on_the_screen() {
 
 #[test]
 fn a_very_narrow_row_keeps_its_name_and_goes_by_enter() {
-    let (_dir, mut spaces, busy, target) = two_tabs(40);
-    spaces.machine_read(busy);
-    let y = row(&spaces, "Claude 1");
-    key(&mut spaces, Key::Down);
-    key(&mut spaces, Key::Down);
-    let line = screen(&spaces).row_text(y);
-    assert!(line.contains("Claude 1"), "{line}");
-    assert!(!line.contains("Go to Tab"), "{line}");
-    seen(&mut spaces);
-    key(&mut spaces, Key::Enter);
-    assert!(spaces.layer.is_none());
-    assert_eq!(spaces.list[1].space.front_tab_for_test(), Some(target));
+    for (width, button) in [(40, true), (36, false)] {
+        let (_dir, mut spaces, busy, target) = two_tabs(width);
+        spaces.machine_read(busy);
+        let y = row(&spaces, "Claude 1");
+        key(&mut spaces, Key::Down);
+        key(&mut spaces, Key::Down);
+        let line = screen(&spaces).row_text(y);
+        assert!(line.contains("Claude 1"), "{width}: {line}");
+        assert_eq!(line.contains("Go to Tab"), button, "{width}: {line}");
+        seen(&mut spaces);
+        key(&mut spaces, Key::Enter);
+        assert!(spaces.layer.is_none());
+        assert_eq!(spaces.list[1].space.front_tab_for_test(), Some(target));
+    }
 }
 
 #[test]
 fn a_change_of_the_sign_alone_asks_for_a_redraw() {
     let (_dir, mut spaces) = window(170);
     let app = spaces.app_mut();
-    for _ in 0..3 {
-        app.poll();
-    }
-    assert!(!app.poll(), "settled");
-    app.scene_for_test = Some("short".to_string());
-    app.scene_totals_read_again();
-    assert!(app.poll());
-    assert!(!app.poll(), "the same totals say nothing new");
+    assert!(app.machine_totals(&short().machine));
+    assert!(!app.machine_totals(&short().machine), "nothing new");
+    assert!(app.machine_totals(&calm().machine));
 }

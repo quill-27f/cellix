@@ -15,12 +15,6 @@ impl App {
         std::mem::replace(&mut self.memory_short, short) != short
     }
 
-    /// Has the next poll take the made-up totals anew.
-    #[cfg(test)]
-    pub(crate) fn scene_totals_read_again(&mut self) {
-        self.scene_totals_read = false;
-    }
-
     /// The made-up totals `CELLIX_SCENE_MACHINE` names, taken once.
     #[cfg(debug_assertions)]
     pub(super) fn scene_totals(&mut self) -> bool {
@@ -28,8 +22,6 @@ impl App {
             return false;
         }
         let name = std::env::var("CELLIX_SCENE_MACHINE").ok();
-        #[cfg(test)]
-        let name = self.scene_for_test.clone().or(name);
         let Some(name) = name else {
             return false;
         };
