@@ -2594,6 +2594,7 @@ pub fn run(options: Options) -> io::Result<()> {
         crate::app::machine_name(),
         start,
     );
+    spaces.watch_machine();
     spaces.bar = !wait && !desktop;
     let mut desktop_inbox = DesktopInbox::default();
     let mut desktop_quit = DesktopQuit::default();

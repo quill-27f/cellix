@@ -169,6 +169,61 @@ fn key(spaces: &mut Workspaces, key: Key) {
     }));
 }
 
+/// Machine is read as it comes up and not before, and a reading that hangs holds up nothing: the
+/// window draws, the page can be shut, and the window can go.
+#[test]
+fn a_reading_that_hangs_holds_up_no_drawing_and_no_closing() {
+    use std::sync::mpsc::channel;
+    use std::time::Instant;
+
+    let (dir, mut spaces) = window(170);
+    key(&mut spaces, Key::Esc);
+    assert!(spaces.layer.is_none());
+    let (note, noted) = channel();
+    let (go, wait) = channel::<Busy>();
+    spaces.watch = crate::machine::Watch::by(move |first| {
+        let _ = note.send(first);
+        wait.recv().unwrap_or_default()
+    });
+    let long = Duration::from_secs(20);
+    let polled = |spaces: &mut Workspaces| {
+        for _ in 0..50 {
+            spaces.poll();
+            screen(spaces);
+        }
+    };
+    polled(&mut spaces);
+    let soon = Duration::from_millis(200);
+    assert!(noted.recv_timeout(soon).is_err(), "read with no page up");
+
+    spaces.app_mut().run(Command::ShowMachine);
+    spaces.poll();
+    assert_eq!(noted.recv_timeout(long), Ok(true));
+    // It hangs from here on.
+    let began = Instant::now();
+    polled(&mut spaces);
+    assert!(screen(&spaces).text().contains("Looking at this machine"));
+    go.send(short()).unwrap();
+    while screen(&spaces).text().contains("Looking at this machine") {
+        assert!(began.elapsed() < long, "{}", screen(&spaces).text());
+        std::thread::sleep(Duration::from_millis(5));
+        spaces.poll();
+    }
+    // The next hangs too, and the page is shut meanwhile.
+    while noted.try_recv() != Ok(false) {
+        assert!(began.elapsed() < long, "no second reading");
+        std::thread::sleep(Duration::from_millis(5));
+        spaces.poll();
+    }
+    key(&mut spaces, Key::Esc);
+    polled(&mut spaces);
+    assert!(spaces.layer.is_none());
+    let left = Instant::now();
+    drop(spaces);
+    assert!(left.elapsed() < long, "{:?}", left.elapsed());
+    drop((go, dir));
+}
+
 #[test]
 fn the_machine_tab_says_what_is_short_and_who_holds_it() {
     let (_dir, mut spaces) = window(170);

@@ -199,6 +199,9 @@ pub struct Workspaces {
     pub bar: bool,
     machine: String,
     job_stop: Option<(PathBuf, PathBuf, crate::machine::ProcId)>,
+    /// Reads this machine while Machine is up. None in tests, whose machine is whatever they
+    /// run on, and where what's shown is made up.
+    watch: Option<crate::machine::Watch>,
     start: Starter,
     /// Whether the terminal says Cellix is the window in front. Without word from it, it is.
     focused: bool,
@@ -331,6 +334,7 @@ impl Workspaces {
             bar: true,
             machine,
             job_stop: None,
+            watch: None,
             start,
             focused: true,
             says_back: false,
@@ -1075,6 +1079,7 @@ impl Workspaces {
         }
         changed |= self.notify();
         changed |= self.layer.is_some() && self.read_machine(false);
+        changed |= self.poll_watch();
         #[cfg(debug_assertions)]
         {
             changed |= self.stand_in_reading();
@@ -2881,17 +2886,31 @@ impl Workspaces {
         true
     }
 
+    /// Has this window read the machine for its Machine page, from now on.
+    pub(crate) fn watch_machine(&mut self) {
+        self.watch = crate::machine::Watch::start();
+    }
+
+    /// Asks for a reading where one is due, which is only while Machine is up, and shows the one
+    /// that came. It waits for none.
+    fn poll_watch(&mut self) -> bool {
+        let open = (self.layer.as_ref()).is_some_and(|layer| layer.tab == Tab::Machine);
+        let watch = self.watch.as_mut();
+        let Some(busy) = watch.and_then(|watch| watch.poll(open, Instant::now())) else {
+            return false;
+        };
+        self.machine_read(busy);
+        true
+    }
+
     /// A reading of this machine, for Machine while it's up. The list's order stands while
     /// the pointer is on it.
-    // Nothing reads the machine yet but the tests: the reader calls it when it lands.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn machine_read(&mut self, busy: crate::machine::Busy) {
         let now = self.press_clock().0;
         self.machine_read_at(busy, now);
     }
 
     /// The same, for a reading that came at `now`.
-    #[cfg_attr(not(test), allow(dead_code))]
     fn machine_read_at(&mut self, busy: crate::machine::Busy, now: Instant) {
         if !(self.layer.as_ref()).is_some_and(|layer| layer.tab == Tab::Machine) {
             return;

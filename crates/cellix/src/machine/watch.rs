@@ -38,9 +38,11 @@ impl Watch {
         })
     }
 
-    fn by(mut read: impl FnMut(bool) -> Busy + Send + 'static) -> Option<Self> {
+    /// The same, with what `read` gives, told whether it's the first since the page opened.
+    pub(crate) fn by(mut read: impl FnMut(bool) -> Busy + Send + 'static) -> Option<Self> {
         let (ask, asked) = channel();
-        let (tell, seen) = channel();
+        // A window at rest is woken by the reading, and draws it as it comes.
+        let (tell, seen) = crate::wake::channel();
         let thread = std::thread::Builder::new().name("machine".into());
         let reads = move || {
             while let Ok(first) = asked.recv() {
