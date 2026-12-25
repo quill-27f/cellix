@@ -41,9 +41,23 @@ const ACT_COL: u16 = 14;
 /// The fewest columns of a name a narrow row keeps beside its button.
 const LEAST_NAME: u16 = 10;
 
+/// Where the page's list stands, among the page's rows.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Listed {
+    /// The row it starts on.
+    pub from: Option<u16>,
+    /// The picked row's first row and the one after its last, its reason with it.
+    pub picked: Option<(u16, u16)>,
+}
+
 /// Draws the page from row 0 of `ink`'s area between `x` and `right`: how many rows it has,
-/// and on which of them the list starts.
-pub(super) fn draw(ink: &mut Ink, (x, right): (u16, u16), page: &Page, here: &str) -> (u16, u16) {
+/// and where its list stands.
+pub(super) fn draw(
+    ink: &mut Ink,
+    (x, right): (u16, u16),
+    page: &Page,
+    here: &str,
+) -> (u16, Listed) {
     let theme = ink.theme;
     let quiet = theme.secondary_words();
     let narrow = right.saturating_sub(x) < NARROW;
@@ -57,11 +71,11 @@ pub(super) fn draw(ink: &mut Ink, (x, right): (u16, u16), page: &Page, here: &st
             ink.words((x, r), &words, (quiet, false, 100), right);
             r += 1;
         }
-        return (r, r);
+        return (r, Listed::default());
     }
     let Some(busy) = page.busy() else {
         ink.words((x, 2), LOOKING, (quiet, false, 100), right);
-        return (3, 3);
+        return (3, Listed::default());
     };
     let what = what(busy, here, narrow);
     ink.words((after, 0), &what, (quiet, false, 100), right);
@@ -107,8 +121,9 @@ pub(super) fn draw(ink: &mut Ink, (x, right): (u16, u16), page: &Page, here: &st
         ink.words((x, r), model::INCOMPLETE, (quiet, false, NOTE), right);
     }
     r += 1;
-    let list = r;
-    (self::list(ink, (x, r, right), page, busy, narrow), list)
+    let (rows, picked) = list(ink, (x, r, right), page, busy, narrow);
+    let from = Some(r);
+    (rows, Listed { from, picked })
 }
 
 fn headline(ink: &mut Ink, (x, r, right): (u16, u16, u16), busy: &Busy, narrow: bool) -> u16 {
@@ -653,7 +668,7 @@ fn list(
     page: &Page,
     busy: &Busy,
     narrow: bool,
-) -> u16 {
+) -> (u16, Option<(u16, u16)>) {
     let theme = ink.theme;
     let quiet = theme.secondary_words();
     // Narrow, the figures stand closer, so a job's name and age keep their room.
@@ -692,11 +707,9 @@ fn list(
         ink.words_right((cpu_at, r), "CPU", (quiet, NOTE));
     }
     let mut r = r + 1;
-    // A reason that doesn't fit on its row, to stand over the rows once they're all down: that
-    // of the row pointed at, else of the one picked while none is pointed at.
-    let mut boxed: Option<(bool, u16, &str, Key)> = None;
-    let mut pointed = false;
+    let mut picked = None;
     for line in page.lines() {
+        let top = r;
         let step = if narrow { 2 } else { 3 };
         let at = x + line.depth * step;
         let on = ink.spot(
@@ -710,7 +723,6 @@ fn list(
             &Named::Machine(line.key.clone()),
         );
         let chosen = page.picked.as_ref() == Some(&line.key);
-        pointed |= on;
         let ground = match () {
             () if chosen => theme.tint,
             () if on => theme.row_hover,
@@ -785,15 +797,29 @@ fn list(
             ink.words_at((after, cell, r), note, (quiet, false, NOTE), name_right);
             after += ink.measure.width(note, font(NOTE, false)) + 1.0;
         }
-        // Why it has no Stop: on its own row, where it covers nothing and reads as no other's.
-        if let Some(why) = line.why.as_deref().filter(|_| on || chosen) {
+        // Why it has no Stop: on its own row where it fits there, pointed at or picked. Where it
+        // doesn't, it's a line of its own under the row, there all the time: it covers no other
+        // row, and none moves as the pointer comes and goes. The room is the one made when the
+        // row was listed: while rows are held, a new reason that needs more of it waits.
+        let measure = ink.measure;
+        let fits = |why: &str| {
             let said = format!("· {why}");
-            if ink.measure.width(&said, font(NOTE, false)) <= f32::from(name_right) - after {
-                let cell = after.ceil() as u16;
-                ink.words_at((after, cell, r), &said, (quiet, false, NOTE), name_right);
-            } else if on || boxed.as_ref().is_none_or(|(by_pointer, ..)| !by_pointer) {
-                boxed = Some((on, r, why, line.key.clone()));
-            }
+            measure.width(&said, font(NOTE, false)) <= f32::from(name_right) - after
+        };
+        let wide = f32::from(right.saturating_sub(at + 3).max(4));
+        let wrapped = |why: &str| crate::threads::wrap_in(why, wide, font(NOTE, false), measure);
+        let under = (line.room.as_deref().filter(|why| !fits(why))).map(|room| {
+            let rows = wrapped(room).len();
+            let now = line.why.as_deref().map(wrapped);
+            let words = now.filter(|words| words.len() <= rows);
+            (rows as u16, words.unwrap_or_default())
+        });
+        let beside = (line.why.as_deref())
+            .filter(|why| under.is_none() && (on || chosen) && fits(why))
+            .map(|why| format!("· {why}"));
+        if let Some(said) = beside {
+            let cell = after.ceil() as u16;
+            ink.words_at((after, cell, r), &said, (quiet, false, NOTE), name_right);
         }
         let (memory, cpu) = cells(line, cores, first);
         let dim = |said: &str| if said == "not known" { quiet } else { color };
@@ -811,47 +837,29 @@ fn list(
         }
         ink.ground = theme.text.bg;
         r += 1;
+        if let Some((rows, words)) = under {
+            r = reason(ink, (at + 3, r, right), (rows, &words), &line.key);
+        }
+        if chosen {
+            picked = Some((top, r));
+        }
     }
-    if let Some((_, row, why, key)) = boxed.filter(|(by_pointer, ..)| *by_pointer || !pointed) {
-        reason_box(ink, (x, row, right), why, key);
-    }
-    r
+    (r, picked)
 }
 
-/// Why the job on row `r` has no Stop, where its row has no room for it: a box by it as wide
-/// as the list, so no button of a row it covers is left beside its words. A press on it is a
-/// press on that job's row, never on what it covers.
-fn reason_box(ink: &mut Ink, (x, r, right): (u16, u16, u16), why: &str, key: Key) {
-    let theme = ink.theme;
-    let (left, end) = (x.saturating_sub(1), right + 1);
-    let inner = end.saturating_sub(left + 2).max(4);
-    let lines = crate::threads::wrap_in(why, f32::from(inner), font(100, false), ink.measure);
-    let high = lines.len() as u16;
-    // Above the row where there's no room under it.
-    let top = match ink.y(r + high) {
-        Some(_) => r + 1,
-        None => r.saturating_sub(high),
-    };
-    ink.spot((left, top), (end - left, high), Hit::Machine(key));
-    let back = ink.ground;
-    ink.ground = theme.popup;
-    if ink.measure.in_cells() {
-        block(ink, (left, end), (top, top + high), theme.popup);
-    } else {
-        let rows = (f32::from(top), f32::from(top + high));
-        ink.panel(
-            (f32::from(left), f32::from(end - left)),
-            rows,
-            (22, Some(theme.popup), Some(theme.popup_border)),
-        );
+/// Why the job above has no Stop, in the `rows` from row `r` down, under its name; gives the
+/// row after. A press on them is a press on that job's row.
+fn reason(
+    ink: &mut Ink,
+    (x, r, right): (u16, u16, u16),
+    (rows, words): (u16, &[String]),
+    key: &Key,
+) -> u16 {
+    let quiet = ink.theme.secondary_words();
+    let size = (right.saturating_sub(x), rows);
+    ink.spot((x, r), size, Hit::Machine(key.clone()));
+    for (at, words) in (r..).zip(words) {
+        ink.words((x, at), words, (quiet, false, NOTE), right);
     }
-    for (line, words) in (top..).zip(&lines) {
-        ink.words(
-            (left + 1, line),
-            words,
-            (theme.text.fg, false, 100),
-            end - 1,
-        );
-    }
-    ink.ground = back;
+    r + rows
 }

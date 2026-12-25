@@ -307,6 +307,32 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             };
             app.appearance(ctx);
         }
+        // All of the machine (#390): a workspace in its Linux box, proven by the made-up ID
+        // CELLIX_SCENE_BOX gives its machine, and one on another machine. Neither is linked.
+        "monitor-whole" | "monitor-whole-light" => {
+            for (kind, name, host) in [
+                (Kind::Vitrine, "maven", "orchard"),
+                (Kind::Ssh, "atlas", "lab.example"),
+            ] {
+                let entry = Bookmark {
+                    kind,
+                    name: name.into(),
+                    host: host.into(),
+                    directory: format!("~/{name}"),
+                    ..Bookmark::default()
+                };
+                let client = Terminal::stopped_ssh(&entry, false);
+                app.open_client(entry, client);
+            }
+            app.page = Page::Machine;
+            app.monitor.made_up_past();
+            app.library.theme = if scene == "monitor-whole-light" {
+                Theme::Light
+            } else {
+                Theme::Dark
+            };
+            app.appearance(ctx);
+        }
         "settings" | "settings-notifications" => app.page = Page::Settings,
         "settings-font" => {
             app.library.appearance.font =

@@ -40,15 +40,20 @@ for asked in "$@"; do
     old=""
     case "$scene" in offer-*) old=CELLIX_VERSION_FOR_TEST=0.38.0 ;; esac
     machine=""
+    box=""
     case "$scene" in
         monitor-over) machine=CELLIX_SCENE_MACHINE=over ;;
         # More workspaces than the window holds, for its end.
         monitor-end) machine=CELLIX_SCENE_MACHINE=many ;;
+        # A Linux box, with the made-up ID the scene's Vitrine machine `orchard` answers.
+        monitor-whole*)
+            machine=CELLIX_SCENE_MACHINE=whole
+            box=CELLIX_SCENE_BOX=orchard=00c0ffee-0000-4000-8000-000000000390 ;;
         monitor*) machine=CELLIX_SCENE_MACHINE=short ;;
     esac
     # The Machine page's CLI is looked for beside Desktop, which is built apart, then on the PATH.
     [ -z "$machine" ] || path=$PWD/target/debug:$path
-    env PATH="$path" ${old:+"$old"} ${machine:+"$machine"} "$capture=/out/$picture.png" timeout 120 \
+    env PATH="$path" ${old:+"$old"} ${machine:+"$machine"} ${box:+"$box"} "$capture=/out/$picture.png" timeout 120 \
         python3 -I harness/live/scene_home.py "$desktop" --visual="$scene" \
         >"/out/$picture.log" 2>&1 || status=1
 done

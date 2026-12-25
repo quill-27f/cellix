@@ -950,17 +950,83 @@ fn a_job_with_no_stop_says_why_where_it_is_picked() {
     // On its own row, with no button beside it to be taken for its own.
     assert!(line.contains(why) && !line.contains("Stop…"), "{line}");
 
-    // With no room on the row, the whole of it under the row, and no button left beside it.
+    // With no room on the row, the whole of it is a line of its own under the row, there with
+    // nothing pointed at, and it covers no other row.
     let (_dir, mut spaces) = window(72);
     spaces.machine_read(no_stop());
     let y = row(&spaces, "cargo test");
+    let still = screen(&spaces).text();
     mouse(&mut spaces, MouseKind::Move, (10, y));
     let grid = screen(&spaces);
+    assert_eq!(row(&spaces, "cargo test"), y, "nothing moves");
+    for words in ["language server", "Codex 1"] {
+        assert!(
+            still.contains(words) && grid.text().contains(words),
+            "{words}"
+        );
+    }
     let under: Vec<String> = (y + 1..y + 3).map(|at| grid.row_text(at)).collect();
     let said = under.join(" ");
     let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(said.contains(why), "{}", grid.text());
     assert!(!said.contains("Stop…") && !said.contains("GB"), "{said}");
+}
+
+/// A short, narrow window over several jobs that each say why they have no Stop.
+#[test]
+fn down_and_up_keep_the_picked_row_on_the_screen_past_reasons_under_rows() {
+    let (_dir, mut spaces) = window(72);
+    spaces.handle(Event::Resize(72, 24));
+    let mut busy = short();
+    let jobs = &mut busy.workspaces[1].sessions[0].jobs;
+    *jobs = (0..6)
+        .map(|n| Job {
+            stop: Some(Stop::Not(Why::Tests)),
+            ..job(20 + n, &format!("job-{n}"), 60, 1.0, 1.0)
+        })
+        .collect();
+    spaces.machine_read(busy);
+    // Its row, which alone says its age, with its reason under it.
+    let shown = |spaces: &Workspaces, n: u32| {
+        let text = screen(spaces).text();
+        let name = format!("job-{n}");
+        let mut lines = text.lines();
+        let row = lines.any(|line| line.contains(&name) && line.contains("1 min"));
+        let said = lines.next().is_some_and(|line| line.contains("Can’t"));
+        assert!(row && said, "{name}:\n{text}");
+    };
+    // harbor, then its agent, then the agent's jobs.
+    key(&mut spaces, Key::Down);
+    key(&mut spaces, Key::Down);
+    for n in 0..6 {
+        key(&mut spaces, Key::Down);
+        shown(&spaces, n);
+    }
+    for n in (0..5).rev() {
+        key(&mut spaces, Key::Up);
+        shown(&spaces, n);
+    }
+}
+
+/// Under the pointer, a reason that comes or goes between readings moves no row.
+#[test]
+fn a_held_row_stays_where_it_is_as_a_reason_above_it_comes_and_goes() {
+    let busy = |why: Option<Why>| {
+        let mut busy = short();
+        let job = &mut busy.workspaces[1].sessions[0].jobs[0];
+        if let Some(why) = why {
+            job.stop = Some(Stop::Not(why));
+        }
+        busy
+    };
+    for (first, then) in [(Some(Why::Doubt), None), (None, Some(Why::Doubt))] {
+        let (_dir, mut spaces) = window(72);
+        spaces.machine_read(busy(first));
+        let y = row(&spaces, "language server");
+        mouse(&mut spaces, MouseKind::Move, (10, y));
+        spaces.machine_read(busy(then));
+        assert_eq!(row(&spaces, "language server"), y);
+    }
 }
 
 #[test]
