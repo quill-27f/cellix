@@ -54,6 +54,7 @@ fn table(runs: &[u32]) -> Reading {
         procs: all.map(|proc| (proc.id.pid, proc)).collect(),
         unread: HashSet::new(),
         whole: true,
+        listed: true,
     }
 }
 

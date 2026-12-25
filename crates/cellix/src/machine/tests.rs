@@ -31,6 +31,7 @@ fn reading(at: Instant, procs: &[Proc]) -> Reading {
         procs: procs.iter().map(|p| (p.id.pid, p.clone())).collect(),
         unread: HashSet::new(),
         whole: true,
+        listed: true,
     }
 }
 
@@ -475,11 +476,11 @@ fn one_unread_for_a_reading_is_remembered_and_its_numbers_next_is_not() {
     let mut given = places();
     given[1].sessions = vec![session("b", "claude", id(60, 5), id(62, 6))];
     let over = [proc(60, 1, 5, "cellix"), proc(62, 60, 6, "claude")];
-    let look = |ties: &mut Ties, more: &[Proc], unread: &[u32], whole: bool| {
+    let look = |ties: &mut Ties, more: &[Proc], unread: &[u32], listed: bool| {
         let procs: Vec<Proc> = over.iter().chain(more).cloned().collect();
         let mut now = reading(Instant::now(), &table(&procs));
         now.unread = unread.iter().copied().collect();
-        now.whole = whole;
+        (now.whole, now.listed) = (listed && unread.is_empty(), listed);
         whose(&now, &given, &[], ties, &told).whose
     };
     let its = Whose::Session(1, 0);
@@ -490,20 +491,24 @@ fn one_unread_for_a_reading_is_remembered_and_its_numbers_next_is_not() {
     ];
     // Then 50 has ended, and what was under the session has left it.
     let back = [proc(51, 1, 8, "cargo"), proc(70, 1, 7, "node")];
-    for (unread, whole) in [(&[51, 70][..], true), (&[51, 70], false), (&[], false)] {
+    for (unread, listed) in [(&[51, 70][..], true), (&[51, 70], false), (&[], false)] {
         let ties = &mut Ties::default();
+        told.asked.borrow_mut().clear();
+        let asked = || told.asked.borrow().iter().filter(|pid| **pid == 51).count();
         let whose = look(ties, &first, &[], true);
         assert_eq!(whose[&id(51, 8)], Whose::Elsewhere);
         assert_eq!(whose[&id(70, 7)], its);
-        look(ties, &[], unread, whole);
+        look(ties, &[], unread, listed);
         let whose = look(ties, &back, &[], true);
         assert_eq!(whose[&id(51, 8)], Whose::Elsewhere, "of one from before");
         assert_eq!(whose[&id(70, 7)], its, "seen under it");
+        assert_eq!(asked(), 1, "what its environment said is kept too");
         // Others with their numbers are nothing of them.
         let next = [proc(51, 1, 9, "cargo"), proc(70, 1, 9, "Finder")];
         let whose = look(ties, &next, &[], true);
         assert_eq!(whose[&id(51, 9)], its, "by its own name and age");
         assert_eq!(whose[&id(70, 9)], Whose::Elsewhere);
+        assert_eq!(asked(), 2, "another is asked for itself");
     }
     // One that a whole reading doesn't have has ended.
     let ties = &mut Ties::default();
@@ -511,6 +516,29 @@ fn one_unread_for_a_reading_is_remembered_and_its_numbers_next_is_not() {
     look(ties, &[], &[], true);
     assert!(ties.seen.keys().all(|id| id.pid != 70));
     assert!(ties.said.is_empty());
+}
+
+/// One that can never be read keeps nothing of those that come and go beside it: they're gone
+/// from the list, which is all it takes.
+#[test]
+fn one_never_read_keeps_nothing_of_a_thousand_that_come_and_go() {
+    let told = Told {
+        held: (1000..3000).map(|pid| (pid, "/s/claude-1.sock")).collect(),
+        ..Told::default()
+    };
+    let ties = &mut Ties::default();
+    for n in 0..1000 {
+        // One known by its name and one seen under the session, new at each reading.
+        let come = [proc(1000 + n, 1, 5, "node"), proc(2000 + n, 21, 5, "zsh")];
+        let mut now = reading(Instant::now(), &table(&come));
+        now.unread.insert(77);
+        now.whole = false;
+        let whose = whose(&now, &places(), &[], ties, &told).whose;
+        assert_eq!(whose[&id(1000 + n, 5)], CLAUDE);
+        let all = now.procs.len();
+        let kept = [ties.seen.len(), ties.named.len(), ties.said.len()];
+        assert!(kept.iter().all(|kept| *kept <= all), "{n}: {kept:?}");
+    }
 }
 
 /// What a session that doesn't answer is named by is that session's again once it answers.

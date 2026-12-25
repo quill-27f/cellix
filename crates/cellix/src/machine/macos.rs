@@ -157,6 +157,7 @@ pub fn reading() -> Option<Reading> {
         // The kernel gives the table as one.
         unread: HashSet::new(),
         whole: true,
+        listed: true,
     })
 }
 

@@ -108,6 +108,7 @@ impl Case {
                 procs: all.iter().map(|p| (p.pid, proc(p))).collect(),
                 unread: HashSet::new(),
                 whole: true,
+                listed: true,
             },
             found: Found {
                 places: vec![Place {

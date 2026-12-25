@@ -24240,6 +24240,13 @@
     "passes": false
   },
   {
+    "id": "machine-read-gone-forgotten",
+    "milestone": 17,
+    "title": "One process that can never be read keeps nothing of those that come and go beside it",
+    "test": "one_never_read_keeps_nothing_of_a_thousand_that_come_and_go",
+    "passes": false
+  },
+  {
     "id": "machine-read-name-anew",
     "milestone": 17,
     "title": "What names a silent session is that session's once it answers",

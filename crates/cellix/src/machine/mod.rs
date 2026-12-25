@@ -98,6 +98,9 @@ pub struct Reading {
     pub unread: HashSet<u32>,
     /// Whether every process of this user's was read.
     pub whole: bool,
+    /// Whether every process there is was listed: one in neither `procs` nor `unread` has ended
+    /// then, whatever of the others couldn't be read.
+    pub listed: bool,
 }
 
 impl Reading {
@@ -106,12 +109,12 @@ impl Reading {
         self.procs.get(&id.pid).filter(|p| p.id == id)
     }
 
-    /// Whether the process `id` may run still: it does, or this reading couldn't read it, or not
-    /// all. One whose number is another's now has ended.
+    /// Whether the process `id` may run still: it does, or this reading couldn't read it, or
+    /// couldn't list them all. One whose number is another's now has ended.
     fn may_run(&self, id: ProcId) -> bool {
         match self.procs.get(&id.pid) {
             Some(p) => p.id == id,
-            None => self.unread.contains(&id.pid) || !self.whole,
+            None => self.unread.contains(&id.pid) || !self.listed,
         }
     }
 
