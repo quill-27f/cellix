@@ -25067,5 +25067,19 @@
     "title": "A local workspace the reading lacks stands with the workspaces, and what nothing says is Cellix's isn't named so",
     "test": "a_workspace_the_reading_lacks_stands_with_the_workspaces_and_untold_names_nobody",
     "passes": false
+  },
+  {
+    "id": "machine-page-local-unlisted",
+    "milestone": 17,
+    "title": "A local workspace stands above those elsewhere, and one the reading finds isn't said closed",
+    "test": "a_local_workspace_stands_above_those_elsewhere_and_found_is_not_said_closed",
+    "passes": false
+  },
+  {
+    "id": "machine-page-desktop-heading",
+    "milestone": 17,
+    "title": "Desktop heads only other machines' workspaces as on other machines",
+    "test": "desktop_heads_only_other_machines_workspaces_as_on_other_machines",
+    "passes": false
   }
 ]

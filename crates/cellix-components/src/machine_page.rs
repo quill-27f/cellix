@@ -485,6 +485,11 @@ impl Page {
             // closed here or its link changed, sessions may have found their workspace, and a
             // box's marks may not have been read just then.
             let gone = match line.key {
+                // One open here on this machine may only have been found by the reading: its
+                // row has no note till then, and keeps this one after.
+                Key::Away(_) if line.note.is_empty() || line.note == "has changed" => {
+                    Some("has changed")
+                }
                 Key::Away(_) => Some("not open here now"),
                 Key::Unplaced => Some("has changed"),
                 Key::Box(_) => Some("can’t be read now"),
@@ -1797,6 +1802,34 @@ mod tests {
             names,
             ["quill", "Processes not placed · 9", "Everything else"]
         );
+    }
+
+    #[test]
+    fn a_local_workspace_stands_above_those_elsewhere_and_found_is_not_said_closed() {
+        let away = |name: &str, machine: Option<&str>| Away {
+            key: name.to_string(),
+            name: name.to_string(),
+            machine: machine.map(str::to_string),
+            within: None,
+            why: crate::machine::Untold::NotListed,
+        };
+        let mut page = Page::default();
+        page.take(Busy::default(), false, Instant::now());
+        let open = vec![away("atlas", Some("lab")), away("quill", None)];
+        page.open_elsewhere(open, false);
+        let names = |page: &Page| -> Vec<String> {
+            page.lines().iter().map(|line| line.name.clone()).collect()
+        };
+        assert_eq!(names(&page), ["quill", "Everything else", "atlas"]);
+        // The reading finds it while its row is picked: it leaves what's open elsewhere.
+        page.picked = Some(Key::Away("quill".to_string()));
+        page.open_elsewhere(vec![away("atlas", Some("lab"))], true);
+        for _ in 0..2 {
+            page.take(Busy::default(), true, Instant::now());
+            let key = Key::Away("quill".to_string());
+            let line = page.lines().iter().find(|line| line.key == key);
+            assert_eq!(line.expect("held").note, "has changed");
+        }
     }
 
     #[test]

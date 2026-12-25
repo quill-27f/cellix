@@ -1262,6 +1262,45 @@ mod tests {
     }
 
     #[test]
+    fn desktop_heads_only_other_machines_workspaces_as_on_other_machines() {
+        use cellix_components::machine::{Away, Untold};
+        let ctx = Context::default();
+        let away = |name: &str, machine: Option<&str>| Away {
+            key: name.into(),
+            name: name.into(),
+            machine: machine.map(Into::into),
+            within: None,
+            why: Untold::NotListed,
+        };
+        for (open, headed) in [
+            (vec![away("quill", None)], false),
+            (vec![away("atlas", Some("lab")), away("quill", None)], true),
+        ] {
+            let mut monitor = Monitor::default();
+            monitor.readings.take(leads("Ada"), false, Instant::now());
+            monitor.readings.open_elsewhere(open, false);
+            let mut texts = Vec::new();
+            // Twice: the first frame only measures.
+            for _ in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1024., 2000.))),
+                    ..Default::default()
+                };
+                let output = crate::tests::headless(&ctx, input, |ui| drop(draw(ui, &mut monitor)));
+                texts = (output.shapes.iter())
+                    .filter_map(|shape| match &shape.shape {
+                        egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                        _ => None,
+                    })
+                    .collect();
+            }
+            assert!(texts.iter().any(|t| t == "quill"), "{texts:?}");
+            let heading = texts.iter().any(|t| t == "On other machines");
+            assert_eq!(heading, headed, "{texts:?}");
+        }
+    }
+
+    #[test]
     fn desktop_folds_small_boxes_in_a_narrow_picture_of_an_idle_machine() {
         use cellix_components::machine::{BoxKind, LinuxBox, Load, ProcId};
         let ctx = Context::default();
