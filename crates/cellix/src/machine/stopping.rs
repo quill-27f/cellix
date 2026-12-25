@@ -59,9 +59,9 @@ impl Stopping {
         let sends = order.clone();
         let work = move || {
             let sent = send(&sends);
-            let asked = sent.as_ref().map(|sent| sent.asked.clone());
+            let asked = sent.as_ref().ok().map(|sent| sent.asked.clone());
             if tell.send(Said::Sent(sent)).is_ok()
-                && let Ok(asked) = asked
+                && let Some(asked) = asked
             {
                 let _ = tell.send(Said::After(look(&asked)));
             }
