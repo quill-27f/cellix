@@ -1357,10 +1357,45 @@ pub fn more_areas(small: &[Area], by_cpu: bool, cores: u32) -> Area {
 // No piece is drawn wider than one that holds more (#390): an area is as wide as its share and
 // no wider for what it says, so its words stand where they fit and nowhere else.
 
+/// A piece's figure as the rows it takes: whole, or where two are free with "about" or "at
+/// least" over the size, or none. It never stands without that word. A piece says its name and
+/// figure, its name, its figure or nothing, each where it fits.
+pub fn figure_rows(said: &str, two: bool, fits: impl Fn(&str) -> bool) -> Vec<&str> {
+    if fits(said) {
+        return vec![said];
+    }
+    match split_size(said) {
+        Some((how, size)) if two && fits(how) && fits(size) => vec![how, size],
+        _ => Vec::new(),
+    }
+}
+
 /// A size that's only about or at least one, as how sure it is and the size.
-pub fn split_size(said: &str) -> Option<(&str, &str)> {
+fn split_size(said: &str) -> Option<(&str, &str)> {
     (["about", "at least"].into_iter())
         .find_map(|how| Some((how, said.strip_prefix(how)?.strip_prefix(' ')?)))
+}
+
+/// The widths in whole cells, for the cell tier: each its floor, and the cells left over to the
+/// largest remainders, an equal one to the wider. Rounding each end apart could give a piece more
+/// cells than one that holds more, and a word judged by a fraction could be cut.
+pub fn whole_cells(wides: &mut [f32]) {
+    // A whole number that arithmetic left a hair under is that number.
+    const HAIR: f32 = 1e-3;
+    let total = wides.iter().sum::<f32>().round();
+    let floors: Vec<f32> = wides.iter().map(|wide| (wide + HAIR).floor()).collect();
+    let mut order: Vec<usize> = (0..wides.len()).collect();
+    order.sort_by(|a, b| {
+        let rest = |at: &usize| wides[*at] - floors[*at];
+        rest(b)
+            .total_cmp(&rest(a))
+            .then(wides[*b].total_cmp(&wides[*a]))
+    });
+    let left = (total - floors.iter().sum::<f32>()).max(0.0) as usize;
+    wides.copy_from_slice(&floors);
+    for at in order.into_iter().take(left) {
+        wides[at] += 1.0;
+    }
 }
 
 /// A workspace's parts as its area draws them: none that holds nothing, the small ones in one,
@@ -1751,6 +1786,60 @@ mod tests {
                 assert_eq!(more.said.starts_with("at least"), some, "{}", more.said);
             }
         }
+    }
+
+    #[test]
+    fn widths_give_out_no_more_than_there_is_and_keep_what_is_free() {
+        let out = widths(&[5.0, 5.0, 5.0], &[7.0, 8.0, 10.0]);
+        assert!(out.iter().sum::<f32>() <= 15.0, "{out:?}");
+        assert_eq!(widths(&[10.0, 0.0], &[0.0, 8.0]), [10.0, 0.0]);
+        let area = |look, value| Area {
+            count: 1,
+            part: false,
+            name: String::new(),
+            value,
+            said: String::new(),
+            key: None,
+            look,
+            parts: Vec::new(),
+        };
+        // What's free keeps its true share, also where the pieces come to more than there is.
+        for held in [10.0, 30.0] {
+            let areas = [area(Look::Free, 90.0), area(Look::Else, held)];
+            assert_eq!(shares(100.0, &areas), [0.9, 0.1], "{held}");
+        }
+    }
+
+    #[test]
+    fn whole_cells_keep_the_order_and_the_total() {
+        for step in 1..400 {
+            let across = 20.0 + step as f32 * 0.37;
+            let shares = [0.35, 0.2, 0.197, 0.11, 0.1, 0.043];
+            let mut wides: Vec<f32> = shares.iter().map(|share| across * share).collect();
+            let total = wides.iter().sum::<f32>().round();
+            whole_cells(&mut wides);
+            assert_eq!(wides.iter().sum::<f32>(), total);
+            assert!(wides.iter().all(|wide| wide.fract() == 0.0), "{wides:?}");
+            assert!(wides.windows(2).all(|two| two[0] >= two[1]), "{wides:?}");
+        }
+    }
+
+    #[test]
+    fn a_size_at_least_or_about_never_stands_bare() {
+        let room = |wide: usize| move |words: &str| words.len() <= wide;
+        for said in ["at least 1.1 GB", "about 6.9 GB"] {
+            let (how, size) = split_size(said).unwrap();
+            for wide in 0..20 {
+                for two in [false, true] {
+                    let rows = figure_rows(said, two, room(wide));
+                    assert!(
+                        rows.is_empty() || rows == [said] || rows == [how, size],
+                        "{wide}: {rows:?}"
+                    );
+                }
+            }
+        }
+        assert_eq!(figure_rows("3.7 GB", false, room(6)), ["3.7 GB"]);
     }
 
     #[test]

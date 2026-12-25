@@ -701,45 +701,38 @@ fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Ro
             Some((first, rest)) if long && area.look == model::Look::Else => (first, Some(rest)),
             _ => (area.name.as_str(), None),
         };
-        // Everything else's size takes two lines where one has no room for it, as its name does.
-        let fits = |ui: &Ui, words: &str| width(ui, words, 12.) <= room.width();
-        let two = model::split_size(&area.said)
-            .filter(|_| area.look == model::Look::Else && !fits(ui, &area.said));
-        let said_fits = match two {
-            Some((how, size)) => fits(ui, how) && fits(ui, size),
-            None => fits(ui, &area.said),
+        let fits = |words: &str| width(ui, words, 12.) <= room.width();
+        let named = width(ui, name, 13.) <= room.width();
+        // Two lines for the figure where no parts stand under it.
+        let figure = model::figure_rows(&area.said, area.parts.is_empty(), fits);
+        let boxed = format!("{} · Linux box", area.said);
+        let figure = match area.look {
+            model::Look::Box if fits(&boxed) => vec![boxed.as_str()],
+            _ => figure,
         };
-        if width(ui, name, 13.) <= room.width() && said_fits {
-            let ink = if matches!(area.look, model::Look::Workspace | model::Look::Box) {
-                text
-            } else {
-                weak
-            };
+        let ink = if matches!(area.look, model::Look::Workspace | model::Look::Box) {
+            text
+        } else {
+            weak
+        };
+        let mut down = 0.;
+        if named {
             if area.look == model::Look::Workspace {
                 self::name(ui, block, room.min, name, 13., ink);
             } else {
                 words(ui, block, room.min, Align2::LEFT_TOP, name, 13., ink);
             }
-            let mut down = 20.;
+            down = 20.;
             if let Some(more) = more {
                 let under = room.min + vec2(0., 18.);
                 words(ui, block, under, Align2::LEFT_TOP, more, 13., ink);
                 down = 38.;
             }
-            let boxed = format!("{} · Linux box", area.said);
-            let said = match area.look {
-                model::Look::Box if width(ui, &boxed, 12.) <= room.width() => &boxed,
-                _ => &area.said,
-            };
+        }
+        for said in figure {
             let under = room.min + vec2(0., down);
-            match two {
-                Some((how, size)) => {
-                    words(ui, block, under, Align2::LEFT_TOP, how, 12., weak);
-                    let under = under + vec2(0., 16.);
-                    words(ui, block, under, Align2::LEFT_TOP, size, 12., weak);
-                }
-                None => words(ui, block, under, Align2::LEFT_TOP, said, 12., weak),
-            }
+            words(ui, block, under, Align2::LEFT_TOP, said, 12., weak);
+            down += 16.;
         }
         let total: f64 = area.parts.iter().map(|p| p.value).sum();
         if total <= 0. || wide < 32. {
@@ -765,9 +758,12 @@ fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Ro
         let parts = model::drawn_parts(&area.parts, holds_name, shows, (page.by_cpu, cores));
         let across = foot.width() - GAP * parts.len().saturating_sub(1) as f32;
         let wides = model::part_widths(&parts, area.value, across, |part| needs(ui, part));
-        // An area with no room for the name of any piece shows none: the list has them.
-        let named = |(part, wide): (&model::Part, &f32)| width(ui, &part.name, 12.) <= *wide - 16.;
-        if !parts.iter().zip(&wides).any(named) {
+        // An area with no room for a word of any piece shows none: the list has them.
+        let says = |(part, wide): (&model::Part, &f32)| {
+            let fits = |words: &str| width(ui, words, 12.) <= *wide - 16.;
+            fits(&part.name) || !model::figure_rows(figure_of(part), true, fits).is_empty()
+        };
+        if !parts.iter().zip(&wides).any(says) {
             continue;
         }
         let mut x = foot.left();
@@ -787,16 +783,36 @@ fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Ro
                     .rect_stroke(piece, 4., edge, StrokeKind::Inside);
             }
             let room = piece.shrink(8.);
-            if !part.name.is_empty() && width(ui, &part.name, 12.) <= room.width() {
+            let fits = |words: &str| width(ui, words, 12.) <= room.width();
+            if !part.name.is_empty() && fits(&part.name) {
                 words(ui, piece, room.min, Align2::LEFT_TOP, &part.name, 12., text);
-                if !narrow && width(ui, &part.note, 12.) <= room.width() {
+                let note = [part.note.as_str(), figure_of(part)]
+                    .into_iter()
+                    .find(|note| fits(note));
+                if let Some(note) = note.filter(|_| !narrow) {
                     let under = room.min + vec2(0., 18.);
-                    words(ui, piece, under, Align2::LEFT_TOP, &part.note, 12., weak);
+                    words(ui, piece, under, Align2::LEFT_TOP, note, 12., weak);
+                }
+            } else {
+                let figure = model::figure_rows(figure_of(part), true, fits);
+                for (row, said) in figure.into_iter().enumerate() {
+                    let under = room.min + vec2(0., 16. * row as f32);
+                    words(ui, piece, under, Align2::LEFT_TOP, said, 12., weak);
+                }
+                if !part.name.is_empty() {
+                    let id = egui::Id::unique(("monitor-part", &area.name, &part.name));
+                    ui.interact(piece, id, Sense::hover())
+                        .on_hover_text(format!("{} · {}", part.name, figure_of(part)));
                 }
             }
         }
     }
     pressed
+}
+
+/// A part's size alone, without whose it is.
+fn figure_of(part: &model::Part) -> &str {
+    part.note.rsplit(" · ").next().unwrap_or_default()
 }
 
 /// The workspaces' and boxes' areas, the largest first, with those too narrow to say their

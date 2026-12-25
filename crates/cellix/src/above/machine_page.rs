@@ -193,7 +193,11 @@ fn picture(
     let shares = model::shares(whole, &areas);
     let across = total - gap * (areas.len().saturating_sub(1)) as f32;
     // Each as wide as its share and no wider, so none is wider than one that holds more.
-    let wides: Vec<f32> = shares.iter().map(|share| across * *share as f32).collect();
+    let mut wides: Vec<f32> = shares.iter().map(|share| across * *share as f32).collect();
+    // On cells the same whole ones serve the fill, what fits, the words and the press.
+    if cells {
+        model::whole_cells(&mut wides);
+    }
     let mut at = f32::from(x);
     let quiet = theme.secondary_words();
     let ground = theme.text.bg;
@@ -259,49 +263,43 @@ fn picture(
             _ => (area.name.as_str(), None),
         };
         let fits = |words: &str| ink.measure.width(words, font(NOTE, false)) <= room;
-        let two =
-            model::split_size(&area.said).filter(|_| area.look == Look::Else && !fits(&area.said));
-        let named = ink.measure.width(name, font(100, true)) <= room
-            && match two {
-                Some((how, size)) => fits(how) && fits(size),
-                None => fits(&area.said),
-            };
+        let named = ink.measure.width(name, font(100, true)) <= room;
+        // Two rows for the figure where no parts stand under it.
+        let figure = model::figure_rows(&area.said, area.parts.is_empty(), fits);
+        let boxed = format!("{} · Linux box", area.said);
+        let figure = match area.look {
+            Look::Box if fits(&boxed) => vec![boxed.as_str()],
+            _ => figure,
+        };
         let back = ink.ground;
         ink.ground = fill
             .filter(|_| area.look == Look::Workspace)
             .unwrap_or(ground);
         let start = at + inset;
         let cell = start.ceil() as u16;
+        let color = match area.look {
+            Look::Workspace | Look::Box => theme.text.fg,
+            _ => quiet,
+        };
+        let mut row = r;
         if named {
-            let color = match area.look {
-                Look::Workspace | Look::Box => theme.text.fg,
-                _ => quiet,
-            };
-            ink.words_at((start, cell, r), name, (color, true, 100), last);
-            let mut under = r + 1;
+            ink.words_at((start, cell, row), name, (color, true, 100), last);
+            row += 1;
             if let Some(more) = more {
-                ink.words_at((start, cell, under), more, (color, true, 100), last);
-                under += 1;
+                ink.words_at((start, cell, row), more, (color, true, 100), last);
+                row += 1;
             }
-            let boxed = format!("{} · Linux box", area.said);
-            let said = match area.look {
-                Look::Box if ink.measure.width(&boxed, font(NOTE, false)) <= room => &boxed,
-                _ => &area.said,
-            };
-            match two {
-                Some((how, size)) => {
-                    ink.words_at((start, cell, under), how, (quiet, false, NOTE), last);
-                    ink.words_at((start, cell, under + 1), size, (quiet, false, NOTE), last);
-                }
-                None => {
-                    ink.words_at((start, cell, under), said, (quiet, false, NOTE), last);
-                }
-            }
-        } else {
+        }
+        for words in &figure {
+            ink.words_at((start, cell, row), words, (quiet, false, NOTE), last);
+            row += 1;
+        }
+        if !named {
+            // Its name is said under the pointer.
             if on {
                 under = Some((at, format!("{} · {}", area.name, area.said)));
             }
-            if area.look == Look::Unknown && wide >= 2.0 {
+            if figure.is_empty() && area.look == Look::Unknown && wide >= 2.0 {
                 let mid = at + (wide - ink.measure.width("?", font(100, true))) / 2.0;
                 let cell = mid.ceil() as u16;
                 ink.words_at((mid, cell, r), "?", (quiet, true, 100), last);
@@ -311,7 +309,7 @@ fn picture(
             let words = format!("Not known, {}: no reading accounts for it", area.said);
             under = Some((at, words));
         }
-        parts_of(
+        let part_named = parts_of(
             ink,
             (at, wide),
             (r + 2, rows - 2),
@@ -319,6 +317,7 @@ fn picture(
             narrow,
             (by_cpu, cores),
         );
+        under = part_named.or(under);
         ink.ground = back;
         if area.look == Look::Else && on && by_cpu {
             let words = "Everything else, and programs that ran only a moment";
@@ -380,18 +379,18 @@ fn parts_of(
     area: &Area,
     narrow: bool,
     (by_cpu, cores): (bool, u32),
-) {
+) -> Option<(f32, String)> {
     let theme = ink.theme;
     let quiet = theme.secondary_words();
     let cells = ink.measure.in_cells();
     if area.parts.is_empty() || wide < 4.0 {
-        return;
+        return None;
     }
     let gap = if cells { 1.0 } else { 0.25 };
     let inset = if cells { 0.0 } else { 1.0 };
     let measure = ink.measure;
     let needs = |part: &model::Part| {
-        let name = measure.width(&part.name, font(NOTE, false));
+        let name = measure.width(&part.name, font(NOTE, part.hot));
         let note = match narrow || part.hot {
             true => 0.0,
             false => measure.width(&part.note, font(NOTE, false)),
@@ -404,15 +403,21 @@ fn parts_of(
     let holds_name = |part: &model::Part| needs(part).ceil() <= room;
     let parts = model::drawn_parts(&area.parts, holds_name, shows, (by_cpu, cores));
     let across = wide - gap * (parts.len() + 1) as f32;
-    let wides = model::part_widths(&parts, area.value, across, |part| needs(part).ceil());
-    // An area with no room for the name of any piece shows none: the list has them.
-    let named = |(part, wide): (&model::Part, &f32)| {
-        ink.measure.width(&part.name, font(NOTE, false)) <= *wide - inset * 2.0
+    let mut wides = model::part_widths(&parts, area.value, across, |part| needs(part).ceil());
+    if cells {
+        model::whole_cells(&mut wides);
+    }
+    // An area with no room for a word of any piece shows none: the list has them.
+    let says = |(part, wide): (&model::Part, &f32)| {
+        let fits = |words: &str| ink.measure.width(words, font(NOTE, false)) <= *wide - inset * 2.0;
+        ink.measure.width(&part.name, font(NOTE, part.hot)) <= *wide - inset * 2.0
+            || !model::figure_rows(figure_of(part), rows >= 2, fits).is_empty()
     };
-    if !parts.iter().zip(&wides).any(named) {
-        return;
+    if !parts.iter().zip(&wides).any(says) {
+        return None;
     }
     let mut at = at + gap;
+    let mut pointed = None;
     let plain = theme.quiet_button(theme.quiet_button(theme.text.bg));
     for (part, wide) in parts.iter().zip(wides) {
         // Nor one that holds next to nothing.
@@ -436,7 +441,10 @@ fn parts_of(
         let cell = start.ceil() as u16;
         let back = ink.ground;
         ink.ground = fill;
-        if !part.name.is_empty() && ink.measure.width(&part.name, font(NOTE, false)) <= room {
+        let fits = |words: &str| ink.measure.width(words, font(NOTE, false)) <= room;
+        // The hot one's name is measured in the face it's drawn in.
+        let name = ink.measure.width(&part.name, font(NOTE, part.hot));
+        if !part.name.is_empty() && name <= room {
             let strong = part.hot;
             ink.words_at(
                 (start, cell, r),
@@ -444,19 +452,35 @@ fn parts_of(
                 (theme.text.fg, strong, NOTE),
                 last,
             );
-            // With no room for the size too, whose job it is.
+            // With no room for whose it is and its size: its size, then whose.
             let whose = part.note.split(" · ").next().unwrap_or_default();
-            let note = [part.note.as_str(), whose]
+            let note = [part.note.as_str(), figure_of(part), whose]
                 .into_iter()
                 .find(|note| ink.measure.width(note, font(NOTE, false)) <= room);
             if let Some(note) = note.filter(|note| !narrow && !note.is_empty()) {
                 let color = if part.hot { theme.text.fg } else { quiet };
                 ink.words_at((start, cell, r + 1), note, (color, false, NOTE), last);
             }
+        } else {
+            let figure = model::figure_rows(figure_of(part), rows >= 2, fits);
+            for (words, row) in figure.into_iter().zip(r..) {
+                ink.words_at((start, cell, row), words, (quiet, false, NOTE), last);
+            }
+            let over = (ink.y(r).zip(ink.hover))
+                .is_some_and(|(y, (hx, hy))| hx >= first && hx < last && hy >= y && hy < y + rows);
+            if over && !part.name.is_empty() {
+                pointed = Some((at, format!("{} · {}", part.name, figure_of(part))));
+            }
         }
         ink.ground = back;
         at += wide + gap;
     }
+    pointed
+}
+
+/// A part's size alone, without whose it is.
+fn figure_of(part: &model::Part) -> &str {
+    part.note.rsplit(" · ").next().unwrap_or_default()
 }
 
 /// Whole cells of `fill`, on the cell tier.
