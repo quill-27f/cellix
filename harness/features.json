@@ -22966,5 +22966,12 @@
     "title": "Everything else's CPU says it holds programs that ran only a moment",
     "test": "everything_elses_cpu_says_it_holds_programs_that_ran_only_a_moment",
     "passes": false
+  },
+  {
+    "id": "machine-tab-narrow-ages-whole",
+    "milestone": 17,
+    "title": "Narrow, the Machine tab's list says each job's age whole",
+    "test": "a_narrow_list_says_each_jobs_age_whole",
+    "passes": false
   }
 ]

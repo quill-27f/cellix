@@ -766,7 +766,8 @@ fn picture(
     let theme = ink.theme;
     let cells = ink.measure.in_cells();
     let rows = chart_rows(narrow);
-    let gap = if cells { 1.0 } else { 0.25 };
+    // 8 px of air between one area's edge and the next.
+    let gap = if cells { 1.0 } else { 0.6 };
     // Sizes that don't add up to the whole are still drawn across all of it.
     let sum: f64 = areas.iter().map(|a| a.value).sum();
     let whole = whole.max(sum);
@@ -1170,9 +1171,14 @@ fn list(
 ) -> u16 {
     let theme = ink.theme;
     let quiet = theme.secondary_words();
-    let cpu_at = right.saturating_sub(ACT_COL);
-    let memory_at = cpu_at.saturating_sub(CPU_COL);
-    let name_end = memory_at.saturating_sub(MEMORY_COL);
+    // Narrow, the figures stand closer, so a job's name and age keep their room.
+    let (act, cpu, memory) = match narrow {
+        true => (ACT_COL - 2, CPU_COL - 2, MEMORY_COL - 1),
+        false => (ACT_COL, CPU_COL, MEMORY_COL),
+    };
+    let cpu_at = right.saturating_sub(act);
+    let memory_at = cpu_at.saturating_sub(cpu);
+    let name_end = memory_at.saturating_sub(memory);
     ink.words((x, r), "Workspaces", (quiet, true, NOTE), name_end);
     ink.words_right((memory_at, r), "Memory", (quiet, NOTE));
     ink.words_right((cpu_at, r), "CPU", (quiet, NOTE));

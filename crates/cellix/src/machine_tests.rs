@@ -865,3 +865,15 @@ fn everything_elses_cpu_says_it_holds_programs_that_ran_only_a_moment() {
     let tip = format!("Everything else, and {words}");
     assert!(text.contains(&tip), "{text}");
 }
+
+#[test]
+fn a_narrow_list_says_each_jobs_age_whole() {
+    let (_dir, mut spaces) = window(72);
+    let measure = cellix_render::FontMeasure::new(17, 50).with_type_row(36);
+    spaces.space_mut().set_measure(std::rc::Rc::new(measure));
+    spaces.machine_read(short());
+    let text = screen(&spaces).text();
+    for age in ["· 4 min", "· 2 h"] {
+        assert!(text.contains(age), "{age:?} missing:\n{text}");
+    }
+}
