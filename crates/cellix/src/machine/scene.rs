@@ -167,6 +167,17 @@ fn busy(name: &str) -> Busy {
             busy.machine.memory_free = Some(gib(3.4));
             busy.machine.cpu = Some(7.4);
         }
+        // A stop that would end more names than the question says at once.
+        "tools" => {
+            let job = &mut busy.workspaces[0].sessions[0].jobs[0];
+            if let Some(Stop::Ends(ends)) = &mut job.stop {
+                let names = [
+                    "zsh", "cargo", "make", "git", "protoc", "tail", "grep", "sort",
+                ];
+                ends.names = names.map(String::from).to_vec();
+                ends.processes = 14;
+            }
+        }
         // As it first comes out: it shows, and stops nothing.
         "seeing" => {
             for held in busy.workspaces.iter_mut().flat_map(|w| &mut w.sessions) {

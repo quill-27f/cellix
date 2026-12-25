@@ -19,7 +19,7 @@ TOUR_ONLY=a,b takes just those scenes. TOUR_PART=2/3 takes the second third of t
 order: the whole tour is longer than one guarded job may run. TOUR_LIST=1 names the scenes
 it would take, and takes none.
 """
-import fcntl, hashlib, json, os, shlex, shutil, struct, subprocess, sys, tempfile, time, zlib
+import atexit, fcntl, hashlib, json, os, shlex, shutil, struct, subprocess, sys, tempfile, time, zlib
 
 from pathlib import Path
 
@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 842 if CELLS else 866
+SCENES_IN_ALL = 850 if CELLS else 874
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1189,6 +1189,43 @@ def workspaces(scratch):
     shoot("381-machine-cpu", [*seen, ["keys", "c"], ["until", "Idle"], ["wait", 0.6]], CODE_FILE,
           size="160x48", **machine("short"))
     shoot("381-machine-seeing", seen, CODE_FILE, size="160x48", **machine("seeing"))
+    # More names than the question says at once, before and after the rest are asked for.
+    shoot("381-machine-ask-many", ask, CODE_FILE, size="160x48", **machine("tools"))
+    shoot("381-machine-ask-all", [*ask, ["click", ["and 3 more"]], ["wait", 0.6]], CODE_FILE,
+          size="160x48", **machine("tools"))
+    # Why a job has no Stop, on its row picked, and narrow in its box.
+    dev = ["keys", "\x1b[B\x1b[B\x1b[B\x1b[B"]
+    shoot("381-machine-why", [*seen, dev, ["wait", 0.6]], CODE_FILE, size="160x48",
+          **machine("short"))
+    shoot("381-machine-why-narrow",
+          [*command("Show Machine"), ["until", "Disk"], dev, ["wait", 0.6]], CODE_FILE,
+          size="72x44", **machine("short"))
+
+    # What came of a stop, on the status row and in Notifications. A stand-in sends no signal:
+    # it lets the order go (`go`) and says job 10, the test, still runs (`runs`).
+    def stopping():
+        folder = tempfile.mkdtemp(prefix="cx-stop")
+        atexit.register(shutil.rmtree, folder, ignore_errors=True)
+        Path(folder, "go").write_text("")
+        Path(folder, "runs").write_text("10")
+        env = {**space["env"], "CELLIX_SCENE_MACHINE": "short", "CELLIX_STOP_STAND_IN": folder}
+        return {"env": env}
+
+    yes = ["keys", "\x1b[C\r"]
+    still = [*ask, yes, ["until", "Still runs"], ["wait", 0.6]]
+    shoot("381-machine-stopped", still, CODE_FILE, size="160x48", **stopping())
+    shoot("381-machine-stopped-narrow",
+          [*command("Show Machine"), ["until", "Disk"], ["keys", "\x1b[B\x1b[B\x1b[B\r"],
+           ["until", "Keep Running"], ["wait", 0.6], yes, ["until", "Still runs"], ["wait", 0.6]],
+          CODE_FILE, size="72x44", **stopping())
+    shoot("381-machine-stopped-news",
+          [*still, ["click", ["Notifications"]], ["until", "Open Machine"], ["wait", 0.6]],
+          CODE_FILE, size="160x48", **stopping())
+    # The other job's ends: said in passing, with no row.
+    build = ["keys", "\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r"]
+    shoot("381-machine-ended",
+          [*seen, build, ["until", "Keep Running"], ["wait", 0.6], yes, ["until", "ended"],
+           ["wait", 0.6]], CODE_FILE, size="160x48", **stopping())
     # More than the machine: the charges add up to more than it holds.
     shoot("381-machine-over", [*command("Show Machine"), ["until", "add up to more than the"], ["wait", 0.8]],
           CODE_FILE, size="160x48", **machine("over"))
