@@ -10298,3 +10298,14 @@ argument". An attach that was taken by a server that then went was said to have 
 - The test types one letter now, which can't be read in parts, and waits for it to be read, by the input trace. It fails if the edit was kept with the lock held, which would prove nothing. Five letters were read in two parts once in 5 forced runs on the Mac.
 - Green 10 of 10 on the Mac and on Linux; with that moment forced, 20 of 20 on the Mac and 10 of 10 on Linux. The old test is red with it forced. Where a stop doesn't wait for a save under way, the new one is red 3 of 3.
 - Known: the window stands still for as long as another process holds the folder's `state.lock`, in 0.41.5 too. That's to-do #405, for the next release.
+
+## 2026-12-25 · Machine leaves nothing out (#390's first commit; claude-count and claude-icons)
+
+- The person's picture showed no word of the workspaces in Vitrine, and pieces with no name. Now every process has one owner. Linux boxes, sessions in no workspace and everything else each have a row and an area, and Desktop lists each open workspace that the reading lacks, one here on this machine too, with why.
+- Everything else is added up from its own processes. Before, it was what's in use less Cellix's, and not known where Cellix's charges passed that. The rule "charges over the whole leave the rest not known" went with it: its test is replaced by `the_rest_is_known_whatever_the_workspaces_come_to`.
+- The row for everything else says "not Cellix's" alone, as the board has it. That its CPU holds programs that ran only a moment is said where its area is pointed at.
+- No blank pieces in the picture: two or more that can't say their names stand as one "N more", and what's free keeps its true share.
+- Found in review, before any build: work a session left could go to everything else once its host had gone; a process from an earlier launch, and what it started, could pass as a later session's by the name in its environment; one never read on Linux would have kept what was known of every process that ended; held rows moved under the pointer.
+- Run on the Mac, at ea24bc8ce: fmt, Clippy with Desktop, and by name the tests of the machine (248), the components (21), Desktop's page (11), the wire, the hosts (6) and three PTY tests. No failures.
+- Unverified: no whole suite on this base yet; the boxes' marks were compared with the two that ran on this Mac, and with no other version of either; Desktop's page wasn't seen in a window on the Mac; an older process that ended before the first reading can't be known, so what it started can pass as a later session's in the list, never for a stop.
+- Next: Stop goes on once its pictures are all seen. Then numbers for the workspaces on other machines, over their own links (part 4, wire 1.48), on #411's writer.

@@ -5156,16 +5156,17 @@ workspace, with the bar at the foot still under it (approved in Claude Design, b
 - **Machine** (#381): how busy this machine is and whose work it is, from readings taken while
   the page is up. A headline says whether memory is short and which job holds the most; a
   picture gives the machine's memory, or its cores, an area each to every workspace (past six,
-  the small ones are one "N more"), everything that isn't Cellix's, and what's free, the area of
-  the largest job showing what it's made of; then the totals, and a list of workspaces, their
-  agents and jobs. An area too small for its name says it under the pointer, and a press picks
+  the small ones are one "N more"), to each Linux box here, to what's in no workspace, to
+  everything else, and to what's free, the workspace with the largest job showing what it's made of,
+  each piece by name and those too small for one together as "N more"; then the totals, and a list
+  of workspaces, their agents and jobs, and of all the rest, so that nothing that runs is left out
+  (#390). An area too small for its name says it under the pointer, and a press picks
   its row. While the pointer is on the list or a row is picked, its rows stand: an ended one stays,
   greyed, nothing opens by itself and what's new waits, and a press acts only on what the window
   showed at that place. What the system doesn't say is
-  "not known", a part is "at least", what isn't Cellix's is "about", and none of them is 0. Where
-  what the workspaces are charged with comes to all that's used or more, as compressed and swapped
-  memory can, what isn't Cellix's is not known, the free area keeps its true share while the rest
-  share what's left, and where they pass it a line says these sizes add up to more than what's in use, and what can make them: the two are read apart, so no reason is stated as found. A narrow page says the first half alone. A charge more
+  "not known", a part is "at least", the CPU of everything else is "about", and none of them is 0. The
+  free area keeps its true share while the rest share what's left, and where they come to more than
+  what's in use, as compressed and swapped memory can, a line says these sizes add up to more than what's in use, and what can make them: the two are read apart, so no reason is stated as found. A narrow page says the first half alone. A charge more
   than twice what's in memory at the moment says that too, on its row and in the headline. Colour
   says only what's short. A session's row, and the headline where memory is short, has Go to Tab, which goes
   to its workspace and brings its tab forward, by the message the Agents list sends. A job Cellix may stop has Stop…,
@@ -8394,8 +8395,7 @@ gives what each workspace, agent and job costs. Two rules stand over it.
   are known by names that begin with `cellix`, and a look for workspaces stands for ten seconds.
 
 Every way a server or a host can be seen, and what's said for it (`machine/seen_tests.rs`, a test a
-row). *A part* means that the page says so, that what isn't Cellix's isn't known, and that it's all
-asked again at the next reading. A process is accounted for only where it's the one that answers:
+row). *A part* means that the page says so, and that it's all asked again at the next reading. A process is accounted for only where it's the one that answers:
 any other that says it serves the same folder or socket makes it a part. Whose cache a server has is
 told once for each process in a look (`Caches`), by what it said itself, else by `HOME` and
 `XDG_CACHE_HOME` in its environment; a host's by its socket's path. Links are followed, and where a
@@ -8425,9 +8425,46 @@ path can't be, it isn't known.
 | A process whose environment names a session that isn't known | | The workspace's alone, however old it is: never a session's or a job's, and never proof for a stop |
 | Started after the look | Looked for once more, and then a part | The same |
 
-What isn't Cellix's is the machine's less all of Cellix's, and isn't known while any of ours isn't. Nor is its memory where
-ours come to all that's used or more, which they can: macOS charges a process with what it has compressed
-or in swap too, and on Linux what processes share is counted in each. It's never said to be nothing then. A load also has what's in memory at this moment
+**Every process has one owner, and what's said to be nobody's is only what's known to be** (#390).
+Each that the table has is counted once (`machine::whose`), by the first of these that says: the
+Linux box it is or is under; the nearest server, host or held program over it, in a workspace or in
+none; whom it was seen to be under at an earlier reading; the session its environment names, where
+it's no older than that session; the workspace whose folder it's in. All others are Everything else.
+
+- A host or a server that runs and is in no workspace that's known has a row, "Cellix sessions not
+  placed", with all it runs. So has what a process started that couldn't be read, and then the row
+  says "Processes not placed", as nothing says they're Cellix's.
+- What was seen under a session stays its workspace's after the session has gone, or its host has,
+  and what was under one in no workspace is its workspace's from when that has one. A name in an
+  environment is less: another session can have the same socket later. So it's asked anew at each
+  reading, by the oldest that was seen to hand it on, and only where it last put the process is kept.
+  This is for showing, and never proof for a stop.
+- What's known of a process is kept till a list of all processes lacks it, or its number is
+  another's. One that couldn't be read is still there. One that can never be read, as a hidden one
+  on Linux, keeps nothing of those that are gone.
+- Everything else has the memory its own processes are charged with, added up as a workspace's is.
+  What's in use less all of Cellix's would be wrong: macOS charges a process with what it has
+  compressed or in swap too, and on Linux what's shared is counted in each, so Cellix's alone can
+  come to more than is in use. Its CPU is what's left of the machine's, so programs that ran only a
+  moment are in it, whoever's they were. It isn't known where something couldn't be read, nor where
+  the two, read a moment apart, don't fit.
+
+**A Linux box on this machine**, a Mac, has a row and an area of its own, with what its virtual
+machine costs here, and no Stop. It's told by what its process was started as, and by all of its
+marks at once (`machine/boxes.rs`): Vitrine's by the path in this user's Vitrine folder it was
+started by, its program and its first argument; OrbStack's by its program and its first argument.
+The marks count only where the process is still the same one after they were read. Nothing is run in
+a box or asked of it.
+
+**What's open here and isn't in the reading** is listed too, in Desktop (`desktop/src/away.rs`): each
+with why it has no numbers, and none in any sum. A workspace on this machine that the reading lacks
+stands after the workspaces; one on another machine under "On other machines"; and one in a box here
+under that box, only where the box's ID says so. Desktop asks its own Vitrine for the ID of the
+machine by name (`vitrine inspect --json`, which only reads, 3 s at most), once a machine each time
+the page is opened, and only where a Vitrine box shows. No name is proof. A press brings its tab
+forward.
+
+A load also has what's in memory at this moment
 (`resident`, on macOS), which the page says beside the charge where it's less than half of it (`Load::in_memory`).
 All hosts and servers are asked side by side, a host given half a second and a server at most two
 halves, one for what it says and one for who it is. Nothing is stopped from here
