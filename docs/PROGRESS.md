@@ -9981,4 +9981,5 @@ argument". An attach that was taken by a server that then went was said to have 
 - A start refused because an earlier lead may still run is said so as well, where it was said to have failed.
 - Team, Retry and the approval page start the lead that's recorded, or record the first one, and move none. "Move to Codex…" in Harness settings starts nothing, so it's as it was.
 - What only the start itself finds, such as an agent that isn't signed in, still comes after the move.
+- From the pictures (claude-1): a start that can't be told either way is said once, with the name of the tab to look for, where the brackets said it all again; and in amber beside the approval, where it stood in an error's red.
 - Unverified: the full verify, Linux and Windows. Its rows are false until then.

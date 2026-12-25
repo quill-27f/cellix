@@ -314,7 +314,9 @@ fn with_retry(why: &str, cli: Cli, again: &str) -> crate::harness_setup::LeadIss
     let version = env!("CARGO_PKG_VERSION");
     let unsure = unsure(why);
     let raw = why.trim();
-    let why = if raw.is_empty() || said.contains(raw) {
+    // Those two say no more than what's said here already.
+    let told = raw.starts_with("Launch of harness-lead") || raw == OPENING_NOW;
+    let why = if raw.is_empty() || told || said.contains(raw) {
         format!("{said} (Cellix {version})")
     } else {
         format!(
@@ -323,6 +325,15 @@ fn with_retry(why: &str, cli: Cli, again: &str) -> crate::harness_setup::LeadIss
         )
     };
     crate::harness_setup::LeadIssue { why, help, unsure }
+}
+
+/// The name of the lead's tab, where `why` has it whole, as `name` gives one.
+fn named(why: &str) -> Option<&str> {
+    let prefix = "harness-lead-";
+    let at = why.find(prefix)?;
+    let name = why.get(at..at + prefix.len() + 12)?;
+    let id = &name.as_bytes()[prefix.len()..];
+    id.iter().all(u8::is_ascii_hexdigit).then_some(name)
 }
 
 /// Keep each remedy with the diagnosis that offers it.
@@ -344,10 +355,11 @@ fn cause(
         || why.contains("Opening the native lead is unconfirmed")
     {
         *help = Some(LeadHelp::Agents);
+        let tab = named(why).map_or("harness-lead tab".into(), |name| format!("tab {name}"));
         return format!(
             "The lead's start wasn't confirmed, and Cellix can't tell whether it runs, so it \
-             opens no second one: two leads could do the same work. Look for its harness-lead \
-             tab in the Agents tab. If it isn't there, restart the computer, {again}"
+             opens no second one: two leads could do the same work. Look for its {tab} in the \
+             Agents tab. If it isn't there, restart the computer, {again}"
         );
     }
     if why.contains("override conflicts with subscription-only launch") {
@@ -1205,8 +1217,29 @@ mod tests {
             Cli::Claude,
         );
         assert!(said.contains("can't tell whether it runs"), "{said}");
-        let said = explain("native_output_unavailable", Cli::Codex);
         let version = env!("CARGO_PKG_VERSION");
+        // Said once, with the tab's own name: a person can have more than one.
+        assert!(
+            said.contains("Look for its tab harness-lead-0123456789ab in the Agents tab."),
+            "{said}"
+        );
+        assert!(
+            said.ends_with(&format!("press Retry. (Cellix {version})")),
+            "{said}"
+        );
+        let said = explain(OPENING_NOW, Cli::Claude);
+        assert!(
+            said.ends_with(&format!("press Retry. (Cellix {version})")),
+            "{said}"
+        );
+        // A reason of its own is kept.
+        let said = explain(&unconfirmed("disk full").to_string(), Cli::Claude);
+        assert!(
+            said.contains("its harness-lead tab in the Agents tab"),
+            "{said}"
+        );
+        assert!(said.contains("disk full)"), "{said}");
+        let said = explain("native_output_unavailable", Cli::Codex);
         assert!(
             said.starts_with("Cellix couldn't read Codex's sign-in. Check that codex runs")
                 && said.ends_with(&format!("(Cellix {version}: native_output_unavailable)")),

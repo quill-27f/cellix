@@ -2113,6 +2113,39 @@ fn a_lead_that_may_run_is_never_said_to_have_failed() {
     }
 }
 
+/// Beside the approval, a lead that may be running is said in the colour Manage harness has for
+/// it, and one that didn't start in an error's (claude-1).
+#[cfg(unix)]
+#[test]
+fn a_lead_that_may_run_isnt_said_as_an_error_beside_the_approval() {
+    use crate::{ask::Cli, harness_revisions::lead_start, setup_page::guess_colour};
+    let _home = Home::new();
+    let (_dir, root) = project();
+    approved_with_roles(&root);
+    let mut app = App::new(root, (150, 60));
+    app.agents.pretend_installed(&["claude", "codex"]);
+    app.run(Command::SetupProjectHarness);
+    let (amber, error) = (guess_colour(&app.view.theme), app.view.theme.error);
+    assert_ne!(amber, error);
+    for (why, words, colour) in [
+        (
+            "Launch of harness-lead-0123456789ab is unconfirmed",
+            "The lead may be running",
+            amber,
+        ),
+        ("native_output_unavailable", "The lead didn't start", error),
+    ] {
+        let (send, heard) = std::sync::mpsc::channel();
+        app.setup_page.as_mut().unwrap().lead_start = Some(heard);
+        send.send(Err(lead_start::at_approval(why, Cli::Claude)))
+            .unwrap();
+        lead_answered(&mut app);
+        let grid = screen(&app);
+        let (x, y) = place(&grid, words);
+        assert_eq!(grid.cell(x, y).style.fg, colour, "{words}");
+    }
+}
+
 /// Manage harness for a lead in `lead`, whose start then failed, said as `why`.
 #[cfg(unix)]
 fn after_a_failed_start(root: &Path, lead: &str, why: &str) -> App {

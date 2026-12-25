@@ -23059,6 +23059,13 @@
     "passes": false
   },
   {
+    "id": "lead-unclear-amber",
+    "milestone": 17,
+    "title": "Beside the approval, a lead that may be running isn't said as an error",
+    "test": "a_lead_that_may_run_isnt_said_as_an_error_beside_the_approval",
+    "passes": false
+  },
+  {
     "id": "lead-superseded-mark",
     "milestone": 17,
     "title": "A superseded lead never writes over a later one's mark (#347)",

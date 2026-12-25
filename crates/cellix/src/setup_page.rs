@@ -2042,10 +2042,12 @@ fn note(pen: &mut Pen, page: &Page, (x, r): (u16, u16), right: u16) -> u16 {
     if rows > 0 {
         rows += 1;
     }
-    let fg = if *problem {
-        pen.theme.error
-    } else {
-        pen.theme.git_added
+    // A lead that may be running is no failure: as in Manage harness.
+    let unsure = (page.lead_why.as_ref()).is_some_and(|i| i.unsure && note.ends_with(&i.why));
+    let fg = match problem {
+        true if unsure => guess_colour(pen.theme),
+        true => pen.theme.error,
+        false => pen.theme.git_added,
     };
     rows + pen.para((x, r + rows), note, (fg, NOTE), right)
 }
