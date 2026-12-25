@@ -420,7 +420,7 @@ fn the_machine_tab_says_what_is_short_and_who_holds_it() {
         "The most is held by cargo test in harbor: 6.1 GB",
         "Memory, by who holds it",
         "Everything else",
-        "about 6.9 GB",
+        "6.9 GB",
         "Free",
         "Swap 3.2 GB",
         "Disk 44 GB free",
@@ -605,7 +605,7 @@ fn at_72_columns_the_page_keeps_its_headline_and_list() {
     for words in [
         "Memory is running short: 4.5 GB free",
         "The most is held by cargo test in harbor: 6.1 GB",
-        "Else",
+        "Everything else",
         "Disk 44 GB free",
         "cargo test",
     ] {
@@ -709,7 +709,7 @@ fn space_no_number_accounts_for_belongs_to_nobody() {
         assert!(text.contains(words), "{words:?} missing:\n{text}");
     }
     assert!(!text.contains("Nothing heavy"), "{text}");
-    assert!(!text.contains("about "), "{text}");
+    assert!(!text.contains("about 6.9"), "{text}");
 }
 
 #[test]
@@ -1458,7 +1458,12 @@ fn a_machine_row_held_while_it_cannot_be_read_is_not_said_to_have_ended() {
 fn a_machine_list_says_it_may_be_incomplete_and_what_it_could_read() {
     let (_dir, mut spaces) = window(170);
     let mut busy = short();
+    // A part that says so on its own row is not said over the whole list.
     busy.partial = true;
+    spaces.machine_read(busy.clone());
+    let text = screen(&spaces).text();
+    assert!(!text.contains("may be incomplete"), "{text}");
+    busy.gap = true;
     spaces.machine_read(busy);
     let text = screen(&spaces).text();
     assert!(text.contains("may be incomplete"), "{text}");

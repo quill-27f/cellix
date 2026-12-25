@@ -5,7 +5,7 @@
 //! line each two seconds. It runs only while the page is up and ends as its stdin closes.
 
 use super::*;
-use cellix_components::machine::{Busy, busy_of, version_of};
+use cellix_components::machine::{Busy, FORM, busy_of, version_of};
 use cellix_components::machine_page::{self as model, Act, Key as Row, Page as Readings};
 use egui::{Align2, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use std::io::{BufRead, Read as _};
@@ -13,8 +13,6 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-/// The form of the lines this Desktop reads.
-const FORM: u32 = 1;
 /// With no line for this long, the reading is not coming.
 const QUIET: Duration = Duration::from_secs(6);
 /// No line of a reading is near this long.
@@ -178,6 +176,8 @@ fn collect(mut child: Child, grace: Duration) {
 pub(super) struct Monitor {
     readings: Readings,
     reader: Option<Reader>,
+    /// The IDs of the Vitrine machines asked about, for as long as the page is up.
+    ids: crate::away::Ids,
     /// Why there is no reading, until Try Again or the page is opened anew.
     failed: Option<String>,
     /// Whether the pointer was on the list at the last frame, where rows mustn't move.
@@ -320,6 +320,20 @@ impl Desktop {
         }
     }
 
+    /// Brings forward the open workspace on another machine that the page knows by `key`.
+    fn go_to_away(&mut self, key: &str) {
+        let at = self.tabs.iter().position(|tab| {
+            // With no box to be in, nothing is asked of anything.
+            let open = std::iter::once((&tab.entry, "", true));
+            let ids = &mut crate::away::Ids::default();
+            let away = crate::away::away(open, &Busy::default(), ids, crate::away::ask, || ());
+            away.iter().any(|one| one.key == key)
+        });
+        if let Some(at) = at {
+            self.select(at);
+        }
+    }
+
     pub(super) fn machine_page(&mut self, ui: &mut Ui) {
         let keys = ui.input_mut(|input| {
             [egui::Key::ArrowDown, egui::Key::ArrowUp, egui::Key::Enter]
@@ -331,6 +345,20 @@ impl Desktop {
             [_, true, _] => self.monitor.reveal = self.monitor.readings.step(-1),
             [_, _, true] => act = self.monitor.readings.entered(),
             _ => {}
+        }
+        // The workspaces open here that run elsewhere: no reading of this machine has them.
+        if let Some(busy) = self.monitor.readings.busy() {
+            let open = self.tabs.iter().map(|tab| {
+                let machine = self.library.machine_label(&tab.entry);
+                let linked = !tab.disconnected && tab.client.live();
+                (&tab.entry, machine, linked)
+            });
+            let ctx = ui.ctx().clone();
+            let wake = move || ctx.request_repaint();
+            let ids = &mut self.monitor.ids;
+            let away = crate::away::away(open, busy, ids, crate::away::ask, wake);
+            let held = self.monitor.over_list;
+            self.monitor.readings.open_elsewhere(away, held);
         }
         let mut again = false;
         egui::ScrollArea::vertical()
@@ -376,6 +404,7 @@ impl Desktop {
         match act {
             Some(Act::Pick(row)) => self.monitor.readings.press(row),
             Some(Act::GoTo(folder, socket)) => self.go_to_session(&folder, &socket),
+            Some(Act::Open(key)) => self.go_to_away(&key),
             // There is no Stop yet: no job says it can be.
             Some(Act::AskStop(_)) | None => {}
         }
@@ -466,7 +495,7 @@ fn draw(ui: &mut Ui, monitor: &mut Monitor) -> Option<Act> {
     figures(ui, &monitor.readings, &busy, narrow);
     let reveal = monitor.reveal.take();
     // Its line is kept when there's nothing to say, so the rows under it stay where they are.
-    let lacks = model::incomplete(&busy);
+    let lacks = busy.gap;
     let said = if lacks { model::INCOMPLETE } else { " " };
     ui.add(egui::Label::new(egui::RichText::new(said).color(weak)).truncate());
     let list = ui.scope(|ui| list(ui, &monitor.readings, &busy, reveal));
@@ -536,6 +565,10 @@ fn mark(ui: &Ui, center: Pos2, icon: cellix_render::Icon, ink: egui::Color32) {
             line(&[(-6., -4.), (-2., 0.), (-6., 4.)]);
             line(&[(0., 4.), (6., 4.)]);
         }
+        cellix_render::Icon::Globe => {
+            p.circle_stroke(center, 5., stroke);
+            line(&[(-5., 0.), (5., 0.)]);
+        }
         cellix_render::Icon::More => {
             for x in [-4.5, 0., 4.5] {
                 p.circle_filled(at(x, 0.), 1.3, ink);
@@ -561,7 +594,7 @@ fn dashed(ui: &Ui, block: Rect, stroke: Stroke) {
 
 /// The areas side by side, each as wide as its share; gives the row a press on one picks.
 fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Row> {
-    let Some((whole, areas)) = model::areas(page, busy, narrow) else {
+    let Some((whole, areas)) = model::areas(page, busy) else {
         ui.label("Not known yet");
         return None;
     };
@@ -580,12 +613,28 @@ fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Ro
     let raised = fill.lerp_to_gamma(text, 0.08);
     let amber = crate::alerts::approval_colour(ui);
     const GAP: f32 = 2.;
+    let cores = busy.machine.cores;
+    let areas = folded(ui, whole, areas, rect.width(), (page.by_cpu, cores));
     let shares = model::shares(whole, &areas);
     let across = rect.width() - AREA_GAP * areas.len().saturating_sub(1) as f32;
+    // What must be said by name is never narrower than it: the others give the room.
+    let least: Vec<f32> = (areas.iter())
+        .map(|area| {
+            let word = match area.look {
+                model::Look::Else => area.name.split(' ').next().unwrap_or_default(),
+                model::Look::Box => &area.name,
+                model::Look::Workspace if area.key.is_none() => &area.name,
+                _ => return 0.,
+            };
+            (width(ui, word, 13.) + 18.).ceil()
+        })
+        .collect();
+    let wides: Vec<f32> = shares.iter().map(|share| across * *share as f32).collect();
+    let wides = model::widths(&wides, &least);
     let mut at = rect.left();
     let mut pressed = None;
-    for (area, share) in areas.iter().zip(shares) {
-        let wide = (across * share as f32).max(0.);
+    for (area, wide) in areas.iter().zip(wides) {
+        let wide = wide.max(0.);
         let block = Rect::from_min_size(pos2(at, rect.top()), vec2(wide, rect.height()));
         at += wide + AREA_GAP;
         let response = ui.interact(
@@ -617,13 +666,14 @@ fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Ro
         }
         let room = block.shrink(9.);
         // Whole or not at all: where they don't fit, the pointer and the list say them.
-        // "Everything else" has a short word for where the long one doesn't fit.
-        let name = match area.look {
-            model::Look::Else if width(ui, &area.name, 13.) > room.width() => "Else",
-            _ => &area.name,
+        // "Everything else" keeps its name: on two lines where one has no room for it.
+        let long = width(ui, &area.name, 13.) > room.width();
+        let (name, more) = match area.name.split_once(' ') {
+            Some((first, rest)) if long && area.look == model::Look::Else => (first, Some(rest)),
+            _ => (area.name.as_str(), None),
         };
         if width(ui, name, 13.) <= room.width() && width(ui, &area.said, 12.) <= room.width() {
-            let ink = if area.look == model::Look::Workspace {
+            let ink = if matches!(area.look, model::Look::Workspace | model::Look::Box) {
                 text
             } else {
                 weak
@@ -633,8 +683,19 @@ fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Ro
             } else {
                 words(ui, block, room.min, Align2::LEFT_TOP, name, 13., ink);
             }
-            let under = room.min + vec2(0., 20.);
-            words(ui, block, under, Align2::LEFT_TOP, &area.said, 12., weak);
+            let mut down = 20.;
+            if let Some(more) = more {
+                let under = room.min + vec2(0., 18.);
+                words(ui, block, under, Align2::LEFT_TOP, more, 13., ink);
+                down = 38.;
+            }
+            let boxed = format!("{} · Linux box", area.said);
+            let said = match area.look {
+                model::Look::Box if width(ui, &boxed, 12.) <= room.width() => &boxed,
+                _ => &area.said,
+            };
+            let under = room.min + vec2(0., down);
+            words(ui, block, under, Align2::LEFT_TOP, said, 12., weak);
         }
         let total: f64 = area.parts.iter().map(|p| p.value).sum();
         if total <= 0. || wide < 32. {
@@ -645,10 +706,33 @@ fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Ro
             pos2(block.left() + INSET, block.bottom() - INSET - tall),
             block.right_bottom() - vec2(INSET, INSET),
         );
-        let across = foot.width() - GAP * area.parts.len().saturating_sub(1) as f32;
+        // The name, and the size where it's said, with the air inside a piece.
+        let needs = |ui: &Ui, part: &model::Part| {
+            let note = match narrow || part.hot {
+                true => 0.,
+                false => width(ui, &part.note, 12.),
+            };
+            (width(ui, &part.name, 12.).max(note) + 16.).ceil()
+        };
+        let rough = foot.width() - GAP * area.parts.len().saturating_sub(1) as f32;
+        let parts = model::fold(
+            area.parts.to_vec(),
+            |part| part.value,
+            |part| rough * (part.value / area.value) as f32 >= needs(ui, part),
+            |small| model::more_parts(small, page.by_cpu, cores),
+        );
+        let across = foot.width() - GAP * parts.len().saturating_sub(1) as f32;
+        let wides: Vec<f32> = (parts.iter())
+            .map(|part| across * (part.value / area.value) as f32)
+            .collect();
+        let least: Vec<f32> = parts.iter().map(|part| needs(ui, part)).collect();
+        // An area with no room for the names of its pieces shows none: the list has them.
+        if least.iter().sum::<f32>() > wides.iter().sum::<f32>() {
+            continue;
+        }
         let mut x = foot.left();
-        for part in &area.parts {
-            let wide = (across * (part.value / area.value) as f32).max(0.);
+        for (part, wide) in parts.iter().zip(model::widths(&wides, &least)) {
+            let wide = wide.max(0.);
             let piece = Rect::from_min_size(pos2(x, foot.top()), vec2(wide, foot.height()));
             x += wide + GAP;
             let back = if part.hot {
@@ -673,6 +757,38 @@ fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Ro
         }
     }
     pressed
+}
+
+/// The workspaces' and boxes' areas, the largest first, with those too narrow to say their
+/// name and size in one; what isn't one of them stays as it is, after them.
+fn folded(
+    ui: &Ui,
+    whole: f64,
+    areas: Vec<model::Area>,
+    total: f32,
+    (by_cpu, cores): (bool, u32),
+) -> Vec<model::Area> {
+    let shares = model::shares(whole, &areas);
+    let across = total - AREA_GAP * areas.len().saturating_sub(1) as f32;
+    // Each area that isn't free has the same width for the same size.
+    let each = (areas.iter().zip(&shares))
+        .find(|(area, _)| area.look != model::Look::Free && area.value > 0.0)
+        .map_or(0.0, |(area, share)| share / area.value);
+    let held = |area: &model::Area| matches!(area.look, model::Look::Workspace | model::Look::Box);
+    let (held, rest): (Vec<_>, Vec<_>) = areas.into_iter().partition(held);
+    let fits = |area: &model::Area| {
+        let room = across * (area.value * each) as f32 - 18.;
+        area.look == model::Look::Box
+            || width(ui, &area.name, 13.) <= room && width(ui, &area.said, 12.) <= room
+    };
+    let mut areas = model::fold(
+        held,
+        |area| area.value,
+        fits,
+        |small| model::more_areas(small, by_cpu, cores),
+    );
+    areas.extend(rest);
+    areas
 }
 
 /// The machine's totals, with the last ten minutes of CPU and memory as small bars.
@@ -777,13 +893,24 @@ fn list(ui: &mut Ui, page: &Readings, busy: &Busy, reveal: Option<usize>) -> Opt
         words(ui, head, at, Align2::RIGHT_CENTER, name, 12., weak);
     }
     let mut act = None;
+    let mut outside = false;
     for (n, line) in page.lines().iter().enumerate() {
+        let away = matches!(line.key, Row::Away(_));
+        // Those that are on other machines and in no box here, under a heading of their own.
+        if away && line.depth == 0 && !outside {
+            outside = true;
+            let size = vec2(ui.available_width(), ROW + 8.);
+            let (head, _) = ui.allocate_exact_size(size, Sense::hover());
+            let at = head.left_bottom() - vec2(0., ROW / 2.);
+            let said = "On other machines";
+            words(ui, head, at, Align2::LEFT_CENTER, said, 12., weak);
+        }
         let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
         // By what it shows, not where: a row come to this place is another.
         let id = egui::Id::unique(("monitor-row", format!("{:?}", line.key)));
         let response = ui.interact(row, id, Sense::click());
         // Desktop stops nothing, and a job says why, or where to, under the pointer.
-        let response = match &line.why {
+        let response = match line.why.as_ref().filter(|_| !away) {
             Some(why) => response.on_hover_text(why),
             None => response,
         };
@@ -802,7 +929,11 @@ fn list(ui: &mut Ui, page: &Readings, busy: &Busy, reveal: Option<usize>) -> Opt
         }
         let middle = row.center().y;
         let x = row.left() + f32::from(line.depth) * 24.;
-        if matches!(line.key, Row::Place(_)) {
+        let chevron = matches!(
+            line.icon.0,
+            cellix_render::Icon::ChevronDown | cellix_render::Icon::ChevronRight
+        );
+        if chevron {
             let open = line.icon.0 == cellix_render::Icon::ChevronDown;
             let at = pos2(x + 5., middle);
             let points = if open {
@@ -826,11 +957,12 @@ fn list(ui: &mut Ui, page: &Readings, busy: &Busy, reveal: Option<usize>) -> Opt
         // Its button stands after the figures; a path that lost bytes names nothing to open.
         let go = line.act.clone().filter(|act| match act {
             Act::GoTo(folder, socket) => whole(folder).is_some() && whole(socket).is_some(),
+            Act::Open(_) => true,
             _ => false,
         });
         let name_end = Rect::from_min_max(row.min, pos2(memory_right - memory_wide, row.max.y));
         let at = pos2(x + 20., middle);
-        if matches!(line.key, Row::Place(_)) {
+        if matches!(line.key, Row::Place(_) | Row::Box(_)) {
             let top = at - vec2(0., 8.);
             self::name(ui, name_end, top, &line.name, 13., ink);
         } else {
@@ -870,6 +1002,16 @@ fn list(ui: &mut Ui, page: &Readings, busy: &Busy, reveal: Option<usize>) -> Opt
                 act = Some(go);
             }
         }
+        // Why it has no number stands under it, in view: there is nothing else to read of it.
+        if let Some(why) = line.why.as_ref().filter(|_| away) {
+            let size = vec2(ui.available_width(), ROW - 6.);
+            let (under, _) = ui.allocate_exact_size(size, Sense::hover());
+            let at = pos2(
+                under.left() + f32::from(line.depth) * 24. + 20.,
+                under.center().y,
+            );
+            words(ui, under, at, Align2::LEFT_CENTER, why, 12., weak);
+        }
     }
     act
 }
@@ -905,7 +1047,7 @@ mod tests {
         unsafe { libc::kill(pid, 0) != 0 }
     }
 
-    const HELLO: &str = r#"echo '{"cellix_machine":1}'"#;
+    const HELLO: &str = r#"echo '{"cellix_machine":2}'"#;
 
     #[test]
     fn desktop_says_why_the_machine_cant_be_read() {

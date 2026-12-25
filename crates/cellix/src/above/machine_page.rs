@@ -25,6 +25,8 @@ impl From<Act> for Hit {
             Act::Pick(key) => Hit::Machine(key),
             Act::GoTo(folder, socket) => Hit::GoTo(folder, socket),
             Act::AskStop(id) => Hit::AskStop(id),
+            // The terminal's page is given no workspace on another machine.
+            Act::Open(key) => Hit::Machine(Key::Away(key)),
         }
     }
 }
@@ -92,16 +94,16 @@ pub(super) fn draw(ink: &mut Ink, (x, right): (u16, u16), page: &Page, here: &st
     }
     r += 2;
     // The chart's rows are kept whether it can be drawn or not, so the list under it stays.
-    if let Some((whole, areas)) = areas(page, busy, narrow) {
-        let shown = (page.picked.as_ref(), page.by_cpu);
-        picture(ink, (x, r, right), (whole, &areas), narrow, shown);
+    if let Some((whole, areas)) = areas(page, busy) {
+        let shown = (page.picked.as_ref(), page.by_cpu, busy.machine.cores);
+        picture(ink, (x, r, right), (whole, areas), narrow, shown);
     } else {
         ink.words((x, r), "Not known yet", (quiet, false, 100), right);
     }
     r += chart_rows(narrow) + 1;
     r = figures(ink, (x, r, right), page, busy, narrow);
     // In the air over the list, which starts on the same row whether this is said or not.
-    if model::incomplete(busy) {
+    if busy.gap {
         ink.words((x, r), model::INCOMPLETE, (quiet, false, NOTE), right);
     }
     r += 1;
@@ -159,23 +161,41 @@ fn chart_rows(narrow: bool) -> u16 {
 fn picture(
     ink: &mut Ink,
     (x, r, right): (u16, u16, u16),
-    (whole, areas): (f64, &[Area]),
+    (whole, areas): (f64, Vec<Area>),
     narrow: bool,
-    (picked, by_cpu): (Option<&Key>, bool),
+    (picked, by_cpu, cores): (Option<&Key>, bool, u32),
 ) {
     let theme = ink.theme;
     let cells = ink.measure.in_cells();
     let rows = chart_rows(narrow);
     // 8 px of air between one area's edge and the next.
     let gap = if cells { 1.0 } else { 0.6 };
-    let shares = model::shares(whole, areas);
-    let across = f32::from(right - x) - gap * (areas.len().saturating_sub(1)) as f32;
+    let measure = ink.measure;
+    let inset = if cells { 0.0 } else { 1.1 };
+    let total = f32::from(right - x);
+    let areas = folded(ink, whole, areas, (total, gap, inset), (by_cpu, cores));
+    let shares = model::shares(whole, &areas);
+    let across = total - gap * (areas.len().saturating_sub(1)) as f32;
+    // What must be said by name is never narrower than it: the others give the room.
+    let least: Vec<f32> = (areas.iter())
+        .map(|area| {
+            let word = match area.look {
+                Look::Else => area.name.split(' ').next().unwrap_or_default(),
+                Look::Box => &area.name,
+                _ if area.key.is_none() && area.look == Look::Workspace => &area.name,
+                _ => return 0.0,
+            };
+            (measure.width(word, font(100, true)) + inset * 2.0).ceil()
+        })
+        .collect();
+    let wides: Vec<f32> = shares.iter().map(|share| across * *share as f32).collect();
+    let wides = model::widths(&wides, &least);
     let mut at = f32::from(x);
     let quiet = theme.secondary_words();
     let ground = theme.text.bg;
     let mut under: Option<(f32, String)> = None;
-    for (area, share) in areas.iter().zip(shares) {
-        let wide = (across * share as f32).max(0.0);
+    for (area, wide) in areas.iter().zip(wides) {
+        let wide = wide.max(0.0);
         let (first, last) = (at.round() as u16, (at + wide).round() as u16);
         let on = match &area.key {
             Some(key) => ink.spot(
@@ -194,7 +214,7 @@ fn picture(
         };
         let fill = match area.look {
             Look::Workspace => Some(theme.quiet_button(ground)),
-            Look::Else | Look::Free | Look::Unknown => None,
+            Look::Box | Look::Else | Look::Free | Look::Unknown => None,
         };
         let chosen = area.key.is_some() && area.key.as_ref() == picked;
         if let Some(key) = &area.key {
@@ -227,12 +247,12 @@ fn picture(
         }
         // The name and size stand in it where the name fits whole; where it doesn't, they're
         // said under the pointer, and the list names it.
-        let inset = if cells { 0.0 } else { 1.1 };
         let room = wide - inset * 2.0;
-        // "Everything else" has a short word for where the long one doesn't fit.
-        let name = match area.look {
-            Look::Else if ink.measure.width(&area.name, font(100, true)) > room => "Else",
-            _ => &area.name,
+        // "Everything else" keeps its name: on two rows where one has no room for it.
+        let long = ink.measure.width(&area.name, font(100, true)) > room;
+        let (name, more) = match area.name.split_once(' ') {
+            Some((first, rest)) if long && area.look == Look::Else => (first, Some(rest)),
+            _ => (area.name.as_str(), None),
         };
         let named = ink.measure.width(name, font(100, true)) <= room
             && ink.measure.width(&area.said, font(NOTE, false)) <= room;
@@ -244,11 +264,21 @@ fn picture(
         let cell = start.ceil() as u16;
         if named {
             let color = match area.look {
-                Look::Workspace => theme.text.fg,
+                Look::Workspace | Look::Box => theme.text.fg,
                 _ => quiet,
             };
             ink.words_at((start, cell, r), name, (color, true, 100), last);
-            ink.words_at((start, cell, r + 1), &area.said, (quiet, false, NOTE), last);
+            let mut under = r + 1;
+            if let Some(more) = more {
+                ink.words_at((start, cell, under), more, (color, true, 100), last);
+                under += 1;
+            }
+            let boxed = format!("{} · Linux box", area.said);
+            let said = match area.look {
+                Look::Box if ink.measure.width(&boxed, font(NOTE, false)) <= room => &boxed,
+                _ => &area.said,
+            };
+            ink.words_at((start, cell, under), said, (quiet, false, NOTE), last);
         } else {
             if on {
                 under = Some((at, format!("{} · {}", area.name, area.said)));
@@ -263,7 +293,14 @@ fn picture(
             let words = format!("Not known, {}: no reading accounts for it", area.said);
             under = Some((at, words));
         }
-        parts_of(ink, (at, wide), (r + 2, rows - 2), area, narrow);
+        parts_of(
+            ink,
+            (at, wide),
+            (r + 2, rows - 2),
+            area,
+            narrow,
+            (by_cpu, cores),
+        );
         ink.ground = back;
         if area.look == Look::Else && on && by_cpu {
             let words = "Everything else, and programs that ran only a moment";
@@ -284,6 +321,40 @@ fn picture(
     }
 }
 
+/// The workspaces' and boxes' areas, the largest first, with those too narrow to say their
+/// name and size in one; what isn't one of them stays as it is, after them.
+fn folded(
+    ink: &Ink,
+    whole: f64,
+    areas: Vec<Area>,
+    (total, gap, inset): (f32, f32, f32),
+    (by_cpu, cores): (bool, u32),
+) -> Vec<Area> {
+    let shares = model::shares(whole, &areas);
+    let across = total - gap * (areas.len().saturating_sub(1)) as f32;
+    // Each area that isn't free has the same width for the same size.
+    let each = (areas.iter().zip(&shares))
+        .find(|(area, _)| area.look != Look::Free && area.value > 0.0)
+        .map_or(0.0, |(area, share)| share / area.value);
+    let held = |area: &Area| matches!(area.look, Look::Workspace | Look::Box);
+    let (held, rest): (Vec<Area>, Vec<Area>) = areas.into_iter().partition(held);
+    let measure = ink.measure;
+    let fits = |area: &Area| {
+        let room = across * (area.value * each) as f32 - inset * 2.0;
+        area.look == Look::Box
+            || measure.width(&area.name, font(100, true)) <= room
+                && measure.width(&area.said, font(NOTE, false)) <= room
+    };
+    let mut areas = model::fold(
+        held,
+        |area| area.value,
+        fits,
+        |small| model::more_areas(small, by_cpu, cores),
+    );
+    areas.extend(rest);
+    areas
+}
+
 /// The parts of a workspace's area, along its foot.
 fn parts_of(
     ink: &mut Ink,
@@ -291,6 +362,7 @@ fn parts_of(
     (r, rows): (u16, u16),
     area: &Area,
     narrow: bool,
+    (by_cpu, cores): (bool, u32),
 ) {
     let theme = ink.theme;
     let quiet = theme.secondary_words();
@@ -299,11 +371,37 @@ fn parts_of(
         return;
     }
     let gap = if cells { 1.0 } else { 0.25 };
-    let across = wide - gap * (area.parts.len() + 1) as f32;
+    let inset = if cells { 0.0 } else { 1.0 };
+    let measure = ink.measure;
+    let needs = |part: &model::Part| {
+        let name = measure.width(&part.name, font(NOTE, false));
+        let note = match narrow || part.hot {
+            true => 0.0,
+            false => measure.width(&part.note, font(NOTE, false)),
+        };
+        name.max(note) + inset * 2.0
+    };
+    let parts: Vec<model::Part> = area.parts.to_vec();
+    let rough = wide - gap * (parts.len() + 1) as f32;
+    let parts = model::fold(
+        parts,
+        |part| part.value,
+        |part| rough * (part.value / area.value) as f32 >= needs(part),
+        |small| model::more_parts(small, by_cpu, cores),
+    );
+    let across = wide - gap * (parts.len() + 1) as f32;
+    let wides: Vec<f32> = (parts.iter())
+        .map(|part| across * (part.value / area.value) as f32)
+        .collect();
+    let least: Vec<f32> = parts.iter().map(|part| needs(part).ceil()).collect();
+    // An area with no room for the names of its pieces shows none: the list has them.
+    if least.iter().sum::<f32>() > wides.iter().sum::<f32>() {
+        return;
+    }
     let mut at = at + gap;
     let plain = theme.quiet_button(theme.quiet_button(theme.text.bg));
-    for part in &area.parts {
-        let wide = (across * (part.value / area.value) as f32).max(0.0);
+    for (part, wide) in parts.iter().zip(model::widths(&wides, &least)) {
+        let wide = wide.max(0.0);
         let fill = match part.hot {
             true => mix(theme.text.bg, theme.attention, 0.24),
             false => plain,
@@ -316,7 +414,6 @@ fn parts_of(
             let to = f32::from(r + rows) - 0.15;
             ink.panel((at, wide), (f32::from(r), to), (14, Some(fill), border));
         }
-        let inset = if cells { 0.0 } else { 1.0 };
         let room = wide - inset * 2.0;
         let start = at + inset;
         let cell = start.ceil() as u16;
@@ -646,7 +743,7 @@ fn list(
                 grid.glyph(f32::from(at), y, line.icon.0, quiet, line.icon.1, style);
             }
         }
-        let strong = line.depth == 0 && line.key != Key::Elsewhere;
+        let strong = line.depth == 0 && !matches!(line.key, Key::Elsewhere | Key::Unplaced);
         let color = match line.key {
             _ if line.ended || line.unsure => quiet,
             Key::Own(_) | Key::Folder(_) | Key::Unknown(..) | Key::Elsewhere => quiet,
@@ -681,7 +778,7 @@ fn list(
         let shown = !narrow
             || line.ended
             || line.unsure
-            || matches!(line.key, Key::Job(_))
+            || matches!(line.key, Key::Job(_) | Key::Box(_))
             || (!line.part && line.load.in_memory().is_some());
         let note = note.filter(|_| shown);
         let mut after = after;
