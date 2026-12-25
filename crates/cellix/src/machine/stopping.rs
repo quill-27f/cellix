@@ -190,29 +190,54 @@ impl From<Nothing> for Came {
     }
 }
 
+/// The verdict on a job of which all has ended.
+const ENDED: &str = "Ended";
+
 impl Came {
-    /// What's said of it, of the job called `words`. `containers` is whether docker or podman was
-    /// in it.
-    pub fn says(&self, words: &str, containers: bool) -> String {
-        let nothing = |why: &str| format!("Nothing was sent to {words}: {why}");
+    /// The word or two it comes down to. It's said first, as a narrow row cuts the end.
+    fn verdict(&self) -> &'static str {
+        match self {
+            Self::Nothing(_) => "Not sent",
+            Self::Unsure => "Not known",
+            Self::Asked { after, .. } if after.runs > 0 => "Still runs",
+            Self::Asked { after, .. } if after.unknown > 0 => "Not known",
+            Self::Asked { skipped: 1.., .. } => "Not all asked",
+            Self::Asked { .. } => ENDED,
+        }
+    }
+
+    /// Whether all of it ended, as far as Cellix can tell: nothing is left for the person to know.
+    pub fn plain(&self, containers: bool) -> bool {
+        self.verdict() == ENDED && !containers
+    }
+
+    /// Whether the job is as it was before: nothing went to it.
+    pub fn left_it(&self) -> bool {
+        matches!(self, Self::Nothing(why) if *why != Nothing::Ended)
+    }
+
+    /// What it came to, of the job called `words` in the workspace `at`.
+    pub fn title(&self, words: &str, at: &str) -> String {
+        format!("{}: {words}, {at}", self.verdict())
+    }
+
+    /// What was seen of it, and no more. `containers` is whether docker or podman was in it.
+    pub fn detail(&self, containers: bool) -> String {
         let said = match self {
-            Self::Nothing(Nothing::Ended) => {
-                return format!(
-                    "{words} had already ended, so nothing was sent. What it started may still run."
-                );
+            Self::Nothing(why) => {
+                return match why {
+                    Nothing::Ended => {
+                        "It had already ended, so nothing was sent. What it started may still run."
+                    }
+                    Nothing::Changed => "It runs something else now. Press Stop again.",
+                    Nothing::Refused => "It can't be told for sure what would end.",
+                    Nothing::Late => "This machine couldn't be read in time.",
+                    Nothing::Busy => "Another stop is under way.",
+                }
+                .to_string();
             }
-            Self::Nothing(Nothing::Changed) => {
-                return nothing("it runs something else now. Press Stop again.");
-            }
-            Self::Nothing(Nothing::Refused) => {
-                return nothing("it can't be told for sure what would end.");
-            }
-            Self::Nothing(Nothing::Late) => {
-                return nothing("this machine couldn't be read in time.");
-            }
-            Self::Nothing(Nothing::Busy) => return nothing("another stop is under way."),
             Self::Unsure => {
-                format!("{words} may have been asked to stop. What came of it can't be told.")
+                "It may have been asked to stop. What came of it can't be told.".to_string()
             }
             Self::Asked {
                 asked,
@@ -221,8 +246,8 @@ impl Came {
             } => {
                 let mut said = if after.ended == *asked {
                     match asked {
-                        1 => format!("{words}: the process asked has ended."),
-                        many => format!("{words}: the {many} processes asked have ended."),
+                        1 => "The process asked has ended.".to_string(),
+                        many => format!("The {many} processes asked have ended."),
                     }
                 } else {
                     let mut parts = Vec::new();
@@ -236,7 +261,7 @@ impl Came {
                     if after.unknown > 0 {
                         parts.push(format!("{} can't be told", after.unknown));
                     }
-                    format!("{words}: {asked} asked to end, {}.", parts.join(", "))
+                    format!("{asked} asked to end: {}.", parts.join(", "))
                 };
                 match skipped {
                     0 => {}
@@ -272,7 +297,7 @@ mod tests {
         }
     }
 
-    const ENDED: After = After {
+    const ALL_ENDED: After = After {
         ended: 2,
         runs: 0,
         unknown: 0,
@@ -309,7 +334,7 @@ mod tests {
             let _ = tell.send(may);
             if may { Ok(sent(0)) } else { Err(Nothing::Late) }
         };
-        (Stopping::begin(given, send, |_| ENDED), go, could)
+        (Stopping::begin(given, send, |_| ALL_ENDED), go, could)
     }
 
     #[test]
@@ -321,11 +346,11 @@ mod tests {
         };
         let mut stopping = Stopping::begin(given, send, |asked| {
             assert_eq!(asked.len(), 2);
-            ENDED
+            ALL_ENDED
         });
         let came = Came::Asked {
             asked: 2,
-            after: ENDED,
+            after: ALL_ENDED,
             skipped: 1,
         };
         assert_eq!(wait_for(&mut stopping, given), came);
@@ -365,7 +390,7 @@ mod tests {
             let _ = hold.recv();
             Ok(sent(0))
         };
-        let mut stopping = Stopping::begin(given, send, |_| ENDED);
+        let mut stopping = Stopping::begin(given, send, |_| ALL_ENDED);
         claimed.recv().unwrap();
         assert_eq!(stopping.poll(later(given, 6)), None);
         assert_eq!(stopping.poll(later(given, 20)), Some(Came::Unsure));
@@ -380,7 +405,7 @@ mod tests {
                 assert!(!claims || order.claim(given));
                 std::panic::resume_unwind(Box::new(()));
             };
-            let mut stopping = Stopping::begin(given, send, |_| ENDED);
+            let mut stopping = Stopping::begin(given, send, |_| ALL_ENDED);
             assert_eq!(wait_for(&mut stopping, given), came);
         }
     }
@@ -395,7 +420,7 @@ mod tests {
             Ok(sent(0))
         };
         let begin = |send: Box<dyn FnOnce(&Order) -> Result<Sent, Nothing> + Send>| {
-            one.begin(given, send, |_| ENDED)
+            one.begin(given, send, |_| ALL_ENDED)
         };
         // The first hangs before anything was sent: a second isn't begun beside it.
         let (go, wait) = channel::<()>();
@@ -440,30 +465,46 @@ mod tests {
             after,
             skipped,
         };
-        let some = After {
-            ended: 0,
-            runs: 1,
-            unknown: 1,
+        let some = |ended, runs, unknown| After {
+            ended,
+            runs,
+            unknown,
         };
-        for (came, said) in [
-            (asked(ENDED, 0), "make: the 2 processes asked have ended."),
+        for (came, verdict, detail) in [
             (
-                asked(ENDED, 1),
-                "make: the 2 processes asked have ended. 1 wasn't asked, as it had changed or \
-                 couldn't be.",
+                asked(ALL_ENDED, 0),
+                "Ended",
+                "The 2 processes asked have ended.",
             ),
             (
-                asked(some, 0),
-                "make: 2 asked to end, 1 still runs, 1 can't be told.",
+                asked(ALL_ENDED, 1),
+                "Not all asked",
+                "The 2 processes asked have ended. 1 wasn't asked, as it had changed or couldn't \
+                 be.",
+            ),
+            (
+                asked(some(0, 1, 1), 0),
+                "Still runs",
+                "2 asked to end: 1 still runs, 1 can't be told.",
+            ),
+            (
+                asked(some(1, 0, 1), 0),
+                "Not known",
+                "2 asked to end: 1 ended, 1 can't be told.",
             ),
             (
                 Came::Unsure,
-                "make may have been asked to stop. What came of it can't be told.",
+                "Not known",
+                "It may have been asked to stop. What came of it can't be told.",
             ),
         ] {
-            assert_eq!(came.says("make", false), said);
-            let containers = format!("{said} A container it started can still run.");
-            assert_eq!(came.says("make", true), containers);
+            let title = format!("{verdict}: make, harbor");
+            assert_eq!(came.title("make", "harbor"), title);
+            assert_eq!(came.detail(false), detail);
+            let containers = format!("{detail} A container it started can still run.");
+            assert_eq!(came.detail(true), containers);
+            assert_eq!(came.plain(false), verdict == "Ended");
+            assert!(!came.plain(true) && !came.left_it());
         }
         for why in [
             Nothing::Ended,
@@ -472,9 +513,11 @@ mod tests {
             Nothing::Late,
             Nothing::Busy,
         ] {
-            let said = Came::Nothing(why).says("make", true);
-            assert!(said.to_lowercase().contains("nothing was sent"), "{said}");
-            assert!(!said.contains("container"), "{said}");
+            let came = Came::Nothing(why);
+            assert_eq!(came.title("make", "harbor"), "Not sent: make, harbor");
+            assert!(!came.detail(true).contains("container"));
+            assert!(!came.plain(false));
+            assert_eq!(came.left_it(), why != Nothing::Ended);
         }
     }
 }

@@ -203,10 +203,9 @@ pub struct Workspaces {
     /// The stops that are under way, till it's said what came of each: only one can still send,
     /// and the one before it may be looking at how those it asked are.
     stoppings: Vec<(crate::machine::Stopping, Stopped)>,
-    /// What's to be said of them, oldest first: each till it has been on the screen.
-    outcomes: std::collections::VecDeque<Outcome>,
-    /// Whether the last draw had the oldest of those on it.
-    outcome_drawn: std::cell::Cell<bool>,
+    /// What came of those of which not all is known to have ended, for Notifications: each till the
+    /// person dismisses it, or another stop of the same job says more.
+    stop_notes: Vec<Listed>,
     /// Run right before a workspace that goes keeps what it must, which can take long.
     #[cfg(test)]
     at_finish: Option<Box<dyn FnMut()>>,
@@ -326,24 +325,12 @@ pub struct Presented {
     pub(crate) workspace: Option<(usize, u64)>,
 }
 
-/// What came of a stop, in words, and whether the person could read them.
-struct Outcome {
-    words: String,
-    /// When it was last put on the status row.
-    said: Option<Instant>,
-    /// When a frame with it was on the screen.
-    shown: Option<Instant>,
-}
-
-/// How long one outcome stands before the next takes its place.
-const OUTCOME_STANDS: std::time::Duration = std::time::Duration::from_secs(4);
-/// How long one that something else covers waits before it's put there again.
-const OUTCOME_AGAIN: std::time::Duration = std::time::Duration::from_secs(1);
-
 /// What the question said of a job that's being stopped, for the words on what came of it.
 struct Stopped {
-    /// The job and its workspace, as two can run the same.
     words: String,
+    folder: PathBuf,
+    /// Names the job among the notes, whatever came of it.
+    key: String,
     /// Whether docker or podman is in it, whose containers aren't processes of the job.
     containers: bool,
 }
@@ -351,18 +338,18 @@ struct Stopped {
 impl Stopped {
     fn of(asked: &crate::above::machine_page::Asked) -> Self {
         let runs = |name: &String| ["docker", "podman"].contains(&name.as_str());
+        let (begins, id) = (cellix_wire::InboxItem::STOP, asked.id);
         Self {
-            words: format!(
-                "{} in {}",
-                asked.words,
-                cellix_components::machine_page::name_of(&asked.folder)
+            words: asked.words.clone(),
+            folder: asked.folder.clone(),
+            key: format!(
+                "{begins}{}:{}:{}",
+                id.pid,
+                id.started,
+                asked.socket.display()
             ),
             containers: asked.ends.names.iter().any(runs),
         }
-    }
-
-    fn says(&self, came: &crate::machine::Came) -> String {
-        came.says(&self.words, self.containers)
     }
 }
 
@@ -393,8 +380,7 @@ impl Workspaces {
             machine,
             job_stop: None,
             stoppings: Vec::new(),
-            outcomes: Default::default(),
-            outcome_drawn: std::cell::Cell::new(false),
+            stop_notes: Vec::new(),
             #[cfg(test)]
             at_finish: None,
             watch: None,
@@ -657,11 +643,6 @@ impl Workspaces {
     /// it, whose frames show nothing till it's put away and the workspace written again
     /// (Codex's final recheck, 4); a local one's draw then has nothing of it, and is shown so.
     pub fn presented_frame(&mut self) -> Presented {
-        if self.outcome_drawn.take()
-            && let Some(first) = self.outcomes.front_mut()
-        {
-            first.shown.get_or_insert_with(Instant::now);
-        }
         self.present_answer_buttons();
         // What can't be seen can't be from now; what can is only once every key that was
         // waiting has been taken. A press on the workspace shown before was taken by the one
@@ -1110,7 +1091,7 @@ impl Workspaces {
     /// a notification waits for its gap: the loop looks as often as it did while one is.
     pub fn soon(&self) -> bool {
         // Its five and twenty seconds are the window's to keep: nothing else wakes it then.
-        if !self.stoppings.is_empty() || !self.outcomes.is_empty() {
+        if !self.stoppings.is_empty() {
             return true;
         }
         self.notifier.waiting() || self.list.iter().any(|w| w.space.soon())
@@ -1311,6 +1292,11 @@ impl Workspaces {
             Some(WorkspaceRequest::Previous) => {
                 let count = self.list.len();
                 self.switch((self.active + count - 1) % count);
+            }
+            Some(WorkspaceRequest::Attend(_, key))
+                if key.starts_with(cellix_wire::InboxItem::STOP) =>
+            {
+                self.show_tab(Tab::Machine);
             }
             Some(WorkspaceRequest::Attend(root, key)) => {
                 if let Some(index) = self.find(&root) {
@@ -1880,7 +1866,6 @@ impl Workspaces {
     }
     pub fn draw(&self, grid: &mut Grid) {
         self.draw_terminal(grid);
-        self.outcome_drawn.set(self.outcome_on(grid));
         // Keep local and server-backed terminal windows on the same grid.
         grid.clear_regions();
     }
@@ -3027,69 +3012,64 @@ impl Workspaces {
         };
         match watch.stop(crate::machine::Wanted { socket, id, offer }) {
             Ok(stopping) => self.stoppings.push((stopping, of)),
-            Err(why) => self.tell_outcome(of.says(&why.into())),
+            Err(why) => self.tell_came(&[(of, why.into())]),
         }
     }
 
     /// Says what came of the stops under way, by `now`, whichever page is up. It waits for none.
     fn poll_stops(&mut self, now: crate::machine::Moment) -> bool {
-        let mut said = Vec::new();
-        self.stoppings.retain_mut(|(stopping, of)| {
-            let came = stopping.poll(now);
-            said.extend(came.as_ref().map(|came| of.says(came)));
-            came.is_none()
-        });
-        let mut changed = !said.is_empty();
-        for words in said {
-            self.tell_outcome(words);
-        }
-        changed |= self.say_outcomes(now.steady);
-        changed
-    }
-
-    /// Has `words` said on the status row: at once, or after those that wait there already.
-    fn tell_outcome(&mut self, words: String) {
-        self.outcomes.push_back(Outcome {
-            words,
-            said: None,
-            shown: None,
-        });
-        self.say_outcomes(Instant::now());
-    }
-
-    /// Puts the oldest outcome on the status row, which has room for one. It's put there again
-    /// where something else took the row before a frame had it, and the next has to wait till it
-    /// has stood its time.
-    fn say_outcomes(&mut self, now: Instant) -> bool {
-        let since = |at: Instant| now.saturating_duration_since(at);
-        if let Some(first) = self.outcomes.front()
-            && let Some(shown) = first.shown
-        {
-            if since(shown) < OUTCOME_STANDS {
-                return false;
+        let mut over = Vec::new();
+        for (mut stopping, of) in std::mem::take(&mut self.stoppings) {
+            match stopping.poll(now) {
+                Some(came) => over.push((of, came)),
+                None => self.stoppings.push((stopping, of)),
             }
-            self.outcomes.pop_front();
         }
-        let Some(first) = self.outcomes.front_mut() else {
-            return false;
-        };
-        if first.said.is_some_and(|said| since(said) < OUTCOME_AGAIN) {
-            return false;
-        }
-        first.said = Some(now);
-        let words = first.words.clone();
-        self.space().say(words);
-        true
+        self.tell_came(&over);
+        !over.is_empty()
     }
 
-    /// Whether `grid` has the oldest outcome on its foot. A narrow one cuts its end.
-    fn outcome_on(&self, grid: &Grid) -> bool {
-        let Some(first) = self.outcomes.front().filter(|first| first.said.is_some()) else {
-            return false;
-        };
-        let begins: String = first.words.chars().take(12).collect();
-        let height = self.size.1;
-        (height.saturating_sub(2)..height).any(|y| grid.row_text(y).contains(&begins))
+    /// Tells what came of stops. Where not all of a job is known to have ended, that stays in
+    /// Notifications; the status row says one in passing, and rather one of those.
+    fn tell_came(&mut self, over: &[(Stopped, crate::machine::Came)]) {
+        let mut said = None;
+        for (of, came) in over {
+            let place = cellix_components::machine_page::name_of(&of.folder);
+            let title = came.title(&of.words, &place);
+            let detail = came.detail(of.containers);
+            let plain = came.plain(of.containers);
+            if !plain || said.as_ref().is_none_or(|(_, plain)| *plain) {
+                said = Some((format!("{title}. {detail}"), plain));
+            }
+            let noted = |note: &Listed| note.item.key == of.key;
+            // One that left the job as it was takes nothing back of what's said of it.
+            if came.left_it() && self.stop_notes.iter().any(noted) {
+                continue;
+            }
+            self.stop_notes.retain(|note| !noted(note));
+            if plain {
+                continue;
+            }
+            self.stop_notes.push(Listed {
+                root: of.folder.clone(),
+                place,
+                here: false,
+                answerable: false,
+                asked: Default::default(),
+                item: crate::inbox::Waiting {
+                    kind: crate::inbox::Kind::Finished,
+                    key: of.key.clone(),
+                    title,
+                    detail,
+                    since: Instant::now(),
+                    target: crate::inbox::Target::Session(String::new()),
+                    occurrence: crate::inbox::occurrence(),
+                },
+            });
+        }
+        if let Some((words, _)) = said {
+            self.space().say(words);
+        }
     }
 
     /// Takes back every stop nothing was sent of yet, and begins no more: the window is going for
@@ -3226,6 +3206,11 @@ impl Workspaces {
         if let Some(front) = self.list.get(self.active) {
             rows.extend(front.space.compass().listed(front.space.root()));
         }
+        let front = self.list.get(self.active).map(|w| w.space.root());
+        rows.extend(self.stop_notes.iter().map(|note| Listed {
+            here: front == Some(note.root.as_path()),
+            ..note.clone()
+        }));
         crate::inbox::sorted(rows)
     }
 
@@ -3643,12 +3628,8 @@ impl Workspaces {
                             self.begin_stop(of);
                         }
                     }
-                    Some(Err(Refused::Ended)) => {
-                        self.tell_outcome(crate::above::JOB_ENDED.to_string())
-                    }
-                    Some(Err(Refused::Changed)) => {
-                        self.tell_outcome(crate::above::JOB_CHANGED.to_string())
-                    }
+                    Some(Err(Refused::Ended)) => self.space().say(crate::above::JOB_ENDED),
+                    Some(Err(Refused::Changed)) => self.space().say(crate::above::JOB_CHANGED),
                     None => {}
                 }
             }
@@ -3745,6 +3726,10 @@ impl Workspaces {
                     self.layer_compass(open);
                     return;
                 }
+                if row.item.key.starts_with(cellix_wire::InboxItem::STOP) {
+                    self.show_tab(Tab::Machine);
+                    return;
+                }
                 if let Some(at) = self.find(&row.root) {
                     self.layer = None;
                     self.switch(at);
@@ -3757,6 +3742,10 @@ impl Workspaces {
                 let Some(row) = self.row_named(&named) else {
                     return;
                 };
+                if row.item.key.starts_with(cellix_wire::InboxItem::STOP) {
+                    self.stop_notes.retain(|note| note.item.key != row.item.key);
+                    return;
+                }
                 if let Some(at) = self.find(&row.root)
                     && !self.list[at].space.dismiss(&row.item.key, named.occurrence)
                 {

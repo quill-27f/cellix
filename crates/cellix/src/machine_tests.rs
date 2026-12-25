@@ -1723,8 +1723,11 @@ fn a_stop_goes_by_the_question_shown_and_one_at_a_time() {
         }
         machine_opens(&mut spaces);
         stops_the_test(&mut spaces);
-        let said = &spaces.outcomes.back().expect("why none was begun").words;
-        assert!(said.contains("another stop is under way"), "{shut}: {said}");
+        let said = spaces.app().message_for_test();
+        assert_eq!(
+            said, "Not sent: cargo test, harbor. Another stop is under way.",
+            "{shut}"
+        );
         assert_eq!(spaces.stoppings.len(), 1);
     }
 
@@ -1742,8 +1745,13 @@ fn a_stop_goes_by_the_question_shown_and_one_at_a_time() {
         std::thread::sleep(Duration::from_millis(5));
         spaces.poll();
     }
-    let said = &spaces.outcomes.back().expect("what came of it").words;
-    assert_eq!(said, "cargo test in harbor: 1 asked to end, 1 still runs.");
+    let said = spaces.app().message_for_test();
+    assert_eq!(
+        said,
+        "Still runs: cargo test, harbor. 1 asked to end: 1 still runs."
+    );
+    let notes: Vec<_> = spaces.stop_notes.iter().map(|n| &n.item.title).collect();
+    assert_eq!(notes, ["Still runs: cargo test, harbor"], "one of the job");
     assert!(told.try_recv().is_err(), "the other two were never begun");
 
     // And the next one is begun.
@@ -1804,10 +1812,11 @@ fn two_tests() -> Busy {
     busy
 }
 
-/// Two stops are told of in the same turn, the first a job that runs on: both are read on the
-/// screen, one after the other, and which workspace each was in (codex-review on 3f73e3d31, 2).
+/// Two stops are told of in the same turn, one a job that runs on: that one stays in
+/// Notifications, with its workspace, till the person dismisses it, whatever has the status row
+/// since (codex-review on 3f73e3d31 and 8bbbf0d5d, 2).
 #[test]
-fn what_came_of_two_stops_is_shown_one_after_the_other() {
+fn a_job_that_runs_on_stays_in_notifications_beside_one_that_ended() {
     let (_dir, mut spaces) = window(170);
     key(&mut spaces, Key::Esc);
     let (told, go) = stops_stand_in(&mut spaces, two_tests, true);
@@ -1826,32 +1835,94 @@ fn what_came_of_two_stops_is_shown_one_after_the_other() {
         }
     }
     assert_eq!(spaces.stoppings.len(), 2);
-    let start = crate::machine::Moment::now();
-    let later = |seconds| crate::machine::Moment {
-        steady: start.steady + Duration::from_secs(seconds),
-        wall: start.wall + Duration::from_secs(seconds),
-    };
-    assert!(spaces.poll_stops(start));
+    assert!(spaces.poll_stops(crate::machine::Moment::now()));
     assert!(spaces.stoppings.is_empty(), "both in one turn");
-    assert_eq!(spaces.outcomes.len(), 2);
-    let runs = "cargo test in harbor: 1 asked to end, 1 still runs.";
-    let ended = "cargo test in lantern: the process asked has ended.";
+    let runs = "Still runs: cargo test, harbor";
+    let text = screen(&spaces).text();
+    assert!(text.contains(&format!("{runs}. 1 asked to end")), "{text}");
 
-    // Something else takes the row before any frame had it: it's said again.
-    spaces.space().say("Saved notes.txt");
-    seen(&mut spaces);
-    assert!(!screen(&spaces).text().contains(runs));
-    spaces.poll_stops(later(2));
-    seen(&mut spaces);
-    let text = screen(&spaces).text();
-    assert!(text.contains(runs) && !text.contains(ended), "{text}");
-    // It stands its time, and then the next has the row.
-    spaces.poll_stops(later(3));
-    assert!(screen(&spaces).text().contains(runs));
-    spaces.poll_stops(later(60));
+    // The status row says something else since, and Notifications has it still.
+    spaces
+        .space()
+        .say("Ended: cargo test, lantern. The process asked has ended.");
+    press_on_tab(&mut spaces, "Notifications");
     seen(&mut spaces);
     let text = screen(&spaces).text();
-    assert!(text.contains(ended) && !text.contains(runs), "{text}");
-    spaces.poll_stops(later(120));
-    assert!(spaces.outcomes.is_empty() && !spaces.soon());
+    assert!(text.contains(runs), "{text}");
+    assert!(text.contains("1 asked to end: 1 still runs."), "{text}");
+    // It's nothing that waits on the person, and Clear finished leaves it.
+    let rows = spaces.waiting();
+    let [row] = &rows[..] else {
+        panic!("{rows:?}");
+    };
+    assert!(!row.item.kind.needs_you() && !row.item.clears());
+    spaces.use_layer_hit(super::LayerHit::ClearFinished);
+    assert_eq!(spaces.waiting().len(), 1);
+
+    let named = crate::above::Row::of(row);
+    spaces.use_layer_hit(super::LayerHit::Attend(named.clone()));
+    assert_eq!(spaces.layer.as_ref().map(|l| l.tab), Some(Tab::Machine));
+    assert_eq!(spaces.waiting().len(), 1, "a press leaves it");
+    spaces.use_layer_hit(super::LayerHit::Dismiss(named));
+    assert!(spaces.waiting().is_empty());
+}
+
+/// A second stop of the same job says more than the first did: once it ended, nothing is left to
+/// tell. One that was never sent takes nothing back.
+#[test]
+fn a_later_stop_of_the_job_replaces_what_was_said_of_it() {
+    use crate::machine::{After, Came};
+    let (_dir, mut spaces) = window(170);
+    let of = || super::Stopped {
+        words: "cargo test".to_string(),
+        folder: "/made-up/harbor".into(),
+        key: "stop:10:1:/made-up/Claude 1.sock".to_string(),
+        containers: false,
+    };
+    let asked = |ended, runs| Came::Asked {
+        asked: 1,
+        after: After {
+            ended,
+            runs,
+            unknown: 0,
+        },
+        skipped: 0,
+    };
+    let titles = |spaces: &Workspaces| -> Vec<String> {
+        (spaces.stop_notes.iter())
+            .map(|note| note.item.title.clone())
+            .collect()
+    };
+    spaces.tell_came(&[(of(), asked(0, 1))]);
+    spaces.tell_came(&[(of(), Came::Nothing(crate::machine::Nothing::Late))]);
+    assert_eq!(titles(&spaces), ["Still runs: cargo test, harbor"]);
+    spaces.tell_came(&[(of(), asked(1, 0))]);
+    assert!(titles(&spaces).is_empty());
+    spaces.tell_came(&[(of(), Came::Unsure)]);
+    assert_eq!(titles(&spaces), ["Not known: cargo test, harbor"]);
+}
+
+/// A narrow window cuts the end of what came of a stop, never the verdict.
+#[test]
+fn a_narrow_row_begins_with_the_verdict() {
+    use crate::machine::{After, Came};
+    let (_dir, mut spaces) = window(60);
+    let of = super::Stopped {
+        words: "cargo test --workspace --no-fail-fast -- a_long_name_of_a_test".to_string(),
+        folder: "/made-up/harbor".into(),
+        key: "stop:10:1:/made-up/Claude 1.sock".to_string(),
+        containers: true,
+    };
+    let runs = Came::Asked {
+        asked: 3,
+        after: After {
+            ended: 1,
+            runs: 2,
+            unknown: 0,
+        },
+        skipped: 1,
+    };
+    spaces.tell_came(&[(of, runs)]);
+    let text = screen(&spaces).text();
+    assert!(text.contains("Still runs: cargo test"), "{text}");
 }
