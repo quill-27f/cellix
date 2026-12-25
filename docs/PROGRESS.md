@@ -10347,3 +10347,10 @@ argument". An attach that was taken by a server that then went was said to have 
 
 - After codex-review on 77c1cddc9. With no empty line between, `~~~` was more of the paragraph before it, and only backticks ended one: the code under it was drawn as a list or a heading, with its marks hidden, so Backspace, Tab and Enter took it for one again. Either fence ends a paragraph and an item's text now, as `Fence::open` reads them. A line that starts with code between three backticks, which is no fence, stays in its paragraph.
 - Not compiled and not run yet.
+
+## The bar's line buttons keep line ends, and know front matter (found with #370; claude-leads)
+
+- After codex-review on 4a6506b74. Across several lines the buttons wrote each line's end anew as LF, also in a CRLF file and in the code they leave alone. Each line keeps the end it had, mixed ones too.
+- The page skips front matter, and the buttons and the count of numbered lists didn't: a fence in a value there opened a block for them that the real fence then closed, so Text took code's `- ` away and code could be numbered anew. All three ask `behind_front` now. Front matter counts as code for the buttons, and holds no numbered list.
+- A file with CRLF ends has its front matter shown as such now; its `---` wasn't known with the CR behind it.
+- Not compiled and not run yet.

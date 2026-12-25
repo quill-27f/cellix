@@ -4116,7 +4116,8 @@ impl Editor {
         let last = rope.char_to_line(primary.end());
         let code = if self.rendered {
             let lines: Vec<String> = (0..rope.len_lines()).map(|n| self.line_text(n)).collect();
-            rendered::code_lines(lines.iter().map(String::as_str))
+            let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+            rendered::code_lines(&lines)
         } else {
             vec![false; rope.len_lines()]
         };
@@ -4125,17 +4126,21 @@ impl Editor {
         }
         let start = rope.line_to_char(first);
         let end = rope.line_to_char(last) + self.line_text(last).chars().count();
-        let mut text = Vec::new();
+        let mut text = String::new();
         for (index, code) in (first..).zip(&code[first..=last]) {
             let line = self.line_text(index);
-            if *code {
-                text.push(line);
-                continue;
+            let (drop, add) = if *code {
+                (0, String::new())
+            } else {
+                Self::next_prefix(format, &line)
+            };
+            text += &add;
+            text += &line[drop..];
+            // Each keeps the end it had.
+            if index < last {
+                text += &self.end_of_line(index);
             }
-            let (drop, add) = Self::next_prefix(format, &line);
-            text.push(format!("{add}{}", &line[drop..]));
         }
-        let text = text.join("\n");
         self.buffer
             .replace_range(&mut self.selections, start, end, &text);
         let at = start + text.chars().count();

@@ -25004,5 +25004,12 @@
     "title": "A fence right behind a paragraph opens a block of code on the page, with tildes as with backticks",
     "test": "a_fence_right_behind_a_paragraph_is_code",
     "passes": false
+  },
+  {
+    "id": "front-matter-opens-no-code",
+    "milestone": 17,
+    "title": "What front matter holds opens no block of code: the page, the bar's line buttons and the numbered lists agree where one starts",
+    "test": "a_fence_in_front_matter_opens_no_code",
+    "passes": false
   }
 ]

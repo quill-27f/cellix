@@ -59676,15 +59676,32 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                     assert!(said, "{format:?} says why nothing changed");
                 }
             }
-            let text = format!("- one\n{fence}yaml\n- two\n{fence}\n- three\n");
-            let (_dir, mut app) = page_app(&text);
-            select(&mut app, 0, text.len() - 1);
+            // Each line keeps the end it had, all of one kind or not.
+            for ends in [["\n"; 5], ["\r\n"; 5], ["\r\n", "\n", "\r\n", "\n", "\r\n"]] {
+                let of = |lines: [&str; 5]| -> String {
+                    let whole = lines.iter().zip(ends);
+                    whole.map(|(line, end)| format!("{line}{end}")).collect()
+                };
+                let open = format!("{fence}yaml");
+                let text = of(["- one", &open, "- two", fence, "- three"]);
+                let (_dir, mut app) = page_app(&text);
+                select(&mut app, 0, text.len() - ends[4].len());
+                app.run(Command::Format(Format::PlainText));
+                let after = of(["one", &open, "- two", fence, "three"]);
+                assert_eq!(app.active_text().unwrap(), after);
+                assert!(!screen(&app).text().contains("Code stays as it is"));
+                app.run(Command::Undo);
+                assert_eq!(app.active_text().unwrap(), text);
+            }
+        }
+        // A fence that front matter holds opens nothing, and front matter is no list either.
+        let text = "---\ntags:\n- one\nexample: |\n  ~~~\n---\n~~~\n- item\n~~~\n";
+        for item in ["- one", "- item"] {
+            let (_dir, mut app) = page_app(text);
+            let at = text.find(item).unwrap() + item.len();
+            select(&mut app, at, at);
             app.run(Command::Format(Format::PlainText));
-            let after = format!("one\n{fence}yaml\n- two\n{fence}\nthree\n");
-            assert_eq!(app.active_text().unwrap(), after);
-            assert!(!screen(&app).text().contains("Code stays as it is"));
-            app.run(Command::Undo);
-            assert_eq!(app.active_text().unwrap(), text);
+            assert_eq!(app.active_text().unwrap(), text, "{item}");
         }
     }
 
