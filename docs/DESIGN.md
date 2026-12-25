@@ -8232,8 +8232,12 @@ gives what each workspace, agent and job costs. Two rules stand over it.
   processes. A number in a file beside the socket may be another's by now. Where the two don't
   agree, where one process answers for two, or where a host is busy and doesn't answer, that session
   is named as not known, and its work is given to no other. A busy host or server is known by what
-  its own process was started as (`cellix session-host <socket>`), never by the file. What a table
-  with a part missing lacks hasn't ended by that, and is asked for again at the next reading.
+  its own process was started as (`cellix session-host <socket>`), never by the file. One
+  rule says that something has ended (`found::Look::ended`): it wasn't seen, and the look missed
+  nothing. Every process of the table was read, every Cellix process of this user said what it is,
+  and every folder of sessions could be listed. Else it isn't known, and is asked for again at the
+  next reading. A host or server that says it runs and is in no list, as where its project's folder
+  was renamed, is a part missing too.
 
 What isn't Cellix's is the machine's less all of Cellix's, and isn't known while any of ours isn't.
 All hosts and servers are asked side by side, a host given half a second and a server at most two

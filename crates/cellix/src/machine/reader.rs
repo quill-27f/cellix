@@ -74,24 +74,9 @@ fn disk_free() -> Option<u64> {
 /// where they can't be listed, which is never none.
 #[cfg(unix)]
 pub fn places() -> std::io::Result<Found> {
-    let mut whole = true;
-    let mut folders = Vec::new();
-    for (kept, project) in crate::hold::sessions_folders()? {
-        let project = project.filter(|project| crate::hold::listable(project));
-        match project {
-            Some(project) if crate::hold::stored(&kept) => folders.push((project, kept)),
-            // It's no workspace that can be shown. What runs from there is nobody's here.
-            _ => {
-                let look = crate::hold::look_running(&kept);
-                whole &= look.whole && look.running.is_empty();
-            }
-        }
-    }
-    let found = look(folders);
+    let folders = crate::hold::sessions_folders()?;
     let unread = || std::io::Error::other("this machine's processes can't be read");
-    let mut found = found.ok_or_else(unread)?;
-    found.whole &= whole;
-    Ok(found)
+    look(folders, &crate::hold::sessions_base()).ok_or_else(unread)
 }
 
 #[cfg(not(unix))]
@@ -99,12 +84,24 @@ pub fn places() -> std::io::Result<Found> {
     Ok(Found::default())
 }
 
-/// What runs in these workspaces, each by its folder and the one its sessions are kept in. All
-/// are asked side by side, each given a moment, so one that hangs holds up none of the others.
-/// Nothing there is changed. None where this machine can't be read.
+/// What runs in the workspaces of these folders, as `hold::sessions_folders` lists them: where the
+/// sessions are kept, all under `base`, and whose they are. All are asked side by side, each
+/// given a moment, so one that hangs holds up none of the others. Nothing there is changed. None
+/// where this machine can't be read.
 #[cfg(unix)]
-pub fn look(folders: Vec<(PathBuf, PathBuf)>) -> Option<Found> {
-    use super::found::{Asked, Entry, Peer, joined};
+pub fn look(folders: Vec<(PathBuf, Option<PathBuf>)>, base: &Path) -> Option<Found> {
+    use super::found::{Asked, Entry, Look, Peer, Says, joined};
+    let mut whole = true;
+    let mut listed = Vec::new();
+    for (kept, project) in folders {
+        match project.filter(|project| crate::hold::listable(project)) {
+            Some(project) => listed.push((project, kept)),
+            // No workspace that can be shown. What runs from there says so itself, and is in no
+            // row then (`joined`).
+            None => whole &= crate::hold::look_running(&kept).whole,
+        }
+    }
+    let folders = listed;
     let looks: Vec<_> = (folders.iter())
         .map(|(_, kept)| crate::hold::look_running(kept))
         .collect();
@@ -157,38 +154,38 @@ pub fn look(folders: Vec<(PathBuf, PathBuf)>) -> Option<Found> {
         .collect();
     // Read after all have answered, so each that did is in it while it runs.
     let now = system::reading()?;
-    Some(joined(asked, &now, &says(&now)))
+    let args = |id| super::Clues::args(&system::Asked, id);
+    // SAFETY: it only reads this process's user.
+    let me = unsafe { libc::geteuid() };
+    let mut says = Says::of(&now, me, &args, &system::still);
+    // A host that keeps its files elsewhere, and its server, are another cache's: as a test's.
+    says.hosts.retain(|socket, _| under(base, socket));
+    says.servers
+        .retain(|folder| servers.as_ref().is_none_or(|all| ours(all, folder, base)));
+    let look = Look {
+        now: &now,
+        says,
+        folders: whole,
+    };
+    Some(joined(asked, &look))
 }
 
-/// What Cellix's processes in `now` were started as: `cellix session-host <socket>` and
-/// `cellix serve <folder>` (`main`).
+/// Whether `path` is under `base`, by either's own path or where links lead.
 #[cfg(unix)]
-fn says(now: &Reading) -> super::found::Says {
-    use super::Clues;
-    let mut says = super::found::Says {
-        whole: true,
-        ..Default::default()
-    };
-    // One whose cost isn't said is another user's on macOS, which says no more of it, and runs
-    // nothing of this user's.
-    let ours = |p: &&super::Proc| p.name.starts_with("cellix") && p.cost.is_some();
-    for proc in now.procs.values().filter(ours) {
-        let args = system::Asked.args(proc.id);
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        match args[..] {
-            // It didn't say, unless it has ended since.
-            [] => says.whole &= crate::hold::started_of(proc.id.pid) != Some(proc.id.started),
-            [_, "session-host", socket] => {
-                let hosts = says.hosts.entry(socket.into());
-                hosts.or_default().push(proc.id);
-            }
-            [_, "serve" | "workspace-broker", folder] | [_, "serve", "--after", folder] => {
-                says.servers.insert(folder.into());
-            }
-            _ => {}
-        }
-    }
-    says
+fn under(base: &Path, path: &Path) -> bool {
+    path.starts_with(base) || base.canonicalize().is_ok_and(|base| path.starts_with(base))
+}
+
+/// Whether the server that says it runs for `folder` keeps its sessions under `base`, or doesn't
+/// say. One whose socket isn't with this user's others is of another place altogether.
+#[cfg(unix)]
+fn ours(all: &[cellix_agent::route::Found], folder: &Path, base: &Path) -> bool {
+    let socket = cellix_agent::socket_path(folder);
+    let found = all.iter().find(|found| found.socket == socket);
+    found.is_some_and(|found| {
+        let kept = found.facts.as_ref().and_then(|facts| facts.kept.as_deref());
+        kept.is_none_or(|kept| under(base, Path::new(kept)))
+    })
 }
 
 /// Which process is `folder`'s server, among `all` that were found.

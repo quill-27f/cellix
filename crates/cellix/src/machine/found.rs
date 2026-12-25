@@ -16,6 +16,17 @@ pub struct Found {
     pub(super) again: bool,
 }
 
+/// What became of a process since a reading found it, asked of it by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Still {
+    /// It runs, as this user.
+    Runs(u32),
+    /// It has ended, or its number is another's.
+    Ended,
+    /// It can't be told.
+    Unsure,
+}
+
 /// What Cellix's own processes say of themselves in what they were started with. Unlike a number
 /// in a file, that's the process's that has it.
 #[derive(Clone, Debug, Default)]
@@ -24,11 +35,77 @@ pub(super) struct Says {
     pub hosts: HashMap<PathBuf, Vec<ProcId>>,
     /// The folders servers run for.
     pub servers: HashSet<PathBuf>,
-    /// Whether every one of Cellix's said.
+    /// Whether every one of this user's said.
     pub whole: bool,
 }
 
-/// Who answers at a socket.
+impl Says {
+    /// What those in `now` were started as, which is `cellix session-host <socket>` or
+    /// `cellix serve <folder>` (`main`), by the arguments `args` gives of each. `still` is asked
+    /// after that, so what was said is known to be this very process's. Only one that has ended
+    /// or is another user's, both proven, is left out: any other that says nothing is a doubt.
+    pub fn of(
+        now: &Reading,
+        me: u32,
+        args: &dyn Fn(ProcId) -> Vec<String>,
+        still: &dyn Fn(ProcId) -> Still,
+    ) -> Self {
+        let mut says = Self {
+            whole: true,
+            ..Self::default()
+        };
+        for proc in now.procs.values().filter(|p| p.name.starts_with("cellix")) {
+            let args = args(proc.id);
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            match still(proc.id) {
+                Still::Ended => continue,
+                Still::Runs(user) if user != me => continue,
+                Still::Runs(_) => {}
+                Still::Unsure => {
+                    says.whole = false;
+                    continue;
+                }
+            }
+            match args[..] {
+                [] => says.whole = false,
+                [_, "session-host", socket] => {
+                    let hosts = says.hosts.entry(socket.into());
+                    hosts.or_default().push(proc.id);
+                }
+                [_, "serve" | "workspace-broker", folder] | [_, "serve", "--after", folder] => {
+                    says.servers.insert(folder.into());
+                }
+                _ => {}
+            }
+        }
+        says
+    }
+}
+
+/// All a look goes by beside what was asked: a reading taken after all had answered, and what
+/// Cellix's processes in it say.
+pub(super) struct Look<'a> {
+    pub now: &'a Reading,
+    pub says: Says,
+    /// Whether every folder that may hold sessions could be read.
+    pub folders: bool,
+}
+
+impl Look<'_> {
+    /// Whether nothing was missed.
+    fn whole(&self) -> bool {
+        self.folders && self.now.whole && self.now.unread.is_empty() && self.says.whole
+    }
+
+    /// Whether something that wasn't seen to run has ended: the one place that says so. Nobody
+    /// drops a session, a host or a server but by this, and it's only so where the look was
+    /// whole. What isn't seen by one with a part missing isn't known.
+    fn ended(&self, seen: bool) -> bool {
+        !seen && self.whole()
+    }
+}
+
+/// Who answers at a socket./// Who answers at a socket.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Peer {
     /// This process, as the system says of a connection made to it.
@@ -69,14 +146,22 @@ pub(super) struct Asked {
     pub whole: bool,
 }
 
-/// The workspaces among those `asked` that run anything, by `now`, a reading taken after all had
-/// answered, and by what Cellix's processes in it `say`. A session is known where the process
+/// The workspaces among those `asked` that run anything, by `look`. A session is known where the process
 /// that answered for it is one of Cellix's, which answered for no other, and what its notes say it
 /// runs is that process's own child. Of any other that runs something, or may, only that is told.
-pub(super) fn joined(asked: Vec<Asked>, now: &Reading, says: &Says) -> Found {
-    // With any process unread, one that isn't in the table may run still.
-    let table_whole = now.whole && now.unread.is_empty();
-    let mut again = !table_whole || !says.whole;
+///
+/// It's whole only where every host and server that says it runs is in it too: one whose folder
+/// was taken away, or whose socket was, is in no list, and its work must not be said to be
+/// somebody else's.
+pub(super) fn joined(asked: Vec<Asked>, look: &Look) -> Found {
+    let Look { now, says, .. } = look;
+    let sockets: HashSet<&PathBuf> = asked
+        .iter()
+        .flat_map(|place| place.entries.iter().map(|entry| &entry.socket))
+        .collect();
+    let folders: HashSet<&PathBuf> = asked.iter().map(|place| &place.folder).collect();
+    let all_listed = says.hosts.keys().all(|socket| sockets.contains(socket))
+        && says.servers.iter().all(|folder| folders.contains(folder));
     let mut answers: HashMap<u32, usize> = HashMap::new();
     for place in &asked {
         let peers = place.entries.iter().map(|entry| entry.peer);
@@ -101,27 +186,18 @@ pub(super) fn joined(asked: Vec<Asked>, now: &Reading, says: &Says) -> Found {
                 Peer::Is(pid) if answers[&pid] > 1 => place.whole = false,
                 Peer::Is(pid) => {
                     place.server = now.procs.get(&pid).map(|p| p.id);
-                    // One that isn't there any more has ended since it answered.
-                    place.whole &= place.server.is_some() || table_whole;
+                    place.whole &= place.server.is_some() || look.ended(false);
                 }
                 Peer::Unsaid => place.whole = false,
                 // A busy one says it's there.
                 Peer::Silent => {
-                    place.whole &= says.whole && !says.servers.contains(&place.folder);
+                    place.whole &= look.ended(says.servers.contains(&place.folder));
                 }
                 Peer::AnotherCaches => {}
             }
             for entry in asked.entries {
-                entry_in(
-                    &mut place,
-                    entry,
-                    (now, table_whole),
-                    says,
-                    &answers,
-                    &cellix,
-                );
+                entry_in(&mut place, entry, look, &answers, &cellix);
             }
-            again |= !place.whole || !place.unknown.is_empty();
             place
         })
         .filter(|place| {
@@ -130,10 +206,12 @@ pub(super) fn joined(asked: Vec<Asked>, now: &Reading, says: &Says) -> Found {
         })
         .collect();
     places.sort_by(|a, b| a.folder.cmp(&b.folder));
+    let whole = look.whole() && all_listed;
+    let told = |place: &Place| place.whole && place.unknown.is_empty();
     Found {
+        again: !whole || !places.iter().all(told),
         places,
-        whole: table_whole && says.whole,
-        again,
+        whole,
     }
 }
 
@@ -141,11 +219,11 @@ pub(super) fn joined(asked: Vec<Asked>, now: &Reading, says: &Says) -> Found {
 fn entry_in(
     place: &mut Place,
     entry: Entry,
-    (now, table_whole): (&Reading, bool),
-    says: &Says,
+    look: &Look,
     answers: &HashMap<u32, usize>,
     cellix: &dyn Fn(u32) -> Option<ProcId>,
 ) {
+    let Look { now, says, .. } = look;
     let name = (entry.notes.as_ref()).map_or(entry.name, |notes| notes.name.clone());
     let unknown = |host| Unknown {
         socket: entry.socket.clone(),
@@ -156,7 +234,7 @@ fn entry_in(
     match entry.peer {
         // It has ended since it answered, or it couldn't be read.
         Peer::Is(pid) if !now.procs.contains_key(&pid) => {
-            if !table_whole {
+            if !look.ended(false) {
                 place.unknown.push(unknown(None));
             }
         }
@@ -181,9 +259,7 @@ fn entry_in(
                     program: program.id,
                 }),
                 // It runs something, and its notes say another.
-                _ if own.next().is_some() || !table_whole => {
-                    place.unknown.push(unknown(Some(host)))
-                }
+                _ if !look.ended(own.next().is_some()) => place.unknown.push(unknown(Some(host))),
                 // What it ran has ended, and it waits for somebody to see that.
                 _ => place.idle.push(host),
             }
@@ -198,7 +274,7 @@ fn entry_in(
                 [host] if !answers.contains_key(&host.pid) => {
                     place.unknown.push(unknown(Some(*host)));
                 }
-                [] if table_whole && says.whole => {}
+                [] if look.ended(false) => {}
                 _ => place.unknown.push(unknown(None)),
             }
         }

@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 
-use super::found::{Asked, Entry, Notes, Peer, Says, joined};
+use super::found::{Asked, Entry, Look, Notes, Peer, Says, Still, joined};
 use super::*;
 
 const MIB: u64 = 1024 * 1024;
@@ -623,6 +623,15 @@ fn told_of(places: &[Place]) -> (Vec<(&str, u32)>, Vec<&str>) {
     )
 }
 
+/// A look that missed nothing but what `now` and `says` did.
+fn look_at(now: &Reading, says: Says) -> Look<'_> {
+    Look {
+        now,
+        says,
+        folders: true,
+    }
+}
+
 /// What Cellix's processes say, all of them: hosts by the socket each serves.
 fn says(hosts: &[(&str, ProcId)]) -> Says {
     let hosts = hosts.iter();
@@ -638,7 +647,7 @@ fn says(hosts: &[(&str, ProcId)]) -> Says {
 #[test]
 fn a_session_is_only_what_its_own_host_started() {
     let now = reading(Instant::now(), &table(&[]));
-    let read = |entries: &[_]| joined(vec![asked(entries)], &now, &says(&[])).places;
+    let read = |entries: &[_]| joined(vec![asked(entries)], &look_at(&now, says(&[]))).places;
     let b = ("b", Some(31), Peer::Is(30));
 
     let places = read(&[("a", Some(21), Peer::Is(20)), b]);
@@ -669,7 +678,7 @@ fn a_session_is_only_what_its_own_host_started() {
     ended.retain(|p| p.id.pid != 21);
     let now = reading(Instant::now(), &ended);
     let entries = [("a", Some(31), Peer::Is(20)), b];
-    let places = joined(vec![asked(&entries)], &now, &says(&[])).places;
+    let places = joined(vec![asked(&entries)], &look_at(&now, says(&[]))).places;
     assert_eq!(told_of(&places), (vec![("b", 31)], vec![]));
     assert_eq!(places[0].idle, [id(20, 2)]);
 }
@@ -692,7 +701,7 @@ fn work_that_isnt_known_is_said_so_and_given_to_nobody() {
     };
     let now = reading(Instant::now(), &procs);
     let entries = [("a", None, Peer::Is(20)), ("b", Some(31), Peer::Is(30))];
-    let unknown = joined(vec![asked(&entries)], &now, &says(&[]));
+    let unknown = joined(vec![asked(&entries)], &look_at(&now, says(&[])));
     let seen = read(&unknown, &now);
     let shop = &seen.workspaces[0];
     assert_eq!(
@@ -739,7 +748,7 @@ fn a_busy_hosts_file_gives_no_workspace_anothers_work() {
             server: Peer::Silent,
             ..asked(&entries(*name))
         });
-        let found = joined(places.collect(), &now, says);
+        let found = joined(places.collect(), &look_at(&now, says.clone()));
         assert!(found.again, "asked again the next time");
         let (ties, told) = (&mut Ties::default(), Told::default());
         let seen = busy(machine, MemoryIs::Rss, (None, &now), &found, ties, &told);
@@ -783,7 +792,7 @@ fn a_session_a_partial_table_lacks_hasnt_ended() {
         } else {
             now.whole = false;
         }
-        let found = joined(vec![asked(&entries)], &now, &says(&[]));
+        let found = joined(vec![asked(&entries)], &look_at(&now, says(&[])));
         assert_eq!(told_of(&found.places), (vec![("b", 31)], vec!["a"]));
         assert!(found.again && !found.whole, "{missing}");
         // The table is whole again before it's asked: what's left still isn't known.
@@ -795,7 +804,7 @@ fn a_session_a_partial_table_lacks_hasnt_ended() {
         assert_eq!(seen.elsewhere.memory, None);
     }
     let now = reading(Instant::now(), &table(&[]));
-    let found = joined(vec![asked(&entries)], &now, &says(&[]));
+    let found = joined(vec![asked(&entries)], &look_at(&now, says(&[])));
     assert!(found.whole && !found.again, "all of it known");
     // The server doesn't answer, and a process says it's that folder's: a busy one.
     let mut busy = says(&[]);
@@ -804,9 +813,103 @@ fn a_session_a_partial_table_lacks_hasnt_ended() {
         server: Peer::Silent,
         ..asked(&entries)
     };
-    let found = joined(vec![silent.clone()], &now, &busy);
+    let found = joined(vec![silent.clone()], &look_at(&now, busy));
     assert!(!found.places[0].whole && found.again);
-    assert!(joined(vec![silent], &now, &says(&[])).places[0].whole);
+    let found = joined(vec![silent], &look_at(&now, says(&[])));
+    assert!(found.places[0].whole && !found.again);
+}
+
+/// A host or a server is told to say nothing only where it's proven to have ended, or to be
+/// another user's. In every other case the look has a part missing, and a silent entry stays.
+#[test]
+fn one_of_cellixs_that_doesnt_say_leaves_a_doubt() {
+    const ME: u32 = 501;
+    let now = reading(Instant::now(), &table(&[]));
+    let host: &[&str] = &["cellix", "session-host", "/s/a.sock"];
+    let runs = Still::Runs(ME);
+    // What host 20 gives for its arguments and of itself, whether that's all said, and whether
+    // it's known as the socket's host.
+    let cases: [(&[&str], Still, bool, bool); 8] = [
+        (host, runs, true, true),
+        (&[], runs, false, false),
+        (&[], Still::Unsure, false, false),
+        (host, Still::Unsure, false, false),
+        // Another has its number now, whose arguments these are.
+        (host, Still::Ended, true, false),
+        (&[], Still::Ended, true, false),
+        (&[], Still::Runs(0), true, false),
+        (host, Still::Runs(0), true, false),
+    ];
+    for costs in [true, false] {
+        let mut now = now.clone();
+        if !costs {
+            // What it costs may not be said of one's own either: no word of whose it is.
+            now.procs.get_mut(&20).unwrap().cost = None;
+        }
+        for (args, still, whole, known) in cases {
+            let args = |id: ProcId| -> Vec<String> {
+                let args = if id.pid == 20 {
+                    args
+                } else {
+                    &["cellix", "attach"]
+                };
+                args.iter().map(|a| a.to_string()).collect()
+            };
+            let still = |id: ProcId| if id.pid == 20 { still } else { runs };
+            let says = Says::of(&now, ME, &args, &still);
+            let case = format!("{:?} {:?}", args(id(20, 2)), still(id(20, 2)));
+            assert_eq!(says.whole, whole, "{case}");
+            assert_eq!(says.hosts.len(), usize::from(known), "{case}");
+            let entries = [("a", None, Peer::Silent)];
+            let found = joined(vec![asked(&entries)], &look_at(&now, says));
+            let gone = whole && !known;
+            assert_eq!(found.places[0].unknown.is_empty(), gone, "{case}");
+            assert_eq!(found.again, !gone, "{case}");
+        }
+    }
+    let args = |id: ProcId| match id.pid {
+        10 => vec!["cellix".into(), "serve".into(), "/w/shop".into()],
+        40 => vec![
+            "cellix".into(),
+            "serve".into(),
+            "--after".into(),
+            "/w/i".into(),
+        ],
+        _ => vec!["cellix".to_string()],
+    };
+    let says = Says::of(&now, ME, &args, &|_| runs);
+    assert_eq!(
+        says.servers,
+        HashSet::from(["/w/shop".into(), "/w/i".into()])
+    );
+}
+
+/// A host or a server that says it runs and is in no list, as where its folder was removed, or a
+/// folder that couldn't be read: nothing left over is said to be somebody else's then.
+#[test]
+fn what_runs_in_no_list_is_missed() {
+    let now = reading(Instant::now(), &table(&[]));
+    let entries = [("a", Some(21), Peer::Is(20))];
+    let whole = |says: Says, folders: bool| {
+        let look = Look {
+            folders,
+            ..look_at(&now, says)
+        };
+        let found = joined(vec![asked(&entries)], &look);
+        assert_eq!(found.places[0].sessions.len(), 1);
+        assert_ne!(found.again, found.whole);
+        found.whole
+    };
+    let own = [("/s/a.sock", id(20, 2))];
+    assert!(whole(says(&own), true));
+    assert!(!whole(says(&own), false), "a folder that couldn't be read");
+    let more = [own[0], ("/s/removed.sock", id(30, 2))];
+    assert!(!whole(says(&more), true), "a host in no list");
+    let mut server = says(&own);
+    server.servers.insert("/w/shop".into());
+    assert!(whole(server.clone(), true));
+    server.servers.insert("/w/removed".into());
+    assert!(!whole(server, true), "a server in no list");
 }
 
 /// A process that couldn't be read has its number still, so what it started isn't taken for

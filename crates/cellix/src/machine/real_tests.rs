@@ -3,7 +3,7 @@
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use super::{Clues, ProcId, system};
+use super::{Clues, ProcId, found::Still, system};
 
 /// A process a test started, ended with it.
 struct Runs(Child);
@@ -89,6 +89,45 @@ fn a_process_says_its_arguments_and_its_folder() {
         );
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Only what's proven to have ended is said to have: not another start's number, nor a child that
+/// has ended and wasn't collected. Another user's process is told to be theirs.
+#[test]
+fn what_became_of_a_process_is_told() {
+    // SAFETY: it only reads this process's user.
+    let me = unsafe { libc::geteuid() };
+    let mut child = Runs::start("sleep", &["60"]);
+    let id = child.id();
+    assert_eq!(system::still(id), Still::Runs(me));
+    let earlier = ProcId {
+        started: id.started - 1,
+        ..id
+    };
+    assert_eq!(
+        system::still(earlier),
+        Still::Ended,
+        "another has its number"
+    );
+    if let Some(started) = system::reading()
+        .unwrap()
+        .procs
+        .get(&1)
+        .map(|p| p.id.started)
+    {
+        let first = ProcId { pid: 1, started };
+        assert!(matches!(system::still(first), Still::Runs(_)));
+        #[cfg(target_os = "macos")]
+        assert_eq!(system::still(first), Still::Runs(0));
+    }
+    child.0.kill().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while system::still(id) != Still::Ended {
+        assert!(Instant::now() < deadline, "{:?}", system::still(id));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    child.0.wait().unwrap();
+    assert_eq!(system::still(id), Still::Ended, "and once it's collected");
 }
 
 #[test]

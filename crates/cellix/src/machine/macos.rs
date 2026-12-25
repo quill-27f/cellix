@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use super::{Clues, Cost, MemoryIs, Pressure, Proc, ProcId, Reading, Ticks, Totals};
+use super::{Clues, Cost, MemoryIs, Pressure, Proc, ProcId, Reading, Ticks, Totals, found::Still};
 
 pub const MEMORY_IS: MemoryIs = MemoryIs::Footprint;
 
@@ -18,6 +18,7 @@ const STATE: usize = 36;
 const PID: usize = 40;
 const NAME: usize = 243;
 const NAME_LONG: usize = 17;
+const USER: usize = 420;
 const PARENT: usize = 560;
 /// Ended, and only waiting for its parent to see it (`SZOMB`).
 const ENDED: u8 = 5;
@@ -130,10 +131,7 @@ pub fn reading() -> Option<Reading> {
         if row[STATE] == ENDED {
             continue;
         }
-        let seconds = u64::from_ne_bytes(number(row, STARTED));
-        let micros = u32::from_ne_bytes(number(row, STARTED + 8));
-        // As `hold::started_of` counts it.
-        let started = seconds.checked_mul(1_000_000)?.checked_add(micros.into())?;
+        let started = started(row)?;
         let name = &row[NAME..NAME + NAME_LONG];
         let name = name.split(|byte| *byte == 0).next().unwrap_or_default();
         let proc = Proc {
@@ -159,6 +157,33 @@ pub fn reading() -> Option<Reading> {
         unread: HashSet::new(),
         whole: true,
     })
+}
+
+/// What became of the process `id`, by its own row in the table: another user's has one too.
+pub fn still(id: ProcId) -> Still {
+    let Ok(pid) = libc::c_int::try_from(id.pid) else {
+        return Still::Unsure;
+    };
+    let mut name = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_PID, pid];
+    match ask(&mut name, 0) {
+        // The kernel answers with no row for a number nobody has.
+        Some(row) if row.is_empty() => Still::Ended,
+        Some(row) if row.len() == ROW && i32::from_ne_bytes(number(&row, PID)) == pid => {
+            if row[STATE] == ENDED || started(&row) != Some(id.started) {
+                Still::Ended
+            } else {
+                Still::Runs(u32::from_ne_bytes(number(&row, USER)))
+            }
+        }
+        _ => Still::Unsure,
+    }
+}
+
+/// When the process of `row` started, as `hold::started_of` counts it.
+fn started(row: &[u8]) -> Option<u64> {
+    let seconds = u64::from_ne_bytes(number(row, STARTED));
+    let micros = u32::from_ne_bytes(number(row, STARTED + 8));
+    seconds.checked_mul(1_000_000)?.checked_add(micros.into())
 }
 
 /// The port that answers for the machine, asked for once: each asking is one more to give back.

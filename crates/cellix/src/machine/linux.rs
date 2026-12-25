@@ -5,7 +5,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use super::{Clues, Cost, MemoryIs, Proc, ProcId, Reading, Totals, proc_text};
+use super::{Clues, Cost, MemoryIs, Proc, ProcId, Reading, Totals, found::Still, proc_text};
 
 pub const MEMORY_IS: MemoryIs = MemoryIs::Rss;
 
@@ -90,6 +90,25 @@ pub fn reading() -> Option<Reading> {
         unread,
         whole,
     })
+}
+
+/// What became of the process `id`.
+pub fn still(id: ProcId) -> Still {
+    let at = PathBuf::from(format!("/proc/{}", id.pid));
+    let read = || -> std::io::Result<(u32, Vec<u8>)> {
+        let user = std::fs::metadata(&at)?.uid();
+        Ok((user, std::fs::read(at.join("stat"))?))
+    };
+    let (user, text) = match read() {
+        Ok(read) => read,
+        Err(e) if ended(&e) => return Still::Ended,
+        Err(_) => return Still::Unsure,
+    };
+    match proc_text::stat(&String::from_utf8_lossy(&text)) {
+        Some(stat) if stat.started != id.started || matches!(stat.state, 'Z' | 'X') => Still::Ended,
+        Some(_) => Still::Runs(user),
+        None => Still::Unsure,
+    }
 }
 
 pub fn totals() -> Totals {

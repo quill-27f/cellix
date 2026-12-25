@@ -2640,7 +2640,7 @@ fn a_look_never_gives_one_host_the_program_of_another() {
         end.hold(&held);
         let (seen, _) = attach(&held);
         read_until(&seen, "up");
-        folders.push((project, kept));
+        folders.push((kept, Some(project)));
         hosts.push(held);
     }
     let pid = |held: &Held| {
@@ -2648,10 +2648,19 @@ fn a_look_never_gives_one_host_the_program_of_another() {
         text.trim().parse::<u32>().unwrap()
     };
     let look = || {
-        let found = cellix::machine::look(folders.clone()).expect("this machine's processes");
-        found.places
+        let found = cellix::machine::look(folders.clone(), &root);
+        found.expect("this machine's processes").places
     };
-    let places = look();
+    // Another test's cellix that's only just starting says nothing yet, which leaves a doubt.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let places = loop {
+        let places = look();
+        if places.iter().all(|place| place.whole) {
+            break places;
+        }
+        assert!(Instant::now() < deadline, "{places:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
     assert_eq!(places.len(), 2);
     for (place, held) in places.iter().zip(&hosts) {
         assert!(place.whole && place.unknown.is_empty(), "{place:?}");
@@ -2683,7 +2692,20 @@ fn a_look_never_gives_one_host_the_program_of_another() {
     std::fs::rename(socket, &aside).unwrap();
     drop(std::os::unix::net::UnixListener::bind(socket).unwrap());
     let places = look();
+    // Its project was renamed meanwhile: it's in no row, and that's told.
+    let mut renamed = folders.clone();
+    renamed[0].1 = Some(root.join("renamed"));
+    let part = cellix::machine::look(renamed.clone(), &root).unwrap();
+    // The same where its folder can't be read.
+    chmod(&folders[0].0, 0o000);
+    let unread = cellix::machine::look(renamed, &root).unwrap();
+    chmod(&folders[0].0, 0o700);
     std::fs::rename(&aside, socket).unwrap();
+    for found in [part, unread] {
+        assert!(!found.whole, "{found:?}");
+        assert_eq!(found.places.len(), 1, "{found:?}");
+        assert_eq!(found.places[0].sessions[0].program.pid, theirs);
+    }
     assert!(places[0].sessions.is_empty(), "{places:?}");
     assert_eq!(
         places[0].unknown[0].host.unwrap().pid,

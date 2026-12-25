@@ -2,12 +2,17 @@
 
 use std::path::PathBuf;
 
-use super::{Clues, MemoryIs, ProcId, Reading, Totals};
+use super::{Clues, MemoryIs, ProcId, Reading, Totals, found::Still};
 
 pub const MEMORY_IS: MemoryIs = MemoryIs::Rss;
 
 pub fn reading() -> Option<Reading> {
     None
+}
+
+#[allow(dead_code)]
+pub fn still(_: ProcId) -> Still {
+    Still::Unsure
 }
 
 pub fn totals() -> Totals {
