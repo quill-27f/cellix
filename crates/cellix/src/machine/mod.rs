@@ -30,6 +30,12 @@ mod real_tests;
 pub mod scene;
 #[cfg(all(test, unix))]
 mod seen_tests;
+// Nothing asks for it yet: the reader does once it knows what a job may be stopped with.
+#[cfg(unix)]
+#[cfg_attr(not(test), allow(dead_code))]
+mod stop;
+#[cfg(all(test, unix))]
+mod stop_tests;
 #[cfg(test)]
 mod tests;
 mod watch;

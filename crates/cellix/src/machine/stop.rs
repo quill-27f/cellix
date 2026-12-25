@@ -1,0 +1,515 @@
+//! Asks a job to end (#381): what's known to be a tool, the order the person gave, and sending it.
+//! In any doubt nothing is sent. Which processes a job is, and whether it may be offered, is
+//! worked out elsewhere: here it's given as a `Plan`, taken anew each time it's asked for.
+
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::time::{Duration, Instant, SystemTime};
+
+use super::{ProcId, is_shell};
+
+/// How long an order has from the person's answer to its first signal.
+pub(super) const IN_TIME: Duration = Duration::from_secs(5);
+
+/// Tools that do their own work, or start others as processes of their own, which are looked at
+/// by themselves. It's a list of what may be stopped and never of what may not, so a program
+/// nobody thought of is left alone. No interpreter is on it: what one runs can be an agent.
+const TOOLS: [&str; 42] = [
+    "awk",
+    "cargo",
+    "cargo-clippy",
+    "cargo-fmt",
+    "cargo-nextest",
+    "cat",
+    "cmake",
+    "cp",
+    "curl",
+    "docker",
+    "du",
+    "ffmpeg",
+    "find",
+    "git",
+    "git-remote-http",
+    "gmake",
+    "go",
+    "gofmt",
+    "grep",
+    "gzip",
+    "head",
+    "less",
+    "ls",
+    "make",
+    "mv",
+    "ninja",
+    "podman",
+    "rg",
+    "rm",
+    "rsync",
+    "rustfmt",
+    "sed",
+    "sleep",
+    "sort",
+    "sqlite3",
+    "tail",
+    "tar",
+    "tee",
+    "wc",
+    "wget",
+    "xcodebuild",
+    "xz",
+];
+
+/// Those a build starts one after another, which its question names as a group that changes.
+const COMPILERS: [&str; 22] = [
+    "ar",
+    "as",
+    "c++",
+    "cc",
+    "cc1",
+    "cc1plus",
+    "clang",
+    "clang++",
+    "clippy-driver",
+    "collect2",
+    "dsymutil",
+    "g++",
+    "gcc",
+    "ld",
+    "ld.bfd",
+    "ld.lld",
+    "lld",
+    "mold",
+    "rust-lld",
+    "rustc",
+    "rustdoc",
+    "swiftc",
+];
+
+/// Where the system and Homebrew keep what they installed.
+const INSTALLED: [&str; 14] = [
+    "/bin",
+    "/sbin",
+    "/usr/bin",
+    "/usr/sbin",
+    "/usr/lib",
+    "/usr/libexec",
+    "/Library/Developer/CommandLineTools/usr",
+    "/Applications/Xcode.app/Contents/Developer",
+    "/opt/homebrew/Cellar",
+    "/usr/local/Cellar",
+    "/home/linuxbrew/.linuxbrew/Cellar",
+    "/usr/lib64",
+    "/lib",
+    "/lib64",
+];
+
+/// What a known program is to a job.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Tool {
+    Shell,
+    Compiler,
+    Other,
+}
+
+/// The tool in `file`, the file a process really runs: by its name, and only where such tools are
+/// installed. A `git` in any other folder can be anything.
+pub(super) fn tool(file: &Path, home: Option<&Path>) -> Option<Tool> {
+    // Nothing that goes back up, so it is where it says.
+    let plain = |part| matches!(part, Component::RootDir | Component::Normal(_));
+    if !file.is_absolute() || !file.components().all(plain) {
+        return None;
+    }
+    let system = INSTALLED.iter().any(|at| file.starts_with(at));
+    let of_rust = home.filter(|home| home.is_absolute()).is_some_and(|home| {
+        file.starts_with(home.join(".rustup/toolchains"))
+            || file.parent() == Some(&home.join(".cargo/bin"))
+    });
+    if !system && !of_rust {
+        return None;
+    }
+    let name = file.file_name()?.to_str()?;
+    if is_shell(name) {
+        Some(Tool::Shell)
+    } else if COMPILERS.contains(&name) || system && COMPILERS.contains(&for_target(name)) {
+        Some(Tool::Compiler)
+    } else {
+        TOOLS.contains(&name).then_some(Tool::Other)
+    }
+}
+
+/// The compiler's name in one as Linux installs it, for a target and with its version:
+/// `x86_64-linux-gnu-gcc-13` is `gcc`.
+fn for_target(name: &str) -> &str {
+    let name = name.split_once("-linux-gnu-").map_or(name, |(_, own)| own);
+    match name.rsplit_once('-') {
+        Some((own, version)) if version.parse::<u16>().is_ok() => own,
+        _ => name,
+    }
+}
+
+/// A process as it was looked at: all that has to be the same for it to be the one meant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Seen {
+    pub id: ProcId,
+    pub user: u32,
+    /// The file it runs, and which file that is: its device and number.
+    pub file: PathBuf,
+    pub inode: (u64, u64),
+    /// What its arguments, whole, came to under this window's own key. They are kept nowhere.
+    pub args: u64,
+}
+
+/// What a look at one process came to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Looked {
+    Is(Seen),
+    /// It ended, or its number is another's: proven.
+    Gone,
+    /// It can't be told, which is never that it ended.
+    Unsure,
+}
+
+/// What stopping needs of the system. A test's stands in for it and records what's sent.
+pub(super) trait Processes {
+    /// A hold on one process, where the system has such a thing.
+    type Handle;
+    fn look(&self, id: ProcId) -> Looked;
+    /// None where it can't be had: nothing may be sent to that process then.
+    fn open(&self, id: ProcId) -> Option<Self::Handle>;
+    /// Asks it to end, with SIGTERM: whether that was sent.
+    fn ask(&self, handle: &Self::Handle, id: ProcId) -> bool;
+    /// The user this runs as.
+    fn me(&self) -> u32;
+    fn now(&self) -> Moment;
+    fn pause(&self, wait: Duration);
+}
+
+/// A moment by both clocks: the one that only goes forward may stand still while the machine
+/// sleeps, and an answer given before that is an old one.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Moment {
+    pub steady: Instant,
+    pub wall: SystemTime,
+}
+
+impl Moment {
+    pub fn now() -> Self {
+        Self {
+            steady: Instant::now(),
+            wall: SystemTime::now(),
+        }
+    }
+}
+
+const WAITS: u8 = 0;
+const SENDS: u8 = 1;
+const EXPIRED: u8 = 2;
+
+/// The person's yes to one stop. The thread that sends and the window that waits both have it,
+/// and only one of them can take it out of waiting.
+#[derive(Debug)]
+pub(super) struct Order {
+    given: Moment,
+    state: AtomicU8,
+}
+
+impl Order {
+    pub fn given(at: Moment) -> Self {
+        Self {
+            given: at,
+            state: AtomicU8::new(WAITS),
+        }
+    }
+
+    /// Whether its time is over at `now`. A wall clock set back says nothing of how long it was,
+    /// so that's too late as well.
+    pub fn late(&self, now: Moment) -> bool {
+        let steady = now.steady.saturating_duration_since(self.given.steady);
+        let wall = now.wall.duration_since(self.given.wall);
+        steady >= IN_TIME || wall.is_ok_and(|w| w >= IN_TIME) || wall.is_err()
+    }
+
+    /// Ends it before anything was sent: the time is over, or the window goes. False where sending
+    /// has begun, and what comes of that is still to be told.
+    pub fn expire(&self) -> bool {
+        self.leaves(EXPIRED) || self.state.load(Ordering::SeqCst) == EXPIRED
+    }
+
+    /// Takes it for sending, once, and only in time by the sender's own look at the clock.
+    fn claim(&self, now: Moment) -> bool {
+        if self.late(now) {
+            self.expire();
+            return false;
+        }
+        self.leaves(SENDS)
+    }
+
+    fn leaves(&self, to: u8) -> bool {
+        (self.state)
+            .compare_exchange(WAITS, to, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    }
+}
+
+/// A job as one look at the whole machine found it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Plan {
+    /// What the person agreed to: the session's host and program, the job's top and each command
+    /// the question named.
+    pub agreed: Vec<Seen>,
+    /// All that would be asked to end, the top first.
+    pub ends: Vec<Seen>,
+}
+
+/// Why nothing was sent. Only ever said where no signal went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Nothing {
+    /// The top had ended already.
+    Ended,
+    /// It runs something else than what was agreed to.
+    Changed,
+    /// It can't be told for sure what would end, or the top couldn't be asked.
+    Refused,
+    /// Its time was over.
+    Late,
+}
+
+/// What was sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Sent {
+    pub asked: Vec<ProcId>,
+    /// Those of the job that weren't asked after the top was, as they had changed or couldn't be.
+    pub skipped: usize,
+}
+
+/// How those that were asked are, some time after.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct After {
+    pub ended: usize,
+    pub runs: usize,
+    pub unknown: usize,
+}
+
+/// Sends what the person agreed to. `plan` looks at the whole machine anew each time it's called,
+/// and gives the job only where it may be stopped: it's asked twice, so what appears while the
+/// handles are had is seen too. The top is asked first: where that fails, nothing goes to the rest.
+pub(super) fn send<P: Processes>(
+    procs: &P,
+    order: &Order,
+    agreed: &[Seen],
+    plan: &mut dyn FnMut() -> Result<Plan, Nothing>,
+) -> Result<Sent, Nothing> {
+    let mut handles: Vec<(ProcId, P::Handle)> = Vec::new();
+    let mut ends = Vec::new();
+    for _ in 0..2 {
+        if order.late(procs.now()) {
+            order.expire();
+            return Err(Nothing::Late);
+        }
+        let job = plan()?;
+        if job.agreed != agreed {
+            return Err(Nothing::Changed);
+        }
+        if job.ends.first().is_none_or(|top| !agreed.contains(top)) {
+            return Err(Nothing::Refused);
+        }
+        ends = held(procs, agreed, job.ends, &mut handles)?;
+    }
+    for one in agreed {
+        let top = ends.first().is_some_and(|top| top.id == one.id);
+        same(procs, one).map_err(|why| match why {
+            // Only of the top is it said that the job had ended.
+            Nothing::Ended if !top => Nothing::Changed,
+            why => why,
+        })?;
+    }
+    if !order.claim(procs.now()) {
+        return Err(Nothing::Late);
+    }
+    let ask = |one: &Seen| {
+        let handle = handles.iter().find(|(id, _)| *id == one.id);
+        handle.is_some_and(|(_, handle)| procs.ask(handle, one.id))
+    };
+    let (top, rest) = ends.split_first().ok_or(Nothing::Refused)?;
+    same(procs, top)?;
+    if !ask(top) {
+        return Err(match procs.look(top.id) {
+            Looked::Gone => Nothing::Ended,
+            _ => Nothing::Refused,
+        });
+    }
+    let mut sent = Sent {
+        asked: vec![top.id],
+        skipped: 0,
+    };
+    for one in rest {
+        match same(procs, one) {
+            Ok(()) if ask(one) => sent.asked.push(one.id),
+            // It ended by itself, or with its parent: there was nobody to ask.
+            Err(Nothing::Ended) => {}
+            _ => sent.skipped += 1,
+        }
+    }
+    Ok(sent)
+}
+
+/// Has a handle on each of `ends`, had before it's looked at, so that what was looked at is what
+/// the handle is on. Gives those that are there. One that ended meanwhile is left out, as a
+/// compiler does all the time, unless it was agreed to; any other doubt is a no to all.
+fn held<P: Processes>(
+    procs: &P,
+    agreed: &[Seen],
+    ends: Vec<Seen>,
+    handles: &mut Vec<(ProcId, P::Handle)>,
+) -> Result<Vec<Seen>, Nothing> {
+    let mut there = Vec::new();
+    for (at, one) in ends.into_iter().enumerate() {
+        let had = handles.iter().any(|(id, _)| *id == one.id);
+        let new = if had { None } else { procs.open(one.id) };
+        match same(procs, &one) {
+            Ok(()) if had || new.is_some() => {}
+            Ok(()) => return Err(Nothing::Refused),
+            Err(Nothing::Ended) if at > 0 && !agreed.contains(&one) => continue,
+            Err(Nothing::Ended) if at > 0 => return Err(Nothing::Changed),
+            Err(why) => return Err(why),
+        }
+        handles.extend(new.map(|new| (one.id, new)));
+        there.push(one);
+    }
+    Ok(there)
+}
+
+/// Whether `one` is as it was seen, and this user's.
+fn same(procs: &impl Processes, one: &Seen) -> Result<(), Nothing> {
+    match procs.look(one.id) {
+        Looked::Is(now) if now.user != procs.me() => Err(Nothing::Refused),
+        Looked::Is(now) if now == *one => Ok(()),
+        Looked::Is(_) => Err(Nothing::Changed),
+        Looked::Gone => Err(Nothing::Ended),
+        Looked::Unsure => Err(Nothing::Refused),
+    }
+}
+
+/// How those `asked` are, once all have ended or `wait` is over. Only one proven gone has ended.
+pub(super) fn after(procs: &impl Processes, asked: &[ProcId], wait: Duration) -> After {
+    const STEP: Duration = Duration::from_millis(50);
+    let mut left = wait;
+    loop {
+        let mut after = After::default();
+        for id in asked {
+            match procs.look(*id) {
+                Looked::Gone => after.ended += 1,
+                // Another program since is the same process, and runs.
+                Looked::Is(_) => after.runs += 1,
+                Looked::Unsure => after.unknown += 1,
+            }
+        }
+        if after.ended == asked.len() || left.is_zero() {
+            return after;
+        }
+        procs.pause(STEP.min(left));
+        left = left.saturating_sub(STEP);
+    }
+}
+
+/// The system's own processes.
+pub(super) struct System {
+    /// Made up for each window, so what's kept of arguments says nothing outside it.
+    key: std::hash::RandomState,
+}
+
+impl System {
+    pub fn new() -> Self {
+        Self {
+            key: std::hash::RandomState::new(),
+        }
+    }
+
+    fn seen(&self, id: ProcId) -> Option<Seen> {
+        use std::hash::BuildHasher;
+        use std::os::unix::fs::MetadataExt;
+        let file = crate::hold::program_of(id.pid)?;
+        // On Linux the file it runs, though another has its path by now. macOS only has the path.
+        #[cfg(target_os = "linux")]
+        let about = std::fs::metadata(format!("/proc/{}/exe", id.pid)).ok()?;
+        #[cfg(not(target_os = "linux"))]
+        let about = std::fs::metadata(&file).ok()?;
+        Some(Seen {
+            id,
+            user: 0,
+            file,
+            inode: (about.dev(), about.ino()),
+            args: self.key.hash_one(super::system::whole_args(id)?),
+        })
+    }
+}
+
+/// The process number `id` has, where a signal to it reaches one process that isn't this one:
+/// 0 and less are whole groups, and 1 is the system.
+fn one(id: ProcId) -> Option<libc::pid_t> {
+    let pid = libc::pid_t::try_from(id.pid).ok()?;
+    (pid > 1 && id.pid != std::process::id()).then_some(pid)
+}
+
+impl Processes for System {
+    #[cfg(target_os = "linux")]
+    type Handle = std::os::fd::OwnedFd;
+    /// macOS has none.
+    #[cfg(not(target_os = "linux"))]
+    type Handle = ();
+
+    fn look(&self, id: ProcId) -> Looked {
+        use super::found::Still;
+        let seen = self.seen(id);
+        // Asked after all else, so what was read is this very process's.
+        match (super::system::still(id), seen) {
+            (Still::Ended, _) => Looked::Gone,
+            (Still::Runs(user), Some(seen)) => Looked::Is(Seen { user, ..seen }),
+            (Still::Runs(_), None) | (Still::Unsure, _) => Looked::Unsure,
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn open(&self, id: ProcId) -> Option<Self::Handle> {
+        use std::os::fd::FromRawFd;
+        let pid = one(id)?;
+        // SAFETY: pidfd_open takes a process number and flags, and gives a descriptor or -1.
+        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+        let fd = libc::c_int::try_from(fd).ok().filter(|fd| *fd >= 0)?;
+        // SAFETY: the descriptor just given, which nothing else has.
+        Some(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn open(&self, id: ProcId) -> Option<Self::Handle> {
+        one(id).map(|_| ())
+    }
+
+    #[cfg(target_os = "linux")]
+    fn ask(&self, handle: &Self::Handle, _: ProcId) -> bool {
+        use std::os::fd::AsRawFd;
+        let info = std::ptr::null::<libc::siginfo_t>();
+        let fd = handle.as_raw_fd();
+        // SAFETY: a signal through a descriptor that's held, with no extra information.
+        unsafe { libc::syscall(libc::SYS_pidfd_send_signal, fd, libc::SIGTERM, info, 0) == 0 }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn ask(&self, (): &Self::Handle, id: ProcId) -> bool {
+        // SAFETY: a signal to one process, which was looked at right before.
+        one(id).is_some_and(|pid| unsafe { libc::kill(pid, libc::SIGTERM) } == 0)
+    }
+
+    fn me(&self) -> u32 {
+        // SAFETY: it only reads this process's user.
+        unsafe { libc::geteuid() }
+    }
+
+    fn now(&self) -> Moment {
+        Moment::now()
+    }
+
+    fn pause(&self, wait: Duration) {
+        std::thread::sleep(wait);
+    }
+}

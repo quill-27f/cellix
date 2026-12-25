@@ -1,0 +1,503 @@
+//! Stopping a job, with processes that are made up and signals that are only written down.
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use super::ProcId;
+use super::stop::*;
+
+const ME: u32 = 501;
+
+fn id(pid: u32) -> ProcId {
+    ProcId { pid, started: 7 }
+}
+
+fn seen(pid: u32, file: &str) -> Seen {
+    Seen {
+        id: id(pid),
+        user: ME,
+        file: file.into(),
+        inode: (1, u64::from(pid)),
+        args: 1,
+    }
+}
+
+/// Processes that are what a test says they are.
+struct Stand {
+    are: RefCell<HashMap<ProcId, Looked>>,
+    /// Those no handle is given on.
+    shut: HashSet<ProcId>,
+    /// Those that refuse the signal.
+    refuse: HashSet<ProcId>,
+    /// Those that end once they're asked.
+    end: HashSet<ProcId>,
+    asked: RefCell<Vec<u32>>,
+    now: Cell<Moment>,
+}
+
+impl Stand {
+    fn of(all: &[Seen]) -> Self {
+        let are = all.iter().map(|s| (s.id, Looked::Is(s.clone())));
+        Self {
+            are: RefCell::new(are.collect()),
+            shut: HashSet::new(),
+            refuse: HashSet::new(),
+            end: HashSet::new(),
+            asked: RefCell::default(),
+            now: Cell::new(Moment::now()),
+        }
+    }
+
+    fn set(&self, pid: u32, to: Looked) {
+        self.are.borrow_mut().insert(id(pid), to);
+    }
+
+    fn pass(&self, time: Duration) {
+        let now = self.now.get();
+        self.now.set(Moment {
+            steady: now.steady + time,
+            wall: now.wall + time,
+        });
+    }
+}
+
+impl Processes for Stand {
+    type Handle = ();
+
+    fn look(&self, id: ProcId) -> Looked {
+        self.are.borrow().get(&id).cloned().unwrap_or(Looked::Gone)
+    }
+
+    fn open(&self, id: ProcId) -> Option<()> {
+        (!self.shut.contains(&id)).then_some(())
+    }
+
+    fn ask(&self, (): &(), id: ProcId) -> bool {
+        if self.refuse.contains(&id) {
+            return false;
+        }
+        self.asked.borrow_mut().push(id.pid);
+        if self.end.contains(&id) {
+            self.set(id.pid, Looked::Gone);
+        }
+        true
+    }
+
+    fn me(&self) -> u32 {
+        ME
+    }
+
+    fn now(&self) -> Moment {
+        self.now.get()
+    }
+
+    fn pause(&self, wait: Duration) {
+        self.pass(wait);
+    }
+}
+
+/// A host, its agent, and a shell that runs cargo with a compiler under it.
+fn job() -> (Vec<Seen>, Plan) {
+    let all = vec![
+        seen(10, "/opt/cellix"),
+        seen(11, "/opt/claude"),
+        seen(20, "/bin/zsh"),
+        seen(21, "/usr/bin/cargo"),
+        seen(22, "/usr/bin/rustc"),
+    ];
+    let plan = Plan {
+        agreed: all[..4].to_vec(),
+        ends: all[2..].to_vec(),
+    };
+    (all, plan)
+}
+
+/// Sends `plan` as it is at both looks, with `then` done right after the second.
+fn sent(stand: &Stand, plan: &Plan, then: impl Fn(&Stand)) -> Result<Sent, Nothing> {
+    let order = Order::given(stand.now());
+    let mut looks = 0;
+    send(stand, &order, &plan.agreed, &mut || {
+        looks += 1;
+        if looks == 2 {
+            then(stand);
+        }
+        Ok(plan.clone())
+    })
+}
+
+#[test]
+fn a_job_is_asked_from_the_top_down() {
+    let (all, plan) = job();
+    let stand = Stand::of(&all);
+    let sent = sent(&stand, &plan, |_| {}).unwrap();
+    assert_eq!(*stand.asked.borrow(), [20, 21, 22]);
+    assert_eq!((sent.asked.len(), sent.skipped), (3, 0));
+}
+
+#[test]
+fn nothing_goes_to_the_rest_where_the_top_cant_be_asked() {
+    let (all, plan) = job();
+    let other = Looked::Is(seen(20, "/usr/bin/git"));
+    for (to, why) in [
+        (Looked::Gone, Nothing::Ended),
+        (other, Nothing::Changed),
+        (Looked::Unsure, Nothing::Refused),
+    ] {
+        let stand = Stand::of(&all);
+        assert_eq!(sent(&stand, &plan, |s| s.set(20, to.clone())), Err(why));
+        assert!(stand.asked.borrow().is_empty(), "{why:?}");
+    }
+    let mut stand = Stand::of(&all);
+    stand.refuse.insert(id(20));
+    assert_eq!(sent(&stand, &plan, |_| {}), Err(Nothing::Refused));
+    assert!(stand.asked.borrow().is_empty());
+}
+
+#[test]
+fn one_handle_or_one_look_missing_stops_all_of_it() {
+    let (all, plan) = job();
+    let mut stand = Stand::of(&all);
+    stand.shut.insert(id(22));
+    assert_eq!(sent(&stand, &plan, |_| {}), Err(Nothing::Refused));
+    assert!(stand.asked.borrow().is_empty());
+
+    let stand = Stand::of(&all);
+    let unsure = sent(&stand, &plan, |s| s.set(22, Looked::Unsure));
+    assert_eq!(unsure, Err(Nothing::Refused));
+    assert!(stand.asked.borrow().is_empty());
+
+    let stand = Stand::of(&all);
+    let another = Seen {
+        user: 0,
+        ..all[4].clone()
+    };
+    let others = sent(&stand, &plan, |s| s.set(22, Looked::Is(another.clone())));
+    assert_eq!(others, Err(Nothing::Refused));
+    assert!(stand.asked.borrow().is_empty());
+}
+
+/// The shell stays the same process while its command goes from one to the next, even to one that
+/// reads the same.
+#[test]
+fn what_changed_since_the_question_isnt_asked() {
+    let (all, plan) = job();
+    let stand = Stand::of(&all);
+    let order = Order::given(stand.now());
+    let mut next = plan.clone();
+    next.agreed[3] = seen(31, "/usr/bin/cargo");
+    let went = send(&stand, &order, &plan.agreed, &mut || Ok(next.clone()));
+    assert_eq!(went, Err(Nothing::Changed));
+
+    // Only at the second look, and only by its arguments.
+    let order = Order::given(stand.now());
+    let mut looks = 0;
+    let went = send(&stand, &order, &plan.agreed, &mut || {
+        looks += 1;
+        let mut plan = plan.clone();
+        plan.agreed[3].args = looks;
+        Ok(plan)
+    });
+    assert_eq!((went, looks), (Err(Nothing::Changed), 2));
+
+    // Right after it: a command that was named, and the session itself.
+    for pid in [10, 11, 21] {
+        let went = sent(&stand, &plan, |s| s.set(pid, Looked::Gone));
+        assert_eq!(went, Err(Nothing::Changed), "{pid}");
+        stand.set(
+            pid,
+            Looked::Is(all.iter().find(|s| s.id.pid == pid).unwrap().clone()),
+        );
+    }
+    assert!(stand.asked.borrow().is_empty());
+}
+
+/// As a test that begins while the handles are had: the second look doesn't give the job any more.
+#[test]
+fn what_appears_at_the_last_look_stops_all_of_it() {
+    let (all, plan) = job();
+    let stand = Stand::of(&all);
+    let order = Order::given(stand.now());
+    let mut looks = 0;
+    let went = send(&stand, &order, &plan.agreed, &mut || {
+        looks += 1;
+        if looks == 1 {
+            Ok(plan.clone())
+        } else {
+            Err(Nothing::Changed)
+        }
+    });
+    assert_eq!((went, looks), (Err(Nothing::Changed), 2));
+    assert!(stand.asked.borrow().is_empty());
+}
+
+#[test]
+fn another_compiler_is_no_change() {
+    let (mut all, plan) = job();
+    all.push(seen(23, "/usr/bin/rustc"));
+    let stand = Stand::of(&all);
+    let order = Order::given(stand.now());
+    let mut looks = 0;
+    let went = send(&stand, &order, &plan.agreed, &mut || {
+        looks += 1;
+        let mut plan = plan.clone();
+        if looks == 2 {
+            stand.set(22, Looked::Gone);
+            plan.ends[2] = all[5].clone();
+        }
+        Ok(plan)
+    });
+    assert_eq!(went.unwrap().skipped, 0);
+    assert_eq!(*stand.asked.borrow(), [20, 21, 23]);
+}
+
+#[test]
+fn a_child_that_changed_after_the_top_was_asked_is_skipped_and_counted() {
+    struct Late(Stand);
+    impl Processes for Late {
+        type Handle = ();
+        fn look(&self, id: ProcId) -> Looked {
+            self.0.look(id)
+        }
+        fn open(&self, id: ProcId) -> Option<()> {
+            self.0.open(id)
+        }
+        fn ask(&self, handle: &(), id: ProcId) -> bool {
+            self.0.set(22, Looked::Is(seen(22, "/usr/bin/git")));
+            self.0.ask(handle, id)
+        }
+        fn me(&self) -> u32 {
+            ME
+        }
+        fn now(&self) -> Moment {
+            self.0.now()
+        }
+        fn pause(&self, wait: Duration) {
+            self.0.pause(wait);
+        }
+    }
+    let (all, plan) = job();
+    let stand = Late(Stand::of(&all));
+    let order = Order::given(stand.now());
+    let went = send(&stand, &order, &plan.agreed, &mut || Ok(plan.clone())).unwrap();
+    assert_eq!((went.asked, went.skipped), (vec![id(20), id(21)], 1));
+    assert_eq!(*stand.0.asked.borrow(), [20, 21]);
+}
+
+/// The window never looks here: the sender keeps the time by itself.
+#[test]
+fn a_look_that_hangs_past_the_time_sends_nothing() {
+    let (all, plan) = job();
+    for hangs in [1, 2] {
+        let stand = Stand::of(&all);
+        let order = Order::given(stand.now());
+        let mut looks = 0;
+        let went = send(&stand, &order, &plan.agreed, &mut || {
+            looks += 1;
+            if looks == hangs {
+                stand.pass(Duration::from_secs(6));
+            }
+            Ok(plan.clone())
+        });
+        assert_eq!(went, Err(Nothing::Late));
+        assert!(stand.asked.borrow().is_empty());
+        assert!(order.expire(), "it's over for the window too");
+    }
+}
+
+#[test]
+fn an_order_the_window_let_go_of_is_never_sent() {
+    let (all, plan) = job();
+    let stand = Stand::of(&all);
+    let order = Order::given(stand.now());
+    let went = send(&stand, &order, &plan.agreed, &mut || {
+        assert!(order.expire());
+        Ok(plan.clone())
+    });
+    assert_eq!(went, Err(Nothing::Late));
+    assert!(stand.asked.borrow().is_empty());
+}
+
+#[test]
+fn an_order_is_sent_once() {
+    let (all, plan) = job();
+    let stand = Stand::of(&all);
+    let order = Order::given(stand.now());
+    let mut again = || send(&stand, &order, &plan.agreed, &mut || Ok(plan.clone()));
+    assert!(again().is_ok());
+    assert_eq!(again(), Err(Nothing::Late));
+    assert_eq!(*stand.asked.borrow(), [20, 21, 22]);
+    assert!(!order.expire(), "what was sent isn't said not to have been");
+}
+
+/// Both at the same moment, many times: always one of them, never both.
+#[test]
+fn either_the_window_or_the_sender_has_an_order() {
+    let (all, plan) = job();
+    for _ in 0..500 {
+        let stand = Stand::of(&all);
+        let order = Arc::new(Order::given(stand.now()));
+        let gate = Arc::new(std::sync::Barrier::new(2));
+        let window = {
+            let (order, gate) = (order.clone(), gate.clone());
+            std::thread::spawn(move || {
+                gate.wait();
+                order.expire()
+            })
+        };
+        let mut looks = 0;
+        let went = send(&stand, &order, &plan.agreed, &mut || {
+            looks += 1;
+            if looks == 2 {
+                gate.wait();
+            }
+            Ok(plan.clone())
+        });
+        assert_ne!(went.is_ok(), window.join().unwrap());
+        assert_eq!(went.is_ok(), !stand.asked.borrow().is_empty());
+    }
+}
+
+/// The clock that only goes forward can stand still while the machine sleeps.
+#[test]
+fn an_answer_from_before_the_machine_slept_is_late() {
+    let given = Moment::now();
+    let order = Order::given(given);
+    let hour = Duration::from_secs(3600);
+    assert!(!order.late(given));
+    for wall in [given.wall + hour, given.wall - hour] {
+        assert!(order.late(Moment { wall, ..given }));
+    }
+    let steady = given.steady + IN_TIME;
+    assert!(order.late(Moment { steady, ..given }));
+}
+
+#[test]
+fn only_one_that_is_proven_gone_has_ended() {
+    let (all, plan) = job();
+    let mut stand = Stand::of(&all);
+    stand.end.insert(id(20));
+    let sent = sent(&stand, &plan, |_| {}).unwrap();
+    stand.set(22, Looked::Unsure);
+    let after = after(&stand, &sent.asked, Duration::from_secs(5));
+    let is = After {
+        ended: 1,
+        runs: 1,
+        unknown: 1,
+    };
+    assert_eq!(after, is);
+}
+
+#[test]
+fn a_tool_is_known_by_its_name_where_tools_are_installed() {
+    let home = Path::new("/Users/you");
+    let known = |file: &str| tool(Path::new(file), Some(home));
+    assert_eq!(known("/bin/zsh"), Some(Tool::Shell));
+    assert_eq!(known("/usr/bin/git"), Some(Tool::Other));
+    assert_eq!(
+        known("/opt/homebrew/Cellar/ripgrep/14.1/bin/rg"),
+        Some(Tool::Other)
+    );
+    assert_eq!(known("/Users/you/.cargo/bin/cargo"), Some(Tool::Other));
+    let rustc = "/Users/you/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rustc";
+    assert_eq!(known(rustc), Some(Tool::Compiler));
+    assert_eq!(
+        known("/usr/bin/x86_64-linux-gnu-gcc-13"),
+        Some(Tool::Compiler)
+    );
+    assert_eq!(
+        known("/usr/bin/x86_64-linux-gnu-ld.bfd"),
+        Some(Tool::Compiler)
+    );
+    for not in [
+        // The right name in any folder.
+        "/Users/you/project/git",
+        "/tmp/bin/git",
+        "/Users/you/project/target/debug/cargo",
+        "/Users/you/.cargo/bin/own/git",
+        "/Users/other/.cargo/bin/git",
+        "/usr/binaries/git",
+        "/usr/bin/../../tmp/git",
+        "git",
+        // What cargo built, an agent, and what runs scripts.
+        "/Users/you/project/target/debug/deps/app-1f0c",
+        "/usr/bin/claude",
+        "/Users/you/.cargo/bin/codex",
+        "/usr/bin/python3",
+        "/opt/homebrew/Cellar/node/25.0/bin/node",
+        "/usr/bin/git (deleted)",
+        "/usr/bin/x86_64-linux-gnu-python-3",
+    ] {
+        assert_eq!(known(not), None, "{not}");
+    }
+    assert_eq!(tool(Path::new("/Users/you/.cargo/bin/cargo"), None), None);
+}
+
+/// A program this test starts, ended with it.
+struct Own(std::process::Child);
+
+impl Own {
+    /// `sleep`, by its real file, once it runs that: a moment before it's still this test.
+    fn sleeps(system: &System) -> (Self, Seen) {
+        let sleep = std::process::Command::new("/bin/sleep").arg("60").spawn();
+        let own = Self(sleep.unwrap());
+        let pid = own.0.id();
+        for _ in 0..200 {
+            let started = crate::hold::started_of(pid);
+            let is = started.map(|started| system.look(ProcId { pid, started }));
+            if let Some(Looked::Is(seen)) = is
+                && seen.file.file_name().is_some_and(|name| name == "sleep")
+            {
+                return (own, seen);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the sleep never ran");
+    }
+}
+
+impl Drop for Own {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn a_real_program_is_asked_and_ends_and_another_with_its_number_isnt() {
+    let system = System::new();
+    let (mut own, seen) = Own::sleeps(&system);
+    assert_eq!(system.look(seen.id), Looked::Is(seen.clone()));
+
+    // One that started at another time isn't it.
+    let mut other = seen.clone();
+    other.id.started += 1;
+    let plan = |one: &Seen| Plan {
+        agreed: vec![one.clone()],
+        ends: vec![one.clone()],
+    };
+    let order = Order::given(system.now());
+    let is = plan(&other);
+    let went = send(&system, &order, &is.agreed, &mut || Ok(is.clone()));
+    assert_eq!(went, Err(Nothing::Ended));
+    assert!(own.0.try_wait().unwrap().is_none(), "it still runs");
+
+    let order = Order::given(system.now());
+    let is = plan(&seen);
+    let went = send(&system, &order, &is.agreed, &mut || Ok(is.clone())).unwrap();
+    assert_eq!(went.asked, [seen.id]);
+    use std::os::unix::process::ExitStatusExt;
+    assert_eq!(own.0.wait().unwrap().signal(), Some(libc::SIGTERM));
+    let after = after(&system, &went.asked, Duration::from_secs(5));
+    assert_eq!(after.ended, 1);
+}
+
+#[test]
+fn a_signal_never_goes_to_a_group_the_system_or_this_program() {
+    let system = System::new();
+    for pid in [0, 1, std::process::id(), u32::MAX] {
+        assert!(system.open(ProcId { pid, started: 0 }).is_none(), "{pid}");
+    }
+}
