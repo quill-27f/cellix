@@ -5158,7 +5158,7 @@ workspace, with the bar at the foot still under it (approved in Claude Design, b
   picture gives the machine's memory, or its cores, an area each to every workspace (past six,
   the small ones are one "N more"), to each Linux box here, to what's in no workspace, to
   everything else, and to what's free, the workspace with the largest job showing what it's made of,
-  each piece by name and those too small for one together as "N more"; then the totals, and a list
+  each piece by name and two or more too small for one together as "N more"; then the totals, and a list
   of workspaces, their agents and jobs, and of all the rest, so that nothing that runs is left out
   (#390). An area too small for its name says it under the pointer, and a press picks
   its row. While the pointer is on the list or a row is picked, its rows stand: an ended one stays,
@@ -8426,19 +8426,29 @@ path can't be, it isn't known.
 | Started after the look | Looked for once more, and then a part | The same |
 
 **Every process has one owner, and what's said to be nobody's is only what's known to be** (#390).
-Each that the table has is counted once (`machine::whose`), by the first of these that says: the
-Linux box it is or is under; the nearest server, host or held program over it, in a workspace or in
-none; whom it was seen to be under at an earlier reading; the session its environment names, where
-it's no older than that session; the workspace whose folder it's in. All others are Everything else.
+Each that the table has is counted once (`machine::whose`), by the first of these that says:
 
-- A host or a server that runs and is in no workspace that's known has a row, "Cellix sessions not
-  placed", with all it runs. So has what a process started that couldn't be read, and then the row
-  says "Processes not placed", as nothing says they're Cellix's.
-- What was seen under a session stays its workspace's after the session has gone, or its host has,
-  and what was under one in no workspace is its workspace's from when that has one. A name in an
-  environment is less: another session can have the same socket later. So it's asked anew at each
-  reading, by the oldest that was seen to hand it on, and only where it last put the process is kept.
-  This is for showing, and never proof for a stop.
+1. the Linux box it is or is under, the outermost of them;
+2. the nearest server, host or held program, itself or over it, in a workspace or in none;
+3. whom it, or the nearest over it, was seen to be under at an earlier reading;
+4. the session that its environment names, or that of the nearest over it, where it's no older than
+   that session;
+5. the workspace whose folder it's in, the deepest that holds it.
+
+Where none of them says, and what's at the top of its line was started by a process that's there and
+couldn't be read, it can't be told whose it is. All others are Everything else.
+
+- What's in no workspace that's known has one row: the hosts and servers that run and are in none,
+  with what they run, and what can't be told. Its name says what it holds, "Cellix sessions not
+  placed", or servers, or processes; with any that can't be told it's "Processes not placed", as
+  nothing says those are Cellix's.
+- What was seen under a session is its workspace's after the session or its host has gone, for as
+  long as that workspace is in the list, and else in none. What was under a host in no workspace is
+  its workspace's from when that has one.
+- A name in an environment is less: another session can have the same socket later. The environment
+  is read once for each process, and which session its socket means is asked anew at each reading,
+  by the oldest that was seen to hand the name on. Kept are the socket, that oldest, and where the
+  name last put the process. This is for showing, and never proof for a stop.
 - What's known of a process is kept till a list of all processes lacks it, or its number is
   another's. One that couldn't be read is still there. One that can never be read, as a hidden one
   on Linux, keeps nothing of those that are gone.
@@ -8460,9 +8470,9 @@ a box or asked of it.
 with why it has no numbers, and none in any sum. A workspace on this machine that the reading lacks
 stands after the workspaces; one on another machine under "On other machines"; and one in a box here
 under that box, only where the box's ID says so. Desktop asks its own Vitrine for the ID of the
-machine by name (`vitrine inspect --json`, which only reads, 3 s at most), once a machine each time
-the page is opened, and only where a Vitrine box shows. No name is proof. A press brings its tab
-forward.
+machine by name (`vitrine inspect --json`, which only reads, 3 s at most), once for each host as a
+bookmark spells it, its user too, each time the page is opened, and only where a Vitrine box shows.
+No name is proof. Open on its row brings its tab forward; a press on the row picks it.
 
 A load also has what's in memory at this moment
 (`resident`, on macOS), which the page says beside the charge where it's less than half of it (`Load::in_memory`).
