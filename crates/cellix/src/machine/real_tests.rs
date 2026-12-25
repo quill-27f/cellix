@@ -3,7 +3,7 @@
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use super::{Clues, ProcId, found::Still, system};
+use super::{Clues, Cost, Proc, ProcId, found::Still, system};
 
 /// A process a test started, ended with it.
 struct Runs(Child);
@@ -91,88 +91,178 @@ fn a_process_says_its_arguments_and_its_folder() {
     }
 }
 
-/// A server the table shows and no list of sockets has is still there: only one that said it
-/// keeps its sessions in another cache is left out. By the very filter a look uses.
-#[test]
-fn only_another_caches_server_is_left_out() {
-    use super::found::{Asked, Look, Peer, Says, joined};
-    use super::reader::of_cache;
-    let folder = std::path::PathBuf::from("/w/shop");
-    let base = std::path::Path::new("/c/sessions");
-    let now = system::reading().unwrap();
-    let id = now.procs[&std::process::id()].id;
-    let listed = |kept: Option<&str>| cellix_agent::route::Found {
-        socket: cellix_agent::socket_path(&folder),
-        facts: Some(
-            serde_json::from_value(serde_json::json!({
-                "pid": 1, "version": "0", "started": 0, "desktop": 0, "terminal": 0, "kept": kept,
-            }))
-            .unwrap(),
-        ),
-        connected: Ok(Some(1)),
-    };
-    let mut silent = listed(None);
-    silent.facts = None;
-    let ours = listed(Some("/c/sessions/1"));
-    let anothers = listed(Some("/tmp/test/sessions/1"));
-    let cases = [
-        (Some(vec![]), true),
-        (None, true),
-        (Some(vec![listed(None)]), true),
-        (Some(vec![silent]), true),
-        (Some(vec![ours]), true),
-        (Some(vec![anothers]), false),
-    ];
-    for (n, (servers, stays)) in cases.into_iter().enumerate() {
-        // The workspace in the list, with no session, and in no list at all.
-        for in_list in [true, false] {
-            let says = Says {
-                servers: [(folder.clone(), vec![id])].into(),
-                whole: true,
-                ..Says::default()
-            };
-            let look = Look {
-                now: &now,
-                says: of_cache(says, servers.as_deref(), &|_| None, base),
-                folders: true,
-            };
-            let asked = Asked {
-                folder: folder.clone(),
-                server: Peer::Silent,
-                entries: Vec::new(),
-                whole: true,
-            };
-            let asked = if in_list { vec![asked] } else { Vec::new() };
-            let found = joined(asked, &look);
-            assert_eq!(found.places.len(), usize::from(stays && in_list), "{n}");
-            assert_eq!(found.again, stays, "{n} {in_list}");
-        }
+/// Clues that say nothing, where the processes are made up and their numbers may be somebody's.
+struct Mute;
+
+impl Clues for Mute {
+    fn held(&self, _: ProcId) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    fn folder(&self, _: ProcId) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    fn args(&self, _: ProcId) -> Vec<String> {
+        Vec::new()
     }
 }
 
-/// Without a word of its own, a server is another cache's where its environment says so.
+/// Whose cache a server has is told by process, and once: what's known to be another cache's is
+/// neither this workspace's cost nor a doubt, and what isn't known is a doubt and no cost. By the
+/// very code a look uses, from the sockets' list to the places.
 #[test]
-fn a_servers_environment_says_whose_cache_it_has() {
-    use super::found::Says;
-    use super::reader::of_cache;
+fn a_server_is_a_workspaces_only_where_its_cache_is_this_one() {
+    use std::path::{Path, PathBuf};
+
+    use super::found::{Asked, Look, Says, joined};
+    use super::reader::Caches;
     let dir = tempfile::tempdir().unwrap();
-    let base = dir.path().join("c/cellix/sessions");
+    let at = |name: &str| dir.path().join(name).join("cellix/sessions");
+    let (base, other) = (at("ours"), at("other"));
     std::fs::create_dir_all(&base).unwrap();
-    std::os::unix::fs::symlink(dir.path().join("c"), dir.path().join("link")).unwrap();
-    let id = ProcId { pid: 5, started: 1 };
-    let says = Says {
-        servers: [("/w/shop".into(), vec![id])].into(),
-        whole: true,
-        ..Says::default()
+    std::fs::create_dir_all(&other).unwrap();
+    std::os::unix::fs::symlink(dir.path().join("ours"), dir.path().join("link")).unwrap();
+    let folder = PathBuf::from("/w/shop");
+    let id = |pid| ProcId { pid, started: 1 };
+    let mut now = system::reading().unwrap();
+    now.procs.clear();
+    for (pid, parent, name) in [(10, 1, "cellix"), (11, 10, "gopls"), (20, 1, "cellix")] {
+        let proc = Proc {
+            id: id(pid),
+            parent,
+            name: name.into(),
+            age: Duration::from_secs(60),
+            cost: Some(Cost::default()),
+        };
+        now.procs.insert(pid, proc);
+    }
+    now.unread.clear();
+    now.whole = true;
+    // What listens at the folder's socket: who, and what it says of its sessions if it speaks.
+    type Said<'a> = Option<(
+        std::io::Result<Option<u32>>,
+        Option<(u32, Option<&'a Path>)>,
+    )>;
+    let list = |said: Said| -> Vec<cellix_agent::route::Found> {
+        let found = said.map(|(connected, facts)| cellix_agent::route::Found {
+            socket: cellix_agent::socket_path(&folder),
+            facts: facts.map(|(pid, kept)| {
+                let kept = kept.map(|kept| kept.join("1"));
+                serde_json::from_value(serde_json::json!({
+                    "pid": pid, "version": "0", "started": 0,
+                    "desktop": 0, "terminal": 0, "kept": kept,
+                }))
+                .unwrap()
+            }),
+            connected,
+        });
+        found.into_iter().collect()
     };
-    for (at, stays) in [
-        (None, true),
-        (Some(base.clone()), true),
-        (Some(dir.path().join("link/cellix/sessions")), true),
-        (Some("/tmp/another/cellix/sessions".into()), false),
-    ] {
-        let said = of_cache(says.clone(), Some(&[]), &|_| at.clone(), &base);
-        assert_eq!(!said.servers.is_empty(), stays, "{at:?}");
+    let hangs = || Err(std::io::ErrorKind::TimedOut.into());
+    let refuses = || Err(std::io::ErrorKind::ConnectionRefused.into());
+    let link = at("link");
+    let gone = at("gone");
+    // Which servers the table shows for the folder, what's at its socket, where each process's
+    // environment has its sessions; then the server that's shown, and whether that's all.
+    type Env<'a> = &'a dyn Fn(u32) -> Option<&'a Path>;
+    let ours: Env = &|_| Some(&base);
+    let another: Env = &|_| Some(&other);
+    let old_ours: Env = &|pid| Some(if pid == 10 { &base } else { &other });
+    let aliased: Env = &|_| Some(&link);
+    let lost: Env = &|_| Some(&gone);
+    let nothing: Env = &|_| None;
+    let cases: Vec<(&[u32], Said, Env, Option<u32>, bool)> = vec![
+        // It answers, and says nothing of where it keeps them.
+        (&[10], Some((Ok(Some(10)), None)), ours, Some(10), true),
+        (&[10], Some((Ok(Some(10)), None)), aliased, Some(10), true),
+        (&[10], Some((Ok(Some(10)), None)), another, None, true),
+        (&[10], Some((Ok(Some(10)), None)), nothing, None, false),
+        (&[10], Some((Ok(Some(10)), None)), lost, None, false),
+        (
+            &[10],
+            Some((Ok(Some(10)), Some((10, None)))),
+            another,
+            None,
+            true,
+        ),
+        // It says so itself, which counts before its environment.
+        (
+            &[10],
+            Some((Ok(Some(10)), Some((10, Some(&base))))),
+            nothing,
+            Some(10),
+            true,
+        ),
+        (
+            &[10],
+            Some((Ok(Some(10)), Some((10, Some(&other))))),
+            nothing,
+            None,
+            true,
+        ),
+        // It hangs, or refuses as a busy one does.
+        (&[10], Some((hangs(), None)), another, None, true),
+        (&[10], Some((hangs(), None)), ours, None, false),
+        (&[10], Some((refuses(), None)), another, None, true),
+        (&[10], Some((refuses(), None)), ours, None, false),
+        // It's in no list.
+        (&[10], None, another, None, true),
+        (&[10], None, ours, None, false),
+        (&[10], None, nothing, None, false),
+        (&[], None, nothing, None, true),
+        // The old one answers and is another cache's, beside this cache's, and turned round.
+        (
+            &[10, 20],
+            Some((Ok(Some(20)), Some((20, Some(&other))))),
+            old_ours,
+            None,
+            false,
+        ),
+        (
+            &[10, 20],
+            Some((Ok(Some(10)), Some((10, Some(&base))))),
+            old_ours,
+            Some(10),
+            true,
+        ),
+        (&[10, 20], Some((hangs(), None)), old_ours, None, false),
+    ];
+    for (n, (runs, said, environment, server, whole)) in cases.into_iter().enumerate() {
+        let list = list(said);
+        let sessions = |id: ProcId| environment(id.pid).map(Path::to_path_buf);
+        let caches = Caches {
+            servers: Some(&list),
+            sessions: &sessions,
+            base: &base,
+        };
+        let mut says = Says {
+            whole: true,
+            ..Says::default()
+        };
+        if !runs.is_empty() {
+            let ids = runs.iter().map(|pid| id(*pid)).collect();
+            says.servers.insert(folder.clone(), ids);
+        }
+        let asked = Asked {
+            folder: folder.clone(),
+            server: caches.server(&folder, &now, &says),
+            entries: Vec::new(),
+            whole: true,
+        };
+        let look = Look {
+            now: &now,
+            says: caches.ours(says),
+            folders: true,
+        };
+        let found = joined(vec![asked], &look);
+        let shown = found.places.first().and_then(|place| place.server);
+        assert_eq!(shown, server.map(id), "{n}");
+        assert_eq!(found.again, !whole, "{n}");
+        // What it started is the workspace's only with it.
+        let owners = super::whose(&now, &found.places, &mut super::Ties::default(), &Mute);
+        let own = owners.whose[&id(11)] == super::Whose::Server(0);
+        assert_eq!(own, server == Some(10), "{n}");
     }
 }
 

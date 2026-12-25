@@ -8238,7 +8238,9 @@ gives what each workspace, agent and job costs. Two rules stand over it.
   and every folder of sessions could be listed. Else it isn't known, and is asked for again at the
   next reading. A host or server that says it runs and is in no list, as where its project's folder
   was renamed, is a part missing too; only one known to be another cache's is left out,
-  by its own word or by `HOME` and `XDG_CACHE_HOME` in its environment. Two limits
+  by its own word or by `HOME` and `XDG_CACHE_HOME` in its environment. That's told once for each
+  process (`Caches`), so a server that answers for a folder is no more this cache's than one the table
+  shows. Two limits
   are fine for showing, and are never proof for a stop: Cellix's processes are known by names that
   begin with `cellix`, and a look for workspaces stands for ten seconds.
 

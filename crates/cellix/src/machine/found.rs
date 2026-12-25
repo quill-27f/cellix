@@ -141,8 +141,6 @@ pub(super) enum Peer {
     Unsaid,
     /// Nothing listens there, or nothing that could be reached: it ended, or it's busy.
     Silent,
-    /// A server that keeps its sessions in another cache, and so is that one's.
-    AnotherCaches,
 }
 
 /// What's kept beside a host's socket, which only its files say.
@@ -221,7 +219,6 @@ pub(super) fn joined(asked: Vec<Asked>, look: &Look) -> Found {
                 Peer::Silent => {
                     place.whole &= look.ended(says.servers.contains_key(&place.folder));
                 }
-                Peer::AnotherCaches => {}
             }
             for entry in asked.entries {
                 entry_in(&mut place, entry, look, &answers, &cellix);
@@ -295,7 +292,7 @@ fn entry_in(
                 _ => place.idle.push(host),
             }
         }
-        Peer::Unsaid | Peer::AnotherCaches => place.unknown.push(unknown(None)),
+        Peer::Unsaid => place.unknown.push(unknown(None)),
         // A busy one says itself which socket it serves. The number in the file beside it is no
         // word of that: it may be another's, and gave one workspace the other's work. Where no
         // process says so, it's what one that has ended left there.

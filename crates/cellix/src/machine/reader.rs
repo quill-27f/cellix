@@ -187,14 +187,6 @@ pub fn look(folders: Vec<(PathBuf, Option<PathBuf>)>, base: &Path) -> Option<Fou
         (servers.join(), entries)
     });
     let servers = servers.ok().and_then(Result::ok);
-    let asked: Vec<Asked> = (folders.into_iter().zip(looks).zip(entries))
-        .map(|(((folder, kept), look), entries)| Asked {
-            server: (servers.as_ref()).map_or(Peer::Unsaid, |all| server(all, &folder, &kept)),
-            folder,
-            entries,
-            whole: look.whole,
-        })
-        .collect();
     // Read after all have answered, so each that did is in it while it runs.
     let now = super::processes()?;
     let args = |id| super::Clues::args(&system::Asked, id);
@@ -206,7 +198,20 @@ pub fn look(folders: Vec<(PathBuf, Option<PathBuf>)>, base: &Path) -> Option<Fou
         let at = system::sessions(id)?;
         (system::still(id) == super::found::Still::Runs(me)).then_some(at)
     };
-    let says = of_cache(says, servers.as_deref(), &sessions, base);
+    let caches = Caches {
+        servers: servers.as_deref(),
+        sessions: &sessions,
+        base,
+    };
+    let asked: Vec<Asked> = (folders.into_iter().zip(looks).zip(entries))
+        .map(|(((folder, _), look), entries)| Asked {
+            server: caches.server(&folder, &now, &says),
+            folder,
+            entries,
+            whole: look.whole,
+        })
+        .collect();
+    let says = caches.ours(says);
     let look = Look {
         now: &now,
         says,
@@ -221,55 +226,104 @@ fn under(base: &Path, path: &Path) -> bool {
     path.starts_with(base) || base.canonicalize().is_ok_and(|base| path.starts_with(base))
 }
 
-/// `says` without what's known to be another cache's, as a test's: a host by its socket, which
-/// isn't under `base`, and a server by what it said for itself among `servers`, or by where its
-/// environment has it keep its `sessions`. One that says neither stays, since nothing says whose
-/// it is: its socket may have been cleaned away, or it started since they were asked.
+/// Whose cache a server keeps its sessions in.
 #[cfg(unix)]
-pub(super) fn of_cache(
-    mut says: super::found::Says,
-    servers: Option<&[cellix_agent::route::Found]>,
-    sessions: &dyn Fn(super::ProcId) -> Option<PathBuf>,
-    base: &Path,
-) -> super::found::Says {
-    says.hosts.retain(|socket, _| under(base, socket));
-    says.servers.retain(|folder, ids| {
-        let socket = cellix_agent::socket_path(folder);
-        let mut all = servers.unwrap_or_default().iter();
-        let facts = all
-            .find(|found| found.socket == socket)
-            .and_then(|found| found.facts.as_ref());
-        if let Some(kept) = facts.and_then(|facts| facts.kept.as_deref()) {
-            return under(base, Path::new(kept));
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Cache {
+    Ours,
+    Another,
+    Unknown,
+}
+
+/// What tells whose cache each server has: the one place that says so, for the process that
+/// answers for a folder as for those the table shows.
+#[cfg(unix)]
+pub(super) struct Caches<'a> {
+    /// The servers' sockets, and what each said. None where they couldn't be listed.
+    pub servers: Option<&'a [cellix_agent::route::Found]>,
+    /// Where a process keeps its sessions by its own environment.
+    pub sessions: &'a dyn Fn(super::ProcId) -> Option<PathBuf>,
+    /// Where this cache's are kept.
+    pub base: &'a Path,
+}
+
+#[cfg(unix)]
+impl Caches<'_> {
+    /// By what that very process said, else by its environment. A folder's old server and the
+    /// one that takes over run side by side for a while, so what one says is no word of the other.
+    fn of(&self, id: super::ProcId) -> Cache {
+        let mut all = self.servers.unwrap_or_default().iter();
+        let kept = all.find_map(|found| {
+            let facts = found.facts.as_ref().filter(|facts| facts.pid == id.pid)?;
+            facts.kept.as_deref().map(PathBuf::from)
+        });
+        let at = match kept {
+            // One project's folder, which is in the base.
+            Some(kept) => kept.parent().unwrap_or(&kept).to_path_buf(),
+            None => match (self.sessions)(id) {
+                Some(base) => base,
+                None => return Cache::Unknown,
+            },
+        };
+        if at == self.base {
+            return Cache::Ours;
         }
-        ids.retain(|id| sessions(*id).is_none_or(|at| same(base, &at)));
-        !ids.is_empty()
-    });
-    says
-}
-
-/// Whether both are one folder, by their own paths or where links lead.
-#[cfg(unix)]
-fn same(a: &Path, b: &Path) -> bool {
-    a == b
-        || a.canonicalize()
-            .is_ok_and(|a| b.canonicalize().is_ok_and(|b| a == b))
-}
-
-/// Which process is `folder`'s server, among `all` that were found.
-#[cfg(unix)]
-fn server(all: &[cellix_agent::route::Found], folder: &Path, kept: &Path) -> super::found::Peer {
-    use super::found::Peer;
-    let socket = cellix_agent::socket_path(folder);
-    let Some(found) = all.iter().find(|found| found.socket == socket) else {
-        return Peer::Silent;
-    };
-    let facts = found.facts.as_ref();
-    let at = facts.and_then(|facts| facts.kept.as_deref());
-    if at.is_some_and(|at| Path::new(at) != kept) {
-        return Peer::AnotherCaches;
+        // Another path can lead to the same folder: where either can't be followed, that's not
+        // known.
+        match (at.canonicalize(), self.base.canonicalize()) {
+            (Ok(at), Ok(base)) if at == base => Cache::Ours,
+            (Ok(_), Ok(_)) => Cache::Another,
+            _ => Cache::Unknown,
+        }
     }
-    peer(&found.connected)
+
+    /// Which process is this cache's server for `folder`. Another cache's is none here, and
+    /// where whose it is can't be told, that it runs is all that's known.
+    pub fn server(
+        &self,
+        folder: &Path,
+        now: &Reading,
+        says: &super::found::Says,
+    ) -> super::found::Peer {
+        use super::found::Peer;
+        let Some(all) = self.servers else {
+            return Peer::Unsaid;
+        };
+        let socket = cellix_agent::socket_path(folder);
+        let Some(found) = all.iter().find(|found| found.socket == socket) else {
+            return Peer::Silent;
+        };
+        match peer(&found.connected) {
+            Peer::Is(pid) => match now.procs.get(&pid).map(|proc| self.of(proc.id)) {
+                Some(Cache::Another) => Peer::Silent,
+                Some(Cache::Unknown) => Peer::Unsaid,
+                Some(Cache::Ours) | None => Peer::Is(pid),
+            },
+            // All that say they run for it are another cache's, so the one that's there is.
+            Peer::Unsaid => {
+                let ids = says.servers.get(folder);
+                let anothers = |ids: &Vec<_>| ids.iter().all(|id| self.of(*id) == Cache::Another);
+                if says.whole && ids.is_some_and(anothers) {
+                    Peer::Silent
+                } else {
+                    Peer::Unsaid
+                }
+            }
+            Peer::Silent => Peer::Silent,
+        }
+    }
+
+    /// `says` without what's known to be another cache's, as a test's: a host by its socket,
+    /// and a server by `of`. Any other stays, since nothing says whose it is: its socket may
+    /// have been cleaned away, or it started since they were asked.
+    pub fn ours(&self, mut says: super::found::Says) -> super::found::Says {
+        says.hosts.retain(|socket, _| under(self.base, socket));
+        says.servers.retain(|_, ids| {
+            ids.retain(|id| self.of(*id) != Cache::Another);
+            !ids.is_empty()
+        });
+        says
+    }
 }
 
 /// Who answered, by what connecting came to.
