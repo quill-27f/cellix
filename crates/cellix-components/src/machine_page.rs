@@ -485,12 +485,8 @@ impl Page {
             // closed here or its link changed, sessions may have found their workspace, and a
             // box's marks may not have been read just then.
             let gone = match line.key {
-                // One open here on this machine may only have been found by the reading: its
-                // row has no note till then, and keeps this one after.
-                Key::Away(_) if line.note.is_empty() || line.note == "has changed" => {
-                    Some("has changed")
-                }
-                Key::Away(_) => Some("not open here now"),
+                // Every way one of these goes: closed, linked anew, or found by the reading.
+                Key::Away(_) => Some("has changed"),
                 Key::Unplaced => Some("has changed"),
                 Key::Box(_) => Some("can’t be read now"),
                 _ => None,
@@ -1596,7 +1592,7 @@ mod tests {
         for (key, note) in [
             (Key::Box(id), "can’t be read now"),
             (Key::Unplaced, "has changed"),
-            (Key::Away("atlas".to_string()), "not open here now"),
+            (Key::Away("atlas".to_string()), "has changed"),
         ] {
             let line = page.lines().iter().find(|line| line.key == key);
             let line = line.expect("held");
@@ -1673,8 +1669,8 @@ mod tests {
             for by_cpu in [false, true] {
                 let some = if by_cpu { cpu_unknown } else { unknown } > 0;
                 let mut page = Page::default();
-                page.by_cpu = by_cpu;
                 page.take(busy.clone(), false, Instant::now());
+                page.order_by(by_cpu);
                 let (_, areas) = areas(&page, &busy).expect("drawn");
                 let boxed = areas.iter().find(|a| a.look == Look::Box).expect("box");
                 assert_eq!(boxed.said.starts_with("at least"), some, "{by_cpu}");
@@ -1725,8 +1721,8 @@ mod tests {
         busy.machine.cores = 8;
         busy.machine.cpu = Some(0.0);
         let mut page = Page::default();
-        page.by_cpu = true;
         page.take(busy.clone(), false, Instant::now());
+        page.order_by(true);
         let (_, areas) = areas(&page, &busy).expect("drawn");
         assert!(areas.iter().all(|a| a.look != Look::Else));
     }
@@ -1746,7 +1742,7 @@ mod tests {
         let maven = |within| Away {
             key: "maven".to_string(),
             name: "maven".to_string(),
-            machine: "lab".to_string(),
+            machine: Some("lab".to_string()),
             within,
             why: crate::machine::Untold::NotRead,
         };
