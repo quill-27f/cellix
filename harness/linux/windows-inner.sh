@@ -13,6 +13,10 @@ if [[ ${1:-} != --check ]]; then
         flock /cache/target/.cellix-check bash "$0" --check
 fi
 cd /home/dev/src
+# Unpacked before the lock was had, the files would be older than what the run before built while
+# this one waited, and cargo would take that run's artifacts as this tree's: an error that isn't
+# in the tree, or a false green. From here on nothing else builds in this target.
+find . -type f -exec touch {} +
 export CARGO_TARGET_DIR=/cache/target/windows
 export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
 export CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-gcc CXX_x86_64_pc_windows_gnu=x86_64-w64-mingw32-g++

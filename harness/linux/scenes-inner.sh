@@ -14,6 +14,10 @@ if [[ ${1:-} != --take ]]; then
 fi
 shift
 cd /home/dev/src
+# Unpacked before the lock was had, the files would be older than what the run before built while
+# this one waited, and cargo would take that run's artifacts as this tree's: an error that isn't
+# in the tree, or a false green. From here on nothing else builds in this target.
+find . -type f -exec touch {} +
 git init -q . && git add -A && git -c user.email=t@t -c user.name=t commit -qm tree
 # Desktop's scenes start the CLI from the workspace's target, as on the Mac.
 ln -s "$CARGO_TARGET_DIR" target

@@ -10309,3 +10309,13 @@ argument". An attach that was taken by a server that then went was said to have 
 - Run on the Mac, at ea24bc8ce: fmt, Clippy with Desktop, and by name the tests of the machine (248), the components (21), Desktop's page (11), the wire, the hosts (6) and three PTY tests. No failures.
 - Unverified: no whole suite on this base yet; the boxes' marks were compared with the two that ran on this Mac, and with no other version of either; Desktop's page wasn't seen in a window on the Mac; an older process that ended before the first reading can't be known, so what it started can pass as a later session's in the list, never for a stop.
 - Next: Stop goes on once its pictures are all seen. Then numbers for the workspaces on other machines, over their own links (part 4, wire 1.48), on #411's writer.
+
+## 2026-12-26: a Linux run that waited builds its own tree
+
+- The Linux check, the Windows check and Desktop's Linux scenes unpack their tree, then wait for
+  the lock on the target they share. What the run before built meanwhile was newer than the files,
+  so it was taken as theirs: a scenes run failed with 24 errors from an older `cellix-components`,
+  and a false green was as likely. All three now touch every file once they hold the lock.
+- Proven once with two containers on a volume of its own and the scripts' own line: a tree that
+  must not compile, unpacked while another run held the lock, passed without the line and failed
+  with it. No test in the repository repeats that; `harness/linux/test-check.sh` passes.
