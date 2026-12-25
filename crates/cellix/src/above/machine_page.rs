@@ -7,7 +7,7 @@
 //! reading, a row whose thing has ended stays where it is and says so, nothing opens by
 //! itself, and what's new waits. A press acts only on what the window showed at that place.
 
-use cellix_components::machine::{
+use cellix_components::machine_page::{
     self as model, Area, HISTORY, Headline, LOOKING, Look, areas, cells, picture_title, what,
 };
 use cellix_render::{Bounds, Icon, Rect, Rgb, Style};
@@ -16,7 +16,7 @@ use super::{Hit, Ink, NOTE, Named, TITLE, filter_chip, font};
 use crate::machine::Busy;
 use crate::theme::mix;
 
-pub use cellix_components::machine::{Act, Asked, Key, Page, Refused, size};
+pub use cellix_components::machine_page::{Act, Asked, Key, Page, Refused, size};
 
 impl From<Act> for Hit {
     fn from(act: Act) -> Hit {
