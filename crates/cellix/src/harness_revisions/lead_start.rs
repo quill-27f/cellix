@@ -2,6 +2,7 @@
 //! claims the grant before probing or spawning, so losing a reply cannot open two tabs.
 use super::{History, invalid, update};
 use crate::ask::Cli;
+use crate::hold::Locked;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::{self, Read, Seek, Write};
@@ -41,7 +42,7 @@ pub(crate) fn name(revision: &str) -> String {
 /// nothing was started from where something may have been. A server lets go of its folder before
 /// its last launch is over, so holding the folder proves nothing (#347).
 pub(crate) struct Opening {
-    file: std::fs::File,
+    file: Locked,
     spawning: bool,
 }
 
@@ -55,11 +56,11 @@ impl Opening {
     /// The mark beside the approval record, locked, and what it says. It's Cellix's own: owned by
     /// the person, one file under one name, holding nothing else. Anything else is left as it is,
     /// as by a link it's another file, which was emptied (codex-review).
-    fn lock(root: &Path) -> io::Result<(std::fs::File, String)> {
+    fn lock(root: &Path) -> io::Result<(Locked, String)> {
         Self::lock_within(root, OPENING_WAIT)
     }
 
-    fn lock_within(root: &Path, wait: std::time::Duration) -> io::Result<(std::fs::File, String)> {
+    fn lock_within(root: &Path, wait: std::time::Duration) -> io::Result<(Locked, String)> {
         use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
         let path = super::record_file(&super::Workspace::open(root)?, false)?;
         let path = path.with_extension("opening");
@@ -69,7 +70,7 @@ impl Opening {
             .write(true)
             .mode(0o600)
             .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
-        let mut file = cellix_components::private::open_or_make(&mut options, &path)?;
+        let file = cellix_components::private::open_or_make(&mut options, &path)?;
         let until = std::time::Instant::now() + wait;
         loop {
             match file.try_lock() {
@@ -81,6 +82,9 @@ impl Opening {
                 Err(std::fs::TryLockError::Error(e)) => return Err(e),
             }
         }
+        // Unlocked as it's let go of: a process being started here meanwhile has it open still, and
+        // the next press was told that a lead is being opened when none was.
+        let file = Locked(file);
         let not_ours = || {
             invalid(format!(
                 "{} isn't Cellix's own mark, so it was left as it is",
@@ -93,7 +97,7 @@ impl Opening {
             return Err(not_ours());
         }
         let mut said = Vec::new();
-        (&mut file).take(256).read_to_end(&mut said)?;
+        (&*file).take(256).read_to_end(&mut said)?;
         let said = String::from_utf8(said).map_err(|_| not_ours())?;
         if !said.is_empty() && !is_digest(said.strip_suffix(SPAWNING).unwrap_or(&said)) {
             return Err(not_ours());
@@ -104,7 +108,7 @@ impl Opening {
     /// For the start `token` of `revision`, checked and still the one the record has: one that was
     /// superseded never writes over what's known of the attempt that came after it.
     pub(crate) fn begin(root: &Path, revision: &str, token: &str) -> io::Result<Self> {
-        let (mut file, _) = Self::lock(root)?;
+        let (file, _) = Self::lock(root)?;
         let digest = digest(token);
         if !(History::read(root)?.lead_starts.get(revision))
             .is_some_and(|r| r.token_hash == digest && r.state == State::Checking)
@@ -112,8 +116,8 @@ impl Opening {
             return Err(invalid("start was superseded"));
         }
         file.set_len(0)?;
-        file.rewind()?;
-        file.write_all(digest.as_bytes())?;
+        (&*file).rewind()?;
+        (&*file).write_all(digest.as_bytes())?;
         Ok(Self {
             file,
             spawning: false,
@@ -122,7 +126,7 @@ impl Opening {
 
     /// Said just before a host is started: refused, none is.
     pub(crate) fn spawns(&mut self) -> io::Result<()> {
-        if let Err(e) = self.file.write_all(SPAWNING.as_bytes()) {
+        if let Err(e) = (&*self.file).write_all(SPAWNING.as_bytes()) {
             self.never_ran();
             return Err(e);
         }
@@ -144,7 +148,7 @@ impl Opening {
 /// The lead being moved to another agent to be started there. Held until that's recorded, so that
 /// no lead is opened in between; asked as the person presses, so it waits for nobody.
 pub(crate) struct Move {
-    _held: std::fs::File,
+    _held: Locked,
     said: String,
 }
 
@@ -1042,6 +1046,23 @@ mod tests {
         .unwrap();
         assert_eq!(state(&root, &revision), State::Opened);
         refused("may be running");
+    }
+
+    /// A lead's mark is free as soon as it's let go of, though a process being started then still
+    /// has it open: a move, which waits for nobody, was told that a lead is being opened (seen as
+    /// `a_lead_is_moved_only_while_none_may_run` failed beside other tests).
+    #[test]
+    fn a_leads_mark_is_free_once_let_go_though_a_child_has_it_open() {
+        let (_dirs, root, revision, token) = left_at(State::Checking);
+        let opening = begun(&root, &revision, &token);
+        // The same open file, as a child has it between its fork and its exec.
+        let _childs = opening.file.try_clone().unwrap();
+        assert!(Move::begin(&root).is_err(), "SET-UP: it isn't held");
+        drop(opening);
+        let moved = Move::begin(&root).map_err(|e| e.to_string()).unwrap();
+        let _childs = moved._held.try_clone().unwrap();
+        drop(moved);
+        Move::begin(&root).map_err(|e| e.to_string()).unwrap();
     }
 
     /// A pause from another process once the move has begun is seen all the same, by the record

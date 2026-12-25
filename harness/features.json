@@ -23066,6 +23066,13 @@
     "passes": false
   },
   {
+    "id": "lead-mark-let-go",
+    "milestone": 17,
+    "title": "Nobody is told a lead is being opened once the one who was opening it has let go",
+    "test": "a_leads_mark_is_free_once_let_go_though_a_child_has_it_open",
+    "passes": false
+  },
+  {
     "id": "lead-superseded-mark",
     "milestone": 17,
     "title": "A superseded lead never writes over a later one's mark (#347)",

@@ -905,7 +905,7 @@ fn bound_by(lock: &std::fs::File) -> Option<(u64, u64)> {
 /// started here has it open still, and the next look takes an ended host for a living one. A host
 /// that's killed can't say so; the system lets go of its lock.
 #[derive(Debug)]
-struct Locked(std::fs::File);
+pub(crate) struct Locked(pub(crate) std::fs::File);
 
 impl std::ops::Deref for Locked {
     type Target = std::fs::File;

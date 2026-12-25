@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(unix)]
 mod host;
+#[cfg(unix)]
+pub(crate) use host::Locked;
 #[cfg(all(test, unix))]
 pub(crate) use host::launched_for_test;
 #[cfg(unix)]
