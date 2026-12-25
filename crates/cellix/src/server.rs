@@ -80,7 +80,7 @@ const FRAME_GAP: Duration = Duration::from_millis(16);
 /// The workspace's tick: the disk look, timers, what waits.
 const TICK: Duration = Duration::from_millis(500);
 /// How long an ending server waits, in all, for its last words to its hosts to be written.
-const LAST_WORDS: Duration = Duration::from_secs(2);
+pub(crate) const LAST_WORDS: Duration = Duration::from_secs(2);
 /// That, ended by a signal: launchd gives it five seconds in all, and it stops nothing itself,
 /// so only a tab closed, or a program seen to end, just before can have left a word.
 const LAST_WORDS_SIGNALLED: Duration = Duration::from_secs(1);

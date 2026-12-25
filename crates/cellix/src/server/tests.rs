@@ -5108,12 +5108,192 @@ fn an_ordinary_stop_waits_for_nothing_and_reaches_every_agent() {
     }
 }
 
+/// Stop and Quit keeps an agent's record to resume, but offers it only once the agent ended:
+/// with its host held behind a full queue, the word to stop never arrives and the agent runs on.
+/// Its host settles the record at a late end, with no server there (#360).
+#[cfg(unix)]
+#[test]
+fn a_quits_record_is_offered_to_resume_only_once_its_agent_ended() {
+    let Some(mut server) = Stopping::by(Ends::Quit, 1, Reads::Held) else {
+        return;
+    };
+    server.ended();
+    let said = server.ran_on();
+    assert!(said.contains("Codex may still be running"), "{said:?}");
+    // Tied to its launch, whose token is in no words.
+    let notes = std::fs::read(&server.beside("stopped", "json")[0]).unwrap();
+    let notes: serde_json::Value = serde_json::from_slice(&notes).unwrap();
+    assert!(!said.contains(notes["id"].as_str().unwrap()), "{said:?}");
+    assert!(said.contains('\t'), "tied to no launch: {said:?}");
+    assert_eq!(server.beside("stopped", "json").len(), 1, "not kept");
+    let marks = server.beside("stopped", "unsure");
+    assert_eq!(marks.len(), 1, "offered to resume beside the running agent");
+    let shown = server.reopened();
+    assert!(shown.contains("card: Codex may run"), "{shown}");
+    server.go_on();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(server.agents[0].0.signal(0), "SET-UP: its agent ended");
+    assert!(marks[0].exists(), "settled though it runs");
+    std::fs::write(server.place.join("done"), "").unwrap();
+    by_and_by("its record was never settled", || !marks[0].exists());
+    let shown = server.reopened();
+    assert!(shown.contains("card: Codex stopped"), "{shown}");
+    // It was gone before it was asked again.
+    assert!(!shown.contains("was still running after"), "{shown}");
+}
+
+/// A word to stop that was written proves nothing of a host that hasn't read it: opened again,
+/// the agent is said to maybe run, never offered as any other, and ends once its host reads on
+/// (codex-review on #360, 1).
+#[cfg(unix)]
+#[test]
+fn a_stop_written_but_not_read_leaves_a_way_back_to_its_agent() {
+    let Some(mut server) = Stopping::by(Ends::Quit, 1, Reads::Unread) else {
+        return;
+    };
+    server.ended();
+    assert!(server.agents[0].0.signal(0), "SET-UP: its agent ended");
+    let shown = server.reopened();
+    assert!(shown.contains("card: Codex may run"), "{shown}");
+    assert!(shown.contains("row: Codex may still be running"), "{shown}");
+    server.go_on();
+    assert!(server.heard(), "its agent runs on");
+    let shown = server.reopened();
+    assert!(shown.contains("card: Codex stopped"), "{shown}");
+    assert!(!shown.contains("was still running after"), "{shown}");
+}
+
+/// A host that let the server go before it read the word to stop is told again by the next
+/// open, which then offers its agent to resume, with no tab for one about to go
+/// (codex-review on #360, 1).
+#[cfg(unix)]
+#[test]
+fn the_next_open_tells_an_agent_a_quit_never_reached_to_stop() {
+    let Some(mut server) = Stopping::by(Ends::Quit, 1, Reads::Gone) else {
+        return;
+    };
+    server.ended();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(server.agents[0].0.signal(0), "SET-UP: its agent ended");
+    std::fs::write(server.place.join("settles"), "").unwrap();
+    let shown = server.reopened();
+    assert!(shown.contains("card: Codex stopped"), "{shown}");
+    assert!(!shown.contains("live: "), "it was given a tab: {shown}");
+    assert!(server.heard(), "its agent runs on");
+    // It had worked on until then, and never ends without a word.
+    let title = "Codex was still running after you stopped it";
+    let led = server.place.join("led");
+    assert!(shown.contains(&format!("row: {title}\n")), "{shown}");
+    assert!(led.exists(), "its row didn't lead to its card: {shown}");
+    std::fs::remove_file(&led).unwrap();
+    assert!(
+        !shown.contains("row: Codex may still be running"),
+        "{shown}"
+    );
+    let shown = server.reopened();
+    assert!(
+        !shown.contains(title) && !led.exists(),
+        "said twice: {shown}"
+    );
+}
+
+/// A stopped record of one launch whose mark names another, live at that name, tells nobody to
+/// stop: not where that other is a tab here, nor where it has none (codex-review on #360, 1).
+#[cfg(unix)]
+#[test]
+fn a_mark_that_names_another_launch_stops_no_agent() {
+    let Some(mut server) = Stopping::by(Ends::Keep, 2, Reads::On) else {
+        return;
+    };
+    server.ended();
+    let mut live = server.beside("", "json");
+    // Beside the workspace's own state.
+    live.retain(|path| path.with_extension("sock").exists());
+    assert_eq!(live.len(), 2, "SET-UP: {live:?}");
+    let other = std::fs::read(&live[0]).unwrap();
+    let said: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&live[1]).unwrap()).unwrap();
+    let aside = live[1].parent().unwrap().join("stopped");
+    if !aside.exists() {
+        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+            .create(&aside)
+            .unwrap();
+    }
+    let kept = aside.join(live[1].file_name().unwrap());
+    std::fs::write(&kept, other).unwrap();
+    let mark = kept.with_extension("unsure");
+    std::fs::write(&mark, format!("quit {}", said["id"].as_str().unwrap())).unwrap();
+    let old = std::time::SystemTime::now() - Duration::from_secs(60);
+    let file = std::fs::File::options().write(true).open(&mark).unwrap();
+    file.set_modified(old).unwrap();
+    for tab in [true, false] {
+        if !tab {
+            // Nothing beside its socket joins it.
+            std::fs::remove_file(&live[1]).unwrap();
+        }
+        let shown = server.reopened();
+        assert_eq!(shown.contains("may run"), !tab, "{shown}");
+        std::thread::sleep(Duration::from_secs(1));
+        for agent in &server.agents {
+            assert!(
+                agent.0.signal(0),
+                "an agent was stopped, tab {tab}: {shown}"
+            );
+        }
+        assert!(mark.exists(), "settled by another's word");
+    }
+}
+
+/// Stop and Quit where no server holds the workspace leaves the same way back: with its host
+/// held, the agent is never resumed beside itself; let go, it ends, and Resume brings one live
+/// tab with the same conversation (codex-review on #360, 5).
+#[cfg(unix)]
+#[test]
+fn a_quit_without_a_server_brings_back_one_agent_with_its_conversation() {
+    for reads in [Reads::Held, Reads::Unread] {
+        let Some(mut server) = Stopping::by(Ends::Alone, 1, reads) else {
+            return;
+        };
+        server.ended();
+        std::fs::write(server.place.join("resume"), "").unwrap();
+        let shown = server.reopened();
+        assert!(shown.contains("card: Codex may run"), "{shown}");
+        assert!(!shown.contains("live: "), "resumed beside itself: {shown}");
+        server.go_on();
+        let shown = server.reopened();
+        assert!(server.heard(), "the first one runs on");
+        assert_eq!(shown.matches("live: Codex").count(), 1, "{shown}");
+        assert!(!shown.contains("card: "), "{shown}");
+        let resumed = std::fs::read_to_string(server.place.join("resumed")).unwrap();
+        assert!(resumed.contains("abc-123"), "{resumed}");
+        assert_eq!(resumed.lines().count(), 1, "started twice: {resumed}");
+    }
+}
+
+/// An ordinary Stop and Quit waits for no agent to end: its host settles the record (#360).
+#[cfg(unix)]
+#[test]
+fn a_quit_leaves_its_record_to_a_host_that_settles_it() {
+    let Some(mut server) = Stopping::by(Ends::Quit, 1, Reads::On) else {
+        return;
+    };
+    server.ended();
+    let took = server.took();
+    assert!(took < Duration::from_millis(1500), "it took {took:?}");
+    assert!(server.heard(), "its agent runs on");
+    assert_eq!(server.ran_on(), "");
+    assert_eq!(server.beside("stopped", "json").len(), 1, "not kept");
+    assert!(server.beside("stopped", "unsure").is_empty(), "not settled");
+}
+
 /// Whether the hosts read while their server ends.
 #[cfg(unix)]
 #[derive(Clone, Copy, PartialEq)]
 enum Reads {
     On,
     Held,
+    /// Held with nothing queued to them: what's sent is written, and not read.
+    Unread,
     /// Their connections to it are gone.
     Gone,
 }
@@ -5126,6 +5306,12 @@ enum Ends {
     Signal,
     /// Asked to step down, keeping sessions, as it has just seen its agents end.
     Seen,
+    /// By Stop and Quit, of an agent that can be resumed.
+    Quit,
+    /// So, where no server holds the workspace.
+    Alone,
+    /// Asked to step down, keeping sessions.
+    Keep,
 }
 
 #[cfg(unix)]
@@ -5196,14 +5382,68 @@ impl Stopping {
         }
     }
 
-    /// The next open's part: its Notifications' titles, then its screen at 80 columns.
+    /// The next open's part: its Notifications' titles, the cards of what stopped and the tabs of
+    /// what runs, then its screen at 80 columns. A card that may still run is waited for until
+    /// it's settled, or said in Notifications too; what stopped is resumed first where the test
+    /// asks for it.
     fn reopen(place: &Path) -> ! {
         let mut app = App::new(place.join("work"), (80, 24));
         app.restore_state();
         app.rejoin_sessions();
+        let within = |most: u64, app: &mut App, done: &dyn Fn(&mut App) -> bool| {
+            let start = Instant::now();
+            while !done(app) && start.elapsed() < Duration::from_secs(most) {
+                app.poll();
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let unsure = |s: &crate::dock::Session| s.stopped.as_ref().is_some_and(|r| r.unsure);
+        // Said as it opened, that's not waited for but where the test wants it settled.
+        let settles = place.join("settles").exists();
+        // One nobody may be told of stays as it is.
+        let unknown = |s: &crate::dock::Session| {
+            (s.stopped.as_ref()).is_some_and(|r| r.asked == Some(crate::hold::Asked::Unknown))
+        };
+        within(25, &mut app, &|app| {
+            if app.held_sessions().iter().any(unknown) {
+                return true;
+            }
+            let runs = |w: &crate::inbox::Waiting| w.title.ends_with(" may still be running");
+            let unsure = app.held_sessions().iter().any(unsure);
+            (!unsure && !app.telling_again())
+                || (unsure && !settles && app.inbox.items.iter().any(runs))
+        });
+        // What's said of it is looked for twice a second.
+        within(1, &mut app, &|_| false);
+        if place.join("resume").exists() {
+            let agent = place.join("agent.sh");
+            crate::test_program::write_program(
+                &agent,
+                format!(
+                    "#!/bin/sh\necho \"$*\" >> '{0}/resumed'\n\
+                     i=0; while [ -d '{0}' ] && [ $i -lt 1200 ]; do i=$((i+1)); sleep 0.05; done\n",
+                    place.display()
+                ),
+            )
+            .unwrap();
+            let count = app.resume_held(place.join("host.sh"), agent.display().to_string());
+            if count > 0 {
+                within(20, &mut app, &|_| place.join("resumed").exists());
+            }
+        }
         let mut shown: String = (app.inbox.items.iter())
             .map(|item| format!("row: {}\n", item.title))
             .collect();
+        if app.row_leads_to_card("Codex was still running", "Codex") {
+            std::fs::write(place.join("led"), "").unwrap();
+        }
+        for session in app.held_sessions() {
+            shown.push_str(&match &session.stopped {
+                Some(record) if record.unsure => format!("card: {} may run\n", session.name),
+                Some(_) => format!("card: {} stopped\n", session.name),
+                None => format!("live: {}\n", session.name),
+            });
+        }
         let mut grid = Grid::new(80, 24, app.background());
         app.draw(&mut grid);
         shown.push_str(&grid.text());
@@ -5241,10 +5481,20 @@ impl Stopping {
                  i=$((i+1)); sleep 0.05; done",
                 place.display()
             );
-            let name = format!("helper-{n}");
+            let name = match ends {
+                Ends::Quit | Ends::Alone => "Codex".to_string(),
+                _ => format!("helper-{n}"),
+            };
             core.app.start_held(place.join("host.sh"), &name, &script);
         }
         assert_eq!(core.app.held_sessions().len(), agents);
+        if matches!(ends, Ends::Quit | Ends::Alone) {
+            // What its hooks leave, which resumes it.
+            for session in core.app.held_sessions() {
+                let word = session.socket().unwrap().with_extension("agent");
+                std::fs::write(word, r#"{"agent":"Codex","session":"abc-123"}"#).unwrap();
+            }
+        }
         let tell = |name: &str, said: String| {
             std::fs::write(place.join("new"), said).unwrap();
             std::fs::rename(place.join("new"), place.join(name)).unwrap();
@@ -5294,7 +5544,12 @@ impl Stopping {
                 core.end(ByeReason::Stopped);
             }
             Ends::Signal => core.leave_signalled(false).unwrap(),
-            Ends::Seen => {
+            Ends::Quit => {
+                core.app.stop_for_quit();
+                core.end(ByeReason::Stopped);
+            }
+            Ends::Alone => core.app.quit_alone(),
+            Ends::Seen | Ends::Keep => {
                 core.release(true, false).unwrap();
                 core.end(ByeReason::Upgrading);
             }
@@ -5365,6 +5620,9 @@ impl Stopping {
         } else {
             if reads == Reads::Gone {
                 std::fs::write(place.join("cut"), "").unwrap();
+            }
+            if reads == Reads::Unread {
+                assert!(this.signal_hosts(libc::SIGSTOP), "SET-UP: no host to hold");
             }
             std::fs::write(place.join("end"), "").unwrap();
         }
@@ -5455,6 +5713,16 @@ impl Stopping {
             std::thread::sleep(Duration::from_millis(50));
         }
         true
+    }
+
+    /// The files with `extension` in `folder` of its workspace's sessions.
+    fn beside(&self, folder: &str, extension: &str) -> Vec<PathBuf> {
+        let sessions = std::fs::read_dir(self.place.join("cache/cellix/sessions")).unwrap();
+        (sessions.flatten())
+            .filter_map(|session| std::fs::read_dir(session.path().join(folder)).ok())
+            .flat_map(|entries| entries.flatten().map(|entry| entry.path()))
+            .filter(|path| path.extension().is_some_and(|e| e == extension))
+            .collect()
     }
 
     /// What the server left to be said as the workspace opens again.

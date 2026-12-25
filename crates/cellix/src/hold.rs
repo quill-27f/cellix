@@ -13,14 +13,14 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(unix)]
 mod host;
-#[cfg(unix)]
-pub(crate) use host::connect_within as reach_host;
 #[cfg(all(test, unix))]
 pub(crate) use host::launched_for_test;
+#[cfg(unix)]
+pub(crate) use host::{Again, connect_within as reach_host, seen_ended, stop_again};
 pub use host::{
     Held, Keys, Moving, bring_back, claim_move, keep_to_move, keep_to_resume, keep_unsure,
-    launched, left_running, mark_moving, seen_ended, serve, start, start_within, stopped,
-    unmark_moving, unread_stopped,
+    launched, left_running, mark_moving, serve, start, start_within, stopped, unmark_moving,
+    unread_stopped,
 };
 #[cfg(unix)]
 pub use host::{
@@ -244,9 +244,11 @@ const QUIT: &str = "quit";
 /// running there (9502151b review, 5).
 const MOVING: &str = "moving";
 
-/// Beside a record a move kept aside, that its host was told to end and wasn't seen to: it may
-/// still run here. Only its end seen here takes this away (`host::seen_ended`); nothing Cellix
-/// looks at settles it, and it's resumed only as the person says, on its card (#137).
+/// Beside a record a move or a quit kept aside, that its host was told to end and isn't known to
+/// have: it may still run here. Only its end seen here takes this away (`host::seen_ended`), or,
+/// a quit's, which names its launch, its own host as its program ends (`Held::keep_to_quit`,
+/// #360); nothing Cellix looks at settles it, and it's resumed only as the person says, on its
+/// card (#137).
 const UNSURE: &str = "unsure";
 
 /// A stopped record taken to be resumed: renamed so, once, so that no other window takes it
@@ -262,6 +264,46 @@ pub(crate) fn read_small(path: &Path, most: u64) -> std::io::Result<Vec<u8>> {
     {
         let _ = most;
         std::fs::read(path)
+    }
+}
+
+/// Who told the host of a record marked `UNSURE` to end, as the mark says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Asked {
+    /// Stop and Quit, of the launch it names: a host's token, or, of one from before tokens, a
+    /// name its connection was given, which begins with a dash.
+    Quit(String),
+    /// A move, whose mark is empty.
+    Move,
+    /// It can't be read now, or says something else: it proves nothing, and is left as it is.
+    Unknown,
+}
+
+impl Asked {
+    /// What the mark at `path` says, or none where there's no mark: one look for both, as a
+    /// host may take its mark away between two (codex-review on #360, 4).
+    pub(crate) fn at(path: &Path) -> Option<Self> {
+        match read_small(path, 256) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => Some(Self::Unknown),
+            Ok(said) if said.is_empty() => Some(Self::Move),
+            Ok(said) => Some(
+                (String::from_utf8(said).ok())
+                    .and_then(|said| Some(Self::Quit(said.strip_prefix("quit ")?.to_string())))
+                    .unwrap_or(Self::Unknown),
+            ),
+        }
+    }
+
+    /// What it proves beside a record whose notes name `token`: a quit's says who may be told to
+    /// stop only where the record is that very launch's. One that disagrees, or stands beside
+    /// notes with no token, proves nothing, and nobody is told by it (codex-review on #360, 1).
+    #[cfg(unix)]
+    fn beside(self, token: std::io::Result<Option<String>>) -> Self {
+        match self {
+            Self::Quit(launch) if !matches!(&token, Ok(Some(id)) if *id == launch) => Self::Unknown,
+            asked => asked,
+        }
     }
 }
 
@@ -287,6 +329,8 @@ pub struct Stopped {
     /// look at its host settles that, only its end seen (`UNSURE`); it's resumed only as the
     /// person says (Codex's 4c03eaff review, 2).
     pub unsure: bool,
+    /// Who told it to end, where it's `unsure`: read with it, in one look.
+    pub asked: Option<Asked>,
     /// When it was last known to run here, for its card to say.
     pub last_seen: Option<std::time::SystemTime>,
     /// Its job on disk, which names the rest.
@@ -363,7 +407,10 @@ impl Stopped {
             )
         };
         let unsure_mark = self.notes.with_extension(UNSURE);
-        let unsure = there(&unsure_mark);
+        let asked = Asked::at(&unsure_mark);
+        #[cfg(unix)]
+        let asked = asked.map(|asked| asked.beside(host::token_of(&self.notes)));
+        let unsure = asked.is_some();
         let mark = self.notes.with_extension(MOVING);
         let moving = there(&mark).then(|| {
             read_small(&mark, 1024)
@@ -372,7 +419,7 @@ impl Stopped {
                 .filter(|m| !m.is_empty())
                 .unwrap_or_else(|| "another machine".to_string())
         });
-        if unsure != self.unsure || moving != self.moving {
+        if asked != self.asked || unsure != self.unsure || moving != self.moving {
             let said = match (&moving, unsure) {
                 (_, true) if !self.unsure => {
                     format!("{name} may still be running here: look for it first")
@@ -388,6 +435,7 @@ impl Stopped {
                     .ok();
             }
             self.unsure = unsure;
+            self.asked = asked;
             self.moving = moving;
             return Err(said);
         }
@@ -1109,8 +1157,6 @@ mod host {
     pub fn keep_to_move(_socket: &Path, _machine: &str) -> Result<(), String> {
         Err("sessions that outlive Cellix need Unix".into())
     }
-
-    pub fn seen_ended(_socket: &Path) {}
 
     pub fn serve(_socket: &Path) -> io::Result<()> {
         Err(unsupported())

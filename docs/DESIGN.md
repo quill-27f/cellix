@@ -3554,7 +3554,24 @@ Stop and Quit keeps the same for each agent whose hooks left its session id, bef
 remembered are two things, and a user who stopped to restart his machine read Stop as
 forgetting his agents, so the dialog keeps the two apart: Keep Running lets them go on working
 while Cellix is closed; Stop and Quit stops them now; either way they're here next time, with
-their conversations. "Stops", not "ends", which read as ending the conversation. While
+their conversations. "Stops", not "ends", which read as ending the conversation.
+
+A stop that was asked isn't an agent that ended, so that record is marked first as what may still
+run here (`Held::keep_to_quit`), by the launch's own token, and is offered to resume with the rest
+only once the mark is gone. The agent's host takes it away as its program ends, so also for an end
+that comes late, with no server there. A word that was written may never have been read, so the
+next open tells that very launch to stop again, off its loop, until its end is heard or nothing is
+there to tell (`hold::stop_again`): only where the record, its mark and the host all name it, and
+never a live tab. It gets no tab meanwhile, and its card says "May still be running", and why. An
+end proven after that is said in Notifications, whose row leads to the card that resumes it; a row
+that says one may still run is tied to its launch, and goes only at that launch's end.
+Nobody takes away a move's mark for a quit, another launch's, or one that can't
+be read. A quit keeps only notes proven to be its own and writes over no other record at that
+name; where it can't tell, that agent isn't stopped, and is named. A host from before says it
+can't take the mark away, and the server waits for that agent's end instead, within the time its
+last words have; one from before tokens is joined again by its notes (#360).
+
+While
 another window shows the same workspace (the broker counts its attached windows, and Desktop's
 says it is Desktop's as it attaches), quitting says so instead, "Cellix Desktop is also showing
 this workspace", with Close Here Only first and Stop Everywhere as the explicit choice: a stop

@@ -2342,6 +2342,10 @@ exec '{cli}' "$@""#,
     fn a_row_of_an_earlier_session_says_it_lists_the_agents() {
         assert_eq!(opens(Some("runs:12"), "Finished"), "Show Agents");
         assert_eq!(opens(Some("ended:12"), "Finished"), "Show Agents");
+        assert_eq!(
+            opens(Some("stopped-since:1-2"), "Finished"),
+            "Show to Resume"
+        );
         assert_eq!(opens(Some("done:a"), "Finished"), GO_TO_TAB);
         assert_eq!(opens(Some("done:a"), "Reply"), OPEN_THREAD);
         assert_eq!(opens(None, "Reply"), "Open workspace");

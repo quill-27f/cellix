@@ -520,6 +520,155 @@ fn a_moves_mark_outlasts_its_hosts_end() {
     stopped[0].forget();
 }
 
+/// A quit's mark goes as its own host's program ends, also where that had ended before the mark
+/// was made; another launch's at that name, one that can't be read, and a move's, stay (#360).
+#[test]
+fn a_host_settles_the_record_of_its_own_quit_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::Permissions::from_mode;
+    let dir = tempfile::tempdir().unwrap();
+    for (case, goes) in [
+        ("own", true),
+        ("ended", true),
+        ("another", false),
+        ("unreadable", false),
+        ("move", false),
+    ] {
+        let folder = dir.path().join(case);
+        let script = "echo ready; read line; exit 0";
+        let held = start(&folder, &job("Job", script, dir.path()));
+        let socket = held.socket.clone();
+        if case == "ended" {
+            // Its host waits for its end to be seen: nobody listens here.
+            held.keys().unwrap().write_all(b"\n").unwrap();
+            let program = std::fs::read_to_string(socket.with_extension("pid")).unwrap();
+            let program: i32 = program.trim().parse().unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while running(program) {
+                assert!(Instant::now() < deadline, "SET-UP: it never ended");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        let aside = folder.join("stopped");
+        let mark = (aside.join(socket.file_name().unwrap())).with_extension("unsure");
+        match case {
+            "move" => hold::keep_to_move(&socket, "Build box").unwrap(),
+            "another" | "unreadable" => {
+                std::fs::create_dir(&aside).unwrap();
+                std::fs::set_permissions(&aside, mode(0o700)).unwrap();
+                std::fs::write(&mark, "quit another").unwrap();
+                if case == "unreadable" {
+                    std::fs::set_permissions(&mark, mode(0o000)).unwrap();
+                }
+            }
+            _ => held.keep_to_quit().unwrap(),
+        }
+        assert!(mark.is_file(), "{case}: not marked");
+        held.kill();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while socket.exists() {
+            assert!(Instant::now() < deadline, "{case}: its host never went");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(!mark.exists(), goes, "{case}");
+        if matches!(case, "own" | "ended" | "move") {
+            let stopped = hold::stopped(&folder);
+            assert_eq!(stopped.len(), 1, "{case}: what resumes it went");
+            assert_eq!(stopped[0].unsure, !goes, "{case}");
+            stopped[0].forget();
+        }
+    }
+}
+
+/// Every file of `folder` and what's in it.
+fn files_in(folder: &Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let mut found: Vec<_> = (entries.map(|entry| entry.path()))
+        .map(|path| (path.clone(), std::fs::read(&path).unwrap()))
+        .collect();
+    found.sort();
+    found
+}
+
+/// A quit keeps only its own notes, and writes over no record that's aside at that name but its
+/// own launch's: refused, everything stays as it was (codex-review on #360, 2).
+#[test]
+fn a_quit_keeps_no_other_launchs_record_and_writes_over_none() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("held");
+    let held = start(&folder, &job("Job", "echo ready; sleep 60", dir.path()));
+    let (notes, aside) = (held.socket.with_extension("json"), folder.join("stopped"));
+    let own = std::fs::read(&notes).unwrap();
+    // The notes beside its socket are another host's by now.
+    let mut said: serde_json::Value = serde_json::from_slice(&own).unwrap();
+    said["id"] = "another".into();
+    let anothers = serde_json::to_vec(&said).unwrap();
+    std::fs::write(&notes, &anothers).unwrap();
+    assert!(held.keep_to_quit().is_err(), "kept another's notes");
+    assert_eq!(std::fs::read(&notes).unwrap(), anothers);
+    assert_eq!(files_in(&aside), [], "something was put aside");
+    std::fs::write(&notes, &own).unwrap();
+    // Another launch's record is aside at that name.
+    let _ = std::fs::create_dir(&aside);
+    std::fs::set_permissions(&aside, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let kept = aside.join(held.socket.file_name().unwrap());
+    for (extension, said) in [
+        ("json", anothers.as_slice()),
+        ("agent", b"its word"),
+        ("log", b"its output"),
+        ("unsure", b"quit another"),
+    ] {
+        std::fs::write(kept.with_extension(extension), said).unwrap();
+    }
+    let before = files_in(&aside);
+    assert!(held.keep_to_quit().is_err(), "wrote over another's record");
+    assert_eq!(files_in(&aside), before);
+    assert_eq!(std::fs::read(&notes).unwrap(), own, "its own were taken");
+    for (path, _) in before {
+        std::fs::remove_file(path).unwrap();
+    }
+    // Its own, kept again: the record stays, with the newer word of what resumes it.
+    held.keep_to_quit().unwrap();
+    std::fs::write(&notes, &own).unwrap();
+    std::fs::write(held.socket.with_extension("agent"), "a newer word").unwrap();
+    held.keep_to_quit().unwrap();
+    assert_eq!(std::fs::read(kept.with_extension("json")).unwrap(), own);
+    let word = std::fs::read(kept.with_extension("agent")).unwrap();
+    assert_eq!(word, b"a newer word");
+    held.kill();
+}
+
+/// A name any part of a stopped record still has isn't given out again: a quit couldn't keep an
+/// agent of that name, and left it running (codex-review on #360, 2).
+#[test]
+fn a_name_a_stopped_record_has_is_passed_over() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    for part in [
+        "json", "log", "agent", "pid", "quit", "claimed", "moving", "unsure", "making",
+    ] {
+        let folder = dir.path().join(part);
+        let aside = folder.join("stopped");
+        std::fs::create_dir_all(&aside).unwrap();
+        for at in [&folder, &aside] {
+            std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let left = aside.join("1-1").with_extension(part);
+        std::fs::write(&left, "its record").unwrap();
+        // Another's whose name only begins the same takes none.
+        std::fs::write(aside.join("2-22.json"), "another's").unwrap();
+        let names = ["1-1".to_string(), "2-2".to_string()];
+        let program = Path::new(env!("CARGO_BIN_EXE_cellix"));
+        let job = job("Job", "echo ready; sleep 60", dir.path());
+        let held = hold::start_named(program, &folder, &job, names).unwrap();
+        assert_eq!(held.socket, folder.join("2-2.sock"), "{part}");
+        assert_eq!(std::fs::read(&left).unwrap(), b"its record", "{part}");
+        held.kill();
+    }
+}
+
 /// A record kept to resume that can't be read now is left as it is, never taken away as
 /// though it said nothing, and is counted as unread for the window to say (Codex's d5cca529
 /// review, 3).

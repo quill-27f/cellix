@@ -1624,6 +1624,21 @@ impl Session {
         }
     }
 
+    /// Keeps its record to resume, before Stop and Quit tells it to stop (`Held::keep_to_quit`):
+    /// none where no host holds it.
+    pub fn keep_to_quit(&self) -> Option<Result<(), String>> {
+        #[cfg(unix)]
+        if let Link::Held(held) = &self.link {
+            return Some(held.keep_to_quit());
+        }
+        None
+    }
+
+    /// Whether its host was heard to say its program ended, though its output is still read.
+    pub fn heard_to_end(&self) -> bool {
+        matches!(&self.link, Link::Held(held) if held.program_ended())
+    }
+
     /// Bytes queued to its host and not yet written.
     #[cfg(all(test, unix))]
     pub(crate) fn unwritten(&self) -> usize {
@@ -2100,10 +2115,11 @@ impl Session {
             self.exited = true;
             // Its end seen here is what settles a move's word that it may still run here, and
             // the one thing that does (#137).
+            #[cfg(unix)]
             if self.seen_to_end()
-                && let Some(socket) = self.socket()
+                && let Link::Held(held) = &self.link
             {
-                crate::hold::seen_ended(socket);
+                held.settle_seen();
             }
             changed = true;
         }

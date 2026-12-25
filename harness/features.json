@@ -22882,5 +22882,124 @@
     "title": "cellix server stop ends in time beside a held host and names its agent, which hears the word later (#347)",
     "test": "server_stop_ends_beside_a_held_host_that_hears_the_word_later",
     "passes": false
+  },
+  {
+    "id": "quit-record-after-end",
+    "milestone": 17,
+    "title": "Stop and Quit offers an agent to resume only once it's known to have ended; until then its card says it may still run (#360)",
+    "test": "a_quits_record_is_offered_to_resume_only_once_its_agent_ended",
+    "passes": false
+  },
+  {
+    "id": "quit-record-settled-by-host",
+    "milestone": 17,
+    "title": "An agent's own host settles the record its quit kept as it ends, never another launch's or a move's (#360)",
+    "test": "a_host_settles_the_record_of_its_own_quit_alone",
+    "passes": false
+  },
+  {
+    "id": "quit-record-card",
+    "milestone": 17,
+    "title": "The card of an agent a quit may not have stopped says so, and offers to resume it once it ended (#360)",
+    "test": "an_agent_a_quit_may_not_have_stopped_says_so_until_it_ended",
+    "passes": false
+  },
+  {
+    "id": "quit-record-waits-for-nothing",
+    "milestone": 17,
+    "title": "An ordinary Stop and Quit waits for no agent to end (#360)",
+    "test": "a_quit_leaves_its_record_to_a_host_that_settles_it",
+    "passes": false
+  },
+  {
+    "id": "quit-tells-again",
+    "milestone": 17,
+    "title": "The next open tells an agent a quit never reached to stop again, says so in Notifications, and offers it to resume (#360)",
+    "test": "the_next_open_tells_an_agent_a_quit_never_reached_to_stop",
+    "passes": false
+  },
+  {
+    "id": "quit-written-not-read",
+    "milestone": 17,
+    "title": "An agent whose host never read the word to stop isn't offered as stopped, and ends once it does (#360)",
+    "test": "a_stop_written_but_not_read_leaves_a_way_back_to_its_agent",
+    "passes": false
+  },
+  {
+    "id": "quit-alone-one-agent",
+    "milestone": 17,
+    "title": "A quit without a server brings back one agent with its conversation, never two (#360)",
+    "test": "a_quit_without_a_server_brings_back_one_agent_with_its_conversation",
+    "passes": false
+  },
+  {
+    "id": "quit-keeps-its-own-record",
+    "milestone": 17,
+    "title": "A quit keeps no other launch's record and writes over none (#360)",
+    "test": "a_quit_keeps_no_other_launchs_record_and_writes_over_none",
+    "passes": false
+  },
+  {
+    "id": "quit-told-by-its-record",
+    "milestone": 17,
+    "title": "An agent is told to stop again only where its record, its mark and its host name one launch (#360)",
+    "test": "a_stop_is_said_again_only_to_the_launch_its_record_names",
+    "passes": false
+  },
+  {
+    "id": "quit-mismatch-stops-none",
+    "milestone": 17,
+    "title": "A stopped record whose mark names another launch stops no agent (#360)",
+    "test": "a_mark_that_names_another_launch_stops_no_agent",
+    "passes": false
+  },
+  {
+    "id": "quit-end-unheard-is-said",
+    "milestone": 17,
+    "title": "An agent's end after it was told to stop again is said, also where its host went unheard, and it's told once its mark can be read (#360)",
+    "test": "a_stop_is_said_again_once_its_mark_can_be_read",
+    "passes": false
+  },
+  {
+    "id": "quit-slow-replay-not-running",
+    "milestone": 17,
+    "title": "An agent that had ended isn't said to have run on, however late its host says so (#360)",
+    "test": "an_end_behind_a_slow_replay_isnt_taken_for_running_on",
+    "passes": false
+  },
+  {
+    "id": "quit-warnings-by-launch",
+    "milestone": 17,
+    "title": "Two agents of one name keep their own warnings (#360)",
+    "test": "an_end_takes_away_no_warning_of_another_agent_of_its_name",
+    "passes": false
+  },
+  {
+    "id": "quit-name-passed-over",
+    "milestone": 17,
+    "title": "A name any part of a stopped record has isn't given to another agent (#360)",
+    "test": "a_name_a_stopped_record_has_is_passed_over",
+    "passes": false
+  },
+  {
+    "id": "quit-mark-scratch",
+    "milestone": 17,
+    "title": "A leftover of a mark's making is never written into (#360)",
+    "test": "a_leftover_of_the_marks_making_is_never_written_into",
+    "passes": false
+  },
+  {
+    "id": "quit-told-keeps-no-output",
+    "milestone": 17,
+    "title": "A busy agent's output isn't kept while it's told to stop again (#360)",
+    "test": "a_busy_hosts_output_isnt_kept_while_its_told_to_stop",
+    "passes": false
+  },
+  {
+    "id": "quit-told-lets-go",
+    "milestone": 17,
+    "title": "A host that never answers the word to stop is let go with the workspace (#360)",
+    "test": "a_host_that_never_answers_is_let_go_with_the_workspace",
+    "passes": false
   }
 ]

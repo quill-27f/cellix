@@ -22,6 +22,10 @@ pub struct To {
     pub id: Option<String>,
     /// Set once the host said on this connection that its program ended.
     pub ended: Arc<AtomicBool>,
+    /// Set once the host said it takes its own quit's mark away.
+    pub settles: Arc<AtomicBool>,
+    /// What a quit's mark calls its launch.
+    pub launch: String,
 }
 
 /// Which host a connection is to: known by its path and token, whichever connection it is. One
@@ -73,12 +77,16 @@ struct Said {
     /// Those a word to stop is known to have reached, once that word itself is let go
     /// (`compact`): one said again that fails is no news. With tokens alone, too.
     reached: BTreeSet<Host>,
+    /// The hosts whose agents' records a quit kept, marked as what may still run
+    /// (`hold::keep_to_quit`).
+    kept: Vec<To>,
 }
 
 static SAID: Mutex<Said> = Mutex::new(Said {
     words: Vec::new(),
     over: BTreeSet::new(),
     reached: BTreeSet::new(),
+    kept: Vec::new(),
 });
 
 impl Said {
@@ -108,6 +116,13 @@ impl Said {
                 && !(alone && written)
         });
     }
+}
+
+/// A quit kept the record of the agent of the host `to`, which it tells to stop: `finish` sees
+/// to its mark.
+pub fn kept(to: To) {
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    said.kept.push(to);
 }
 
 /// Tells the host `to` to stop its agent, called `name` where that's known, by `word`.
@@ -148,14 +163,20 @@ fn say(out: &Outbox, to: To, stop: bool, name: Option<&str>, word: &[u8]) {
 }
 
 /// Waits up to `within`, for all together, until it's known of each word to a host in `folder`
-/// whether it was written. Gives the agents no word to stop reached, by name, and forgets the
-/// folder's words: a later end tells only of its own.
-pub fn finish(folder: &Path, within: Duration) -> Vec<String> {
+/// whether it was written. Gives the agents no word to stop reached, by name and with the token
+/// of their launch where it has one, and forgets the folder's words: a later end tells only of
+/// its own.
+///
+/// Of the agents whose records a quit kept, one told by a host from before `SETTLES` is waited
+/// for until its end is heard, in the same time, as nobody else would take its mark away. The
+/// next open tells one not heard to end again (`hold::stop_again`); one from before tokens
+/// can't be told from another then, and has its notes beside its socket again, to be joined by.
+pub fn finish(folder: &Path, within: Duration) -> Vec<(String, Option<String>)> {
     finish_by(folder, within, || {})
 }
 
 /// `finish`, calling `looked` once it has seen, each time, what became of each word.
-fn finish_by(folder: &Path, within: Duration, looked: impl Fn()) -> Vec<String> {
+fn finish_by(folder: &Path, within: Duration, looked: impl Fn()) -> Vec<(String, Option<String>)> {
     let began = Instant::now();
     let ours = |to: &To| to.socket.parent() == Some(folder);
     loop {
@@ -165,6 +186,7 @@ fn finish_by(folder: &Path, within: Duration, looked: impl Fn()) -> Vec<String> 
                 words,
                 over,
                 reached,
+                kept,
             } = &mut *said;
             // Seen once each time, for all that's decided on it, as the thread that writes it
             // takes no lock of this: seen again, one written meanwhile was neither waited for
@@ -199,6 +221,12 @@ fn finish_by(folder: &Path, within: Duration, looked: impl Fn()) -> Vec<String> 
                         && word.failed.is_some_and(|at| at.elapsed() < HEARD)
                 }
             });
+            let waits = waits
+                || (kept.iter().filter(|to| ours(to))).any(|to| {
+                    told.contains(&to.host())
+                        && !to.over(over)
+                        && !to.settles.load(Ordering::SeqCst)
+                });
             if !waits || began.elapsed() >= within {
                 let mut left: BTreeMap<Host, Option<String>> = BTreeMap::new();
                 for (word, _, over) in &seen {
@@ -210,12 +238,23 @@ fn finish_by(folder: &Path, within: Duration, looked: impl Fn()) -> Vec<String> 
                         }
                     }
                 }
+                let (quit, others): (Vec<To>, Vec<To>) = kept.drain(..).partition(ours);
+                *kept = others;
+                let quit: Vec<_> = (quit.into_iter()).map(|to| (to.over(over), to)).collect();
                 words.retain(|word| !ours(&word.to));
                 for hosts in [over, reached] {
                     hosts.retain(|(socket, ..)| socket.parent() != Some(folder));
                 }
-                let mut left: Vec<String> = (left.into_values())
-                    .map(|name| name.unwrap_or_else(|| NAMELESS.to_string()))
+                drop(said);
+                for (over, to) in quit {
+                    if over {
+                        crate::hold::seen_ended(&to.socket, &to.launch);
+                    } else if to.id.is_none() {
+                        crate::hold::keep_unsure(&to.socket);
+                    }
+                }
+                let mut left: Vec<_> = (left.into_iter())
+                    .map(|((_, id, _), name)| (name.unwrap_or_else(|| NAMELESS.to_string()), id))
                     .collect();
                 left.sort();
                 return left;
@@ -233,6 +272,16 @@ mod tests {
 
     const SHORT: Duration = Duration::from_millis(50);
     const LONG: Duration = Duration::from_secs(30);
+
+    /// `finish_by`, giving only the names.
+    fn finish_by(folder: &Path, within: Duration, looked: impl Fn()) -> Vec<String> {
+        let left = super::finish_by(folder, within, looked);
+        left.into_iter().map(|(name, _)| name).collect()
+    }
+
+    fn finish(folder: &Path, within: Duration) -> Vec<String> {
+        finish_by(folder, within, || {})
+    }
 
     /// Takes so many writes, then fails each, or holds each until it's let go.
     struct Until {
@@ -296,6 +345,8 @@ mod tests {
             socket: folder.join(name),
             id: Some(id.into()),
             ended: Arc::default(),
+            settles: Arc::default(),
+            launch: id.into(),
         }
     }
 
@@ -402,6 +453,36 @@ mod tests {
             stop(&out, host(&folder, "its.sock", id), Some("second"), b"k");
             assert_eq!(finish(&folder, LONG), left, "{case}");
         }
+    }
+
+    /// A quit's record of a host that can't take its mark away itself is waited for until its
+    /// end is heard; one whose host can keeps nobody waiting (#360).
+    #[test]
+    fn an_end_waits_for_an_agent_only_where_its_host_cant_settle_its_record() {
+        let folder = Path::new("/nowhere/kept");
+        let told = |name: &str| {
+            let to = host(folder, name, name);
+            stop(&fails_after(1), to.clone(), Some(name), b"k");
+            kept(to.clone());
+            to
+        };
+        told("able.sock").settles.store(true, Ordering::SeqCst);
+        let began = Instant::now();
+        assert!(finish(folder, LONG).is_empty());
+        assert!(began.elapsed() < LONG, "waited for one that settles itself");
+        told("silent.sock");
+        let began = Instant::now();
+        assert!(finish(folder, SHORT).is_empty(), "it was told");
+        assert!(began.elapsed() >= SHORT, "not waited for");
+        let to = told("ends.sock");
+        let ending = std::thread::spawn(move || {
+            std::thread::sleep(SHORT);
+            to.ended.store(true, Ordering::SeqCst);
+        });
+        let began = Instant::now();
+        assert!(finish(folder, LONG).is_empty());
+        assert!((SHORT..LONG).contains(&began.elapsed()));
+        ending.join().unwrap();
     }
 
     /// An agent whose end was heard isn't running, whatever became of the word to it, and isn't

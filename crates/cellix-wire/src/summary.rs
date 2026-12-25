@@ -149,6 +149,9 @@ impl InboxItem {
     pub const RUNS: &str = "runs:";
     /// Begins the key of a session that ended with Cellix's server.
     pub const ENDED: &str = "ended:";
+    /// Begins the key of an agent that ran on after the person stopped it, and has stopped since:
+    /// the name its record is kept by follows, whose card resumes it.
+    pub const STOPPED_SINCE: &str = "stopped-since:";
 
     /// Whether `key` is of a session of an earlier Cellix, which none here is known to be: a
     /// press on its row lists the agents, never brings one forward (codex-review on #347).
@@ -159,7 +162,13 @@ impl InboxItem {
     /// What the button on the row of `key` says, where that isn't its kind's own word: the same
     /// in the terminal and in Desktop.
     pub fn press(key: &str) -> Option<&'static str> {
-        Self::of_none_here(key).then_some("Show Agents")
+        if Self::of_none_here(key) {
+            Some("Show Agents")
+        } else if key.starts_with(Self::STOPPED_SINCE) {
+            Some("Show to Resume")
+        } else {
+            None
+        }
     }
 }
 
