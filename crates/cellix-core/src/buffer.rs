@@ -1391,6 +1391,31 @@ mod tests {
             assert!(b.redo(&mut s));
             assert_eq!((b.text(), &s), (left.to_string(), &carets(after)), "{what}");
         }
+        // A selection and a caret at its end both have the character before it.
+        let mut b = Buffer::from_text("abc");
+        let mut s = Selections::single(Selection {
+            anchor: 0,
+            head: 2,
+            goal: None,
+        });
+        s.add(Selection::cursor(2));
+        assert_eq!(s.len(), 2);
+        b.delete_backward(&mut s);
+        assert_eq!((b.text(), &s), ("c".to_string(), &carets(&[0])));
+        // Selections that touch each get their own text.
+        let mut b = Buffer::from_text("abcd");
+        let mut s = Selections::single(Selection {
+            anchor: 0,
+            head: 2,
+            goal: None,
+        });
+        s.add(Selection {
+            anchor: 4,
+            head: 2,
+            goal: None,
+        });
+        b.replace_each(&mut s, &["x".into(), "yz".into()]);
+        assert_eq!((b.text(), &s), ("xyz".to_string(), &carets(&[1, 3])));
     }
 
     #[test]

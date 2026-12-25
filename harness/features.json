@@ -22812,5 +22812,12 @@
     "title": "A press in one window goes by the comments on its own file, which the Comments tab is as wide as, though another window was drawn last (#289)",
     "test": "a_press_goes_by_its_own_windows_count_of_comments_after_another_was_drawn",
     "passes": true
+  },
+  {
+    "id": "delete-at-several-carets-outside",
+    "milestone": 17,
+    "title": "Delete with a caret at each line's end ends neither a window of its own nor a server",
+    "test": "delete_at_the_files_end_with_several_carets_ends_nothing",
+    "passes": false
   }
 ]

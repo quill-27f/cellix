@@ -9904,3 +9904,8 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - Known too: a light or dark notice left on by another program can swallow input until a letter ends it (#361); Enter in a file with Windows line ends (#348); a paste over a selection with Track Changes (#350); a press on the tab row as a tab closes (#346).
 - Unverified: Windows is compiled only; the packaged Desktop wasn't opened by hand; a disk without locks, only by reading.
 - The first full Mac check was red in one Desktop test of time, `a_vitrine_workspaces_browser_reaches_the_guests_web_server_through_its_console`: 208 ms between two frames for a limit of 100, with the whole Linux run beside it. Alone it's 28 to 36 ms, 10 of 10. The check runs with nothing beside it.
+
+## 2026-12-25 · Delete at several carets, from the outside (to-do #366; claude-leads)
+
+- Tests only: the real binary, in a window of its own and with a server, gets unsaved words, a caret at each line's end and Delete. On the code before the fix it says what ended and whether the words were back in the next start. Two more cases for the buffer: a selection beside a caret, and selections that touch.
+- Not run yet.

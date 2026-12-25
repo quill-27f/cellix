@@ -13285,6 +13285,62 @@ fn pty_a_crashed_server_is_restarted_by_its_client() {
     );
 }
 
+/// Delete with a caret at each line's end, the last at the file's, joins the lines, in a window
+/// of its own and in a server's: it ended Cellix (#366). Should it again, this says whether what
+/// wasn't saved was back in the next, and whether the window ended (alone) or its server.
+#[test]
+#[cfg(unix)]
+fn delete_at_the_files_end_with_several_carets_ends_nothing() {
+    for mode in ["local", "process"] {
+        let dir = project();
+        let path = dir.path().join("hello.txt");
+        std::fs::write(&path, "one\ntwo").unwrap();
+        let env = [
+            ("CELLIX_APART", Path::new("session")),
+            ("CELLIX_SERVER", Path::new(mode)),
+        ];
+        let start = || Screen::start_with(dir.path(), &["hello.txt"], &env);
+        let mut screen = start();
+        screen.wait_for("two");
+        screen.send(b"unsaved ");
+        screen.wait_for("unsaved one");
+        // On disk before the press, as the tick keeps it.
+        let sessions = Path::new(&test_cache(dir.path())).join("cellix/sessions");
+        let kept = || {
+            let folders = std::fs::read_dir(&sessions).into_iter().flatten().flatten();
+            folders
+                .map(|folder| folder.path().join("state.json"))
+                .any(|state| std::fs::read_to_string(state).is_ok_and(|s| s.contains("unsaved ")))
+        };
+        let from = Instant::now();
+        while !kept() {
+            assert!(from.elapsed() < WAIT, "{mode}: never kept");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // End, a caret below, Delete.
+        screen.send(b"\x1b[F\x1b[1;7B\x1b[3~");
+        let deadline = Instant::now() + WAIT;
+        while !screen.contents().contains("unsaved onetwo") {
+            let alone = screen.child.try_wait().unwrap().is_some();
+            if alone || screen.contents().contains("Restarted the workspace server") {
+                if alone {
+                    screen = start();
+                }
+                screen.wait_for("unsaved one");
+                panic!("{mode}: it ended, alone: {alone}; what wasn't saved was back in the next");
+            }
+            let contents = screen.contents();
+            assert!(Instant::now() < deadline, "{mode}: not joined:\n{contents}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        screen.send(b"x\x13");
+        screen.wait_for("Saved hello.txt");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "unsaved onextwox");
+        screen.send(b"\x11");
+        screen.wait_exit();
+    }
+}
+
 #[test]
 #[cfg(unix)]
 fn a_terminal_waits_for_restart_workspace_before_replacing_an_older_server() {
