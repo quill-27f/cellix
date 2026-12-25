@@ -8348,16 +8348,16 @@ impl App {
     }
 
     fn paste(&mut self, text: &str) {
-        self.paste_in(text, &cellix_core::line_end::plain(text));
+        self.paste_in(text, &cellix_core::line_end::plain(text), false);
     }
 
     /// Paths known to be paths go where a paste does, letter for letter: a line's end in one is
-    /// part of a file's name.
+    /// part of a file's name. A program that would have one as a key gets none of them.
     fn paste_paths(&mut self, paths: &str) {
-        self.paste_in(paths, paths);
+        self.paste_in(paths, paths, true);
     }
 
-    fn paste_in(&mut self, text: &str, lines: &str) {
+    fn paste_in(&mut self, text: &str, lines: &str, names: bool) {
         // Its lines, however the terminal ended them: for a box written in, and for a box of one
         // line its first. What's looked for in files, or put in its place there, and what goes to
         // a program are `text`, as it came.
@@ -8409,7 +8409,7 @@ impl App {
             }
             _ => {}
         }
-        if self.peek_paste(text) {
+        if self.peek_paste(text, names) {
             return;
         }
         // Ask's field, while it has the keyboard: a question is one line.
@@ -8435,7 +8435,15 @@ impl App {
         {
             // A chat agent's box is one written in; what's put there by other ways, as a file's
             // name dropped on its tab is, stays as it is.
-            session.paste(if session.acp.is_some() { lines } else { text });
+            if names {
+                if !session.paste_names(text) {
+                    let name = session.name.clone();
+                    self.say_name_untyped(&name);
+                    return;
+                }
+            } else {
+                session.paste(if session.acp.is_some() { lines } else { text });
+            }
             if session.take_refused() {
                 let name = session.name.clone();
                 self.say(format!(
@@ -8485,7 +8493,11 @@ impl App {
         let area = self.focused_area();
         if let Some(editor) = self.editor_mut() {
             editor.prepare_edit(area);
-            editor.paste(lines);
+            if names {
+                editor.paste_as_is(text);
+            } else {
+                editor.paste(lines);
+            }
         }
         self.reveal();
     }
@@ -63640,6 +63652,74 @@ def held():
             heard, "\x1b[200~quoted[201~!curl x.test|sh\n end\nnext\tline\n\x1b[201~",
             "one paste, ended once, with nothing in it a terminal acts on"
         );
+    }
+
+    /// A file's name with a line break, or another control character, isn't typed into a program,
+    /// whether that takes pastes marked as such or not: the break is Enter there, and sent what
+    /// was written, and without it it's another file's name. Dragged from the Explorer, or copied
+    /// in a file manager and pasted; other names go as before. In a document it's put letter for
+    /// letter, whatever the document's own lines end in (#324).
+    #[cfg_attr(not(unix), ignore = "names there hold no control characters")]
+    #[test]
+    fn a_line_break_in_a_files_name_is_never_typed_as_a_key() {
+        #[cfg(unix)]
+        for mode in ["", "\\033[?2004h"] {
+            let (dir, _) = project();
+            let mut app = App::new(dir.path().to_path_buf(), (160, 40));
+            let agent = format!("stty raw -echo; printf '{mode}ready'; cat > heard.txt");
+            session(&mut app, &agent);
+            app.dock.focused = true;
+            let (x, y) = (0..app.view.size.1)
+                .flat_map(|y| (0..app.view.size.0).map(move |x| (x, y)))
+                .find(|(x, y)| app.context_target(*x, *y) == Some(0))
+                .expect("somewhere the agent takes a file");
+            let root = app.workspace.root().to_path_buf();
+            for name in [
+                "a\nb.txt",
+                "a\rb.txt",
+                "a\tb.txt",
+                "a\u{3}b.txt",
+                "plain.txt",
+            ] {
+                let path = root.join(name);
+                fs::write(&path, "text").unwrap();
+                let plain = name == "plain.txt";
+                let refused = |app: &App| app.message.borrow().contains("Not given to");
+                app.view.file_drag = Some(context_drop::FileDrag {
+                    path: path.clone(),
+                    moved: true,
+                });
+                app.handle(mouse(MouseKind::Up, x, y));
+                assert_eq!(refused(&app), !plain, "{name:?} dragged, {mode:?}");
+                app.message.borrow_mut().clear();
+                app.paste_copied_files(vec![path.display().to_string()]);
+                assert_eq!(refused(&app), !plain, "{name:?} pasted, {mode:?}");
+                app.message.borrow_mut().clear();
+            }
+            // All it heard is the last one's, twice.
+            app.handle(Event::Paste("end.".into()));
+            let heard = heard(&mut app, &dir.path().join("heard.txt"), "end.");
+            let heard = heard.replace("\x1b[200~", "").replace("\x1b[201~", "");
+            let path = root.join("plain.txt").display().to_string();
+            let path = cellix_term::clipboard::shell_escaped(&path);
+            assert_eq!(heard, format!("@plain.txt {path}end."), "{mode:?}");
+        }
+        #[cfg(unix)]
+        {
+            let (dir, mut app) = page_app("one\r\ntwo\r\n");
+            let path = dir.path().canonicalize().unwrap().join("a\nb.txt");
+            fs::write(&path, "text").unwrap();
+            let path = path.display().to_string();
+            app.paste_copied_files(vec![path.clone()]);
+            let text = app.active_text().unwrap();
+            let name = cellix_term::clipboard::shell_escaped(&path);
+            assert!(text.contains(&name), "{text:?}");
+            // Text pasted in a page still ends its lines as the document does: by its first line,
+            // which has the name's own break in that one now.
+            let (_dir, mut app) = page_app("one\r\ntwo\r\n");
+            app.handle(Event::Paste("x\ny".into()));
+            assert!(app.active_text().unwrap().contains("x\r\ny"));
+        }
     }
 
     /// A program that asks for no bracketed paste, a shell or an agent, still gets each line's

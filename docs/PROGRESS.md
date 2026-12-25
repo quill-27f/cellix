@@ -10354,3 +10354,11 @@ argument". An attach that was taken by a server that then went was said to have 
 - The page skips front matter, and the buttons and the count of numbered lists didn't: a fence in a value there opened a block for them that the real fence then closed, so Text took code's `- ` away and code could be numbered anew. All three ask `behind_front` now. Front matter counts as code for the buttons, and holds no numbered list.
 - A file with CRLF ends has its front matter shown as such now; its `---` wasn't known with the CR behind it.
 - Not compiled and not run yet.
+
+## A file's name is never typed as keys (to-do #324; claude-leads)
+
+- A file dragged onto an agent, or copied in a file manager and pasted, was typed there by its name. A line break in it went as Enter where the program takes no marked pastes, and sent the person's draft; elsewhere other control characters were taken out of it, which names another file. A name with any control character isn't given to a program now, and the bar says why. A chat agent's box takes it, letter for letter, as before.
+- Pasted into a document, such a name is put in as it is: in a file with CRLF ends its line break was made one of those.
+- Known, and left: a file's own line end is read from its first line. Such a name pasted into the first line of a page with CRLF ends leaves a bare LF there, so what's pasted into that page afterwards ends its lines in LF, though every other line ends in CRLF (to-do #416).
+- Text that's pasted is as it was, and so is a path that the terminal itself pastes as text for a file dropped on it: nothing tells that one from words.
+- Not compiled and not run yet.

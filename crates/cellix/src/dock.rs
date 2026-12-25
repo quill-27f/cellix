@@ -2306,6 +2306,17 @@ impl Session {
         self.put(text);
     }
 
+    /// The same of files' names, unless one can't be typed: a line's end in a name is Enter to a
+    /// program, and sends what was written there, a tab completes, and without them it's another
+    /// file's name. A chat agent's box is written in, and takes any. Whether it was pasted.
+    pub fn paste_names(&mut self, names: &str) -> bool {
+        let can = self.acp.is_some() || !names.chars().any(char::is_control);
+        if can {
+            self.paste(names);
+        }
+        can
+    }
+
     /// Text as a paste: bracketed where the program asked for that.
     fn put(&mut self, text: &str) {
         if let Some(tab) = &mut self.acp {

@@ -4817,12 +4817,17 @@ impl Editor {
     /// Puts what's pasted, whose lines end in `\n`, at the caret or over what's selected, each
     /// line ending as the file's own do; as a suggestion if changes are being tracked.
     pub fn paste(&mut self, text: &str) {
-        self.stand_whole();
         let text = self.with_its_ends(text);
+        self.paste_as_is(&text);
+    }
+
+    /// The same, letter for letter: a line's end in a file's name is part of the name.
+    pub fn paste_as_is(&mut self, text: &str) {
+        self.stand_whole();
         if self.tracking && self.rendered {
-            self.tracked_type(&text);
+            self.tracked_type(text);
         } else {
-            self.buffer.replace(&mut self.selections, &text);
+            self.buffer.replace(&mut self.selections, text);
         }
     }
 

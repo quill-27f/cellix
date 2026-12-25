@@ -568,12 +568,19 @@ impl App {
         true
     }
 
-    /// What's pasted goes to the helper while peek is open. Returns whether it took it.
-    pub(super) fn peek_paste(&mut self, text: &str) -> bool {
+    /// What's pasted, files' names or any text, goes to the helper while peek is open. Returns
+    /// whether it was for the helper.
+    pub(super) fn peek_paste(&mut self, text: &str, names: bool) -> bool {
         let Some(index) = self.peeked() else {
             return false;
         };
-        self.dock.sessions[index].paste(text);
+        let helper = &mut self.dock.sessions[index];
+        if !names {
+            helper.paste(text);
+        } else if !helper.paste_names(text) {
+            let name = helper.name.clone();
+            self.say_name_untyped(&name);
+        }
         true
     }
 

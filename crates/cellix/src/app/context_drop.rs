@@ -52,6 +52,14 @@ impl App {
         }
     }
 
+    /// A file's name wasn't given to `program`, which would have had part of it as keys
+    /// (`Session::paste_names`).
+    pub(super) fn say_name_untyped(&mut self, program: &str) {
+        self.say(format!(
+            "Not given to {program}: its name has a line break or a control character"
+        ));
+    }
+
     /// Follows a file dragged from the Explorer, and lets it go on an agent. Says whether the
     /// event was this drag's: a press that never left the Explorer is its click's alone.
     pub(super) fn drag_file(&mut self, mouse: MouseEvent) -> bool {
@@ -90,7 +98,10 @@ impl App {
             Some(index) => {
                 let words = self.context_words(&drag.path);
                 let agent = self.dock.sessions[index].name.clone();
-                self.dock.sessions[index].paste(&words);
+                if !self.dock.sessions[index].paste_names(&words) {
+                    self.say_name_untyped(&agent);
+                    return true;
+                }
                 self.dock.active = Some(index);
                 self.say(format!("Gave {name} to {agent} as context"));
             }
