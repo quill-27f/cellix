@@ -3959,6 +3959,16 @@ what the turn changes falls in its own span and Review puts it down to this agen
 Cellix is also logged as its change. A message sent while a turn runs waits and goes when it
 ends.
 
+A checkpoint that takes long, as the first of a large project, is worth the wait, as Undo needs
+it; one that never ends, behind a filter or a disk that hangs, must not hold the prompt for ever
+(#397). After 1 s the status line says a checkpoint is being saved, after 3 s it offers Send
+Without It beside Stop, and after 20 s the prompt goes without it by itself. The checkpoint's git
+is then ended, with what it started (`cellix_review::Stop`), and a late one never made: it would
+hold the agent's first changes as if they had been there before. The conversation says once that
+the turn has no checkpoint, so it can't be undone, and the Task page and Undo Turn say the same.
+Esc or Stop while the prompt is held takes it back unsent: its words are in the box again, then
+those of the messages that waited behind it, in order, then what was being written.
+
 The workspace server owns the conversation, including its draft, pending ask and file review.
 Desktop draws cards, controls and the field in the side pane beside the file. The terminal
 keeps the same conversation on the Grid. **+ File** adds the active workspace file to the next

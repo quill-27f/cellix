@@ -10298,3 +10298,14 @@ argument". An attach that was taken by a server that then went was said to have 
 - The test types one letter now, which can't be read in parts, and waits for it to be read, by the input trace. It fails if the edit was kept with the lock held, which would prove nothing. Five letters were read in two parts once in 5 forced runs on the Mac.
 - Green 10 of 10 on the Mac and on Linux; with that moment forced, 20 of 20 on the Mac and 10 of 10 on Linux. The old test is red with it forced. Where a stop doesn't wait for a save under way, the new one is red 3 of 3.
 - Known: the window stands still for as long as another process holds the folder's `state.lock`, in 0.41.5 too. That's to-do #405, for the next release.
+
+## 2026-12-25 · A prompt isn't held for ever by a checkpoint that hangs (#397; claude-pages; found reading #396's slow test)
+
+- A prompt to an ACP agent waits for its turn's checkpoint, and had no limit: with a git that hung it was never sent, the tab said "Working", and Stop waited in the same queue, so only closing the tab got out.
+- The line says what it waits for, offers Send Without It after 3 s, and after 20 s the prompt goes by itself. Stop keeps its place as the other button comes, so a press meant for it can't send.
+- The checkpoint's git is asked to end first, so it takes its lock with it, and is killed a second later if it hasn't. One that can't be killed, stuck in a dead disk, isn't waited for more than 2 s.
+- One saved in the very moment it was given up counts: it was taken before the agent had begun.
+- The prompt is logged before it goes, as before, but after it where the checkpoint was given up: the log is on the same disk.
+- A checkpoint's git runs in a group of its own now, as the editor's other gits do, so a server that stops ends it too.
+- A turn without a checkpoint in a git project was said to be in a folder that isn't in git.
+- Unverified: a disk that hangs; Windows, where a git given up is ended by itself, not with what it started.

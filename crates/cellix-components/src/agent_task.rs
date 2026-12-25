@@ -107,6 +107,8 @@ pub struct View {
     /// Each session's prompts with how full the context was across each.
     pub contexts: HashMap<String, Prompts>,
     pub hover: Cell<Option<(u16, u16)>>,
+    /// Whether the project is in git: a turn with no checkpoint says which it's for want of.
+    pub in_git: bool,
 }
 
 impl Default for View {
@@ -120,6 +122,7 @@ impl Default for View {
             changes: HashMap::new(),
             contexts: HashMap::new(),
             hover: Cell::new(None),
+            in_git: true,
         }
     }
 }
@@ -854,9 +857,12 @@ impl View {
                     }
                     None if turn.commit.is_none() => {
                         lines.push(Line::Heading("CHANGED".to_string()));
-                        lines.push(Line::Dim(
-                            "No checkpoint: this folder isn't in git.".to_string(),
-                        ));
+                        let why = if self.in_git {
+                            "This turn has no checkpoint, so what it changed isn't known."
+                        } else {
+                            "No checkpoint: this folder isn't in git."
+                        };
+                        lines.push(Line::Dim(why.to_string()));
                     }
                     None => {
                         lines.push(Line::Heading("CHANGED".to_string()));
@@ -1000,6 +1006,9 @@ impl View {
                 let mut said = vec![clock(turn.at)];
                 if let Some(ended) = turn.ended {
                     said.push(took(ended.saturating_sub(turn.at)));
+                }
+                if turn.commit.is_none() && self.in_git {
+                    said.push("no undo, it has no checkpoint".into());
                 }
                 if turn.commit.is_some() && turn.end_unsaved() {
                     said.push("no undo, its end wasn't saved".into());

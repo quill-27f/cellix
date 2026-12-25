@@ -24,6 +24,7 @@ pub use diff::{
 };
 #[doc(hidden)]
 pub use git::AFTER_REAP;
+pub use git::Stop;
 pub use git::end_helpers;
 #[cfg(unix)]
 pub use git::registered_checkouts;

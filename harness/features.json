@@ -24941,5 +24941,47 @@
     "title": "Answers one inside another that start-up read a part of are both dropped, and their late end is no press of Esc",
     "test": "an_end_behind_two_answers_a_wait_began_is_no_press",
     "passes": true
+  },
+  {
+    "id": "held-prompt-offers-to-go",
+    "milestone": 17,
+    "title": "A prompt whose checkpoint hangs says so and can be sent without it (#397)",
+    "test": "a_prompt_isnt_held_for_ever_by_a_checkpoint_that_hangs",
+    "passes": false
+  },
+  {
+    "id": "held-prompt-goes-by-itself",
+    "milestone": 17,
+    "title": "A prompt nobody watches goes without a checkpoint that hangs (#397)",
+    "test": "a_prompt_nobody_watches_goes_without_its_checkpoint_after_a_while",
+    "passes": false
+  },
+  {
+    "id": "held-prompt-taken-back",
+    "milestone": 17,
+    "title": "Esc takes back a prompt that waits for its checkpoint (#397)",
+    "test": "esc_takes_back_a_prompt_that_waits_for_its_checkpoint",
+    "passes": false
+  },
+  {
+    "id": "unseen-prompt-taken-back",
+    "milestone": 17,
+    "title": "Esc right after Enter takes the prompt back (#397)",
+    "test": "esc_right_after_enter_takes_the_prompt_back",
+    "passes": false
+  },
+  {
+    "id": "given-up-checkpoint-ends-git",
+    "milestone": 17,
+    "title": "A checkpoint given up ends its git and leaves no lock (#397)",
+    "test": "a_checkpoint_given_up_ends_its_git_and_leaves_nothing",
+    "passes": false
+  },
+  {
+    "id": "turn-without-checkpoint-says-why",
+    "milestone": 17,
+    "title": "A turn without a checkpoint says why it can't be undone (#397)",
+    "test": "a_turn_without_a_checkpoint_says_why_it_cant_be_undone",
+    "passes": false
   }
 ]

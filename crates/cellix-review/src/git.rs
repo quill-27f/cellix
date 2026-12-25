@@ -44,14 +44,106 @@ pub fn end_helpers() {
 
 fn end_group(group: u32) {
     #[cfg(unix)]
+    signal_group(group, libc::SIGKILL);
+    #[cfg(not(unix))]
+    let _ = group;
+}
+
+#[cfg(unix)]
+fn signal_group(group: u32, signal: libc::c_int) {
     if let Ok(group) = i32::try_from(group) {
         // SAFETY: killpg only sends a signal, to a group this process made and hasn't reaped.
         unsafe {
-            libc::killpg(group, libc::SIGKILL);
+            libc::killpg(group, signal);
         }
     }
+}
+
+/// How long a git told to end has to clear away its lock before it's ended outright.
+const STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Ends, from another thread, the git that work done `over` it runs, with whatever that git
+/// started, and lets the work start no more: for a checkpoint nobody waits for any longer
+/// (#397). Only that work's own git is ever signalled, and only while it's unreaped.
+#[derive(Clone, Debug, Default)]
+pub struct Stop(std::sync::Arc<Stopping>);
+
+#[derive(Debug, Default)]
+struct Stopping {
+    stopped: std::sync::atomic::AtomicBool,
+    /// The group of the git that runs now, 0 for none. Changed only under `running`'s lock.
+    group: std::sync::atomic::AtomicU32,
+}
+
+thread_local! {
+    /// What can stop the work this thread is doing.
+    static UNDER: std::cell::RefCell<Option<Stop>> = const { std::cell::RefCell::new(None) };
+}
+
+impl Stop {
+    /// Does `work` on this thread, where `stop` can end the git it runs.
+    pub fn over<T>(&self, work: impl FnOnce() -> T) -> T {
+        let before = UNDER.replace(Some(self.clone()));
+        let done = work();
+        UNDER.set(before);
+        done
+    }
+
+    /// Asks the git the work runs to end, which clears away its lock as it goes; the thread
+    /// that waits for it ends it outright if it hasn't in `STOP_GRACE`.
+    pub fn stop(&self) {
+        // Held, so a git is either started before this and signalled, or never started.
+        let running = running();
+        self.0
+            .stopped
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let group = self.0.group.load(std::sync::atomic::Ordering::SeqCst);
+        if running.contains(&group) {
+            #[cfg(unix)]
+            signal_group(group, libc::SIGTERM);
+        }
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.0.stopped.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn runs(&self, group: u32) {
+        self.0
+            .group
+            .store(group, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Whether the work this thread does was told to stop.
+pub(crate) fn stopped() -> bool {
+    UNDER.with_borrow(|under| under.as_ref().is_some_and(Stop::stopped))
+}
+
+/// Whether this process's own child `pid` has ended, leaving it to be reaped.
+fn gone_unreaped(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        // SAFETY: a zeroed siginfo_t is valid for waitid to fill.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: looks at this process's own child, leaving it to be reaped.
+        let looked = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                pid as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOWAIT | libc::WNOHANG,
+            )
+        };
+        // Nothing is filled in while it runs.
+        looked == 0 && info.si_signo == libc::SIGCHLD
+    }
+    // Nothing asked it to end there, so it's ended at once.
     #[cfg(not(unix))]
-    let _ = group;
+    {
+        let _ = pid;
+        true
+    }
 }
 
 pub(crate) fn git(root: &Path, args: &[&str]) -> Option<String> {
@@ -168,12 +260,13 @@ pub(crate) fn git_within(
 /// What the git `command` starts prints, ended after `most`, if given. It's given `input` to
 /// read, if any: names by NUL, as many as there are, where an argument list has its limit.
 /// That's written from a thread of its own, as git answers while it reads.
-fn said_by(
+pub(crate) fn said_by(
     mut command: Command,
     most: Option<std::time::Duration>,
     input: Option<Vec<u8>>,
 ) -> Option<Vec<u8>> {
     use std::io::Read;
+    let under = UNDER.with_borrow(Clone::clone);
     if ENDED.load(std::sync::atomic::Ordering::SeqCst) {
         return None;
     }
@@ -194,11 +287,14 @@ fn said_by(
     let mut child = {
         // Registered as it starts, so one started as the helpers end is ended with them.
         let mut running = running();
-        if ENDED.load(std::sync::atomic::Ordering::SeqCst) {
+        if ENDED.load(std::sync::atomic::Ordering::SeqCst) || stopped() {
             return None;
         }
         let child = command.spawn().ok()?;
         running.push(child.id());
+        if let Some(under) = &under {
+            under.runs(child.id());
+        }
         child
     };
     let group = child.id();
@@ -216,16 +312,16 @@ fn said_by(
         }
         out
     };
-    let (out, status) = match most {
-        None => {
-            let out = read();
-            (Some(out), reap(&mut child, group, None))
-        }
-        Some(most) => {
-            let reading = std::thread::spawn(read);
-            let status = reap(&mut child, group, Some(most));
-            (reading.join().ok(), status)
-        }
+    let (out, status) = if most.is_none() && under.is_none() {
+        let out = read();
+        (Some(out), reap(&mut child, group, None, None))
+    } else {
+        let reading = std::thread::spawn(read);
+        let status = reap(&mut child, group, most, under.as_ref());
+        // Ended early, it's left unread: something it started and that left its group may
+        // still hold its output open.
+        let whole = status.is_some_and(|status| status.success());
+        (whole.then(|| reading.join().ok()).flatten(), status)
     };
     let out = out?;
     status
@@ -234,7 +330,9 @@ fn said_by(
 }
 
 /// Waits for the git `child`, whose group is `group`, to end, for at most `most` if given:
-/// then it and what it started are ended, and it gives no status. It's reaped only under the
+/// then it and what it started are ended, and it gives no status. Told to stop by `under`, it
+/// has `STOP_GRACE` to end, and what it started ends with it; done by then all the same, its
+/// status counts. It's reaped only under the
 /// lock `end_helpers` signals under, and leaves the list in the same hold: until it's reaped
 /// its number, and its group's, can't be another's, and once it is, nothing signals them. It
 /// was reaped first and taken off after, and helpers ended between signalled a number that
@@ -243,12 +341,16 @@ fn reap(
     child: &mut std::process::Child,
     group: u32,
     most: Option<std::time::Duration>,
+    under: Option<&Stop>,
 ) -> Option<std::process::ExitStatus> {
     let deadline = most.map(|most| std::time::Instant::now() + most);
     let mut told = true;
     let mut late = false;
+    let mut asked: Option<std::time::Instant> = None;
+    let mut swept = false;
     loop {
-        if told && !late {
+        // One that can be stopped is looked at every few milliseconds instead.
+        if told && !late && under.is_none() {
             // Told it has ended, or when to look again, without reaping it.
             match ended_unreaped(child.id(), deadline) {
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
@@ -258,11 +360,30 @@ fn reap(
         }
         {
             let mut running = running();
-            match child.try_wait() {
+            if !swept && under.is_some_and(Stop::stopped) {
+                let at = *asked.get_or_insert_with(std::time::Instant::now);
+                // Before it's reaped, while its group's number is surely still its own.
+                if at.elapsed() >= STOP_GRACE || gone_unreaped(child.id()) {
+                    end_group(group);
+                    let _ = child.kill();
+                    swept = true;
+                }
+            }
+            // Ended since that look, it's reaped at the next, once what it started is ended.
+            let sweep_first = asked.is_some() && !swept;
+            let looked = if sweep_first {
+                Ok(None)
+            } else {
+                child.try_wait()
+            };
+            match looked {
                 Ok(None) => {}
                 ended => {
                     after_reap();
                     running.retain(|running| *running != group);
+                    if let Some(under) = under {
+                        under.runs(0);
+                    }
                     return ended.ok().flatten().filter(|_| !late);
                 }
             }

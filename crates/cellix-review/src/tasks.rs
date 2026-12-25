@@ -197,29 +197,33 @@ pub fn clip_output(text: &str) -> String {
 /// prompt is logged even where there's no git to checkpoint.
 pub fn checkpoint_prompt(root: &Path, label: &str, prompt: Option<(&Path, Event)>) -> Option<Turn> {
     let turn = checkpoint(root, label);
-    if let Some((
-        log,
-        Event::Prompt {
-            at,
-            session,
-            agent,
-            text,
-            threads,
-            ..
-        },
-    )) = prompt
+    if let Some((log, prompt)) = prompt {
+        log_prompt(log, prompt, turn.as_ref());
+    }
+    turn
+}
+
+/// Logs a prompt with the checkpoint its turn began at, or with none.
+pub fn log_prompt(log: &Path, prompt: Event, turn: Option<&Turn>) {
+    if let Event::Prompt {
+        at,
+        session,
+        agent,
+        text,
+        threads,
+        ..
+    } = prompt
     {
         let event = Event::Prompt {
             at,
             session,
             agent,
             text,
-            commit: turn.as_ref().map(|t| t.commit.clone()),
+            commit: turn.map(|t| t.commit.clone()),
             threads,
         };
         let _ = record(log, &event);
     }
-    turn
 }
 
 /// The tasks in a log, oldest first. `plan_title` gives a plan's heading, to name a task that

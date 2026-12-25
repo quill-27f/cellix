@@ -350,9 +350,11 @@ impl App {
                     return;
                 };
                 let Some(commit) = turn.commit.clone() else {
-                    self.say(
-                        "This folder isn't in git, so the turn has no checkpoint to go back to",
-                    );
+                    self.say(if page.in_git {
+                        crate::acp::NO_CHECKPOINT
+                    } else {
+                        "This folder isn't in git, so the turn has no checkpoint to go back to"
+                    });
                     return;
                 };
                 if turn.end_unsaved() {
@@ -425,9 +427,11 @@ impl App {
                     return;
                 };
                 let Some(commit) = turn.commit.clone() else {
-                    self.say(
-                        "This folder isn't in git, so the turn has no checkpoint to go back to",
-                    );
+                    self.say(if page.in_git {
+                        crate::acp::NO_CHECKPOINT
+                    } else {
+                        "This folder isn't in git, so the turn has no checkpoint to go back to"
+                    });
                     return;
                 };
                 let title = match after {
@@ -525,7 +529,11 @@ impl App {
             return;
         };
         let Some(commit) = turn.commit else {
-            self.say("This folder isn't in git, so the turn has no checkpoint to compare with");
+            self.say(if page.in_git {
+                "This turn has no checkpoint, so there's nothing to compare it with"
+            } else {
+                "This folder isn't in git, so the turn has no checkpoint to compare with"
+            });
             return;
         };
         let root = page.root().to_path_buf();
@@ -1700,6 +1708,32 @@ mod tests {
         );
         assert!(app.asking.is_none());
         assert!(root.join("unpaid.rs").exists() && root.join("later.rs").exists());
+    }
+
+    /// A turn that went without a checkpoint says so where Undo would stand, not that the folder
+    /// isn't in git, and Undo Turn says what it would take with it (#397).
+    #[test]
+    fn a_turn_without_a_checkpoint_says_why_it_cant_be_undone() {
+        let (dir, mut app) = worked_on();
+        let root = dir.path().canonicalize().unwrap();
+        tasks::record(&root, &prompt(tasks::now(), "Went without one")).unwrap();
+        app.run(Command::ShowAgentTask);
+        wait_for(&mut app, "Went without one");
+        let text = wait_for(&mut app, "no undo, it has no checkpoint");
+        assert!(!text.contains("[Undo Turn]"), "{text}");
+        assert!(!text.contains("isn't in git"), "{text}");
+        for hit in [super::Hit::UndoTurn, super::Hit::UndoFromHere] {
+            app.use_task_hit(hit);
+            let said = app.message.borrow().to_string();
+            assert_eq!(said, "This turn has no checkpoint, so it can't be undone");
+            assert!(app.asking.is_none());
+        }
+        app.run(Command::UndoTurn);
+        let detail = app.asking.as_ref().unwrap().detail.clone();
+        assert!(
+            detail.contains("The last turn has no checkpoint of its own"),
+            "{detail}"
+        );
     }
 
     /// What an undo leaves is listed whole, each file with its reason, where it can be read: the

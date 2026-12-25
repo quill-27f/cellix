@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -49,6 +49,19 @@ const AUTH_REQUIRED: i64 = -32000;
 const OUTPUT_KEPT: usize = 1 << 20;
 /// How many of the agent's last lines on its error output are kept, to say why it failed.
 const STDERR_KEPT: usize = 40;
+
+/// How long a prompt waits for its turn's checkpoint before the tab says that's what it waits
+/// for, before it can be sent without one, and before it goes without one by itself (#397). A
+/// first checkpoint of a large project takes a while and is worth it; one that never ends, as
+/// behind a filter or a disk that hangs, would hold the prompt for ever.
+const HOLD_SAID: Duration = Duration::from_secs(1);
+const HOLD_OFFERED: Duration = Duration::from_secs(3);
+const HOLD_MOST: Duration = Duration::from_secs(20);
+/// How long a checkpoint's git that was ended is waited for. One that can't be ended, stuck in
+/// a disk that's gone, doesn't hold the prompt either.
+const HOLD_ENDING: Duration = Duration::from_secs(2);
+/// Why a turn sent without a checkpoint can't be undone, said the same wherever Undo stands.
+pub const NO_CHECKPOINT: &str = "This turn has no checkpoint, so it can't be undone";
 
 /// Where the session stands, as the tab and the Agents list say it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -441,6 +454,33 @@ impl Session {
             }
         }
         true
+    }
+
+    /// Takes back the prompt under way if it hasn't been sent, as if it never had been: its
+    /// words.
+    fn take_back(&mut self) -> Option<String> {
+        if self.phase != Phase::Working || self.cancelling {
+            return None;
+        }
+        let at = (self.outbox.iter())
+            .position(|message| message["method"].as_str() == Some("session/prompt"))?;
+        let prompt = self.outbox.remove(at);
+        if let Some(id) = prompt["id"].as_u64() {
+            self.sent.remove(&id);
+        }
+        let text = (prompt.pointer("/params/prompt/0/text"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let said = (self.entries.iter())
+            .rposition(|entry| matches!(entry, Entry::You(said) if *said == text));
+        if let Some(said) = said {
+            self.entries.remove(said);
+        }
+        (self.news).retain(|news| !matches!(news, News::TurnStarted(_)));
+        self.phase = Phase::Ready;
+        self.since = None;
+        Some(text)
     }
 
     /// Whether Stop was pressed and the agent hasn't yet ended the turn.
@@ -1171,6 +1211,141 @@ struct Run {
     waiting: Vec<Id>,
 }
 
+/// What became of a held prompt, decided once: by the thread that takes its checkpoint as it
+/// ends, or by the person taking the prompt back, whichever comes first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fate {
+    Waiting,
+    /// It goes, with its checkpoint or without.
+    Goes {
+        saved: bool,
+    },
+    /// It was taken back, or its tab is gone: it never goes, and isn't logged.
+    Dropped,
+}
+
+/// The checkpoint's end of a `Hold`.
+#[derive(Clone, Debug)]
+pub struct Ticket {
+    git: cellix_review::Stop,
+    fate: Arc<Mutex<Fate>>,
+}
+
+impl Ticket {
+    /// Takes the checkpoint on a thread of its own and waits for it, as long as the prompt is
+    /// held: None too where that thread can't be ended, which then ends unheard.
+    pub fn take<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> Option<T> + Send + 'static,
+    ) -> Option<T> {
+        let (answer, answered) = mpsc::channel();
+        let git = self.git.clone();
+        std::thread::spawn(move || {
+            let _ = answer.send(git.over(work));
+        });
+        let mut ending: Option<Instant> = None;
+        loop {
+            match answered.recv_timeout(Duration::from_millis(50)) {
+                Ok(done) => return done,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            if self.git.stopped()
+                && ending.get_or_insert_with(Instant::now).elapsed() >= HOLD_ENDING
+            {
+                return None;
+            }
+        }
+    }
+
+    /// The prompt goes, unless it was taken back meanwhile: says whether it does.
+    pub fn goes(&self, saved: bool) -> bool {
+        let mut fate = self.fate.lock().unwrap_or_else(|e| e.into_inner());
+        if *fate != Fate::Waiting {
+            return false;
+        }
+        *fate = Fate::Goes { saved };
+        true
+    }
+
+    /// Whether the checkpoint was given up.
+    pub fn given_up(&self) -> bool {
+        self.git.stopped()
+    }
+}
+
+/// What the tab says of a prompt that's held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Held {
+    /// So briefly that nothing is said.
+    Briefly,
+    /// The checkpoint it waits for is named.
+    Said,
+    /// And it can be sent without.
+    Offered,
+    /// It's going without, once that checkpoint's git has ended.
+    Going,
+}
+
+/// A prompt held while its turn's checkpoint is taken, so the agent's first change falls
+/// inside its own turn in Review. Dropped, it ends the checkpoint's git.
+pub struct Hold {
+    /// Closed as the prompt may go.
+    open: Receiver<()>,
+    ticket: Ticket,
+    pub since: Instant,
+    /// What was last said of it.
+    said: Held,
+}
+
+impl Hold {
+    /// The hold, and what the thread that takes the checkpoint holds of it.
+    pub fn new() -> (crate::wake::Sender<()>, Ticket, Self) {
+        let (done, open) = crate::wake::channel();
+        let ticket = Ticket {
+            git: cellix_review::Stop::default(),
+            fate: Arc::new(Mutex::new(Fate::Waiting)),
+        };
+        let hold = Self {
+            open,
+            ticket: ticket.clone(),
+            since: Instant::now(),
+            said: Held::Briefly,
+        };
+        (done, ticket, hold)
+    }
+
+    fn stands(&self) -> Held {
+        if self.ticket.given_up() {
+            return Held::Going;
+        }
+        match self.since.elapsed() {
+            held if held >= HOLD_OFFERED => Held::Offered,
+            held if held >= HOLD_SAID => Held::Said,
+            _ => Held::Briefly,
+        }
+    }
+
+    /// Whether the prompt is still ours to take back; then it never goes.
+    fn drop_prompt(&self) -> bool {
+        {
+            let mut fate = (self.ticket.fate.lock()).unwrap_or_else(|e| e.into_inner());
+            if *fate != Fate::Waiting {
+                return false;
+            }
+            *fate = Fate::Dropped;
+        }
+        self.ticket.git.stop();
+        true
+    }
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        self.drop_prompt();
+    }
+}
+
 /// An ACP agent's process with its session.
 pub struct Acp {
     pub session: Session,
@@ -1182,9 +1357,8 @@ pub struct Acp {
     stderr: Arc<Mutex<VecDeque<String>>>,
     runs: HashMap<String, Run>,
     next_run: u64,
-    /// What's queued waits while this is open: a turn's checkpoint being taken, so the
-    /// agent's first change falls inside its own turn in Review.
-    pub hold: Option<Receiver<()>>,
+    /// What's queued waits while this is open: a turn's checkpoint being taken.
+    pub hold: Option<Hold>,
 }
 
 impl Acp {
@@ -1315,6 +1489,7 @@ impl Acp {
             }
         }
         changed |= self.watch_runs();
+        changed |= self.watch_hold();
         self.flush();
         changed
     }
@@ -1357,11 +1532,52 @@ impl Acp {
         kept.push_back(line.to_string());
     }
 
+    /// How the prompt under way is held, while it is.
+    pub fn held(&self) -> Option<Held> {
+        self.hold.as_ref().map(Hold::stands)
+    }
+
+    /// Lets a held prompt go without its checkpoint, whose git is ended: one that came later
+    /// would hold what the agent did first as if it had been there before.
+    pub fn send_without(&mut self) {
+        if let Some(hold) = &self.hold {
+            hold.ticket.git.stop();
+        }
+    }
+
+    /// Takes back the prompt under way if it hasn't been sent: its words.
+    pub fn take_back(&mut self) -> Option<String> {
+        if self.hold.as_ref().is_some_and(|hold| !hold.drop_prompt()) {
+            return None;
+        }
+        let text = self.session.take_back()?;
+        self.hold = None;
+        Some(text)
+    }
+
+    /// Ends a hold that has lasted long enough, and says whether what's said of it changed.
+    fn watch_hold(&mut self) -> bool {
+        let Some(hold) = &mut self.hold else {
+            return false;
+        };
+        if hold.since.elapsed() >= HOLD_MOST && !hold.ticket.given_up() {
+            hold.ticket.git.stop();
+        }
+        let stands = hold.stands();
+        std::mem::replace(&mut hold.said, stands) != stands
+    }
+
     /// Sends what the session queued.
     pub fn flush(&mut self) {
         if let Some(hold) = &self.hold {
-            if matches!(hold.try_recv(), Err(TryRecvError::Empty)) {
+            if matches!(hold.open.try_recv(), Err(TryRecvError::Empty)) {
                 return;
+            }
+            let fate = *(hold.ticket.fate.lock()).unwrap_or_else(|e| e.into_inner());
+            // Saved as it was given up, it has its checkpoint after all.
+            if hold.ticket.given_up() && fate == (Fate::Goes { saved: false }) {
+                let note = format!("{NO_CHECKPOINT}.");
+                self.session.entries.push(Entry::Note(note, Tone::Quiet));
             }
             self.hold = None;
         }
@@ -1759,7 +1975,7 @@ impl Tab {
                 self.submit();
                 true
             }
-            Key::Esc => self.acp.session.cancel(),
+            Key::Esc => self.stop(),
             Key::PageUp => {
                 self.back = self.back.saturating_add(10);
                 true
@@ -1795,6 +2011,23 @@ impl Tab {
         if !self.acp.session.send(&text) {
             self.queued.push(text);
         }
+    }
+
+    /// Stops the turn under way. While its prompt is still held it's taken back instead: its
+    /// words are in the box again, then those of the messages that waited behind it, in order,
+    /// then what was being written.
+    pub fn stop(&mut self) -> bool {
+        let Some(text) = self.acp.take_back() else {
+            return self.acp.session.cancel();
+        };
+        self.asked = None;
+        let mut words = vec![text];
+        words.append(&mut self.queued);
+        if !self.input.text().trim().is_empty() {
+            words.push(self.input.text().to_string());
+        }
+        self.input.set(words.join("\n\n"));
+        true
     }
 
     /// Sends the next message waiting, once the agent is ready for it. Says whether one went.

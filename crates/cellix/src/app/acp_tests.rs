@@ -1037,6 +1037,172 @@ fn an_acp_permission_opens_from_notifications_and_is_answered_on_its_card() {
     );
 }
 
+/// Has every checkpoint here hang: git puts what it takes in through a filter that says its
+/// number in `.git/hung` and waits for `.git/go`, a minute at most, so a test that fails
+/// leaves nothing. Only a checkpoint's own index hangs, not the editor's other gits.
+#[cfg(unix)]
+fn hang_checkpoints(root: &Path) {
+    let filter = "case \"$GIT_INDEX_FILE\" in *cellix-index*) echo $$ > .git/hung; n=0; \
+        while [ ! -f .git/go ] && [ $n -lt 1200 ]; do sleep 0.05; n=$((n+1)); done;; esac; cat";
+    let set = std::process::Command::new("git")
+        .args(["config", "filter.slow.clean", filter])
+        .current_dir(root)
+        .status()
+        .unwrap();
+    assert!(set.success());
+    fs::create_dir_all(root.join(".git/info")).unwrap();
+    fs::write(root.join(".git/info/attributes"), "* filter=slow\n").unwrap();
+    fs::write(root.join("notes.txt"), "remember the bread\n").unwrap();
+}
+
+/// The checkpoints saved in a project, by the refs that hold them.
+#[cfg(unix)]
+fn checkpoints(root: &Path) -> String {
+    let said = std::process::Command::new("git")
+        .args(["for-each-ref", "refs/cellix"])
+        .current_dir(root)
+        .output()
+        .unwrap();
+    String::from_utf8(said.stdout).unwrap()
+}
+
+/// A prompt whose checkpoint hangs isn't held for ever, unsaid: the line says what it waits
+/// for, then offers to send it without, and it goes so, said once and logged so. The late
+/// checkpoint is never made, as it would hold the agent's own first changes (#397).
+#[test]
+#[cfg(unix)]
+fn a_prompt_isnt_held_for_ever_by_a_checkpoint_that_hangs() {
+    let (dir, mut app) = project();
+    app.handle(Event::Resize(200, 40));
+    start(&mut app);
+    hang_checkpoints(dir.path());
+    send(&mut app, "What do the notes say?");
+    let hung = dir.path().join(".git/hung");
+    until(&mut app, "git at the filter", |_| hung.exists());
+    let grid = until_shown(&mut app, "Saving a checkpoint");
+    assert!(
+        grid.text().contains("Esc to take it back"),
+        "{}",
+        grid.text()
+    );
+    let stop = place_of(&grid, "Stop");
+    let grid = until_shown(&mut app, "Send Without It");
+    assert_eq!(
+        place_of(&grid, "Stop"),
+        stop,
+        "Stop moved under the pointer"
+    );
+    assert!(!grid.text().contains("Looking at it."), "{}", grid.text());
+    assert_eq!(task_log(dir.path()), "");
+    let (x, y) = place_of(&grid, "Send Without It");
+    press(&mut app, x + 1, y);
+    let text = until_shown(&mut app, "Done.").text();
+    let why = "This turn has no checkpoint, so it can't be undone.";
+    assert_eq!(text.matches(why).count(), 1, "{text}");
+    let logged = |_: &App| task_log(dir.path()).contains("What do the notes say?");
+    until(&mut app, "the prompt in the log", logged);
+    assert!(!task_log(dir.path()).contains("\"commit\":\""));
+    // Let go now, whatever still hung would save its late checkpoint.
+    fs::write(dir.path().join(".git/go"), "").unwrap();
+    settle(&mut app);
+    assert_eq!(checkpoints(dir.path()), "");
+    // And the next turn has its own again.
+    send(&mut app, "And now?");
+    until(&mut app, "the next in the log", |_| {
+        task_log(dir.path()).contains("And now?")
+    });
+    assert!(task_log(dir.path()).contains("\"commit\":\""));
+}
+
+/// Nobody there to press, a prompt whose checkpoint hangs goes by itself after a while, and
+/// not before.
+#[test]
+#[cfg(unix)]
+fn a_prompt_nobody_watches_goes_without_its_checkpoint_after_a_while() {
+    let (dir, mut app) = project();
+    let index = start(&mut app);
+    hang_checkpoints(dir.path());
+    send(&mut app, "What do the notes say?");
+    let hung = dir.path().join(".git/hung");
+    until(&mut app, "git at the filter", |_| hung.exists());
+    // As though it had waited so long already.
+    let waited = |app: &mut App, seconds: u64| {
+        let tab = app.dock.sessions[index].acp.as_mut().unwrap();
+        let hold = tab.acp.hold.as_mut().unwrap();
+        hold.since = Instant::now()
+            .checked_sub(Duration::from_secs(seconds))
+            .unwrap();
+    };
+    waited(&mut app, 15);
+    settle(&mut app);
+    let text = screen(&app).text();
+    assert!(!text.contains("Looking at it."), "{text}");
+    waited(&mut app, 21);
+    until_shown(&mut app, "Done.");
+    assert_eq!(checkpoints(dir.path()), "");
+}
+
+/// Esc, or Stop, while a prompt waits for its checkpoint takes it back: its words are in the
+/// box again, then those that waited behind it, in order, then what was being written. The
+/// agent never hears of it, and nothing is logged.
+#[test]
+#[cfg(unix)]
+fn esc_takes_back_a_prompt_that_waits_for_its_checkpoint() {
+    for by_key in [true, false] {
+        let (dir, mut app) = project();
+        app.handle(Event::Resize(200, 40));
+        let index = start(&mut app);
+        hang_checkpoints(dir.path());
+        send(&mut app, "the first");
+        let hung = dir.path().join(".git/hung");
+        until(&mut app, "git at the filter", |_| hung.exists());
+        send(&mut app, "the second");
+        send(&mut app, "the third");
+        type_in(&mut app, "and more");
+        if by_key {
+            key(&mut app, Key::Esc);
+        } else {
+            let (x, y) = place_of(&until_shown(&mut app, "Stop"), "Stop");
+            press(&mut app, x + 1, y);
+        }
+        fs::write(dir.path().join(".git/go"), "").unwrap();
+        settle(&mut app);
+        let words = |app: &App| {
+            let tab = app.dock.sessions[index].acp.as_ref().unwrap();
+            tab.input.text().to_string()
+        };
+        assert_eq!(
+            words(&app),
+            "the first\n\nthe second\n\nthe third\n\nand more"
+        );
+        let text = screen(&app).text();
+        assert!(text.contains("Enter to send"), "{text}");
+        assert!(!text.contains("▎ the first"), "{text}");
+        assert!(!text.contains("Looking at it."), "{text}");
+        assert_eq!(task_log(dir.path()), "");
+        assert_eq!(checkpoints(dir.path()), "");
+        // Sent again, it's one message, and has its checkpoint.
+        key(&mut app, Key::Enter);
+        until_shown(&mut app, "Done.");
+        assert!(task_log(dir.path()).contains("\"commit\":\""));
+    }
+}
+
+/// Taken back before the editor has even looked at it, it's taken back all the same.
+#[test]
+#[cfg(unix)]
+fn esc_right_after_enter_takes_the_prompt_back() {
+    let (dir, mut app) = project();
+    let index = start(&mut app);
+    send(&mut app, "too soon");
+    key(&mut app, Key::Esc);
+    settle(&mut app);
+    let tab = app.dock.sessions[index].acp.as_ref().unwrap();
+    assert_eq!(tab.input.text(), "too soon");
+    assert_eq!(tab.acp.session.phase, crate::acp::Phase::Ready);
+    assert_eq!(task_log(dir.path()), "");
+}
+
 #[test]
 #[cfg(unix)]
 fn esc_stops_an_acp_turn() {

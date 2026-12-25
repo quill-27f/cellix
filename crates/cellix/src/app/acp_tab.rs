@@ -32,6 +32,14 @@ pub(super) const ALWAYS_ALLOW: &str = "Always Allow";
 pub(super) const ALWAYS_DENY: &str = "Always Deny";
 pub(super) const STOP: &str = "Stop";
 pub(super) const START_AGAIN: &str = "Start Again";
+/// Lets a prompt go that waits for its turn's checkpoint.
+pub(super) const SEND_WITHOUT: &str = "Send Without It";
+/// What the status line says of such a prompt, the longest that fits.
+const SAVING: [&str; 3] = [
+    "Saving a checkpoint before it's sent",
+    "Saving a checkpoint",
+    "Saving\u{2026}",
+];
 /// The hint in the box while nothing is written.
 const HINT: &str = "Message";
 
@@ -185,12 +193,11 @@ impl App {
                 acp::News::TurnStarted(text) => {
                     tab.asked = Some(text.clone());
                     tab.ended = None;
-                    let (done, hold) = crate::wake::channel::<()>();
+                    let (done, ticket, hold) = acp::Hold::new();
                     tab.acp.hold = Some(hold);
                     let (root, id, agent) = (root.clone(), id.clone(), agent.clone());
                     std::thread::spawn(move || {
-                        checkpoint_turn(&root, &id, &agent, &text);
-                        drop(done);
+                        checkpoint_turn(&root, (&id, &agent), &text, &ticket, done);
                     });
                 }
                 acp::News::TurnEnded(reason) => tab.ended = Some(reason),
@@ -1387,6 +1394,20 @@ impl App {
         }
     }
 
+    /// Where the status line's buttons stand, from the right, in row `y`.
+    fn acp_status_places(&self, screen: Rect, y: u16, tab: &acp::Tab) -> Vec<(Rect, &'static str)> {
+        let mut right = screen.right().saturating_sub(SIDE);
+        let mut places = Vec::new();
+        for label in acp_status_buttons(tab) {
+            let cells = measures::button_cells(label, &*self.view.measure);
+            let width = cells.chars().count() as u16;
+            let x = right.saturating_sub(width);
+            places.push((Rect::new(x, y, width, 1), *label));
+            right = x.saturating_sub(1);
+        }
+        places
+    }
+
     /// The line over the box: what's going on, and Stop while a turn runs, or Start Again
     /// once the agent has ended.
     fn draw_acp_status(
@@ -1417,41 +1438,43 @@ impl App {
         // In the marks' column whether a mark stands before them or not, so the line doesn't
         // move as the state changes.
         let at = left + 2;
-        let end = match acp_status_button(tab) {
-            Some(label) => {
-                let cells = measures::button_cells(label, &*self.view.measure);
-                let width = cells.chars().count() as u16;
-                let bx = right.saturating_sub(width);
-                let hovered = self
-                    .view
-                    .hover
-                    .is_some_and(|(hx, hy)| hy == y && hx >= bx && hx < bx + width);
-                // Start Again is the one way on once it has ended: filled, as Allow is.
-                let (fill, fg) = if label == START_AGAIN {
-                    (theme.button, theme.button_text)
+        let mut end = right;
+        for (place, label) in self.acp_status_places(screen, y, tab) {
+            let cells = measures::button_cells(label, &*self.view.measure);
+            let hovered = (self.view.hover).is_some_and(|(hx, hy)| place.contains(hx, hy));
+            // Start Again is the one way on once it has ended: filled, as Allow is.
+            let (fill, fg) = if label == START_AGAIN {
+                (theme.button, theme.button_text)
+            } else {
+                let quiet = theme.quiet_button(theme.sidebar.bg);
+                let fill = if hovered {
+                    theme.quiet_button(quiet)
                 } else {
-                    let quiet = theme.quiet_button(theme.sidebar.bg);
-                    let fill = if hovered {
-                        theme.quiet_button(quiet)
-                    } else {
-                        quiet
-                    };
-                    (fill, theme.text.fg)
+                    quiet
                 };
-                let button = Style {
-                    fg,
-                    bg: fill,
-                    ..base
-                };
-                grid.large_button(bx, y, &cells, label, fill, button);
-                bx.saturating_sub(2)
-            }
-            None => right,
-        };
+                (fill, theme.text.fg)
+            };
+            let button = Style {
+                fg,
+                bg: fill,
+                ..base
+            };
+            grid.large_button(place.x, y, &cells, label, fill, button);
+            end = place.x.saturating_sub(2);
+        }
         // The parts that fit before what ends the line, whole.
         let room = f32::from(end.saturating_sub(at));
         let mut words = String::new();
-        for part in parts {
+        for mut part in parts {
+            // Beside two buttons in a narrow pane, shorter words before cut ones.
+            if part == SAVING[0] {
+                let fits = |words: &&&str| {
+                    let wide = self.view.measure.width(words, Font::default());
+                    wide.max(words.chars().count() as f32) <= room
+                };
+                let short = SAVING.iter().find(fits).unwrap_or(&SAVING[2]);
+                part = short.to_string();
+            }
             let longer = if words.is_empty() {
                 part
             } else {
@@ -2431,13 +2454,8 @@ impl App {
         }
         // Where its card has no room, the status line's words make the pane taller.
         if places.unfit && mouse.y == places.status && mouse.kind == MouseKind::Left {
-            let label = acp_status_button(tab);
-            let width = label.map_or(0, |label| {
-                measures::button_cells(label, &*self.view.measure)
-                    .chars()
-                    .count() as u16
-            });
-            let bx = screen.right().saturating_sub(SIDE).saturating_sub(width);
+            let buttons = self.acp_status_places(screen, places.status, tab);
+            let bx = (buttons.last()).map_or(screen.right().saturating_sub(SIDE), |(r, _)| r.x);
             if mouse.x < bx.saturating_sub(1) {
                 if self.view.maximized != Some(super::Maximized::Pane) {
                     self.toggle_maximized(super::Maximized::Pane);
@@ -2445,25 +2463,23 @@ impl App {
                 return true;
             }
         }
-        // The status line's button.
-        if mouse.y == places.status
-            && let Some(label) = acp_status_button(tab)
-        {
-            let cells = measures::button_cells(label, &*self.view.measure);
-            let width = cells.chars().count() as u16;
-            let right = screen.right().saturating_sub(SIDE);
-            let bx = right.saturating_sub(width);
-            if mouse.x >= bx && mouse.x < bx + width {
+        // The status line's buttons.
+        let button = (self
+            .acp_status_places(screen, places.status, tab)
+            .into_iter())
+        .find(|(place, _)| place.contains(mouse.x, mouse.y));
+        if let Some((_, label)) = button {
+            if label == START_AGAIN {
+                self.restart_acp(index);
+            } else if let Some(tab) = self.dock.sessions[index].acp.as_mut() {
                 if label == STOP {
-                    if let Some(tab) = self.dock.sessions[index].acp.as_mut() {
-                        tab.acp.session.cancel();
-                        tab.acp.flush();
-                    }
+                    tab.stop();
                 } else {
-                    self.restart_acp(index);
+                    tab.acp.send_without();
                 }
-                return true;
+                tab.acp.flush();
             }
+            return true;
         }
         // A tool call about a file opens it.
         if places.talk.contains(mouse.x, mouse.y) {
@@ -2526,26 +2542,46 @@ fn same_file(a: &Path, b: &Path) -> bool {
 }
 
 /// Takes the checkpoint a turn begins at and logs its prompt, as an agent's prompt hook does,
-/// so Review puts what the turn changes down to this agent.
-fn checkpoint_turn(root: &Path, session: &str, agent: &str, text: &str) {
+/// so Review puts what the turn changes down to this agent. The prompt goes as `done` drops.
+fn checkpoint_turn(
+    root: &Path,
+    (session, agent): (&str, &str),
+    text: &str,
+    ticket: &acp::Ticket,
+    done: crate::wake::Sender<()>,
+) {
     use cellix_review::{tasks, threads};
     let line = text.lines().next().unwrap_or("Prompt").trim();
     let mut label: String = line.chars().take(60).collect();
     if line.chars().count() > 60 {
         label.push('…');
     }
+    let at = tasks::now();
+    let folder = root.to_path_buf();
+    let turn = ticket.take(move || cellix_review::checkpoint(&folder, &label));
+    // Taken back while it waited: nothing was asked.
+    if !ticket.goes(turn.is_some()) {
+        return;
+    }
+    // Logged before it goes, but where the checkpoint was given up: the disk that hung it
+    // would hang the log too, and the prompt with it.
+    let mut done = Some(done);
+    if ticket.given_up() {
+        done = None;
+    }
     let threads = threads::load(root)
         .map(|t| threads::next_id(&t) - 1)
         .unwrap_or(0);
     let event = tasks::Event::Prompt {
-        at: tasks::now(),
+        at,
         session: session.to_string(),
         agent: agent.to_string(),
         text: tasks::clip_prompt(text),
         commit: None,
         threads,
     };
-    tasks::checkpoint_prompt(root, &label, Some((root, event)));
+    tasks::log_prompt(root, event, turn.as_ref());
+    drop(done);
 }
 
 /// What the agent is doing as news of an agent: the state and the words its hooks would give.
@@ -2590,6 +2626,19 @@ fn acp_status_words(tab: &acp::Tab) -> Vec<String> {
         Phase::Failed(_) => one("Ended"),
         Phase::Working if session.ask.is_some() => one("Waiting for your answer"),
         Phase::Working if session.is_cancelling() => one("Stopping…"),
+        Phase::Working if tab.acp.held() == Some(acp::Held::Going) => {
+            one("Sending without a checkpoint…")
+        }
+        Phase::Working if matches!(tab.acp.held(), Some(acp::Held::Said | acp::Held::Offered)) => {
+            let mut parts = one(SAVING[0]);
+            parts.push("Esc to take it back".to_string());
+            match tab.queued.len() {
+                0 => {}
+                1 => parts.push("1 more waits".to_string()),
+                n => parts.push(format!("{n} more wait")),
+            }
+            parts
+        }
         Phase::Working => {
             // What waits to be sent is said first, then how long it has worked.
             let mut parts = vec![match tab.queued.len() {
@@ -2610,13 +2659,18 @@ fn acp_status_words(tab: &acp::Tab) -> Vec<String> {
     }
 }
 
-/// The button at the status line's end: Stop while a turn runs, Start Again once the agent
-/// has ended.
-fn acp_status_button(tab: &acp::Tab) -> Option<&'static str> {
-    match tab.acp.session.phase {
-        Phase::Working if !tab.acp.session.is_cancelling() => Some(STOP),
-        Phase::Failed(_) => Some(START_AGAIN),
-        _ => None,
+/// The buttons at the status line's end, from the right: Stop while a turn runs, beside it
+/// Send Without It once its prompt has waited a while for its checkpoint, and Start Again once
+/// the agent has ended. Stop keeps its place as the other comes, so a press meant for it can't
+/// send what it was to stop.
+fn acp_status_buttons(tab: &acp::Tab) -> &'static [&'static str] {
+    match (&tab.acp.session.phase, tab.acp.held()) {
+        (Phase::Working, Some(acp::Held::Going)) => &[],
+        (Phase::Working, _) if tab.acp.session.is_cancelling() => &[],
+        (Phase::Working, Some(acp::Held::Offered)) => &[STOP, SEND_WITHOUT],
+        (Phase::Working, _) => &[STOP],
+        (Phase::Failed(_), _) => &[START_AGAIN],
+        _ => &[],
     }
 }
 

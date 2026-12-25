@@ -6,14 +6,14 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use sha2::{Digest, Sha256};
 
 use crate::git::{
     Change, UNNAMEABLE, at, attributes, command, fields, git, git_bytes, git_on, literal,
-    parse_name_status, parse_numstat, path_of, path_said, text_of,
+    parse_name_status, parse_numstat, path_of, path_said, said_by, stopped, text_of,
 };
 use crate::look::{Held, New, OnDisk, from_top, held, on_disk, replace, standing, take_away};
 pub use cellix_wire::review::Turn;
@@ -35,19 +35,9 @@ const TRIES: u64 = 16;
 
 /// Runs git with a private index, so a snapshot can't disturb what's staged, giving it `input`.
 fn git_with_index_fed(root: &Path, index: &Path, args: &[&str], input: &[u8]) -> Option<Vec<u8>> {
-    let mut child = command(root)
-        .args(args)
-        .env("GIT_INDEX_FILE", index)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let mut stdin = child.stdin.take()?;
-    let fed = stdin.write_all(input).is_ok();
-    drop(stdin);
-    let output = child.wait_with_output().ok()?;
-    (fed && output.status.success()).then_some(output.stdout)
+    let mut command = command(root);
+    command.args(args).env("GIT_INDEX_FILE", index);
+    said_by(command, None, (!input.is_empty()).then(|| input.to_vec()))
 }
 
 fn git_with_index(root: &Path, index: &Path, args: &[&str]) -> Option<Vec<u8>> {
@@ -68,8 +58,12 @@ pub(crate) fn snapshot_tree(root: &Path) -> Option<String> {
     // Another checkpoint has it, as when two agents prompt at once, or had it a moment ago
     // and has let go since: this one waits a little for the lock to go, and tries again.
     let deadline = SystemTime::now() + LOCK_WAIT;
-    while lock.exists() && SystemTime::now() < deadline {
+    while lock.exists() && SystemTime::now() < deadline && !stopped() {
         std::thread::sleep(Duration::from_millis(20));
+    }
+    // Nobody waits for it any more: nothing is copied or tried again.
+    if stopped() {
+        return None;
     }
     if let Some(tree) = snapshot_with(root, &dir, &index) {
         return Some(tree);
@@ -862,6 +856,59 @@ pub fn undo_turn(root: &Path, before: &str, after: Option<&str>) -> Result<TurnU
 mod tests {
     use super::*;
     use crate::git::tests::repo;
+
+    /// A checkpoint given up ends its git and the filter that hung it, leaves no lock for the
+    /// next to wait on and makes no checkpoint, and the one after it is taken as ever (#397).
+    #[cfg(unix)]
+    #[test]
+    fn a_checkpoint_given_up_ends_its_git_and_leaves_nothing() {
+        let dir = repo();
+        let root = dir.path().canonicalize().unwrap();
+        let own = root.join(".git");
+        // Says its number once it runs, then waits for a file, a minute at most.
+        let filter = "echo $$ > .git/hung; n=0; \
+            while [ ! -f .git/go ] && [ $n -lt 1200 ]; do sleep 0.05; n=$((n+1)); done; cat";
+        git(&root, &["config", "filter.slow.clean", filter]).unwrap();
+        fs::create_dir_all(own.join("info")).unwrap();
+        fs::write(own.join("info/attributes"), "* filter=slow\n").unwrap();
+        fs::write(root.join("new.txt"), "new\n").unwrap();
+        let stop = crate::Stop::default();
+        let work = {
+            let (stop, root) = (stop.clone(), root.clone());
+            std::thread::spawn(move || stop.over(|| checkpoint(&root, "Given up")))
+        };
+        let began = std::time::Instant::now();
+        let hung = loop {
+            let said = fs::read_to_string(own.join("hung")).unwrap_or_default();
+            if said.ends_with('\n') {
+                break said.trim().to_string();
+            }
+            assert!(began.elapsed() < Duration::from_secs(30), "never hung");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(own.join("cellix-index.lock").exists(), "it held its lock");
+        let asked = std::time::Instant::now();
+        stop.stop();
+        assert_eq!(work.join().unwrap(), None);
+        assert!(asked.elapsed() < Duration::from_secs(10), "waited for it");
+        // Ended a moment ago, it may still be waiting to be reaped by whoever has it now.
+        let runs = || {
+            let said = Command::new("ps")
+                .args(["-o", "stat=", "-p", &hung])
+                .output();
+            let said = text_of(said.unwrap().stdout);
+            !said.trim().is_empty() && !said.trim().starts_with('Z')
+        };
+        while runs() {
+            assert!(asked.elapsed() < Duration::from_secs(20), "it runs on");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!own.join("cellix-index.lock").exists(), "its lock is left");
+        assert!(turns(&root).is_empty());
+        fs::write(own.join("go"), "").unwrap();
+        assert!(checkpoint(&root, "The next").is_some());
+        assert_eq!(turns(&root).len(), 1);
+    }
 
     /// The three files an undo merges are the person's: written in a folder closed to everyone
     /// else, and never where another account could have been waiting. The folder was named for

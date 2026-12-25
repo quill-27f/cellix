@@ -21680,18 +21680,35 @@ impl App {
             Some(review) => review.undo_target(),
             None => turns(root).last().cloned(),
         };
+        // The last prompt went without a checkpoint: what's undone to is from before it.
+        let unsaved = (cellix_review::tasks::load(root).iter().rev())
+            .find_map(|event| match event {
+                cellix_review::tasks::Event::Prompt { commit, .. } => Some(commit.is_none()),
+                _ => None,
+            })
+            .unwrap_or(false);
         match target {
             Some(turn) => {
+                let mut detail =
+                    "Files go back to that point. A checkpoint is kept, so you can redo."
+                        .to_string();
+                if unsaved {
+                    detail.push_str(
+                        " The last turn has no checkpoint of its own, so what it changed goes too.",
+                    );
+                }
                 self.put_question(Confirm {
                     title: format!("Undo back to \u{201c}{}\u{201d}?", turn.label),
-                    detail: "Files go back to that point. A checkpoint is kept, so you can redo."
-                        .to_string(),
+                    detail,
                     buttons: vec![
                         ("Undo Turn", Choice::Undo(turn.commit)),
                         ("Cancel", Choice::Cancel),
                     ],
                     selected: 0,
                 });
+            }
+            None if unsaved && (root.ancestors()).any(|folder| folder.join(".git").exists()) => {
+                self.say(crate::acp::NO_CHECKPOINT)
             }
             None => self.say(
                 cellix_review::why_no_turns(root).unwrap_or("No agent turns recorded here yet"),

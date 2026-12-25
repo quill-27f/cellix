@@ -62,6 +62,7 @@ impl TaskPage {
     pub fn reload(&mut self) {
         let keep = self.task().map(|t| (t.id.clone(), self.step));
         self.seen = tasks::changed(&self.root);
+        self.in_git = (self.root.ancestors()).any(|folder| folder.join(".git").exists());
         self.tasks = tasks::tasks(&tasks::load(&self.root), tasks::plan_title);
         if let Some((id, step)) = keep {
             match self.tasks.iter().position(|t| t.id == id) {
