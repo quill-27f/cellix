@@ -23859,14 +23859,14 @@
     "milestone": 17,
     "title": "A job is stopped from the Machine tab only after the question is answered so",
     "test": "a_job_is_stopped_only_after_the_question_is_answered_so",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-stop-not-an-ended-job",
     "milestone": 17,
     "title": "A stop answered after the job ended stops nothing",
     "test": "a_job_that_ended_while_asked_about_is_not_stopped",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-go-to-tab",
@@ -23887,49 +23887,49 @@
     "milestone": 17,
     "title": "Stop takes no key or press before its question has been seen",
     "test": "stop_takes_no_key_or_press_before_its_question_has_been_seen",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-question-goes-with-its-tab",
     "milestone": 17,
     "title": "Another tab takes the stop question down",
     "test": "another_tab_takes_the_question_down",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-changed-job-not-stopped",
     "milestone": 17,
     "title": "A job that changed hands, or can no longer be stopped, isn't stopped",
     "test": "a_job_that_changed_hands_or_stops_no_longer_is_not_stopped",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-question-whole-or-no-stop",
     "milestone": 17,
     "title": "The stop question shows a long command whole, and offers no Stop it can't show",
     "test": "the_question_shows_a_long_command_whole_and_offers_no_stop_it_cannot_show",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-stop-asked-by-mouse",
     "milestone": 17,
     "title": "A press on Stop… in a job's row asks about that job",
     "test": "a_press_on_stop_in_a_jobs_row_asks_about_that_job",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-keep-when-stop-is-gone",
     "milestone": 17,
     "title": "With no Stop to show, the keyboard is back on Keep Running",
     "test": "keep_running_has_the_keyboard_again_once_stop_is_gone",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-no-stop-where-it-may-not",
     "milestone": 17,
     "title": "A job that may not be stopped is offered no Stop by row, key or question",
     "test": "a_job_that_may_not_be_stopped_is_offered_no_stop_by_row_key_or_question",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-momentary-programs-said",
