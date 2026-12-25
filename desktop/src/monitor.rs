@@ -1467,8 +1467,12 @@ mod tests {
         };
         let list = at(0, "Workspaces");
         let name = at(at(list, "Vitrine"), "maven");
-        at(name, "This page doesn’t read its numbers yet.");
-        let open = texts[at(name, "Open")].1;
+        let why = at(name, "This page doesn’t read its numbers yet.");
+        let open = at(name, "Open");
+        // Not further down, under "On other machines".
+        let end = at(name, "Everything else");
+        assert!(why < end && open < end, "{texts:?}");
+        let open = texts[open].1;
         let button = |pressed| egui::Event::PointerButton {
             pos: open,
             button: egui::PointerButton::Primary,
