@@ -80,6 +80,7 @@ impl Reader {
                 machine,
                 memory_is: system::MEMORY_IS,
                 partial: true,
+                gap: true,
                 ..Busy::default()
             },
         };
@@ -136,7 +137,7 @@ impl Reader {
 fn look_anew(found: &mut Found) {
     match places() {
         Ok(new) => *found = new,
-        Err(_) => (found.whole, found.again) = (false, true),
+        Err(_) => (found.whole, found.gap, found.again) = (false, true, true),
     }
 }
 
@@ -150,14 +151,20 @@ pub(super) fn settled(
     read: &mut dyn FnMut() -> Option<Reading>,
 ) -> Option<Reading> {
     let misses = |found: &Found, reading: &Option<Reading>| {
-        reading.as_ref().is_some_and(|now| found.misses(now))
+        (reading.as_ref()).map_or_else(Vec::new, |now| found.misses(now))
     };
     let mut reading = read();
-    if misses(found, &reading) {
+    if !misses(found, &reading).is_empty() {
         look(found);
         reading = read();
-        if misses(found, &reading) {
+        let new = misses(found, &reading);
+        if !new.is_empty() {
             (found.whole, found.again) = (false, true);
+            found.strays.extend(new.into_iter().map(|id| super::Stray {
+                id,
+                socket: None,
+                linked: None,
+            }));
         }
     }
     reading
@@ -396,6 +403,7 @@ impl<'a> Caches<'a> {
     pub fn named(&self, says: super::found::Says) -> super::found::Says {
         let mut named = super::found::Says {
             whole: says.whole,
+            unsaid: says.unsaid,
             ..Default::default()
         };
         for (folder, ids) in says.servers {
@@ -517,7 +525,7 @@ impl Wanted {
         clues: &dyn super::Clues,
     ) -> Result<super::stop::Plan, super::stop::Nothing> {
         use super::{Why, stop::Nothing};
-        let whose = super::whose(now, &found.places, ties, clues);
+        let whose = super::whose(now, &found.places, &found.strays, ties, clues);
         let sessions = (found.places.iter().enumerate())
             .flat_map(|(at, place)| (0..place.sessions.len()).map(move |n| (at, n)));
         let at = sessions

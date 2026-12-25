@@ -121,7 +121,7 @@ const CLAUDE: Whose = Whose::Session(0, 0);
 const TERMINAL: Whose = Whose::Session(0, 1);
 
 fn whose_now(procs: &[Proc], ties: &mut Ties, told: &Told) -> HashMap<ProcId, Whose> {
-    whose(&reading(Instant::now(), procs), &places(), ties, told).whose
+    whose(&reading(Instant::now(), procs), &places(), &[], ties, told).whose
 }
 
 #[test]
@@ -159,6 +159,7 @@ fn a_server_an_agent_started_is_its_own_workspaces() {
     let found = whose(
         &reading(Instant::now(), &procs),
         &places,
+        &[],
         &mut Ties::default(),
         &Told::default(),
     )
@@ -213,10 +214,10 @@ fn what_an_ended_session_left_is_its_workspaces_own() {
     places[0].sessions.remove(0);
     let left = [proc(1, 0, 0, "launchd"), proc(50, 1, 5, "node")];
     let now = reading(Instant::now(), &left);
-    let found = whose(&now, &places, &mut ties, &told).whose;
+    let found = whose(&now, &places, &[], &mut ties, &told).whose;
     assert_eq!(found[&id(50, 5)], Whose::Server(0));
     // With the workspace gone from the list too, it's nobody's here.
-    let found = whose(&now, &places[1..], &mut ties, &told).whose;
+    let found = whose(&now, &places[1..], &[], &mut ties, &told).whose;
     assert_eq!(found[&id(50, 5)], Whose::Elsewhere);
 }
 
@@ -278,7 +279,7 @@ fn a_folder_says_the_inner_workspace() {
         proc(52, 1, 5, "vite"),
     ]);
     let now = reading(Instant::now(), &procs);
-    let found = whose(&now, &places(), &mut Ties::default(), &told).whose;
+    let found = whose(&now, &places(), &[], &mut Ties::default(), &told).whose;
     assert_eq!(found[&id(50, 5)], Whose::Folder(0));
     assert_eq!(found[&id(51, 5)], Whose::Folder(1));
     assert_eq!(
@@ -361,9 +362,9 @@ fn processor_time_is_of_the_time_between_two_readings() {
     // The whole workspace: Claude's, the terminal's two and the server.
     assert_eq!(found.workspaces[0].load.memory, Some(805 * MIB));
     assert_eq!(found.workspaces[0].load.cpu, Some(2.0));
-    // The rest of the machine: its 5 cores less 2, its 3000 MiB less all of Cellix's.
+    // The rest of the machine: its 5 cores less 2, and what its own two processes hold.
     assert_eq!(found.elsewhere.cpu, Some(3.0));
-    assert_eq!(found.elsewhere.memory, Some((3000 - 806) * MIB));
+    assert_eq!(found.elsewhere.memory, Some(51 * MIB));
     // One reading alone knows no speed, and says so.
     let first = read(None);
     assert_eq!(first.workspaces[0].load.cpu, None);
@@ -371,10 +372,11 @@ fn processor_time_is_of_the_time_between_two_readings() {
     assert_eq!(first.elsewhere.cpu, None);
 }
 
-/// Workspaces charged with all that's used or more leave the rest unknown, not nothing: what's
-/// compressed or in swap is in theirs. What they have in memory now is added up beside it.
+/// The rest is what its own processes are charged, however much of what's used the workspaces come
+/// to: what's compressed or in swap is in theirs. What they have in memory now is added up beside
+/// it. Another user's that says nothing makes it a part.
 #[test]
-fn charges_over_the_whole_leave_the_rest_unknown() {
+fn the_rest_is_known_whatever_the_workspaces_come_to() {
     let start = Instant::now();
     let mut now = reading(start, &table(&[proc(50, 21, 5, "cargo")]));
     for proc in now.procs.values_mut() {
@@ -398,15 +400,20 @@ fn charges_over_the_whole_leave_the_rest_unknown() {
     };
     let much = read(4000 * MIB, &now);
     assert!(!much.partial);
-    let ours = 4000 * MIB - much.elsewhere.memory.unwrap();
-    assert!(ours > 0);
-    assert_eq!(read(ours + 1, &now).elsewhere.memory, Some(1));
-    for used in [ours, ours - 1, 0] {
+    assert_eq!(much.elsewhere.memory, Some(MIB), "launchd's");
+    let ours: u64 = (much.workspaces.iter()).filter_map(|w| w.load.memory).sum();
+    for used in [ours + 1, ours, ours - 1, 0] {
         let over = read(used, &now);
-        assert_eq!(over.elsewhere.memory, None, "{used} of {ours}");
-        assert!(!over.partial && over.elsewhere.unknown == 0);
+        assert_eq!(over.elsewhere, much.elsewhere, "{used} of {ours}");
+        assert!(!over.partial && !over.gap && over.unplaced.is_none());
         assert_eq!(over.workspaces, much.workspaces, "theirs stay");
     }
+    let mut roots = now.clone();
+    let mut hidden = proc(60, 1, 5, "syslogd");
+    hidden.cost = None;
+    roots.procs.insert(60, hidden);
+    let rest = read(ours, &roots).elsewhere;
+    assert_eq!((rest.memory, rest.unknown), (Some(MIB), 1));
 
     let load = much.workspaces[0].load;
     assert_eq!(load.resident, load.memory.map(|memory| memory / 4));
@@ -485,12 +492,13 @@ fn what_ours_didnt_say_is_not_put_down_to_the_rest() {
     );
     let rest = Load {
         cpu: None,
-        memory: None,
+        memory: Some(MIB),
         resident: None,
-        unknown: 1,
+        unknown: 0,
         cpu_unknown: 1,
     };
-    assert_eq!(found.elsewhere, rest);
+    assert_eq!(found.elsewhere, rest, "its own memory alone");
+    assert_eq!(found.workspaces[0].load.unknown, 1);
 }
 
 #[test]
@@ -601,7 +609,7 @@ fn a_job_costs_and_says_only_its_own() {
     procs.push(used(proc(41, 40, 6, "gopls"), 0, 900));
     let told = Told::default();
     let now = reading(Instant::now(), &procs);
-    let owners = whose(&now, &places, &mut Ties::default(), &told);
+    let owners = whose(&now, &places, &[], &mut Ties::default(), &told);
     let found = Found { places, ..found() };
     let shown = workspaces(None, &now, &found, &owners, &told);
     let job = &shown[0].sessions[0].jobs[0];
@@ -623,7 +631,7 @@ fn a_job_of_the_agent_before_isnt_the_next_ones() {
         let mut places = places();
         places[0].sessions[0].program = id(22, started);
         let now = reading(Instant::now(), &procs);
-        let owners = whose(&now, &places, &mut ties, &told);
+        let owners = whose(&now, &places, &[], &mut ties, &told);
         assert_eq!(owners.whose[&id(50, 5)], Whose::Server(0), "{started}");
     }
 }
@@ -741,7 +749,7 @@ fn a_session_is_only_what_its_own_host_started() {
 }
 
 /// The work of a session that can't be told is its workspace's, said to be nobody's in it, and
-/// what's left of the machine isn't known then.
+/// takes nothing from what's known of the rest.
 #[test]
 fn work_that_isnt_known_is_said_so_and_given_to_nobody() {
     let machine = Machine {
@@ -769,21 +777,30 @@ fn work_that_isnt_known_is_said_so_and_given_to_nobody() {
     assert_eq!(shop.sessions.len(), 1);
     assert_eq!(shop.sessions[0].load.memory, Some(2 * MIB));
     assert_eq!(shop.own.memory, Some(MIB));
-    assert!(seen.partial);
-    assert_eq!(seen.elsewhere.memory, None);
+    // The workspace's own row says it's a part, so nothing is missing from the page.
+    assert!(seen.partial && !seen.gap && seen.unplaced.is_none());
+    assert!(seen.elsewhere.memory.is_some());
 
-    // Known whole, the rest is known; with a part missing, however it is, it isn't.
+    // What no row stands for is said of the whole, and the rest is still counted.
     let seen = read(&found(), &now);
-    assert!(!seen.partial && seen.elsewhere.memory.is_some());
+    let rest = seen.elsewhere;
+    assert!(!seen.partial && !seen.gap && rest.memory == Some(MIB));
     let mut part = found();
-    part.whole = false;
-    assert_eq!(read(&part, &now).elsewhere.memory, None, "the folders");
+    (part.whole, part.gap) = (false, true);
+    let seen = read(&part, &now);
+    assert!(
+        seen.partial && seen.gap && seen.elsewhere == rest,
+        "folders"
+    );
     let mut part = found();
     part.places[1].whole = false;
-    assert_eq!(read(&part, &now).elsewhere.memory, None, "one's sessions");
+    let seen = read(&part, &now);
+    assert!(seen.partial && !seen.gap && seen.elsewhere == rest);
+    assert!(seen.workspaces[1].partial, "one's sessions");
     let mut part = now.clone();
     part.whole = false;
-    assert_eq!(read(&found(), &part).elsewhere.memory, None, "the table");
+    let seen = read(&found(), &part);
+    assert!(seen.partial && seen.gap && seen.elsewhere == rest, "table");
 }
 
 /// Two busy hosts, whose files both name what one of them runs: neither workspace gets the
@@ -809,8 +826,9 @@ fn a_busy_hosts_file_gives_no_workspace_anothers_work() {
         assert!(found.again, "asked again the next time");
         let (ties, told) = (&mut Ties::default(), Told::default());
         let seen = busy(machine, MemoryIs::Rss, (None, &now), &found, ties, &told);
-        assert!(seen.partial);
-        assert_eq!(seen.elsewhere.memory, None);
+        assert!(seen.partial && !seen.gap);
+        // launchd and the two servers, which no look here knows: neither host, nor its work.
+        assert_eq!(seen.elsewhere.memory, Some(3 * MIB));
         let shown = seen.workspaces.into_iter();
         shown
             .map(|w| (w.unknown.concat(), w.load.memory))
@@ -828,6 +846,7 @@ fn a_busy_hosts_file_gives_no_workspace_anothers_work() {
     // Some of Cellix's didn't say: neither is told to have ended, and neither has a cost.
     let none = Says {
         whole: false,
+        unsaid: vec![id(20, 2), id(30, 2)],
         ..says(&[])
     };
     let nothing = [(a, Some(0)), (b, Some(0))];
@@ -857,8 +876,7 @@ fn a_session_a_partial_table_lacks_hasnt_ended() {
         let whole = reading(Instant::now(), &table(&[]));
         let machine = Machine::default();
         let seen = busy(machine, MemoryIs::Rss, (None, &whole), &found, ties, &told);
-        assert!(seen.partial, "{missing}");
-        assert_eq!(seen.elsewhere.memory, None);
+        assert!(seen.partial && seen.gap, "{missing}");
     }
     let now = reading(Instant::now(), &table(&[]));
     let found = joined(vec![asked(&entries)], &look_at(&now, says(&[])));
@@ -975,7 +993,11 @@ fn a_host_started_since_is_missed_by_the_look_before() {
     let before = reading(Instant::now(), &table(&[]));
     let entries = [("a", Some(21), Peer::Is(20)), ("b", Some(31), Peer::Is(30))];
     let found = joined(vec![asked(&entries)], &look_at(&before, says(&[])));
-    let misses = |more: &[Proc]| found.misses(&reading(Instant::now(), &table(more)));
+    let misses = |more: &[Proc]| {
+        !found
+            .misses(&reading(Instant::now(), &table(more)))
+            .is_empty()
+    };
     assert!(!misses(&[]));
     assert!(!misses(&[proc(50, 1, 5, "Finder"), proc(51, 21, 5, "zsh")]));
     assert!(!misses(&[
@@ -1007,7 +1029,7 @@ fn what_an_unread_process_started_isnt_put_down_to_the_rest() {
         folder: HashMap::from([(60, "/w/shop/src")]),
         ..Told::default()
     };
-    let owners = whose(&now, &places(), &mut Ties::default(), &told).whose;
+    let owners = whose(&now, &places(), &[], &mut Ties::default(), &told).whose;
     assert_eq!(owners[&id(51, 6)], Whose::Unknown(None));
     assert_eq!(owners[&id(52, 7)], Whose::Unknown(None));
     assert_eq!(owners[&id(60, 6)], Whose::Folder(0));
@@ -1016,6 +1038,8 @@ fn what_an_unread_process_started_isnt_put_down_to_the_rest() {
     let machine = Machine::default();
     let seen = busy(machine, MemoryIs::Rss, (None, &now), &found(), ties, &told);
     assert!(seen.partial);
+    let nobodys = seen.unplaced.expect("a row of its own");
+    assert_eq!((nobodys.sessions, nobodys.processes), (0, 2));
 }
 
 /// What was seen under a session is the unknown one's while that can't be told, by its socket.
@@ -1037,7 +1061,7 @@ fn a_session_that_stops_answering_keeps_its_work_from_the_others() {
     });
     let procs = table(&[proc(50, 1, 5, "cargo"), proc(60, 1, 5, "vite")]);
     let now = reading(Instant::now(), &procs);
-    let owners = whose(&now, &places, &mut ties, &told).whose;
+    let owners = whose(&now, &places, &[], &mut ties, &told).whose;
     assert_eq!(owners[&id(50, 5)], Whose::Unknown(Some(0)), "seen before");
     assert_eq!(owners[&id(60, 5)], Whose::Unknown(Some(0)), "by its name");
 }
@@ -1067,7 +1091,7 @@ fn an_environment_says_only_where_the_sessions_are_kept() {
 }
 
 /// A host that starts between a look and the table it's shown with is looked for once more. One
-/// that starts between those two as well leaves the page partial, and nothing is left over.
+/// that starts between those two as well has a row of its own with what it runs.
 #[test]
 fn a_host_that_starts_between_a_look_and_its_table_isnt_somebody_elses() {
     let base = table(&[]);
@@ -1125,7 +1149,9 @@ fn a_host_that_starts_between_a_look_and_its_table_isnt_somebody_elses() {
         let seen = busy(machine, MemoryIs::Rss, (None, &now), &found, ties, &told);
         assert_eq!(seen.workspaces[0].sessions.len(), sessions);
         assert_eq!(seen.partial, !whole);
-        assert_eq!(seen.elsewhere.memory.is_some(), whole);
+        let new = seen.unplaced.map(|new| new.processes);
+        assert_eq!(new, (!whole).then_some(2), "it and its codex");
+        assert_eq!(seen.elsewhere.memory, Some(2 * MIB), "never its");
     }
 }
 

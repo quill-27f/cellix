@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use super::{Place, Proc, ProcId, Reading, Session, Unknown};
+use super::{Place, Proc, ProcId, Reading, Session, Stray, Unknown};
 
 /// What a look for workspaces found.
 #[derive(Clone, Debug, Default)]
@@ -12,6 +12,10 @@ pub struct Found {
     pub places: Vec<Place>,
     /// Whether every folder that may hold sessions was looked at, and is a workspace's.
     pub whole: bool,
+    /// Something wasn't read that neither a place nor a stray stands for.
+    pub gap: bool,
+    /// Those that say they run and are in no place.
+    pub strays: Vec<Stray>,
     /// Something here couldn't be told by this look alone, so it's no word for the next.
     pub(super) again: bool,
     /// Cellix's processes this look went by.
@@ -19,9 +23,9 @@ pub struct Found {
 }
 
 impl Found {
-    /// Whether a process of Cellix's runs in `now` that this look didn't know, as the host of an
+    /// The processes of Cellix's in `now` that this look didn't know, as the host of an
     /// agent started since. What runs under a host it knew, as a command an agent gives, isn't.
-    pub(super) fn misses(&self, now: &Reading) -> bool {
+    pub(super) fn misses(&self, now: &Reading) -> Vec<ProcId> {
         let hosts = |place: &Place| {
             let sessions = place.sessions.iter().filter_map(|session| session.host);
             let unknown = place.unknown.iter().filter_map(|unknown| unknown.host);
@@ -29,11 +33,11 @@ impl Found {
             hosts.collect::<Vec<_>>()
         };
         let hosts: HashSet<ProcId> = self.places.iter().flat_map(hosts).collect();
-        let mut new = now
-            .procs
-            .values()
-            .filter(|p| cellixs(p) && !self.known.contains(&p.id));
-        new.any(|p| !now.above(p).any(|over| hosts.contains(&over.id)))
+        (now.procs.values())
+            .filter(|p| cellixs(p) && !self.known.contains(&p.id))
+            .filter(|p| !now.above(p).any(|over| hosts.contains(&over.id)))
+            .map(|p| p.id)
+            .collect()
     }
 }
 
@@ -66,6 +70,8 @@ pub(super) struct Says {
     pub servers: HashMap<PathBuf, Vec<ProcId>>,
     /// Whether every one of this user's said.
     pub whole: bool,
+    /// Those that didn't.
+    pub unsaid: Vec<ProcId>,
 }
 
 impl Says {
@@ -92,11 +98,15 @@ impl Says {
                 Still::Runs(_) => {}
                 Still::Unsure => {
                     says.whole = false;
+                    says.unsaid.push(proc.id);
                     continue;
                 }
             }
             match args[..] {
-                [] => says.whole = false,
+                [] => {
+                    says.whole = false;
+                    says.unsaid.push(proc.id);
+                }
                 [_, "session-host", socket] => {
                     let hosts = says.hosts.entry(socket.into());
                     hosts.or_default().push(proc.id);
@@ -243,15 +253,48 @@ pub(super) fn joined(asked: Vec<Asked>, look: &Look) -> Found {
         .collect();
     places.sort_by(|a, b| a.folder.cmp(&b.folder));
     let whole = look.whole() && all_listed;
+    let read = look.folders && now.whole && now.unread.is_empty();
     let told = |place: &Place| place.whole && place.unknown.is_empty();
     Found {
         known: (now.procs.values().filter(|p| cellixs(p)))
             .map(|p| p.id)
             .collect(),
         again: !whole || !places.iter().all(told),
+        gap: !read || !says.whole && says.unsaid.is_empty(),
+        strays: strays(&places, look),
         places,
         whole,
     }
+}
+
+/// Those that say they run, or don't say what they are, and are nowhere in `places`.
+fn strays(places: &[Place], look: &Look) -> Vec<Stray> {
+    let Look { now, says, .. } = look;
+    let placed: HashSet<ProcId> = (places.iter())
+        .flat_map(|place| {
+            let sessions = place.sessions.iter().filter_map(|session| session.host);
+            let unknown = place.unknown.iter().filter_map(|unknown| unknown.host);
+            let hosts = sessions.chain(unknown).chain(place.idle.iter().copied());
+            hosts.chain(place.server).collect::<Vec<_>>()
+        })
+        .collect();
+    let hosts = says.hosts.iter().flat_map(|(socket, ids)| {
+        ids.iter().map(|id| Stray {
+            id: *id,
+            socket: Some(socket.clone()),
+            linked: says.linked.get(id).cloned(),
+        })
+    });
+    let others = says.servers.values().flatten().chain(&says.unsaid);
+    let others = others.map(|id| Stray {
+        id: *id,
+        socket: None,
+        linked: None,
+    });
+    hosts
+        .chain(others)
+        .filter(|stray| !placed.contains(&stray.id) && now.get(stray.id).is_some())
+        .collect()
 }
 
 /// Puts the session of `entry` in `place`, as what's known of it.

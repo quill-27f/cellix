@@ -170,18 +170,34 @@ pub enum MemoryIs {
     Rss,
 }
 
+/// What's Cellix's, or may be, and is in no workspace that's known: never said to be anybody
+/// else's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Unplaced {
+    /// The hosts of sessions among them.
+    pub sessions: usize,
+    /// How many processes that is in all.
+    pub processes: usize,
+    pub load: Load,
+}
+
 /// How busy the machine is and whose work it is.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Busy {
     pub machine: Machine,
     pub memory_is: MemoryIs,
     pub workspaces: Vec<Workspace>,
-    /// Some of Cellix's couldn't be told, so `elsewhere` isn't known.
+    /// Some of Cellix's couldn't be told, so what's in no row may still run.
     pub partial: bool,
-    /// What isn't Cellix's: the machine's less the workspaces'. Its memory is only about, since
-    /// what processes share doesn't add up. Not known where the workspaces' come to all that's
-    /// used or more, as they can: a footprint counts what's compressed or in swap too, and what
-    /// processes share is counted in each.
+    /// Something couldn't be read that no row stands for, so any of this may be a part.
+    #[serde(default)]
+    pub gap: bool,
+    /// None where all of Cellix's is in a workspace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unplaced: Option<Unplaced>,
+    /// What isn't Cellix's. Its memory is its own processes' together, as each workspace's is, so
+    /// it's known whatever theirs come to; those that don't say are in `unknown`. Its CPU is the
+    /// machine's less Cellix's, not known where some of that isn't.
     pub elsewhere: Load,
 }
 
@@ -290,6 +306,12 @@ mod tests {
                 folder_other: load(0.25, 7),
             }],
             partial: true,
+            gap: true,
+            unplaced: Some(Unplaced {
+                sessions: 20,
+                processes: 40,
+                load: load(0.75, 9),
+            }),
             elsewhere: load(0.5, 8),
         }
     }

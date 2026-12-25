@@ -132,7 +132,7 @@ impl Case {
     /// What's said of the first job of the first session.
     fn says(&self) -> Result<Plan, Why> {
         let places = &self.found.places[..];
-        let whose = whose(&self.now, places, &mut Ties::default(), &self.files);
+        let whose = whose(&self.now, places, &[], &mut Ties::default(), &self.files);
         let children = children(&self.now);
         let tops = tops(&self.now, places, &whose, (0, 0), &children);
         let top = tops.first().expect("a job");
@@ -280,9 +280,9 @@ fn only_what_a_proven_host_holds_now_can_be_stopped() {
     let places = Case::of(&[ZSH]).found.places;
     let mut ties = Ties::default();
     let case = Case::of(&[ZSH, CARGO]);
-    whose(&case.now, &places, &mut ties, &case.files);
+    whose(&case.now, &places, &[], &mut ties, &case.files);
     let left = Case::of(&[One { parent: 1, ..CARGO }]);
-    let owners = whose(&left.now, &places, &mut ties, &left.files);
+    let owners = whose(&left.now, &places, &[], &mut ties, &left.files);
     let children = children(&left.now);
     let tops = tops(&left.now, &places, &owners, (0, 0), &children);
     assert_eq!(tops[0].id.pid, 51, "it's the session's job still");

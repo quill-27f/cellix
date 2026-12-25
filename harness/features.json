@@ -24200,9 +24200,16 @@
   {
     "id": "machine-read-rest-over-the-whole",
     "milestone": 17,
-    "title": "Charges over what is in use leave the rest not known, never 0",
-    "test": "charges_over_the_whole_leave_the_rest_unknown",
-    "passes": true
+    "title": "The rest is counted by its own processes, whatever the workspaces come to",
+    "test": "the_rest_is_known_whatever_the_workspaces_come_to",
+    "passes": false
+  },
+  {
+    "id": "machine-read-unplaced",
+    "milestone": 17,
+    "title": "Hosts in no workspace have a row of their own with all they run",
+    "test": "hosts_in_no_workspace_have_their_own_row",
+    "passes": false
   },
   {
     "id": "machine-read-in-memory-now",

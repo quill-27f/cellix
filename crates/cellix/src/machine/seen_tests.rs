@@ -78,11 +78,18 @@ fn page(asked: Vec<Asked>, look: &Look, row: &str) -> (Found, Busy, bool) {
         found.again, busy.partial,
         "{row}: asked again where it's a part"
     );
-    assert_eq!(
-        busy.elsewhere.memory.is_none(),
-        busy.partial,
-        "{row}: the rest"
-    );
+    // Each process is counted once, in one row, whatever isn't known of it.
+    let unplaced = busy.unplaced.map(|unplaced| unplaced.load);
+    let rows = busy.workspaces.iter().map(|w| w.load);
+    let rows = rows.chain(unplaced).chain([busy.elsewhere]);
+    let counted: u64 = rows.filter_map(|load| load.memory).sum();
+    let all = look.now.procs.values().filter_map(|p| p.cost);
+    let all: u64 = all.map(|cost| cost.memory).sum();
+    assert_eq!(counted, all, "{row}: counted once");
+    // Where it's a part, a row says so, or the page does.
+    let parts = busy.workspaces.iter().any(|w| w.partial);
+    let said = busy.gap || unplaced.is_some() || parts;
+    assert_eq!(said, busy.partial, "{row}: who says it's a part");
     let whole = !busy.partial;
     (found, busy, whole)
 }
@@ -558,7 +565,13 @@ fn what_a_host_started_by_a_link_left_is_its_sessions() {
         };
         let found = joined(vec![asked], &look);
         let clues = Held(at(says_it_is));
-        let owners = whose(&now, &found.places, &mut Ties::default(), &clues);
+        let owners = whose(
+            &now,
+            &found.places,
+            &found.strays,
+            &mut Ties::default(),
+            &clues,
+        );
         let row = (started_with, says_it_is, started, notes);
         assert_eq!(
             owners.whose[&ProcId { pid: 50, started }],
@@ -566,6 +579,50 @@ fn what_a_host_started_by_a_link_left_is_its_sessions() {
             "{row:?}"
         );
     }
+}
+
+/// Hosts whose sessions folder was taken away, as tests leave them, are in no workspace. They
+/// have a row of their own with all they run, by its environment too, never somebody else's.
+#[test]
+fn hosts_in_no_workspace_have_their_own_row() {
+    let gone = Path::new("/gone/1/a.sock");
+    let mut now = table(&[30, 40]);
+    let mut left = now.procs[&31].clone();
+    left.id = id(50);
+    left.parent = 1;
+    now.procs.insert(50, left);
+    let look = Look {
+        now: &now,
+        says: Says {
+            hosts: HashMap::from([
+                (gone.into(), vec![id(30)]),
+                ("/gone/1/b.sock".into(), vec![id(40)]),
+            ]),
+            whole: true,
+            ..Says::default()
+        },
+        folders: true,
+    };
+    struct Held;
+    impl Clues for Held {
+        fn held(&self, of: ProcId) -> Option<PathBuf> {
+            (of == id(50)).then(|| "/gone/1/a.sock".into())
+        }
+        fn folder(&self, _: ProcId) -> Option<PathBuf> {
+            None
+        }
+        fn args(&self, _: ProcId) -> Vec<String> {
+            Vec::new()
+        }
+    }
+    let found = joined(Vec::new(), &look);
+    assert!(!found.whole && !found.gap, "no stop, and nothing unsaid");
+    let (machine, ties) = (Machine::default(), &mut Ties::default());
+    let busy = busy(machine, MemoryIs::Rss, (None, &now), &found, ties, &Held);
+    let row = busy.unplaced.unwrap();
+    assert_eq!((row.sessions, row.processes), (2, 5));
+    assert_eq!(row.load.memory, Some(5 * MIB));
+    assert_eq!(busy.elsewhere.memory, Some(MIB), "launchd's");
 }
 
 /// One whose program has ended waits for somebody to see that, and is the workspace's own.
