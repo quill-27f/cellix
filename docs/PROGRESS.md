@@ -9904,3 +9904,14 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - Known too: a light or dark notice left on by another program can swallow input until a letter ends it (#361); Enter in a file with Windows line ends (#348); a paste over a selection with Track Changes (#350); a press on the tab row as a tab closes (#346).
 - Unverified: Windows is compiled only; the packaged Desktop wasn't opened by hand; a disk without locks, only by reading.
 - The first full Mac check was red in one Desktop test of time, `a_vitrine_workspaces_browser_reaches_the_guests_web_server_through_its_console`: 208 ms between two frames for a limit of 100, with the whole Linux run beside it. Alone it's 28 to 36 ms, 10 of 10. The check runs with nothing beside it.
+
+## 2026-12-25 · An answer that came at once was taken for none, on macOS (claude-stop)
+
+macOS refuses a read timeout on a socket whose peer has closed, though all it said is still
+there to read. What asks a server for its facts sets one before each read, and took the refusal
+for no answer: a healthy server that had answered and closed before the asker read, or whose
+answer was over 512 bytes, could be listed as unknown or as not having answered, and left out of
+`--all`. Its answer is now read. The greeting of an agent's host is read the same way.
+
+Found from two tests of `cellix server` that failed on GitHub's Mac alone. That this is what
+failed them there isn't proven: an answer that came too late is said in the same words.

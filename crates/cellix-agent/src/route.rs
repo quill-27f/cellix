@@ -1634,6 +1634,20 @@ fn server_facts_at(socket: &Path, wait: Duration) -> Option<ServerFacts> {
     serde_json::from_str(line.trim()).ok()
 }
 
+/// Has each read of `stream` wait `most` from here on, or as long as it takes. macOS refuses that on a socket whose peer
+/// has closed, though all it said is still there to read, so an answer that came at once was
+/// taken for none: nothing more can come then, and what's there is read without waiting.
+#[cfg(unix)]
+pub fn wait_at_most(
+    stream: &std::os::unix::net::UnixStream,
+    most: Option<Duration>,
+) -> io::Result<()> {
+    match stream.set_read_timeout(most) {
+        Err(e) if e.kind() == ErrorKind::InvalidInput => stream.set_nonblocking(true),
+        set => set,
+    }
+}
+
 /// A line from `stream`, read by `deadline`, of at most `most` bytes: a peer that sent a byte
 /// at a time, each inside a read's own timeout, held a look for as long as it went on, and the
 /// restart looking with it never asked or said anything (restart review, 7). What came before
@@ -1651,7 +1665,7 @@ fn line_by(
         let left = deadline
             .checked_duration_since(Instant::now())
             .filter(|left| !left.is_zero())?;
-        stream.set_read_timeout(Some(left)).ok()?;
+        wait_at_most(stream, Some(left)).ok()?;
         let got = stream.read(&mut read).ok()?;
         if got == 0 {
             break;
@@ -1835,6 +1849,21 @@ mod tests {
                 });
             }
         });
+    }
+
+    /// An answer is read whole where the server closed as soon as it had said it, however long it
+    /// is: on macOS a healthy server's facts were taken for none.
+    #[test]
+    fn an_answer_is_read_though_its_server_has_closed() {
+        for size in [100, 512, 513, 900, 3000] {
+            let (mut asker, mut server) = std::os::unix::net::UnixStream::pair().unwrap();
+            let said = format!("{}\n", "x".repeat(size - 1));
+            server.write_all(said.as_bytes()).unwrap();
+            drop(server);
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let read = line_by(&mut asker, deadline, 16 * 1024);
+            assert_eq!(read.map(|line| line.len()), Some(size), "of {size} bytes");
+        }
     }
 
     /// A look at a server is over by its deadline whatever the peer sends: one that trickled a

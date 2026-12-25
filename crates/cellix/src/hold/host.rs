@@ -115,7 +115,7 @@ fn read_by(
                 "what answered didn't say who it is in time",
             ));
         }
-        stream.set_read_timeout(Some(left))?;
+        cellix_agent::route::wait_at_most(stream, Some(left))?;
         match stream.read(buffer) {
             Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
             Ok(read) => buffer = &mut buffer[read..],
@@ -1399,7 +1399,7 @@ impl Held {
         let mut stream = connect_within(socket, IDENT_WAIT)?;
         if let Some(id) = id {
             let said = read_ident(&mut stream, id.len(), deadline);
-            stream.set_read_timeout(None)?;
+            cellix_agent::route::wait_at_most(&stream, None)?;
             if said?.as_slice() != id.as_bytes() {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
@@ -2859,6 +2859,23 @@ mod tests {
             file
         });
         (socket, held)
+    }
+
+    /// A host that said who it is, and what it had, is heard though it closed at once: macOS
+    /// takes no timeout for a socket whose peer has closed.
+    #[test]
+    fn a_host_that_has_closed_is_heard_whole() {
+        let (mut asker, mut host) = UnixStream::pair().unwrap();
+        for (tag, payload) in [(IDENT, b"token"), (OUTPUT, b"words")] {
+            host.write_all(&[tag, 0, 0, 0, 5]).unwrap();
+            host.write_all(payload).unwrap();
+        }
+        drop(host);
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        assert_eq!(read_ident(&mut asker, 5, deadline).unwrap(), b"token");
+        cellix_agent::route::wait_at_most(&asker, None).unwrap();
+        let (tag, payload) = read_frame(&mut asker).unwrap();
+        assert_eq!((tag, &payload[..]), (OUTPUT, &b"words"[..]));
     }
 
     /// A harness role is the member's from its start, then whatever was linked since, kept

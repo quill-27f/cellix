@@ -22812,5 +22812,19 @@
     "title": "A press in one window goes by the comments on its own file, which the Comments tab is as wide as, though another window was drawn last (#289)",
     "test": "a_press_goes_by_its_own_windows_count_of_comments_after_another_was_drawn",
     "passes": true
+  },
+  {
+    "id": "answer-read-after-close",
+    "milestone": 17,
+    "title": "A server's answer is read whole on macOS where it closed as soon as it had answered, so a healthy one isn't said not to have",
+    "test": "an_answer_is_read_though_its_server_has_closed",
+    "passes": false
+  },
+  {
+    "id": "host-heard-after-close",
+    "milestone": 17,
+    "title": "A host that said who it is and closed at once is heard whole on macOS",
+    "test": "a_host_that_has_closed_is_heard_whole",
+    "passes": false
   }
 ]
