@@ -160,6 +160,15 @@ fn notes_of(socket: &Path) -> io::Result<Notes> {
     serde_json::from_slice(&bytes).map_err(io::Error::from)
 }
 
+/// What the host at `socket` was told to run, and the process it runs it as. Whether that still
+/// runs, and is that one, isn't said here.
+pub fn held_program(socket: &Path) -> Option<(Job, u32)> {
+    let job = notes_of(socket).ok()?.job;
+    let pid = read_plain(&socket.with_extension("pid"), 32).ok()?;
+    let pid = std::str::from_utf8(&pid).ok()?.trim().parse().ok()?;
+    Some((job, pid))
+}
+
 /// The token the notes beside `socket` name: none only where they have no token at all, as
 /// notes from before tokens have none. A token that's there but isn't one, `null` among them,
 /// is refused, never taken for none.

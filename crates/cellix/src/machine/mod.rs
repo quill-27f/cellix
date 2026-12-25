@@ -1,14 +1,32 @@
 //! How busy this machine is, and whose work it is: which workspace, which agent, which job of
 //! it (#381). A reading of every process is joined here with what Cellix knows it started. All
-//! of this file is worked out from what it's given, and asks the system nothing.
+//! of this file is worked out from what it's given, and asks the system nothing: `reader` puts
+//! it together with what `macos` and `linux` read.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod system;
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
+mod system;
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[path = "other.rs"]
+mod system;
+
+#[cfg(any(target_os = "linux", test))]
+mod proc_text;
+mod reader;
+#[cfg(all(test, unix))]
+mod real_tests;
 #[cfg(test)]
 mod tests;
 mod words;
+
+pub use reader::{Found, NotStopped, Reader, places};
 
 /// One process, told from any that has its number after it: when it started is in the units of
 /// `hold::started_of`, which only compare on one machine since it started.
