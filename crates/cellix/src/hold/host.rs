@@ -4288,7 +4288,10 @@ mod tests {
             let place = socket.clone();
             let telling = std::thread::spawn(move || {
                 tell_again(&place, "b", "Codex", &going, || {
-                    let _ = std::fs::remove_file(&mark);
+                    // In that case alone: gone in each, it was what kept the others from being told.
+                    if case == "settled meanwhile" {
+                        let _ = std::fs::remove_file(&mark);
+                    }
                 });
             });
             std::thread::sleep(Duration::from_secs(3));
