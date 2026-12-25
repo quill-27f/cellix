@@ -370,6 +370,7 @@ impl App {
                 // The latest turn's work goes up to the tree as it is now, asked about: what
                 // comes while the question stands isn't its own (codex-review).
                 let root = page.root().to_path_buf();
+                let history = page.history();
                 let end = match &turn.until {
                     Some(until) => Some(until.clone()),
                     None => cellix_review::pin(&root, "Before undoing a turn"),
@@ -413,6 +414,7 @@ impl App {
                     start: commit,
                     end,
                     latest: turn.until.is_none(),
+                    history,
                 };
                 self.put_question(Confirm {
                     title: format!("Undo turn {}?", turn.number),
@@ -425,7 +427,7 @@ impl App {
                 });
             }
             Hit::UndoFromHere => {
-                let latest = tasks::latest(&tasks::load(page.root()));
+                let history = page.history();
                 let after = page.turns_after();
                 let others = page.others_after();
                 let Some(turn) = page.chosen_turn().cloned() else {
@@ -469,7 +471,7 @@ impl App {
                     title,
                     detail,
                     buttons: vec![
-                        ("Undo", Choice::Undo(commit, latest.map(|(at, _)| at))),
+                        ("Undo", Choice::Undo(commit, history)),
                         ("Cancel", Choice::Cancel),
                     ],
                     selected: 0,
@@ -568,12 +570,19 @@ pub(super) struct TurnSpan {
     /// The next turn's checkpoint, or for the latest one saved as the question was put.
     pub(super) end: String,
     pub(super) latest: bool,
+    /// The prompts there were as it was asked (`tasks::identity`).
+    pub(super) history: u64,
 }
 
 impl TurnSpan {
     /// Whether the log still says so of it. By another turn begun since, it ended elsewhere.
     fn stands(&self) -> bool {
-        let tasks = tasks::tasks(&tasks::load(&self.root), tasks::plan_title);
+        let events = tasks::load(&self.root);
+        // Another prompt may have a time before this one's, by another clock or one set back.
+        if self.latest && tasks::identity(&events) != self.history {
+            return false;
+        }
+        let tasks = tasks::tasks(&events, tasks::plan_title);
         let mut turns = tasks.iter().flat_map(|task| task.turns());
         let same =
             |turn: &&TurnStep| turn.at == self.at && turn.commit.as_deref() == Some(&self.start);

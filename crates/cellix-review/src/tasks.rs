@@ -66,20 +66,30 @@ pub fn ignore_own_files(folder: &Path) -> io::Result<()> {
 }
 
 /// Adds an event to the project's log. One short write in append mode, so hooks running at
-/// once don't tear each other's lines.
+/// once don't tear each other's lines. It begins on a line of its own whatever is there: after
+/// one a full disk cut short it was read as part of that one, and skipped with it.
 pub fn record(root: &Path, event: &Event) -> io::Result<()> {
     let path = file(root);
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;
         ignore_own_files(folder)?;
     }
+    let mut log = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(path)?;
     let mut line = serde_json::to_string(event)?;
     line.push('\n');
-    OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)?
-        .write_all(line.as_bytes())
+    if log.metadata()?.len() > 0 {
+        let mut last = [0];
+        io::Seek::seek(&mut log, io::SeekFrom::End(-1))?;
+        io::Read::read_exact(&mut log, &mut last)?;
+        if last != *b"\n" {
+            line.insert(0, '\n');
+        }
+    }
+    log.write_all(line.as_bytes())
 }
 
 /// Every event logged for the project, in the order written, then the prompts sent from here
@@ -87,7 +97,7 @@ pub fn record(root: &Path, event: &Event) -> io::Result<()> {
 /// middle of a character, is skipped, and only that line.
 pub fn load(root: &Path) -> Vec<Event> {
     // Looked at before the log: one written meanwhile is then in both, and counts once.
-    let waiting: Vec<Event> = (sent().iter())
+    let waiting: Vec<Event> = (sent().waiting.iter())
         .filter(|sent| sent.root == root)
         .map(|sent| sent.event.clone())
         .collect();
@@ -111,13 +121,70 @@ struct Sent {
     event: Event,
 }
 
-/// Those of this process. The log is written after a prompt goes, on a disk that may be slow or
-/// full, and until then the turn before it would pass for the latest: undoing that one took the
-/// new one's changes too (codex-review on #397). So all that reads the log reads these with it.
-static SENT: std::sync::Mutex<Vec<Sent>> = std::sync::Mutex::new(Vec::new());
+/// The prompts sent from this process. The log is written after a prompt goes, on a disk that may
+/// be slow or full, and until then the turn before it would pass for the latest: undoing that one
+/// took the new one's changes too (codex-review on #397). So all that reads the log reads those
+/// that wait for it too.
+struct AllSent {
+    waiting: Vec<Sent>,
+    /// The last one's number.
+    number: u64,
+    projects: std::collections::BTreeMap<PathBuf, Sends>,
+}
 
-fn sent() -> std::sync::MutexGuard<'static, Vec<Sent>> {
+/// What's known of a project's prompts without its log.
+#[derive(Default)]
+struct Sends {
+    /// How many were sent from here.
+    count: u64,
+    /// The latest time any of them has, those of the log too once it was looked at.
+    latest: u64,
+}
+
+static SENT: std::sync::Mutex<AllSent> = std::sync::Mutex::new(AllSent {
+    waiting: Vec::new(),
+    number: 0,
+    projects: std::collections::BTreeMap::new(),
+});
+
+fn sent() -> std::sync::MutexGuard<'static, AllSent> {
     SENT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// How a project's prompts stood as a checkpoint for the next was begun.
+pub struct Began {
+    root: PathBuf,
+    count: u64,
+}
+
+impl Began {
+    /// To be taken before the checkpoint's git is started.
+    pub fn now(root: &Path) -> Self {
+        Self {
+            root: root.to_path_buf(),
+            count: sent().projects.get(root).map_or(0, |sends| sends.count),
+        }
+    }
+
+    /// Whether another prompt was sent in the project since. The checkpoint can then be of a time
+    /// before that one's changes, so it's no beginning for a turn sent after them: undoing it
+    /// took them too (codex-review on #397).
+    pub fn crossed(&self) -> bool {
+        Self::now(&self.root).count != self.count
+    }
+}
+
+/// Looks up the latest prompt in a project's log, so that one sent from here comes after it
+/// though the clock was set back since. It reads the disk.
+pub fn look_up_latest(root: &Path) {
+    let prompts = load(root).into_iter().filter_map(|event| match event {
+        Event::Prompt { at, .. } => Some(at),
+        _ => None,
+    });
+    let found = prompts.max().unwrap_or(0);
+    let mut sent = sent();
+    let sends = sent.projects.entry(root.to_path_buf()).or_default();
+    sends.latest = sends.latest.max(found);
 }
 
 /// A prompt that's in the history, and still has to be written to its log.
@@ -126,15 +193,21 @@ pub struct ToLog(u64);
 
 /// Puts a prompt in its project's history as it's sent, with the checkpoint its turn began at.
 /// Its time is this moment's, not when it was asked: another agent's turn may have begun while
-/// it waited, and the later of the two is the one that was sent later.
+/// it waited, and the later of the two is the one that was sent later. No two sent from here
+/// have the same, and none one before the last's, whatever the clock says.
 pub fn say_sent(root: &Path, mut prompt: Event, turn: Option<&Turn>) -> ToLog {
-    static NUMBER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let number = NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut sent = sent();
+    let sends = sent.projects.entry(root.to_path_buf()).or_default();
+    sends.count += 1;
+    sends.latest = now().max(sends.latest.saturating_add(1));
+    let time = sends.latest;
     if let Event::Prompt { at, commit, .. } = &mut prompt {
-        *at = now();
+        *at = time;
         *commit = turn.map(|turn| turn.commit.clone());
     }
-    sent().push(Sent {
+    sent.number += 1;
+    let number = sent.number;
+    sent.waiting.push(Sent {
         number,
         root: root.to_path_buf(),
         event: prompt,
@@ -145,24 +218,41 @@ pub fn say_sent(root: &Path, mut prompt: Event, turn: Option<&Turn>) -> ToLog {
 impl ToLog {
     /// Writes it to the log. One that can't be written stays in this process's history.
     pub fn write(self) {
-        let found = (sent().iter().find(|sent| sent.number == self.0))
+        let found = (sent().waiting.iter().find(|sent| sent.number == self.0))
             .map(|sent| (sent.root.clone(), sent.event.clone()));
         // Not held while the disk is waited for: every reader takes it.
         if let Some((root, event)) = found
             && record(&root, &event).is_ok()
         {
-            sent().retain(|sent| sent.number != self.0);
+            sent().waiting.retain(|sent| sent.number != self.0);
         }
     }
 }
 
-/// When the last prompt in a project's history was sent, and whether it has a checkpoint.
-pub fn latest(events: &[Event]) -> Option<(u64, bool)> {
+/// Which prompts a history has, as one number: another one changes it, whatever its time, and
+/// one that gets from here to the log doesn't.
+pub fn identity(events: &[Event]) -> u64 {
+    let mut prompts: Vec<(u64, &str, &str)> = (events.iter())
+        .filter_map(|event| match event {
+            Event::Prompt {
+                at, session, text, ..
+            } => Some((*at, session.as_str(), text.as_str())),
+            _ => None,
+        })
+        .collect();
+    prompts.sort_unstable();
+    let mut hash = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(&prompts, &mut hash);
+    std::hash::Hasher::finish(&hash)
+}
+
+/// Whether a history's latest prompt went without a checkpoint, or one sent at the same moment.
+pub fn latest_unsaved(events: &[Event]) -> bool {
     let prompts = events.iter().filter_map(|event| match event {
-        Event::Prompt { at, commit, .. } => Some((*at, commit.is_some())),
+        Event::Prompt { at, commit, .. } => Some((*at, commit.is_none())),
         _ => None,
     });
-    prompts.max_by_key(|(at, _)| *at)
+    prompts.max().is_some_and(|(_, unsaved)| unsaved)
 }
 
 /// Who changed a file or made a commit: an agent, by its program and the name Cellix knows it
@@ -243,16 +333,17 @@ pub fn trail(root: &Path) -> Trail {
     trail
 }
 
-/// What tells whether the history changed, to know when to read it again: when its log did, and
-/// which prompts wait to be in it.
-pub type Changed = (Option<SystemTime>, Vec<u64>);
+/// What tells whether the history changed, to know when to read it again: when its log did and
+/// how long it is, and which prompts wait to be in it.
+pub type Changed = (Option<(Option<SystemTime>, u64)>, Vec<u64>);
 
 pub fn changed(root: &Path) -> Changed {
-    let waiting = (sent().iter())
+    let waiting = (sent().waiting.iter())
         .filter(|sent| sent.root == root)
         .map(|sent| sent.number)
         .collect();
-    let written = fs::metadata(file(root)).and_then(|m| m.modified()).ok();
+    let log = fs::metadata(file(root)).ok();
+    let written = log.map(|log| (log.modified().ok(), log.len()));
     (written, waiting)
 }
 
@@ -738,6 +829,79 @@ pub fn plan_title(file: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn asked(session: &str, text: &str) -> Event {
+        Event::Prompt {
+            at: 0,
+            session: session.into(),
+            agent: "Claude Code".into(),
+            text: text.into(),
+            commit: None,
+            threads: 0,
+        }
+    }
+
+    /// A line a full disk cut short is all that's lost: the prompt after it is one of its own,
+    /// before its log has it and after. Read as part of the torn line it was gone, and the turn
+    /// before it passed for the latest again (codex-review on #397).
+    #[test]
+    fn a_prompt_after_a_torn_line_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        say_sent(root, asked("a", "the first"), None).write();
+        let mut log = OpenOptions::new().append(true).open(file(root)).unwrap();
+        log.write_all(b"{\"kind\":\"prompt\",\"at\":17").unwrap();
+        let first = load(root);
+        assert_eq!(first.len(), 1);
+        let second = say_sent(root, asked("b", "the second"), None);
+        let before = load(root);
+        assert_eq!(before.len(), 2);
+        assert_ne!(identity(&before), identity(&first));
+        second.write();
+        assert!(sent().waiting.iter().all(|sent| sent.root != root));
+        assert_eq!(load(root), before);
+        // Whole lines get nothing between them.
+        record(root, &before[1]).unwrap();
+        let written = fs::read_to_string(file(root)).unwrap();
+        assert!(!written.contains("\n\n"), "{written}");
+        assert_eq!(written.lines().count(), 4);
+    }
+
+    /// Prompts sent in one moment, and one sent after the clock was set back, still come one
+    /// after another, and each changes the history's identity (codex-review on #397).
+    #[test]
+    fn prompts_sent_from_here_never_tie() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut ahead = asked("a", "by the clock before");
+        let later = now() + 3_600_000;
+        if let Event::Prompt { at, .. } = &mut ahead {
+            *at = later;
+        }
+        record(root, &ahead).unwrap();
+        look_up_latest(root);
+        let began = Began::now(root);
+        assert!(!began.crossed());
+        let mut identities = vec![identity(&load(root))];
+        let waiting: Vec<ToLog> = (0..20)
+            .map(|_| {
+                let sent = say_sent(root, asked("b", "again"), None);
+                identities.push(identity(&load(root)));
+                sent
+            })
+            .collect();
+        assert!(began.crossed());
+        assert!(!Began::now(&root.join("other")).crossed());
+        let times: Vec<u64> = load(root).iter().map(Event::at).collect();
+        assert_eq!(times, (later..=later + 20).collect::<Vec<_>>());
+        let last = identities[20];
+        identities.sort_unstable();
+        identities.dedup();
+        assert_eq!(identities.len(), 21);
+        // In the log or not, it's the same history.
+        waiting.into_iter().for_each(ToLog::write);
+        assert_eq!(identity(&load(root)), last);
+    }
 
     /// The audit trail says which agent last changed each file and which made each commit,
     /// found by a short hash too.

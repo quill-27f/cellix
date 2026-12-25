@@ -10308,6 +10308,8 @@ argument". An attach that was taken by a server that then went was said to have 
 - The tab alone decides that a prompt goes, as it sends it. The checkpoint's thread had, and then logged it: with a log that hung, Esc was queued behind the prompt and both went later (codex-review). The log is written after the prompt has gone, in order.
 - A prompt is in the history as it's sent, before the log has it, and by that time, not the time it was asked: the turn before passed for the latest, and undoing it would have taken the new turn's changes (codex-review). A whole-tree undo asked about before another prompt went is refused at the yes too.
 - A prompt whose agent ended while it waited is in the box again, and isn't logged (codex-review).
+- A checkpoint another prompt went past begins no turn, as it can be from before the other's changes (codex-review). Two agents prompted within one checkpoint's time so have no undo turn by turn. Prompts from other programs' hooks aren't seen by this (#403).
+- An event logged after a line a full disk cut short is on a line of its own, hooks' too; it was lost with the torn one (codex-review).
 - Quitting waits a second for the log: on a disk that hangs, its last lines can be lost.
 - Giving up waits for no lock: it took the one gits are started under, which one stuck starting holds (codex-review).
 - A git is reaped only once its pipes are read, so a child it left holding them can still be ended; and one that leaves part of what it was given unread has failed, whatever it says: files would have been left out of the checkpoint, and Undo could have removed them (codex-review).

@@ -21,6 +21,8 @@ pub struct TaskPage {
     root: PathBuf,
     /// When the log was read.
     seen: Option<tasks::Changed>,
+    /// Which prompts it had then.
+    history: u64,
     /// What each turn changed, read off the main thread.
     reading: Option<Receiver<HashMap<String, Vec<Changed>>>>,
     /// A session's prompts with how full its context was, read off the main thread.
@@ -47,6 +49,7 @@ impl TaskPage {
             view: View::default(),
             root,
             seen: None,
+            history: 0,
             reading: None,
             reading_context: None,
         };
@@ -57,12 +60,18 @@ impl TaskPage {
     pub fn root(&self) -> &Path {
         &self.root
     }
+    /// Which prompts the history on the page has, to know another at a question's yes.
+    pub fn history(&self) -> u64 {
+        self.history
+    }
     /// Reads the log again, keeping the task and step in view where they still are.
     pub fn reload(&mut self) {
         let keep = self.task().map(|t| (t.id.clone(), self.step));
         self.seen = Some(tasks::changed(&self.root));
         self.in_git = (self.root.ancestors()).any(|folder| folder.join(".git").exists());
-        self.tasks = tasks::tasks(&tasks::load(&self.root), tasks::plan_title);
+        let events = tasks::load(&self.root);
+        self.history = tasks::identity(&events);
+        self.tasks = tasks::tasks(&events, tasks::plan_title);
         if let Some((id, step)) = keep {
             match self.tasks.iter().position(|t| t.id == id) {
                 Some(index) => {

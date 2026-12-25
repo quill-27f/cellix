@@ -3974,6 +3974,11 @@ A prompt is in the history from the moment the agent's input has it (`tasks::say
 then, and `tasks::load` gives it with the log's until the log has it: the turn before it has ended
 for every undo, at the question and at the yes, though the log is slow or can't be written.
 Quitting waits a second for the log, so on a disk that hangs its last lines can be lost.
+A checkpoint that another prompt sent from the same Cellix went past begins no turn, however well
+git ended (`tasks::Began`): it can be from before that one's changes. The two turns can't be undone
+one by one then, and the whole tree's undo says what goes with it. No two prompts sent from one
+Cellix have the same time, and a question's yes goes by which prompts there are (`tasks::identity`),
+not by their times.
 Esc or Stop while the prompt is held takes it back unsent: its words are in the box again, then
 those of the messages that waited behind it, in order, then what was being written.
 

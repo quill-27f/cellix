@@ -25053,5 +25053,26 @@
     "title": "A prompt whose agent ended as it waited is in the box again (#397)",
     "test": "a_prompt_whose_agent_ended_as_it_waited_is_in_the_box_again",
     "passes": false
+  },
+  {
+    "id": "crossed-checkpoint-begins-no-turn",
+    "milestone": 17,
+    "title": "A checkpoint another prompt went past begins no turn (#397)",
+    "test": "a_checkpoint_another_prompt_went_past_begins_no_turn",
+    "passes": false
+  },
+  {
+    "id": "prompt-after-torn-line",
+    "milestone": 17,
+    "title": "A prompt logged after a torn line is kept (#397)",
+    "test": "a_prompt_after_a_torn_line_is_kept",
+    "passes": false
+  },
+  {
+    "id": "sent-prompts-never-tie",
+    "milestone": 17,
+    "title": "Prompts sent from one Cellix never tie (#397)",
+    "test": "prompts_sent_from_here_never_tie",
+    "passes": false
   }
 ]

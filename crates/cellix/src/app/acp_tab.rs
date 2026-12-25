@@ -195,6 +195,7 @@ impl App {
                 acp::News::TurnStarted(text) => {
                     tab.asked = Some(text.clone());
                     tab.ended = None;
+                    let began = cellix_review::tasks::Began::now(&root);
                     // Its time and its checkpoint are the moment's it's sent.
                     let event = cellix_review::tasks::Event::Prompt {
                         at: 0,
@@ -205,10 +206,14 @@ impl App {
                         threads: newest,
                     };
                     let (log, folder) = (self.prompt_log.clone(), root.clone());
-                    let (tell, git, hold) = acp::Hold::new(Box::new(move |turn| {
-                        let sent = cellix_review::tasks::say_sent(&folder, event, turn.as_ref());
-                        log.then(move || sent.write());
-                    }));
+                    let (tell, git, hold) = acp::Hold::new(
+                        began,
+                        Box::new(move |turn| {
+                            let sent =
+                                cellix_review::tasks::say_sent(&folder, event, turn.as_ref());
+                            log.then(move || sent.write());
+                        }),
+                    );
                     tab.acp.hold = Some(hold);
                     let root = root.clone();
                     // Refused a thread, `tell` is dropped, and the prompt goes without one.
@@ -2565,6 +2570,7 @@ fn checkpoint_turn(root: &Path, text: &str, tell: &crate::wake::Sender<acp::Told
     if line.chars().count() > 60 {
         label.push('…');
     }
+    cellix_review::tasks::look_up_latest(root);
     let saved = cellix_review::checkpoint_told(root, &label, |turn| {
         let _ = tell.send(acp::Told::Naming(turn.clone()));
     });

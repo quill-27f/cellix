@@ -199,10 +199,10 @@ impl View {
             return 0;
         };
         self.task()
-            .map_or(0, |t| t.turns().filter(|o| o.at > turn.at).count())
+            .map_or(0, |t| t.turns().filter(|o| o.number > turn.number).count())
     }
     /// Other sessions' turns in the project since the chosen turn began, by agent: undoing
-    /// it puts the whole tree back, so their work goes too.
+    /// it puts the whole tree back, so their work goes too. One begun at the same moment counts.
     pub fn others_after(&self) -> Vec<(String, usize)> {
         let (Some(turn), Some(task)) = (self.chosen_turn(), self.task()) else {
             return Vec::new();
@@ -215,7 +215,7 @@ impl View {
             .flat_map(|other| {
                 other
                     .turns()
-                    .filter(|t| t.at > turn.at)
+                    .filter(|t| t.at >= turn.at)
                     .map(|_| &other.agent)
             });
         for agent in later {

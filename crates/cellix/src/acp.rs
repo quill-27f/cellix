@@ -1246,6 +1246,8 @@ pub enum Held {
 pub struct Hold {
     told: Receiver<Told>,
     git: cellix_review::Stop,
+    /// How the project's prompts stood before the checkpoint began.
+    began: cellix_review::tasks::Began,
     pub since: Instant,
     /// When its checkpoint was given up.
     given_up: Option<Instant>,
@@ -1258,12 +1260,16 @@ pub struct Hold {
 impl Hold {
     /// The hold, what the checkpoint's thread tells it by, and what that thread's git runs
     /// under.
-    pub fn new(as_it_goes: AsItGoes) -> (crate::wake::Sender<Told>, cellix_review::Stop, Self) {
+    pub fn new(
+        began: cellix_review::tasks::Began,
+        as_it_goes: AsItGoes,
+    ) -> (crate::wake::Sender<Told>, cellix_review::Stop, Self) {
         let (tell, told) = crate::wake::channel();
         let git = cellix_review::Stop::default();
         let hold = Self {
             told,
             git: git.clone(),
+            began,
             since: Instant::now(),
             given_up: None,
             naming: None,
@@ -1575,6 +1581,12 @@ impl Acp {
                 return;
             };
             going = Some(match saved {
+                // Another prompt went meanwhile, so this may be from before its changes.
+                cellix_review::Saved::Yes(_) | cellix_review::Saved::Unsure(_)
+                    if hold.began.crossed() =>
+                {
+                    (None, Some(NO_CHECKPOINT))
+                }
                 cellix_review::Saved::Yes(turn) => (Some(turn), None),
                 // Named in the log, it's undone to only if it's found there then.
                 cellix_review::Saved::Unsure(turn) => (Some(turn), Some(NOT_CONFIRMED)),

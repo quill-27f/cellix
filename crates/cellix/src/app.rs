@@ -1010,8 +1010,8 @@ enum Choice {
         unsure: bool,
         moving: Option<String>,
     },
-    /// With when the last prompt had been sent as it was asked: it takes back all since.
-    Undo(String, Option<u64>),
+    /// With the prompts there were as it was asked (`tasks::identity`): it takes back all since.
+    Undo(String, u64),
     /// Take back one turn's own writing: its checkpoint, and the next one, or None for the
     /// latest turn, whose writing runs to the tree now.
     UndoTurnOnly(agent_task::TurnSpan),
@@ -12495,7 +12495,7 @@ impl App {
                 use cellix_review::tasks;
                 let root = self.workspace.root().to_path_buf();
                 // A turn begun since the question would go too, unsaid.
-                if tasks::latest(&tasks::load(&root)).map(|(at, _)| at) != asked {
+                if tasks::identity(&tasks::load(&root)) != asked {
                     self.say("Could not undo: work went on since, so ask again");
                     return;
                 }
@@ -21686,13 +21686,14 @@ impl App {
 
     fn prompt_undo_turn(&mut self) {
         let root = self.workspace.root();
+        let events = cellix_review::tasks::load(root);
+        let history = cellix_review::tasks::identity(&events);
         let target = match self.review.as_ref() {
             Some(review) => review.undo_target(),
             None => turns(root).last().cloned(),
         };
         // The last prompt went without a checkpoint: what's undone to is from before it.
-        let latest = cellix_review::tasks::latest(&cellix_review::tasks::load(root));
-        let unsaved = latest.is_some_and(|(_, saved)| !saved);
+        let unsaved = cellix_review::tasks::latest_unsaved(&events);
         match target {
             Some(turn) => {
                 let mut detail =
@@ -21700,17 +21701,14 @@ impl App {
                         .to_string();
                 if unsaved {
                     detail.push_str(
-                        " The last turn has no checkpoint of its own, so what it changed goes too.",
+                        " The last turn has no checkpoint of its own: what it changed goes too, and so does all another agent did since that point.",
                     );
                 }
                 self.put_question(Confirm {
                     title: format!("Undo back to \u{201c}{}\u{201d}?", turn.label),
                     detail,
                     buttons: vec![
-                        (
-                            "Undo Turn",
-                            Choice::Undo(turn.commit, latest.map(|(at, _)| at)),
-                        ),
+                        ("Undo Turn", Choice::Undo(turn.commit, history)),
                         ("Cancel", Choice::Cancel),
                     ],
                     selected: 0,
@@ -43552,6 +43550,7 @@ mod tests {
                     start: "turn".into(),
                     end: "next".into(),
                     latest: false,
+                    history: 0,
                 }),
             ),
             ("Remove", Choice::RemoveAgent("Alpha".into())),

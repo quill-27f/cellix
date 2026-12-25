@@ -1295,6 +1295,68 @@ fn the_later_of_two_turns_is_the_one_sent_later() {
     assert!(!turns[0].can_undo() && !turns[1].can_undo());
 }
 
+/// A checkpoint another agent's prompt went past is no beginning for its own turn, though git
+/// ends well: it's from before the other's changes, and undoing the turn took those too
+/// (codex-review on #397). Here a repository's own hook holds git once the checkpoint is named.
+#[test]
+#[cfg(unix)]
+fn a_checkpoint_another_prompt_went_past_begins_no_turn() {
+    use super::Command;
+    use cellix_review::tasks;
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, mut app) = project();
+    app.handle(Event::Resize(160, 50));
+    let first = start(&mut app);
+    let other = start(&mut app);
+    let (hung, go) = (dir.path().join(".git/hung"), dir.path().join(".git/go"));
+    let hook = dir.path().join(".git/hooks/reference-transaction");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    // Only the first of them waits, a minute at most.
+    let script = format!(
+        "#!/bin/sh\ncat > /dev/null\n[ \"$1\" = committed ] || exit 0\n[ -e '{0}' ] && exit 0\n\
+         echo > '{0}'; n=0; while [ ! -e '{1}' ] && [ $n -lt 1200 ]; do sleep 0.05; n=$((n+1)); done\n",
+        hung.display(),
+        go.display()
+    );
+    fs::write(&hook, script).unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    ask(&mut app, first, "asked first");
+    until(&mut app, "git at the hook", |_| hung.exists());
+    assert!(checkpoints(dir.path()).contains("refs/cellix"));
+    ask(&mut app, other, "sent first");
+    until_ended(&mut app, other);
+    fs::write(dir.path().join("b.txt"), "the other's\n").unwrap();
+    // It ends by itself, not given up.
+    let tab = app.dock.sessions[first].acp.as_mut().unwrap();
+    tab.acp.hold.as_mut().unwrap().since = Instant::now();
+    fs::write(&go, "").unwrap();
+    until_ended(&mut app, first);
+    fs::write(dir.path().join("a.txt"), "the first's\n").unwrap();
+    let said = &app.dock.sessions[first].acp.as_ref().unwrap().acp.session;
+    let said = said.entries.iter().any(
+        |entry| matches!(entry, crate::acp::Entry::Note(said, _) if said.contains(crate::acp::NO_CHECKPOINT)),
+    );
+    assert!(said, "it isn't said");
+    let root = app.workspace.root().to_path_buf();
+    let found = tasks::tasks(&tasks::load(&root), |_| None);
+    let mut turns: Vec<_> = found.iter().flat_map(|task| task.turns()).collect();
+    turns.sort_by_key(|turn| turn.at);
+    assert_eq!(turns[1].text, "asked first");
+    assert_eq!(turns[1].commit, None);
+    assert!(turns[0].commit.is_some() && turns[0].end_unsaved());
+    app.run(Command::ShowAgentTask);
+    let page = app.task_page.as_mut().unwrap();
+    let task = (page.tasks.iter()).position(|task| task.turns().any(|t| t.text == "asked first"));
+    page.shown = task.unwrap();
+    page.choose(0);
+    app.use_task_hit(crate::agent_task::Hit::UndoTurn);
+    assert!(app.asking.is_none(), "it can be undone");
+    app.run(Command::UndoTurn);
+    let detail = app.asking.take().unwrap().detail;
+    assert!(detail.contains("all another agent did"), "{detail}");
+    assert!(dir.path().join("a.txt").exists() && dir.path().join("b.txt").exists());
+}
+
 /// A prompt that's sent ends the turn before it at once, though the log can't be written: until
 /// it was, the turn before could be undone with the new one's changes in it (codex-review on
 /// #397). Asked before it was sent, the yes after does nothing, for one turn and for the tree.
