@@ -1068,6 +1068,8 @@ fn a_held_rows_room_for_its_reason_is_not_settled_by_age_or_button() {
 #[test]
 fn a_stale_press_on_a_reason_picks_no_other_job() {
     let (_dir, mut spaces) = window(72);
+    // Short enough that a whole turn of the wheel scrolls it: a job's three rows.
+    spaces.handle(Event::Resize(72, 30));
     let mut busy = short();
     let jobs = &mut busy.workspaces[1].sessions[0].jobs;
     *jobs = (0..6)
@@ -1077,28 +1079,31 @@ fn a_stale_press_on_a_reason_picks_no_other_job() {
         })
         .collect();
     spaces.machine_read(busy);
-    let reason = |spaces: &Workspaces| {
-        let text = screen(spaces).text();
-        text.lines()
-            .position(|line| line.contains("Can’t"))
-            .unwrap() as u16
-    };
-    let y = reason(&spaces);
+    // Where the first reason's words stand, as drawn.
+    let grid = screen(&spaces);
+    let (x, y) = (0..grid.height())
+        .find_map(|y| {
+            let line = grid.row_text(y);
+            let at = line.find("Can’t")?;
+            Some((line[..at].chars().count() as u16, y))
+        })
+        .unwrap_or_else(|| panic!("{}", grid.text()));
+    assert!(grid.row_text(y - 1).contains("job-0"), "{}", grid.text());
     seen(&mut spaces);
-    mouse(&mut spaces, MouseKind::ScrollDown, (10, y));
-    press(&mut spaces, (10, y));
+    mouse(&mut spaces, MouseKind::ScrollDown, (x, y));
+    press(&mut spaces, (x, y));
     assert_eq!(picked(&spaces), None, "{}", screen(&spaces).text());
-    let y = reason(&spaces);
+    // Drawn again, another job's reason stands there, and a press on it picks that job.
+    let grid = screen(&spaces);
+    assert!(grid.row_text(y - 1).contains("job-1"), "{}", grid.text());
+    assert!(grid.row_text(y).contains("Can’t"), "{}", grid.text());
     seen(&mut spaces);
-    press(&mut spaces, (10, y));
-    assert!(
-        matches!(
-            picked(&spaces),
-            Some(crate::above::machine_page::Key::Job(_))
-        ),
-        "{}",
-        screen(&spaces).text()
-    );
+    press(&mut spaces, (x, y));
+    let second = crate::above::machine_page::Key::Job(ProcId {
+        pid: 21,
+        started: 1,
+    });
+    assert_eq!(picked(&spaces), Some(second), "{}", screen(&spaces).text());
 }
 
 #[test]
