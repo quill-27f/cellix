@@ -222,12 +222,13 @@ fn only_the_token_of_the_notes_is_a_hosts_greeting() {
         let stream = crate::hold::reach_host(&socket, wait).unwrap();
         let (mut host, _) = listener.accept().unwrap();
         host.write_all(&said).unwrap();
+        // Set now: macOS refuses it once the other side has closed.
+        host.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let begun = Instant::now();
         assert_eq!(crate::hold::greets(stream, &socket, wait), greets, "{at}");
         // Far more than the wait, for a busy machine, and far less than for good.
         assert!(begun.elapsed() < Duration::from_secs(10), "{at}");
         // It's closed at once, so nothing the host sends after is kept waiting for a reader.
-        host.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let end = std::io::Read::read(&mut host, &mut [0; 1]);
         // Closed with something unread is an error on Linux, and never something it said.
         assert!(!matches!(end, Ok(1)), "{at}: it sent the host something");

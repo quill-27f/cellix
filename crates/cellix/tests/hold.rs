@@ -2730,15 +2730,17 @@ fn a_look_disturbs_neither_a_busy_host_nor_one_that_waits_to_be_seen() {
                 echo all; read said; echo got $said; stty size; sleep 600; echo";
     let busy = start(&kept, &job("Busy", busy, &project));
     let (seen, _) = attach(&busy);
-    let done = start(&kept, &job("Done", "echo up; read said", &project));
+    let done = start(&kept, &job("Done", "echo up; sleep 1", &project));
     let (seen_done, _) = attach(&done);
     read_until(&seen_done, "up");
     let waits = done.peer_pid().unwrap() as i32;
     let at = done.socket.clone();
-    done.keys().unwrap().write_all(b"on\n").unwrap();
+    // Both end with the test. What holds them only watches, which isn't seeing one end.
+    end.hold(&busy);
+    end.hold(&done);
+    // It ends with nobody there.
     done.leave();
     drop(seen_done);
-    end.hold(&busy);
 
     let folders = vec![(kept, Some(project))];
     let deadline = Instant::now() + Duration::from_secs(20);
