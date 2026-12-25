@@ -298,35 +298,35 @@ pub(crate) fn said_by(
         child
     };
     let group = child.id();
-    if let Some((input, mut stdin)) = input.zip(child.stdin.take()) {
-        // A git that ended before it read it all says so by its status.
-        std::thread::spawn(move || {
-            let _ = stdin.write_all(&input);
-        });
-    }
+    // What it didn't take in counts, whatever its status: a checkpoint short of some of the
+    // names it was given would have Undo take those files for the turn's own (codex-review).
+    let feeding = input
+        .zip(child.stdin.take())
+        .map(|(input, mut stdin)| std::thread::spawn(move || stdin.write_all(&input).is_ok()));
     let stdout = child.stdout.take();
     let read = move || {
         let mut out = Vec::new();
-        if let Some(mut stdout) = stdout {
-            let _ = stdout.read_to_end(&mut out);
-        }
-        out
+        let whole = stdout.is_none_or(|mut stdout| stdout.read_to_end(&mut out).is_ok());
+        whole.then_some(out)
     };
     let (out, status) = if most.is_none() && under.is_none() {
         let out = read();
-        (Some(out), reap(&mut child, group, None, None))
+        (out, reap(&mut child, group, None, None))
     } else {
         let reading = std::thread::spawn(read);
         let status = reap(&mut child, group, most, under.as_ref());
         // Ended early, it's left unread: something it started and that left its group may
         // still hold its output open.
         let whole = status.is_some_and(|status| status.success());
-        (whole.then(|| reading.join().ok()).flatten(), status)
+        (
+            whole.then(|| reading.join().ok()).flatten().flatten(),
+            status,
+        )
     };
     let out = out?;
-    status
-        .filter(std::process::ExitStatus::success)
-        .map(|_| out)
+    status.filter(std::process::ExitStatus::success)?;
+    let fed = feeding.is_none_or(|feeding| feeding.join().unwrap_or(false));
+    fed.then_some(out)
 }
 
 /// Waits for the git `child`, whose group is `group`, to end, for at most `most` if given:
@@ -1325,6 +1325,26 @@ pub(crate) mod tests {
         let told = ["-c", "alias.told=!printenv GIT_OPTIONAL_LOCKS", "told"];
         let told = git(dir.path(), &told);
         assert_eq!(told.as_deref().map(str::trim), Some("0"));
+    }
+
+    /// A program that stops reading what it's given before the end hasn't done what it was
+    /// asked, though it says it has: a checkpoint's `git add` would have left names out, and
+    /// Undo would remove those files (codex-review on #397).
+    #[cfg(unix)]
+    #[test]
+    fn a_git_that_leaves_names_unread_has_failed_whatever_it_says() {
+        // More than a pipe holds, so what isn't read can't be written.
+        let names = "a name\0".repeat(200_000).into_bytes();
+        let said = |script: &str| {
+            let mut command = Command::new("/bin/sh");
+            command.args(["-c", script]);
+            said_by(command, None, Some(names.clone()))
+        };
+        assert_eq!(said("exec <&-; echo done"), None);
+        assert_eq!(said("head -c 10 > /dev/null; echo done"), None);
+        assert_eq!(said("cat > /dev/null; echo done").unwrap(), b"done\n");
+        let whole = said("cat").unwrap();
+        assert!(whole == names, "{} of {} bytes", whole.len(), names.len());
     }
 
     pub(crate) fn repo() -> tempfile::TempDir {

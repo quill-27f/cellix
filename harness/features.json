@@ -24983,5 +24983,12 @@
     "title": "A turn without a checkpoint says why it can't be undone (#397)",
     "test": "a_turn_without_a_checkpoint_says_why_it_cant_be_undone",
     "passes": false
+  },
+  {
+    "id": "git-unread-names-fail",
+    "milestone": 17,
+    "title": "A git that leaves names unread has failed, whatever it says (#397)",
+    "test": "a_git_that_leaves_names_unread_has_failed_whatever_it_says",
+    "passes": false
   }
 ]
