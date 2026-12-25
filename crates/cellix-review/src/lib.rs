@@ -36,8 +36,8 @@ pub use git::{
     switch_branch, unstage, valid_branch, worktrees,
 };
 pub use history::{
-    Left, Turn, TurnUndone, changed_between, changed_since, checkpoint, differing, keep,
-    numstat_between, pin, restore, text_at, turns, undo_turn, why_no_turns,
+    Left, Saved, Turn, TurnUndone, changed_between, changed_since, checkpoint, checkpoint_told,
+    differing, keep, numstat_between, pin, restore, text_at, turns, undo_turn, why_no_turns,
 };
 pub use log::{
     Commit, GraphRow, age, commit_files, commit_sides, file_history, file_history_within, graph,

@@ -62,6 +62,9 @@ const HOLD_MOST: Duration = Duration::from_secs(20);
 const HOLD_ENDING: Duration = Duration::from_secs(2);
 /// Why a turn sent without a checkpoint can't be undone, said the same wherever Undo stands.
 pub const NO_CHECKPOINT: &str = "This turn has no checkpoint, so it can't be undone";
+/// What's said of one that was given up as git was naming it.
+const NOT_CONFIRMED: &str =
+    "Cellix couldn't confirm this turn's checkpoint. Undo checks for it first";
 
 /// Where the session stands, as the tab and the Agents list say it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1211,68 +1214,19 @@ struct Run {
     waiting: Vec<Id>,
 }
 
-/// What became of a held prompt, decided once: by the thread that takes its checkpoint as it
-/// ends, or by the person taking the prompt back, whichever comes first.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Fate {
-    Waiting,
-    /// It goes, with its checkpoint or without.
-    Goes {
-        saved: bool,
-    },
-    /// It was taken back, or its tab is gone: it never goes, and isn't logged.
-    Dropped,
+/// What the thread that takes a held prompt's checkpoint tells the tab, which alone decides
+/// whether the prompt goes and with what.
+pub enum Told {
+    /// The newest comment as the turn began.
+    Threads(u32),
+    /// Git is about to name this checkpoint.
+    Naming(cellix_review::Turn),
+    Done(cellix_review::Saved),
 }
 
-/// The checkpoint's end of a `Hold`.
-#[derive(Clone, Debug)]
-pub struct Ticket {
-    git: cellix_review::Stop,
-    fate: Arc<Mutex<Fate>>,
-}
-
-impl Ticket {
-    /// Takes the checkpoint on a thread of its own and waits for it, as long as the prompt is
-    /// held: None too where that thread can't be ended, which then ends unheard.
-    pub fn take<T: Send + 'static>(
-        &self,
-        work: impl FnOnce() -> Option<T> + Send + 'static,
-    ) -> Option<T> {
-        let (answer, answered) = mpsc::channel();
-        let git = self.git.clone();
-        std::thread::spawn(move || {
-            let _ = answer.send(git.over(work));
-        });
-        let mut ending: Option<Instant> = None;
-        loop {
-            match answered.recv_timeout(Duration::from_millis(50)) {
-                Ok(done) => return done,
-                Err(mpsc::RecvTimeoutError::Disconnected) => return None,
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-            }
-            if self.git.stopped()
-                && ending.get_or_insert_with(Instant::now).elapsed() >= HOLD_ENDING
-            {
-                return None;
-            }
-        }
-    }
-
-    /// The prompt goes, unless it was taken back meanwhile: says whether it does.
-    pub fn goes(&self, saved: bool) -> bool {
-        let mut fate = self.fate.lock().unwrap_or_else(|e| e.into_inner());
-        if *fate != Fate::Waiting {
-            return false;
-        }
-        *fate = Fate::Goes { saved };
-        true
-    }
-
-    /// Whether the checkpoint was given up.
-    pub fn given_up(&self) -> bool {
-        self.git.stopped()
-    }
-}
+/// What's done as a held prompt goes, with the newest comment, where it's known, and the
+/// checkpoint. It hands on what waits for the disk: it runs where the window does.
+type AsItGoes = Box<dyn FnOnce(Option<u32>, Option<cellix_review::Turn>) + Send>;
 
 /// What the tab says of a prompt that's held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1289,34 +1243,43 @@ pub enum Held {
 
 /// A prompt held while its turn's checkpoint is taken, so the agent's first change falls
 /// inside its own turn in Review. Dropped, it ends the checkpoint's git.
+///
+/// Whether the prompt goes is decided here and nowhere else, as it's sent, with nothing that
+/// waits on the disk in between: until then it can be taken back (codex-review on #397).
 pub struct Hold {
-    /// Closed as the prompt may go.
-    open: Receiver<()>,
-    ticket: Ticket,
+    told: Receiver<Told>,
+    git: cellix_review::Stop,
     pub since: Instant,
+    /// When its checkpoint was given up.
+    given_up: Option<Instant>,
+    threads: Option<u32>,
+    naming: Option<cellix_review::Turn>,
+    as_it_goes: Option<AsItGoes>,
     /// What was last said of it.
     said: Held,
 }
 
 impl Hold {
-    /// The hold, and what the thread that takes the checkpoint holds of it.
-    pub fn new() -> (crate::wake::Sender<()>, Ticket, Self) {
-        let (done, open) = crate::wake::channel();
-        let ticket = Ticket {
-            git: cellix_review::Stop::default(),
-            fate: Arc::new(Mutex::new(Fate::Waiting)),
-        };
+    /// The hold, what the checkpoint's thread tells it by, and what that thread's git runs
+    /// under.
+    pub fn new(as_it_goes: AsItGoes) -> (crate::wake::Sender<Told>, cellix_review::Stop, Self) {
+        let (tell, told) = crate::wake::channel();
+        let git = cellix_review::Stop::default();
         let hold = Self {
-            open,
-            ticket: ticket.clone(),
+            told,
+            git: git.clone(),
             since: Instant::now(),
+            given_up: None,
+            threads: None,
+            naming: None,
+            as_it_goes: Some(as_it_goes),
             said: Held::Briefly,
         };
-        (done, ticket, hold)
+        (tell, git, hold)
     }
 
     fn stands(&self) -> Held {
-        if self.ticket.given_up() {
+        if self.given_up.is_some() {
             return Held::Going;
         }
         match self.since.elapsed() {
@@ -1326,23 +1289,44 @@ impl Hold {
         }
     }
 
-    /// Whether the prompt is still ours to take back; then it never goes.
-    fn drop_prompt(&self) -> bool {
-        {
-            let mut fate = (self.ticket.fate.lock()).unwrap_or_else(|e| e.into_inner());
-            if *fate != Fate::Waiting {
-                return false;
+    fn give_up(&mut self) {
+        self.git.stop();
+        self.given_up.get_or_insert_with(Instant::now);
+    }
+
+    /// What came of the checkpoint, once the prompt may go.
+    fn over(&mut self) -> Option<cellix_review::Saved> {
+        loop {
+            match self.told.try_recv() {
+                Ok(Told::Threads(newest)) => self.threads = Some(newest),
+                Ok(Told::Naming(turn)) => self.naming = Some(turn),
+                Ok(Told::Done(saved)) => return Some(saved),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => return Some(self.unheard()),
             }
-            *fate = Fate::Dropped;
         }
-        self.ticket.git.stop();
-        true
+        // Its git was told to end and hasn't, as one stuck in a disk that's gone. It starts no
+        // other, so what it was doing is all it can still do.
+        let waited = self.given_up.is_some_and(|at| at.elapsed() >= HOLD_ENDING);
+        waited.then(|| self.unheard())
+    }
+
+    /// The prompt goes.
+    fn go(mut self, turn: Option<cellix_review::Turn>) {
+        if let Some(as_it_goes) = self.as_it_goes.take() {
+            as_it_goes(self.threads, turn);
+        }
+    }
+
+    /// What a checkpoint nothing more is heard of may have come to.
+    fn unheard(&mut self) -> cellix_review::Saved {
+        (self.naming.take()).map_or(cellix_review::Saved::No, cellix_review::Saved::Unsure)
     }
 }
 
 impl Drop for Hold {
     fn drop(&mut self) {
-        self.drop_prompt();
+        self.git.stop();
     }
 }
 
@@ -1540,16 +1524,13 @@ impl Acp {
     /// Lets a held prompt go without its checkpoint, whose git is ended: one that came later
     /// would hold what the agent did first as if it had been there before.
     pub fn send_without(&mut self) {
-        if let Some(hold) = &self.hold {
-            hold.ticket.git.stop();
+        if let Some(hold) = &mut self.hold {
+            hold.give_up();
         }
     }
 
-    /// Takes back the prompt under way if it hasn't been sent: its words.
+    /// Takes back the prompt under way if it hasn't been sent: its words. Held, it never has.
     pub fn take_back(&mut self) -> Option<String> {
-        if self.hold.as_ref().is_some_and(|hold| !hold.drop_prompt()) {
-            return None;
-        }
         let text = self.session.take_back()?;
         self.hold = None;
         Some(text)
@@ -1560,26 +1541,32 @@ impl Acp {
         let Some(hold) = &mut self.hold else {
             return false;
         };
-        if hold.since.elapsed() >= HOLD_MOST && !hold.ticket.given_up() {
-            hold.ticket.git.stop();
+        if hold.since.elapsed() >= HOLD_MOST {
+            hold.give_up();
         }
         let stands = hold.stands();
         std::mem::replace(&mut hold.said, stands) != stands
     }
 
-    /// Sends what the session queued.
+    /// Sends what the session queued, a held prompt once its checkpoint is over with.
     pub fn flush(&mut self) {
-        if let Some(hold) = &self.hold {
-            if matches!(hold.open.try_recv(), Err(TryRecvError::Empty)) {
+        if let Some(mut hold) = self.hold.take() {
+            let Some(saved) = hold.over() else {
+                self.hold = Some(hold);
                 return;
+            };
+            let (turn, note) = match saved {
+                cellix_review::Saved::Yes(turn) => (Some(turn), None),
+                // Named in the log, it's undone to only if it's found there then.
+                cellix_review::Saved::Unsure(turn) => (Some(turn), Some(NOT_CONFIRMED)),
+                cellix_review::Saved::No if hold.given_up.is_some() => (None, Some(NO_CHECKPOINT)),
+                cellix_review::Saved::No => (None, None),
+            };
+            if let Some(note) = note {
+                let note = Entry::Note(format!("{note}."), Tone::Quiet);
+                self.session.entries.push(note);
             }
-            let fate = *(hold.ticket.fate.lock()).unwrap_or_else(|e| e.into_inner());
-            // Saved as it was given up, it has its checkpoint after all.
-            if hold.ticket.given_up() && fate == (Fate::Goes { saved: false }) {
-                let note = format!("{NO_CHECKPOINT}.");
-                self.session.entries.push(Entry::Note(note, Tone::Quiet));
-            }
-            self.hold = None;
+            hold.go(turn);
         }
         let outbox = std::mem::take(&mut self.session.outbox);
         let Some(input) = &self.input else {

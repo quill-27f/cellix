@@ -12,8 +12,8 @@ use std::time::{Duration, SystemTime};
 use sha2::{Digest, Sha256};
 
 use crate::git::{
-    Change, UNNAMEABLE, at, attributes, command, fields, git, git_bytes, git_on, literal,
-    parse_name_status, parse_numstat, path_of, path_said, said_by, stopped, text_of,
+    Change, Stop, UNNAMEABLE, at, attributes, command, fields, git, git_bytes, git_on, git_within,
+    literal, parse_name_status, parse_numstat, path_of, path_said, said_by, stopped, text_of,
 };
 use crate::look::{Held, New, OnDisk, from_top, held, on_disk, replace, standing, take_away};
 pub use cellix_wire::review::Turn;
@@ -331,23 +331,58 @@ const NOT_HERE: &str = "that turn wasn't saved in this worktree and folder";
 const NO_ID: &str =
     "Cellix can't tell which saved turns are this worktree's, so it undoes none; use git";
 
+/// What came of a checkpoint.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Saved {
+    Yes(Turn),
+    /// Its commit is made, of the tree as it was asked for, and git was ended as it named it:
+    /// whether it did isn't known. An undo asks again, and goes by nothing else.
+    Unsure(Turn),
+    No,
+}
+
 /// Records the tree. Nothing is added when it hasn't changed since the last checkpoint here.
 pub fn checkpoint(root: &Path, label: &str) -> Option<Turn> {
+    match checkpoint_told(root, label, |_| ()) {
+        Saved::Yes(turn) => Some(turn),
+        Saved::Unsure(_) | Saved::No => None,
+    }
+}
+
+/// The same, telling `naming` the checkpoint each time git is about to name it. One given up
+/// after that, unheard, may be there; one given up before it isn't.
+pub fn checkpoint_told(root: &Path, label: &str, naming: impl FnMut(&Turn)) -> Saved {
+    taken(root, label, naming).unwrap_or(Saved::No)
+}
+
+fn taken(root: &Path, label: &str, mut naming: impl FnMut(&Turn)) -> Option<Saved> {
     let tree = snapshot_tree(root)?;
     let refs = Here::new(root).and_then(|here| here.refs);
     let last = (refs.as_deref()).and_then(|refs| turns_in(root, refs).pop());
     if let Some(turn) = last.as_ref().filter(|turn| holds(root, turn, &tree)) {
-        return Some(turn.clone());
+        return Some(Saved::Yes(turn.clone()));
     }
     let refs = refs.unwrap_or_else(|| format!("{PLACES}{NOWHERE}/"));
     let latest = last.or_else(|| turns_in(root, &refs).pop());
     let commit = commit_of(root, &tree, label)?;
-    let number = claim(root, &refs, &commit, latest.map_or(1, |t| t.number + 1))?;
-    Some(Turn {
+    let first = latest.map_or(1, |t| t.number + 1);
+    let mut turn = Turn {
         commit,
-        number,
+        number: first,
         label: label.to_string(),
-    })
+    };
+    for number in first..first + TRIES {
+        turn.number = number;
+        naming(&turn);
+        match named(root, &refs, &turn) {
+            Some(true) => return Some(Saved::Yes(turn)),
+            // Another's: the next number, unless nobody waits for it any more.
+            Some(false) if !stopped() => {}
+            Some(false) => return None,
+            None => return Some(Saved::Unsure(turn)),
+        }
+    }
+    None
 }
 
 /// Whether a checkpoint is of this very tree.
@@ -391,14 +426,35 @@ pub fn keep(root: &Path, start: &str, commit: &str) -> Result<(), String> {
     kept.ok_or_else(|| "Could not save the current state".into())
 }
 
-/// Gives `commit` the first checkpoint number from `first` that no other in `refs` has. A ref is
-/// made only where none is yet, so two checkpoints taken at once, as two agents prompting
-/// together, each get a number, and neither replaces the other.
+/// Gives `commit` the first checkpoint number from `first` that no other in `refs` has.
 fn claim(root: &Path, refs: &str, commit: &str, first: u64) -> Option<u64> {
     (first..first + TRIES).find(|number| {
-        let name = format!("{refs}{number:010}");
-        git(root, &["update-ref", &name, commit, ""]).is_some()
+        let turn = Turn {
+            commit: commit.to_string(),
+            number: *number,
+            label: String::new(),
+        };
+        named(root, refs, &turn) == Some(true)
     })
+}
+
+/// How long the look at whether a checkpoint was named may take.
+const NAMED_MOST: Duration = Duration::from_secs(1);
+
+/// Names a checkpoint by its number, where no other in `refs` has it: a ref is made only where
+/// none is yet, so two checkpoints taken at once, as two agents prompting together, each get a
+/// number, and neither replaces the other. Whether it's named now, or None where git can't say.
+///
+/// A git that failed or was ended may have named it all the same: a repository's own hook can
+/// fail or hang once the ref is there (codex-review on #397). So then it's looked at.
+fn named(root: &Path, refs: &str, turn: &Turn) -> Option<bool> {
+    let name = format!("{refs}{:010}", turn.number);
+    if git(root, &["update-ref", &name, &turn.commit, ""]).is_some() {
+        return Some(true);
+    }
+    let args = ["for-each-ref", "--format=%(objectname)", &name];
+    let said = Stop::aside(|| git_within(root, &args, &[], Some(NAMED_MOST)))?;
+    Some(text_of(said).trim() == turn.commit)
 }
 
 /// Files that differ between a checkpoint and the tree now.
@@ -856,6 +912,53 @@ pub fn undo_turn(root: &Path, before: &str, after: Option<&str>) -> Result<TurnU
 mod tests {
     use super::*;
     use crate::git::tests::repo;
+
+    /// A repository's own hook that hangs once git has named the checkpoint: given up then, the
+    /// checkpoint is there, and is said to be, as it's of the tree before the prompt. A hook
+    /// that only fails there doesn't have a second one made (codex-review on #397).
+    #[cfg(unix)]
+    #[test]
+    fn a_checkpoint_named_before_its_git_was_ended_is_found() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = repo();
+        let root = dir.path().canonicalize().unwrap();
+        let hung = root.join(".git/hung");
+        let hook = root.join(".git/hooks/reference-transaction");
+        fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        let write = |then: &str| {
+            let script =
+                format!("#!/bin/sh\ncat > /dev/null\n[ \"$1\" = committed ] || exit 0\n{then}\n");
+            fs::write(&hook, script).unwrap();
+            fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        write(&format!("echo > '{}'; sleep 60", hung.display()));
+        fs::write(root.join("new.txt"), "new\n").unwrap();
+        let stop = Stop::default();
+        let (told, naming) = std::sync::mpsc::channel();
+        let work = {
+            let (stop, root) = (stop.clone(), root.clone());
+            std::thread::spawn(move || {
+                stop.over(|| {
+                    checkpoint_told(&root, "Hung", |turn| told.send(turn.clone()).unwrap())
+                })
+            })
+        };
+        let began = std::time::Instant::now();
+        while !hung.exists() {
+            assert!(began.elapsed() < Duration::from_secs(30), "never hung");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        stop.stop();
+        let Saved::Yes(turn) = work.join().unwrap() else {
+            panic!("it's there, and wasn't found");
+        };
+        assert_eq!(naming.try_iter().collect::<Vec<_>>(), [turn.clone()]);
+        assert_eq!(turns(&root), [turn]);
+        write("exit 1");
+        fs::write(root.join("new.txt"), "newer\n").unwrap();
+        assert!(checkpoint(&root, "Failed after").is_some());
+        assert_eq!(turns(&root).len(), 2);
+    }
 
     /// A checkpoint given up ends its git and the filter that hung it, leaves no lock for the
     /// next to wait on and makes no checkpoint, and the one after it is taken as ever (#397).

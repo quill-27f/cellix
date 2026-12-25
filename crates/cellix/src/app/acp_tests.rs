@@ -186,6 +186,9 @@ fn an_acp_agent_added_by_its_command_line_opens_as_a_conversation_tab_and_stream
     assert!(text.contains("PLAN"), "{text}");
     assert!(text.contains("✓ Read the notes"), "{text}");
     // The turn is logged under the agent's name with its checkpoint, as a hook logs one.
+    until(&mut app, "the turn in the log", |_| {
+        task_log(dir.path()).ends_with('\n')
+    });
     let log = task_log(dir.path());
     assert!(log.contains("\"agent\":\"Fake ACP\""), "{log}");
     assert!(log.contains("What do the notes say?"), "{log}");
@@ -1109,7 +1112,8 @@ fn a_prompt_isnt_held_for_ever_by_a_checkpoint_that_hangs() {
     // And the next turn has its own again.
     send(&mut app, "And now?");
     until(&mut app, "the next in the log", |_| {
-        task_log(dir.path()).contains("And now?")
+        let log = task_log(dir.path());
+        log.contains("And now?") && log.ends_with('\n')
     });
     assert!(task_log(dir.path()).contains("\"commit\":\""));
 }
@@ -1184,8 +1188,55 @@ fn esc_takes_back_a_prompt_that_waits_for_its_checkpoint() {
         // Sent again, it's one message, and has its checkpoint.
         key(&mut app, Key::Enter);
         until_shown(&mut app, "Done.");
+        until(&mut app, "it in the log", |_| {
+            task_log(dir.path()).ends_with('\n')
+        });
         assert!(task_log(dir.path()).contains("\"commit\":\""));
     }
+}
+
+/// A log that can't be written, as on a disk that stops answering, holds no prompt: not one
+/// whose checkpoint is saved, nor one given up; and one taken back meanwhile never reaches the
+/// agent, nor the log. Those that went are logged once the disk is back, in order.
+#[test]
+#[cfg(unix)]
+fn a_log_that_hangs_holds_no_prompt() {
+    let (dir, mut app) = project();
+    app.handle(Event::Resize(200, 60));
+    let index = start(&mut app);
+    let (back, gone) = std::sync::mpsc::channel::<()>();
+    app.prompt_log.then(move || {
+        let _ = gone.recv_timeout(Duration::from_secs(60));
+    });
+    let turns = |app: &App| screen(app).text().matches("Done.").count();
+    send(&mut app, "the first");
+    until(&mut app, "the first's end", |app| turns(app) == 1);
+    hang_checkpoints(dir.path());
+    let hung = dir.path().join(".git/hung");
+    send(&mut app, "never mind");
+    until(&mut app, "git at the filter", |_| hung.exists());
+    key(&mut app, Key::Esc);
+    settle(&mut app);
+    let tab = app.dock.sessions[index].acp.as_mut().unwrap();
+    assert_eq!(tab.input.text(), "never mind");
+    tab.input.clear();
+    assert_eq!(turns(&app), 1);
+    fs::remove_file(&hung).unwrap();
+    send(&mut app, "the last");
+    until(&mut app, "git at the filter", |_| hung.exists());
+    let tab = app.dock.sessions[index].acp.as_mut().unwrap();
+    let long_ago = Instant::now().checked_sub(Duration::from_secs(21));
+    tab.acp.hold.as_mut().unwrap().since = long_ago.unwrap();
+    until(&mut app, "the last's end", |app| turns(app) == 2);
+    assert_eq!(task_log(dir.path()), "");
+    back.send(()).unwrap();
+    until(&mut app, "both in the log", |_| {
+        task_log(dir.path()).lines().count() == 2
+    });
+    let log = task_log(dir.path());
+    let lines: Vec<&str> = log.lines().collect();
+    assert!(lines[0].contains("the first") && lines[0].contains("\"commit\":\""));
+    assert!(lines[1].contains("the last") && !lines[1].contains("\"commit\":\""));
 }
 
 /// Taken back before the editor has even looked at it, it's taken back all the same.

@@ -61,19 +61,17 @@ fn signal_group(group: u32, signal: libc::c_int) {
 
 /// How long a git told to end has to clear away its lock before it's ended outright.
 const STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
+/// How long the pipes of a git that was ended are still waited for: what it started and that
+/// left its group can hold them open for ever.
+const PIPES_GRACE: std::time::Duration = std::time::Duration::from_millis(500);
+/// How often a git at work is looked at, for whether it's to be ended.
+const LOOK: std::time::Duration = std::time::Duration::from_millis(10);
 
 /// Ends, from another thread, the git that work done `over` it runs, with whatever that git
 /// started, and lets the work start no more: for a checkpoint nobody waits for any longer
 /// (#397). Only that work's own git is ever signalled, and only while it's unreaped.
 #[derive(Clone, Debug, Default)]
-pub struct Stop(std::sync::Arc<Stopping>);
-
-#[derive(Debug, Default)]
-struct Stopping {
-    stopped: std::sync::atomic::AtomicBool,
-    /// The group of the git that runs now, 0 for none. Changed only under `running`'s lock.
-    group: std::sync::atomic::AtomicU32,
-}
+pub struct Stop(std::sync::Arc<std::sync::atomic::AtomicBool>);
 
 thread_local! {
     /// What can stop the work this thread is doing.
@@ -89,29 +87,24 @@ impl Stop {
         done
     }
 
-    /// Asks the git the work runs to end, which clears away its lock as it goes; the thread
-    /// that waits for it ends it outright if it hasn't in `STOP_GRACE`.
+    /// Has the work stop. Only says so, and waits for nothing: a window calls this, and the lock
+    /// a git is started and signalled under can be held by one that's stuck starting
+    /// (codex-review). The thread that does the work ends its git (`supervise`).
     pub fn stop(&self) {
-        // Held, so a git is either started before this and signalled, or never started.
-        let running = running();
-        self.0
-            .stopped
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-        let group = self.0.group.load(std::sync::atomic::Ordering::SeqCst);
-        if running.contains(&group) {
-            #[cfg(unix)]
-            signal_group(group, libc::SIGTERM);
-        }
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     pub fn stopped(&self) -> bool {
-        self.0.stopped.load(std::sync::atomic::Ordering::SeqCst)
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    fn runs(&self, group: u32) {
-        self.0
-            .group
-            .store(group, std::sync::atomic::Ordering::SeqCst);
+    /// Does `work` on this thread as though it weren't under a `Stop`: for the one look at what
+    /// a git that was ended had already done. That look has a limit of its own.
+    pub(crate) fn aside<T>(work: impl FnOnce() -> T) -> T {
+        let before = UNDER.take();
+        let done = work();
+        UNDER.set(before);
+        done
     }
 }
 
@@ -120,30 +113,32 @@ pub(crate) fn stopped() -> bool {
     UNDER.with_borrow(|under| under.as_ref().is_some_and(Stop::stopped))
 }
 
-/// Whether this process's own child `pid` has ended, leaving it to be reaped.
-fn gone_unreaped(pid: u32) -> bool {
-    #[cfg(unix)]
-    {
-        // SAFETY: a zeroed siginfo_t is valid for waitid to fill.
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        // SAFETY: looks at this process's own child, leaving it to be reaped.
-        let looked = unsafe {
-            libc::waitid(
-                libc::P_PID,
-                pid as libc::id_t,
-                &mut info,
-                libc::WEXITED | libc::WNOWAIT | libc::WNOHANG,
-            )
-        };
+/// Whether this process's own `child` has ended, leaving it to be reaped. One that can't be
+/// asked about counts as ended: reaping it says what's known.
+#[cfg(unix)]
+fn gone_unreaped(child: &mut std::process::Child) -> bool {
+    // SAFETY: a zeroed siginfo_t is valid for waitid to fill.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    // SAFETY: looks at this process's own child, leaving it to be reaped.
+    let looked = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            child.id() as libc::id_t,
+            &mut info,
+            libc::WEXITED | libc::WNOWAIT | libc::WNOHANG,
+        )
+    };
+    if looked == 0 {
         // Nothing is filled in while it runs.
-        looked == 0 && info.si_signo == libc::SIGCHLD
+        return info.si_signo == libc::SIGCHLD;
     }
-    // Nothing asked it to end there, so it's ended at once.
-    #[cfg(not(unix))]
-    {
-        let _ = pid;
-        true
-    }
+    std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
+}
+
+/// There a child's number is its handle's, which `child` keeps, so asking takes nothing away.
+#[cfg(not(unix))]
+fn gone_unreaped(child: &mut std::process::Child) -> bool {
+    !matches!(child.try_wait(), Ok(None))
 }
 
 pub(crate) fn git(root: &Path, args: &[&str]) -> Option<String> {
@@ -292,143 +287,124 @@ pub(crate) fn said_by(
         }
         let child = command.spawn().ok()?;
         running.push(child.id());
-        if let Some(under) = &under {
-            under.runs(child.id());
-        }
         child
     };
-    let group = child.id();
+    let (piped, pipes) = std::sync::mpsc::channel();
+    let feeding = input.zip(child.stdin.take());
+    let fed = feeding.is_none().then_some(true);
     // What it didn't take in counts, whatever its status: a checkpoint short of some of the
     // names it was given would have Undo take those files for the turn's own (codex-review).
-    let feeding = input
-        .zip(child.stdin.take())
-        .map(|(input, mut stdin)| std::thread::spawn(move || stdin.write_all(&input).is_ok()));
+    if let Some((input, mut stdin)) = feeding {
+        let piped = piped.clone();
+        std::thread::spawn(move || {
+            let whole = stdin.write_all(&input).is_ok();
+            // Closed before it's said, as a git that reads to the end waits for that.
+            drop(stdin);
+            let _ = piped.send(Piped::Fed(whole));
+        });
+    }
     let stdout = child.stdout.take();
-    let read = move || {
+    std::thread::spawn(move || {
         let mut out = Vec::new();
         let whole = stdout.is_none_or(|mut stdout| stdout.read_to_end(&mut out).is_ok());
-        whole.then_some(out)
-    };
-    let (out, status) = if most.is_none() && under.is_none() {
-        let out = read();
-        (out, reap(&mut child, group, None, None))
-    } else {
-        let reading = std::thread::spawn(read);
-        let status = reap(&mut child, group, most, under.as_ref());
-        // Ended early, it's left unread: something it started and that left its group may
-        // still hold its output open.
-        let whole = status.is_some_and(|status| status.success());
-        (
-            whole.then(|| reading.join().ok()).flatten().flatten(),
-            status,
-        )
-    };
-    let out = out?;
-    status.filter(std::process::ExitStatus::success)?;
-    let fed = feeding.is_none_or(|feeding| feeding.join().unwrap_or(false));
-    fed.then_some(out)
+        let _ = piped.send(Piped::Read(whole.then_some(out)));
+    });
+    supervise(&mut child, &pipes, fed, most, under.as_ref())
 }
 
-/// Waits for the git `child`, whose group is `group`, to end, for at most `most` if given:
-/// then it and what it started are ended, and it gives no status. Told to stop by `under`, it
-/// has `STOP_GRACE` to end, and what it started ends with it; done by then all the same, its
-/// status counts. It's reaped only under the
+/// What the thread at one of a git's pipes says as it's done.
+enum Piped {
+    /// Whether all it was given to read was taken.
+    Fed(bool),
+    /// All it printed, or none where that couldn't be read whole.
+    Read(Option<Vec<u8>>),
+}
+
+/// Waits for the git `child`, which leads a group of its own, and for its pipes, and gives what
+/// it printed where all of it went well.
+///
+/// After `most`, if given, it's ended with what it started, and gives nothing. Told to stop, by
+/// `under` or as the helpers end, it's asked to end first, so it takes its lock with it, then
+/// ended with what it started; done well by then all the same, what it printed counts.
+///
+/// It's reaped only once its pipes are done with, and until then it's on the list `end_helpers`
+/// signals: a git that ends well can leave a child of its group holding them, and with git
+/// reaped nothing could reach that child any more (codex-review). It's reaped only under the
 /// lock `end_helpers` signals under, and leaves the list in the same hold: until it's reaped
 /// its number, and its group's, can't be another's, and once it is, nothing signals them. It
 /// was reaped first and taken off after, and helpers ended between signalled a number that
 /// might have been another program's by then (#187; as `hold/host.rs` keeps its program).
-fn reap(
+fn supervise(
     child: &mut std::process::Child,
-    group: u32,
+    pipes: &std::sync::mpsc::Receiver<Piped>,
+    mut fed: Option<bool>,
     most: Option<std::time::Duration>,
     under: Option<&Stop>,
-) -> Option<std::process::ExitStatus> {
-    let deadline = most.map(|most| std::time::Instant::now() + most);
-    let mut told = true;
+) -> Option<Vec<u8>> {
+    use std::sync::mpsc::RecvTimeoutError;
+    use std::time::{Duration, Instant};
+    let group = child.id();
+    let deadline = most.map(|most| Instant::now() + most);
+    let mut read: Option<Option<Vec<u8>>> = None;
+    let mut asked: Option<Instant> = None;
+    let mut swept: Option<Instant> = None;
     let mut late = false;
-    let mut asked: Option<std::time::Instant> = None;
-    let mut swept = false;
+    let mut rest = Duration::from_millis(1);
     loop {
-        // One that can be stopped is looked at every few milliseconds instead.
-        if told && !late && under.is_none() {
-            // Told it has ended, or when to look again, without reaping it.
-            match ended_unreaped(child.id(), deadline) {
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(_) => told = false,
-                Ok(()) => {}
-            }
-        }
+        let gone = gone_unreaped(child);
+        let whole = read.is_some() && fed.is_some();
+        let stopping =
+            ENDED.load(std::sync::atomic::Ordering::SeqCst) || under.is_some_and(Stop::stopped);
         {
             let mut running = running();
-            if !swept && under.is_some_and(Stop::stopped) {
-                let at = *asked.get_or_insert_with(std::time::Instant::now);
-                // Before it's reaped, while its group's number is surely still its own.
-                if at.elapsed() >= STOP_GRACE || gone_unreaped(child.id()) {
+            if swept.is_none() {
+                let over = deadline.is_some_and(|deadline| Instant::now() >= deadline);
+                let sweep = if over && !(gone && whole) {
+                    late = true;
+                    true
+                } else if stopping {
+                    let at = *asked.get_or_insert_with(|| {
+                        #[cfg(unix)]
+                        signal_group(group, libc::SIGTERM);
+                        Instant::now()
+                    });
+                    // Nothing asks it to end elsewhere, so there it's ended at once.
+                    cfg!(not(unix)) || gone || at.elapsed() >= STOP_GRACE
+                } else {
+                    false
+                };
+                if sweep {
                     end_group(group);
                     let _ = child.kill();
-                    swept = true;
+                    swept = Some(Instant::now());
                 }
             }
-            // Ended since that look, it's reaped at the next, once what it started is ended.
-            let sweep_first = asked.is_some() && !swept;
-            let looked = if sweep_first {
-                Ok(None)
-            } else {
-                child.try_wait()
-            };
-            match looked {
-                Ok(None) => {}
-                ended => {
-                    after_reap();
-                    running.retain(|running| *running != group);
-                    if let Some(under) = under {
-                        under.runs(0);
-                    }
-                    return ended.ok().flatten().filter(|_| !late);
-                }
-            }
-            if !late && deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
-                // Too long: it and what it started end, unread; it's reaped as it goes.
-                end_group(group);
-                let _ = child.kill();
-                late = true;
-                continue;
+            if gone && (whole || swept.is_some_and(|at| at.elapsed() >= PIPES_GRACE)) {
+                let ended = child.try_wait();
+                after_reap();
+                running.retain(|running| *running != group);
+                let well = matches!(ended, Ok(Some(status)) if status.success());
+                let whole = well && !late && fed == Some(true);
+                return read.flatten().filter(|_| whole);
             }
         }
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        if whole {
+            // Its pipes are closed, so it ends any moment, as a rule.
+            std::thread::sleep(rest);
+            rest = (rest * 2).min(LOOK);
+            continue;
+        }
+        match pipes.recv_timeout(LOOK) {
+            Ok(Piped::Fed(whole)) => fed = Some(whole),
+            Ok(Piped::Read(out)) => read = Some(out),
+            Err(RecvTimeoutError::Timeout) => {}
+            // A thread at a pipe is gone without a word: nothing it had is trusted.
+            Err(RecvTimeoutError::Disconnected) => {
+                read.get_or_insert(None);
+                fed.get_or_insert(false);
+            }
+        }
     }
-}
-
-/// Waits for this process's own child `pid` to end, leaving it to be reaped; until
-/// `deadline`, if given, when it says nothing has ended yet only by returning. Where that
-/// can't be waited for without reaping, it returns at once, and is asked again in a moment.
-#[cfg(unix)]
-fn ended_unreaped(pid: u32, deadline: Option<std::time::Instant>) -> std::io::Result<()> {
-    if deadline.is_some() {
-        // A wait that can't be cut short: the caller looks every few milliseconds instead.
-        return Ok(());
-    }
-    // SAFETY: a zeroed siginfo_t is valid for waitid to fill.
-    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-    // SAFETY: waits on this process's own child, leaving it to be reaped.
-    let waited = unsafe {
-        libc::waitid(
-            libc::P_PID,
-            pid as libc::id_t,
-            &mut info,
-            libc::WEXITED | libc::WNOWAIT,
-        )
-    };
-    if waited == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
-    }
-}
-
-#[cfg(not(unix))]
-fn ended_unreaped(_pid: u32, _deadline: Option<std::time::Instant>) -> std::io::Result<()> {
-    Ok(())
 }
 
 /// What git says of one file: X, Y, its name, and for a rename or a copy the one it had.
@@ -1345,6 +1321,108 @@ pub(crate) mod tests {
         assert_eq!(said("cat > /dev/null; echo done").unwrap(), b"done\n");
         let whole = said("cat").unwrap();
         assert!(whole == names, "{} of {} bytes", whole.len(), names.len());
+    }
+
+    /// Waits for a file a stand-in writes, and gives what's in it.
+    #[cfg(unix)]
+    fn written(at: &Path) -> String {
+        let began = std::time::Instant::now();
+        loop {
+            let said = fs::read_to_string(at).unwrap_or_default();
+            if said.ends_with('\n') {
+                return said.trim().to_string();
+            }
+            assert!(began.elapsed().as_secs() < 30, "{at:?} never came");
+            std::thread::sleep(LOOK);
+        }
+    }
+
+    /// Whether a process still runs: one that has ended may wait to be reaped.
+    #[cfg(unix)]
+    fn runs(pid: &str) -> bool {
+        let said = Command::new("ps").args(["-o", "stat=", "-p", pid]).output();
+        let said = text_of(said.unwrap().stdout);
+        !said.trim().is_empty() && !said.trim().starts_with('Z')
+    }
+
+    #[cfg(unix)]
+    fn ends(pid: &str) {
+        let began = std::time::Instant::now();
+        while runs(pid) {
+            assert!(began.elapsed().as_secs() < 10, "{pid} runs on");
+            std::thread::sleep(LOOK);
+        }
+    }
+
+    /// Runs `script` as a git on a thread of its own, where the `Stop` can end it.
+    #[cfg(unix)]
+    fn at_work(script: String) -> (Stop, std::sync::mpsc::Receiver<Option<Vec<u8>>>) {
+        let stop = Stop::default();
+        let (done, answer) = std::sync::mpsc::channel();
+        let under = stop.clone();
+        std::thread::spawn(move || {
+            let mut command = Command::new("/bin/sh");
+            command.args(["-c", &script]);
+            let _ = done.send(under.over(|| said_by(command, None, None)));
+        });
+        (stop, answer)
+    }
+
+    /// Stopping is said at once, though the lock gits are started and signalled under is held,
+    /// as by one stuck starting: a window says it, and would hang with it (codex-review on #397).
+    /// The work's git ends as soon as that lock is free.
+    #[cfg(unix)]
+    #[test]
+    fn stopping_waits_for_no_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join("pid");
+        let (stop, answer) = at_work(format!("echo $$ > {}; sleep 60", at.display()));
+        let pid = written(&at);
+        let held = running();
+        let (said, heard) = std::sync::mpsc::channel();
+        let asking = stop.clone();
+        std::thread::spawn(move || {
+            asking.stop();
+            let _ = said.send(());
+        });
+        let at_once = heard.recv_timeout(std::time::Duration::from_secs(5));
+        let still = answer.try_recv();
+        drop(held);
+        assert!(at_once.is_ok(), "it waited for the lock");
+        assert!(still.is_err(), "reaped without the lock");
+        let ended = answer.recv_timeout(std::time::Duration::from_secs(10));
+        assert_eq!(ended.expect("it never ended"), None);
+        ends(&pid);
+    }
+
+    /// A git that ends well and leaves a child of its group holding its output is waited for,
+    /// and can still be ended with that child, one that won't be asked: reaped first, its
+    /// group was out of reach and the wait had no end (codex-review on #397).
+    #[cfg(unix)]
+    #[test]
+    fn a_child_left_holding_gits_output_is_ended_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join("pid");
+        let script = format!(
+            "/bin/sh -c 'trap \"\" TERM; echo $$ > {}; while :; do sleep 1; done' & exit 0",
+            at.display()
+        );
+        let (stop, answer) = at_work(script.clone());
+        let pid = written(&at);
+        let waits = answer.recv_timeout(std::time::Duration::from_millis(300));
+        assert!(waits.is_err(), "its output isn't whole yet");
+        stop.stop();
+        answer
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the wait has no end");
+        ends(&pid);
+        // The same past a time limit, which gives nothing.
+        fs::remove_file(&at).unwrap();
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", &script]);
+        let most = std::time::Duration::from_secs(5);
+        assert_eq!(said_by(command, Some(most), None), None);
+        ends(&written(&at));
     }
 
     pub(crate) fn repo() -> tempfile::TempDir {

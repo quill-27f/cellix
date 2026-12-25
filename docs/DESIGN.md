@@ -3966,6 +3966,10 @@ Without It beside Stop, and after 20 s the prompt goes without it by itself. The
 is then ended, with what it started (`cellix_review::Stop`), and a late one never made: it would
 hold the agent's first changes as if they had been there before. The conversation says once that
 the turn has no checkpoint, so it can't be undone, and the Task page and Undo Turn say the same.
+One whose git was ended as it named it is looked for; not found out about either, it's said to be
+unconfirmed, and logged, as its tree is from before the prompt and Undo goes by none it can't
+find. The tab alone decides that a prompt goes, as it sends it, and the log is written after, in
+order, on a thread of its own (`InOrder`): no disk stands between the decision and the sending.
 Esc or Stop while the prompt is held takes it back unsent: its words are in the box again, then
 those of the messages that waited behind it, in order, then what was being written.
 

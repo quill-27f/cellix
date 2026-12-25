@@ -10304,8 +10304,10 @@ argument". An attach that was taken by a server that then went was said to have 
 - A prompt to an ACP agent waits for its turn's checkpoint, and had no limit: with a git that hung it was never sent, the tab said "Working", and Stop waited in the same queue, so only closing the tab got out.
 - The line says what it waits for, offers Send Without It after 3 s, and after 20 s the prompt goes by itself. Stop keeps its place as the other button comes, so a press meant for it can't send.
 - The checkpoint's git is asked to end first, so it takes its lock with it, and is killed a second later if it hasn't. One that can't be killed, stuck in a dead disk, isn't waited for more than 2 s.
-- One saved in the very moment it was given up counts: it was taken before the agent had begun.
-- The prompt is logged before it goes, as before, but after it where the checkpoint was given up: the log is on the same disk.
+- One saved in the very moment it was given up counts: it was taken before the agent had begun. One git was ended over while naming it is looked for, and where that can't be found out it's said to be unconfirmed (codex-review).
+- The tab alone decides that a prompt goes, as it sends it. The checkpoint's thread had, and then logged it: with a log that hung, Esc was queued behind the prompt and both went later (codex-review). The log is written after the prompt has gone, in order.
+- Giving up waits for no lock: it took the one gits are started under, which one stuck starting holds (codex-review).
+- A git is reaped only once its pipes are read, so a child it left holding them can still be ended; and one that leaves part of what it was given unread has failed, whatever it says: files would have been left out of the checkpoint, and Undo could have removed them (codex-review).
 - A checkpoint's git runs in a group of its own now, as the editor's other gits do, so a server that stops ends it too.
 - A turn without a checkpoint in a git project was said to be in a folder that isn't in git.
 - Unverified: a disk that hangs; Windows, where a git given up is ended by itself, not with what it started.

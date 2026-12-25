@@ -2494,6 +2494,8 @@ pub struct App {
     pub view: View,
     /// The other windows' views, parked while this one is in `view`, and which acted last.
     views: view::Views,
+    /// Logs the prompts ACP agents were sent, in order.
+    prompt_log: acp_tab::InOrder,
     /// A question about the workspace (Save or Don't Save, Stop or Keep Running, Delete…),
     /// over every window: any of them answers it, and the first answer closes it everywhere.
     asking: Option<Confirm>,
@@ -3106,6 +3108,7 @@ impl App {
             editors: Vec::new(),
             panes: vec![0],
             views: view::Views::default(),
+            prompt_log: acp_tab::InOrder::new(),
             asking: None,
             raised: None,
             question_seen: RefCell::new(Vec::new()),

@@ -24990,5 +24990,33 @@
     "title": "A git that leaves names unread has failed, whatever it says (#397)",
     "test": "a_git_that_leaves_names_unread_has_failed_whatever_it_says",
     "passes": false
+  },
+  {
+    "id": "stopping-waits-for-no-lock",
+    "milestone": 17,
+    "title": "Giving up a checkpoint waits for no lock (#397)",
+    "test": "stopping_waits_for_no_lock",
+    "passes": false
+  },
+  {
+    "id": "gits-child-ended-with-it",
+    "milestone": 17,
+    "title": "A child left holding git's output is ended with it (#397)",
+    "test": "a_child_left_holding_gits_output_is_ended_with_it",
+    "passes": false
+  },
+  {
+    "id": "named-checkpoint-found",
+    "milestone": 17,
+    "title": "A checkpoint named before its git was ended is found (#397)",
+    "test": "a_checkpoint_named_before_its_git_was_ended_is_found",
+    "passes": false
+  },
+  {
+    "id": "hung-log-holds-no-prompt",
+    "milestone": 17,
+    "title": "A log that hangs holds no prompt (#397)",
+    "test": "a_log_that_hangs_holds_no_prompt",
+    "passes": false
   }
 ]

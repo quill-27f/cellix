@@ -193,11 +193,22 @@ impl App {
                 acp::News::TurnStarted(text) => {
                     tab.asked = Some(text.clone());
                     tab.ended = None;
-                    let (done, ticket, hold) = acp::Hold::new();
+                    let event = cellix_review::tasks::Event::Prompt {
+                        at: cellix_review::tasks::now(),
+                        session: id.clone(),
+                        agent: agent.clone(),
+                        text: cellix_review::tasks::clip_prompt(&text),
+                        commit: None,
+                        threads: 0,
+                    };
+                    let (log, folder) = (self.prompt_log.clone(), root.clone());
+                    let (tell, git, hold) = acp::Hold::new(Box::new(move |threads, turn| {
+                        log.then(move || log_prompt(&folder, event, threads, turn));
+                    }));
                     tab.acp.hold = Some(hold);
-                    let (root, id, agent) = (root.clone(), id.clone(), agent.clone());
+                    let root = root.clone();
                     std::thread::spawn(move || {
-                        checkpoint_turn(&root, (&id, &agent), &text, &ticket, done);
+                        git.over(|| checkpoint_turn(&root, &text, &tell));
                     });
                 }
                 acp::News::TurnEnded(reason) => tab.ended = Some(reason),
@@ -2541,47 +2552,87 @@ fn same_file(a: &Path, b: &Path) -> bool {
     a == b || matches!((dunce::canonicalize(a), dunce::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
 }
 
-/// Takes the checkpoint a turn begins at and logs its prompt, as an agent's prompt hook does,
-/// so Review puts what the turn changes down to this agent. The prompt goes as `done` drops.
-fn checkpoint_turn(
-    root: &Path,
-    (session, agent): (&str, &str),
-    text: &str,
-    ticket: &acp::Ticket,
-    done: crate::wake::Sender<()>,
-) {
-    use cellix_review::{tasks, threads};
+/// Takes the checkpoint a turn begins at, telling the tab how it goes. The tab decides when the
+/// prompt goes, so nothing here holds it: a thread stuck on a disk is just not heard of again.
+fn checkpoint_turn(root: &Path, text: &str, tell: &crate::wake::Sender<acp::Told>) {
     let line = text.lines().next().unwrap_or("Prompt").trim();
     let mut label: String = line.chars().take(60).collect();
     if line.chars().count() > 60 {
         label.push('…');
     }
-    let at = tasks::now();
-    let folder = root.to_path_buf();
-    let turn = ticket.take(move || cellix_review::checkpoint(&folder, &label));
-    // Taken back while it waited: nothing was asked.
-    if !ticket.goes(turn.is_some()) {
-        return;
+    let _ = tell.send(acp::Told::Threads(newest_thread(root)));
+    let saved = cellix_review::checkpoint_told(root, &label, |turn| {
+        let _ = tell.send(acp::Told::Naming(turn.clone()));
+    });
+    let _ = tell.send(acp::Told::Done(saved));
+}
+
+/// The newest comment's number, 0 for none.
+fn newest_thread(root: &Path) -> u32 {
+    use cellix_review::threads;
+    threads::load(root).map_or(0, |all| threads::next_id(&all) - 1)
+}
+
+/// Logs a prompt that went, with its checkpoint, as an agent's prompt hook does, so Review puts
+/// what the turn changes down to this agent.
+fn log_prompt(
+    root: &Path,
+    mut event: cellix_review::tasks::Event,
+    newest: Option<u32>,
+    turn: Option<cellix_review::Turn>,
+) {
+    if let cellix_review::tasks::Event::Prompt { threads, .. } = &mut event {
+        *threads = newest.unwrap_or_else(|| newest_thread(root));
     }
-    // Logged before it goes, but where the checkpoint was given up: the disk that hung it
-    // would hang the log too, and the prompt with it.
-    let mut done = Some(done);
-    if ticket.given_up() {
-        done = None;
+    cellix_review::tasks::log_prompt(root, event, turn.as_ref());
+}
+
+/// Does what waits for the disk one after another, on a thread of its own, so nothing that
+/// draws or sends waits for a disk that doesn't answer.
+#[derive(Clone)]
+pub(super) struct InOrder(std::sync::Arc<Queue>);
+
+type Job = Box<dyn FnOnce() + Send>;
+
+struct Queue {
+    jobs: std::sync::Mutex<Option<std::sync::mpsc::Sender<Job>>>,
+    /// Closed once all that was asked is done.
+    done: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl InOrder {
+    pub(super) fn new() -> Self {
+        let (jobs, asked) = std::sync::mpsc::channel::<Job>();
+        let (ending, done) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            let _ending = ending;
+            for job in asked {
+                job();
+            }
+        });
+        Self(std::sync::Arc::new(Queue {
+            jobs: std::sync::Mutex::new(Some(jobs)),
+            done: std::sync::Mutex::new(done),
+        }))
     }
-    let threads = threads::load(root)
-        .map(|t| threads::next_id(&t) - 1)
-        .unwrap_or(0);
-    let event = tasks::Event::Prompt {
-        at,
-        session: session.to_string(),
-        agent: agent.to_string(),
-        text: tasks::clip_prompt(text),
-        commit: None,
-        threads,
-    };
-    tasks::log_prompt(root, event, turn.as_ref());
-    drop(done);
+
+    /// Does `job` once all before it are done.
+    pub(super) fn then(&self, job: impl FnOnce() + Send + 'static) {
+        let jobs = self.0.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(jobs) = &*jobs {
+            let _ = jobs.send(Box::new(job));
+        }
+    }
+}
+
+/// What was asked is done before the last that could ask goes, as an editor that quits, but for
+/// a disk that doesn't answer: that's waited for a second.
+impl Drop for Queue {
+    fn drop(&mut self) {
+        drop((self.jobs.get_mut().unwrap_or_else(|e| e.into_inner())).take());
+        let done = self.done.get_mut().unwrap_or_else(|e| e.into_inner());
+        let _ = done.recv_timeout(std::time::Duration::from_secs(1));
+    }
 }
 
 /// What the agent is doing as news of an agent: the state and the words its hooks would give.
