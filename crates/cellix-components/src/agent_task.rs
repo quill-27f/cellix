@@ -109,6 +109,8 @@ pub struct View {
     pub hover: Cell<Option<(u16, u16)>>,
     /// Whether the project is in git: a turn with no checkpoint says which it's for want of.
     pub in_git: bool,
+    /// Whether a prompt sent from here isn't in the log yet: no turn's end is sure till it is.
+    pub log_behind: bool,
 }
 
 impl Default for View {
@@ -123,6 +125,7 @@ impl Default for View {
             contexts: HashMap::new(),
             hover: Cell::new(None),
             in_git: true,
+            log_behind: false,
         }
     }
 }
@@ -993,7 +996,7 @@ impl View {
                 buttons = pen.button(buttons, y, "Review Turn", true, theme, Hit::ReviewTurn);
                 // Undo Turn takes back this turn's own writing, whatever came after; putting
                 // the whole tree back is the step menu's Undo From Here.
-                if turn.can_undo() {
+                if turn.can_undo() && !self.log_behind {
                     buttons = pen.button(
                         buttons.saturating_sub(BUTTON_GAP),
                         y,
@@ -1006,6 +1009,9 @@ impl View {
                 let mut said = vec![clock(turn.at)];
                 if let Some(ended) = turn.ended {
                     said.push(took(ended.saturating_sub(turn.at)));
+                }
+                if turn.can_undo() && self.log_behind {
+                    said.push("no undo till the log is written".into());
                 }
                 if turn.commit.is_none() && self.in_git {
                     said.push("no undo, it has no checkpoint".into());

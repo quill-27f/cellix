@@ -25081,5 +25081,12 @@
     "title": "A whole-tree undo says first that your own changes go (#397)",
     "test": "a_whole_tree_undo_says_first_that_the_persons_changes_go",
     "passes": false
+  },
+  {
+    "id": "unlogged-prompt-holds-back-next",
+    "milestone": 17,
+    "title": "A prompt that can't be logged holds back the next (#397)",
+    "test": "a_prompt_that_cant_be_logged_holds_back_the_next",
+    "passes": false
   }
 ]

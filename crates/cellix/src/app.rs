@@ -1735,10 +1735,22 @@ impl App {
     /// Draws this window and presses the dialog's button `label` where it's drawn, as a
     /// person answers a question that loses work, which has no letter.
     pub(crate) fn press_button(&mut self, label: &str) {
+        self.press_button_under("", label);
+    }
+
+    /// The same for the question that stands, whatever button of that name is behind it.
+    pub(crate) fn answer_question(&mut self, label: &str) {
+        let title = self.asking.as_ref().expect("a question").title.clone();
+        self.press_button_under(&title, label);
+    }
+
+    /// Presses the first button `label` from the row that has `above` on.
+    fn press_button_under(&mut self, above: &str, label: &str) {
         let mut grid = Grid::new(self.view.size.0, self.view.size.1, self.background());
         self.draw(&mut grid);
         let cells = format!("[{label}]");
         let (x, y) = (0..grid.height())
+            .skip_while(|y| !grid.row_text(*y).contains(above))
             .find_map(|y| {
                 let row = grid.row_text(y);
                 let at = row.find(&cells)?;

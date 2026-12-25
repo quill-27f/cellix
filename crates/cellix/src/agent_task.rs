@@ -69,6 +69,7 @@ impl TaskPage {
         let keep = self.task().map(|t| (t.id.clone(), self.step));
         self.seen = Some(tasks::changed(&self.root));
         self.in_git = (self.root.ancestors()).any(|folder| folder.join(".git").exists());
+        self.log_behind = tasks::behind(&self.root);
         let events = tasks::load(&self.root);
         self.history = tasks::identity(&events);
         self.tasks = tasks::tasks(&events, tasks::plan_title);

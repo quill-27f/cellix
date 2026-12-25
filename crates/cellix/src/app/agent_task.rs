@@ -222,7 +222,8 @@ impl App {
                 MenuAction::Task(Act::ReviewTurn),
             ));
             items.push(
-                MenuItem::new("Undo Turn", MenuAction::Task(Act::UndoTurn)).when(turn.can_undo()),
+                MenuItem::new("Undo Turn", MenuAction::Task(Act::UndoTurn))
+                    .when(turn.can_undo() && !page.log_behind),
             );
             // The whole tree back to before it, where anything came after.
             if page.turns_after() > 0 || !page.others_after().is_empty() {
@@ -361,6 +362,10 @@ impl App {
                     });
                     return;
                 };
+                if page.log_behind {
+                    self.say("This turn can't be undone yet: the log isn't written");
+                    return;
+                }
                 if turn.end_unsaved() {
                     self.say("This turn can't be undone: where it ended wasn't saved");
                     return;
@@ -581,6 +586,10 @@ pub(super) struct TurnSpan {
 impl TurnSpan {
     /// Whether the log still says so of it. By another turn begun since, it ended elsewhere.
     fn stands(&self) -> bool {
+        // Its order, or that of one after it, isn't sure till the log is written.
+        if tasks::behind(&self.root) {
+            return false;
+        }
         let events = tasks::load(&self.root);
         // Another prompt may have a time before this one's, by another clock or one set back.
         if self.latest && tasks::identity(&events) != self.history {
@@ -1755,7 +1764,7 @@ mod tests {
                 asked.detail
             );
             fs::write(root.join("meanwhile.rs"), "mine too\n").unwrap();
-            app.press_button(if by_command { "Undo Turn" } else { "Undo" });
+            app.answer_question(if by_command { "Undo Turn" } else { "Undo" });
             let said = app.message.borrow().to_string();
             assert!(said.contains("saved a point to redo"), "{said}");
             for gone in ["by-hand.rs", "meanwhile.rs", "unpaid.rs"] {
@@ -1763,7 +1772,7 @@ mod tests {
             }
             // The point to redo has them, and is what the command goes to next.
             app.run(Command::UndoTurn);
-            app.press_button("Undo Turn");
+            app.answer_question("Undo Turn");
             for back in ["by-hand.rs", "meanwhile.rs", "unpaid.rs"] {
                 assert!(root.join(back).exists(), "{back} isn't back");
             }

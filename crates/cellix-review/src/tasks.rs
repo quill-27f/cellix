@@ -193,17 +193,39 @@ pub fn say_sent(root: &Path, mut prompt: Event, turn: Option<&Turn>) -> ToLog {
 }
 
 impl ToLog {
-    /// Writes it to the log. One that can't be written stays in this process's history.
+    /// Writes it to the log, after those sent before it that aren't there yet. One that can't be
+    /// written holds back the ones after it, and is tried again with the next: a log that had the
+    /// later one first would tell another order (codex-review on #397). Until then they stay in
+    /// this process's history.
     pub fn write(self) {
-        let found = (sent().waiting.iter().find(|sent| sent.number == self.0))
-            .map(|sent| (sent.root.clone(), sent.event.clone()));
-        // Not held while the disk is waited for: every reader takes it.
-        if let Some((root, event)) = found
-            && record(&root, &event).is_ok()
-        {
-            sent().waiting.retain(|sent| sent.number != self.0);
+        // One writer at a time, so none is written twice. No reader takes this.
+        static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+        // The other lock isn't held while the disk is waited for: every reader takes it.
+        let due: Vec<(u64, PathBuf, Event)> = {
+            let sent = sent();
+            let own = sent.waiting.iter().find(|sent| sent.number == self.0);
+            let Some(root) = own.map(|sent| sent.root.clone()) else {
+                return;
+            };
+            (sent.waiting.iter())
+                .filter(|sent| sent.root == root && sent.number <= self.0)
+                .map(|sent| (sent.number, sent.root.clone(), sent.event.clone()))
+                .collect()
+        };
+        for (number, root, event) in due {
+            if record(&root, &event).is_err() {
+                return;
+            }
+            sent().waiting.retain(|sent| sent.number != number);
         }
     }
+}
+
+/// Whether a prompt sent from here isn't in its project's log yet. Another program may have
+/// logged one sent after it by then, so where turns end isn't sure, and none is undone by itself.
+pub fn behind(root: &Path) -> bool {
+    sent().waiting.iter().any(|sent| sent.root == root)
 }
 
 /// Which prompts a history has, as one number: another one changes it, whatever its time, and
@@ -924,6 +946,78 @@ mod tests {
         record(root, &at_time(now() + 2 * hour, "4 later")).unwrap();
         record(root, &at_time(now() + 3 * hour, "5 last")).unwrap();
         assert_eq!(can_undo(&load(root)), [false, false, false, true, true]);
+    }
+
+    /// A prompt whose log can't be written holds back the one sent after it, so the log never has
+    /// them the other way round. With the clock set back between them that would agree with their
+    /// times, and each turn passed for one it could be undone as (codex-review on #397).
+    #[test]
+    fn a_prompt_that_cant_be_logged_holds_back_the_next() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let turn = |commit: &str| Turn {
+            commit: commit.into(),
+            number: 1,
+            label: String::new(),
+        };
+        let ends = |events: &[Event]| {
+            let tasks = tasks(events, |_| None);
+            let mut turns: Vec<_> = tasks.iter().flat_map(Task::turns).collect();
+            turns.sort_by_key(|turn| turn.text.clone());
+            turns.iter().map(|turn| turn.can_undo()).collect::<Vec<_>>()
+        };
+        let texts = |events: &[Event]| -> Vec<String> {
+            let text = |event: &Event| match event {
+                Event::Prompt { text, .. } => Some(text.clone()),
+                _ => None,
+            };
+            events.iter().filter_map(text).collect()
+        };
+        say_sent(root, asked("a", "a"), Some(&turn("c-a"))).write();
+        assert!(!behind(root));
+        // Something stands in the log's place, so nothing can be written.
+        let aside = root.join("aside");
+        let away = || {
+            fs::rename(file(root), &aside).unwrap();
+            fs::create_dir(file(root)).unwrap();
+        };
+        let back = || {
+            fs::remove_dir(file(root)).unwrap();
+            fs::rename(&aside, file(root)).unwrap();
+        };
+        let ahead = say_sent(root, asked("b", "b"), Some(&turn("c-b")));
+        // Sent by a clock that was an hour ahead, and has been set back.
+        for sent in &mut sent().waiting {
+            if let Event::Prompt { at, .. } = &mut sent.event
+                && sent.number == ahead.0
+            {
+                *at += 3_600_000;
+            }
+        }
+        away();
+        ahead.write();
+        let next = say_sent(root, asked("c", "c"), Some(&turn("c-c")));
+        back();
+        assert!(behind(root));
+        assert_eq!(texts(&load(root)), ["a", "b", "c"]);
+        assert_eq!(ends(&load(root)), [false, false, false]);
+        // The next one's write has the first one written before it.
+        next.write();
+        assert!(!behind(root));
+        assert_eq!(texts(&load(root)), ["a", "b", "c"]);
+        assert_eq!(ends(&load(root)), [false, false, false]);
+        // Still not to be written, neither is.
+        let (one, two) = (
+            say_sent(root, asked("d", "d"), None),
+            say_sent(root, asked("e", "e"), None),
+        );
+        away();
+        one.write();
+        two.write();
+        back();
+        assert_eq!(fs::read_to_string(file(root)).unwrap().lines().count(), 3);
+        assert_eq!(texts(&load(root)), ["a", "b", "c", "d", "e"]);
+        assert!(behind(root));
     }
 
     /// The audit trail says which agent last changed each file and which made each commit,
