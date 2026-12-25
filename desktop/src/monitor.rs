@@ -451,7 +451,7 @@ fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Ro
         at += wide + GAP;
         let response = ui.interact(
             block,
-            egui::Id::new(("monitor-area", &area.name, format!("{:?}", area.key))),
+            egui::Id::unique(("monitor-area", &area.name, format!("{:?}", area.key))),
             Sense::click(),
         );
         let response = response.on_hover_text(format!("{} · {}", area.name, area.said));
@@ -603,7 +603,7 @@ fn list(ui: &mut Ui, page: &Readings, busy: &Busy, reveal: Option<usize>) -> Opt
     for (n, line) in page.lines().iter().enumerate() {
         let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
         // By what it shows, not where: a row come to this place is another.
-        let id = egui::Id::new(("monitor-row", format!("{:?}", line.key)));
+        let id = egui::Id::unique(("monitor-row", format!("{:?}", line.key)));
         let response = ui.interact(row, id, Sense::click());
         if reveal == Some(n) {
             response.scroll_to_me(None);
@@ -667,7 +667,7 @@ fn list(ui: &mut Ui, page: &Readings, busy: &Busy, reveal: Option<usize>) -> Opt
             );
             let pressed = ui.interact(
                 button,
-                egui::Id::new(("monitor-go", format!("{go:?}"))),
+                egui::Id::unique(("monitor-go", format!("{go:?}"))),
                 Sense::click(),
             );
             if pressed.hovered() {
