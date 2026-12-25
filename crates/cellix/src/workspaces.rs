@@ -234,8 +234,6 @@ pub struct Workspaces {
     stop_shown: crate::shown::Shown<(Rect, u64)>,
     /// Stops asked about so far.
     asks: u64,
-    /// While memory is short, what the status bar's sign says under the pointer.
-    memory_sign: Option<String>,
     /// What came of the last row's answer pressed here, where it didn't answer, shown in the
     /// layer while it's up, whichever workspace answered (codex-106 on 6aaa16f3, 6 and 7).
     answer_note: Option<&'static str>,
@@ -351,7 +349,6 @@ impl Workspaces {
             stop_drawn: std::cell::Cell::default(),
             stop_shown: Default::default(),
             asks: 0,
-            memory_sign: None,
             answer_note: None,
             answer_buttons: Vec::new(),
         }
@@ -519,7 +516,6 @@ impl Workspaces {
         for workspace in &self.list {
             workspace.space.set_status_room(room);
             workspace.space.set_bar_row(own);
-            workspace.space.set_memory_sign(self.memory_sign.clone());
         }
     }
 
@@ -2894,23 +2890,9 @@ impl Workspaces {
         self.machine_read_at(busy, now);
     }
 
-    /// The machine's totals, all there is of a reading with the page shut: the sign says that
-    /// memory is short, whichever tab is up or none, and not who holds it.
-    pub(crate) fn machine_totals(&mut self, machine: &crate::machine::Machine) {
-        let free = machine.memory_free.map(crate::above::machine_page::size);
-        self.memory_sign = machine.short.then(|| match free {
-            Some(free) => format!("Memory short: {free} free"),
-            None => "Memory short".to_string(),
-        });
-        for workspace in &self.list {
-            workspace.space.set_memory_sign(self.memory_sign.clone());
-        }
-    }
-
     /// The same, for a reading that came at `now`.
     #[cfg_attr(not(test), allow(dead_code))]
     fn machine_read_at(&mut self, busy: crate::machine::Busy, now: Instant) {
-        self.machine_totals(&busy.machine);
         if !(self.layer.as_ref()).is_some_and(|layer| layer.tab == Tab::Machine) {
             return;
         }

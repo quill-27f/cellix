@@ -8,6 +8,40 @@ pub(super) use cellix_components::foot::ICON_BEARING;
 pub(super) use cellix_components::foot::cells_of;
 
 impl App {
+    /// The machine's totals, as this App's own timer read them: the sign stands while memory
+    /// is short. Says whether anything on the bar changed (#381).
+    pub(crate) fn machine_totals(&mut self, machine: &crate::machine::Machine) -> bool {
+        let short = machine.short.then_some(machine.memory_free);
+        std::mem::replace(&mut self.memory_short, short) != short
+    }
+
+    /// The made-up totals `CELLIX_SCENE_MACHINE` names, taken once.
+    #[cfg(debug_assertions)]
+    pub(super) fn scene_totals(&mut self) -> bool {
+        if std::mem::replace(&mut self.scene_totals_read, true) {
+            return false;
+        }
+        let Ok(name) = std::env::var("CELLIX_SCENE_MACHINE") else {
+            return false;
+        };
+        let last = crate::machine::scene::readings(&name).pop();
+        last.is_some_and(|busy| self.machine_totals(&busy.machine))
+    }
+
+    /// What the sign says under the pointer. Over SSH it names the machine it speaks of,
+    /// which isn't the one the window is on.
+    pub(super) fn memory_tip(&self) -> Option<String> {
+        let free = self.memory_short?.map(crate::above::machine_page::size);
+        let on = match self.view.over_ssh {
+            true => format!(" on {}", machine_name()),
+            false => String::new(),
+        };
+        Some(match free {
+            Some(free) => format!("Memory short{on}: {free} free"),
+            None => format!("Memory short{on}"),
+        })
+    }
+
     /// What the bell shows: the count, its colour while something waits, and whether the
     /// inbox shows.
     pub(super) fn bell_shown(&self) -> cellix_components::foot::Bell {
@@ -60,7 +94,7 @@ impl App {
         } else {
             self.compass_chip(0.0).map(|(from, to)| to - from)
         };
-        let sign = (framed && self.view.memory_sign.borrow().is_some())
+        let sign = (framed && self.memory_short.is_some())
             .then(|| cellix_components::foot::sign_width(self.view.measure.as_ref()));
         let ends = cellix_components::foot::Ends {
             sign,

@@ -963,7 +963,7 @@ fn the_bar_says_memory_is_short_with_the_page_shut_and_a_press_opens_it() {
     key(&mut spaces, Key::Esc);
     assert!(spaces.layer.is_none());
     assert_eq!(foot(&spaces).1, "");
-    spaces.machine_read(short());
+    spaces.app_mut().machine_totals(&short().machine);
     let (y, line) = foot(&spaces);
     let x = line
         .find("Memory short")
@@ -972,10 +972,11 @@ fn the_bar_says_memory_is_short_with_the_page_shut_and_a_press_opens_it() {
     mouse(&mut spaces, MouseKind::Move, (x, y));
     let text = screen(&spaces).text();
     assert!(text.contains("Memory short: 4.5 GB free"), "{text}");
+    assert!(!text.contains("Memory short on "), "this machine: {text}");
     press(&mut spaces, (x, y));
     assert!((spaces.layer.as_ref()).is_some_and(|l| l.tab == Tab::Machine));
 
-    spaces.machine_read(calm());
+    spaces.app_mut().machine_totals(&calm().machine);
     assert_eq!(foot(&spaces).1, "");
 }
 

@@ -182,8 +182,6 @@ pub struct View {
     /// Whether the bar of workspaces has a row of its own under the status bar, so the foot
     /// is two rows and the status bar's row isn't the window's last.
     pub(crate) bar_row: std::cell::Cell<bool>,
-    /// While memory is short, what the sign's tip says (#381).
-    pub(crate) memory_sign: std::cell::RefCell<Option<String>>,
     /// What the status bar painted, as a run of the grid's paint: the bar of workspaces
     /// raises it with its own where the two share a row.
     pub(crate) status_paint: std::cell::Cell<(usize, usize)>,
@@ -428,7 +426,6 @@ impl View {
             strip_first: std::cell::Cell::new(None),
             status_room: std::cell::Cell::new((0, 0)),
             bar_row: std::cell::Cell::new(false),
-            memory_sign: std::cell::RefCell::default(),
             status_paint: std::cell::Cell::new((0, 0)),
             status_browser: std::cell::Cell::new(None),
             status_zoom: std::cell::Cell::new(None),

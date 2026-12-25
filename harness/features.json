@@ -23015,5 +23015,12 @@
     "title": "A very narrow row keeps its name and goes by Enter",
     "test": "a_very_narrow_row_keeps_its_name_and_goes_by_enter",
     "passes": false
+  },
+  {
+    "id": "machine-tab-sign-from-a-server",
+    "milestone": 17,
+    "title": "A server's status bar says memory is short, and a press opens Machine in its window",
+    "test": "pty_a_servers_bar_says_memory_is_short_and_a_press_opens_machine",
+    "passes": false
   }
 ]

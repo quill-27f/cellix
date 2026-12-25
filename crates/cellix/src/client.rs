@@ -679,14 +679,6 @@ impl Space {
         }
     }
 
-    /// What the status bar's memory sign says under the pointer, or none while memory isn't
-    /// short (#381). A server's frames are its own: its bar has no sign yet.
-    pub fn set_memory_sign(&self, tip: Option<String>) {
-        if let Self::Local(app) = self {
-            *app.view.memory_sign.borrow_mut() = tip;
-        }
-    }
-
     /// The columns of the status bar's row the workspace bar has, at its start and before
     /// the bell.
     pub fn set_status_room(&self, room: (u16, u16)) {

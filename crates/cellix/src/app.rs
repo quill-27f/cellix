@@ -2529,6 +2529,11 @@ pub struct App {
     /// Set when suggestions were asked for, so an empty prefix still gets them.
     suggest_asked: bool,
     /// Whether the agents on this machine were looked for, for the welcome page to offer them.
+    /// While memory is short, the bytes free where the system says (#381).
+    memory_short: Option<Option<u64>>,
+    /// Whether the tour's made-up totals were looked for.
+    #[cfg(debug_assertions)]
+    scene_totals_read: bool,
     agents_looked: bool,
     /// Whether VS Code's user folder was found under the home folder, so the welcome page
     /// offers to bring its settings across.
@@ -3202,6 +3207,9 @@ impl App {
             branch: None,
             git_now: None,
             agents: Agents::default(),
+            memory_short: None,
+            #[cfg(debug_assertions)]
+            scene_totals_read: false,
             agents_looked: false,
             vscode_found: false,
             server_words: Vec::new(),
@@ -5512,6 +5520,9 @@ impl App {
     }
 
     pub fn poll(&mut self) -> bool {
+        // The tour's made-up machine, and the PTY test's, for the sign (#381).
+        #[cfg(debug_assertions)]
+        let scene = self.scene_totals();
         // Once, with the first poll: the agents on this machine, for the welcome page to
         // offer a press that starts each, and the project's roles and harness. Tests choose theirs with `pretend_installed`.
         if !self.agents_looked && !cfg!(test) {
@@ -31451,7 +31462,7 @@ impl App {
         let Some((x, y)) = self.view.hover else {
             return;
         };
-        let sign = self.view.memory_sign.borrow().clone();
+        let sign = self.memory_tip();
         let on_sign = self
             .status_sign()
             .filter(|(at, end)| y + 1 == self.view.size.1 && x >= *at && x < *end);
@@ -36182,7 +36193,7 @@ impl App {
     /// Where the memory sign sits in the status bar, as (start, end) columns: before the
     /// other items at its end, while memory is short.
     pub(crate) fn status_sign(&self) -> Option<(u16, u16)> {
-        if self.view.desktop || self.view.in_pane || self.view.memory_sign.borrow().is_none() {
+        if self.view.desktop || self.view.in_pane || self.memory_short.is_none() {
             return None;
         }
         if let Some(end) = self.end_items() {
