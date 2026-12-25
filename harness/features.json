@@ -24947,552 +24947,552 @@
     "milestone": 17,
     "title": "A prompt whose checkpoint hangs says so and can be sent without it (#397)",
     "test": "a_prompt_isnt_held_for_ever_by_a_checkpoint_that_hangs",
-    "passes": false
+    "passes": true
   },
   {
     "id": "held-prompt-goes-by-itself",
     "milestone": 17,
     "title": "A prompt nobody watches goes without a checkpoint that hangs (#397)",
     "test": "a_prompt_nobody_watches_goes_without_its_checkpoint_after_a_while",
-    "passes": false
+    "passes": true
   },
   {
     "id": "held-prompt-taken-back",
     "milestone": 17,
     "title": "Esc takes back a prompt that waits for its checkpoint (#397)",
     "test": "esc_takes_back_a_prompt_that_waits_for_its_checkpoint",
-    "passes": false
+    "passes": true
   },
   {
     "id": "unseen-prompt-taken-back",
     "milestone": 17,
     "title": "Esc right after Enter takes the prompt back (#397)",
     "test": "esc_right_after_enter_takes_the_prompt_back",
-    "passes": false
+    "passes": true
   },
   {
     "id": "given-up-checkpoint-ends-git",
     "milestone": 17,
     "title": "A checkpoint given up ends its git and leaves no lock (#397)",
     "test": "a_checkpoint_given_up_ends_its_git_and_leaves_nothing",
-    "passes": false
+    "passes": true
   },
   {
     "id": "turn-without-checkpoint-says-why",
     "milestone": 17,
     "title": "A turn without a checkpoint says why it can't be undone (#397)",
     "test": "a_turn_without_a_checkpoint_says_why_it_cant_be_undone",
-    "passes": false
+    "passes": true
   },
   {
     "id": "git-unread-names-fail",
     "milestone": 17,
     "title": "A git that leaves names unread has failed, whatever it says (#397)",
     "test": "a_git_that_leaves_names_unread_has_failed_whatever_it_says",
-    "passes": false
+    "passes": true
   },
   {
     "id": "stopping-waits-for-no-lock",
     "milestone": 17,
     "title": "Giving up a checkpoint waits for no lock (#397)",
     "test": "stopping_waits_for_no_lock",
-    "passes": false
+    "passes": true
   },
   {
     "id": "gits-child-ended-with-it",
     "milestone": 17,
     "title": "A child left holding git's output is ended with it (#397)",
     "test": "a_child_left_holding_gits_output_is_ended_with_it",
-    "passes": false
+    "passes": true
   },
   {
     "id": "named-checkpoint-found",
     "milestone": 17,
     "title": "A checkpoint named before its git was ended is found (#397)",
     "test": "a_checkpoint_named_before_its_git_was_ended_is_found",
-    "passes": false
+    "passes": true
   },
   {
     "id": "hung-log-holds-no-prompt",
     "milestone": 17,
     "title": "A log that hangs holds no prompt (#397)",
     "test": "a_log_that_hangs_holds_no_prompt",
-    "passes": false
+    "passes": true
   },
   {
     "id": "git-waited-for-blind",
     "milestone": 17,
     "title": "A git is waited for though the look at it fails (#397)",
     "test": "a_git_is_waited_for_though_the_look_at_it_fails",
-    "passes": false
+    "passes": true
   },
   {
     "id": "git-without-pipe-threads-ended",
     "milestone": 17,
     "title": "A git with nobody at a pipe is ended (#397)",
     "test": "a_git_with_nobody_at_a_pipe_is_ended",
-    "passes": false
+    "passes": true
   },
   {
     "id": "later-turn-is-sent-later",
     "milestone": 17,
     "title": "The later of two turns is the one sent later (#397)",
     "test": "the_later_of_two_turns_is_the_one_sent_later",
-    "passes": false
+    "passes": true
   },
   {
     "id": "unlogged-prompt-ends-turn",
     "milestone": 17,
     "title": "A prompt not in the log yet ends the turn before it (#397)",
     "test": "a_prompt_not_in_the_log_yet_ends_the_turn_before_it",
-    "passes": false
+    "passes": true
   },
   {
     "id": "held-prompt-agent-ended",
     "milestone": 17,
     "title": "A prompt whose agent ended as it waited is in the box again (#397)",
     "test": "a_prompt_whose_agent_ended_as_it_waited_is_in_the_box_again",
-    "passes": false
+    "passes": true
   },
   {
     "id": "crossed-checkpoint-begins-no-turn",
     "milestone": 17,
     "title": "A checkpoint another prompt went past begins no turn (#397)",
     "test": "a_checkpoint_another_prompt_went_past_begins_no_turn",
-    "passes": false
+    "passes": true
   },
   {
     "id": "prompt-after-torn-line",
     "milestone": 17,
     "title": "A prompt logged after a torn line is kept (#397)",
     "test": "a_prompt_after_a_torn_line_is_kept",
-    "passes": false
+    "passes": true
   },
   {
     "id": "doubtful-order-no-single-undo",
     "milestone": 17,
     "title": "A turn whose order is in doubt isn't undone by itself (#397)",
     "test": "a_turn_whose_order_is_in_doubt_isnt_undone_by_itself",
-    "passes": false
+    "passes": true
   },
   {
     "id": "whole-tree-undo-says-yours",
     "milestone": 17,
     "title": "A whole-tree undo says first that your own changes go (#397)",
     "test": "a_whole_tree_undo_says_first_that_the_persons_changes_go",
-    "passes": false
+    "passes": true
   },
   {
     "id": "unlogged-prompt-holds-back-next",
     "milestone": 17,
     "title": "A prompt that can't be logged holds back the next (#397)",
     "test": "a_prompt_that_cant_be_logged_holds_back_the_next",
-    "passes": false
+    "passes": true
   },
   {
     "id": "hung-log-holds-own-project",
     "milestone": 17,
     "title": "A log that hangs holds no other project's prompts (#397)",
     "test": "a_log_that_hangs_holds_no_other_projects",
-    "passes": false
+    "passes": true
   },
   {
     "id": "checkpoint-same-second-change",
     "milestone": 17,
     "title": "A file changed in the second it was read is in the next checkpoint (#404)",
     "test": "a_file_changed_in_the_second_it_was_read_is_in_the_next_checkpoint",
-    "passes": false
+    "passes": true
   },
   {
     "id": "checkpoint-same-second-ended",
     "milestone": 17,
     "title": "A file changed as an ended checkpoint read it is in the next (#404)",
     "test": "a_file_changed_as_an_ended_checkpoint_read_it_is_in_the_next",
-    "passes": false
+    "passes": true
   },
   {
     "id": "checkpoint-same-second-staged",
     "milestone": 17,
     "title": "A file changed in the second it was staged is in the first checkpoint (#404)",
     "test": "a_file_changed_in_the_second_it_was_staged_is_in_the_first_checkpoint",
-    "passes": false
+    "passes": true
   },
   {
     "id": "checkpoint-seed-dated-late",
     "milestone": 17,
     "title": "An index dated too late is looked through (#404)",
     "test": "an_index_dated_too_late_is_looked_through",
-    "passes": false
+    "passes": true
   },
   {
     "id": "checkpoint-seed-own-date",
     "milestone": 17,
     "title": "A copied index has its own date (#404)",
     "test": "a_copied_index_has_its_own_date",
-    "passes": false
+    "passes": true
   },
   {
     "id": "checkpoint-left-cleared",
     "milestone": 17,
     "title": "Only what a killed pass left is cleared away (#404)",
     "test": "only_what_a_killed_pass_left_is_cleared_away",
-    "passes": false
+    "passes": true
   },
   {
     "id": "ignored-since-not-in-checkpoint",
     "milestone": 17,
     "title": "A file ignored since the last checkpoint isn't in the next (#399)",
     "test": "a_file_ignored_since_the_last_checkpoint_isnt_in_the_next",
-    "passes": false
+    "passes": true
   },
   {
     "id": "ignored-since-undo-leaves",
     "milestone": 17,
     "title": "An undo leaves a file ignored since as it is (#399)",
     "test": "an_undo_leaves_a_file_ignored_since_as_it_is",
-    "passes": false
+    "passes": true
   },
   {
     "id": "ignored-since-not-deleted",
     "milestone": 17,
     "title": "A file ignored since isn't said to be deleted (#399)",
     "test": "a_file_ignored_since_isnt_said_to_be_deleted",
-    "passes": false
+    "passes": true
   },
   {
     "id": "grown-since-not-in-checkpoint",
     "milestone": 17,
     "title": "A file grown too large since isn't in the next checkpoint (#399)",
     "test": "a_file_grown_too_large_since_isnt_in_the_next_checkpoint",
-    "passes": false
+    "passes": true
   },
   {
     "id": "tracked-ignored-in-checkpoint",
     "milestone": 17,
     "title": "A tracked file is in checkpoints though it's ignored or large (#399)",
     "test": "a_tracked_file_is_in_checkpoints_though_its_ignored_or_large",
-    "passes": false
+    "passes": true
   },
   {
     "id": "undo-ignored-then-deleted",
     "milestone": 17,
     "title": "An undo doesn't bring back a file ignored and then deleted (#399)",
     "test": "an_undo_doesnt_bring_back_a_file_ignored_and_then_deleted",
-    "passes": false
+    "passes": true
   },
   {
     "id": "undo-was-ignored-kept",
     "milestone": 17,
     "title": "An undo doesn't take away a file that was ignored (#399)",
     "test": "an_undo_doesnt_take_away_a_file_that_was_ignored",
-    "passes": false
+    "passes": true
   },
   {
     "id": "folder-checkpoints-tracked-rules",
     "milestone": 17,
     "title": "A folder's checkpoints hold only tracked rules from above (#399)",
     "test": "a_folders_checkpoints_hold_only_tracked_rules_from_above",
-    "passes": false
+    "passes": true
   },
   {
     "id": "undo-left-out-kept",
     "milestone": 17,
     "title": "No undo takes a file away that a point left out (#399)",
     "test": "no_undo_takes_a_file_away_that_a_point_left_out",
-    "passes": false
+    "passes": true
   },
   {
     "id": "undo-unsaid-point",
     "milestone": 17,
     "title": "A point that doesn't say what it left out takes no file away (#399)",
     "test": "a_point_that_doesnt_say_what_it_left_out_takes_no_file_away",
-    "passes": false
+    "passes": true
   },
   {
     "id": "file-became-folder-deleted",
     "milestone": 17,
     "title": "A file a folder took the place of is said to be deleted (#399)",
     "test": "a_file_a_folder_took_the_place_of_is_said_to_be_deleted",
-    "passes": false
+    "passes": true
   },
   {
     "id": "left-out-written",
     "milestone": 17,
     "title": "What a point leaves out is read as it was written (#399)",
     "test": "what_a_point_leaves_out_is_read_as_it_was_written",
-    "passes": false
+    "passes": true
   },
   {
     "id": "undo-unsaid-end",
     "milestone": 17,
     "title": "A turn that ends at a point that doesn't say brings no file back (#399)",
     "test": "a_turn_that_ends_at_a_point_that_doesnt_say_brings_no_file_back",
-    "passes": false
+    "passes": true
   },
   {
     "id": "undo-unopened-folder",
     "milestone": 17,
     "title": "No undo takes what was in a folder git couldn't open (#399)",
     "test": "no_undo_takes_what_was_in_a_folder_git_couldnt_open",
-    "passes": false
+    "passes": true
   },
   {
     "id": "left-out-by-warnings",
     "milestone": 17,
     "title": "What git warns of is read as left out (#399)",
     "test": "what_git_warns_of_is_read_as_left_out",
-    "passes": false
+    "passes": true
   },
   {
     "id": "blank-prompt-title",
     "milestone": 17,
     "title": "A blank prompt's checkpoint has a title and names no file (#399)",
     "test": "a_blank_prompts_checkpoint_has_a_title_and_names_no_file",
-    "passes": false
+    "passes": true
   },
   {
     "id": "no-checkpoint-unread-rules",
     "milestone": 17,
     "title": "No checkpoint is made by rules git can't read (#399)",
     "test": "no_checkpoint_is_made_by_rules_git_cant_read",
-    "passes": false
+    "passes": true
   },
   {
     "id": "left-out-whole-folder",
     "milestone": 17,
     "title": "A folder ignored around a large file is left out whole (#399)",
     "test": "a_folder_ignored_around_a_large_file_is_left_out_whole",
-    "passes": false
+    "passes": true
   },
   {
     "id": "hook-checkpoint-never-late",
     "milestone": 17,
     "title": "A hook's checkpoint that hangs is never made late (#398)",
     "test": "a_hooks_checkpoint_that_hangs_is_never_made_late",
-    "passes": false
+    "passes": true
   },
   {
     "id": "hook-checkpoint-carried-on-late",
     "milestone": 17,
     "title": "A hook's checkpoint carried on too late is never made (#398)",
     "test": "a_hooks_checkpoint_carried_on_too_late_is_never_made",
-    "passes": false
+    "passes": true
   },
   {
     "id": "hook-checkpoint-hook-gone",
     "milestone": 17,
     "title": "A checkpoint whose hook is gone is never made (#398)",
     "test": "a_checkpoint_whose_hook_is_gone_is_never_made",
-    "passes": false
+    "passes": true
   },
   {
     "id": "hook-prompt-like-option",
     "milestone": 17,
     "title": "A prompt that reads as an option has its checkpoint (#398)",
     "test": "a_prompt_that_reads_as_an_option_has_its_checkpoint",
-    "passes": false
+    "passes": true
   },
   {
     "id": "renamed-cellix-hook-limits",
     "milestone": 17,
     "title": "A renamed Cellix's hook isn't held by its checkpoint (#398)",
     "test": "a_renamed_cellixs_hook_isnt_held_by_its_checkpoint",
-    "passes": false
+    "passes": true
   },
   {
     "id": "crossed-log-checkpoint-no-undo",
     "milestone": 17,
     "title": "A checkpoint another prompt went past isn't undone to (#398)",
     "test": "a_checkpoint_another_prompt_went_past_isnt_undone_to",
-    "passes": false
+    "passes": true
   },
   {
     "id": "hook-checkpoint-crossed",
     "milestone": 17,
     "title": "A hook's checkpoint another hook went past begins no turn (#398)",
     "test": "a_hooks_checkpoint_another_hook_went_past_begins_no_turn",
-    "passes": false
+    "passes": true
   },
   {
     "id": "attempts-in-one-session",
     "milestone": 17,
     "title": "Prompts of one session at once aren't mixed up (#398)",
     "test": "prompts_of_one_session_at_once_arent_mixed_up",
-    "passes": false
+    "passes": true
   },
   {
     "id": "killed-hook-turns-unsure",
     "milestone": 17,
     "title": "A prompt whose hook was killed leaves no turn around it sure (#398)",
     "test": "a_prompt_whose_hook_was_killed_leaves_no_turn_around_it_sure",
-    "passes": false
+    "passes": true
   },
   {
     "id": "undo-all-asks-again-after-begins",
     "milestone": 17,
     "title": "Undoing all asks again once another prompt has begun (#398)",
     "test": "a_whole_tree_undo_asks_again_once_a_prompt_has_begun",
-    "passes": false
+    "passes": true
   },
   {
     "id": "checkpoint-ignored-while-read",
     "milestone": 17,
     "title": "A file ignored while a checkpoint reads stays out (#406)",
     "test": "a_file_ignored_while_a_checkpoint_reads_stays_out",
-    "passes": false
+    "passes": true
   },
   {
     "id": "checkpoint-read-kept",
     "milestone": 17,
     "title": "What a checkpoint read before its time was up is kept (#406)",
     "test": "what_a_checkpoint_read_before_its_time_was_up_is_kept",
-    "passes": false
+    "passes": true
   },
   {
     "id": "checkpoint-ignored-none-read",
     "milestone": 17,
     "title": "A file ignored while nothing new is read stays out (#406)",
     "test": "a_file_ignored_while_nothing_new_is_read_stays_out",
-    "passes": false
+    "passes": true
   },
   {
     "id": "checkpoint-lookalikes",
     "milestone": 17,
     "title": "What only looks like a killed pass's stays (#406)",
     "test": "what_only_looks_like_a_killed_passs_stays",
-    "passes": false
+    "passes": true
   },
   {
     "id": "checkpoint-words-missing",
     "milestone": 17,
     "title": "A checkpoint whose words went missing isn't made (#406)",
     "test": "a_checkpoint_whose_words_went_missing_isnt_made",
-    "passes": false
+    "passes": true
   },
   {
     "id": "left-out-whole-folder-read",
     "milestone": 17,
     "title": "A folder ignored around a file being read is left out whole (#406)",
     "test": "a_folder_ignored_around_a_file_being_read_is_left_out_whole",
-    "passes": false
+    "passes": true
   },
   {
     "id": "fill-no-checkpoint",
     "milestone": 17,
     "title": "Filling the cache makes no checkpoint (#398)",
     "test": "filling_the_cache_makes_no_checkpoint",
-    "passes": false
+    "passes": true
   },
   {
     "id": "fill-files-as-they-are",
     "milestone": 17,
     "title": "A checkpoint after filling the cache has the files as they are (#398)",
     "test": "a_checkpoint_after_filling_the_cache_has_the_files_as_they_are",
-    "passes": false
+    "passes": true
   },
   {
     "id": "fill-holds-up-none",
     "milestone": 17,
     "title": "Filling the cache holds up no checkpoint (#398)",
     "test": "filling_the_cache_holds_up_no_checkpoint",
-    "passes": false
+    "passes": true
   },
   {
     "id": "fill-once-with-room",
     "milestone": 17,
     "title": "The cache isn't filled twice at once or without room (#398)",
     "test": "the_cache_isnt_filled_twice_at_once_or_without_room",
-    "passes": false
+    "passes": true
   },
   {
     "id": "fill-part-fails-alone",
     "milestone": 17,
     "title": "A part that fails loses only itself (#398)",
     "test": "a_part_that_fails_loses_only_itself",
-    "passes": false
+    "passes": true
   },
   {
     "id": "fill-next-hook",
     "milestone": 17,
     "title": "A slow project's next prompt has a checkpoint (#398)",
     "test": "a_slow_projects_next_prompt_has_a_checkpoint",
-    "passes": false
+    "passes": true
   },
   {
     "id": "fill-next-in-tab",
     "milestone": 17,
     "title": "A slow project's next prompt in a tab has a checkpoint (#398)",
     "test": "a_slow_projects_next_prompt_in_a_tab_has_a_checkpoint",
-    "passes": false
+    "passes": true
   },
   {
     "id": "fill-ignored-since",
     "milestone": 17,
     "title": "A file ignored while the cache is filled stays out (#398)",
     "test": "a_file_ignored_while_the_cache_is_filled_stays_out",
-    "passes": false
+    "passes": true
   },
   {
     "id": "fill-folder-in-place",
     "milestone": 17,
     "title": "A folder in a file's place isn't read into the cache (#398)",
     "test": "a_folder_in_a_files_place_isnt_read_into_the_cache",
-    "passes": false
+    "passes": true
   },
   {
     "id": "fill-stale",
     "milestone": 17,
     "title": "A file changed since the last checkpoint is read for the next (#398)",
     "test": "a_file_changed_since_the_last_checkpoint_is_read_for_the_next",
-    "passes": false
+    "passes": true
   },
   {
     "id": "fill-bytes",
     "milestone": 17,
     "title": "A part of the cache keeps to its bytes (#398)",
     "test": "a_part_of_the_cache_keeps_to_its_bytes",
-    "passes": false
+    "passes": true
   },
   {
     "id": "fill-worktrees",
     "milestone": 17,
     "title": "Worktrees of one repository are filled one at a time (#398)",
     "test": "worktrees_of_one_repository_are_filled_one_at_a_time",
-    "passes": false
+    "passes": true
   },
   {
     "id": "fill-stale-hook",
     "milestone": 17,
     "title": "A slow project's changed files are in the checkpoint after next (#398)",
     "test": "a_slow_projects_changed_files_are_in_the_checkpoint_after_next",
-    "passes": false
+    "passes": true
   },
   {
     "id": "fill-ignored-in-part",
     "milestone": 17,
     "title": "A file ignored while its part is read stays out (#398)",
     "test": "a_file_ignored_while_its_part_is_read_stays_out",
-    "passes": false
+    "passes": true
   },
   {
     "id": "fill-words-missing",
     "milestone": 17,
     "title": "A part whose words went missing isn't kept (#398)",
     "test": "a_part_whose_words_went_missing_isnt_kept",
-    "passes": false
+    "passes": true
   },
   {
     "id": "fill-words-cleared",
     "milestone": 17,
     "title": "Words cleared away after a pass are read again (#398)",
     "test": "words_cleared_away_after_a_pass_are_read_again",
-    "passes": false
+    "passes": true
   },
   {
     "id": "fill-hook-killed-late",
     "milestone": 17,
     "title": "A hook killed as its git is ended has nothing read (#398)",
     "test": "a_hook_killed_as_its_git_is_ended_has_nothing_read",
-    "passes": false
+    "passes": true
   }
 ]
