@@ -1428,22 +1428,28 @@ fn everything_elses_cpu_says_it_holds_programs_that_ran_only_a_moment() {
 fn everything_elses_size_takes_two_rows_where_one_has_no_room() {
     let (_dir, mut spaces) = window(170);
     let mut busy = short();
+    // Some of it unread, so that its size is "at least 2.1 GB".
     busy.elsewhere = load(2.1, 2.0);
+    busy.elsewhere.unknown = 1;
     spaces.machine_read(busy);
     let grid = screen(&spaces);
-    let names = (0..grid.height())
-        .find(|y| grid.row_text(*y).contains("Free"))
+    let (names, column) = (0..grid.height())
+        .find_map(|y| {
+            let line = grid.row_text(y);
+            line.find("Free")?;
+            let at = line.find("Everything")?;
+            Some((y, line[..at].chars().count()))
+        })
         .unwrap_or_else(|| panic!("{}", grid.text()));
-    assert!(
-        grid.row_text(names).contains("Everything"),
-        "{}",
-        grid.text()
-    );
-    assert!(
-        grid.row_text(names + 2).contains("2.1 GB"),
-        "{}",
-        grid.text()
-    );
+    for (words, down) in [
+        ("Everything ", 0),
+        ("else ", 1),
+        ("at least ", 2),
+        ("2.1 GB ", 3),
+    ] {
+        let line: String = grid.row_text(names + down).chars().skip(column).collect();
+        assert!(line.starts_with(words), "{words:?}:\n{}", grid.text());
+    }
 }
 
 /// The chart's areas as drawn, left to right.
@@ -1484,10 +1490,64 @@ fn an_area_is_as_wide_as_what_it_holds_and_no_wider() {
                 true => &[41.0, 14.0, 3.0, 2.0, 4.0, 36.0],
             };
             assert_eq!(drawn.len(), holds.len(), "{drawn:?}\n{}", grid.text());
-            for (a, wa) in holds.iter().zip(&drawn) {
-                for (b, wb) in holds.iter().zip(&drawn) {
-                    assert!(a <= b || wa >= wb, "{holds:?} {drawn:?}\n{}", grid.text());
+            // Each as wide as its share of them all, but for rounding.
+            let each = f64::from(drawn.iter().sum::<i32>()) / holds.iter().sum::<f64>();
+            for (holds, wide) in holds.iter().zip(&drawn) {
+                let share = holds * each;
+                assert!(
+                    (f64::from(*wide) - share).abs() <= f64::from(cellix_render::UNIT) / 8.0,
+                    "{wide} for {share}: {drawn:?}\n{}",
+                    grid.text()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn on_cells_no_area_gets_more_of_them_than_one_that_holds_more() {
+    for width in 72..=180 {
+        let (_dir, mut spaces) = window(width);
+        let mut busy = short();
+        busy.workspaces[0].load = load(6.3, 3.0);
+        busy.elsewhere = load(3.6, 2.0);
+        spaces.machine_read(busy);
+        let grid = screen(&spaces);
+        let names = 2
+            + (0..grid.height())
+                .find(|y| grid.row_text(*y).contains("[Memory]"))
+                .unwrap_or_else(|| panic!("{}", grid.text()));
+        // The workspaces' areas are the filled runs of the picture's first row: harbor's 11.2,
+        // lantern's 6.4 and kite's 6.3.
+        let ground = spaces.app().background().bg;
+        let mut runs: Vec<usize> = Vec::new();
+        let mut before = ground;
+        for cell in grid.row(names) {
+            let fill = cell.style.bg;
+            if fill != ground {
+                match before == fill {
+                    true => *runs.last_mut().unwrap() += 1,
+                    false => runs.push(1),
                 }
+            }
+            before = fill;
+        }
+        // The page's frame is a column of its own on each side.
+        runs.retain(|run| *run > 1);
+        assert!(
+            runs.len() >= 3 && runs[0] >= runs[1] && runs[1] >= runs[2],
+            "{width}: {runs:?}\n{}",
+            grid.text()
+        );
+        // No word of an area is cut.
+        for down in 0..4 {
+            let line = grid.row_text(names + down);
+            for (start, whole) in [("Everythin", "Everything"), ("6.3 G", "6.3 GB")] {
+                assert!(
+                    !line.contains(start) || line.contains(whole),
+                    "{width}:\n{}",
+                    grid.text()
+                );
             }
         }
     }
@@ -1518,6 +1578,38 @@ fn a_narrow_page_has_stop_on_the_jobs_row_pointed_at_or_picked() {
     let text = screen(&spaces).text();
     assert!(text.contains("Keep Running"), "{text}");
     assert_eq!(spaces.take_job_stop(), None);
+}
+
+#[test]
+fn a_piece_with_no_room_for_its_name_says_its_figure() {
+    let (_dir, mut spaces) = window(72);
+    let mut busy = short();
+    for at in 0..11 {
+        busy.workspaces
+            .push(place(&format!("small-{at}"), 0.1, 0.0, Vec::new()));
+    }
+    // Room for every charge: the small ones and kite come to 3.2 GB, six cells of the picture.
+    busy.elsewhere = load(5.0, 6.0);
+    // Not the size the totals say of swap.
+    busy.machine.swap_used = Some(gib(2.0));
+    spaces.machine_read(busy);
+    let grid = screen(&spaces);
+    let names = 2
+        + (0..grid.height())
+            .find(|y| grid.row_text(*y).contains("[Memory]"))
+            .unwrap_or_else(|| panic!("{}", grid.text()));
+    // Looked for in the picture's own rows: the totals under it have a 3.2 GB too.
+    let (x, y) = (names..names + 4)
+        .find_map(|y| {
+            let line = grid.row_text(y);
+            let at = line.find("3.2 GB")?;
+            Some((line[..at].chars().count() as u16, y))
+        })
+        .unwrap_or_else(|| panic!("{}", grid.text()));
+    assert!(!grid.text().contains("12 more"), "{}", grid.text());
+    mouse(&mut spaces, MouseKind::Move, (x, y));
+    let text = screen(&spaces).text();
+    assert!(text.contains("12 more · 3.2 GB"), "{text}");
 }
 
 #[test]
@@ -1851,7 +1943,7 @@ fn a_machine_picture_says_at_least_where_its_list_does() {
             let grid = screen(&spaces);
             let said = format!("Claude 1 · at least {number}");
             assert_eq!(grid.text().contains(&said), part, "{by}: {}", grid.text());
-            let line = grid.row_text(row(&spaces, "cargo tes"));
+            let line = grid.row_text(row(&spaces, "cargo test"));
             let said = format!("at least {number}");
             assert_eq!(line.contains(&said), part, "{by}: {line}");
         }
@@ -1950,7 +2042,7 @@ fn a_machine_charged_over_its_size_says_so_and_what_is_in_memory() {
     assert!(text.contains(said), "{text}");
     let rest = grid.row_text(row(&spaces, "Everything else"));
     assert!(rest.contains("not known"), "{rest}");
-    let job = grid.row_text(row(&spaces, "cargo tes"));
+    let job = grid.row_text(row(&spaces, "cargo test"));
     assert!(job.contains("2.7 GB of it in memory now"), "{job}");
     assert!(job.contains("23.9 GB"), "{job}");
     let most = "23.9 GB, 2.7 GB of it in memory now";
@@ -1977,7 +2069,7 @@ fn a_machine_row_that_is_a_part_says_no_exact_amount_in_memory() {
     let place = grid.row_text(row(&spaces, "harbor"));
     assert!(place.contains("at least 29 GB"), "{place}");
     assert!(!place.contains("in memory now"), "{place}");
-    let job = grid.row_text(row(&spaces, "cargo tes"));
+    let job = grid.row_text(row(&spaces, "cargo test"));
     assert!(job.contains("2.7 GB of it in memory now"), "{job}");
 }
 
