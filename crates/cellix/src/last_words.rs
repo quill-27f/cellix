@@ -179,11 +179,17 @@ fn say(out: &Outbox, to: To, stop: bool, name: Option<&str>, word: &[u8]) {
 /// next open tells one not heard to end again (`hold::stop_again`); one from before tokens
 /// can't be told from another then, and has its notes beside its socket again, to be joined by.
 pub fn finish(folder: &Path, within: Duration) -> Vec<(String, Option<String>)> {
-    finish_by(folder, within, || {})
+    finish_by(folder, within, HEARD, || {})
 }
 
-/// `finish`, calling `looked` once it has seen, each time, what became of each word.
-fn finish_by(folder: &Path, within: Duration, looked: impl Fn()) -> Vec<(String, Option<String>)> {
+/// `finish`, leaving a host `grace` after its word failed, and calling `looked` once it has seen,
+/// each time, what became of each word.
+fn finish_by(
+    folder: &Path,
+    within: Duration,
+    grace: Duration,
+    looked: impl Fn(),
+) -> Vec<(String, Option<String>)> {
     let began = Instant::now();
     let ours = |to: &To| to.socket.parent() == Some(folder);
     loop {
@@ -225,7 +231,7 @@ fn finish_by(folder: &Path, within: Duration, looked: impl Fn()) -> Vec<(String,
                 Some(false) => {
                     word.stop
                         && !settled(word, *over)
-                        && word.failed.is_some_and(|at| at.elapsed() < HEARD)
+                        && word.failed.is_some_and(|at| at.elapsed() < grace)
                 }
             });
             let waits = waits
@@ -281,13 +287,40 @@ mod tests {
     const LONG: Duration = Duration::from_secs(30);
 
     /// `finish_by`, giving only the names.
-    fn finish_by(folder: &Path, within: Duration, looked: impl Fn()) -> Vec<String> {
-        let left = super::finish_by(folder, within, looked);
+    fn finish_by(
+        folder: &Path,
+        within: Duration,
+        grace: Duration,
+        looked: impl Fn(),
+    ) -> Vec<String> {
+        let left = super::finish_by(folder, within, grace, looked);
         left.into_iter().map(|(name, _)| name).collect()
     }
 
+    /// `finish` itself, with the grace Cellix leaves.
     fn finish(folder: &Path, within: Duration) -> Vec<String> {
-        finish_by(folder, within, || {})
+        let left = super::finish(folder, within);
+        left.into_iter().map(|(name, _)| name).collect()
+    }
+
+    /// What became of the last word to a host in `folder`, once that's known. For what's called
+    /// as an end looks, which holds the lock the words are under.
+    fn last_fate(folder: &Path) -> Fate {
+        let said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+        let mut words = said.words.iter().rev();
+        let last = words.find(|word| word.to.socket.parent() == Some(folder));
+        last.unwrap().fate.clone()
+    }
+
+    #[track_caller]
+    fn known(fate: &Fate) -> bool {
+        let start = Instant::now();
+        while fate.get().is_none() {
+            // Said rather than waited for: every other test's words wait on this lock.
+            assert!(start.elapsed() < Duration::from_secs(10), "never written");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        fate.get() == Some(&true)
     }
 
     /// Takes so many writes, then fails each, or holds each until it's let go.
@@ -427,20 +460,10 @@ mod tests {
             }
             let (out, go) = held_after(0);
             stop(&out, to, Some(case), b"k");
-            let said = SAID.lock().unwrap_or_else(|e| e.into_inner());
-            let last = said.words.iter().rev().find_map(|word| {
-                (word.to.socket.parent() == Some(&folder)).then(|| word.fate.clone())
-            });
-            drop(said);
-            let (fate, go) = (last.unwrap(), std::cell::Cell::new(Some(go)));
-            let left = finish_by(&folder, LONG, || {
+            let (fate, go) = (last_fate(&folder), std::cell::Cell::new(Some(go)));
+            let left = finish_by(&folder, LONG, HEARD, || {
                 drop(go.take());
-                let start = Instant::now();
-                while fate.get().is_none() {
-                    // Said rather than waited for: every other test's words wait on this lock.
-                    assert!(start.elapsed() < Duration::from_secs(10), "never written");
-                    std::thread::sleep(Duration::from_millis(1));
-                }
+                assert!(known(&fate));
             });
             assert!(left.is_empty(), "{case}: it arrived, and {left:?} is named");
         }
@@ -482,11 +505,11 @@ mod tests {
         assert!(finish(folder, SHORT).is_empty(), "it was told");
         assert!(began.elapsed() >= SHORT, "not waited for");
         let to = told("ends.sock");
+        let began = Instant::now();
         let ending = std::thread::spawn(move || {
             std::thread::sleep(SHORT);
             to.ended.store(true, Ordering::SeqCst);
         });
-        let began = Instant::now();
         assert!(finish(folder, LONG).is_empty());
         assert!((SHORT..LONG).contains(&began.elapsed()));
         ending.join().unwrap();
@@ -508,15 +531,14 @@ mod tests {
         let began = Instant::now();
         assert!(finish(folder, SHORT).is_empty());
         assert!(began.elapsed() >= SHORT, "not waited for");
-        // The word failed as its host went, whose last word is read a moment after.
+        // The word failed as its host went, whose last word is read only once that was seen.
         let to = host(folder, "gone.sock", "b");
         stop(&fails_after(0), to.clone(), Some("gone"), b"k");
-        let heard = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(20));
-            to.ended.store(true, Ordering::SeqCst);
+        assert!(!known(&last_fate(folder)));
+        let left = finish_by(folder, LONG, LONG, || {
+            to.ended.store(true, Ordering::SeqCst)
         });
-        assert!(finish(folder, LONG).is_empty());
-        heard.join().unwrap();
+        assert!(left.is_empty(), "its end was heard");
     }
 
     /// An end heard on any connection to a host is known for a word that failed on another, as
@@ -621,27 +643,44 @@ mod tests {
     #[test]
     fn a_late_failure_leaves_a_moment_to_hear_the_end_within_the_deadline() {
         let folder = Path::new("/nowhere/late");
-        let late = |after: Duration, ends: bool| {
+        let to = host(folder, "its.sock", "a");
+        let tell = || {
             let (out, go) = fails_once_let_go();
-            let to = host(folder, "its.sock", "a");
             stop(&out, to.clone(), Some("late"), b"k");
-            std::thread::spawn(move || {
-                std::thread::sleep(after);
-                drop(go);
-                let failed = Instant::now();
-                if ends {
-                    std::thread::sleep(Duration::from_millis(20));
-                    to.ended.store(true, Ordering::SeqCst);
-                }
-                failed
-            })
+            go
         };
-        let failing = late(HEARD * 3, true);
-        assert!(finish(folder, LONG).is_empty(), "it was heard to end");
-        failing.join().unwrap();
-        let failing = late(Duration::from_millis(30), false);
-        assert_eq!(finish(folder, SHORT), ["late"]);
+        // The moment counts from the failure, however long after the end began that is.
+        let go = tell();
+        let failing = std::thread::spawn(move || {
+            std::thread::sleep(HEARD * 3);
+            let failed = Instant::now();
+            drop(go);
+            failed
+        });
+        assert_eq!(finish(folder, LONG), ["late"]);
         let done = Instant::now();
-        assert!(done < failing.join().unwrap() + HEARD, "past the deadline");
+        assert!(done >= failing.join().unwrap() + HEARD, "no moment left");
+        // Heard to end once its word was seen to have failed: it isn't named.
+        let go = std::cell::Cell::new(Some(tell()));
+        let (fate, looks) = (last_fate(folder), std::cell::Cell::new(0));
+        let left = finish_by(folder, LONG, LONG, || {
+            looks.set(looks.get() + 1);
+            match looks.get() {
+                1 => {
+                    drop(go.take());
+                    assert!(!known(&fate));
+                }
+                2 => to.ended.store(true, Ordering::SeqCst),
+                _ => {}
+            }
+        });
+        assert!(left.is_empty(), "it was heard to end");
+        assert!(looks.get() > 2, "its failure was never waited on");
+        // The one deadline stands, whatever is left of that moment.
+        to.ended.store(false, Ordering::SeqCst);
+        let go = std::cell::Cell::new(Some(tell()));
+        let began = Instant::now();
+        assert_eq!(finish_by(folder, SHORT, LONG, || drop(go.take())), ["late"]);
+        assert!(began.elapsed() < LONG, "past the deadline");
     }
 }
