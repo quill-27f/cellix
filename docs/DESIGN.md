@@ -1268,6 +1268,25 @@ the fallback: a terminal that counts its padding or a tab bar in the height it r
 every row seem a few pixels taller than it is, and a press low in the window then lands lines
 above the pointer. That guess used to replace the terminal's answer at every resize.
 
+A press is aimed at what the person sees, so it's placed by the cell size of the last frame
+acknowledged, never by one that came since: read with a new size, a press on Deny fell on Always
+Allow Here. From a size that changed, answered or guessed, or rows of another height, until a
+frame at it has been acknowledged, a button going down answers nothing, whatever is under it, and
+Cellix says it moved. Once a frame at another size has been painted, that holds though the size
+goes back: nobody can say which frame the press was made on. Its drag and release go with it, that
+button's and no other's; the pointer and the wheel are placed as before. That's in the window's
+loop (`Aim`), ahead of a local workspace and a server's. It's never let through by time alone: a
+pointer that never rests holds it as it holds every acknowledgement, till the first gap.
+
+What was being dragged as the size changed is let go of, by the workspace itself
+(`let_go_of_drags`): a file or a tab would land by where another place is now. A selection stands
+as it is and goes on once a frame shows the new size.
+
+The bar of workspaces waits like the rest, though the window draws it itself: placed by the new
+size, a press low in the editor is on a tile, and what's typed after it would go to a workspace
+nobody has seen yet. So a server that stops giving frames as the size changes leaves its window
+taking no press, till that window has a view of its own to show and be pressed on (#318).
+
 ## Guidance
 
 Nothing should leave someone wondering what to do next. An empty window lists its actions as rows

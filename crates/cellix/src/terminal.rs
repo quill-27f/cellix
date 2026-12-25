@@ -628,6 +628,90 @@ fn seen_now(
     Some(spaces.presented_frame())
 }
 
+/// How a place in the window is turned into one on the page: a cell's size, where the mouse
+/// says its place in pixels, and a row's where rows are Cellix's own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Placing {
+    cell: Option<(usize, usize)>,
+    row: Option<usize>,
+}
+
+/// What a press is aimed at: the frame the person last had on the screen. Once pixels fall on
+/// other cells than they did in that one, a cell's size answered or guessed since, the same place
+/// is another button, Always Allow Here where Deny stood: a press answers nothing till a frame
+/// placed as now has been shown, and all input made before it taken (#316).
+struct Aim {
+    /// As the last frame acknowledged was placed.
+    seen: Placing,
+    /// As the last frame painted was.
+    painted: Placing,
+    /// As the frame held for its acknowledgement was.
+    held: Option<Placing>,
+    /// A frame placed otherwise has been painted since the last acknowledgement, so nobody can
+    /// say which one a press was made on, though the size has gone back to what it was.
+    mixed: bool,
+    /// The buttons whose press was left out and are still down, left, middle and right: their
+    /// drags and releases go too, and no other's.
+    refused: [bool; 3],
+}
+
+impl Aim {
+    fn new(now: Placing) -> Self {
+        Self {
+            seen: now,
+            painted: now,
+            held: None,
+            mixed: false,
+            refused: [false; 3],
+        }
+    }
+
+    /// A frame was written to the terminal.
+    fn painted(&mut self, now: Placing) {
+        self.painted = now;
+        self.mixed |= now != self.seen;
+    }
+
+    /// That frame waits for its acknowledgement.
+    fn hold(&mut self) {
+        self.held = Some(self.painted);
+    }
+
+    /// What was held is acknowledged: nothing read before it is left.
+    fn acknowledged(&mut self) {
+        if let Some(held) = self.held.take() {
+            self.seen = held;
+            // One painted after it, under a scroll, waits for its own.
+            self.mixed = self.painted != held;
+        }
+    }
+
+    /// Whether a mouse event is left out, and whether to say so, as things are placed `now`.
+    fn misses(&mut self, kind: MouseEventKind, now: Placing) -> (bool, bool) {
+        let (MouseEventKind::Down(button)
+        | MouseEventKind::Drag(button)
+        | MouseEventKind::Up(button)) = kind
+        else {
+            return (false, false);
+        };
+        let off = self.mixed || self.seen != now;
+        let refused = &mut self.refused[match button {
+            MouseButton::Left => 0,
+            MouseButton::Middle => 1,
+            MouseButton::Right => 2,
+        }];
+        match kind {
+            MouseEventKind::Down(_) => {
+                *refused = off;
+                (off, off)
+            }
+            // One let through moves nothing while its place is in doubt either.
+            MouseEventKind::Drag(_) => (*refused || off, false),
+            _ => (std::mem::take(refused), false),
+        }
+    }
+}
+
 /// What the loop shows this time round.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Frame {
@@ -2351,7 +2435,11 @@ pub fn run(options: Options) -> io::Result<()> {
     }
     // Under rows of Cellix's own a press is so many of those down, not so many lines.
     // And so many of Cellix's own columns across, under another Interface size.
-    let mouse_cell = |display: &Display| display.grid_cell().filter(|_| pixel_mouse);
+    let placing = |display: &Display| Placing {
+        cell: display.grid_cell().filter(|_| pixel_mouse),
+        row: display.row(),
+    };
+    let mut aim = Aim::new(placing(&display));
     // A paste then says what the clipboard holds, so a picture can come over SSH as well as
     // text: OSC 52 carries only text.
     if display.paste_events {
@@ -2631,6 +2719,7 @@ pub fn run(options: Options) -> io::Result<()> {
                 backend.set_lines(lines.1);
                 let presented = put_up(&mut *backend, &grid, &mut out, last_present.elapsed())?;
                 if presented {
+                    aim.painted(placing(&display));
                     crate::input_trace::note(|| {
                         format!(
                             "window drew {} bytes in {} ms",
@@ -2695,8 +2784,10 @@ pub fn run(options: Options) -> io::Result<()> {
                         format!("window presented frame {number} at {width}x{height}, acked{after}")
                     });
                     spaces.hold(frame);
+                    aim.hold();
                     if !waiting {
                         spaces.acknowledge_held();
+                        aim.acknowledged();
                     }
                     // None waiting: a dialog it presented stands seen from now, and input
                     // typed before it showed can't come after that (claude-5 on #138, f).
@@ -2768,6 +2859,7 @@ pub fn run(options: Options) -> io::Result<()> {
                         half_read = false;
                         if !keys {
                             spaces.acknowledge_held();
+                            aim.acknowledged();
                             spaces.no_input_waiting();
                         }
                     }
@@ -2863,8 +2955,9 @@ pub fn run(options: Options) -> io::Result<()> {
                     }
                 };
                 // A cell's size that came after its question's wait stopped, as over a slow
-                // link: taken as one that came in time, and before the input read with it, so
-                // a press in pixels lands by it and not by the guess from the window's pixels.
+                // link: taken as one that came in time. A press read with it was aimed at the
+                // frame before, and one that comes before the next frame shows is too: neither
+                // answers anything (`Aim`).
                 if let Some(cell) = late_cell
                     && display.placement.is_some()
                     && !display.told_cell
@@ -2966,6 +3059,11 @@ pub fn run(options: Options) -> io::Result<()> {
                     spaces.resized();
                 }
                 for event in batch {
+                    // A quit in this read took the last workspace: what's left was for it, and
+                    // nothing here may ask for one. The read's end acknowledges all the same.
+                    if spaces.list.is_empty() {
+                        break;
+                    }
                     // Explicit show/hide, never toggle. A delayed dismissal
                     // must not reopen Compass or type into an agent.
                     if desktop
@@ -2996,14 +3094,26 @@ pub fn run(options: Options) -> io::Result<()> {
                     crate::input_trace::note(|| {
                         format!("window takes {}", crate::input_trace::event(&event))
                     });
-                    match translate(event, mouse_cell(&display)).map(|e| cmd_left(e, ghostty)) {
+                    if let ct::Event::Mouse(mouse) = &event {
+                        let now = placing(&display);
+                        let (out, say) = aim.misses(mouse.kind, now);
+                        if say {
+                            crate::input_trace::note(|| "window drops a press: moved".into());
+                            spaces.space_mut().say(crate::app::MOVED);
+                            local = true;
+                        }
+                        if out {
+                            continue;
+                        }
+                    }
+                    match translate(event, aim.seen.cell).map(|e| cmd_left(e, ghostty)) {
                         // The size check above handles it, and compares against the old size; a
                         // dialog's time starts again before anything after it in this read.
                         Some(Event::Resize(..)) => spaces.resized(),
                         None => {}
                         Some(event) => {
                             let (cols, rows) = spaces.size();
-                            let event = match display.row() {
+                            let event = match aim.seen.row {
                                 Some(row) => on_the_foot(event, rows, row, &foot),
                                 None => event,
                             };
@@ -3024,6 +3134,7 @@ pub fn run(options: Options) -> io::Result<()> {
                 half_read = quiet && unfinished().is_some();
                 if quiet && !half_read {
                     spaces.acknowledge_held();
+                    aim.acknowledged();
                     spaces.no_input_waiting();
                 }
                 // Saving on focus change saves as the window is left, as VS Code does.
@@ -3240,6 +3351,92 @@ fn both(ended: io::Result<()>, finished: io::Result<()>) -> io::Result<()> {
 mod tests {
     use super::*;
     use crossterm::event::{KeyEvent as CtKey, KeyEventState};
+
+    /// A press aimed at a frame whose cells were of another size is left out whole, its drag and
+    /// its release with it, and said once. The pointer and the wheel go on, and so does all of
+    /// it where the size is the same, or came back to what it was with nothing painted meanwhile
+    /// (#316).
+    #[test]
+    fn a_press_is_left_out_till_the_frame_it_aims_at_is_placed_as_now() {
+        let left = MouseButton::Left;
+        let mut aim = Aim::new(sized(19));
+        for (kind, now, left_out, said) in [
+            (MouseEventKind::Down(left), 19, false, false),
+            // Down before the change, up after it: its release is still taken.
+            (MouseEventKind::Drag(left), 17, true, false),
+            (MouseEventKind::Up(left), 17, false, false),
+            (MouseEventKind::Moved, 17, false, false),
+            (MouseEventKind::ScrollDown, 17, false, false),
+            (MouseEventKind::Down(left), 17, true, true),
+            (MouseEventKind::Drag(left), 17, true, false),
+            // The size it had again: what began left out ends so.
+            (MouseEventKind::Up(left), 19, true, false),
+            (MouseEventKind::Down(left), 19, false, false),
+            (MouseEventKind::Up(left), 19, false, false),
+        ] {
+            let got = aim.misses(kind, sized(now));
+            assert_eq!(got, (left_out, said), "{kind:?} at {now}");
+        }
+    }
+
+    /// Each button's release goes with its own press: a right press left out doesn't keep a left
+    /// drag's release, which would go on selecting for ever, and a press let through lets no
+    /// other's drag through (codex-review on c96f51605, 3).
+    #[test]
+    fn a_buttons_release_goes_with_its_own_press() {
+        let (left, right) = (MouseButton::Left, MouseButton::Right);
+        let mut aim = Aim::new(sized(19));
+        assert!(!aim.misses(MouseEventKind::Down(left), sized(19)).0);
+        assert!(aim.misses(MouseEventKind::Down(right), sized(17)).0);
+        assert!(!aim.misses(MouseEventKind::Up(left), sized(17)).0);
+        assert!(aim.misses(MouseEventKind::Up(right), sized(17)).0);
+
+        assert!(aim.misses(MouseEventKind::Down(left), sized(17)).0);
+        assert!(!aim.misses(MouseEventKind::Down(right), sized(19)).0);
+        assert!(aim.misses(MouseEventKind::Drag(left), sized(19)).0);
+        assert!(!aim.misses(MouseEventKind::Drag(right), sized(19)).0);
+        assert!(!aim.misses(MouseEventKind::Up(right), sized(19)).0);
+        assert!(aim.misses(MouseEventKind::Up(left), sized(19)).0);
+        assert!(!aim.misses(MouseEventKind::Up(left), sized(19)).0, "once");
+    }
+
+    fn sized(width: usize) -> Placing {
+        Placing {
+            cell: Some((width, 40)),
+            row: None,
+        }
+    }
+
+    /// Once a frame at another size has been painted, a press may have been made on it: none
+    /// answers, the first size come back or a third painted, till the latest is acknowledged.
+    /// Then they do, so it never lasts (codex-review on 670a4bbf9, 2).
+    #[test]
+    fn a_press_answers_again_once_the_latest_frame_is_acknowledged() {
+        let down = MouseEventKind::Down(MouseButton::Left);
+        let mut aim = Aim::new(sized(19));
+        for width in [21, 19, 23, 19] {
+            aim.painted(sized(width));
+            aim.hold();
+            for now in [19, 21, 23] {
+                assert!(aim.misses(down, sized(now)).0, "{width} painted, {now} now");
+            }
+        }
+        aim.acknowledged();
+        assert!(!aim.misses(down, sized(19)).0);
+        // An acknowledgement of nothing new changes nothing.
+        aim.painted(sized(21));
+        aim.acknowledged();
+        assert!(aim.misses(down, sized(19)).0 && aim.misses(down, sized(21)).0);
+        aim.hold();
+        // Painted under a scroll after it, and not held: it waits for its own.
+        aim.painted(sized(23));
+        aim.acknowledged();
+        assert!(aim.misses(down, sized(21)).0 && aim.misses(down, sized(23)).0);
+        aim.painted(sized(23));
+        aim.hold();
+        aim.acknowledged();
+        assert!(!aim.misses(down, sized(23)).0);
+    }
 
     /// A run that ends with an error says too what couldn't be written as it did: the comments
     /// of a waited file, each on its line, were dropped for the other error (#308).

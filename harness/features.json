@@ -21192,5 +21192,40 @@
     "title": "A card that came while the window was behind isn't allowed by the press that comes back, though the word of it came in two",
     "test": "a_card_that_came_behind_isnt_allowed_by_the_press_that_comes_back",
     "passes": true
+  },
+  {
+    "id": "no-press-moves-with-the-cell-size",
+    "milestone": 17,
+    "title": "A press on Deny allows nothing as the terminal's cell size changes with it",
+    "test": "a_press_on_deny_allows_nothing_as_the_cell_size_changes",
+    "passes": true
+  },
+  {
+    "id": "no-change-accepted-as-the-cell-size-moves",
+    "milestone": 17,
+    "title": "A press on Reject accepts no change as the terminal's cell size changes with it",
+    "test": "a_press_on_reject_accepts_nothing_as_the_cell_size_changes",
+    "passes": true
+  },
+  {
+    "id": "a-press-with-the-quit-asks-nothing",
+    "milestone": 17,
+    "title": "A press and a new cell size read with the quit that ends Cellix leave it to end as a quit does",
+    "test": "a_press_read_with_the_quit_that_ends_cellix_asks_nothing",
+    "passes": true
+  },
+  {
+    "id": "a-drag-is-let-go-as-the-cells-change-size",
+    "milestone": 17,
+    "title": "A file dragged as the window's cells change size is given to no agent",
+    "test": "a_file_dragged_as_the_cells_change_size_goes_to_no_agent",
+    "passes": true
+  },
+  {
+    "id": "a-paste-stays-in-front-as-the-cell-size-moves",
+    "milestone": 17,
+    "title": "A press read with a paste and a new cell size gives another workspace nothing",
+    "test": "a_paste_goes_to_no_other_workspace_as_the_cell_size_changes",
+    "passes": true
   }
 ]

@@ -1620,6 +1620,10 @@ impl Drop for RowAllows {
 /// Said to a press where the screen may have had another button than the frame it goes by.
 pub(crate) const MOVED: &str = "It moved as you pressed: press again";
 
+/// What the person is told when what they were dragging was let go of, the window's cells having
+/// come to be of another size.
+pub(crate) const LET_GO: &str = "The window changed size: drag it again";
+
 /// What a hunk's button says when the hunk it showed isn't there as shown any more: nothing
 /// is done, and the list drawn again is the fresh one.
 const HUNK_CHANGED: &str =
@@ -3004,6 +3008,9 @@ impl App {
         }
         self.dock.measure = Some(measure.clone());
         let changed_tier = self.view.measure.in_cells() != measure.in_cells();
+        if self.view.measure.cell_pixels() != measure.cell_pixels() {
+            self.let_go_of_drags();
+        }
         self.view.measure = measure;
         if changed_tier {
             self.update_settings_client();
@@ -18934,6 +18941,30 @@ impl App {
             return false;
         }
         true
+    }
+
+    /// The cells came to be of another size with a button down: whatever it was dragging stands
+    /// elsewhere now, and so does what's under the pointer, so letting go there would give a
+    /// file to the agent beside the one meant (#316). What a release would do something with is
+    /// let go of here, and said; an edge stays where it was brought. A selection stands as it
+    /// is, without scrolling on, and its release ends it.
+    fn let_go_of_drags(&mut self) {
+        let tab = self.view.tab_drag.take().is_some_and(|drag| drag.moving);
+        let file = self.view.file_drag.take().is_some_and(|drag| drag.moved);
+        let pages = self.cancel_drag();
+        self.view.autoscroll = None;
+        self.view.dock_guide = None;
+        self.view.sidebar_guide = None;
+        let held = !matches!(
+            self.view.drag,
+            Drag::None | Drag::Text | Drag::Session | Drag::Cards
+        );
+        if held {
+            self.view.drag = Drag::None;
+        }
+        if tab || file || pages || held {
+            self.say(LET_GO);
+        }
     }
 
     /// Lets go of a press in the Preview, putting the pages back where they were. Returns
