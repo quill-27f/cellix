@@ -597,8 +597,10 @@ fn list(
         ink.words_right((cpu_at, r), "CPU", (quiet, NOTE));
     }
     let mut r = r + 1;
-    // Drawn over the rows once they're all down: the row pointed at, else the one picked.
-    let mut reason: Option<(bool, f32, u16, &str)> = None;
+    // A reason that doesn't fit on its row, to stand over the rows once they're all down: that
+    // of the row pointed at, else of the one picked while none is pointed at.
+    let mut boxed: Option<(bool, u16, &str, Key)> = None;
+    let mut pointed = false;
     for line in page.lines() {
         let step = if narrow { 2 } else { 3 };
         let at = x + line.depth * step;
@@ -613,11 +615,7 @@ fn list(
             &Named::Machine(line.key.clone()),
         );
         let chosen = page.picked.as_ref() == Some(&line.key);
-        if let Some(why) = &line.why
-            && (on || chosen && !reason.is_some_and(|(pointed, ..)| pointed))
-        {
-            reason = Some((on, f32::from(at + 3), r, why));
-        }
+        pointed |= on;
         let ground = match () {
             () if chosen => theme.tint,
             () if on => theme.row_hover,
@@ -685,9 +683,22 @@ fn list(
             || line.unsure
             || matches!(line.key, Key::Job(_))
             || (!line.part && line.load.in_memory().is_some());
-        if let Some(note) = note.filter(|_| shown) {
+        let note = note.filter(|_| shown);
+        let mut after = after;
+        if let Some(note) = &note {
             let cell = after.ceil() as u16;
-            ink.words_at((after, cell, r), &note, (quiet, false, NOTE), name_right);
+            ink.words_at((after, cell, r), note, (quiet, false, NOTE), name_right);
+            after += ink.measure.width(note, font(NOTE, false)) + 1.0;
+        }
+        // Why it has no Stop: on its own row, where it covers nothing and reads as no other's.
+        if let Some(why) = line.why.as_deref().filter(|_| on || chosen) {
+            let said = format!("· {why}");
+            if ink.measure.width(&said, font(NOTE, false)) <= f32::from(name_right) - after {
+                let cell = after.ceil() as u16;
+                ink.words_at((after, cell, r), &said, (quiet, false, NOTE), name_right);
+            } else if on || boxed.as_ref().is_none_or(|(by_pointer, ..)| !by_pointer) {
+                boxed = Some((on, r, why, line.key.clone()));
+            }
         }
         let (memory, cpu) = cells(line, cores, first);
         let dim = |said: &str| if said == "not known" { quiet } else { color };
@@ -706,8 +717,42 @@ fn list(
         ink.ground = theme.text.bg;
         r += 1;
     }
-    if let Some((_, at, r, why)) = reason {
-        tip(ink, (at, r, right), why);
+    if let Some((_, row, why, key)) = boxed.filter(|(by_pointer, ..)| *by_pointer || !pointed) {
+        reason_box(ink, (x, row, right), why, key);
     }
     r
+}
+
+/// Why the job on row `r` has no Stop, where its row has no room for it: a box under it as wide
+/// as the list, so no button of a row it covers is left beside its words. A press on it is a
+/// press on that job's row, never on what it covers.
+fn reason_box(ink: &mut Ink, (x, r, right): (u16, u16, u16), why: &str, key: Key) {
+    let theme = ink.theme;
+    let (left, end) = (x.saturating_sub(1), right + 1);
+    let inner = end.saturating_sub(left + 2).max(4);
+    let lines = crate::threads::wrap_in(why, f32::from(inner), font(100, false), ink.measure);
+    let high = lines.len() as u16;
+    let top = r + 1;
+    ink.spot((left, top), (end - left, high), Hit::Machine(key));
+    let back = ink.ground;
+    ink.ground = theme.popup;
+    if ink.measure.in_cells() {
+        block(ink, (left, end), (top, top + high), theme.popup);
+    } else {
+        let rows = (f32::from(top), f32::from(top + high));
+        ink.panel(
+            (f32::from(left), f32::from(end - left)),
+            rows,
+            (22, Some(theme.popup), Some(theme.popup_border)),
+        );
+    }
+    for (line, words) in (top..).zip(&lines) {
+        ink.words(
+            (left + 1, line),
+            words,
+            (theme.text.fg, false, 100),
+            end - 1,
+        );
+    }
+    ink.ground = back;
 }

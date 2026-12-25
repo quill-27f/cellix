@@ -895,20 +895,36 @@ fn the_question_names_what_it_asks_to_end_and_gives_back_what_it_offered() {
 
 #[test]
 fn a_job_with_no_stop_says_why_where_it_is_picked() {
-    let (_dir, mut spaces) = window(170);
-    let mut busy = short();
-    let job = &mut busy.workspaces[1].sessions[0].jobs[0];
-    job.stop = Some(Stop::Not(Why::Tests));
-    spaces.machine_read(busy);
     let why = "Can’t be stopped here: its tests run programs Cellix doesn’t know. Go to its tab.";
+    let no_stop = || {
+        let mut busy = short();
+        let job = &mut busy.workspaces[1].sessions[0].jobs[0];
+        job.stop = Some(Stop::Not(Why::Tests));
+        busy
+    };
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(no_stop());
     assert!(
         !screen(&spaces).text().contains(why),
         "not till it's picked"
     );
     let y = row(&spaces, "cargo test");
     mouse(&mut spaces, MouseKind::Move, (10, y));
-    let text = screen(&spaces).text();
-    assert!(text.contains(why) && !text.contains("Stop…"), "{text}");
+    let line = screen(&spaces).row_text(y);
+    // On its own row, with no button beside it to be taken for its own.
+    assert!(line.contains(why) && !line.contains("Stop…"), "{line}");
+
+    // With no room on the row, the whole of it under the row, and no button left beside it.
+    let (_dir, mut spaces) = window(72);
+    spaces.machine_read(no_stop());
+    let y = row(&spaces, "cargo test");
+    mouse(&mut spaces, MouseKind::Move, (10, y));
+    let grid = screen(&spaces);
+    let under: Vec<String> = (y + 1..y + 3).map(|at| grid.row_text(at)).collect();
+    let said = under.join(" ");
+    let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(said.contains(why), "{}", grid.text());
+    assert!(!said.contains("Stop…") && !said.contains("GB"), "{said}");
 }
 
 #[test]
