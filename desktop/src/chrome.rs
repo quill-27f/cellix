@@ -891,6 +891,26 @@ impl Desktop {
         groups
     }
 
+    /// Says at the sidebar's foot that memory is short where a workspace runs, the one in
+    /// front before the others. Its server reads its own machine, which the tip names by the
+    /// workspace: Desktop has no Machine page yet, so it takes no press.
+    fn memory_sign(&self, ui: &mut Ui) {
+        let front = self.tabs.get(self.current).into_iter();
+        let short = front.chain(&self.tabs).find_map(|tab| {
+            let short = tab.client.memory_short()?;
+            Some((&tab.entry.name, short.free))
+        });
+        let Some((name, free)) = short else {
+            return;
+        };
+        let free = free.map(|bytes| format!(": {:.1} GB free", bytes as f64 / f64::from(1 << 30)));
+        let words = egui::RichText::new("Memory short").color(crate::alerts::approval_colour(ui));
+        ui.label(words).on_hover_text(format!(
+            "Memory is short where {name} runs{}",
+            free.unwrap_or_default()
+        ));
+    }
+
     fn sidebar(&mut self, ui: &mut Ui) {
         let muted = ui.visuals().weak_text_color();
         let width = ui.available_width();
@@ -1394,6 +1414,7 @@ impl Desktop {
                     self.edit_machine(None);
                 }
             }
+            self.memory_sign(ui);
             ui.separator();
         });
     }

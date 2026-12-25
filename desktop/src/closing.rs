@@ -1483,3 +1483,34 @@ fn a_silent_client_does_not_hold_up_a_system_quit() {
     app.watch_quit(&ctx);
     assert!(!app.system_quit, "the system got its answer");
 }
+
+/// The sidebar's foot says memory is short while a workspace's server says so (#381).
+#[test]
+#[cfg(unix)]
+fn desktop_says_at_the_sidebars_foot_that_memory_is_short() {
+    use cellix_wire::{MemoryShort, Summary};
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    let summary = |memory_short| Summary {
+        memory_short,
+        ..Summary::default()
+    };
+    let mut workspace = shell_tab(dir.path(), "orchard");
+    workspace.entry.kind = Kind::Local;
+    workspace.client.pretend_workspace(&summary(None));
+    app.tabs.push(workspace);
+    app.select(0);
+    let says = |app: &mut Desktop, ctx: &Context| {
+        crate::tests::painted(app, ctx, vec![]);
+        crate::tests::painted(app, ctx, vec![])
+            .iter()
+            .any(|(words, _)| words == "Memory short")
+    };
+    assert!(!says(&mut app, &ctx));
+    let short = Some(MemoryShort {
+        free: Some(4 << 30),
+    });
+    app.tabs[0].client.pretend_workspace(&summary(short));
+    assert!(says(&mut app, &ctx));
+}

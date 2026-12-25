@@ -23036,5 +23036,12 @@
     "title": "Memory short is said on the wire to old and new peers alike",
     "test": "a_summary_says_memory_is_short_to_old_and_new_peers_alike",
     "passes": false
+  },
+  {
+    "id": "machine-tab-desktop-sidebar-sign",
+    "milestone": 17,
+    "title": "Desktop's sidebar foot says memory is short",
+    "test": "desktop_says_at_the_sidebars_foot_that_memory_is_short",
+    "passes": false
   }
 ]

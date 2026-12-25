@@ -346,6 +346,8 @@ struct Snapshot {
     stop: Option<(String, Vec<String>)>,
     /// Why its server let the last Stop go, as the last summary said (wire 1.34, #107).
     refused: Option<String>,
+    /// Set while memory is short where the workspace runs, as the last summary said (1.47).
+    memory_short: Option<cellix_wire::MemoryShort>,
     /// What a test's quit asked of the workspace: keep, and the token of what it may stop.
     #[cfg(test)]
     asked: Option<(bool, Option<String>)>,
@@ -822,6 +824,7 @@ impl Terminal {
         self.paste_events.pressed = None;
         self.inbox.state = None;
         self.inbox.stop = None;
+        self.inbox.memory_short = None;
         self.inbox.pointer = Default::default();
         #[cfg(target_os = "macos")]
         let command = if matches!(self.recovery.profile, Profile::Ssh { .. })
@@ -980,6 +983,7 @@ impl Terminal {
         self.recovery.wire = true;
         self.inbox.state = None;
         self.inbox.stop = None;
+        self.inbox.memory_short = None;
         self.inbox.pointer = Default::default();
         self.fresh = false;
         self.paste_events.pressed = None;
@@ -1135,6 +1139,7 @@ impl Terminal {
         self.inbox.partial.clear();
         self.inbox.state = None;
         self.inbox.stop = None;
+        self.inbox.memory_short = None;
         self.inbox.pointer = Default::default();
         self.offered = None;
         self.requested_copy = None;
@@ -1294,10 +1299,15 @@ impl Terminal {
         self.inbox.state = Some(client_state_of(summary));
         self.inbox.stop = stop_of(summary);
         self.inbox.refused = refused_of(summary);
+        self.inbox.memory_short = summary.memory_short;
     }
     #[cfg(test)]
     pub(super) fn quit_asked(&self) -> Option<&(bool, Option<String>)> {
         self.inbox.asked.as_ref()
+    }
+    /// Set while memory is short on the machine this workspace runs on.
+    pub(super) fn memory_short(&self) -> Option<cellix_wire::MemoryShort> {
+        self.inbox.memory_short
     }
     /// What Stop and Quit would end in this workspace, and the token a Stop of it carries:
     /// None where its server doesn't say (before 1.34).
@@ -2038,6 +2048,7 @@ impl Terminal {
                 self.inbox.state = Some(client_state_of(&summary));
                 self.inbox.stop = stop_of(&summary);
                 self.inbox.refused = refused_of(&summary);
+                self.inbox.memory_short = summary.memory_short;
             }
             for heard in heard {
                 if let Some(generation) = generation {

@@ -547,7 +547,7 @@ fn category(kind: &str) -> &'static str {
 const CARD_BUTTON_H: f32 = 26.;
 
 /// The amber of what needs the person, in the theme the window is in.
-fn approval_colour(ui: &Ui) -> egui::Color32 {
+pub(crate) fn approval_colour(ui: &Ui) -> egui::Color32 {
     let theme = cellix_components::theme::Theme::named(Some(if ui.visuals().dark_mode {
         "dark"
     } else {
