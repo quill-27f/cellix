@@ -25137,5 +25137,131 @@
     "title": "Only what a killed pass left is cleared away (#404)",
     "test": "only_what_a_killed_pass_left_is_cleared_away",
     "passes": false
+  },
+  {
+    "id": "ignored-since-not-in-checkpoint",
+    "milestone": 17,
+    "title": "A file ignored since the last checkpoint isn't in the next (#399)",
+    "test": "a_file_ignored_since_the_last_checkpoint_isnt_in_the_next",
+    "passes": false
+  },
+  {
+    "id": "ignored-since-undo-leaves",
+    "milestone": 17,
+    "title": "An undo leaves a file ignored since as it is (#399)",
+    "test": "an_undo_leaves_a_file_ignored_since_as_it_is",
+    "passes": false
+  },
+  {
+    "id": "ignored-since-not-deleted",
+    "milestone": 17,
+    "title": "A file ignored since isn't said to be deleted (#399)",
+    "test": "a_file_ignored_since_isnt_said_to_be_deleted",
+    "passes": false
+  },
+  {
+    "id": "grown-since-not-in-checkpoint",
+    "milestone": 17,
+    "title": "A file grown too large since isn't in the next checkpoint (#399)",
+    "test": "a_file_grown_too_large_since_isnt_in_the_next_checkpoint",
+    "passes": false
+  },
+  {
+    "id": "tracked-ignored-in-checkpoint",
+    "milestone": 17,
+    "title": "A tracked file is in checkpoints though it's ignored or large (#399)",
+    "test": "a_tracked_file_is_in_checkpoints_though_its_ignored_or_large",
+    "passes": false
+  },
+  {
+    "id": "undo-ignored-then-deleted",
+    "milestone": 17,
+    "title": "An undo doesn't bring back a file ignored and then deleted (#399)",
+    "test": "an_undo_doesnt_bring_back_a_file_ignored_and_then_deleted",
+    "passes": false
+  },
+  {
+    "id": "undo-was-ignored-kept",
+    "milestone": 17,
+    "title": "An undo doesn't take away a file that was ignored (#399)",
+    "test": "an_undo_doesnt_take_away_a_file_that_was_ignored",
+    "passes": false
+  },
+  {
+    "id": "folder-checkpoints-tracked-rules",
+    "milestone": 17,
+    "title": "A folder's checkpoints hold only tracked rules from above (#399)",
+    "test": "a_folders_checkpoints_hold_only_tracked_rules_from_above",
+    "passes": false
+  },
+  {
+    "id": "undo-left-out-kept",
+    "milestone": 17,
+    "title": "No undo takes a file away that a point left out (#399)",
+    "test": "no_undo_takes_a_file_away_that_a_point_left_out",
+    "passes": false
+  },
+  {
+    "id": "undo-unsaid-point",
+    "milestone": 17,
+    "title": "A point that doesn't say what it left out takes no file away (#399)",
+    "test": "a_point_that_doesnt_say_what_it_left_out_takes_no_file_away",
+    "passes": false
+  },
+  {
+    "id": "file-became-folder-deleted",
+    "milestone": 17,
+    "title": "A file a folder took the place of is said to be deleted (#399)",
+    "test": "a_file_a_folder_took_the_place_of_is_said_to_be_deleted",
+    "passes": false
+  },
+  {
+    "id": "left-out-written",
+    "milestone": 17,
+    "title": "What a point leaves out is read as it was written (#399)",
+    "test": "what_a_point_leaves_out_is_read_as_it_was_written",
+    "passes": false
+  },
+  {
+    "id": "undo-unsaid-end",
+    "milestone": 17,
+    "title": "A turn that ends at a point that doesn't say brings no file back (#399)",
+    "test": "a_turn_that_ends_at_a_point_that_doesnt_say_brings_no_file_back",
+    "passes": false
+  },
+  {
+    "id": "undo-unopened-folder",
+    "milestone": 17,
+    "title": "No undo takes what was in a folder git couldn't open (#399)",
+    "test": "no_undo_takes_what_was_in_a_folder_git_couldnt_open",
+    "passes": false
+  },
+  {
+    "id": "left-out-by-warnings",
+    "milestone": 17,
+    "title": "What git warns of is read as left out (#399)",
+    "test": "what_git_warns_of_is_read_as_left_out",
+    "passes": false
+  },
+  {
+    "id": "blank-prompt-title",
+    "milestone": 17,
+    "title": "A blank prompt's checkpoint has a title and names no file (#399)",
+    "test": "a_blank_prompts_checkpoint_has_a_title_and_names_no_file",
+    "passes": false
+  },
+  {
+    "id": "no-checkpoint-unread-rules",
+    "milestone": 17,
+    "title": "No checkpoint is made by rules git can't read (#399)",
+    "test": "no_checkpoint_is_made_by_rules_git_cant_read",
+    "passes": false
+  },
+  {
+    "id": "left-out-whole-folder",
+    "milestone": 17,
+    "title": "A folder ignored around a large file is left out whole (#399)",
+    "test": "a_folder_ignored_around_a_large_file_is_left_out_whole",
+    "passes": false
   }
 ]

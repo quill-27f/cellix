@@ -303,9 +303,41 @@ pub(crate) fn git_within(
 /// read, if any: names by NUL, as many as there are, where an argument list has its limit.
 /// That's written from a thread of its own, as git answers while it reads.
 pub(crate) fn said_by(
+    command: Command,
+    most: Option<std::time::Duration>,
+    input: Option<Vec<u8>>,
+) -> Option<Vec<u8>> {
+    said_beside(command, most, input, Stdio::null())
+}
+
+/// The same with what it warned of, in English: git leaves out what it can't read with a warning
+/// only, and ends well.
+pub(crate) fn said_and_warned(mut command: Command) -> Option<(Vec<u8>, Vec<u8>)> {
+    use std::io::{Read, Seek};
+    let mut warnings = tempfile::tempfile().ok()?;
+    command.env("LC_ALL", "C");
+    // What these have it say comes the same way, and none of it is a warning.
+    for trace in [
+        "GIT_TRACE",
+        "GIT_TRACE_SETUP",
+        "GIT_TRACE_PERFORMANCE",
+        "GIT_TRACE2",
+    ] {
+        command.env_remove(trace);
+    }
+    let beside = Stdio::from(warnings.try_clone().ok()?);
+    let said = said_beside(command, None, None, beside)?;
+    let mut warned = Vec::new();
+    warnings.rewind().ok()?;
+    warnings.read_to_end(&mut warned).ok()?;
+    Some((said, warned))
+}
+
+fn said_beside(
     mut command: Command,
     most: Option<std::time::Duration>,
     input: Option<Vec<u8>>,
+    beside: Stdio,
 ) -> Option<Vec<u8>> {
     use std::io::Read;
     let under = UNDER.with_borrow(Clone::clone);
@@ -322,7 +354,7 @@ pub(crate) fn said_by(
             Stdio::null()
         })
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(beside);
     // Its own group, so ending it ends what it started too.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);

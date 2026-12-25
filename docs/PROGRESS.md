@@ -10327,3 +10327,13 @@ argument". An attach that was taken by a server that then went was said to have 
 - What's there from before can't be trusted, the project's own index no more than an older version's: one dated too late says nothing of it. So the kept index has a new name (`cellix-index2`), and the first checkpoint looks into every file, once: 1.2 s for 20,000 files of 8 KB here, against 0.03 s after. The old `cellix-index` stays for older versions.
 - Each folder checkpoints are taken in keeps an index of its own: a pass looks only at its own folder's files.
 - The lock on it is the system's, so it ends with whoever has it, and none is ever stale or taken from another (codex-review). What a killed pass leaves is removed by a later one, on Unix, once it's ten minutes old and its process is gone.
+
+## 2026-12-25 · A file ignored since is in no new checkpoint (#399; claude-pages)
+
+- A checkpoint's index is kept for the next, and git takes what's in it for tracked. A small file taken in before it was ignored went on into every checkpoint with its new words, as did one grown past 10 MB. They're taken out before anything is read, so those words aren't in `.git` at all. What the project tracks stays in, ignored or large.
+- A checkpoint writes down what it leaves out, by name only, in a header of its commit, where no prompt's words can pass for one: what git ignores, a folder of which all is ignored as one line, and what's too large. An undo goes by that: such a file is never taken for one that wasn't there, so it's neither taken away nor written back, and it's named as left. Undoing all since a point refuses there and says which file. Review doesn't call one deleted. The rules of then can't be worked out later: they can be ignored themselves.
+- Costs one more git a checkpoint: 15 ms here beside 50,000 files in `node_modules`, and 0.2 to 2.3 KB in this project.
+- A checkpoint from an older version, or with over 512 KB of names, doesn't say, so no undo takes a file away that it hasn't, nor writes one back for its sake: the file is left and named.
+- A new ignored file makes the next checkpoint a new one, though nothing else changed.
+- A folder git can't open is passed over with a warning only: it's in that list now, whole. Whatever else git warns of, there's no checkpoint: with ignore rules it can't read, the project's or the person's own, what they keep out would be in it.
+- Checkpoints already saved keep what they have (#400).

@@ -111,7 +111,7 @@ pub fn work(root: &Path, record: &Record) -> Option<(String, Vec<Change>)> {
         return None;
     }
     let base = fork_point(root, record)?;
-    let changes = crate::history::changed_since(&record.path, &base);
+    let changes = crate::history::changed_from(&record.path, &base);
     Some((base, changes))
 }
 

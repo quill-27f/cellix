@@ -13,7 +13,8 @@ use sha2::{Digest, Sha256};
 
 use crate::git::{
     Change, Stop, UNNAMEABLE, at, attributes, command, fields, git, git_bytes, git_on, git_within,
-    literal, parse_name_status, parse_numstat, path_of, path_said, said_by, stopped, text_of,
+    literal, parse_name_status, parse_numstat, path_of, path_said, said_and_warned, said_by,
+    stopped, text_of,
 };
 use crate::look::{Held, New, OnDisk, from_top, held, on_disk, replace, standing, take_away};
 pub use cellix_wire::review::Turn;
@@ -41,6 +42,12 @@ fn git_with_index_fed(root: &Path, index: &Path, args: &[&str], input: &[u8]) ->
     let mut command = command(root);
     command.args(args).env("GIT_INDEX_FILE", index);
     said_by(command, None, (!input.is_empty()).then(|| input.to_vec()))
+}
+
+fn git_with_names(root: &Path, index: &Path, args: &[&str], names: &[OsString]) -> Option<Vec<u8>> {
+    let mut command = command(root);
+    command.args(args).args(names).env("GIT_INDEX_FILE", index);
+    said_by(command, None, None)
 }
 
 fn git_with_index(root: &Path, index: &Path, args: &[&str]) -> Option<Vec<u8>> {
@@ -160,16 +167,22 @@ fn with(path: &Path, end: &str) -> PathBuf {
     path.into()
 }
 
+/// This folder's name from the repository's top, as git gives it: with a `/` at its end, or empty.
+fn prefix(root: &Path) -> Option<Vec<u8>> {
+    let mut from_top = git_bytes(root, &["rev-parse", "--show-prefix"])?;
+    from_top.pop_if(|end| *end == b'\n');
+    Some(from_top)
+}
+
 /// The index kept for the next checkpoint of `root`, in the repository's own folder `dir`. By a
 /// new name since 0.41.6: what versions before it kept is dated as git dates it. Each folder a
 /// checkpoint is taken in has one, since a pass looks only at the files under its own.
 fn shared_index(root: &Path, dir: &Path) -> Option<PathBuf> {
-    let from_top = git_bytes(root, &["rev-parse", "--show-prefix"])?;
-    let from_top = from_top.strip_suffix(b"\n").unwrap_or(&from_top);
+    let from_top = prefix(root)?;
     if from_top.is_empty() {
         return Some(dir.join(SHARED));
     }
-    let folder: String = (Sha256::digest(from_top).iter().take(8))
+    let folder: String = (Sha256::digest(&from_top).iter().take(8))
         .map(|byte| format!("{byte:02x}"))
         .collect();
     Some(dir.join(format!("{SHARED}-{folder}")))
@@ -253,6 +266,11 @@ fn process_of(name: &str) -> Option<i32> {
 /// The tree object for the working directory as it stands, ignored files and untracked files
 /// over `LARGEST_UNTRACKED` aside.
 pub(crate) fn snapshot_tree(root: &Path) -> Option<String> {
+    snapshot(root).map(|(tree, _)| tree)
+}
+
+/// The same, and what it leaves out.
+fn snapshot(root: &Path) -> Option<(String, LeftOut)> {
     let dir = path_said(root, &["rev-parse", "--absolute-git-dir"])?;
     // Kept from one checkpoint to the next, so git knows each file's size and time and hashes
     // only what changed. Rebuilt from scratch, every file was read again on every prompt.
@@ -286,7 +304,7 @@ pub(crate) fn snapshot_tree(root: &Path) -> Option<String> {
     tree
 }
 
-fn snapshot_with(root: &Path, dir: &Path, own: &mut Own) -> Option<String> {
+fn snapshot_with(root: &Path, dir: &Path, own: &mut Own) -> Option<(String, LeftOut)> {
     if !own.made {
         // The repository's own index already knows the tracked files, so the first checkpoint
         // writes only what has changed since they were staged. It reads them all, once.
@@ -301,48 +319,87 @@ fn snapshot_with(root: &Path, dir: &Path, own: &mut Own) -> Option<String> {
             own.write(root, &["read-tree", "HEAD"], &[])?;
         }
     }
+    let tracked = git_bytes(root, &EVERY_FILE)?;
+    let tracked: BTreeSet<&[u8]> = fields(&tracked).into_iter().collect();
+    leave_out(root, own, &tracked)?;
     let index = own.at.clone();
+    let from_top = prefix(root)?;
     // What's already in it, tracked or added by an earlier checkpoint, as it stands now.
     // Git refuses to when it's nothing yet, as in a new repository or a folder of new files.
     if !git_with_index(root, &index, &["ls-files", "-z", "."])?.is_empty() {
         own.write(root, &["add", "-u", "."], &[])?;
     }
     own.looked_at();
-    let list = || {
-        let args = ["ls-files", "-z", "-o", "--exclude-standard", "."];
-        git_with_index(root, &index, &args)
+    let list = |args: &[&str]| by_rules(root, Some(&index), &from_top, args);
+    let (untracked, mut closed) = list(&["-o"])?;
+    let take = |names: &mut Vec<u8>, name: &[u8]| {
+        names.extend(literal(Path::new("")).as_encoded_bytes());
+        names.extend(name);
+        names.push(0);
     };
-    let untracked = list()?;
     let mut small = Vec::new();
+    let mut large = Vec::new();
     let mut unseen = Vec::new();
     for name in fields(&untracked) {
         let size = path_of(name).and_then(|path| fs::symlink_metadata(root.join(path)).ok());
         match size.map(|m| m.len()) {
-            Some(size) if size <= LARGEST_UNTRACKED => {
-                small.extend(literal(Path::new("")).as_encoded_bytes());
-                small.extend(name);
-                small.push(0);
-            }
-            Some(_) => {}
+            Some(size) if size <= LARGEST_UNTRACKED => take(&mut small, name),
+            Some(_) => large.push(name),
             None => unseen.push(name),
         }
     }
     // One left out unsaid would read as made by the turn once it can be seen, and undoing the
     // turn would take it away. Gone in the meantime, it's rightly left out.
     if !unseen.is_empty() {
-        let again = list()?;
+        let (again, _) = list(&["-o"])?;
         let again = fields(&again);
         if unseen.iter().any(|name| again.contains(name)) {
             return None;
         }
     }
+    let args = ["add", "--pathspec-from-file=-", "--pathspec-file-nul"];
     if !small.is_empty() {
-        let args = ["add", "--pathspec-from-file=-", "--pathspec-file-nul"];
         own.write(root, &args, &small)?;
+    }
+    // What was left out by its size or an ignore rule, and has been staged since.
+    let has = git_with_index(root, &index, &EVERY_FILE)?;
+    let has: BTreeSet<&[u8]> = fields(&has).into_iter().collect();
+    let mut staged = Vec::new();
+    for name in tracked.difference(&has) {
+        let stands = path_of(name).is_some_and(|path| {
+            standing(root, &path).is_ok() && fs::symlink_metadata(root.join(path)).is_ok()
+        });
+        if stands {
+            take(&mut staged, name);
+        }
+    }
+    // How git writes files is said above this folder too, and a pass looks at nothing else up
+    // there. Only of what the project tracks: the rest up there isn't this folder's to keep.
+    let above = rules_above(root)?;
+    if !above.is_empty() {
+        let tracked = git_on(root, &["ls-files", "-z", "--"], &above)?;
+        let has = git_with_names(root, &index, &["ls-files", "-z", "--"], &above)?;
+        for name in fields(&tracked) {
+            if path_of(name).is_some_and(|path| root.join(path).is_file()) {
+                take(&mut staged, name);
+            }
+        }
+        // Those that are still there are put in again.
+        drop_from(root, own, &has)?;
+    }
+    if !staged.is_empty() {
+        // Forced, since what's tracked can be ignored: nothing untracked is among them.
+        let [add, rest @ ..] = args;
+        own.write(root, &[&[add, "-f"][..], &rest].concat(), &staged)?;
     }
     // It writes the index too, with the trees it made.
     let tree = own.write(root, &["write-tree"], &[])?;
-    Some(text_of(tree).trim().to_string())
+    // Asked last: one that comes meanwhile is said to be left out, never the other way round.
+    let (ignored, closed_now) = list(&["-o", "-i", "--directory"])?;
+    closed.extend(closed_now);
+    closed.extend(large.into_iter().map(<[u8]>::to_vec));
+    let left_out = LeftOut::of(fields(&ignored).into_iter(), closed);
+    Some((text_of(tree).trim().to_string(), left_out))
 }
 
 /// Holds a worktree's own id, in its own git dir.
@@ -552,20 +609,23 @@ pub fn checkpoint_told(root: &Path, label: &str, naming: impl FnMut(&Turn)) -> S
 }
 
 fn taken(root: &Path, label: &str, mut naming: impl FnMut(&Turn)) -> Option<Saved> {
-    let tree = snapshot_tree(root)?;
+    let (tree, left_out) = snapshot(root)?;
     let refs = Here::new(root).and_then(|here| here.refs);
     let last = (refs.as_deref()).and_then(|refs| turns_in(root, refs).pop());
-    if let Some(turn) = last.as_ref().filter(|turn| holds(root, turn, &tree)) {
+    if let Some(turn) = last
+        .as_ref()
+        .filter(|turn| holds(root, turn, &tree, &left_out))
+    {
         return Some(Saved::Yes(turn.clone()));
     }
     let refs = refs.unwrap_or_else(|| format!("{PLACES}{NOWHERE}/"));
     let latest = last.or_else(|| turns_in(root, &refs).pop());
-    let commit = commit_of(root, &tree, label)?;
+    let commit = commit_of(root, &tree, &left_out, label)?;
     let first = latest.map_or(1, |t| t.number + 1);
     let mut turn = Turn {
         commit,
         number: first,
-        label: label.to_string(),
+        label: titled(label).to_string(),
     };
     for number in first..first + TRIES {
         turn.number = number;
@@ -581,30 +641,45 @@ fn taken(root: &Path, label: &str, mut naming: impl FnMut(&Turn)) -> Option<Save
     None
 }
 
-/// Whether a checkpoint is of this very tree.
-fn holds(root: &Path, turn: &Turn, tree: &str) -> bool {
+/// Whether a checkpoint is of this very tree, and leaves out the same: one that doesn't say so of
+/// a file that's come since would have it taken for the next turn's own.
+fn holds(root: &Path, turn: &Turn, tree: &str, left_out: &LeftOut) -> bool {
     let spec = format!("{}^{{tree}}", turn.commit);
     git(root, &["rev-parse", &spec]).is_some_and(|t| t.trim() == tree)
+        && LeftOut::at(root, &turn.commit) == *left_out
 }
 
-fn commit_of(root: &Path, tree: &str, label: &str) -> Option<String> {
-    let identity = [
-        "-c",
-        "user.name=Cellix",
-        "-c",
-        "user.email=cellix@localhost",
-    ];
-    let mut args = identity.to_vec();
-    args.extend(["commit-tree", tree, "-m", label]);
-    Some(git(root, &args)?.trim().to_string())
+/// What a point is called: git skips empty lines to a commit's title, so with nothing there it had
+/// none, or took what comes after.
+fn titled(label: &str) -> &str {
+    match label.trim() {
+        "" => "Prompt",
+        label => label,
+    }
+}
+
+fn commit_of(root: &Path, tree: &str, left_out: &LeftOut, label: &str) -> Option<String> {
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    let by = format!("Cellix <cellix@localhost> {} +0000", now.ok()?.as_secs());
+    let (label, left_out) = (titled(label), left_out.written());
+    let point = format!("tree {tree}\nauthor {by}\ncommitter {by}{left_out}\n\n{label}\n");
+    // `git commit-tree` writes no header of another's.
+    let mut command = command(root);
+    command.args(["hash-object", "-t", "commit", "-w", "--stdin"]);
+    let said = said_by(command, None, Some(point.into_bytes()))?;
+    Some(text_of(said).trim().to_string())
 }
 
 /// The tree as it is now, for a question about it: no checkpoint until `keep` makes it one, so a
 /// question that's cancelled leaves none, and git clears it away in time.
 pub fn pin(root: &Path, label: &str) -> Option<String> {
-    let tree = snapshot_tree(root)?;
-    let last = turns(root).pop().filter(|turn| holds(root, turn, &tree));
-    last.map_or_else(|| commit_of(root, &tree, label), |turn| Some(turn.commit))
+    let (tree, left_out) = snapshot(root)?;
+    let last = turns(root).pop();
+    let last = last.filter(|turn| holds(root, turn, &tree, &left_out));
+    last.map_or_else(
+        || commit_of(root, &tree, &left_out, label),
+        |turn| Some(turn.commit),
+    )
 }
 
 /// Makes what `pin` gave a checkpoint here, unless it's one, as the end of the turn that began at
@@ -634,6 +709,217 @@ fn claim(root: &Path, refs: &str, commit: &str, first: u64) -> Option<u64> {
     })
 }
 
+/// Every file an index has under the folder asked in, named from there.
+const EVERY_FILE: [&str; 3] = ["ls-files", "-z", "."];
+
+/// Takes out of a pass's index what an earlier checkpoint took in and a new one wouldn't: files
+/// that aren't tracked and are ignored now, or too large. Git takes what's in an index for
+/// tracked, so once there, a private file's new words went into every checkpoint after it was
+/// ignored (#399). Done before anything is read, so its words now don't get into `.git` at all.
+fn leave_out(root: &Path, own: &mut Own, tracked: &BTreeSet<&[u8]>) -> Option<()> {
+    let has = git_with_index(root, &own.at, &EVERY_FILE)?;
+    let taken_in: BTreeSet<&[u8]> = (fields(&has).into_iter())
+        .filter(|name| !tracked.contains(name))
+        .collect();
+    if taken_in.is_empty() {
+        return Some(());
+    }
+    // With a rule it can't read, nothing here is looked at any further.
+    let (ignored, _) = by_rules(root, Some(&own.at), &prefix(root)?, &["-c", "-i"])?;
+    let ignored: BTreeSet<&[u8]> = fields(&ignored).into_iter().collect();
+    let mut out = Vec::new();
+    for name in taken_in {
+        let large = || path_of(name).is_some_and(|path| is_large(&root.join(path)));
+        if ignored.contains(name) || large() {
+            out.extend(name);
+            out.push(0);
+        }
+    }
+    drop_from(root, own, &out)
+}
+
+/// The files above this folder that say how git writes files in it, as git takes their names.
+fn rules_above(root: &Path) -> Option<Vec<OsString>> {
+    let folders = from_top(root, Path::new(""))?.components().count();
+    let above = (1..=folders).map(|count| {
+        let name = format!("{}.gitattributes", "../".repeat(count));
+        literal(Path::new(&name))
+    });
+    Some(above.collect())
+}
+
+/// The files git lists by the project's ignore rules, as `args` ask for them, by `index` or the
+/// project's own, and what it passed over.
+fn by_rules(
+    root: &Path,
+    index: Option<&Path>,
+    from_top: &[u8],
+    args: &[&str],
+) -> Option<(Vec<u8>, Vec<Vec<u8>>)> {
+    let mut command = command(root);
+    command.args(["ls-files", "-z", "--exclude-standard"]);
+    command.args(args).arg(".");
+    if let Some(index) = index {
+        command.env("GIT_INDEX_FILE", index);
+    }
+    let (said, warned) = said_and_warned(command)?;
+    Some((said, unread(&warned, from_top)?))
+}
+
+/// The folders git couldn't open, by what it warned of, in a folder that's at `from_top` in the
+/// repository: each with a `/` at its end, named from there. None where it says anything else, or
+/// what isn't whole on its line. A rule it can't read is a warning too, wherever that's from, and
+/// then it lists what the rule keeps out as any new file (codex-review on #399).
+fn unread(warned: &[u8], from_top: &[u8]) -> Option<Vec<Vec<u8>>> {
+    if warned.is_empty() {
+        return Some(Vec::new());
+    }
+    let lines = warned.strip_suffix(b"\n")?.split(|byte| *byte == b'\n');
+    lines
+        .map(|line| {
+            let name = line.strip_prefix(b"warning: could not open directory '")?;
+            // The name ends where why it couldn't begins, which has no quote.
+            let end = name.windows(3).rposition(|end| end == b"': ")?;
+            // Git names it from the top.
+            let name = name[..end].strip_prefix(from_top)?;
+            name.ends_with(b"/").then(|| name.to_vec())
+        })
+        .collect()
+}
+
+/// What a point leaves out: files that were there, untracked, and ignored or too large. It's
+/// written down with the point, by name only, as nothing says so later: the rules can be ignored
+/// themselves, or be read another way (codex-review and claude-1 on #399). An undo never takes
+/// such a file for one that wasn't there.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum LeftOut {
+    /// By their names from the point's folder as git gives them, a folder of which all was left
+    /// out as one, with a `/` at its end.
+    Said(BTreeSet<Vec<u8>>),
+    /// A point from before 0.41.7, or with too many to write down.
+    #[default]
+    Unsaid,
+}
+
+impl LeftOut {
+    /// A header of the point's commit, where no label can put one. What reads only the label, as
+    /// older versions do, isn't told of it.
+    const HEAD: &str = "\ncellix-left-out 1 ";
+    /// The most that's written with a point.
+    const MOST: usize = 512 * 1024;
+
+    /// Of what git lists, and of what's known besides: files too large, and folders git couldn't
+    /// open, whatever is in them.
+    fn of<'a>(listed: impl Iterator<Item = &'a [u8]>, besides: Vec<Vec<u8>>) -> LeftOut {
+        let listed: BTreeSet<&[u8]> = listed.collect();
+        // Git also names the folders on the way to one it left out. Those stand right before what
+        // they hold, and aren't left out themselves. That's so of its own list only: a folder it
+        // names alone is left out whole, whatever else is known of a file in it.
+        let mut after = listed.iter().skip(1);
+        let own = listed.iter().filter(|name| {
+            let next = after.next();
+            !(name.ends_with(b"/") && next.is_some_and(|next| next.starts_with(name)))
+        });
+        let said = LeftOut::Said(own.map(|name| name.to_vec()).chain(besides).collect());
+        if said.written().len() > LeftOut::MOST {
+            return LeftOut::Unsaid;
+        }
+        said
+    }
+
+    /// As it stands after a point's other headers: how many, then each on a line of its own after
+    /// a space, where a byte that's no plain letter or sign is `%` and its number.
+    fn written(&self) -> String {
+        use std::fmt::Write;
+        let LeftOut::Said(names) = self else {
+            return String::new();
+        };
+        let mut text = format!("{}{}", LeftOut::HEAD, names.len());
+        for name in names {
+            text.push_str("\n ");
+            for byte in name {
+                if (byte.is_ascii_graphic() || *byte == b' ') && *byte != b'%' {
+                    text.push(char::from(*byte));
+                } else {
+                    let _ = write!(text, "%{byte:02x}");
+                }
+            }
+        }
+        text
+    }
+
+    /// What a point says. One that can't be read to its end says nothing.
+    fn at(root: &Path, commit: &str) -> LeftOut {
+        let said = git(root, &["cat-file", "commit", commit]).unwrap_or_default();
+        LeftOut::read(&said).unwrap_or_default()
+    }
+
+    fn read(said: &str) -> Option<LeftOut> {
+        // The headers are what stands before the first empty line, and it's there or they're cut.
+        let headers = said.split_once("\n\n")?.0;
+        let (_, own) = headers.split_once(LeftOut::HEAD)?;
+        let mut lines = own.split('\n');
+        let count = lines.next()?;
+        let mut left_out = BTreeSet::new();
+        for line in lines.map_while(|line| line.strip_prefix(' ')) {
+            let mut name = Vec::new();
+            let mut bytes = line.bytes();
+            while let Some(byte) = bytes.next() {
+                if byte == b'%' {
+                    let digits = [bytes.next()?, bytes.next()?];
+                    let digits = std::str::from_utf8(&digits).ok()?;
+                    name.push(u8::from_str_radix(digits, 16).ok()?);
+                } else {
+                    name.push(byte);
+                }
+            }
+            if name.is_empty() || !left_out.insert(name) {
+                return None;
+            }
+        }
+        (count.parse() == Ok(left_out.len())).then_some(LeftOut::Said(left_out))
+    }
+
+    /// Whether it says that `path` was left out, itself or with a folder it's in.
+    fn says(&self, path: &Path) -> bool {
+        let LeftOut::Said(names) = self else {
+            return false;
+        };
+        let name = path.as_os_str().as_encoded_bytes().to_vec();
+        // Git's names have `/` between folders on every system.
+        #[cfg(windows)]
+        let name: Vec<u8> = (name.into_iter())
+            .map(|byte| if byte == b'\\' { b'/' } else { byte })
+            .collect();
+        let mut above = (name.iter().enumerate()).filter(|(_, byte)| **byte == b'/');
+        names.contains(&name) || above.any(|(end, _)| names.contains(&name[..=end]))
+    }
+
+    /// Why a file the point hasn't may have been there all the same, if it may.
+    fn doubt(&self, path: &Path) -> Result<(), String> {
+        if *self == LeftOut::Unsaid {
+            return Err("the point doesn't say whether it was there".into());
+        }
+        if self.says(path) {
+            return Err("it was there, ignored or too large for the point".into());
+        }
+        Ok(())
+    }
+}
+
+/// Takes files, each ended by a 0, out of a pass's index. One it hasn't is none the less gone.
+fn drop_from(root: &Path, own: &mut Own, out: &[u8]) -> Option<()> {
+    if !out.is_empty() {
+        let args = ["update-index", "-z", "--force-remove", "--stdin"];
+        own.write(root, &args, out)?;
+    }
+    Some(())
+}
+
+fn is_large(file: &Path) -> bool {
+    fs::symlink_metadata(file).is_ok_and(|file| file.len() > LARGEST_UNTRACKED)
+}
+
 /// How long the look at whether a checkpoint was named may take.
 const NAMED_MOST: Duration = Duration::from_secs(1);
 
@@ -655,28 +941,34 @@ fn named(root: &Path, refs: &str, turn: &Turn) -> Option<bool> {
     Some(text_of(said).lines().any(|line| line == wanted))
 }
 
-/// Files that differ between a checkpoint and the tree now.
+/// Files that differ between a checkpoint and the tree now, without those that are only left out
+/// now, being ignored or too large.
 pub fn changed_since(root: &Path, commit: &str) -> Vec<Change> {
-    let Some(tree) = snapshot_tree(root) else {
+    let Some((tree, left_out)) = snapshot(root) else {
         return Vec::new();
     };
-    let args = [
-        "diff-tree",
-        "-r",
-        // Named from this folder, and only what's in it, where it's under the repository's top.
-        "--relative",
-        "--no-renames",
-        "--name-status",
-        "-z",
-        commit,
-        &tree,
-    ];
-    git_bytes(root, &args).map_or_else(Vec::new, |out| parse_name_status(&out))
+    let mut changes = differing(root, commit, &tree).unwrap_or_default();
+    changes.retain(|change| !(change.status == 'D' && left_out.says(&change.path)));
+    changes
 }
 
-/// Files that differ between two checkpoints, as one turn changed them.
+/// Files that differ between a commit of the project's own and the tree now: one it has that
+/// isn't tracked any more is deleted, as git says it.
+pub fn changed_from(root: &Path, commit: &str) -> Vec<Change> {
+    let tree = snapshot_tree(root);
+    let changes = tree.and_then(|tree| differing(root, commit, &tree));
+    changes.unwrap_or_default()
+}
+
+/// Files that differ between two checkpoints, as one turn changed them, without those the later
+/// one says it only left out.
 pub fn changed_between(root: &Path, from: &str, to: &str) -> Vec<Change> {
-    differing(root, from, to).unwrap_or_default()
+    let mut changes = differing(root, from, to).unwrap_or_default();
+    if changes.iter().any(|change| change.status == 'D') {
+        let left_out = LeftOut::at(root, to);
+        changes.retain(|change| !(change.status == 'D' && left_out.says(&change.path)));
+    }
+    changes
 }
 
 /// The same, or None where git can't say: that's never the same as nothing differing.
@@ -715,6 +1007,7 @@ pub fn restore(root: &Path, commit: &str) -> Result<usize, String> {
     let changes = differing(root, commit, &undo.redo.commit).ok_or(NO_DIFF)?;
     undo.same_rules(&[commit], &changes)?;
     let saved = saved(root, commit)?;
+    let left_out = LeftOut::at(root, commit);
     // All of them are looked at, and what goes back is read, before any is written: with one
     // refused, none is.
     let look = |change: &Change| {
@@ -732,6 +1025,10 @@ pub fn restore(root: &Path, commit: &str) -> Result<usize, String> {
         }
         undo.may_go(&change.path, &seen, now.as_ref())
             .map_err(|why| format!("{name}: {why}: {way}"))?;
+        if was.is_none() {
+            let sure = left_out.doubt(&change.path);
+            sure.map_err(|why| format!("{name}: {why}: {way}"))?;
+        }
         Ok(Some((seen, was)))
     };
     let (mut ready, mut refused) = (Vec::new(), Vec::new());
@@ -1073,6 +1370,7 @@ pub fn undo_turn(root: &Path, before: &str, after: Option<&str>) -> Result<TurnU
     let (saved_before, saved_after) = (saved(root, before)?, saved(root, after)?);
     let changes = differing(root, before, after).ok_or(NO_DIFF)?;
     undo.same_rules(&[before, after], &changes)?;
+    let (left_before, left_after) = (LeftOut::at(root, before), LeftOut::at(root, after));
     // What each goes back to is made out before any is written.
     let ready: Vec<_> = (changes.iter())
         .map(|change| {
@@ -1087,6 +1385,15 @@ pub fn undo_turn(root: &Path, before: &str, after: Option<&str>) -> Result<TurnU
                 return Ok(None);
             }
             undo.may_go(&change.path, &seen, now.as_ref())?;
+            if was.is_none() {
+                left_before.doubt(&change.path)?;
+            }
+            if then.is_none() {
+                if left_after.says(&change.path) {
+                    return Err("the turn didn't delete it: it was ignored or too large".into());
+                }
+                left_after.doubt(&change.path)?;
+            }
             Ok(Some((seen, undo.without(&now, &then, was)?)))
         })
         .collect();
@@ -1434,6 +1741,586 @@ mod tests {
         fs::write(own.join("go"), "").unwrap();
         assert!(checkpoint(&root, "The next").is_some());
         assert_eq!(turns(&root).len(), 1);
+    }
+
+    /// A file small enough for a checkpoint, then ignored and changed, as a private one is once
+    /// it's noticed. Gives the project with a checkpoint from before and one from after.
+    fn ignored_since() -> (tempfile::TempDir, PathBuf, Turn, Turn) {
+        let dir = repo();
+        let root = dir.path().canonicalize().unwrap();
+        fs::write(root.join("keys.env"), "old words\n").unwrap();
+        let before = checkpoint(&root, "Before").unwrap();
+        fs::write(root.join(".gitignore"), "keys.env\n").unwrap();
+        fs::write(root.join("keys.env"), "new and private\n").unwrap();
+        fs::write(root.join("page.txt"), "the agent's\n").unwrap();
+        let after = checkpoint(&root, "After").unwrap();
+        (dir, root, before, after)
+    }
+
+    /// What's ignored now is in no checkpoint taken now, though one before it had it: a
+    /// checkpoint's index kept it, and git went on taking in what it held.
+    #[test]
+    fn a_file_ignored_since_the_last_checkpoint_isnt_in_the_next() {
+        let (_dir, root, _, after) = ignored_since();
+        let has = git(&root, &["ls-tree", "-r", "--name-only", &after.commit]).unwrap();
+        assert!(has.contains("page.txt"), "{has}");
+        assert!(
+            !has.contains("keys.env"),
+            "the ignored file is in it: {has}"
+        );
+        // Nor are its words in `.git` at all.
+        let blob = git(&root, &["hash-object", "keys.env"]).unwrap();
+        assert_eq!(git(&root, &["cat-file", "-e", blob.trim()]), None);
+    }
+
+    /// And undoing the turn it was ignored in leaves its words as they are now.
+    #[test]
+    fn an_undo_leaves_a_file_ignored_since_as_it_is() {
+        let (_dir, root, before, after) = ignored_since();
+        let done = undo_turn(&root, &before.commit, Some(&after.commit));
+        assert!(
+            !root.join("page.txt").exists(),
+            "nothing was undone: {done:?}"
+        );
+        let words = fs::read_to_string(root.join("keys.env")).unwrap();
+        assert_eq!(words, "new and private\n", "{done:?}");
+    }
+
+    fn has(root: &Path, turn: &Turn, name: &str) -> bool {
+        let args = ["ls-tree", "-r", "--name-only", &turn.commit];
+        let files = git(root, &args).unwrap();
+        files.lines().any(|file| file == name)
+    }
+
+    /// Nor is one said to be deleted, by the turn it was ignored in or since.
+    #[test]
+    fn a_file_ignored_since_isnt_said_to_be_deleted() {
+        let (_dir, root, before, after) = ignored_since();
+        for changes in [
+            changed_since(&root, &before.commit),
+            changed_between(&root, &before.commit, &after.commit),
+        ] {
+            let mut said: Vec<_> = changes.iter().map(|c| (c.status, &*c.path)).collect();
+            said.sort();
+            let made = [".gitignore", "page.txt"].map(|name| ('A', Path::new(name)));
+            assert_eq!(said, made);
+        }
+    }
+
+    /// One that's grown too large goes the same way, and an undo leaves it.
+    #[test]
+    fn a_file_grown_too_large_since_isnt_in_the_next_checkpoint() {
+        let dir = repo();
+        let root = dir.path();
+        write(root, "data.csv", "small\n");
+        let before = checkpoint(root, "Before").unwrap();
+        assert!(has(root, &before, "data.csv"));
+        let grown = vec![b'x'; LARGEST_UNTRACKED as usize + 1];
+        fs::write(root.join("data.csv"), &grown).unwrap();
+        write(root, "page.txt", "the agent's\n");
+        let after = checkpoint(root, "After").unwrap();
+        assert!(has(root, &after, "page.txt") && !has(root, &after, "data.csv"));
+        let said = changed_between(root, &before.commit, &after.commit);
+        assert_eq!(said.len(), 1, "{said:?}");
+        undo_turn(root, &before.commit, Some(&after.commit)).unwrap();
+        assert!(!root.join("page.txt").exists());
+        assert!(fs::read(root.join("data.csv")).unwrap() == grown);
+    }
+
+    /// What's tracked is in every checkpoint as it stands, ignored or large, also once it's
+    /// staged after a checkpoint left it out.
+    #[test]
+    fn a_tracked_file_is_in_checkpoints_though_its_ignored_or_large() {
+        let dir = repo();
+        let root = dir.path();
+        write(root, "kept.env", "one\n");
+        write(root, ".gitignore", "*.env\n");
+        fs::write(
+            root.join("dump.bin"),
+            vec![b'x'; LARGEST_UNTRACKED as usize + 1],
+        )
+        .unwrap();
+        let first = checkpoint(root, "Left out").unwrap();
+        assert!(!has(root, &first, "kept.env") && !has(root, &first, "dump.bin"));
+        git(root, &["add", "-f", "kept.env", "dump.bin"]).unwrap();
+        write(root, "kept.env", "two\n");
+        let staged = checkpoint(root, "Staged").unwrap();
+        assert!(has(root, &staged, "dump.bin"));
+        assert_eq!(
+            text_at(root, &staged.commit, Path::new("kept.env")),
+            "two\n"
+        );
+        write(root, "kept.env", "three\n");
+        let next = checkpoint(root, "Changed").unwrap();
+        assert_eq!(
+            text_at(root, &next.commit, Path::new("kept.env")),
+            "three\n"
+        );
+    }
+
+    /// A turn that ignores a file doesn't delete it: gone since by the person's own hand, undoing
+    /// the turn doesn't write it back.
+    #[test]
+    fn an_undo_doesnt_bring_back_a_file_ignored_and_then_deleted() {
+        let (_dir, root, before, after) = ignored_since();
+        fs::remove_file(root.join("keys.env")).unwrap();
+        let done = undo_turn(&root, &before.commit, Some(&after.commit)).unwrap();
+        assert!(!root.join("page.txt").exists() && !root.join("keys.env").exists());
+        assert_eq!(done.left.len(), 1, "{done:?}");
+        // Nor do the two points say so now that it's gone.
+        let said = changed_between(&root, &before.commit, &after.commit);
+        assert!(said.iter().all(|change| change.status != 'D'), "{said:?}");
+        assert!(done.left[0].why.contains("didn't delete it"), "{done:?}");
+    }
+
+    /// A project under the repository's top: of what's above it, its checkpoints hold no words the
+    /// project doesn't track, and of the tracked rules on how files are written, those of now.
+    #[test]
+    fn a_folders_checkpoints_hold_only_tracked_rules_from_above() {
+        let dir = repo();
+        let sub = dir.path().join("a").join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        write(dir.path(), ".gitattributes", "*.bin binary\n");
+        git(dir.path(), &["add", ".gitattributes"]).unwrap();
+        write(dir.path(), ".gitignore", ".gitignore\nkeys.env\n");
+        write(&dir.path().join("a"), ".gitattributes", "*.own text\n");
+        write(&sub, "keys.env", "the person's\n");
+        write(&sub, "page.txt", "one\n");
+        checkpoint(&sub, "Before").unwrap();
+        write(dir.path(), ".gitattributes", "*.other binary\n");
+        let before = checkpoint(&sub, "Rules changed").unwrap();
+        fs::remove_file(dir.path().join(".gitignore")).unwrap();
+        write(&sub, "page.txt", "two\n");
+        let after = checkpoint(&sub, "After").unwrap();
+        assert!(has(&sub, &after, "keys.env"));
+        for turn in [&before, &after] {
+            let files = ["ls-tree", "-r", "--full-tree", "--name-only", &turn.commit];
+            let files = git(&sub, &files).unwrap();
+            assert!(files.lines().all(|file| file != ".gitignore"), "{files}");
+            assert!(
+                files.lines().all(|file| file != "a/.gitattributes"),
+                "{files}"
+            );
+            let rules = git(&sub, &["show", &format!("{}:.gitattributes", turn.commit)]);
+            assert_eq!(rules.as_deref(), Some("*.other binary\n"));
+        }
+        for words in [".gitignore\nkeys.env\n", "*.own text\n"] {
+            let file = dir.path().join("asked");
+            fs::write(&file, words).unwrap();
+            let blob = git(dir.path(), &["hash-object", "asked"]).unwrap();
+            fs::remove_file(&file).unwrap();
+            assert_eq!(git(&sub, &["cat-file", "-e", blob.trim()]), None, "{words}");
+        }
+        fs::remove_file(dir.path().join("a").join(".gitattributes")).unwrap();
+        let done = undo_turn(&sub, &before.commit, Some(&after.commit)).unwrap();
+        assert_eq!(done.left.len(), 1, "{done:?}");
+        assert!(sub.join("keys.env").exists());
+        assert_eq!(fs::read_to_string(sub.join("page.txt")).unwrap(), "one\n");
+    }
+
+    /// What was left out at a point stays so whatever happens to it after: staged since, or the
+    /// rules gone that nothing kept, as they ignored themselves (codex-review on #399).
+    #[test]
+    fn no_undo_takes_a_file_away_that_a_point_left_out() {
+        let large = vec![b'x'; LARGEST_UNTRACKED as usize + 1];
+        for case in ["staged", "rules gone", "large"] {
+            let dir = repo();
+            let root = dir.path();
+            fs::write(root.join("mine.txt"), "mine\n").unwrap();
+            match case {
+                "large" => fs::write(root.join("mine.txt"), &large).unwrap(),
+                _ => write(root, ".gitignore", ".gitignore\nmine.txt\n"),
+            }
+            let before = checkpoint(root, "Before").unwrap();
+            assert!(!has(root, &before, "mine.txt"), "{case}");
+            match case {
+                "staged" => drop(git(root, &["add", "-f", "mine.txt"]).unwrap()),
+                "large" => fs::write(root.join("mine.txt"), "mine\n").unwrap(),
+                _ => fs::remove_file(root.join(".gitignore")).unwrap(),
+            }
+            write(root, "page.txt", "the agent's\n");
+            let after = checkpoint(root, "After").unwrap();
+            assert!(has(root, &after, "mine.txt"), "{case}");
+            let why = restore(root, &before.commit).unwrap_err();
+            assert!(why.starts_with("mine.txt: it was there"), "{case}: {why}");
+            assert!(root.join("page.txt").exists(), "{case}: some was undone");
+            let done = undo_turn(root, &before.commit, Some(&after.commit)).unwrap();
+            let left: Vec<_> = done.left.iter().map(|left| &*left.path).collect();
+            assert_eq!(left, [Path::new("mine.txt")], "{case}");
+            assert!(!root.join("page.txt").exists(), "{case}");
+            let words = fs::read_to_string(root.join("mine.txt")).unwrap();
+            assert_eq!(words, "mine\n", "{case}");
+        }
+    }
+
+    /// A point that doesn't say what it left out, as one from before, proves of no file that it
+    /// wasn't there. One it holds is undone as ever.
+    #[test]
+    fn a_point_that_doesnt_say_what_it_left_out_takes_no_file_away() {
+        let dir = repo();
+        let root = dir.path();
+        let tree = snapshot_tree(root).unwrap();
+        let refs = Here::new(root).unwrap().refs.unwrap();
+        let old = commit_of(root, &tree, &LeftOut::Unsaid, "Old").unwrap();
+        assert_eq!(claim(root, &refs, &old, 1), Some(1));
+        write(root, "made.txt", "by whom?\n");
+        write(root, "kept.txt", "changed\n");
+        let why = restore(root, &old).unwrap_err();
+        assert!(why.starts_with("made.txt: the point doesn't say"), "{why}");
+        let done = undo_turn(root, &old, None).unwrap();
+        assert_eq!((done.files, done.left.len()), (1, 1), "{done:?}");
+        assert!(root.join("made.txt").exists());
+        let kept = git(root, &["show", &format!("{old}:kept.txt")]).unwrap();
+        assert_eq!(fs::read_to_string(root.join("kept.txt")).unwrap(), kept);
+    }
+
+    /// Nor does a turn that ends at such a point: what's gone from it may only have been left out,
+    /// and deleted by the person after, so it isn't written back (codex-review on #399).
+    #[test]
+    fn a_turn_that_ends_at_a_point_that_doesnt_say_brings_no_file_back() {
+        for label in ["Old".to_string(), format!("Old\n{}0\n", LeftOut::HEAD)] {
+            let dir = repo();
+            let root = dir.path();
+            write(root, "keys.env", "old words\n");
+            let before = checkpoint(root, "Before").unwrap();
+            write(root, ".gitignore", "keys.env\n");
+            write(root, "kept.txt", "by the turn\n");
+            let tree = snapshot_tree(root).unwrap();
+            let refs = Here::new(root).unwrap().refs.unwrap();
+            let after = commit_of(root, &tree, &LeftOut::Unsaid, &label).unwrap();
+            assert_eq!(claim(root, &refs, &after, 2), Some(2));
+            fs::remove_file(root.join("keys.env")).unwrap();
+            let done = undo_turn(root, &before.commit, Some(&after)).unwrap();
+            assert!(!root.join("keys.env").exists(), "{done:?}");
+            let left = done
+                .left
+                .iter()
+                .find(|left| left.path == Path::new("keys.env"));
+            assert!(left.unwrap().why.contains("doesn't say"), "{done:?}");
+            let was = text_at(root, &before.commit, Path::new("kept.txt"));
+            assert_eq!(fs::read_to_string(root.join("kept.txt")).unwrap(), was);
+        }
+    }
+
+    /// A folder git can't open is passed over with a warning only. It's left out by name, so once
+    /// it's open no undo takes its files for the turn's (codex-review on #399).
+    #[cfg(unix)]
+    #[test]
+    fn no_undo_takes_what_was_in_a_folder_git_couldnt_open() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = repo();
+        let root = dir.path();
+        let sub = root.join("sub");
+        fs::create_dir(&sub).unwrap();
+        write(&sub, "f.txt", "the person's\n");
+        let open = |mode| fs::set_permissions(&sub, fs::Permissions::from_mode(mode)).unwrap();
+        open(0o111);
+        if fs::read_dir(&sub).is_ok() {
+            // Root opens everything.
+            return;
+        }
+        let before = checkpoint(root, "Before").unwrap();
+        open(0o755);
+        write(root, "page.txt", "the agent's\n");
+        let after = checkpoint(root, "After").unwrap();
+        assert!(has(root, &after, "sub/f.txt"));
+        let why = restore(root, &before.commit).unwrap_err();
+        assert!(why.starts_with("sub/f.txt: it was there"), "{why}");
+        let done = undo_turn(root, &before.commit, Some(&after.commit)).unwrap();
+        assert_eq!((done.files, done.left.len()), (1, 1), "{done:?}");
+        assert!(sub.join("f.txt").exists() && !root.join("page.txt").exists());
+    }
+
+    /// With rules git can't read, what they keep out would be in a checkpoint: there's none, and
+    /// none of it is in `.git`. Wherever the rules are, and also of a file an earlier checkpoint
+    /// had, which has private words since (codex-review on #399).
+    #[cfg(unix)]
+    #[test]
+    fn no_checkpoint_is_made_by_rules_git_cant_read() {
+        use std::os::unix::fs::PermissionsExt;
+        for (rules, had) in [
+            (".gitignore", false),
+            ("odd\nname/.gitignore", false),
+            (".git/info/exclude", false),
+            (".git/mine", false),
+            ("odd\nname/.gitignore", true),
+            (".git/info/exclude", true),
+            (".git/mine", true),
+        ] {
+            let said = format!("{rules:?}, had {had}");
+            let dir = repo();
+            let root = dir.path();
+            let mine = root.join(".git/mine");
+            git(
+                root,
+                &["config", "core.excludesFile", mine.to_str().unwrap()],
+            )
+            .unwrap();
+            fs::create_dir_all(root.join(".git/info")).unwrap();
+            fs::create_dir(root.join("odd\nname")).unwrap();
+            // The rules in the folder aren't listed themselves.
+            write(root, ".gitignore", "/odd*/.gitignore\n");
+            let private = root.join("odd\nname/keys.env");
+            if had {
+                fs::write(&private, "nothing yet\n").unwrap();
+                let turn = checkpoint(root, "Had").unwrap();
+                let words = text_at(root, &turn.commit, Path::new("odd\nname/keys.env"));
+                assert_eq!(words, "nothing yet\n", "{said}");
+            }
+            fs::write(&private, "private\n").unwrap();
+            let rules = root.join(rules);
+            fs::write(&rules, "keys.env\n").unwrap();
+            fs::set_permissions(&rules, fs::Permissions::from_mode(0o000)).unwrap();
+            if fs::read(&rules).is_ok() {
+                // Root reads everything.
+                return;
+            }
+            write(root, "page.txt", "the agent's\n");
+            assert_eq!(checkpoint(root, "Unread"), None, "{said}");
+            let hash = ["hash-object", "--no-filters", "--", "odd\nname/keys.env"];
+            let blob = git(root, &hash).unwrap();
+            assert_eq!(git(root, &["cat-file", "-e", blob.trim()]), None, "{said}");
+            // Read again, there's one without it.
+            fs::set_permissions(&rules, fs::Permissions::from_mode(0o644)).unwrap();
+            let turn = checkpoint(root, "Read").expect("a checkpoint");
+            let left_out = LeftOut::at(root, &turn.commit);
+            assert!(left_out.says(Path::new("odd\nname/keys.env")), "{said}");
+        }
+    }
+
+    /// The same by what git says, whatever account the tests run as.
+    #[test]
+    fn what_git_warns_of_is_read_as_left_out() {
+        let folders = |names: &[&str]| {
+            let names = names.iter().map(|name| name.as_bytes().to_vec());
+            Some(names.collect::<Vec<_>>())
+        };
+        assert_eq!(unread(b"", b"a/"), folders(&[]));
+        let said = b"warning: could not open directory 'a/su'b: x/': Permission denied\n\
+            warning: could not open directory 'a/part/': Permission denied\n";
+        assert_eq!(unread(said, b""), folders(&["a/su'b: x/", "a/part/"]));
+        assert_eq!(unread(said, b"a/"), folders(&["su'b: x/", "part/"]));
+        // Anything else, or a name that isn't whole on its line, and nothing is known.
+        for other in [
+            "warning: something new\n",
+            "warning: unable to access 'a/.gitignore': Permission denied\n",
+            "warning: unable to access 'a/odd\nname/.gitignore': Permission denied\n",
+            "warning: unable to access '.git/info/exclude': Permission denied\n",
+            "warning: unable to access '/home/x/.config/git/ignore': Permission denied\n",
+            "warning: could not open directory 'a/odd\nname/': Permission denied\n",
+            "warning: could not open directory 'a/': Permission denied\n",
+            "warning: could not open directory 'elsewhere/': Permission denied\n",
+            "warning: could not open directory 'a/part/': Permission denied",
+            "warning: could not open directory 'a/part/': Permission denied\nfatal: x\n",
+            "\n",
+        ] {
+            assert_eq!(unread(other.as_bytes(), b"a/"), None, "{other:?}");
+        }
+    }
+
+    /// A prompt that begins with an empty line has a title all the same, and no name of what was
+    /// left out is ever in one: the Undo question shows it (codex-review on #399).
+    #[test]
+    fn a_blank_prompts_checkpoint_has_a_title_and_names_no_file() {
+        let dir = repo();
+        let root = dir.path();
+        write(root, ".gitignore", "secret-plan.txt\n");
+        write(root, "secret-plan.txt", "private\n");
+        for (n, label) in ["", " \n", "\n\nThe words"].into_iter().enumerate() {
+            write(root, "page.txt", &format!("{n}\n"));
+            let turn = checkpoint(root, label).unwrap();
+            let wanted = if n < 2 { "Prompt" } else { "The words" };
+            assert_eq!(turn.label, wanted);
+            assert!(LeftOut::at(root, &turn.commit).says(Path::new("secret-plan.txt")));
+            let kept = turns(root);
+            assert_eq!(kept.last().unwrap().label, wanted, "{kept:?}");
+            let words = git(root, &["log", "-1", "--format=%B", &turn.commit]).unwrap();
+            assert!(!words.contains("secret"), "{words}");
+        }
+    }
+
+    /// Checkpoints `root` with a new file that's slow to read, and ignores all of `secret` while it
+    /// is; `secret/mine` was ignored before. Then lifts the rule, and has a turn make a page.
+    #[cfg(unix)]
+    fn folder_ignored_while_read(root: &Path) -> (Turn, Turn) {
+        fs::create_dir_all(root.join(".git/info")).unwrap();
+        let rules = root.join(".git/info/exclude");
+        fs::write(&rules, "secret/mine\n").unwrap();
+        write(root, "secret/mine", "the person's\n");
+        let hangs = "echo $$ > .git/hung; while [ ! -e .git/go ]; do sleep 0.05; done; cat";
+        git(root, &["config", "filter.hangs.clean", hangs]).unwrap();
+        fs::write(root.join(".git/info/attributes"), "a.txt filter=hangs\n").unwrap();
+        write(root, "a.txt", "slow\n");
+        let reading = {
+            let root = root.to_path_buf();
+            std::thread::spawn(move || checkpoint(&root, "Before"))
+        };
+        let began = std::time::Instant::now();
+        while !root.join(".git/hung").exists() {
+            assert!(began.elapsed() < Duration::from_secs(30), "never hung");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        fs::write(&rules, "secret/\n").unwrap();
+        fs::write(root.join(".git/go"), "").unwrap();
+        let before = reading.join().unwrap().unwrap();
+        fs::write(&rules, "").unwrap();
+        write(root, "page.txt", "the agent's\n");
+        let after = checkpoint(root, "After").unwrap();
+        (before, after)
+    }
+
+    /// Neither undo takes the person's `files` for the turn's.
+    #[cfg(unix)]
+    fn undos_leave(root: &Path, (before, after): &(Turn, Turn), files: &[&str]) {
+        let left_out = LeftOut::at(root, &before.commit);
+        for file in files {
+            assert!(left_out.says(Path::new(file)), "{file}: {left_out:?}");
+        }
+        let why = restore(root, &before.commit).unwrap_err();
+        assert!(why.contains("it was there"), "{why}");
+        let done = undo_turn(root, &before.commit, Some(&after.commit)).unwrap();
+        assert!(!root.join("page.txt").exists(), "{done:?}");
+        for file in files {
+            assert!(root.join(file).exists(), "{file} is gone: {done:?}");
+        }
+        let named = |file: &str| done.left.iter().any(|left| left.path == Path::new(file));
+        assert!(named("secret/mine"), "{done:?}");
+    }
+
+    /// A folder ignored as a whole is left out whole, also where a large file in it was listed
+    /// before it was: that one's name beside the folder's had only it left out, and an undo took
+    /// the others away (codex-review on #406).
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_ignored_around_a_large_file_is_left_out_whole() {
+        let dir = repo();
+        let root = dir.path();
+        fs::create_dir(root.join("secret")).unwrap();
+        let large = fs::File::create(root.join("secret/big.bin")).unwrap();
+        large.set_len(LARGEST_UNTRACKED + 1).unwrap();
+        let turns = folder_ignored_while_read(root);
+        undos_leave(root, &turns, &["secret/mine", "secret/big.bin"]);
+        // By the list alone: a folder on the way to one git left out isn't left out itself.
+        let listed = [&b"on/"[..], b"on/the/way/", b"whole/"];
+        let besides = vec![b"on/big".to_vec(), b"whole/big".to_vec()];
+        let left_out = LeftOut::of(listed.into_iter(), besides);
+        for (file, is) in [
+            ("on/big", true),
+            ("on/the/way/x", true),
+            ("on/mine", false),
+            ("whole/big", true),
+            ("whole/mine", true),
+        ] {
+            assert_eq!(left_out.says(Path::new(file)), is, "{file}");
+        }
+    }
+
+    /// A file that's a folder now was deleted, whatever is in the folder.
+    #[test]
+    fn a_file_a_folder_took_the_place_of_is_said_to_be_deleted() {
+        let dir = repo();
+        let root = dir.path();
+        write(root, "a", "a file\n");
+        write(root, ".gitignore", "*.log\n");
+        let before = checkpoint(root, "Before").unwrap();
+        fs::remove_file(root.join("a")).unwrap();
+        fs::create_dir(root.join("a")).unwrap();
+        for name in ["b", "c.log"] {
+            write(&root.join("a"), name, "in it\n");
+        }
+        let after = checkpoint(root, "After").unwrap();
+        for changes in [
+            changed_since(root, &before.commit),
+            changed_between(root, &before.commit, &after.commit),
+        ] {
+            let gone = changes.iter().find(|change| change.path == Path::new("a"));
+            assert_eq!(gone.map(|change| change.status), Some('D'), "{changes:?}");
+        }
+    }
+
+    #[test]
+    fn what_a_point_leaves_out_is_read_as_it_was_written() {
+        let names: [&[u8]; 7] = [
+            b"deep/",
+            b"deep/er/",
+            b"deep/er/a.o",
+            b"node_modules/",
+            b"odd \n%name\xff",
+            b"src/__pycache__/",
+            b"src/",
+        ];
+        let closed = vec![b"closed/".to_vec()];
+        let left_out = LeftOut::of(names.into_iter(), closed);
+        let point = |headers: &str, label: &str| {
+            format!("tree x\nauthor y\ncommitter z{headers}\n\n{label}\n")
+        };
+        let written = point(&left_out.written(), "A label");
+        assert_eq!(LeftOut::read(&written), Some(left_out.clone()));
+        for name in [
+            "deep/er/a.o",
+            "node_modules/x/y",
+            "src/__pycache__/z",
+            "closed/x",
+        ] {
+            assert!(left_out.says(Path::new(name)), "{name}");
+        }
+        for name in ["deep/er/b", "src/new.py", "node_modules", "node_modules2/x"] {
+            assert!(!left_out.says(Path::new(name)), "{name}");
+        }
+        // Cut anywhere before its end, in a name too, it says nothing.
+        let end = written.find("\n\n").unwrap() + 2;
+        for cut in 0..end {
+            assert_eq!(
+                LeftOut::read(&written[..cut]),
+                None,
+                "{:?}",
+                &written[..cut]
+            );
+        }
+        // Nor with a name twice, an empty one or one too few.
+        for wrong in ["2\n a\n a", "1\n ", "2\n a", "1\n a\n b", "1\n %0"] {
+            let headers = format!("{}{wrong}", LeftOut::HEAD);
+            assert_eq!(LeftOut::read(&point(&headers, "A label")), None, "{wrong}");
+        }
+        // Nor by a label that reads as one, which an older point can have too.
+        for label in [
+            "A label".to_string(),
+            format!("A label\n{}0\n", LeftOut::HEAD),
+            format!("A label{}", LeftOut::HEAD.to_owned() + "0"),
+        ] {
+            assert_eq!(LeftOut::read(&point("", &label)), None, "{label:?}");
+        }
+        // Nor with more than fits.
+        let many: Vec<_> = (0..40_000).map(|n| format!("some/file/{n}.o")).collect();
+        let many = LeftOut::of(many.iter().map(|name| name.as_bytes()), Vec::new());
+        assert_eq!(many, LeftOut::Unsaid);
+        assert_eq!(
+            LeftOut::of(std::iter::empty(), Vec::new()),
+            LeftOut::Said(BTreeSet::new())
+        );
+    }
+
+    /// Nor does a turn that ends an ignore rule make the file: it was there, only not in the
+    /// checkpoint, and undoing the turn, or all since, took it away.
+    #[test]
+    fn an_undo_doesnt_take_away_a_file_that_was_ignored() {
+        let dir = repo();
+        let root = dir.path();
+        write(root, "keys.env", "the person's\n");
+        write(root, ".gitignore", "keys.env\n");
+        let before = checkpoint(root, "Before").unwrap();
+        write(root, ".gitignore", "other\n");
+        write(root, "page.txt", "the agent's\n");
+        let after = checkpoint(root, "After").unwrap();
+        assert!(has(root, &after, "keys.env"));
+        let why = restore(root, &before.commit).unwrap_err();
+        assert!(why.contains("keys.env: it was there, ignored"), "{why}");
+        assert!(root.join("page.txt").exists(), "some of it was undone");
+        let done = undo_turn(root, &before.commit, Some(&after.commit)).unwrap();
+        assert_eq!(done.left.len(), 1, "{done:?}");
+        assert!(!root.join("page.txt").exists());
+        let words = fs::read_to_string(root.join("keys.env")).unwrap();
+        assert_eq!(words, "the person's\n");
     }
 
     /// The three files an undo merges are the person's: written in a folder closed to everyone
