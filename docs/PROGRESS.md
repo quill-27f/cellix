@@ -9908,7 +9908,7 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 ## 2026-12-25 · Delete at several carets, from the outside (to-do #366; claude-leads)
 
 - Tests only: the real binary, in a window of its own and with a server, gets unsaved words, a caret at each line's end and Delete. On the code before the fix it says what ended and whether the words were back in the next start. Two more cases for the buffer: a selection beside a caret, and selections that touch.
-- Not run yet.
+- Run on the Mac. With the Delete of before the fix, a window of its own ends, and with a server the server ends and is started again; what wasn't saved was back in the next, both times. It was on disk before the press, so what's typed in the last moment before a crash isn't covered. With the fix both are green. The test first said `CELLIX_SERVER=off`, which is no mode: Cellix takes a name it doesn't know for the server without a word, so it ran the server twice. Linux not run here.
 
 ## 2026-12-25 · A report nobody asked for holds no input (to-do #361; claude-leads)
 
@@ -9917,7 +9917,7 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - A report has 250 ms from its `?`, however it's cut. Esc, `[` and `?` typed within 50 ms of each other so wait 250 ms where they waited 50, and typed over a link that hands them over in one piece they come through, where they were stuck before.
 - An answer whose Esc was given as a key first, after its 50 ms, is still put together by `Replies` while one is owed, as before: however the rest is cut, if no gap in it is longer than the 100 ms that `Replies` waits. What the fork held for a report, and gave back, is no answer's any more: its `?` says so, and it's typed with its rest, also where that is there already. Told by whether anything came at once behind the Esc, it went wrong where the rest came just as the Esc's time ended: 1 of 5 runs.
 - Known: an answer cut behind its `?` for more than 250 ms, with Cellix idle, is typed, its Esc too. Where Cellix was busy meanwhile and the rest is there as it reads again, it's dropped.
-- Not run yet.
+- Run on the Mac: red on an earlier version of this, where a report cut twice was typed, and green ten times of ten now, with the fork's and `cellix-term`'s own tests; nine faults put in are each red. In those ten the last piece always came in time; that it comes just as the wait ends is tested by a clock of the test's own only. Linux not run here.
 
 ## 2026-12-25 · Enter ends a line as the file's own do (to-do #348; claude-leads)
 
@@ -9928,7 +9928,7 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - Delete Line on the last line of a file that ends in a line's end took the end before it as well, with `\n` too. It takes its own now.
 - As designed: a `\r` alone is one step, and a file whose first line ends in one gets `\n` from Enter.
 - Left: Track Changes takes a line's end out a character at a time (#350). What a menu puts in over several lines, as a block, an environment, a formula or a package's line, goes in with `\n`, and so does a notebook's new cell, as a notebook's text is written.
-- Not run yet.
+- Run on the Mac: green, and seven faults put in are each red. The state window's test put its bracket in as pasted text, which isn't closed; it types it now. Linux not run here.
 
 ## 2026-12-25 · A tracked edit is one step, at every caret (to-do #350; claude-leads)
 
@@ -9936,4 +9936,4 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - Crossing out several lines of a CRLF file took the `\r` in with the words, `{--one\r--}\n`, which split the line's end. It stays outside the marks whole. Backspace and Delete take it whole, also inside a suggestion.
 - What each caret takes is worked out on the text as it was, marks included, and what two of them take goes once. Cut takes only what's selected: with a caret put down last it also struck the character before that, or took out a line's end, which nobody had copied (in the releases too). Backspace and Delete on a page act at every caret, also without Track Changes, where Backspace behind a heading's or an item's hidden marks takes them whole at each. Undo gives back every caret where it was. A carriage return with no line feed behind it is crossed out like any character. Delete to the line's end from there struck the character before it.
 - As before: what's put over several lines stands behind the first of them, and Enter itself isn't tracked.
-- Not run yet.
+- Run on the Mac: green, and six faults put in are each red. One wasn't at first: no case had a caret whose line's end was in another's selection. There is one now. Linux not run here.
