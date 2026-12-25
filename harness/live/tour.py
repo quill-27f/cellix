@@ -1168,7 +1168,9 @@ def workspaces(scratch):
     shoot("381-machine-narrow", [*command("Show Machine"), ["until", "Disk"], ["wait", 0.8]],
           CODE_FILE, size="72x44", **machine("short"))
     shoot("381-machine-calm", seen, CODE_FILE, size="160x44", **machine("calm"))
-    shoot("381-machine-many", seen, CODE_FILE, size="160x48", **machine("many"))
+    # So many workspaces that the last row, "Everything else", is under the fold.
+    shoot("381-machine-many", [*command("Show Machine"), ["until", "atlas"], ["wait", 0.8]],
+          CODE_FILE, size="160x48", **machine("many"))
     shoot("381-machine-unknown", seen, CODE_FILE, size="160x48", **machine("unknown"))
     # The keyboard picks harbor, its agent and its test, and Enter asks.
     ask = [*seen, ["keys", "\x1b[B\x1b[B\x1b[B\r"], ["until", "Keep Running"], ["wait", 0.6]]

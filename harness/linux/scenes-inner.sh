@@ -44,6 +44,8 @@ for asked in "$@"; do
         monitor-over) machine=CELLIX_SCENE_MACHINE=over ;;
         monitor*) machine=CELLIX_SCENE_MACHINE=short ;;
     esac
+    # The Machine page's CLI is looked for beside Desktop, which is built apart, then on the PATH.
+    [ -z "$machine" ] || path=$PWD/target/debug:$path
     env PATH="$path" ${old:+"$old"} ${machine:+"$machine"} "$capture=/out/$picture.png" timeout 120 \
         python3 -I harness/live/scene_home.py "$desktop" --visual="$scene" \
         >"/out/$picture.log" 2>&1 || status=1

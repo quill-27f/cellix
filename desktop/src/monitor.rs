@@ -316,7 +316,7 @@ impl Desktop {
         // other scenes take, comes before the reader's first line.
         #[cfg(all(feature = "visual", unix))]
         if std::env::var_os("CELLIX_SCENE_CAPTURE").is_some()
-            && self.monitor.readings.busy().is_some()
+            && (self.monitor.readings.busy().is_some() || self.monitor.failed.is_some())
         {
             crate::visual::capture(ui.ctx(), "Machine");
         }
