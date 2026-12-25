@@ -24105,5 +24105,19 @@
     "title": "A server's stop that can't write what it leaves is undone: no agent is told to stop, agents may be started again, and a notebook's last results are kept by the next stop",
     "test": "a_stop_that_cant_write_what_it_leaves_is_undone",
     "passes": false
+  },
+  {
+    "id": "end-read-late-is-heard",
+    "milestone": 17,
+    "title": "An agent that ended just as it was told to stop isn't said to maybe run, however late a busy machine reads its end",
+    "test": "an_end_read_long_after_the_word_to_stop_failed_is_still_heard",
+    "passes": false
+  },
+  {
+    "id": "failed-word-waits-on-reading",
+    "milestone": 17,
+    "title": "After a word to stop fails, all its host still says is read, within the one deadline, before its agent is named as what may still run",
+    "test": "a_failed_word_is_waited_on_while_its_host_is_still_read",
+    "passes": false
   }
 ]

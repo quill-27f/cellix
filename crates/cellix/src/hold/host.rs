@@ -1999,7 +1999,10 @@ impl Held {
         let settles = self.settles.clone();
         let (replies, to) = (self.out.clone(), self.to());
         let mut trace = PtyTrace::start(&self.socket, "received");
+        // From before the thread runs until it's read all there is, or nobody takes it.
+        let reading = crate::last_words::reads(&to);
         std::thread::Builder::new().spawn(move || {
+            let reading = reading;
             let mut past = true;
             while let Ok((kind, payload)) = read_frame(&mut stream) {
                 match kind {
@@ -2044,6 +2047,7 @@ impl Held {
                     _ => {}
                 }
             }
+            drop(reading);
             // It ended, or the host went away and took the program with it.
             ended();
         })?;
@@ -4190,6 +4194,43 @@ mod tests {
         let shared = shared.lock().unwrap();
         let left: Vec<u64> = shared.clients.iter().map(|c| c.visit).collect();
         assert_eq!(left, [2], "the one asleep was let go");
+    }
+
+    /// Where the word to stop never got to a host, what it still says is read before its agent is
+    /// named as what may still run, however late that comes; and it's named as soon as the host
+    /// has gone without a word of its program's end.
+    #[test]
+    fn an_end_read_long_after_the_word_to_stop_failed_is_still_heard() {
+        for ends in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let socket = dir.path().join("9-9.sock");
+            let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+            let (go, told) = std::sync::mpsc::channel::<()>();
+            let host = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream.write_all(&frame(IDENT, b"itstoken")).unwrap();
+                told.recv().unwrap();
+                // It reads nothing that's sent, and speaks late.
+                std::thread::sleep(Duration::from_millis(300));
+                if ends {
+                    stream.write_all(&frame(EXITED, &[])).unwrap();
+                }
+            });
+            let held = Held::connect_as(&socket, Some("itstoken")).unwrap();
+            held.listen(Discards, || {}).unwrap();
+            // Its queue is full, so the word is refused.
+            (held.out.clone())
+                .write_all(&vec![0; crate::outbox::MOST])
+                .unwrap();
+            held.stop("lead");
+            go.send(()).unwrap();
+            let began = Instant::now();
+            let left = crate::last_words::finish(dir.path(), Duration::from_secs(30));
+            assert!(began.elapsed() < Duration::from_secs(30), "ends: {ends}");
+            let left: Vec<String> = left.into_iter().map(|(name, _)| name).collect();
+            assert_eq!(left.is_empty(), ends, "{left:?}");
+            host.join().unwrap();
+        }
     }
 
     /// A quit's mark that can't be read back proves nothing: the notes stay beside the socket,

@@ -10167,3 +10167,12 @@ argument". An attach that was taken by a server that then went was said to have 
 - `an_end_waits_for_an_agent_only_where_its_host_cant_settle_its_record` started its clock after its thread: corrected too.
 - The same lateness is in Cellix, by reading: where an agent ends by itself just as it's told to stop, and what it says is read more than 100 ms after, it's named as what may still run. Not changed here.
 - Unverified: not compiled yet, and no test has run.
+
+## 2026-12-25 · An agent that just ended isn't said to maybe run (claude-stop)
+
+- An agent that ended by itself just as it was told to stop could be listed as what may still run: the word to it failed, as its host was going, and the host's own last word had 100 ms to be read. On a busy machine it's read later.
+- The end no longer goes by the clock there. Whoever reads from a host says so until all of it is read, and an agent whose word failed is named only then, or at the deadline there was: 2 s, 1 s on a signal. Read to its end with no word of the program's, it's named at once, sooner than before.
+- Any connection to that host counts, by its token; of hosts from before tokens only the same connection.
+- A stop now takes up to that deadline, no longer 100 ms, where the word failed and the host still lives and says nothing, as one with 16 MB unread.
+- `a_late_failure_leaves_a_moment_to_hear_the_end_within_the_deadline` is `a_failed_word_is_waited_on_while_its_host_is_still_read` now: there's no moment any more.
+- Unverified: not compiled, and no test has run. Its rows are false.
