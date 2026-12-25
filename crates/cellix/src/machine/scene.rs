@@ -209,10 +209,12 @@ fn busy(name: &str) -> Busy {
                 tie: None,
                 load: load(memory, cpu),
             };
-            busy.boxes = vec![
-                linux(40, BoxKind::Vitrine, 5.1, 4.0),
-                linux(41, BoxKind::OrbStack, 0.3, 0.0),
-            ];
+            // The Vitrine box's ID is made up, as `CELLIX_SCENE_BOX` gives a scene's machine.
+            let tied = LinuxBox {
+                tie: Some("00c0ffee-0000-4000-8000-000000000390".to_string()),
+                ..linux(40, BoxKind::Vitrine, 5.1, 4.0)
+            };
+            busy.boxes = vec![tied, linux(41, BoxKind::OrbStack, 0.3, 0.0)];
             busy.unplaced = Some(Unplaced {
                 sessions: 2,
                 processes: 7,
@@ -221,7 +223,8 @@ fn busy(name: &str) -> Busy {
             });
             busy.elsewhere = Load {
                 unknown: 198,
-                ..load(1.1, 6.0)
+                // 58% the workspaces', 4% the boxes', and the rest of the machine's 64%.
+                ..load(1.1, 2.0)
             };
         }
         "unknown" => {

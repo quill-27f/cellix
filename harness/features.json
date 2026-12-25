@@ -25123,5 +25123,19 @@
     "title": "Desktop keeps a held row elsewhere where it was as the one above it changes",
     "test": "desktop_keeps_a_held_away_row_where_it_was_as_the_one_above_changes",
     "passes": true
+  },
+  {
+    "id": "machine-page-pick-past-reasons",
+    "milestone": 17,
+    "title": "Down and Up keep the picked row on the screen past reasons under rows",
+    "test": "down_and_up_keep_the_picked_row_on_the_screen_past_reasons_under_rows",
+    "passes": false
+  },
+  {
+    "id": "machine-page-held-reason",
+    "milestone": 17,
+    "title": "A held row stays where it is as a reason above it comes and goes",
+    "test": "a_held_row_stays_where_it_is_as_a_reason_above_it_comes_and_goes",
+    "passes": false
   }
 ]

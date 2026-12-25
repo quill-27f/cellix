@@ -3238,21 +3238,23 @@ impl Workspaces {
 
     /// Picks the row `by` rows on in Machine's list, and scrolls to it.
     fn pick_on_machine(&mut self, by: isize) {
-        let Some(at) = self.layer.as_mut().and_then(|l| l.machine_page.step(by)) else {
+        let stepped = self.layer.as_mut().and_then(|l| l.machine_page.step(by));
+        if stepped.is_none() {
             return;
-        };
+        }
         let laid = self.lay_out_layer(None);
         let shown = self.layer_area().h.saturating_sub(2);
-        let Some((layer, list)) = self.layer.as_mut().zip(laid.list) else {
+        let Some((layer, (from, to))) = self.layer.as_mut().zip(laid.picked) else {
             return;
         };
-        // The list's heading is its first row.
-        let row = list + 1 + at as u16;
+        // As it's laid out: a row above with a reason under it takes more than one.
         let top = layer.top();
-        if row < top {
-            layer.scroll(row as isize - top as isize, (laid.rows, shown));
-        } else if row >= top + shown {
-            layer.scroll((row + 1 - shown - top) as isize, (laid.rows, shown));
+        if from < top {
+            layer.scroll(from as isize - top as isize, (laid.rows, shown));
+        } else if to > top + shown {
+            // Its reason in view with it, and its name never scrolled off for that.
+            let by = (to - shown - top).min(from - top);
+            layer.scroll(by as isize, (laid.rows, shown));
         }
     }
 

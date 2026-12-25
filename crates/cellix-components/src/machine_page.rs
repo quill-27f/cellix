@@ -476,7 +476,9 @@ impl Page {
                 // One that's in another group by now stays as it was, where it was, till the
                 // rows are let go: moved in place it would stand under the wrong heading.
                 if now.under == line.under && now.depth == line.depth {
+                    let room = line.room.take();
                     *line = now.clone();
+                    line.room = room;
                 }
                 continue;
             }
@@ -601,6 +603,7 @@ impl Page {
                 act: None,
                 why: None,
                 under: None,
+                room: None,
             });
             if !open {
                 continue;
@@ -623,6 +626,7 @@ impl Page {
                     act: Some(Act::GoTo(folder.clone(), held.socket.clone())),
                     why: None,
                     under: None,
+                    room: None,
                 });
                 rows.extend(held.jobs.iter().map(|job| Line {
                     key: Key::Job(job.id),
@@ -638,6 +642,7 @@ impl Page {
                     act: ends_of(job).map(|_| Act::AskStop(job.id)),
                     why: why_of(job),
                     under: None,
+                    room: None,
                 }));
             }
             // What runs in these couldn't be told: they're named, with no figure of their own.
@@ -670,6 +675,7 @@ impl Page {
                     act: None,
                     why: None,
                     under: None,
+                    room: None,
                 }
             }));
             let others = [
@@ -700,6 +706,7 @@ impl Page {
                         act: None,
                         why: None,
                         under: None,
+                        room: None,
                     });
                 }
             }
@@ -753,6 +760,9 @@ impl Page {
             let machine = away.machine.as_ref()?;
             (!away.within.is_some_and(here)).then(|| away_line(away, 0, format!("on {machine}")))
         }));
+        for line in &mut rows {
+            line.room = line.why.clone();
+        }
         rows
     }
 
@@ -903,6 +913,9 @@ pub struct Line {
     pub why: Option<String>,
     /// The box it stands under.
     pub under: Option<ProcId>,
+    /// The reason a terminal made room for: `why` as it was when the row was listed. Held rows
+    /// keep it, so none under them moves as a reason comes and goes.
+    pub room: Option<String>,
 }
 
 /// A row with nothing said of it but its name.
@@ -921,6 +934,7 @@ fn line(key: Key, depth: u16, name: String, icon: (Icon, &'static str)) -> Line 
         act: None,
         why: None,
         under: None,
+        room: None,
     }
 }
 

@@ -1270,14 +1270,14 @@ pub fn draw(
         spots: Vec::new(),
         marks: Vec::new(),
     };
-    let mut list = None;
+    let mut listed = machine_page::Listed::default();
     let rows = match layer.tab {
         Tab::Workspaces => workspaces(&mut ink, (x, right), shown.cards),
         Tab::Notifications => notifications(&mut ink, (x, right), layer, shown),
         Tab::Machine => {
             let page = &layer.machine_page;
-            let (rows, from) = machine_page::draw(&mut ink, (x, right), page, shown.machine_name);
-            list = Some(from);
+            let (rows, at) = machine_page::draw(&mut ink, (x, right), page, shown.machine_name);
+            listed = at;
             rows
         }
         Tab::Projects => {
@@ -1344,7 +1344,8 @@ pub fn draw(
         spots,
         rows,
         marks,
-        list,
+        list: listed.from,
+        picked: listed.picked,
     }
 }
 
@@ -1357,6 +1358,8 @@ pub struct Laid {
     marks: Vec<(u16, u16, u16, Named, u16)>,
     /// The row of Machine's tab its list starts on.
     pub list: Option<u16>,
+    /// The rows of the one picked in it, first and after the last.
+    pub picked: Option<(u16, u16)>,
 }
 
 impl Laid {
