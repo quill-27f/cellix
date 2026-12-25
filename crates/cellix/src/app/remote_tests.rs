@@ -3072,3 +3072,959 @@ fn comment_actions_on_a_remote_doc_can_be_undone_and_reach_nothing_remote() {
     assert_ne!(app.threads, drafted, "Polish's words are still offered");
     assert_eq!(runs(dir.path()), 3, "nothing but Polish and Validate ran");
 }
+
+/// An agent's answer to the comment saying `text`, as `cellix reply` brings it.
+fn answered(app: &mut App, text: &str, answer: &str) {
+    let id = thread_saying(app, text).id;
+    let (found, was_found) = std::sync::mpsc::channel();
+    app.serve(cellix_agent::Request::Reply {
+        id,
+        author: "Claude Code".into(),
+        text: answer.into(),
+        found,
+    });
+    assert!(was_found.recv().unwrap(), "no comment for {answer:?}");
+}
+
+/// The comment's words changed to `to` by its card's Edit and Enter.
+fn reworded(app: &mut App, text: &str, to: &str) {
+    let id = thread_saying(app, text).id;
+    app.thread_hit(crate::threads::Hit::Edit(id));
+    app.handle(Event::Key(KeyEvent::ctrl('a')));
+    typed(app, to);
+    key(app, Key::Enter);
+    assert_eq!(thread_saying(app, to).id, id);
+}
+
+/// What each reply on the comment saying `text` says, its words and its replies the same in the
+/// file as on its card.
+fn replies_on(dir: &Path, app: &App, text: &str) -> Vec<String> {
+    let kept = cellix_review::threads::load(dir).unwrap();
+    let on = thread_saying(app, text);
+    let in_file = kept.iter().find(|t| t.id == on.id).expect("in the file");
+    assert_eq!((&in_file.text, &in_file.replies), (&on.text, &on.replies));
+    on.replies.iter().map(|r| r.text.clone()).collect()
+}
+
+/// A project's page with a comment on it saying `text`, its Comments pane open.
+fn commented(text: &str) -> (TempDir, App) {
+    let (dir, mut app) = project();
+    let path = dir.path().join("plan.md");
+    fs::write(&path, DOC).unwrap();
+    app.open(&path).unwrap();
+    comment(&mut app, "slow consumer", text);
+    app.dock.open = true;
+    app.dock.show_comments();
+    (dir, app)
+}
+
+const ASKED: &str = "Where is a slow consumer noticed?";
+
+/// Undo takes back what an action did to a comment, and an answer that came after it stays, in
+/// its place, on the card and in the file: after an Edit, a Resolve, and two undos in a row.
+/// It put the whole comment back as it was, and the answer was gone for good (#326).
+#[test]
+fn undoing_a_comment_action_keeps_the_answers_that_came_since() {
+    let (dir, mut app) = commented(ASKED);
+    let dir = dir.path();
+    answered(&mut app, ASKED, "In the lag chart.");
+    let changed = "Who notices a slow consumer?";
+    reworded(&mut app, ASKED, changed);
+    answered(&mut app, changed, "Whoever is on call.");
+    press_undo(&mut app);
+    let both = ["In the lag chart.", "Whoever is on call."];
+    assert_eq!(replies_on(dir, &app, ASKED), both);
+
+    // Two in a row, with an answer after each.
+    reworded(&mut app, ASKED, changed);
+    answered(&mut app, changed, "An alert, too.");
+    let id = thread_saying(&app, changed).id;
+    app.thread_hit(crate::threads::Hit::Resolve(id));
+    answered(&mut app, changed, "Added to the plan.");
+    let all = [both[0], both[1], "An alert, too.", "Added to the plan."];
+    ctrl_z(&mut app);
+    assert!(!thread_saying(&app, changed).resolved);
+    assert_eq!(replies_on(dir, &app, changed), all);
+    ctrl_z(&mut app);
+    assert_eq!(replies_on(dir, &app, ASKED), all);
+}
+
+/// A deleted reply comes back where it was, before the answers that came since, and an agent
+/// isn't told again of what it had, nor left out of what it hadn't.
+#[test]
+fn undoing_a_deleted_reply_keeps_the_answers_that_came_since() {
+    for told in [0, 1, 2] {
+        let (dir, mut app) = commented(ASKED);
+        let dir = dir.path();
+        answered(&mut app, ASKED, "First.");
+        answered(&mut app, ASKED, "Second.");
+        app.threads[0].told = Some(told);
+        let id = app.threads[0].id;
+        app.thread_hit(crate::threads::Hit::DeleteReply(id, 0));
+        app.press_button("Delete");
+        assert_eq!(replies_on(dir, &app, ASKED), ["Second."]);
+        answered(&mut app, ASKED, "Third.");
+        ctrl_z(&mut app);
+        assert_eq!(
+            replies_on(dir, &app, ASKED),
+            ["First.", "Second.", "Third."]
+        );
+        assert_eq!(app.threads[0].told, Some(told));
+    }
+}
+
+/// A comment made after another was deleted isn't given its number, so undoing the delete
+/// brings that one back beside it: it took the new one's place, and the new one was gone.
+#[test]
+fn undoing_a_deleted_comment_keeps_the_comment_made_since() {
+    let (dir, mut app) = commented(ASKED);
+    let id = app.threads[0].id;
+    app.thread_hit(crate::threads::Hit::Delete(id));
+    app.press_button("Delete");
+    assert!(app.threads.is_empty());
+    let new = "Which week exactly?";
+    comment(&mut app, "holiday week", new);
+    app.dock.show_comments();
+    answered(&mut app, new, "The first of December.");
+    app.undo_comment();
+    assert_eq!(thread_saying(&app, ASKED).id, id);
+    assert_ne!(thread_saying(&app, new).id, id);
+    assert_eq!(
+        replies_on(dir.path(), &app, new),
+        ["The first of December."]
+    );
+}
+
+/// Whether a comment is resolved, once said by someone else since, isn't turned back: by its
+/// doc as a Sync reads it, or with its plan as that's approved. The status says why.
+#[test]
+fn undo_leaves_what_someone_else_resolved_or_reopened_since() {
+    let (dir, mut app) = commented(ASKED);
+    let id = app.threads[0].id;
+    let said = |app: &App| app.message.borrow().to_string();
+    app.thread_hit(crate::threads::Hit::Resolve(id));
+    app.threads[0].resolved = false;
+    ctrl_z(&mut app);
+    assert!(!app.threads[0].resolved);
+    assert!(
+        said(&app).ends_with("not undone, as it was reopened since"),
+        "{}",
+        said(&app)
+    );
+
+    // Approved with its plan, it stays settled.
+    app.thread_hit(crate::threads::Hit::Resolve(id));
+    app.settle_plan_threads(&dir.path().join("plan.md"), None);
+    ctrl_z(&mut app);
+    assert!(app.threads[0].resolved);
+    assert!(
+        said(&app).ends_with("not undone, as it was resolved since"),
+        "{}",
+        said(&app)
+    );
+
+    // Resolved here and then in its doc, it stays as the doc has it.
+    let (dir, mut app) = project();
+    stand_in(dir.path());
+    read_doc(dir.path(), &mut app);
+    let theirs = "Where does 3x come from?";
+    let id = thread_saying(&app, theirs).id;
+    app.thread_hit(crate::threads::Hit::Resolve(id));
+    let mut read: serde_json::Value = serde_json::from_str(&read_answer(json!([]))).unwrap();
+    read["comments"][0]["resolved"] = json!(true);
+    answers(dir.path(), 2, &printed(&read.to_string()));
+    let (x, y) = find(&screen(&app), "Sync");
+    click(&mut app, x + 1, y);
+    until(&mut app, "synced", |app| {
+        runs(dir.path()) == 2 && app.remote.reading.is_none()
+    });
+    app.undo_comment();
+    assert!(thread_saying(&app, theirs).resolved);
+    assert!(
+        said(&app).ends_with("not undone, as it was resolved since"),
+        "{}",
+        said(&app)
+    );
+}
+
+/// A remote draft posted with its new words keeps them, as its doc has them now.
+#[test]
+fn undo_leaves_the_words_a_doc_has_since() {
+    let (dir, mut app) = project();
+    stand_in(dir.path());
+    read_doc(dir.path(), &mut app);
+    comment(&mut app, "holiday week", ASKED);
+    let changed = "Which week exactly?";
+    reworded(&mut app, ASKED, changed);
+    let at = app.threads.iter().position(|t| t.text == changed).unwrap();
+    app.threads[at].remote = Some(Remote::posted("c-41", 7));
+    app.undo_comment();
+    let on = thread_saying(&app, changed);
+    assert_eq!(on.remote, Some(Remote::posted("c-41", 7)));
+    let said = app.message.borrow().to_string();
+    assert!(
+        said.ends_with("not undone, as it was posted since"),
+        "{said}"
+    );
+}
+
+/// A comment on code waits among the review's notes. Undo changes the note back while it
+/// waits; one that went to an agent since isn't put there again, and the status says so.
+#[test]
+fn undo_doesnt_tell_an_agent_twice_of_a_comment_it_took() {
+    let (dir, mut app) = project();
+    let path = dir.path().join("queue.rs");
+    fs::write(&path, "fn drain() {}\nfn fill() {}\n").unwrap();
+    app.open(&path).unwrap();
+    comment(&mut app, "drain", ASKED);
+    comment(&mut app, "fill", "And this one?");
+    let waiting = |app: &App| -> Vec<String> {
+        let notes = app.comments.lock().unwrap();
+        notes.iter().map(|c| c.text.clone()).collect()
+    };
+    let both = [ASKED, "And this one?"];
+    assert_eq!(waiting(&app), both);
+    let changed = "Who drains it?";
+    reworded(&mut app, ASKED, changed);
+    assert_eq!(waiting(&app), [changed, both[1]]);
+    app.undo_comment();
+    assert_eq!(waiting(&app), both, "its words, in its place");
+
+    // Resolved it doesn't wait; undone it does, in its place, once.
+    let id = thread_saying(&app, ASKED).id;
+    app.thread_hit(crate::threads::Hit::Resolve(id));
+    assert_eq!(waiting(&app), [both[1]]);
+    app.undo_comment();
+    assert_eq!(waiting(&app), both);
+
+    // Taken with its new words, it has gone.
+    reworded(&mut app, ASKED, changed);
+    app.comments.lock().unwrap().clear();
+    app.undo_comment();
+    assert!(waiting(&app).is_empty(), "{:?}", waiting(&app));
+    thread_saying(&app, ASKED);
+    let said = app.message.borrow().to_string();
+    assert!(
+        said.contains("an agent has it as it was before the undo"),
+        "{said}"
+    );
+}
+
+/// What waits for an agent: each note's line and words.
+fn notes(app: &App) -> Vec<(usize, String)> {
+    let waiting = app.comments.lock().unwrap();
+    waiting.iter().map(|c| (c.line, c.text.clone())).collect()
+}
+
+/// A comment saying `text` on line `line` of the code in front.
+fn on_line(app: &mut App, line: usize, text: &str) -> u32 {
+    let editor = app.editor_mut().unwrap();
+    let all = editor.buffer.text();
+    let from: usize = all
+        .lines()
+        .take(line - 1)
+        .map(|l| l.chars().count() + 1)
+        .sum();
+    editor.selections.set_single(cellix_core::Selection {
+        anchor: from,
+        head: from + "retry();".len(),
+        goal: None,
+    });
+    app.run(Command::AddComment);
+    typed(app, text);
+    key(app, Key::Enter);
+    app.threads.last().unwrap().id
+}
+
+/// The same line of code three times, with "B" said of the first and "A" of the second.
+fn alike() -> (TempDir, App, u32, u32) {
+    let (dir, mut app) = project();
+    let path = dir.path().join("queue.rs");
+    fs::write(&path, "retry();\nfill();\nretry();\ndrain();\nretry();\n").unwrap();
+    app.open(&path).unwrap();
+    let first = on_line(&mut app, 1, "B");
+    let second = on_line(&mut app, 3, "A");
+    assert_eq!(notes(&app), [(1, "B".into()), (3, "A".into())]);
+    (dir, app, first, second)
+}
+
+fn edited(app: &mut App, id: u32, to: &str) {
+    app.thread_hit(crate::threads::Hit::Edit(id));
+    app.handle(Event::Key(KeyEvent::ctrl('a')));
+    typed(app, to);
+    key(app, Key::Enter);
+}
+
+/// Two notes on the same words of a file that come to say the same are still two: Edit,
+/// Resolve, Delete and Undo each change the one of their own comment, and one made after an
+/// agent took them isn't changed for one it took (codex-review).
+#[test]
+fn each_comments_note_is_its_own_though_another_says_the_same() {
+    let both = |a: &str, b: &str| vec![(1, a.to_string()), (3, b.to_string())];
+    let (_dir, mut app, first, second) = alike();
+    edited(&mut app, second, "B");
+    assert_eq!(notes(&app), both("B", "B"));
+    app.undo_comment();
+    assert_eq!(notes(&app), both("B", "A"));
+
+    edited(&mut app, second, "B");
+    for delete in [false, true] {
+        if delete {
+            app.thread_hit(crate::threads::Hit::Delete(second));
+            app.press_button("Delete");
+        } else {
+            app.thread_hit(crate::threads::Hit::Resolve(second));
+        }
+        assert_eq!(notes(&app), [(1, "B".to_string())], "deleted: {delete}");
+        app.undo_comment();
+        assert_eq!(notes(&app), both("B", "B"), "deleted: {delete}");
+    }
+
+    // An agent takes both, and a new comment there says the same.
+    app.comments.lock().unwrap().clear();
+    on_line(&mut app, 5, "B");
+    app.undo_comment();
+    assert_eq!(
+        notes(&app),
+        [(5, "B".to_string())],
+        "the new one is as it was"
+    );
+    assert_eq!(
+        app.threads.iter().find(|t| t.id == second).unwrap().text,
+        "A"
+    );
+    assert_eq!(
+        app.threads.iter().find(|t| t.id == first).unwrap().text,
+        "B"
+    );
+}
+
+/// An agent takes the notes just as a comment is resolved: the action took nothing out, so
+/// Undo puts nothing back for the agent to be told twice (codex-review).
+#[test]
+fn a_note_an_agent_takes_during_an_action_doesnt_come_back() {
+    let (_dir, mut app, _, second) = alike();
+    app.undoable("Comment resolved", &[second], |app| {
+        app.comments.lock().unwrap().clear();
+        let thread = app.threads.iter_mut().find(|t| t.id == second).unwrap();
+        thread.resolved = true;
+        app.take_note_out(second);
+    });
+    app.undo_comment();
+    assert!(!app.threads.iter().any(|t| t.resolved));
+    assert_eq!(notes(&app), []);
+}
+
+/// The notes the last run kept, as Cellix 0.41 wrote them: with nothing of whose they are.
+fn as_0_41_kept(kept: &str) -> String {
+    let mut old: Vec<serde_json::Value> = serde_json::from_str(kept).unwrap();
+    for note in &mut old {
+        for new in ["thread", "made"] {
+            assert!(note.as_object_mut().unwrap().remove(new).is_some());
+        }
+        assert_eq!(
+            note.as_object().unwrap().len(),
+            5,
+            "what 0.41 wrote: {note}"
+        );
+    }
+    serde_json::to_string(&old).unwrap()
+}
+
+/// The project opened again, with these notes kept from the last run.
+fn reopened(dir: &TempDir, kept: &str) -> App {
+    let mut app = App::new(dir.path().to_path_buf(), (210, 46));
+    fs::write(app.unsent_file(), kept).unwrap();
+    app.restore_unsent();
+    app
+}
+
+/// Notes kept for the next run say which comment they're for; one an older Cellix kept, which
+/// doesn't, is found by its words where one comment alone has them. What an agent is given
+/// says nothing of it.
+#[test]
+fn notes_kept_for_the_next_run_find_their_comments() {
+    use super::ThreadHit;
+    let (dir, app, _, second) = alike();
+    app.finish().unwrap();
+    let kept = fs::read_to_string(app.unsent_file()).unwrap();
+    for kept in [kept.clone(), as_0_41_kept(&kept)] {
+        let mut next = reopened(&dir, &kept);
+        let (reply, given) = std::sync::mpsc::channel();
+        next.serve(cellix_agent::Request::Waiting(reply));
+        assert!(!given.recv().unwrap().contains("thread"));
+        next.thread_hit(ThreadHit::Resolve(second));
+        assert_eq!(notes(&next), [(1, "B".to_string())]);
+        next.undo_comment();
+        next.finish().unwrap();
+    }
+
+    // Once both say the same, only the number tells whose each is.
+    let mut app = reopened(&dir, &kept);
+    edited(&mut app, second, "B");
+    app.finish().unwrap();
+    let kept = fs::read_to_string(app.unsent_file()).unwrap();
+    let both = [(1, "B".to_string()), (3, "B".to_string())];
+    for (kept, left) in [(kept.clone(), &both[..1]), (as_0_41_kept(&kept), &both[..])] {
+        let mut next = reopened(&dir, &kept);
+        next.thread_hit(ThreadHit::Resolve(second));
+        assert_eq!(notes(&next), left);
+        next.undo_comment();
+        next.finish().unwrap();
+    }
+}
+
+/// A comment that moved with its text is still its note's after a restart, though the note says
+/// the line it was made on (codex-review).
+#[test]
+fn a_moved_comments_note_is_still_its_own_after_a_restart() {
+    let (dir, mut app, _, second) = alike();
+    let thread = app.threads.iter_mut().find(|t| t.id == second).unwrap();
+    thread.line = 5;
+    app.save_threads();
+    app.finish().unwrap();
+    let kept = fs::read_to_string(app.unsent_file()).unwrap();
+    let mut next = reopened(&dir, &kept);
+    edited(&mut next, second, "New words");
+    let said: Vec<String> = notes(&next).into_iter().map(|(_, text)| text).collect();
+    assert_eq!(said, ["B", "New words"]);
+}
+
+/// A note tied to no comment stays so: with one of the two it could be of deleted, the other
+/// isn't taken for its own at the next start (codex-review).
+#[test]
+fn a_note_tied_to_none_stays_so_when_one_comment_alike_is_left() {
+    use super::ThreadHit;
+    let (dir, mut app, first, second) = alike();
+    edited(&mut app, second, "B");
+    app.finish().unwrap();
+    let kept = fs::read_to_string(app.unsent_file()).unwrap();
+    let mut next = reopened(&dir, &as_0_41_kept(&kept));
+    next.thread_hit(ThreadHit::Delete(first));
+    next.press_button("Delete");
+    next.finish().unwrap();
+    let kept = fs::read_to_string(next.unsent_file()).unwrap();
+    let mut last = reopened(&dir, &kept);
+    last.thread_hit(ThreadHit::Resolve(second));
+    assert_eq!(notes(&last), [(1, "B".into()), (3, "B".into())]);
+}
+
+/// A note no comment is proven to be the one of stays for the agent, whatever is done to the
+/// comments: an older Cellix's where two say the same and an agent had the first's, also once
+/// a line put in above has the first where the other's note says; and a numbered one whose
+/// number is another comment's, as the comments' file was lost or is an older one (codex-review).
+#[test]
+fn a_note_that_may_be_anothers_is_left_alone() {
+    use super::ThreadHit;
+    for moved in [false, true] {
+        let (dir, mut app) = project();
+        let path = dir.path().join("queue.rs");
+        fs::write(&path, "retry();\nretry();\nretry();\n").unwrap();
+        app.open(&path).unwrap();
+        let first = on_line(&mut app, 1, "B");
+        app.comments.lock().unwrap().clear();
+        let second = on_line(&mut app, 2, "B");
+        app.finish().unwrap();
+        let kept = fs::read_to_string(app.unsent_file()).unwrap();
+        if moved {
+            for thread in &mut app.threads {
+                thread.line += 1;
+            }
+            app.save_threads();
+        }
+        let mut next = reopened(&dir, &as_0_41_kept(&kept));
+        next.thread_hit(ThreadHit::Resolve(first));
+        assert_eq!(notes(&next), [(2, "B".to_string())], "moved: {moved}");
+        next.thread_hit(ThreadHit::Delete(second));
+        next.press_button("Delete");
+        assert_eq!(notes(&next), [(2, "B".to_string())], "moved: {moved}");
+    }
+
+    // Its own comment as it was before an edit: the same number and time, and other words.
+    let (dir, mut app, first, _) = alike();
+    app.finish().unwrap();
+    let kept = fs::read_to_string(app.unsent_file()).unwrap();
+    app.threads[0].text = "Before an edit".into();
+    app.save_threads();
+    let mut next = reopened(&dir, &kept);
+    next.thread_hit(ThreadHit::Resolve(first));
+    assert_eq!(notes(&next).len(), 2);
+
+    // The comments' file is gone, or has another comment by that number, when it's read.
+    for there in [false, true] {
+        let (dir, app, first, _) = alike();
+        app.finish().unwrap();
+        let kept = fs::read_to_string(app.unsent_file()).unwrap();
+        let mut threads = app.threads.clone();
+        threads.truncate(1);
+        threads[0].text = "Another".into();
+        threads[0].at -= 60;
+        if !there {
+            threads.clear();
+        }
+        cellix_review::threads::save(dir.path(), &threads).unwrap();
+        let mut next = reopened(&dir, &kept);
+        if !there {
+            next.open(&dir.path().join("queue.rs")).unwrap();
+            assert_eq!(on_line(&mut next, 5, "Another"), first);
+            next.comments.lock().unwrap().pop();
+        }
+        let both = [(1, "B".to_string()), (3, "A".to_string())];
+        edited(&mut next, first, "Reworded");
+        assert_eq!(notes(&next), both, "there: {there}");
+        next.thread_hit(ThreadHit::Delete(first));
+        next.press_button("Delete");
+        assert_eq!(notes(&next), both, "there: {there}");
+    }
+}
+
+/// A remote doc's comment with Sam's reply and two of the reviewer's drafts, A then B, and
+/// B being posted.
+fn posting() -> (TempDir, App, u32) {
+    let (dir, mut app) = project();
+    stand_in(dir.path());
+    read_doc(dir.path(), &mut app);
+    let thread = &mut app.threads[0];
+    for text in ["A", "B"] {
+        let mut reply = cellix_review::threads::Reply::new("You", text);
+        reply.remote = Some(Remote::draft());
+        thread.replies.push(reply);
+    }
+    thread.replies[2].remote.as_mut().unwrap().state = Sent::Posting;
+    let id = thread.id;
+    (dir, app, id)
+}
+
+/// A reply deleted, and brought back or not, while one after it is being posted: the doc's
+/// id goes to the one that was posted, wherever it stands by then (codex-review).
+#[test]
+fn a_posted_reply_gets_its_own_doc_id_wherever_it_stands() {
+    for undone in [false, true] {
+        let (_dir, mut app, id) = posting();
+        let b = app.threads[0].replies[2].id;
+        app.delete_reply(id, 1);
+        if undone {
+            app.undo_comment();
+        }
+        app.threads[0]
+            .replies
+            .push(cellix_review::threads::Reply::new("Claude Code", "C"));
+        app.finish_post(id, Some(b), Ok(r#"{"id":"r-9"}"#.into()));
+        for reply in &app.threads[0].replies {
+            let doc_id = reply.remote.as_ref().map_or("", |r| &r.id);
+            assert_eq!(
+                doc_id == "r-9",
+                reply.text == "B",
+                "undone: {undone}, {reply:?}"
+            );
+        }
+        assert_eq!(app.threads[0].replies.len(), if undone { 4 } else { 3 });
+    }
+}
+
+/// What's being posted can't be deleted, nor the comment it's on, asked before the post began
+/// or after: its end would have nowhere to go, and Undo would bring it back posting for good.
+#[test]
+fn what_is_being_posted_isnt_deleted() {
+    use super::ThreadHit;
+    let wait = "It's being posted: wait a moment";
+    let (_dir, mut app, id) = posting();
+    for hit in [ThreadHit::DeleteReply(id, 2), ThreadHit::Delete(id)] {
+        app.thread_hit(hit);
+        assert!(app.asking.is_none());
+        assert_eq!(*app.message.borrow(), wait);
+    }
+    // Its post began while the question stood.
+    for hit in [ThreadHit::DeleteReply(id, 2), ThreadHit::Delete(id)] {
+        let state = |app: &mut App, state| {
+            app.threads[0].replies[2].remote.as_mut().unwrap().state = state;
+        };
+        state(&mut app, Sent::Draft);
+        app.thread_hit(hit);
+        assert!(app.asking.is_some());
+        state(&mut app, Sent::Posting);
+        app.press_button("Delete");
+        assert_eq!(*app.message.borrow(), wait);
+        assert_eq!(app.threads[0].replies.len(), 3);
+    }
+}
+
+/// Two replies alike in all they say are still two: the first deleted and undone, an agent is
+/// told neither again. So through the file as 0.41.2 writes it too, which has nothing of which
+/// reply is which, as this Cellix's has nothing (codex-review).
+#[test]
+fn two_replies_alike_are_told_apart_by_undo() {
+    let (dir, mut app) = commented(ASKED);
+    let mut twins = [(); 2].map(|()| cellix_review::threads::Reply::new("Claude Code", "Done."));
+    twins[1].at = twins[0].at;
+    assert_eq!(twins[0], twins[1]);
+    assert_ne!(twins[0].id, twins[1].id);
+    app.threads[0].replies = twins.to_vec();
+    app.save_threads();
+    let file = dir.path().join(".cellix/threads.json");
+    let written: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    for reply in written[0]["replies"].as_array().unwrap() {
+        let mut keys: Vec<_> = reply.as_object().unwrap().keys().collect();
+        keys.sort();
+        assert_eq!(keys, ["at", "author", "text"], "as 0.41.2 writes it");
+    }
+    let mut app = App::new(dir.path().to_path_buf(), (210, 46));
+    assert_eq!(app.threads[0].replies, twins);
+    app.threads[0].told = Some(1);
+    let kept = app.threads[0].replies.iter().map(|r| r.id);
+    let kept: Vec<_> = kept.collect();
+    assert_ne!(kept[0], kept[1]);
+    let id = app.threads[0].id;
+    app.delete_reply(id, 0);
+    assert_eq!(app.threads[0].told, Some(0));
+    assert_eq!(app.threads[0].replies[0].id, kept[1]);
+    app.undo_comment();
+    assert_eq!(app.threads[0].told, Some(1));
+    let back: Vec<_> = app.threads[0].replies.iter().map(|r| r.id).collect();
+    assert_eq!(back, kept);
+}
+
+/// Delete's question names the button that brings it back, which works with a reply begun on
+/// another comment, and leaves that as it was: the key goes to the reply then. The status and
+/// the pane's row name a key only while it would undo, and the one it's bound to (codex-review).
+#[test]
+fn undo_is_named_by_the_button_and_by_a_key_only_where_it_reaches() {
+    use super::ThreadHit;
+    let (_dir, mut app) = commented(ASKED);
+    comment(&mut app, "holiday week", "Which week exactly?");
+    app.dock.show_comments();
+    let (first, second) = (app.threads[0].id, app.threads[1].id);
+    app.thread_hit(ThreadHit::Reply(first));
+    typed(&mut app, "Half a thou");
+    app.thread_hit(ThreadHit::Delete(second));
+    let asked = app.asking.as_ref().unwrap().detail.clone();
+    assert!(
+        asked.ends_with("press Undo at the top of Comments to bring it back."),
+        "{asked}"
+    );
+    app.press_button("Delete");
+    let said = app.message.borrow().to_string();
+    assert_eq!(
+        said,
+        "Comment deleted \u{b7} Undo is at the top of Comments"
+    );
+    let shown = screen(&app).text();
+    assert!(
+        shown.contains("Comment deleted") && !shown.contains("Ctrl+Z"),
+        "{shown}"
+    );
+    press_undo(&mut app);
+    assert_eq!(app.threads.len(), 2);
+    let draft = app.dock.draft.as_ref().expect("still being written");
+    assert_eq!(draft.text.to_string(), "Half a thou");
+
+    // Nothing being written, and Undo on a key of the person's.
+    key(&mut app, Key::Esc);
+    let own = ("Undo".to_string(), vec!["Ctrl+Alt+U".to_string()]);
+    app.settings.keybindings.extend([own]);
+    app.workflow.keys = crate::keys::Bindings::new(&app.settings.keybindings);
+    app.thread_hit(ThreadHit::Resolve(second));
+    let said = app.message.borrow().to_string();
+    assert_eq!(said, "Comment resolved \u{b7} Undo (Ctrl+Alt+U)");
+    let shown = screen(&app).text();
+    assert!(shown.contains("Comment resolved (Ctrl+Alt+U)"), "{shown}");
+}
+
+/// Deleting a reply the doc has takes it from this machine alone, and says so.
+#[test]
+fn deleting_a_reply_the_doc_has_says_a_sync_can_bring_it_back() {
+    let (dir, mut app) = project();
+    stand_in(dir.path());
+    read_doc(dir.path(), &mut app);
+    let id = app.threads[0].id;
+    app.thread_hit(crate::threads::Hit::DeleteReply(id, 0));
+    let asked = app.asking.as_ref().unwrap().detail.clone();
+    assert!(
+        asked.starts_with("Deletes it here only; the next Sync can bring it back."),
+        "{asked}"
+    );
+}
+
+/// Keeps the project's comments from being written, by a file where their folder was.
+fn blocked(dir: &TempDir) {
+    fs::rename(dir.path().join(".cellix"), dir.path().join("aside")).unwrap();
+    fs::write(dir.path().join(".cellix"), "in the way").unwrap();
+}
+
+fn unblocked(dir: &TempDir) {
+    fs::remove_file(dir.path().join(".cellix")).unwrap();
+    fs::rename(dir.path().join("aside"), dir.path().join(".cellix")).unwrap();
+}
+
+const UNSAVED: &str = "These comments aren't saved yet";
+const LOSING: &str = "Quit without your comments?";
+
+/// What the status says, which is that the comments couldn't be saved.
+fn unsaved_why(app: &App) -> String {
+    let said = app.message.borrow().to_string();
+    assert!(said.starts_with("Could not save comments: "), "{said}");
+    said
+}
+
+fn asked_title(app: &App) -> Option<String> {
+    app.asking.as_ref().map(|q| q.title.to_string())
+}
+
+/// Undo whose comments can't be written says that, not "Undid", and the pane says it while it
+/// stands. The write alone is tried again, by the tick and before a quit, which asks; once it
+/// can be, what was undone is there when the project is opened again (codex-review).
+#[test]
+fn an_undo_that_cant_be_saved_is_said_and_saved_once_it_can_be() {
+    use super::ThreadHit;
+    let (dir, mut app) = commented(ASKED);
+    let id = app.threads[0].id;
+    app.thread_hit(ThreadHit::Delete(id));
+    app.press_button("Delete");
+    blocked(&dir);
+    app.undo_comment();
+    unsaved_why(&app);
+    assert!(screen(&app).text().contains(UNSAVED));
+    assert!(app.keep_state_said().is_err());
+    unsaved_why(&app);
+    assert!(screen(&app).text().contains(UNSAVED));
+    app.run(Command::Quit);
+    assert!(!app.quit);
+    assert_eq!(asked_title(&app).as_deref(), Some(LOSING));
+    app.press_button("Cancel");
+    assert_eq!(app.threads.len(), 1);
+
+    // An action of its own is said the same way.
+    app.thread_hit(ThreadHit::Resolve(id));
+    unsaved_why(&app);
+    app.undo_comment();
+
+    unblocked(&dir);
+    assert!(cellix_review::threads::load(dir.path()).unwrap().is_empty());
+    app.keep_state_said().unwrap();
+    assert!(!screen(&app).text().contains(UNSAVED));
+    let again = App::new(dir.path().to_path_buf(), (210, 46));
+    assert_eq!(again.threads.len(), 1);
+    assert_eq!(again.threads[0].text, ASKED);
+    app.run(Command::Quit);
+    assert!(app.quit);
+}
+
+/// Quit Anyway is for the comments as they were when it was asked: with a reply come since, it
+/// asks again. And it tries the save once more, which may work by then (codex-review).
+#[test]
+fn quit_anyway_answers_for_the_comments_it_was_asked_of() {
+    for saves_by_then in [false, true] {
+        let (dir, mut app) = commented(ASKED);
+        let id = app.threads[0].id;
+        blocked(&dir);
+        app.thread_hit(super::ThreadHit::Resolve(id));
+        app.run(Command::Quit);
+        assert_eq!(asked_title(&app).as_deref(), Some(LOSING));
+        answered(&mut app, ASKED, "A reply while it asks");
+        if saves_by_then {
+            unblocked(&dir);
+        } else {
+            app.press_button("Quit Anyway");
+            assert!(!app.quit, "the reply wasn't answered for");
+            assert_eq!(asked_title(&app).as_deref(), Some(LOSING));
+            assert!(app.threads_unsaved.borrow().is_some());
+        }
+        app.press_button("Quit Anyway");
+        assert!(app.quit);
+        app.finish().unwrap();
+        if !saves_by_then {
+            unblocked(&dir);
+        }
+        let kept = cellix_review::threads::load(dir.path()).unwrap();
+        assert_eq!(kept[0].replies.len(), usize::from(saves_by_then));
+    }
+}
+
+/// Quit's Don't Save throws a file's edits away only as the quit happens. With the comments'
+/// question after it cancelled, or answered and the quit refused, they're kept on disk by every
+/// tick, and are there when Cellix is opened again after a hang-up (codex-review).
+#[test]
+fn edits_not_saved_at_a_quit_that_doesnt_happen_are_kept() {
+    for refused in [false, true] {
+        let (dir, mut app) = commented(ASKED);
+        let path = dir.path().join("notes.txt");
+        fs::write(&path, "as saved\n").unwrap();
+        app.restore_state();
+        app.open(&path).unwrap();
+        typed(&mut app, "Unsaved words ");
+        blocked(&dir);
+        let id = app.threads[0].id;
+        app.thread_hit(super::ThreadHit::Resolve(id));
+        app.run(Command::Quit);
+        app.press_button("Don't Save");
+        assert_eq!(asked_title(&app).as_deref(), Some(LOSING));
+        let _ = app.keep_state_said();
+        if refused {
+            // Another change to the comments: the answer isn't theirs, so it asks again.
+            answered(&mut app, ASKED, "Meanwhile");
+            app.press_button("Quit Anyway");
+            assert!(!app.quit);
+            let _ = app.keep_state_said();
+        }
+        app.press_button("Cancel");
+        let _ = app.keep_state_said();
+        drop(app);
+        unblocked(&dir);
+        let mut next = App::new(dir.path().to_path_buf(), (210, 46));
+        next.restore_state();
+        let texts: Vec<String> = next.editors.iter().map(|e| e.buffer.text()).collect();
+        assert!(
+            texts.iter().any(|t| t.contains("Unsaved words")),
+            "refused: {refused}, {texts:?}"
+        );
+    }
+}
+
+/// On a server, its last window's quit: the copy on disk loses what Don't Save threw away last,
+/// once nothing else refuses the quit. Refused as the comments can't be written, the file on
+/// disk has the edits and their Undo right then, with no tick between, and a Cellix that opens
+/// from it has them; so does one refused after they went. A quit that happens leaves them out
+/// (codex-review).
+#[test]
+fn a_served_quit_refused_after_dont_save_leaves_the_edits_on_disk() {
+    let served = || {
+        let (dir, mut app) = commented(ASKED);
+        let path = dir.path().join("notes.txt");
+        fs::write(&path, "as saved\n").unwrap();
+        app.restore_state();
+        app.served = true;
+        app.view.steady = true;
+        app.open(&path).unwrap();
+        typed(&mut app, "Unsaved words ");
+        app.keep_state_said().unwrap();
+        (dir, app)
+    };
+    let on_disk = |app: &App| fs::read_to_string(app.state_file()).unwrap();
+    let has_them = |dir: &TempDir| {
+        let mut next = App::new(dir.path().to_path_buf(), (210, 46));
+        next.restore_state();
+        let find = |app: &App| {
+            let mut texts = app.editors.iter().map(|e| e.buffer.text());
+            texts.find(|t| t.contains("as saved"))
+        };
+        assert!(find(&next).unwrap().contains("Unsaved words"));
+        next.open(&dir.path().join("notes.txt")).unwrap();
+        for _ in 0..5 {
+            next.run(Command::Undo);
+        }
+        assert_eq!(find(&next).unwrap(), "as saved\n", "Undo went on");
+    };
+
+    let (dir, mut app) = served();
+    blocked(&dir);
+    let id = app.threads[0].id;
+    app.thread_hit(super::ThreadHit::Resolve(id));
+    app.run(Command::Quit);
+    app.press_button("Don't Save");
+    assert!(!app.quit && !app.letting_go(), "the quit was refused");
+    assert!(on_disk(&app).contains("Unsaved words"), "{}", on_disk(&app));
+    drop(app);
+    unblocked(&dir);
+    has_them(&dir);
+
+    // Refused by what the server looks at last, after they went.
+    let (dir, mut app) = served();
+    app.discarded = app.unsaved_now();
+    app.throw_discarded().unwrap();
+    assert!(!on_disk(&app).contains("Unsaved words"));
+    app.quit_let_go();
+    assert!(on_disk(&app).contains("Unsaved words"));
+    drop(app);
+    has_them(&dir);
+
+    // Not refused: they're gone, once and for all.
+    let (_dir, mut app) = served();
+    app.discarded = app.unsaved_now();
+    assert!(app.detach_served() == super::LetGo::Done);
+    assert!(!on_disk(&app).contains("Unsaved words"));
+}
+
+/// A number is never given to a second comment, though the first was deleted and has left
+/// Undo's list, by which a note or a question would take one for the other (codex-review).
+#[test]
+fn a_deleted_comments_number_is_never_given_again() {
+    use super::ThreadHit;
+    let (_dir, mut app, first, second) = alike();
+    app.thread_hit(ThreadHit::Delete(second));
+    app.press_button("Delete");
+    for _ in 0..15 {
+        app.thread_hit(ThreadHit::Resolve(first));
+        app.thread_hit(ThreadHit::Reopen(first));
+    }
+    assert!(on_line(&mut app, 5, "A new one") > second);
+}
+
+/// A save tried again never goes over what another program wrote meanwhile, there or not
+/// before, nor over a file that couldn't be read: the comments here stay unsaved, and it's
+/// said why, in sight and at the quit. Moved away as it says, they're saved (codex-review).
+#[test]
+fn comments_are_never_written_over_a_file_that_is_anothers() {
+    let newer = |dir: &TempDir, text: &str| {
+        let folder = dir.path().join(".cellix");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("threads.json"), text).unwrap();
+    };
+    let code = |app: &mut App, dir: &TempDir| {
+        let path = dir.path().join("queue.rs");
+        fs::write(&path, "retry();\n").unwrap();
+        app.open(&path).unwrap();
+        on_line(app, 1, "Mine");
+        app.dock.show_comments();
+    };
+    for (before, there, why) in [
+        // Read, then written by another while a save failed.
+        (
+            "retried",
+            "[]",
+            "another program wrote the comments file since",
+        ),
+        (
+            "missing",
+            "[]",
+            "another program wrote the comments file since",
+        ),
+        ("unread", "{ nope", "the comments file can't be read"),
+    ] {
+        let (dir, mut app) = if before == "retried" {
+            let (dir, mut app) = commented(ASKED);
+            blocked(&dir);
+            app.thread_hit(super::ThreadHit::Resolve(app.threads[0].id));
+            unsaved_why(&app);
+            unblocked(&dir);
+            newer(&dir, there);
+            (dir, app)
+        } else {
+            let (dir, mut app) = project();
+            if before == "unread" {
+                newer(&dir, there);
+                app = App::new(dir.path().to_path_buf(), (210, 46));
+            } else {
+                newer(&dir, there);
+            }
+            code(&mut app, &dir);
+            (dir, app)
+        };
+        let file = dir.path().join(".cellix/threads.json");
+        assert!(app.keep_state_said().is_err(), "{before}");
+        let said = unsaved_why(&app);
+        assert!(said.contains(why), "{before}: {said}");
+        assert!(screen(&app).text().contains(UNSAVED), "{before}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), there, "{before}");
+        app.run(Command::Quit);
+        assert!(!app.quit, "{before}");
+        assert_eq!(asked_title(&app).as_deref(), Some(LOSING), "{before}");
+        app.press_button("Cancel");
+
+        fs::remove_file(&file).unwrap();
+        app.keep_state_said().unwrap();
+        let kept = cellix_review::threads::load(dir.path()).unwrap();
+        assert_eq!(kept.len(), app.threads.len(), "{before}");
+        assert!(!screen(&app).text().contains(UNSAVED), "{before}");
+    }
+}

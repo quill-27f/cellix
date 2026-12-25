@@ -602,6 +602,9 @@ const GROUP_CHANGED: &str = "Those agents changed since the menu opened, so noth
 fn same(a: &[usize], b: &[usize]) -> bool {
     a.len() == b.len() && a.iter().all(|i| b.contains(i))
 }
+/// How a deleted comment or reply comes back, as the question before it says: by the button,
+/// since the key may be the text's just then, or another's.
+const UNDO_IT: &str = "Right after, press Undo at the top of Comments to bring it back.";
 const REPLY_GONE: &str = "That reply was deleted or changed meanwhile, so nothing was done.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -926,6 +929,8 @@ enum Choice {
     SaveReview(PathBuf),
     Git(GitChoice),
     Worktree(WorktreeChoice),
+    /// Quits though the comments couldn't be saved, as they were at this many changes.
+    QuitLosingComments(u64),
     /// Take a remote doc and its comments off this machine, by its folder's name.
     EndReview(String),
     /// Delete a role's file, the person having said Delete.
@@ -1407,6 +1412,7 @@ impl Choice {
             | Choice::UndoTurnOnly(..)
             | Choice::DeleteComment(_)
             | Choice::DiscardHunk(_)
+            | Choice::QuitLosingComments(_)
             | Choice::PostAll
             | Choice::RemoveAgent(_)
             | Choice::DeleteLayout(_)
@@ -2389,8 +2395,18 @@ pub struct App {
     threads_seen: Option<(usize, u64)>,
     /// The Comments pane lists resolved comments too, under the open ones' cards.
     show_resolved: bool,
-    /// The file couldn't be read, so saving would lose what's in it.
-    threads_broken: bool,
+    /// Their file as it was last read or written, the only one a save goes over.
+    threads_file: RefCell<cellix_review::threads::Known>,
+    /// How many times they were changed here, which says what a question about them was
+    /// asked of.
+    threads_changes: u64,
+    /// The highest number a comment here has had, deleted since or not: none is given again.
+    threads_top: std::cell::Cell<u32>,
+    /// Why the comments' file couldn't be written, while what's here isn't in it: each tick
+    /// tries again, and a quit asks (`save_threads_again`).
+    threads_unsaved: RefCell<Option<String>>,
+    /// The changes the person just said to quit without, while that quit is looked at.
+    threads_let_go: Option<u64>,
     tests: Vec<TestRun>,
     /// What waits for the person here: permission asked, a plan, a finished turn, an answer,
     /// a failed test run.
@@ -2470,6 +2486,11 @@ pub struct App {
     /// file, after Keep Running or a reconnect, is new work and is kept (Codex's batch 3
     /// review, 3).
     discarded: Vec<(cellix_wire::state::ObjectId, u64)>,
+    /// The same, answered for while the quit isn't sure yet (`settle_discarded`).
+    discard_agreed: Vec<(cellix_wire::state::ObjectId, u64)>,
+    /// `discarded` goes from the copy on disk too: only once nothing else can refuse the quit
+    /// (`throw_discarded`), as that copy is all there is if this process ends before then.
+    discard_goes: std::cell::Cell<bool>,
     /// Something for the workspaces around this one to do, taken by them.
     pub workspace_request: Option<WorkspaceRequest>,
     /// The Project setup page, while it's open: a harness's questions and its Review.
@@ -2764,9 +2785,9 @@ impl App {
         let side_kept = crate::ask::load(workspace.root());
         let mut explorer = Explorer::default();
         explorer.refresh(&workspace);
-        let threads = cellix_review::threads::load(workspace.root());
-        let threads_broken = threads.is_err();
+        let (threads, threads_file) = cellix_review::threads::read(workspace.root());
         let threads = threads.unwrap_or_default();
+        let threads_top = cellix_review::threads::next_id(&threads) - 1;
         let (vim, neovim) = keymap_engines(settings.keymap.as_deref());
         let mut app = Self {
             workspace,
@@ -2829,6 +2850,8 @@ impl App {
             keep_running: false,
             closing_workspace: false,
             discarded: Vec::new(),
+            discard_agreed: Vec::new(),
+            discard_goes: std::cell::Cell::new(false),
             workspace_request: None,
             setup_page: None,
             home: std::env::var_os("HOME").map(PathBuf::from),
@@ -2980,7 +3003,11 @@ impl App {
             threads,
             threads_seen: None,
             show_resolved: false,
-            threads_broken,
+            threads_file: RefCell::new(threads_file),
+            threads_changes: 0,
+            threads_top: std::cell::Cell::new(threads_top),
+            threads_unsaved: RefCell::new(None),
+            threads_let_go: None,
             tests: Vec::new(),
             inbox: Inbox::default(),
             pdf_selected: None,
@@ -8907,7 +8934,7 @@ impl App {
                 }
             }
             None => {
-                let id = cellix_review::threads::next_id(&self.threads);
+                let id = self.next_thread_id();
                 new_id = Some(id);
                 if draft.code
                     && !draft.ask
@@ -8924,6 +8951,7 @@ impl App {
                         line: draft.line,
                         text: text.clone(),
                         quote: about,
+                        thread: Some(id),
                         ..Comment::default()
                     });
                 }
@@ -9010,16 +9038,10 @@ impl App {
     /// goes, as it's said of words that are gone.
     fn set_comment_words(&mut self, id: u32, text: String) {
         if let Some(thread) = self.threads.iter_mut().find(|t| t.id == id) {
-            if let Ok(mut comments) = self.comments.lock() {
-                for comment in comments.iter_mut() {
-                    if comment.file == thread.file && comment.text == thread.text {
-                        comment.text = text.clone();
-                    }
-                }
-            }
-            thread.text = text;
+            thread.text.clone_from(&text);
             thread.validation = None;
             thread.polished = None;
+            self.reword_note(id, text);
         }
         self.threads_seen = None;
         self.save_threads();
@@ -11242,43 +11264,59 @@ impl App {
 
     fn leave(&mut self, leaving: Leaving) {
         match leaving {
-            Leaving::Quit => self.quit_decided(),
+            Leaving::Quit => {
+                self.quit_decided();
+            }
             Leaving::CloseTab => self.close_tab(),
         }
     }
 
     /// The unsaved files are answered for: quits, once what runs and what shows the workspace
     /// are still what was agreed. A job started, or a window come, while the question was open
-    /// is asked about first (Codex on #107, 14).
-    fn quit_decided(&mut self) {
+    /// is asked about first (Codex on #107, 14). Says whether it went.
+    fn quit_decided(&mut self) -> bool {
         // Looked at again whatever runs now: a Stop agreed to for what's no longer so is
         // forgotten, and then lets no window's quit end the workspace (Codex's recheck of
         // #107, 13), nor quits for it, though nothing is busy now (its third look, 7).
         let agreed = match self.stop_check() {
-            StopCheck::Lapsed(still) => return self.ask_stop_again(still),
+            StopCheck::Lapsed(still) => {
+                self.ask_stop_again(still);
+                return false;
+            }
             StopCheck::Holds => true,
             StopCheck::NotAgreed => false,
         };
         if !agreed && !self.dock.busy().is_empty() {
             self.run_here(Command::Quit);
-            return;
+            return self.quit;
         }
         if !agreed && self.detach_if_shared() {
-            return;
+            // The workspace goes on in another window, its unsaved files with it.
+            return false;
         }
         // A server's window lets the workspace go once its files are answered for, as a quit
         // with nothing unsaved does, rather than end what runs (Codex's fourth look at #107, 2).
         if !agreed {
             match self.detach_served() {
-                LetGo::Done => return,
+                LetGo::Done => return true,
                 LetGo::Unkept => {
                     self.quit_unkept();
-                    return;
+                    return false;
                 }
                 LetGo::NotServed => {}
             }
         }
         self.quit_now();
+        self.quit
+    }
+
+    /// What Quit's Don't Save threw away is thrown away only as the quit happens. Where another
+    /// question stands first, or it was refused, those edits are kept on disk as any are, and
+    /// the answer waits for that question's.
+    fn settle_discarded(&mut self, went: bool) {
+        if !went {
+            self.discard_agreed = std::mem::take(&mut self.discarded);
+        }
     }
 
     /// A served window's quit that couldn't put what it leaves on disk: nothing quits and
@@ -11395,6 +11433,7 @@ impl App {
     /// it quits (Codex on #107's Stop fix, 2).
     fn quit_command(&mut self) {
         self.save_results();
+        self.discard_agreed.clear();
         // A quit begun in a window that isn't Desktop's is that window's own: no Desktop
         // window's earlier Stop is told of it (claude-desk's review of batch 14's fix 3).
         if !self.view.desktop {
@@ -11567,6 +11606,7 @@ impl App {
                 self.stop_asked = None;
                 self.keep_running = false;
                 self.stop_by = None;
+                self.discard_agreed.clear();
                 #[cfg(unix)]
                 self.browser_question(browser_actions::terminal::Decision::Deny);
             }
@@ -11660,16 +11700,37 @@ impl App {
                 if leaving == Leaving::Quit {
                     // What the question showed: the answer asks again if this changed.
                     self.discarded = self.unsaved_now();
+                    let went = self.quit_decided();
+                    self.settle_discarded(went);
+                } else {
+                    self.leave(leaving);
                 }
-                self.leave(leaving);
             }
             Choice::Delete(paths) => self.delete_paths(&paths),
             Choice::SaveReview(path) => self.write_review(&path),
             Choice::DeleteRole(path) => self.delete_role(&path),
             Choice::EndReview(slug) => self.end_review(&slug),
+            Choice::QuitLosingComments(asked) => {
+                // The quit goes its whole way again: a save may work now, and what runs, the
+                // files and the comments may not be what was agreed to any more.
+                self.threads_let_go = Some(asked);
+                self.discarded = std::mem::take(&mut self.discard_agreed);
+                let unanswered =
+                    (self.editors.iter()).any(|e| e.buffer.is_dirty() && !self.thrown(e));
+                if unanswered {
+                    self.discarded.clear();
+                    self.quit_command();
+                } else {
+                    let went = self.quit_decided();
+                    self.settle_discarded(went);
+                }
+                self.threads_let_go = None;
+            }
             Choice::DeleteReply(id, reply) => {
                 let thread = self.threads.iter().find(|t| t.id == id);
                 match thread.and_then(|t| reply.find(&t.replies)) {
+                    // Posted since it was asked.
+                    Some(n) if self.keeps_posting(id, Some(n)) => {}
                     Some(n) => self.delete_reply(id, n),
                     None => self.say(REPLY_GONE),
                 }
@@ -11701,12 +11762,11 @@ impl App {
                 }
             }
             Choice::DiscardHunk(seen) => self.discard_seen(&seen, ""),
+            Choice::DeleteComment(id) if self.keeps_posting(id, None) => {}
             Choice::DeleteComment(id) => self.undoable("Comment deleted", &[id], |app| {
                 if let Some(at) = app.threads.iter().position(|t| t.id == id) {
-                    let thread = app.threads.remove(at);
-                    if let Ok(mut comments) = app.comments.lock() {
-                        comments.retain(|c| !(c.file == thread.file && c.text == thread.text));
-                    }
+                    app.threads.remove(at);
+                    app.take_note_out(id);
                     app.forget_checks(id);
                     app.save_threads();
                 }
@@ -16066,6 +16126,21 @@ impl App {
     /// stops it itself, after the workspace is on disk and only if it's still what runs then
     /// (`server::Core`, `stop_for_quit`).
     fn quit_now(&mut self) {
+        // A server stays while they aren't written (`finish_said`); alone, it's asked.
+        let let_go = self.threads_let_go == Some(self.threads_changes);
+        if !self.served && self.save_threads_again().is_err() && !let_go {
+            let why = self.threads_unsaved.borrow().clone().unwrap_or_default();
+            self.put_question(Confirm {
+                title: "Quit without your comments?".to_string(),
+                detail: format!("They couldn't be saved: {why}. Quit now, and what you last did to them is lost."),
+                buttons: vec![
+                    ("Quit Anyway", Choice::QuitLosingComments(self.threads_changes)),
+                    ("Cancel", Choice::Cancel),
+                ],
+                selected: 1,
+            });
+            return;
+        }
         // Quitting starts nothing: a rerun that waits is dropped, and said to be (7c26929d
         // review, 2).
         self.drop_rerun();
@@ -16083,6 +16158,13 @@ impl App {
                 self.stop_for_quit();
             }
         }
+        if !self.served {
+            // Saved, or let go by the person: nothing is left to try as it ends.
+            self.threads_unsaved.borrow_mut().take();
+            // Nothing asks any more: the last write, as it ends, leaves out what's thrown away.
+            // A server's quit can still be refused (`settle_quit`).
+            self.discard_goes.set(true);
+        }
         self.quit = true;
     }
 
@@ -16096,6 +16178,8 @@ impl App {
     /// A served quit that didn't happen: nothing of it is left to be done later.
     pub(crate) fn quit_let_go(&mut self) {
         self.quit = false;
+        self.keep_discarded();
+        self.discarded.clear();
         self.quit_scope = None;
         self.cancel_desktop_quit();
     }
@@ -20066,7 +20150,7 @@ impl App {
                 std::fs::read_to_string(k).unwrap_or_default(),
             )
         });
-        let mut settled = false;
+        let mut settled = Vec::new();
         for thread in self.threads.iter_mut().filter(|t| t.file == file) {
             thread.resolved = true;
             if let Some((name, text)) = &kept {
@@ -20075,9 +20159,10 @@ impl App {
                     thread.follow(text);
                 }
             }
-            settled = true;
+            settled.push(thread.id);
         }
-        if settled {
+        if !settled.is_empty() {
+            self.comment_undo.settled(&settled);
             self.threads_seen = None;
             self.save_threads();
         }
@@ -20637,12 +20722,13 @@ impl App {
         } else {
             file
         };
-        let comment = Comment {
+        let mut comment = Comment {
             file: file.clone(),
             line,
             text: text.clone(),
             quote: quote.clone(),
             removed,
+            thread: None,
         };
         // For the program that waits alone: no part of a plan that's up, nor a thread (#309).
         if waited {
@@ -20652,9 +20738,12 @@ impl App {
         // A plan's comment also stays on the plan as a thread, so the next version shows it
         // and whether it was dealt with. The agent hears of it with the plan, so it's told.
         if let Some(plan) = self.plan.as_ref().map(|p| p.path.clone()) {
+            let (id, on) = (self.next_thread_id(), self.relative(&plan));
+            // One held in a private folder has its notes by its name, and they go as written.
+            comment.thread = (on == file).then_some(id);
             self.threads.push(Thread {
-                id: cellix_review::threads::next_id(&self.threads),
-                file: self.relative(&plan),
+                id,
+                file: on,
                 line,
                 quote: quote.clone(),
                 text: text.clone(),
@@ -20690,8 +20779,10 @@ impl App {
         let remote = crate::remote::slug_of(&file)
             .is_some()
             .then(cellix_review::threads::Remote::draft);
+        let id = self.next_thread_id();
+        comment.thread = Some(id);
         self.threads.push(Thread {
-            id: cellix_review::threads::next_id(&self.threads),
+            id,
             remote,
             file: file.clone(),
             line,
@@ -20829,12 +20920,41 @@ impl App {
     fn save_threads(&mut self) {
         // Whatever changed, the highlights on the page are drawn again from what's open.
         self.threads_seen = None;
-        if self.threads_broken {
-            self.say("The comments file can't be read, so new comments aren't being saved");
-            return;
+        self.threads_changes += 1;
+        self.note_numbers();
+        if self.write_threads().is_err() {
+            self.say_done("");
         }
-        if let Err(e) = cellix_review::threads::save(self.workspace.root(), &self.threads) {
-            self.say(format!("Could not save comments: {e}"));
+    }
+
+    fn write_threads(&self) -> io::Result<()> {
+        let mut file = self.threads_file.borrow_mut();
+        let root = self.workspace.root();
+        let saved = cellix_review::threads::save_over(root, &self.threads, &mut file);
+        *self.threads_unsaved.borrow_mut() = saved.as_ref().err().map(ToString::to_string);
+        saved.map_err(|e| io::Error::other(format!("Could not save comments: {e}")))
+    }
+
+    /// Writes the comments where the last write of them failed. Only the write is done again,
+    /// never what was done to them.
+    pub(super) fn save_threads_again(&self) -> io::Result<()> {
+        if self.threads_unsaved.borrow().is_none() {
+            return Ok(());
+        }
+        self.write_threads()?;
+        self.say("Comments saved");
+        Ok(())
+    }
+
+    /// Says what was done to a comment, unless it isn't in the file: that's said then, as it's
+    /// what the person has to know.
+    fn say_done(&self, done: impl Into<String>) {
+        if let Some(why) = &*self.threads_unsaved.borrow() {
+            self.say(format!(
+                "Could not save comments: {why}. Cellix keeps trying"
+            ));
+        } else {
+            self.say(done);
         }
     }
 
@@ -21025,6 +21145,7 @@ impl App {
             polish: Some(&self.checks.polish),
             bulk: self.bulk_shown(),
             undo: self.undo_notice(),
+            unsaved: self.threads_unsaved.borrow().is_some(),
             markdown: &crate::card_page::Pages,
         }
     }
@@ -21178,14 +21299,12 @@ impl App {
         if comments.is_empty() {
             return Vec::new();
         }
-        let waiting: std::collections::HashSet<(&str, &str)> = comments
-            .iter()
-            .map(|c| (c.file.as_str(), c.text.as_str()))
-            .collect();
+        let waiting: std::collections::HashSet<u32> =
+            comments.iter().filter_map(|c| c.thread).collect();
         self.threads
             .iter()
             .filter(|t| !t.resolved && t.replies.is_empty() && t.told == Some(0))
-            .filter(|t| waiting.contains(&(t.file.as_str(), t.text.as_str())))
+            .filter(|t| waiting.contains(&t.id))
             .map(|t| t.id)
             .collect()
     }
@@ -21941,8 +22060,7 @@ impl App {
                     return;
                 };
                 let editing = crate::threads::ReplyOf {
-                    n,
-                    at: reply.at,
+                    id: reply.id,
                     author: reply.author.clone(),
                     text: reply.text.clone(),
                 };
@@ -21965,6 +22083,9 @@ impl App {
                 });
             }
             ThreadHit::DeleteReply(id, n) => {
+                if self.keeps_posting(id, Some(n)) {
+                    return;
+                }
                 let Some(reply) = self
                     .threads
                     .iter()
@@ -21974,16 +22095,19 @@ impl App {
                     return;
                 };
                 let of = crate::threads::ReplyOf {
-                    n,
-                    at: reply.at,
+                    id: reply.id,
                     author: reply.author.clone(),
                     text: reply.text.clone(),
                 };
-                let detail = if reply.author == YOU {
-                    "It's removed from the comment. This can't be undone.".to_string()
+                // One the doc has goes from this machine only.
+                let in_doc = reply.remote.as_ref().is_some_and(|r| !r.unposted());
+                let detail = if in_doc {
+                    format!("Deletes it here only; the next Sync can bring it back. {UNDO_IT}")
+                } else if reply.author == YOU {
+                    format!("It's removed from the comment. {UNDO_IT}")
                 } else {
                     format!(
-                        "{}'s answer is removed from the comment. This can't be undone.",
+                        "{}'s answer is removed from the comment. {UNDO_IT}",
                         reply.author
                     )
                 };
@@ -22040,12 +22164,7 @@ impl App {
                 if let Some(thread) = app.threads.iter_mut().find(|t| t.id == id) {
                     thread.resolved = true;
                     // A comment on code waits to go with the review; resolved, it doesn't.
-                    if let Ok(mut comments) = app.comments.lock() {
-                        let about = |q: &String| *q == thread.quote || *q == thread.selection;
-                        comments.retain(|c| {
-                            !(c.file == thread.file && c.text == thread.text && about(&c.quote))
-                        });
-                    }
+                    app.take_note_out(id);
                 }
                 app.save_threads();
             }),
@@ -22090,9 +22209,10 @@ impl App {
                     }
                     app.save_threads();
                 });
-                self.say(format!(
-                    "Resolved {} addressed \u{b7} Undo (Ctrl+Z)",
-                    comments_counted(count)
+                self.say_done(format!(
+                    "Resolved {} addressed \u{b7} {}",
+                    comments_counted(count),
+                    self.undo_hint()
                 ));
             }
             ThreadHit::Changes(id) => {
@@ -22134,15 +22254,18 @@ impl App {
                 });
             }
             ThreadHit::Delete(id) => {
+                if self.keeps_posting(id, None) {
+                    return;
+                }
                 let replies = self
                     .threads
                     .iter()
                     .find(|t| t.id == id)
                     .map_or(0, |t| t.replies.len());
                 let detail = match replies {
-                    0 => "It's removed from the file's comments. This can't be undone.".to_string(),
-                    1 => "Its reply goes with it. This can't be undone.".to_string(),
-                    n => format!("Its {n} replies go with it. This can't be undone."),
+                    0 => format!("It's removed from the file's comments. {UNDO_IT}"),
+                    1 => format!("Its reply goes with it. {UNDO_IT}"),
+                    n => format!("Its {n} replies go with it. {UNDO_IT}"),
                 };
                 self.put_question(Confirm {
                     title: "Delete this comment?".to_string(),
@@ -22509,7 +22632,7 @@ impl App {
                 } else {
                     file
                 };
-                let id = cellix_review::threads::next_id(&self.threads);
+                let id = self.next_thread_id();
                 self.threads.push(Thread {
                     id,
                     file,
@@ -22535,7 +22658,7 @@ impl App {
                 self.save_threads();
                 let _ = made.send(id);
                 self.dock.show_comments();
-                self.say(format!(
+                self.say_done(format!(
                     "{author} suggested a comment: keep it or dismiss it"
                 ));
             }
@@ -22561,11 +22684,11 @@ impl App {
                     self.note_reply(id, &author, &quote, &file);
                     self.save_threads();
                     if addressed {
-                        self.say(format!(
+                        self.say_done(format!(
                             "{author} says it addressed a comment: resolve it, or say it isn't done"
                         ));
                     } else {
-                        self.say(format!("{author} answered a comment"));
+                        self.say_done(format!("{author} answered a comment"));
                     }
                 }
             }
@@ -22596,7 +22719,11 @@ impl App {
             // prompt hook still hands each over once. The mod counted only the review's, so
             // inside Claude Code a page's comments started no turn and weren't counted.
             Request::Waiting(reply) => {
-                let mut waiting = self.comments.lock().map(|c| c.clone()).unwrap_or_default();
+                let notes = self.comments.lock();
+                let mut waiting: Vec<Comment> = notes.map_or_else(
+                    |_| Vec::new(),
+                    |c| c.iter().map(Comment::for_agent).collect(),
+                );
                 waiting.extend(self.threads.iter().filter(|t| t.waiting()).map(|t| {
                     // What's new on it: its last word, the person's, else the comment itself.
                     let text = t.replies.last().map_or(&t.text, |r| &r.text);
@@ -22606,6 +22733,7 @@ impl App {
                         text: text.clone(),
                         quote: t.anchor().to_string(),
                         removed: false,
+                        thread: None,
                     }
                 }));
                 let json = serde_json::to_string(&waiting).unwrap_or_else(|_| "[]".to_string());
@@ -24178,11 +24306,16 @@ impl App {
     /// Writes comments into the `--wait` file. Called once, as the app exits. Says why the
     /// tabs and unsaved edits couldn't be kept, where they couldn't.
     pub fn finish(&self) -> io::Result<()> {
+        let finished = self.finish_files();
+        finished.and(self.save_threads_again())
+    }
+
+    fn finish_files(&self) -> io::Result<()> {
         self.keep_unsent();
         // The last write, whatever the tick wrote before (Codex's recheck of #107, 1), by a
         // process that writes them at all: a `--wait` editor doesn't (3).
         if self.writes_state() || self.kept_unread.borrow().is_some() {
-            self.secure()?;
+            self.keep_files(Keep::Release)?;
         }
         // Each on its own: one that can't be written doesn't keep the others from theirs.
         let unwritten: Vec<String> = (self.waited.iter())
@@ -24226,7 +24359,7 @@ impl App {
                 let path = editor.buffer.path()?;
                 let unsaved = (editor.buffer.is_dirty()
                     && !editor.buffer.incomplete()
-                    && !self.thrown(editor))
+                    && !self.thrown_on_disk(editor))
                 .then(|| editor.buffer.text());
                 let (cursor, top) = editor
                     .restore_view
@@ -24279,6 +24412,32 @@ impl App {
         (self.discarded.iter()).any(|d| *d == (editor.object, editor.buffer.revision()))
     }
 
+    /// Whether they're left out of the copy on disk, the quit being sure.
+    fn thrown_on_disk(&self, editor: &Editor) -> bool {
+        self.discard_goes.get() && self.thrown(editor)
+    }
+
+    /// The last write of a quit nothing refused: what Don't Save threw away goes from the copy
+    /// on disk. Where that can't be written the quit is refused, and they're put back at once.
+    pub(super) fn throw_discarded(&self) -> io::Result<()> {
+        if self.discarded.is_empty() || !self.writes_state() {
+            return Ok(());
+        }
+        self.discard_goes.set(true);
+        let thrown = self.keep_files(Keep::Release);
+        if thrown.is_err() {
+            self.keep_discarded();
+        }
+        thrown
+    }
+
+    /// The copy on disk has them again, where a write left them out.
+    fn keep_discarded(&self) {
+        if self.discard_goes.replace(false) {
+            let _ = self.keep_files(Keep::Release);
+        }
+    }
+
     fn kept_pane(&self) -> KeptPane {
         KeptPane {
             splits: self.current_splits(),
@@ -24306,7 +24465,7 @@ impl App {
             let Some(path) = editor.buffer.path() else {
                 continue;
             };
-            let unsaved = editor.buffer.is_dirty() && !self.thrown(editor);
+            let unsaved = editor.buffer.is_dirty() && !self.thrown_on_disk(editor);
             // The editor itself, not only its path: one closed and opened again at the same
             // revision holds other text (Codex on #107, 2).
             let text = unsaved.then(|| (editor.object, editor.buffer.revision()));
@@ -24358,6 +24517,13 @@ impl App {
     /// A tick skips it when nothing changed since a write that reached the disk; a release
     /// never does. Says Ok only once every unsaved tab's whole text is on disk.
     fn keep(&self, how: Keep) -> io::Result<()> {
+        let kept = self.keep_files(how);
+        // The comments too, where their file couldn't be written.
+        let comments = self.save_threads_again();
+        kept.and(comments)
+    }
+
+    fn keep_files(&self, how: Keep) -> io::Result<()> {
         let Some(base) = self.kept_base.borrow().clone() else {
             // Kept tabs and edits that couldn't be read, or kept aside, are never written
             // over; while that stands, unsaved edits here aren't kept.
@@ -24866,12 +25032,12 @@ impl App {
             return;
         }
         let root = self.workspace.root();
-        let unsent: Vec<Comment> = self.comments.lock().map_or_else(
+        let unsent: Vec<KeptNote> = self.comments.lock().map_or_else(
             |_| Vec::new(),
             |c| {
                 c.iter()
                     .filter(|c| root.join(&c.file).is_file())
-                    .cloned()
+                    .map(|note| KeptNote::of(note, &self.threads))
                     .collect()
             },
         );
@@ -24899,15 +25065,53 @@ impl App {
             return;
         };
         let _ = std::fs::remove_file(&file);
-        let kept: Vec<Comment> = serde_json::from_str(&text).unwrap_or_default();
+        let kept: Vec<KeptNote> = serde_json::from_str(&text).unwrap_or_default();
         if kept.is_empty() {
             return;
         }
+        let kept = self.find_notes_comments(kept);
         let count = kept.len();
         if let Ok(mut comments) = self.comments.lock() {
             comments.extend(kept);
         }
         self.report_unsent(count);
+    }
+
+    /// Ties each note to its comment where that's proven, and to none otherwise: it still goes
+    /// to an agent then, and nothing done to a comment changes it. The comment has to say the
+    /// same, and be open. A number proves it with the time that comment was made, wherever its
+    /// text has moved: the comments' file may be gone or an older one, where the number is
+    /// another's. One without a time has to be on the same line. One an older Cellix kept has no number: the one comment on its file with its words is its own,
+    /// if it's on its line. With another that says the same, on any line, it could be either's:
+    /// a comment moves with its text, and its note's line doesn't.
+    fn find_notes_comments(&self, kept: Vec<KeptNote>) -> Vec<Comment> {
+        let says = |t: &Thread, note: &Comment| {
+            t.file == note.file
+                && t.text == note.text
+                && (t.quote == note.quote || t.selection == note.quote)
+        };
+        let find = |KeptNote { note, made }: &KeptNote| {
+            if note.removed {
+                return None;
+            }
+            let alike = self.threads.iter().filter(|t| says(t, note));
+            let mut its = alike.filter(|t| note.thread.is_none_or(|id| t.id == id));
+            let (first, other) = (its.next()?, its.next());
+            let there = match (note.thread, *made) {
+                (Some(_), 1..) => first.at == *made,
+                _ => first.line == note.line,
+            };
+            (other.is_none() && there && !first.resolved).then_some(first.id)
+        };
+        let found: Vec<Option<u32>> = kept.iter().map(find).collect();
+        let alone = |id: &u32| found.iter().filter(|other| **other == Some(*id)).count() == 1;
+        let notes = kept.into_iter().zip(&found);
+        notes
+            .map(|(kept, id)| Comment {
+                thread: id.filter(alone),
+                ..kept.note
+            })
+            .collect()
     }
 
     fn report_unsent(&self, count: usize) {
@@ -25584,6 +25788,7 @@ impl App {
             text: format!("I {verb} this change: {}", reason.trim()),
             quote,
             removed,
+            thread: None,
         };
         self.queue_comment(comment.clone());
         Some(comment)
@@ -35167,6 +35372,31 @@ pub enum TileState {
     Nothing,
 }
 
+/// A note as `unsent.json` has it between runs, where Cellix 0.41 reads the note alone.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct KeptNote {
+    #[serde(flatten)]
+    note: Comment,
+    /// When its comment was made, which with its number says it's that comment and no other.
+    #[serde(default)]
+    made: u64,
+}
+
+impl KeptNote {
+    /// One tied to no comment says so, by the number no comment has: read without one it's an
+    /// older Cellix's, and is looked for by its words.
+    fn of(note: &Comment, threads: &[Thread]) -> Self {
+        let its = threads.iter().find(|t| note.thread == Some(t.id));
+        Self {
+            note: Comment {
+                thread: Some(its.map_or(0, |t| t.id)),
+                ..note.clone()
+            },
+            made: its.map_or(0, |t| t.at),
+        }
+    }
+}
+
 /// The open tabs and unsaved edits of a project, kept between runs.
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct Kept {
@@ -39344,8 +39574,11 @@ mod tests {
                 text: "why this".into(),
                 quote: "CHANGED".into(),
                 removed: false,
+                // With no file open it has no card beside one: it's the review's alone.
+                thread: None,
             }
         );
+        assert!(app.threads.is_empty());
         app.run(Command::OpenDiff);
         app.open(&dir.path().join("alpha.txt")).unwrap();
         assert!(screen(&app).text().contains("◆"));
@@ -49281,6 +49514,51 @@ chmod +x terminal-browser"#,
         let said = app.message.borrow().clone();
         assert!(said.contains("Codex ran on as Cellix quit"), "{said}");
         assert!(!folder.join("ran-on").exists(), "it would be said again");
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    /// A quit agreed to without the comments that then doesn't happen, here as what resumes an
+    /// agent can't be read, leaves them unsaved: still said, and saved once they can be
+    /// (codex-review on #326).
+    #[test]
+    #[cfg(unix)]
+    fn a_quit_refused_after_quit_anyway_keeps_the_comments_unsaved() {
+        let (dir, mut app) = project();
+        app.view.desktop = true;
+        let job = crate::hold::Job {
+            name: "Codex".to_string(),
+            argv: vec!["codex".to_string()],
+            env: Vec::new(),
+            folder: dir.path().to_path_buf(),
+            size: (80, 24),
+            pixels: (0, 0),
+            member: None,
+        };
+        let _heard = current_host(dir.path(), "9-9", &job, None);
+        let folder = crate::hold::folder_of(dir.path());
+        fs::write(folder.join("9-9.agent"), b"{\"agent\": \"Co").unwrap();
+        app.rejoin_sessions();
+        let in_the_way = dir.path().join(".cellix");
+        fs::write(&in_the_way, "").unwrap();
+        app.threads.push(Thread {
+            id: 1,
+            file: "alpha.txt".into(),
+            line: 1,
+            text: "Mine".into(),
+            ..Thread::default()
+        });
+        app.save_threads();
+        app.stop_confirmed = true;
+        app.stop_scope = Some(app.stop_scope_now());
+        app.quit_now();
+        assert!(!app.quit);
+        app.press_button("Quit Anyway");
+        assert!(!app.quit, "it quit with what resumes an agent unread");
+        assert!(app.view.stop_refused.is_some());
+        assert!(app.threads_unsaved.borrow().is_some(), "taken for saved");
+        fs::remove_file(&in_the_way).unwrap();
+        app.save_threads_again().unwrap();
+        assert_eq!(cellix_review::threads::load(dir.path()).unwrap().len(), 1);
         let _ = fs::remove_dir_all(&folder);
     }
 

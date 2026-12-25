@@ -21619,5 +21619,187 @@
     "title": "A result that comes as its tab closes is asked about (#304)",
     "test": "a_result_that_comes_as_its_tab_closes_is_asked_about",
     "passes": true
+  },
+  {
+    "id": "comment-undo-keeps-answers",
+    "milestone": 17,
+    "title": "Undoing a comment's Edit or Resolve keeps every answer that came since, in the file too",
+    "test": "undoing_a_comment_action_keeps_the_answers_that_came_since",
+    "passes": true
+  },
+  {
+    "id": "reply-undo-keeps-answers",
+    "milestone": 17,
+    "title": "A deleted reply comes back in its place before the answers that came since",
+    "test": "undoing_a_deleted_reply_keeps_the_answers_that_came_since",
+    "passes": true
+  },
+  {
+    "id": "comment-delete-undo-beside",
+    "milestone": 17,
+    "title": "A deleted comment comes back beside one made since",
+    "test": "undoing_a_deleted_comment_keeps_the_comment_made_since",
+    "passes": true
+  },
+  {
+    "id": "comment-undo-settled",
+    "milestone": 17,
+    "title": "Undo leaves a comment as someone else resolved or reopened it since, and says so",
+    "test": "undo_leaves_what_someone_else_resolved_or_reopened_since",
+    "passes": true
+  },
+  {
+    "id": "comment-undo-posted",
+    "milestone": 17,
+    "title": "Undo leaves the words of a comment posted since",
+    "test": "undo_leaves_the_words_a_doc_has_since",
+    "passes": true
+  },
+  {
+    "id": "comment-undo-note-once",
+    "milestone": 17,
+    "title": "Undo doesn't put a note an agent took among the waiting ones again",
+    "test": "undo_doesnt_tell_an_agent_twice_of_a_comment_it_took",
+    "passes": true
+  },
+  {
+    "id": "comment-note-own",
+    "milestone": 17,
+    "title": "Edit, Resolve, Delete and Undo change their own comment's waiting note, though another says the same",
+    "test": "each_comments_note_is_its_own_though_another_says_the_same",
+    "passes": true
+  },
+  {
+    "id": "comment-note-taken-meanwhile",
+    "milestone": 17,
+    "title": "A note an agent takes during an action doesn't come back with Undo",
+    "test": "a_note_an_agent_takes_during_an_action_doesnt_come_back",
+    "passes": true
+  },
+  {
+    "id": "comment-notes-next-run",
+    "milestone": 17,
+    "title": "Notes kept for the next run, an older Cellix's too, find their comments",
+    "test": "notes_kept_for_the_next_run_find_their_comments",
+    "passes": true
+  },
+  {
+    "id": "reply-post-own-id",
+    "milestone": 17,
+    "title": "A posted reply gets its own doc id wherever it stands by then",
+    "test": "a_posted_reply_gets_its_own_doc_id_wherever_it_stands",
+    "passes": true
+  },
+  {
+    "id": "posting-not-deleted",
+    "milestone": 17,
+    "title": "What's being posted can't be deleted",
+    "test": "what_is_being_posted_isnt_deleted",
+    "passes": true
+  },
+  {
+    "id": "replies-alike-apart",
+    "milestone": 17,
+    "title": "Two replies alike are told apart by Undo, and the comments file is as before",
+    "test": "two_replies_alike_are_told_apart_by_undo",
+    "passes": true
+  },
+  {
+    "id": "comment-undo-named",
+    "milestone": 17,
+    "title": "Undo in Comments is named by its button, and by a key only where that reaches it",
+    "test": "undo_is_named_by_the_button_and_by_a_key_only_where_it_reaches",
+    "passes": true
+  },
+  {
+    "id": "remote-reply-delete-said",
+    "milestone": 17,
+    "title": "Deleting a reply the doc has says a Sync can bring it back",
+    "test": "deleting_a_reply_the_doc_has_says_a_sync_can_bring_it_back",
+    "passes": true
+  },
+  {
+    "id": "comment-undo-save-again",
+    "milestone": 17,
+    "title": "An Undo whose comments can't be saved says so, and they're saved once they can be",
+    "test": "an_undo_that_cant_be_saved_is_said_and_saved_once_it_can_be",
+    "passes": true
+  },
+  {
+    "id": "comment-note-proven",
+    "milestone": 17,
+    "title": "A note that may be another comment's is left alone",
+    "test": "a_note_that_may_be_anothers_is_left_alone",
+    "passes": true
+  },
+  {
+    "id": "comment-note-moved",
+    "milestone": 17,
+    "title": "A moved comment's note is still its own after a restart",
+    "test": "a_moved_comments_note_is_still_its_own_after_a_restart",
+    "passes": true
+  },
+  {
+    "id": "comment-note-none",
+    "milestone": 17,
+    "title": "A note tied to no comment stays so at the next start",
+    "test": "a_note_tied_to_none_stays_so_when_one_comment_alike_is_left",
+    "passes": true
+  },
+  {
+    "id": "quit-anyway-asked-of",
+    "milestone": 17,
+    "title": "Quit Anyway answers for the comments it was asked of, and tries the save again",
+    "test": "quit_anyway_answers_for_the_comments_it_was_asked_of",
+    "passes": true
+  },
+  {
+    "id": "comments-not-over-others",
+    "milestone": 17,
+    "title": "Comments are never written over a file another program wrote or that can't be read",
+    "test": "comments_are_never_written_over_a_file_that_is_anothers",
+    "passes": true
+  },
+  {
+    "id": "comments-save-known",
+    "milestone": 17,
+    "title": "A save of the comments goes over only what was read or written last",
+    "test": "a_save_goes_over_only_what_was_read_or_written_last",
+    "passes": true
+  },
+  {
+    "id": "quit-edits-kept",
+    "milestone": 17,
+    "title": "Edits not saved at a quit that doesn't happen are kept",
+    "test": "edits_not_saved_at_a_quit_that_doesnt_happen_are_kept",
+    "passes": true
+  },
+  {
+    "id": "comment-number-once",
+    "milestone": 17,
+    "title": "A deleted comment's number is never given again",
+    "test": "a_deleted_comments_number_is_never_given_again",
+    "passes": true
+  },
+  {
+    "id": "comments-file-regular",
+    "milestone": 17,
+    "title": "A pipe or a link in the comments file's place is never read or replaced",
+    "test": "a_pipe_or_a_link_in_the_comments_place_is_never_read_or_replaced",
+    "passes": true
+  },
+  {
+    "id": "ignore-file-bytes",
+    "milestone": 17,
+    "title": "A person's .cellix/.gitignore keeps every byte",
+    "test": "a_persons_ignore_file_keeps_every_byte",
+    "passes": true
+  },
+  {
+    "id": "served-quit-edits-last",
+    "milestone": 17,
+    "title": "A served quit refused after Don't Save leaves the edits on disk",
+    "test": "a_served_quit_refused_after_dont_save_leaves_the_edits_on_disk",
+    "passes": true
   }
 ]

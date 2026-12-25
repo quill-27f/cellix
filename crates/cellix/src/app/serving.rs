@@ -94,6 +94,11 @@ impl App {
         self.said_of(self.finish())
     }
 
+    /// `throw_discarded`, said as `keep_state_said` says.
+    pub(crate) fn throw_discarded_said(&self) -> std::io::Result<()> {
+        self.said_of(self.throw_discarded())
+    }
+
     /// Whether unsaved edits here aren't on disk, or can't be yet: the server stays for them.
     pub(crate) fn holds_unkept(&self) -> bool {
         self.unkept.borrow().is_some() || !self.unkeepable().is_empty()
@@ -106,7 +111,9 @@ impl App {
             }
             Err(error) => {
                 let why = error.to_string();
-                if self.unkept.borrow().as_deref() != Some(why.as_str()) {
+                if self.threads_unsaved.borrow().is_some() {
+                    self.say_done("");
+                } else if self.unkept.borrow().as_deref() != Some(why.as_str()) {
                     self.say(format!(
                         "Unsaved edits couldn't be kept on disk ({why}): the workspace stays \
                          open and tries again. Save them to be sure"

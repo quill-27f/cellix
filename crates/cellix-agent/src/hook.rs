@@ -1999,6 +1999,7 @@ mod tests {
             text: "wall clock is wrong here".into(),
             quote: "now = time.time()".into(),
             removed: true,
+            thread: None,
         };
         let first = Comment {
             quote: "fn main() {".into(),

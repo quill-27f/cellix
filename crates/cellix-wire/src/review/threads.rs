@@ -2,6 +2,9 @@
 //! line, the agent and the writer answer under it. cellix-review keeps them in the project and
 //! re-exports these.
 
+use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use serde::{Deserialize, Serialize};
 
 /// Who the person at the keyboard is, in a thread.
@@ -21,8 +24,25 @@ pub fn addressed(what: &str) -> String {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// Which reply it is, while Cellix runs: no other has it, nor will after it's deleted. Made
+/// new with each reply, one read from a file or a doc too, and kept by its clones, so what's
+/// bound to a reply goes by this, never by its place or its words, which another may have.
+/// It isn't written anywhere: after a reload nothing is bound to a reply yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ReplyId(u64);
+
+impl Default for ReplyId {
+    fn default() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+/// Two replies are equal when what they say and where they stand is, whichever they are.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Reply {
+    #[serde(skip)]
+    pub id: ReplyId,
     pub author: String,
     pub text: String,
     /// When it was written, in seconds since 1970; nothing for one kept before Cellix said.
@@ -41,9 +61,34 @@ pub struct Reply {
 }
 
 impl Reply {
+    /// All that's compared and hashed: everything but which reply it is.
+    #[allow(clippy::type_complexity)]
+    fn said(
+        &self,
+    ) -> (
+        &str,
+        &str,
+        u64,
+        &Option<Remote>,
+        &Option<Validation>,
+        &Option<Polished>,
+    ) {
+        let Self {
+            id: _,
+            author,
+            text,
+            at,
+            remote,
+            validation,
+            polished,
+        } = self;
+        (author, text, *at, remote, validation, polished)
+    }
+
     /// A reply written now.
     pub fn new(author: impl Into<String>, text: impl Into<String>) -> Self {
         Self {
+            id: ReplyId::default(),
             author: author.into(),
             text: text.into(),
             at: now(),
@@ -51,6 +96,20 @@ impl Reply {
             validation: None,
             polished: None,
         }
+    }
+}
+
+impl PartialEq for Reply {
+    fn eq(&self, other: &Self) -> bool {
+        self.said() == other.said()
+    }
+}
+
+impl Eq for Reply {}
+
+impl Hash for Reply {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.said().hash(state);
     }
 }
 
@@ -77,6 +136,11 @@ impl Remote {
             id: id.into(),
             state: Sent::Posted { at },
         }
+    }
+
+    /// On its way to the doc now.
+    pub fn posting(&self) -> bool {
+        self.state == Sent::Posting
     }
 
     /// Not on the doc yet: a draft, or one whose post failed, which is still a draft.

@@ -1904,7 +1904,10 @@ impl Core {
                 // Nor where what resumes an agent it would keep can't be read (Codex's
                 // 0efc280e review, 7).
                 let unread = self.app.unread_resume();
-                let stopped = kept && holds && unread.is_none();
+                // What Don't Save threw away goes from the disk last, with all else sure.
+                let sure = kept && holds && unread.is_none();
+                let stopped = sure && self.app.throw_discarded_said().is_ok();
+                let kept = kept && (stopped || !sure);
                 if stopped {
                     self.app.stop_for_quit();
                 } else {
@@ -1938,9 +1941,13 @@ impl Core {
             }
             // Kept running, the windows go once what they leave is on disk.
             Some(true) => {
-                let quit = match self.app.finish_said() {
+                let kept = self.app.finish_said();
+                let quit = match kept.and_then(|()| self.app.throw_discarded_said()) {
                     Ok(()) => QuitResult::Kept,
-                    Err(_) => QuitResult::Cancelled,
+                    Err(_) => {
+                        self.app.quit_let_go();
+                        QuitResult::Cancelled
+                    }
                 };
                 for client in &mut self.clients {
                     client.quit = quit;

@@ -12,28 +12,181 @@ fn file(root: &Path) -> PathBuf {
     root.join(".cellix/threads.json")
 }
 
-/// The project's threads. A file that can't be read is left alone rather than replaced.
-pub fn load(root: &Path) -> io::Result<Vec<Thread>> {
-    match fs::read_to_string(file(root)) {
-        Ok(text) => serde_json::from_str(&text).map_err(io::Error::other),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(e),
+/// The threads' file as this program last read or wrote it: what's there now is written over
+/// only while it's still that, as it's someone else's words otherwise.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Known {
+    /// There was none.
+    #[default]
+    Missing,
+    Is(Vec<u8>),
+    /// Something is there that couldn't be read: not comments, or not a file.
+    Unread,
+}
+
+/// Why the threads' file isn't written over: what's there isn't this program's, and the person
+/// says what's kept (`set_aside`, `keep_beside`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// Another program wrote comments there since.
+    Changed,
+    /// What's there can't be read as comments, or isn't a file.
+    Unread,
+}
+
+impl Refused {
+    /// The reason in an error of `save_over`, where it's this.
+    pub fn of(error: &io::Error) -> Option<Self> {
+        error.get_ref()?.downcast_ref::<Self>().copied()
     }
 }
 
-pub fn save(root: &Path, threads: &[Thread]) -> io::Result<()> {
-    let path = file(root);
-    if let Some(folder) = path.parent() {
-        fs::create_dir_all(folder)?;
-        // A conversation isn't a change to the project, so it stays out of review.
-        let ignore = folder.join(".gitignore");
-        if !ignore.exists() {
-            fs::write(ignore, crate::tasks::IGNORED)?;
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Changed => "another program wrote the comments file since",
+            Self::Unread => "the comments file can't be read",
+        })
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// What the threads' file holds; none only where nothing by its name is there, a link that
+/// leads nowhere being something. Never waits, as reading a pipe would.
+fn there(root: &Path) -> io::Result<Option<Vec<u8>>> {
+    let mut file = match crate::harness::open_regular(&file(root)) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let mut text = Vec::new();
+    io::Read::read_to_end(&mut file, &mut text)?;
+    Ok(Some(text))
+}
+
+/// When the threads' file was written and how long it is, to tell cheaply whether another
+/// program wrote it.
+pub fn stamp(root: &Path) -> Option<(std::time::SystemTime, u64)> {
+    let its = fs::symlink_metadata(file(root)).ok()?;
+    Some((its.modified().ok()?, its.len()))
+}
+
+/// The project's threads, with their file as it was read, for `save_over`.
+pub fn read(root: &Path) -> (io::Result<Vec<Thread>>, Known) {
+    match there(root) {
+        Ok(Some(text)) => match serde_json::from_slice(&text) {
+            Ok(threads) => (Ok(threads), Known::Is(text)),
+            Err(e) => (Err(io::Error::other(e)), Known::Unread),
+        },
+        Ok(None) => (Ok(Vec::new()), Known::Missing),
+        Err(e) => (Err(e), Known::Unread),
+    }
+}
+
+/// `save`, over only the file this program last read or wrote, or where there's none now:
+/// what another program wrote since, or what can't be read, is left as it is, and the error is
+/// `Refused`.
+pub fn save_over(root: &Path, threads: &[Thread], known: &mut Known) -> io::Result<()> {
+    let refused = match there(root) {
+        Ok(None) => None,
+        Ok(Some(now)) if matches!(known, Known::Is(then) if *then == now) => None,
+        Ok(Some(now)) => Some(match serde_json::from_slice::<Vec<Thread>>(&now) {
+            Ok(_) => Refused::Changed,
+            Err(_) => Refused::Unread,
+        }),
+        // Something is there, or its folder can't be looked in, which passes.
+        Err(_) if fs::symlink_metadata(file(root)).is_ok() => Some(Refused::Unread),
+        Err(e) => return Err(e),
+    };
+    if let Some(refused) = refused {
+        return Err(io::Error::other(refused));
+    }
+    *known = Known::Is(write(root, threads)?);
+    Ok(())
+}
+
+/// A new, empty file beside the threads' for a copy that's `whose`, and its name.
+fn beside(root: &Path, whose: &str) -> io::Result<(PathBuf, String)> {
+    let folder = root.join(".cellix");
+    fs::create_dir_all(&folder)?;
+    let _ = crate::tasks::ignore_own_files(&folder);
+    for n in 1.. {
+        let name = format!("threads.{whose}-{n}.json");
+        let path = folder.join(&name);
+        let mut new = fs::OpenOptions::new();
+        match new.write(true).create_new(true).open(&path) {
+            Ok(_) => return Ok((path, format!(".cellix/{name}"))),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
         }
     }
-    let scratch = path.with_extension("json.tmp");
-    fs::write(&scratch, serde_json::to_string_pretty(threads)?)?;
-    fs::rename(scratch, path)
+    Err(io::Error::other("no name is free"))
+}
+
+/// Puts what's in the threads' place aside, whatever it is, under a name of its own beside it,
+/// and gives that name; none where nothing is there any more.
+pub fn set_aside(root: &Path) -> io::Result<Option<String>> {
+    let path = file(root);
+    let folder = match fs::symlink_metadata(&path) {
+        Ok(its) => its.is_dir(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let (aside, name) = beside(root, "theirs")?;
+    // A folder doesn't take a file's place.
+    let made_way = if folder {
+        fs::remove_file(&aside)
+    } else {
+        Ok(())
+    };
+    if let Err(e) = made_way.and_then(|()| fs::rename(&path, &aside)) {
+        let _ = fs::remove_file(&aside);
+        return Err(e);
+    }
+    Ok(Some(name))
+}
+
+/// Writes these threads to a file of their own beside the project's, and gives its name.
+pub fn keep_beside(root: &Path, threads: &[Thread]) -> io::Result<String> {
+    let (path, name) = beside(root, "mine")?;
+    let written = serde_json::to_vec_pretty(threads)
+        .map_err(io::Error::other)
+        .and_then(|text| fs::write(&path, text));
+    if let Err(e) = written {
+        let _ = fs::remove_file(&path);
+        return Err(e);
+    }
+    Ok(name)
+}
+
+/// The project's threads. A file that can't be read is left alone rather than replaced.
+pub fn load(root: &Path) -> io::Result<Vec<Thread>> {
+    read(root).0
+}
+
+pub fn save(root: &Path, threads: &[Thread]) -> io::Result<()> {
+    write(root, threads).map(drop)
+}
+
+/// Writes the threads whole or not at all, and gives back what the file has now.
+fn write(root: &Path, threads: &[Thread]) -> io::Result<Vec<u8>> {
+    let path = file(root);
+    let folder = path.parent().unwrap_or(root);
+    fs::create_dir_all(folder)?;
+    // A conversation isn't a change to the project, so it stays out of review. Where that
+    // can't be written, the words still can.
+    let _ = crate::tasks::ignore_own_files(folder);
+    let text = serde_json::to_vec_pretty(threads)?;
+    // A name of its own for each try, so what an earlier one left is in no one's way.
+    let mut scratch = tempfile::Builder::new();
+    scratch.prefix("threads.json.").suffix(".tmp");
+    #[cfg(unix)]
+    scratch.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
+    let mut scratch = scratch.tempfile_in(folder)?;
+    io::Write::write_all(&mut scratch, &text)?;
+    scratch.persist(path).map_err(|e| e.error)?;
+    Ok(text)
 }
 
 /// The next free id, so an id in a message never comes to mean another thread.
@@ -441,6 +594,111 @@ mod tests {
         fs::create_dir(dir.path().join(".cellix")).unwrap();
         fs::write(dir.path().join(".cellix/threads.json"), "{ nope").unwrap();
         assert!(load(dir.path()).is_err());
+    }
+
+    /// A save goes over only the file this program last read or wrote: not one another program
+    /// wrote since, one that's there where none was, or one that can't be read (codex-review).
+    #[test]
+    fn a_save_goes_over_only_what_was_read_or_written_last() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let there = || fs::read(file(root)).unwrap();
+        let mine = [thread()];
+        let (read_first, mut known) = read(root);
+        assert!(read_first.unwrap().is_empty());
+        save_over(root, &mine, &mut known).unwrap();
+        save_over(root, &mine, &mut known).unwrap();
+        for other in ["[]", "{ nope"] {
+            fs::write(file(root), other).unwrap();
+            let why = save_over(root, &mine, &mut known).unwrap_err().to_string();
+            assert_eq!(
+                why.contains("another program wrote"),
+                other == "[]",
+                "{why}"
+            );
+            assert_eq!(there(), other.as_bytes());
+        }
+        let (broken, mut unread) = read(root);
+        assert!(broken.is_err());
+        let why = save_over(root, &mine, &mut unread).unwrap_err().to_string();
+        assert!(why.contains("can't be read"), "{why}");
+        assert_eq!(there(), b"{ nope");
+        // None there when it was read, and one now.
+        fs::write(file(root), "[]").unwrap();
+        let why = save_over(root, &mine, &mut Known::Missing).unwrap_err();
+        assert_eq!(Refused::of(&why), Some(Refused::Changed));
+        // Gone, these are saved.
+        fs::remove_file(file(root)).unwrap();
+        save_over(root, &mine, &mut unread).unwrap();
+        assert_eq!(load(root).unwrap(), mine);
+        let left = fs::read_dir(root.join(".cellix")).unwrap().count();
+        assert_eq!(left, 2, "the comments and .gitignore, and no scratch file");
+    }
+
+    /// Put aside or kept beside, a copy has a name of its own and never another's place.
+    #[test]
+    fn a_copy_put_aside_keeps_its_words_under_a_name_of_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert_eq!(set_aside(root).unwrap(), None);
+        for n in 1..=2 {
+            fs::create_dir_all(root.join(".cellix")).unwrap();
+            fs::write(file(root), format!("{{ nope {n}")).unwrap();
+            let name = set_aside(root).unwrap().unwrap();
+            assert_eq!(name, format!(".cellix/threads.theirs-{n}.json"));
+            let kept = fs::read_to_string(root.join(&name)).unwrap();
+            assert_eq!(kept, format!("{{ nope {n}"));
+            assert!(!file(root).exists());
+        }
+        fs::create_dir(file(root)).unwrap();
+        fs::write(file(root).join("in it"), "").unwrap();
+        let name = set_aside(root).unwrap().unwrap();
+        assert!(root.join(name).join("in it").is_file());
+        let mine = [thread()];
+        let name = keep_beside(root, &mine).unwrap();
+        let kept: Vec<Thread> =
+            serde_json::from_slice(&fs::read(root.join(name)).unwrap()).unwrap();
+        assert_eq!(kept, mine);
+    }
+
+    /// What isn't a file is there and not ours: a pipe isn't waited for, and a link that leads
+    /// nowhere isn't taken for nothing (codex-review).
+    #[test]
+    #[cfg(unix)]
+    fn a_pipe_or_a_link_in_the_comments_place_is_never_read_or_replaced() {
+        use std::os::unix::fs::FileTypeExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join(".cellix")).unwrap();
+        let refused = |known: &mut Known| {
+            let (read, now) = read(root);
+            assert!(read.is_err() && now == Known::Unread);
+            let why = save_over(root, &[thread()], known).unwrap_err();
+            assert_eq!(Refused::of(&why), Some(Refused::Unread));
+        };
+        let pipe = std::process::Command::new("mkfifo")
+            .arg(file(root))
+            .status();
+        assert!(pipe.unwrap().success());
+        refused(&mut Known::Missing);
+        assert!(
+            fs::symlink_metadata(file(root))
+                .unwrap()
+                .file_type()
+                .is_fifo()
+        );
+        let name = set_aside(root).unwrap().unwrap();
+        assert!(
+            fs::symlink_metadata(root.join(name))
+                .unwrap()
+                .file_type()
+                .is_fifo()
+        );
+
+        std::os::unix::fs::symlink(root.join("nowhere"), file(root)).unwrap();
+        refused(&mut Known::Missing);
+        assert!(fs::symlink_metadata(file(root)).unwrap().is_symlink());
+        assert!(!root.join("nowhere").exists());
     }
 
     #[test]

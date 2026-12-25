@@ -1158,7 +1158,7 @@ impl App {
         let author = side.cli.map_or("Agent", Cli::name).to_string();
         let question = self.side_question_words(&side.asked);
         let reply = Reply::new(author, side.answer.trim().to_string());
-        let id = cellix_review::threads::next_id(&self.threads);
+        let id = self.next_thread_id();
         let (file, line, quote, selection, about) = match &side.about {
             About::Page {
                 editor,

@@ -693,7 +693,8 @@ impl App {
         // The edits are let go of only once they're on disk: otherwise the window asks about
         // unsaved files, as it would with no server to keep them (Codex on #107, 1), and
         // with none it stays, stopping nothing (its fourth look, 2).
-        if self.secure_said().is_err() {
+        // What Don't Save threw away goes from there last, once all else is.
+        if self.secure_said().is_err() || self.throw_discarded_said().is_err() {
             return LetGo::Unkept;
         }
         self.keep_running = false;

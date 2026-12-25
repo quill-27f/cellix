@@ -5,16 +5,15 @@
 
 pub use cellix_components::threads::*;
 
-use cellix_review::threads::Reply;
+use cellix_review::threads::{Reply, ReplyId};
 
-/// A reply by its place among its comment's replies, and who wrote what when: what was opened
+/// A reply by its own number, with who wrote it and what: what was opened
 /// on it (its menu, the question Delete asks, its words being changed) finds it again after a
 /// reply before it went, from another window or an agent, and finds none once it's gone or its
 /// words were changed elsewhere.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReplyOf {
-    pub n: usize,
-    pub at: u64,
+    pub id: ReplyId,
     pub author: String,
     pub text: String,
 }
@@ -24,21 +23,15 @@ impl ReplyOf {
     pub fn of(replies: &[Reply], n: usize) -> Option<Self> {
         let reply = replies.get(n)?;
         Some(Self {
-            n,
-            at: reply.at,
+            id: reply.id,
             author: reply.author.clone(),
             text: reply.text.clone(),
         })
     }
 
-    /// Where it is now: its own place while it's still there, or where it moved.
+    /// Where it is now.
     pub fn find(&self, replies: &[Reply]) -> Option<usize> {
-        let is = |reply: &Reply| {
-            reply.at == self.at && reply.author == self.author && reply.text == self.text
-        };
-        if replies.get(self.n).is_some_and(is) {
-            return Some(self.n);
-        }
+        let is = |reply: &Reply| reply.id == self.id && reply.text == self.text;
         replies.iter().position(is)
     }
 }

@@ -401,6 +401,15 @@ impl App {
         self.checks.polish.retain(|(of, _), _| *of != id);
     }
 
+    /// The comment's own words or what was said of them changing under a run on them, or a note
+    /// on one: both go. Its replies' stay.
+    pub(super) fn forget_comment_checks(&mut self, id: u32) {
+        let own = (id, None);
+        self.checks.running.retain(|r| (r.thread, r.reply) != own);
+        self.checks.validate.remove(&own);
+        self.checks.polish.remove(&own);
+    }
+
     /// A reply going away: runs and notes on the comment's replies are by their places, which
     /// move up, so they go with it.
     pub(super) fn forget_reply_checks(&mut self, id: u32) {

@@ -256,9 +256,10 @@ impl App {
             text: thread.text.clone(),
             quote: thread.quote.clone(),
             removed: false,
+            thread: Some(id),
         };
-        if code && let Ok(mut comments) = self.comments.lock() {
-            comments.push(comment);
+        if code {
+            self.put_note(comment);
         }
         self.save_threads();
     }

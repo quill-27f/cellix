@@ -1902,6 +1902,17 @@ impl Unsent {
     }
 }
 
+/// The key that undoes the last thing done to a comment, while it would reach the comments;
+/// empty while it wouldn't. The app says it each time the pane is shown.
+#[derive(Debug, Default)]
+pub struct UndoKey(RefCell<String>);
+
+impl UndoKey {
+    pub fn set(&self, key: Option<String>) {
+        *self.0.borrow_mut() = key.unwrap_or_default();
+    }
+}
+
 /// How the pane shows what it lists: whether each file's stand under a heading, the comment
 /// lit because its text was pressed in the document, and the order they're in.
 #[derive(Clone, Copy, Debug)]
@@ -1949,7 +1960,9 @@ pub struct View<'a> {
     /// started of how many, and whether Stop is still to press.
     pub bulk: Option<(&'static str, usize, usize, bool)>,
     /// What the last action that can be undone did, while Undo is offered.
-    pub undo: Option<&'a str>,
+    pub undo: Option<(&'a str, &'a UndoKey)>,
+    /// The comments couldn't be written to their file, and are only here till they are.
+    pub unsaved: bool,
     /// What lays out and draws a card's Markdown, as this client has it (`markdown`): the
     /// page's layout in the terminal and on the frame route, words as written without it.
     pub markdown: &'a dyn Markdown,
@@ -2014,7 +2027,10 @@ fn mark((threads, draft, agent, resolved, view): Shown, width: f32, measure: &dy
         .hash(&mut hasher);
     view.suggestions.hash(&mut hasher);
     view.bulk.hash(&mut hasher);
-    view.undo.hash(&mut hasher);
+    view.undo
+        .map(|(said, key)| (said, key.0.borrow().clone()))
+        .hash(&mut hasher);
+    view.unsaved.hash(&mut hasher);
     // Validate's and Polish's, by comment, in order: a map has none.
     for pending in [view.validate, view.polish] {
         let mut by: Vec<(&(u32, Option<usize>), &Pending)> =
@@ -2162,6 +2178,7 @@ impl Default for View<'_> {
             polish: None,
             bulk: None,
             undo: None,
+            unsaved: false,
             markdown: &Plain,
         }
     }
@@ -3160,6 +3177,9 @@ pub fn place_of(thread: &Thread) -> String {
     }
 }
 
+/// Over the list while the comments' file can't be written.
+const UNSAVED: &str = "These comments aren't saved yet. Cellix keeps trying.";
+
 fn lay_out(
     (threads, draft, agent, resolved, view): Shown,
     width: f32,
@@ -3167,10 +3187,6 @@ fn lay_out(
 ) -> Vec<Line> {
     let grouped = view.grouped;
     let mut out = vec![Line::Gap];
-    if let Some(said) = view.undo {
-        out.push(Line::Undone(said.to_string()));
-        out.push(Line::Gap);
-    }
     // How wide the list's head is: from a card's left edge to its right.
     let head_width = width + 2.0 * crate::measures::card_inset(measure);
     // A hint under the head is set small, and wraps where small words reach its end: measured
@@ -3180,6 +3196,18 @@ fn lay_out(
     } else {
         head_width * 100.0 / f32::from(SMALL)
     };
+    if view.unsaved {
+        let hint = wrap(UNSAVED, hint_width, measure);
+        out.extend(hint.into_iter().map(Line::EmptyHint));
+        out.push(Line::Gap);
+    }
+    if let Some((said, key)) = view.undo {
+        out.push(Line::Undone(match key.0.borrow().as_str() {
+            "" => said.to_string(),
+            key => format!("{said} ({key})"),
+        }));
+        out.push(Line::Gap);
+    }
     // The document's suggestions come before its comments, as Google Docs and Overleaf keep
     // the two together, with what settles them all.
     if let Some((count, at)) = view.suggestions.filter(|(count, _)| *count > 0) {
@@ -5407,9 +5435,8 @@ pub fn draw(
                 // What was done and the key that undoes it, small, with Undo at the row's end.
                 let start = head(area);
                 let (cells, x) = end_button(UNDO, area, view, measure);
-                let said = format!("{said} (Ctrl+Z)");
                 let room = x.saturating_sub(1).min(right);
-                grid.label_at(f32::from(start), start, y, &said, body, room, SMALL);
+                grid.label_at(f32::from(start), start, y, said, body, room, SMALL);
                 let from = grid.painted_so_far();
                 let width = cells.chars().count() as u16;
                 let on_it = hover.is_some_and(|h| h.1 == y && h.0 >= x && h.0 < x + width);

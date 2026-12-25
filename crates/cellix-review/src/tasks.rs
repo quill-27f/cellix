@@ -16,7 +16,7 @@ pub use cellix_wire::review::{Evidence, Waiting, name_from};
 /// The log, one event a line, under the project.
 const FILE: &str = ".cellix/tasks.jsonl";
 /// What `.cellix/.gitignore` holds, so nothing Cellix keeps there shows as a change.
-pub const IGNORED: &str = "threads.json\nthreads.json.tmp\nplans/\ntasks.jsonl\ntodos.jsonl\ncompass.jsonl\n.gitignore\nevidence/\nworktrees.json\nworktrees.json.tmp\n";
+pub const IGNORED: &str = "threads.json\nthreads.json.tmp\nthreads.json.*.tmp\nthreads.mine-*.json\nthreads.theirs-*.json\nplans/\ntasks.jsonl\ntodos.jsonl\ncompass.jsonl\n.gitignore\nevidence/\nworktrees.json\nworktrees.json.tmp\n";
 /// Where what agents attach as proof of their work is kept, under the project.
 const EVIDENCE: &str = ".cellix/evidence";
 /// Longest prompt kept. A pasted log can be megabytes; the start says what was asked.
@@ -34,26 +34,35 @@ fn file(root: &Path) -> PathBuf {
 
 /// Makes sure `.cellix` ignores what Cellix keeps in it, including names added after a
 /// `.gitignore` was first written: every missing line is added, and the rest left as they are.
+/// Every byte that's there stays, text or not. One that can't be read or added to, a link, or
+/// what isn't a file is the person's own doing, and is left alone.
 pub fn ignore_own_files(folder: &Path) -> io::Result<()> {
     let ignore = folder.join(".gitignore");
-    let mut text = fs::read_to_string(&ignore).unwrap_or_default();
-    let mut changed = false;
-    for line in IGNORED.lines() {
-        if text.lines().any(|known| known == line) {
-            continue;
-        }
-        if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
-        }
-        text.push_str(line);
-        text.push('\n');
-        changed = true;
+    let mut new = fs::OpenOptions::new();
+    match new.write(true).create_new(true).open(&ignore) {
+        Ok(mut file) => return file.write_all(IGNORED.as_bytes()),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e),
     }
-    if changed {
-        fs::write(ignore, text)
-    } else {
-        Ok(())
+    let Ok(mut file) = crate::harness::open_regular_to_add(&ignore) else {
+        return Ok(());
+    };
+    let mut known = Vec::new();
+    if io::Read::read_to_end(&mut file, &mut known).is_err() {
+        return Ok(());
     }
+    let has = |line: &str| {
+        let mut lines = known.split(|byte| *byte == b'\n');
+        lines.any(|known| known.strip_suffix(b"\r").unwrap_or(known) == line.as_bytes())
+    };
+    let missing: Vec<&str> = IGNORED.lines().filter(|line| !has(line)).collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let unended = !known.is_empty() && !known.ends_with(b"\n");
+    let start = if unended { "\n" } else { "" };
+    let _ = file.write_all(format!("{start}{}\n", missing.join("\n")).as_bytes());
+    Ok(())
 }
 
 /// Adds an event to the project's log. One short write in append mode, so hooks running at
@@ -1071,6 +1080,58 @@ mod tests {
         assert_eq!(load(dir.path()).len(), 2);
         let ignore = fs::read_to_string(folder.join(".gitignore")).unwrap();
         assert!(ignore.lines().any(|l| l == "tasks.jsonl"));
+    }
+
+    /// The lines a later version adds go after what a person's own file has, whose every byte
+    /// stays, text or not; one that's a link or not a file is left alone (codex-review).
+    #[test]
+    fn a_persons_ignore_file_keeps_every_byte() {
+        let dir = tempfile::tempdir().unwrap();
+        let ignore = dir.path().join(".gitignore");
+        for (theirs, start) in [
+            (&b"mine/\xff\xfe\r\nthreads.json"[..], &b"\n"[..]),
+            (b"a\n", b""),
+        ] {
+            fs::write(&ignore, theirs).unwrap();
+            ignore_own_files(dir.path()).unwrap();
+            let now = fs::read(&ignore).unwrap();
+            let added = now.strip_prefix(theirs).expect("every byte that was there");
+            let added = added.strip_prefix(start).unwrap();
+            let added = std::str::from_utf8(added).unwrap();
+            assert!(added.lines().any(|l| l == "tasks.jsonl"), "{added}");
+            let had = theirs.ends_with(b"threads.json");
+            assert_eq!(added.lines().any(|l| l == "threads.json"), !had);
+            ignore_own_files(dir.path()).unwrap();
+            assert_eq!(fs::read(&ignore).unwrap(), now, "added once");
+        }
+        fs::remove_file(&ignore).unwrap();
+        fs::create_dir(&ignore).unwrap();
+        ignore_own_files(dir.path()).unwrap();
+        assert_eq!(fs::read_dir(&ignore).unwrap().count(), 0);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn an_ignore_file_that_cant_be_read_is_left_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let ignore = dir.path().join(".gitignore");
+        fs::write(&ignore, "mine\n").unwrap();
+        // Writable and not readable, which was taken for empty and written over.
+        fs::set_permissions(&ignore, fs::Permissions::from_mode(0o200)).unwrap();
+        ignore_own_files(dir.path()).unwrap();
+        fs::set_permissions(&ignore, fs::Permissions::from_mode(0o600)).unwrap();
+        // Root reads it all the same, and then adds to it.
+        assert!(fs::read_to_string(&ignore).unwrap().starts_with("mine\n"));
+
+        fs::remove_file(&ignore).unwrap();
+        let elsewhere = dir.path().join("elsewhere");
+        std::os::unix::fs::symlink(&elsewhere, &ignore).unwrap();
+        ignore_own_files(dir.path()).unwrap();
+        assert!(!elsewhere.exists(), "written through a link");
+        fs::write(&elsewhere, "theirs\n").unwrap();
+        ignore_own_files(dir.path()).unwrap();
+        assert_eq!(fs::read_to_string(&elsewhere).unwrap(), "theirs\n");
     }
 
     #[test]
