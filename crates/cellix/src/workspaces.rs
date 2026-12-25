@@ -3282,7 +3282,7 @@ impl Workspaces {
             Key::Up if plain && on_machine => self.pick_on_machine(-1),
             Key::Enter if plain && on_machine => {
                 if let Some(hit) = self.layer.as_ref().and_then(|l| l.machine_page.entered()) {
-                    self.use_layer_hit(hit);
+                    self.use_layer_hit(hit.into());
                 }
             }
             Key::Char(by @ ('m' | 'c')) if plain && on_machine => {

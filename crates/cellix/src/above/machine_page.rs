@@ -7,20 +7,27 @@
 //! reading, a row whose thing has ended stays where it is and says so, nothing opens by
 //! itself, and what's new waits. A press acts only on what the window showed at that place.
 
-use std::collections::{HashMap, VecDeque};
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
-
+use cellix_components::machine::{
+    self as model, Area, HISTORY, Headline, LOOKING, Look, areas, cells, picture_title, what,
+};
 use cellix_render::{Bounds, Icon, Rect, Rgb, Style};
 
 use super::{Hit, Ink, NOTE, Named, TITLE, filter_chip, font};
-use crate::machine::{Busy, Held, Job, Load, ProcId, Workspace};
+use crate::machine::Busy;
 use crate::theme::mix;
 
-/// What the small graphs go back.
-const HISTORY: Duration = Duration::from_secs(600);
-/// The most workspaces the picture draws each by itself; past that, the rest are one area.
-const APART: usize = 6;
+pub use cellix_components::machine::{Act, Asked, Key, Page, Refused, size};
+
+impl From<Act> for Hit {
+    fn from(act: Act) -> Hit {
+        match act {
+            Act::Pick(key) => Hit::Machine(key),
+            Act::GoTo(folder, socket) => Hit::GoTo(folder, socket),
+            Act::AskStop(id) => Hit::AskStop(id),
+        }
+    }
+}
+
 /// Under this many columns the page is narrow.
 const NARROW: u16 = 90;
 /// The columns of a memory number and of a CPU number, right-aligned.
@@ -30,608 +37,6 @@ const CPU_COL: u16 = 12;
 const ACT_COL: u16 = 14;
 /// The fewest columns of a name a narrow row keeps beside its button.
 const LEAST_NAME: u16 = 10;
-const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
-
-/// A row of the list, and an area of the picture that stands for one.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Key {
-    Place(PathBuf),
-    Session(PathBuf),
-    Job(ProcId),
-    Own(PathBuf),
-    Folder(PathBuf),
-    Elsewhere,
-}
-
-/// What the page keeps while the layer is up.
-#[derive(Default)]
-pub struct Page {
-    busy: Option<Busy>,
-    /// Readings taken, so a new one is drawn.
-    pub(crate) readings: u64,
-    pub(crate) by_cpu: bool,
-    order: Vec<PathBuf>,
-    /// The list as it stands.
-    lines: Vec<Line>,
-    pub(crate) picked: Option<Key>,
-    /// The workspaces the person opened or shut.
-    toggled: HashMap<PathBuf, bool>,
-    /// The one opened for them: where the most was held when memory was first short.
-    opened: Option<PathBuf>,
-    /// When each reading came, with the share of the cores busy and of the memory held.
-    history: VecDeque<(Instant, Option<f32>, Option<f32>)>,
-    /// The job the person asked to stop, while the question is up.
-    asking: Option<Asked>,
-}
-
-/// Why a stop answered for does nothing.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Refused {
-    Ended,
-    /// It's another session's or workspace's now, or no longer one to stop from here.
-    Changed,
-}
-
-/// A job asked about before it's stopped, as it was when asked.
-pub(crate) struct Asked {
-    pub id: ProcId,
-    pub folder: PathBuf,
-    /// The session that had it.
-    socket: PathBuf,
-    /// Which asking this is, of all there have been: what's seen of one question is no word
-    /// of another.
-    pub serial: u64,
-    words: String,
-    by: String,
-    since: u64,
-    memory: Load,
-    /// Whether the keyboard is on Stop, not on Keep Running.
-    pub on_stop: bool,
-}
-
-impl Page {
-    /// A new reading, come at `now`. With `held`, the pointer on the list, the rows stand.
-    pub fn take(&mut self, busy: Busy, held: bool, now: Instant) {
-        // With no list yet there's nothing to hold, wherever the pointer rests.
-        let held = (held || self.picked.is_some()) && !self.lines.is_empty();
-        let machine = &busy.machine;
-        let cpu = (machine.cpu)
-            .filter(|_| machine.cores > 0)
-            .map(|cpu| (cpu / f64::from(machine.cores)) as f32);
-        let memory = machine.memory_total.zip(machine.memory_free);
-        let memory = memory.map(|(total, free)| 1.0 - (free as f64 / total.max(1) as f64) as f32);
-        self.history.push_back((now, cpu, memory));
-        while (self.history.front())
-            .is_some_and(|(then, ..)| now.saturating_duration_since(*then) >= HISTORY)
-        {
-            self.history.pop_front();
-        }
-        self.busy = Some(busy);
-        self.readings += 1;
-        self.sort(held);
-        if !held
-            && self.opened.is_none()
-            && let Some(busy) = &self.busy
-            && busy.machine.short
-        {
-            self.opened = most(busy).map(|(at, ..)| busy.workspaces[at].folder.clone());
-        }
-        if !held {
-            self.relist();
-            return;
-        }
-        let fresh = self.listed();
-        for line in &mut self.lines {
-            match fresh.iter().find(|now| now.key == line.key) {
-                Some(now) => *line = now.clone(),
-                None => {
-                    line.ended = true;
-                    line.act = None;
-                }
-            }
-        }
-    }
-
-    /// Lists the rows anew, as at a press that opens or shuts, or once nothing holds them.
-    fn relist(&mut self) {
-        self.lines = self.listed();
-        if (self.picked.as_ref()).is_some_and(|key| !self.lines.iter().any(|l| l.key == *key)) {
-            self.picked = None;
-        }
-    }
-
-    /// Orders the workspaces: the largest first, or, while the order is `held`, as they stood
-    /// with new ones after them.
-    fn sort(&mut self, held: bool) {
-        let Some(busy) = &self.busy else {
-            return;
-        };
-        let by_cpu = self.by_cpu;
-        let size = |w: &Workspace| match by_cpu {
-            true => w.load.cpu,
-            false => w.load.memory.map(|m| m as f64),
-        };
-        let mut largest: Vec<&Workspace> = busy.workspaces.iter().collect();
-        // Unknown last. Alike, as they're given.
-        largest.sort_by(|a, b| {
-            let (a, b) = (size(a).unwrap_or(-1.0), size(b).unwrap_or(-1.0));
-            b.total_cmp(&a)
-        });
-        let largest = largest.into_iter().map(|w| w.folder.clone());
-        if !held {
-            self.order = largest.collect();
-            return;
-        }
-        self.order
-            .retain(|folder| busy.workspaces.iter().any(|w| w.folder == *folder));
-        for folder in largest {
-            if !self.order.contains(&folder) {
-                self.order.push(folder);
-            }
-        }
-    }
-
-    pub(crate) fn order_by(&mut self, cpu: bool) {
-        // Asked for: it's sorted anew, whatever holds it otherwise.
-        self.by_cpu = cpu;
-        self.sort(false);
-        self.relist();
-    }
-
-    fn places(&self) -> impl Iterator<Item = &Workspace> {
-        self.order.iter().filter_map(|folder| {
-            let busy = self.busy.as_ref()?;
-            busy.workspaces.iter().find(|w| w.folder == *folder)
-        })
-    }
-
-    fn open(&self, folder: &Path) -> bool {
-        let chosen = self.toggled.get(folder).copied();
-        chosen.unwrap_or_else(|| self.opened.as_deref() == Some(folder))
-    }
-
-    /// The rows the last reading makes, top down.
-    fn listed(&self) -> Vec<Line> {
-        let Some(busy) = &self.busy else {
-            return Vec::new();
-        };
-        let mut rows = Vec::new();
-        for place in self.places() {
-            let folder = &place.folder;
-            let open = self.open(folder);
-            rows.push(Line {
-                key: Key::Place(folder.clone()),
-                depth: 0,
-                name: name_of(folder),
-                note: String::new(),
-                icon: match open {
-                    true => (Icon::ChevronDown, "▾"),
-                    false => (Icon::ChevronRight, "▸"),
-                },
-                load: place.load,
-                ended: false,
-                act: None,
-            });
-            if !open {
-                continue;
-            }
-            for held in &place.sessions {
-                rows.push(Line {
-                    key: Key::Session(held.socket.clone()),
-                    depth: 1,
-                    name: held.name.clone(),
-                    note: String::new(),
-                    icon: match held.kind.as_str() {
-                        "command" => (Icon::Terminal, "$"),
-                        _ => (Icon::Agents, "◇"),
-                    },
-                    load: held.load,
-                    ended: false,
-                    act: Some(Hit::GoTo(folder.clone(), held.socket.clone())),
-                });
-                rows.extend(held.jobs.iter().map(|job| Line {
-                    key: Key::Job(job.id),
-                    depth: 2,
-                    name: job.words.clone(),
-                    note: lasted(job.since.as_secs()),
-                    icon: (Icon::Terminal, "$"),
-                    load: job.load,
-                    ended: false,
-                    act: job.stops.then_some(Hit::AskStop(job.id)),
-                }));
-            }
-            let others = [
-                (
-                    Key::Own(folder.clone()),
-                    "Cellix and its helpers",
-                    place.own,
-                ),
-                (
-                    Key::Folder(folder.clone()),
-                    "Other in this folder",
-                    place.folder_other,
-                ),
-            ];
-            for (key, name, load) in others {
-                if load.memory.unwrap_or(0) > 0 || load.unknown > 0 {
-                    rows.push(Line {
-                        key,
-                        depth: 1,
-                        name: name.to_string(),
-                        note: String::new(),
-                        icon: (Icon::More, "…"),
-                        load,
-                        ended: false,
-                        act: None,
-                    });
-                }
-            }
-        }
-        // A program that starts and ends between two readings is counted in nothing of
-        // Cellix's, so its CPU is here. Memory is what's held at the reading.
-        let note = match busy.elsewhere.cpu {
-            Some(_) => "not Cellix’s, and programs that ran only a moment",
-            None => "not Cellix’s",
-        };
-        rows.push(Line {
-            key: Key::Elsewhere,
-            depth: 0,
-            name: "Everything else".to_string(),
-            note: note.to_string(),
-            icon: (Icon::More, "…"),
-            load: busy.elsewhere,
-            ended: false,
-            act: None,
-        });
-        rows
-    }
-
-    /// Picks the row `by` rows from the one picked, or the first; gives its place in the list.
-    pub(crate) fn step(&mut self, by: isize) -> Option<usize> {
-        let rows = &self.lines;
-        let at = (self.picked.as_ref()).and_then(|k| rows.iter().position(|r| r.key == *k));
-        let next = match at {
-            Some(at) => at.saturating_add_signed(by).min(rows.len().checked_sub(1)?),
-            None => 0,
-        };
-        let key = rows.get(next)?.key.clone();
-        self.picked = Some(key);
-        Some(next)
-    }
-
-    pub(crate) fn asked(&self) -> Option<&Asked> {
-        self.asking.as_ref()
-    }
-
-    /// Puts up the question for the job `id`, where it may be stopped.
-    pub(crate) fn ask_stop(&mut self, id: ProcId, serial: u64) {
-        self.asking = self
-            .find_job(id)
-            .filter(|(.., job)| job.stops)
-            .map(|(w, held, job)| Asked {
-                id,
-                folder: w.folder.clone(),
-                socket: held.socket.clone(),
-                serial,
-                words: job.words.clone(),
-                by: held.name.clone(),
-                since: job.since.as_secs(),
-                memory: job.load,
-                on_stop: false,
-            });
-    }
-
-    /// With no Stop on the screen, the keyboard is Keep Running's again.
-    pub(crate) fn keep_answer(&mut self) {
-        if let Some(asked) = &mut self.asking {
-            asked.on_stop = false;
-        }
-    }
-
-    /// Moves the keyboard between the question's buttons.
-    pub(crate) fn other_answer(&mut self) {
-        if let Some(asked) = &mut self.asking {
-            asked.on_stop = !asked.on_stop;
-        }
-    }
-
-    /// Takes the question down: the job to stop, where it was answered so and it's still the
-    /// one asked about, in the same session of the same workspace, and may be stopped.
-    pub(crate) fn answer(
-        &mut self,
-        stop: bool,
-    ) -> Option<Result<(PathBuf, PathBuf, ProcId), Refused>> {
-        let asked = self.asking.take()?;
-        stop.then(|| match self.find_job(asked.id) {
-            None => Err(Refused::Ended),
-            Some((w, held, job))
-                if w.folder == asked.folder && held.socket == asked.socket && job.stops =>
-            {
-                Ok((asked.folder, asked.socket, asked.id))
-            }
-            Some(_) => Err(Refused::Changed),
-        })
-    }
-
-    fn find_job(&self, id: ProcId) -> Option<(&Workspace, &Held, &Job)> {
-        let busy = self.busy.as_ref()?;
-        busy.workspaces.iter().find_map(|w| {
-            w.sessions.iter().find_map(|held| {
-                let job = held.jobs.iter().find(|job| job.id == id)?;
-                Some((w, held, job))
-            })
-        })
-    }
-
-    /// What Enter does on the row picked: a workspace opens or shuts, a session's tab comes
-    /// forward, a job is asked about.
-    pub(crate) fn entered(&self) -> Option<Hit> {
-        let key = self.picked.as_ref()?;
-        match key {
-            Key::Place(_) => Some(Hit::Machine(key.clone())),
-            _ => (self.lines.iter())
-                .find(|line| line.key == *key)
-                .and_then(|line| line.act.clone()),
-        }
-    }
-
-    /// A press on a row or on its area: picks it, and a workspace's opens or shuts it.
-    pub(crate) fn press(&mut self, key: Key) {
-        if let Key::Place(folder) = &key {
-            self.toggle(folder.clone());
-        }
-        self.picked = Some(key);
-    }
-
-    pub(crate) fn toggle(&mut self, folder: PathBuf) {
-        let open = self.open(&folder);
-        self.toggled.insert(folder, !open);
-        self.relist();
-    }
-}
-
-/// A row of the list.
-#[derive(Clone)]
-pub(crate) struct Line {
-    pub key: Key,
-    depth: u16,
-    name: String,
-    note: String,
-    icon: (Icon, &'static str),
-    load: Load,
-    /// What it stood for has ended while the rows were held.
-    ended: bool,
-    /// What its button does, where it has one.
-    act: Option<Hit>,
-}
-
-fn name_of(folder: &Path) -> String {
-    let name = folder.file_name().unwrap_or(folder.as_os_str());
-    name.to_string_lossy().into_owned()
-}
-
-/// How long a job has run.
-fn lasted(seconds: u64) -> String {
-    match seconds {
-        0..60 => format!("{seconds} s"),
-        60..3600 => format!("{} min", seconds / 60),
-        _ => format!("{} h", seconds / 3600),
-    }
-}
-
-/// A size of memory or disk, as the system's own tools count a GB.
-pub(crate) fn size(bytes: u64) -> String {
-    let gib = bytes as f64 / GIB;
-    if gib < 0.095 {
-        return format!("{:.0} MB", bytes as f64 / (1024.0 * 1024.0));
-    }
-    let said = match gib < 10.0 {
-        true => format!("{gib:.1}"),
-        false if (gib - gib.round()).abs() < 0.05 => format!("{gib:.0}"),
-        false => format!("{gib:.1}"),
-    };
-    format!("{said} GB")
-}
-
-/// A load's memory: unknown is said so, and a part is "at least".
-fn memory_of(load: Load) -> String {
-    match load.memory {
-        None => "not known".to_string(),
-        Some(bytes) if load.unknown > 0 => format!("at least {}", size(bytes)),
-        Some(bytes) => size(bytes),
-    }
-}
-
-fn percent(cpu: f64, cores: u32) -> String {
-    format!("{:.0}%", cpu / f64::from(cores.max(1)) * 100.0)
-}
-
-/// The job holding the most memory: its workspace's place, its session and itself.
-fn most(busy: &Busy) -> Option<(usize, &Held, &crate::machine::Job)> {
-    let jobs = busy.workspaces.iter().enumerate().flat_map(|(at, w)| {
-        let sessions = w.sessions.iter();
-        sessions.flat_map(move |s| s.jobs.iter().map(move |j| (at, s, j)))
-    });
-    jobs.filter(|(.., job)| job.load.memory.is_some())
-        .max_by_key(|(.., job)| job.load.memory)
-}
-
-/// One area of the picture.
-struct Area {
-    name: String,
-    value: f64,
-    said: String,
-    /// What a press on it picks.
-    key: Option<Key>,
-    look: Look,
-    parts: Vec<Part>,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Look {
-    Workspace,
-    Else,
-    Free,
-    /// What no number accounts for.
-    Unknown,
-}
-
-struct Part {
-    name: String,
-    note: String,
-    value: f64,
-    hot: bool,
-}
-
-/// The picture's areas, by memory or by cores, and what they are of; none where the machine
-/// doesn't say the whole.
-fn areas(page: &Page, busy: &Busy, narrow: bool) -> Option<(f64, Vec<Area>)> {
-    let machine = &busy.machine;
-    let by_cpu = page.by_cpu;
-    let whole = match by_cpu {
-        true => machine.cpu.map(|_| f64::from(machine.cores.max(1)))?,
-        false => machine.memory_total? as f64,
-    };
-    let value = |load: Load| match by_cpu {
-        true => load.cpu,
-        false => load.memory.map(|m| m as f64),
-    };
-    let part = |said: String, partial: bool| match partial {
-        true => format!("at least {said}"),
-        false => said,
-    };
-    let said = |value: f64| match by_cpu {
-        true => percent(value, machine.cores),
-        false => size(value as u64),
-    };
-    let biggest = most(busy);
-    let area = |w: &Workspace, value: f64| {
-        let parts = match &biggest {
-            Some((at, _, job)) if busy.workspaces[*at].folder == w.folder => {
-                parts(w, job.id, value, by_cpu, machine)
-            }
-            _ => Vec::new(),
-        };
-        Area {
-            name: name_of(&w.folder),
-            value,
-            said: part(said(value), w.load.unknown > 0),
-            key: Some(Key::Place(w.folder.clone())),
-            look: Look::Workspace,
-            parts,
-        }
-    };
-    let drawn: Vec<(&Workspace, f64)> = (page.places())
-        .filter_map(|w| Some((w, value(w.load).filter(|v| *v > 0.0)?)))
-        .collect();
-    let apart = match drawn.len() > APART {
-        true => APART - 1,
-        false => drawn.len(),
-    };
-    let mut areas: Vec<Area> = drawn[..apart].iter().map(|(w, v)| area(w, *v)).collect();
-    if apart < drawn.len() {
-        let rest: f64 = drawn[apart..].iter().map(|(_, v)| v).sum();
-        areas.push(Area {
-            name: format!("{} more", drawn.len() - apart),
-            value: rest,
-            said: part(
-                said(rest),
-                drawn[apart..].iter().any(|(w, _)| w.load.unknown > 0),
-            ),
-            key: None,
-            look: Look::Workspace,
-            parts: Vec::new(),
-        });
-    }
-    let held: f64 = drawn.iter().map(|(_, v)| v).sum();
-    let free = match by_cpu {
-        true => machine.cpu.map(|cpu| (whole - cpu).max(0.0)),
-        false => machine.memory_free.map(|m| m as f64),
-    };
-    let other = value(busy.elsewhere);
-    if let Some(other) = other {
-        areas.push(Area {
-            name: if narrow { "Else" } else { "Everything else" }.to_string(),
-            value: other,
-            said: match by_cpu {
-                true => said(other),
-                false => format!("about {}", said(other)),
-            },
-            key: Some(Key::Elsewhere),
-            look: Look::Else,
-            parts: Vec::new(),
-        });
-    }
-    // What's left of the whole is nobody's: it's drawn as not known.
-    let left = whole - held - other.unwrap_or(0.0) - free.unwrap_or(0.0);
-    if left > whole / 100.0 {
-        areas.push(Area {
-            name: "Not known".to_string(),
-            value: left,
-            said: said(left),
-            key: None,
-            look: Look::Unknown,
-            parts: Vec::new(),
-        });
-    }
-    if let Some(free) = free {
-        areas.push(Area {
-            name: if by_cpu { "Idle" } else { "Free" }.to_string(),
-            value: free,
-            said: said(free),
-            key: None,
-            look: Look::Free,
-            parts: Vec::new(),
-        });
-    }
-    Some((whole, areas))
-}
-
-/// What a workspace's area is made of: its largest job, the rest of that job's session, each
-/// other session, and the rest of the workspace.
-fn parts(
-    w: &Workspace,
-    biggest: ProcId,
-    whole: f64,
-    by_cpu: bool,
-    machine: &crate::machine::Machine,
-) -> Vec<Part> {
-    let value = |load: Load| match by_cpu {
-        true => load.cpu.unwrap_or(0.0),
-        false => load.memory.unwrap_or(0) as f64,
-    };
-    let mut parts = Vec::new();
-    let push = |parts: &mut Vec<Part>, name: &str, note: &str, value: f64, hot| {
-        if value > 0.0 {
-            parts.push(Part {
-                name: name.to_string(),
-                note: note.to_string(),
-                value,
-                hot,
-            });
-        }
-    };
-    let holds = |held: &&Held| held.jobs.iter().any(|j| j.id == biggest);
-    for held in w.sessions.iter().filter(holds) {
-        let job = held.jobs.iter().find(|j| j.id == biggest);
-        if let Some(job) = job {
-            let v = value(job.load);
-            let amount = match by_cpu {
-                true => percent(v, machine.cores),
-                false => memory_of(job.load),
-            };
-            let note = format!("{} · {amount}", held.name);
-            push(&mut parts, &job.words, &note, v, machine.short && !by_cpu);
-            push(&mut parts, "", "", value(held.load) - v, false);
-        }
-    }
-    for held in w.sessions.iter().filter(|h| !holds(h)) {
-        push(&mut parts, &held.name, "", value(held.load), false);
-    }
-    let counted: f64 = parts.iter().map(|p| p.value).sum();
-    push(&mut parts, "", "", whole - counted, false);
-    parts
-}
 
 /// Draws the page from row 0 of `ink`'s area between `x` and `right`: how many rows it has,
 /// and on which of them the list starts.
@@ -641,34 +46,18 @@ pub(super) fn draw(ink: &mut Ink, (x, right): (u16, u16), page: &Page, here: &st
     let narrow = right.saturating_sub(x) < NARROW;
     let end = ink.words((x, 0), "Machine", (theme.heading, true, TITLE), right);
     let after = (end + 2.0).ceil() as u16;
-    let Some(busy) = &page.busy else {
-        ink.words(
-            (x, 2),
-            "Looking at this machine…",
-            (quiet, false, 100),
-            right,
-        );
+    let Some(busy) = page.busy() else {
+        ink.words((x, 2), LOOKING, (quiet, false, 100), right);
         return (3, 3);
     };
-    let machine = &busy.machine;
-    let total = machine.memory_total.map(size);
-    let cores = format!("{} cores", machine.cores);
-    let what = [
-        Some(here.to_string()).filter(|_| !narrow),
-        total,
-        Some(cores),
-    ];
-    let what = what.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+    let what = what(busy, here, narrow);
     ink.words((after, 0), &what, (quiet, false, 100), right);
     let mut r = 2;
     r = headline(ink, (x, r, right), busy, narrow);
     r += 1;
     // Narrow, the switch stands alone: the chart needs no title of its own there.
     if !narrow {
-        let title = match page.by_cpu {
-            true => "CPU, by who is using it",
-            false => "Memory, by who holds it",
-        };
+        let title = picture_title(page.by_cpu);
         ink.words((x, r), title, (quiet, true, NOTE), right);
     }
     let wide = |w: &str| ink.measure.width(w, font(NOTE, false)) + 2.0;
@@ -700,59 +89,30 @@ fn headline(ink: &mut Ink, (x, r, right): (u16, u16, u16), busy: &Busy, narrow: 
     let theme = ink.theme;
     let quiet = theme.secondary_words();
     let machine = &busy.machine;
-    let free = machine.memory_free.map(size);
-    let of = machine.memory_total.map(size);
-    let free = match (free, of) {
-        (Some(free), Some(of)) if !narrow => Some(format!("{free} free of {of}")),
-        (Some(free), _) => Some(format!("{free} free")),
-        _ => None,
-    };
-    let calm_cpu = (machine.cpu).is_some_and(|cpu| cpu < f64::from(machine.cores) / 2.0);
-    let lead = match (machine.short, calm_cpu) {
-        (true, _) => "Memory is running short",
-        (false, true) => "Nothing heavy is running",
-        (false, false) => "Memory is not short",
-    };
-    // With no word of what's free there's nothing to call calm.
-    let lead = match machine.memory_free {
-        None if !machine.short => "How much memory is free is not known",
-        _ => lead,
-    };
-    let said = match (&free, machine.short) {
-        (Some(free), true) => format!("{lead}: {free}"),
-        (Some(free), false) => format!("{lead}. {free}."),
-        (None, _) => lead.to_string(),
-    };
+    let Headline { said, most, holder } = model::headline(busy, narrow);
     let color = if machine.short {
         theme.attention
     } else {
         theme.heading
     };
     let size_of = if narrow { 100 } else { TITLE };
-    let holder = most(busy).filter(|_| machine.short);
     let mut end = right;
-    if let Some((at, held, _)) = &holder
+    if let Some((name, folder, socket)) = &holder
         && !narrow
     {
-        let label = format!("Go to {}", held.name);
+        let label = format!("Go to {name}");
         end = right.saturating_sub(ink.button_width(&label));
-        let go = Hit::GoTo(busy.workspaces[*at].folder.clone(), held.socket.clone());
-        let key = Named::Machine(Key::Session(held.socket.clone()));
+        let go = Hit::GoTo(folder.clone(), socket.clone());
+        let key = Named::Machine(Key::Session(socket.clone()));
         ink.mark((end, r), (right - end, 1), &key);
         ink.button((end, r), &label, false, go);
         end = end.saturating_sub(2);
     }
     ink.words((x, r), &said, (color, true, size_of), end);
-    let Some((at, _, job)) = holder else {
+    let Some(most) = most else {
         // Two rows whatever it says, so the list under it stays where it is.
         return r + 2;
     };
-    let most = format!(
-        "The most is held by {} in {}: {}",
-        job.words,
-        name_of(&busy.workspaces[at].folder),
-        memory_of(job.load),
-    );
     let wide = ink.measure.width(&said, font(size_of, true));
     let after = x + (wide + 2.0).ceil() as u16;
     let room = f32::from(end.saturating_sub(after));
@@ -1011,36 +371,7 @@ fn figures(
     busy: &Busy,
     narrow: bool,
 ) -> u16 {
-    let machine = &busy.machine;
-    let not = || "not known".to_string();
-    let cpu = (machine.cpu).map_or_else(
-        || {
-            if page.readings < 2 {
-                "…".to_string()
-            } else {
-                not()
-            }
-        },
-        |cpu| percent(cpu, machine.cores),
-    );
-    let mut said: Vec<(&str, String, Option<bool>)> = Vec::new();
-    match page.by_cpu {
-        false => said.push(("CPU", cpu, (!narrow).then_some(true))),
-        true => said.push((
-            "Memory free",
-            machine.memory_free.map_or_else(not, size),
-            None,
-        )),
-    }
-    if !narrow {
-        said.push(("Memory, 10 min", String::new(), Some(false)));
-        let load =
-            (machine.load1).map_or_else(not, |l| format!("{l:.1} on {} cores", machine.cores));
-        said.push(("Load", load, None));
-    }
-    said.push(("Swap", machine.swap_used.map_or_else(not, size), None));
-    let disk = (machine.disk_free).map_or_else(not, |d| format!("{} free", size(d)));
-    said.push(("Disk", disk, None));
+    let said = model::figures(page, busy, narrow);
     let theme = ink.theme;
     let quiet = theme.secondary_words();
     let gap = if narrow { 2.0 } else { 4.0 };
@@ -1073,7 +404,7 @@ fn spark(ink: &mut Ink, (at, r, right): (f32, u16, u16), page: &Page, of_cpu: bo
     if end > f32::from(right) {
         return end;
     }
-    let Some((now, ..)) = page.history.back() else {
+    let Some((now, ..)) = page.history().back() else {
         return end;
     };
     let span = HISTORY / BARS as u32;
@@ -1084,7 +415,7 @@ fn spark(ink: &mut Ink, (at, r, right): (f32, u16, u16), page: &Page, of_cpu: bo
         // Each bar is its own stretch of time, counted back from the last reading; one with
         // no reading in it stands empty.
         let back = (BARS - 1 - bar) as u32;
-        let known: Vec<f32> = (page.history.iter())
+        let known: Vec<f32> = (page.history().iter())
             .filter(|(then, ..)| {
                 let age = now.saturating_duration_since(*then);
                 age >= span * back && age < span * (back + 1)
@@ -1128,20 +459,13 @@ pub(super) fn question(ink: &mut Ink, asked: &Asked) {
     let wrapped = |words: &str, bold: bool| {
         crate::threads::wrap_in(words, f32::from(inner), font(100, bold), measure)
     };
-    let title = format!("Stop {} in {}?", asked.words, name_of(&asked.folder));
-    let title = wrapped(&title, true);
+    let title = wrapped(&asked.title(), true);
     let folder = wrapped(&super::tilde(&asked.folder, None), false);
-    let started = format!(
-        "{} started it {} ago. It holds {}.",
-        asked.by,
-        lasted(asked.since),
-        memory_of(asked.memory)
-    );
-    let told = format!(
-        "{} sees that it was stopped. Nothing else is stopped.",
-        asked.by
-    );
-    let body = [wrapped(&started, false), wrapped(&told, false)].concat();
+    let body = [
+        wrapped(&asked.started(), false),
+        wrapped(&asked.told(), false),
+    ]
+    .concat();
     let (stop, keep) = ("Stop the Job", "Keep Running");
     let buttons = ink.button_width(stop) + ink.button_width(keep) + 1;
     // A row of air above, between the three parts, and below.
@@ -1231,7 +555,7 @@ fn list(
     let mut r = r + 1;
     let cores = busy.machine.cores;
     let first = page.readings < 2;
-    for line in &page.lines {
+    for line in page.lines() {
         let step = if narrow { 2 } else { 3 };
         let at = x + line.depth * step;
         let on = ink.spot(
@@ -1285,11 +609,8 @@ fn list(
         let button = (line.act.clone())
             .filter(|_| !narrow || chosen || on)
             .map(|act| {
-                let label = match act {
-                    Hit::AskStop(_) => "Stop…",
-                    _ => "Go to Tab",
-                };
-                (ink.button_width(label), label, act)
+                let label = act.label();
+                (ink.button_width(label), label, Hit::from(act))
             })
             // Narrow, none where it would leave no name to read: Enter does it.
             .filter(|(wide, ..)| !narrow || name_end >= at + 3 + LEAST_NAME + wide + 1);
@@ -1311,19 +632,7 @@ fn list(
                 ink.words_at((after, cell, r), &note, (quiet, false, NOTE), name_right);
             }
         }
-        let memory = match line.key {
-            _ if line.ended => String::new(),
-            Key::Elsewhere if line.load.memory.is_some() => {
-                format!("about {}", size(line.load.memory.unwrap_or(0)))
-            }
-            _ => memory_of(line.load),
-        };
-        let cpu = match line.load.cpu {
-            _ if line.ended => String::new(),
-            Some(cpu) => percent(cpu, cores),
-            None if first => "…".to_string(),
-            None => "not known".to_string(),
-        };
+        let (memory, cpu) = cells(line, cores, first);
         let dim = |said: &str| if said == "not known" { quiet } else { color };
         if show_memory {
             ink.words_right((memory_at, r), &memory, (dim(&memory), 100));

@@ -15,6 +15,7 @@ pub mod icons;
 pub mod keys;
 pub mod links;
 pub mod look;
+pub mod machine;
 pub mod markdown;
 pub mod measures;
 pub mod menu;
