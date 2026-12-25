@@ -53,9 +53,9 @@ pub use lines::lines;
 #[cfg(unix)]
 pub use reader::look;
 pub use reader::{Reader, Wanted, places};
-pub use stop::Moment;
 #[cfg(test)]
-pub(crate) use stop::{After, Nothing};
+pub(crate) use stop::After;
+pub use stop::{Moment, Nothing};
 pub use stopping::{Came, Stopping};
 pub use watch::Watch;
 #[cfg(debug_assertions)]

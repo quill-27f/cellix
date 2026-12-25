@@ -484,18 +484,19 @@ fn how_they_are_is_told_in_time_however_long_a_look_takes() {
     let begun = stand.now().steady;
     let slow = Slow(&stand, Duration::from_millis(100));
     let how = after(&slow, &[id(20), id(21)], Duration::from_secs(5));
-    assert_eq!((how.ended, how.runs + how.unknown), (1, 1));
+    assert_eq!(how.ended, [id(20)]);
+    assert_eq!([how.runs, how.unknown].concat(), [id(21)]);
     let took = stand.now().steady.duration_since(begun);
     assert!(took <= Duration::from_millis(5100), "{took:?}");
 
     let slow = Slow(&stand, Duration::from_secs(6));
     let how = after(&slow, &[id(21), id(22)], Duration::from_secs(5));
-    let (ended, runs, unknown) = (how.ended, how.runs, how.unknown);
-    assert_eq!(
-        (ended, runs, unknown),
-        (0, 1, 1),
-        "the second wasn't looked at"
-    );
+    let is = After {
+        runs: vec![id(21)],
+        unknown: vec![id(22)],
+        ..After::default()
+    };
+    assert_eq!(how, is, "the second wasn't looked at");
 }
 
 /// The window never looks here: the sender keeps the time by itself.
@@ -704,7 +705,7 @@ fn a_real_program_is_asked_and_ends_and_another_with_its_number_isnt() {
     use std::os::unix::process::ExitStatusExt;
     assert_eq!(own.0.wait().unwrap().signal(), Some(libc::SIGTERM));
     let after = after(&system, &went.asked, Duration::from_secs(5));
-    assert_eq!(after.ended, 1);
+    assert_eq!(after.ended, [seen.id]);
 }
 
 #[test]
