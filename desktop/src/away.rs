@@ -54,10 +54,16 @@ impl Ids {
     }
 }
 
-/// The ID Vitrine here gives for the machine `host` names. A test asks nothing of the person's.
+/// The ID Vitrine here gives for the machine `host` names. A test or a scene asks nothing of the
+/// person's: a scene's machine is the one `CELLIX_SCENE_BOX` gives an ID, as `<host>=<ID>`.
 pub(super) fn ask(host: &str) -> Option<String> {
     if cfg!(test) {
         return None;
+    }
+    if cfg!(feature = "visual") {
+        let made_up = std::env::var("CELLIX_SCENE_BOX").ok()?;
+        let (name, id) = made_up.split_once('=')?;
+        return (name == host).then(|| id.to_string());
     }
     let (machine, _) = crate::credentials::vitrine_target(host);
     crate::credentials::guest_id(machine, &crate::bootstrap::vitrine()).ok()
