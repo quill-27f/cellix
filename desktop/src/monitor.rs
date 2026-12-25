@@ -312,6 +312,14 @@ impl Desktop {
                     }
                 });
             });
+        // The scene's picture, once a reading is on the page: the second frame's, which the
+        // other scenes take, comes before the reader's first line.
+        #[cfg(all(feature = "visual", unix))]
+        if std::env::var_os("CELLIX_SCENE_CAPTURE").is_some()
+            && self.monitor.readings.busy().is_some()
+        {
+            crate::visual::capture(ui.ctx(), "Machine");
+        }
         if again {
             self.monitor = Monitor::default();
             ui.ctx().request_repaint();

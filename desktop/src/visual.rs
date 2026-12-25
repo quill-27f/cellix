@@ -283,6 +283,17 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             app.alerts.preview(&app.library.bookmarks, true);
         }
         "search" => app.page = Page::Search,
+        // The Machine page (#381). Its CLI reads the made-up machine CELLIX_SCENE_MACHINE
+        // names (harness/linux/scenes-inner.sh), and the picture waits for its reading.
+        "monitor" | "monitor-light" | "monitor-over" => {
+            app.page = Page::Machine;
+            app.library.theme = if scene == "monitor-light" {
+                Theme::Light
+            } else {
+                Theme::Dark
+            };
+            app.appearance(ctx);
+        }
         "settings" | "settings-notifications" => app.page = Page::Settings,
         "settings-font" => {
             app.library.appearance.font =
