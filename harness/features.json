@@ -22812,5 +22812,82 @@
     "title": "A press in one window goes by the comments on its own file, which the Comments tab is as wide as, though another window was drawn last (#289)",
     "test": "a_press_goes_by_its_own_windows_count_of_comments_after_another_was_drawn",
     "passes": true
+  },
+  {
+    "id": "doubted-looked-for-first",
+    "milestone": 17,
+    "title": "A comment that may have been posted is looked for in its doc before Retry",
+    "test": "a_comment_that_may_have_been_posted_is_looked_for_first",
+    "passes": true
+  },
+  {
+    "id": "doubted-warned-narrow",
+    "milestone": 17,
+    "title": "A Retry that could post twice is never without its warning",
+    "test": "a_retry_that_could_post_twice_is_never_without_its_warning",
+    "passes": true
+  },
+  {
+    "id": "remote-counts-apart",
+    "milestone": 17,
+    "title": "A remote doc's counts never stand on each other",
+    "test": "a_remote_docs_counts_never_stand_on_each_other",
+    "passes": true
+  },
+  {
+    "id": "reply-buttons-narrow",
+    "milestone": 17,
+    "title": "A reply's buttons are pressed where they stand on a narrow card",
+    "test": "a_replys_buttons_are_pressed_where_they_stand_on_a_narrow_card",
+    "passes": true
+  },
+  {
+    "id": "card-open-gives-way",
+    "milestone": 17,
+    "title": "A card's own Open in Doc gives way to that of a reply that may have been posted",
+    "test": "a_cards_open_in_doc_gives_way_to_its_replys",
+    "passes": true
+  },
+  {
+    "id": "reply-buttons-card-fill",
+    "milestone": 17,
+    "title": "A reply's plain buttons are filled as its card's own are, on a lit card too",
+    "test": "a_replys_buttons_are_filled_as_their_cards_are",
+    "passes": true
+  },
+  {
+    "id": "card-button-edges",
+    "milestone": 17,
+    "title": "A card's button is pressed where it's painted, to its edges and its foot",
+    "test": "a_cards_button_is_pressed_where_its_painted",
+    "passes": true
+  },
+  {
+    "id": "open-foot-never-posts",
+    "milestone": 17,
+    "title": "The foot of Open in Doc never posts again",
+    "test": "the_foot_of_open_in_doc_never_posts_again",
+    "passes": true
+  },
+  {
+    "id": "each-doubted-reply-by-itself",
+    "milestone": 17,
+    "title": "Each reply that may have been posted is retried by itself",
+    "test": "each_reply_that_may_have_been_posted_is_retried_by_itself",
+    "passes": true
+  },
+  {
+    "id": "copy-edge-never-posts",
+    "milestone": 17,
+    "title": "The edge of Copy never posts what's under it",
+    "test": "the_edge_of_copy_never_posts_whats_under_it",
+    "passes": true
+  },
+  {
+    "id": "undrawn-send-never-pressed",
+    "milestone": 17,
+    "title": "A Send that isn't drawn is never pressed",
+    "test": "a_send_that_isnt_drawn_is_never_pressed",
+    "passes": true
   }
 ]

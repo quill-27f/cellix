@@ -19170,7 +19170,7 @@ impl App {
                 let view = self.comments_view();
                 let threads = (threads.as_slice(), draft, agent.as_str(), resolved, view);
                 let top = self.dock.tops.of(Front::Comments);
-                let at = (x, y, mouse.fine_y);
+                let at = (mouse.fine_x, y, mouse.fine_y);
                 let hit = threads::hit(screen, threads, top, at, &*self.view.measure);
                 let on_words = matches!(hit, Some(ThreadHit::Open(_)))
                     && self.card_spot(screen, mouse, None).is_some();
@@ -19204,7 +19204,7 @@ impl App {
                 }
             }
             if mouse.kind == MouseKind::Right {
-                self.comment_link_menu(screen, (x, y, mouse.fine_y));
+                self.comment_link_menu(screen, (mouse.fine_x, y, mouse.fine_y));
             }
             return true;
         }
@@ -22411,6 +22411,7 @@ impl App {
         self.comment_unsent.set(self.unsent_threads());
         let grouped = self.comments_grouped();
         threads::View {
+            docs: Some(&self.remote),
             suggestions: self.suggestions_counted().filter(|_| !grouped),
             grouped,
             lit: self.lit_thread,

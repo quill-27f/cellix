@@ -9904,3 +9904,20 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - Known too: a light or dark notice left on by another program can swallow input until a letter ends it (#361); Enter in a file with Windows line ends (#348); a paste over a selection with Track Changes (#350); a press on the tab row as a tab closes (#346).
 - Unverified: Windows is compiled only; the packaged Desktop wasn't opened by hand; a disk without locks, only by reading.
 - The first full Mac check was red in one Desktop test of time, `a_vitrine_workspaces_browser_reaches_the_guests_web_server_through_its_console`: 208 ms between two frames for a limit of 100, with the whole Linux run beside it. Alone it's 28 to 36 ms, 10 of 10. The check runs with nothing beside it.
+
+## 2026-12-25 · A comment that may have been posted is looked for first (claude-pages; found by the ui-expert)
+
+- Its card said to check the document, and its one filled button was Retry, which could post it twice into a document others read; nothing on it opened the document. Open in Doc is first and filled there, Retry is plain, and the line says "Look in the document first: Retry could post it twice." With no link known, Retry is plain all the same. A reply's buttons are Open in Doc, Retry and Copy: its words may be the doc's by now; the card's own Open in Doc gives way to it, and "May have been posted" on the reply's line is in the warning's colour (claude-1).
+- The head counted it as posted: "1 posted · 1 unsure" now. Where that and "Others" don't fit side by side, by their measured widths, the others' count has a row of its own: they were drawn over each other at 40 and 44 columns.
+- A short card has the line too, as its Retry can be pressed there or in its "...". A reply's buttons flow onto more rows on a narrow card, placed once for drawing and pressing: on one row they ran past the pane (codex-review's three). On a card that's pressed they have its fill: they had the resting one's, and Retry was hardly seen.
+- Each reply that may have been posted has its own Open in Doc beside its warning and its Retry, which posts it and no other; only the card's plain one gives way (claude-1).
+
+## 2026-12-25 · A press on a card button's lower edge is that button's (claude-pages; found by codex-review)
+
+- 0.41.4 has it: a press on a card button's lower edge could be the button's under it. A card's buttons are painted a seventh of a row down, so in the pixels their foot, 0.08 of a row, is in the row under their own, whose button took the press.
+- What it could do there: post a draft comment, pressed on the foot of its draft reply's Post Reply, Polish or Copy; on a narrow card send to the agent, change the file or decline the rewrite, pressed on the foot of Accept Rewrite, Apply as Suggestion or Not This. With Open in Doc over Retry, as above, it would have posted again what may have been posted.
+- The foot is its own button's now, for every row of buttons on a card, and just over a button, where nothing is painted, a press does nothing.
+- Sideways too: the buttons are painted right of their cells, by two columns where a cell is 8 px, and were pressed by the cells, so a press on a button's right edge did nothing, or on its foot was the next row's (codex-review). Drawn, pointed at and pressed by one place now, with the column's fraction where the terminal gives it.
+- The two over the cards that are lifted have it upwards: the top edge of Send was Check My Review's. It's Send's now, where Send is drawn: past the pane's foot nothing is pressed there (codex-review). Both are pressed to their painted edges sideways too.
+- The test presses each painted button of nine kinds of card, and those over it, at its corners, edges and middle, in panes from 24 columns to over 100 and with three sizes of cell.
+- Left: with the pointer on a button's foot it's the one under it that lights, as pointing goes by whole rows.
