@@ -10317,3 +10317,13 @@ argument". An attach that was taken by a server that then went was said to have 
 - A checkpoint's git runs in a group of its own now, as the editor's other gits do, so a server that stops ends it too.
 - A turn without a checkpoint in a git project was said to be in a folder that isn't in git.
 - Unverified: a disk that hangs; Windows, where a git given up is ended by itself, not with what it started.
+
+## 2026-12-25 · A checkpoint has a file as it is, not as it was a moment before (#404; claude-pages)
+
+- A file changed twice within one second, to words as long, could be in the next checkpoint with the first ones, and an undo would have written those. In what's released, wherever a checkpoint took over a second.
+- Git compares files' times by whole seconds, and makes up for it by looking into any file changed since the index was dated. It dates the index when it's done, though, not when it began to read. No setting of Cellix's or the machine's is behind it: git's own index does the same.
+- Cellix added a way of its own: the first checkpoint begins with a copy of the project's index, and a copy was dated now, so a file changed in the second it was staged was missed too.
+- Every git of a pass works on an index of its own now, dated before the pass began, which only then takes the shared one's place. Killed at any moment, a pass leaves nothing that's dated too late.
+- What's there from before can't be trusted, the project's own index no more than an older version's: one dated too late says nothing of it. So the kept index has a new name (`cellix-index2`), and the first checkpoint looks into every file, once: 1.2 s for 20,000 files of 8 KB here, against 0.03 s after. The old `cellix-index` stays for older versions.
+- Each folder checkpoints are taken in keeps an index of its own: a pass looks only at its own folder's files.
+- The lock on it is the system's, so it ends with whoever has it, and none is ever stale or taken from another (codex-review). What a killed pass leaves is removed by a later one, on Unix, once it's ten minutes old and its process is gone.

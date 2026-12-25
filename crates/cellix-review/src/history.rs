@@ -26,8 +26,11 @@ const OLD: &str = "refs/cellix/turns/";
 /// every prompt made the prompt hook outlast the time an agent gives it, and each checkpoint
 /// copied them into `.git`.
 pub const LARGEST_UNTRACKED: u64 = 10 * 1024 * 1024;
-/// A lock on the checkpoint index older than this was left by a git that was stopped.
-const STALE_LOCK: Duration = Duration::from_secs(10 * 60);
+/// A pass's own index untouched for this long, with its process gone, was left by it.
+const LEFT: Duration = Duration::from_secs(10 * 60);
+/// What the index kept for the next checkpoint is called, and a pass's own before its numbers.
+const SHARED: &str = "cellix-index2";
+const OWN: &str = "cellix-index-";
 /// How long a checkpoint waits for another one to finish with the shared index.
 const LOCK_WAIT: Duration = Duration::from_millis(1500);
 /// How many numbers a checkpoint tries, when others take them first.
@@ -44,78 +47,270 @@ fn git_with_index(root: &Path, index: &Path, args: &[&str]) -> Option<Vec<u8>> {
     git_with_index_fed(root, index, args, &[])
 }
 
+/// How much earlier than its start a pass dates the index: a file system's clock can be behind
+/// the system's, and some count by two seconds.
+const CLOCK_SLACK: Duration = Duration::from_secs(2);
+
+/// An index of a pass's own, beside the shared one. Every git of the pass works on it, and it
+/// takes the shared one's place once it's dated, so whatever ends the pass in between, the shared
+/// one is never dated too late.
+///
+/// Git goes by whole seconds, and looks into a file again only where it was changed in the second
+/// the index is dated at or after. It dates the index as it's done, so a file it read, that was
+/// changed again within that second to words as long, passed for the one it had read once the
+/// rest took over a second. The checkpoint after then had the old words, and an undo would have
+/// written those (#404).
+struct Own {
+    /// A name nobody has had, and whether anything is there.
+    at: PathBuf,
+    made: bool,
+    /// What it's dated at: before anything it holds was looked at.
+    looked: SystemTime,
+    began: SystemTime,
+    /// Whether every file in it was looked at since `looked`, and whether it could be dated.
+    whole: bool,
+    dated: bool,
+}
+
+impl Own {
+    fn new(dir: &Path) -> Own {
+        static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let now = SystemTime::now();
+        let moment = now
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default();
+        let name = format!("{OWN}{}-{count}-{}", std::process::id(), moment.as_nanos());
+        Own {
+            at: dir.join(name),
+            made: false,
+            looked: never(),
+            began: now - CLOCK_SLACK,
+            whole: false,
+            dated: true,
+        }
+    }
+
+    /// Begins with what `seed` holds, looked at when it's dated: by that, or, not to be `trusted`,
+    /// never. One git dated itself can hold a file as it was, as above, and nothing in it says so.
+    /// The date and the words are of the one file opened: another could take its place in between.
+    fn copy(&mut self, mut seed: fs::File, trusted: bool) -> std::io::Result<()> {
+        if trusted {
+            self.looked = seed.metadata()?.modified()?;
+        }
+        let mut copy = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&self.at)?;
+        self.made = true;
+        std::io::copy(&mut seed, &mut copy)?;
+        copy.set_modified(self.looked)
+    }
+
+    /// Runs a git that may write it.
+    fn write(&mut self, root: &Path, args: &[&str], input: &[u8]) -> Option<Vec<u8>> {
+        self.made = true;
+        let said = git_with_index_fed(root, &self.at, args, input);
+        // Also where it failed: it may have written it by then.
+        self.date();
+        said
+    }
+
+    fn date(&mut self) {
+        let done = match fs::OpenOptions::new().write(true).open(&self.at) {
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            file => file.and_then(|file| file.set_modified(self.looked)),
+        };
+        self.dated &= done.is_ok();
+    }
+
+    /// Every file in it here has been looked at in this pass.
+    fn looked_at(&mut self) {
+        self.looked = self.began;
+        self.whole = true;
+        self.date();
+    }
+
+    /// Takes the shared one's place in one step.
+    fn publish(&self, shared: &Path) {
+        if self.whole && self.dated {
+            let _ = fs::rename(&self.at, shared);
+        }
+    }
+}
+
+impl Drop for Own {
+    fn drop(&mut self) {
+        if self.made {
+            let _ = fs::remove_file(&self.at);
+            // Left by a git that was killed.
+            let _ = fs::remove_file(with(&self.at, ".lock"));
+        }
+    }
+}
+
+/// Before any file was changed, so git looks into each. Not 0, which it takes for no date.
+fn never() -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_secs(1)
+}
+
+fn with(path: &Path, end: &str) -> PathBuf {
+    let mut path = path.as_os_str().to_owned();
+    path.push(end);
+    path.into()
+}
+
+/// The index kept for the next checkpoint of `root`, in the repository's own folder `dir`. By a
+/// new name since 0.41.6: what versions before it kept is dated as git dates it. Each folder a
+/// checkpoint is taken in has one, since a pass looks only at the files under its own.
+fn shared_index(root: &Path, dir: &Path) -> Option<PathBuf> {
+    let from_top = git_bytes(root, &["rev-parse", "--show-prefix"])?;
+    let from_top = from_top.strip_suffix(b"\n").unwrap_or(&from_top);
+    if from_top.is_empty() {
+        return Some(dir.join(SHARED));
+    }
+    let folder: String = (Sha256::digest(from_top).iter().take(8))
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    Some(dir.join(format!("{SHARED}-{folder}")))
+}
+
+/// Held by the pass that may replace a shared index. The system lets go of it when whoever has it
+/// closes the file or ends, so it's never left behind, and never another's to take away.
+struct IndexLock {
+    _file: fs::File,
+}
+
+impl IndexLock {
+    fn take(shared: &Path) -> Result<IndexLock, fs::TryLockError> {
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(with(shared, ".held"))
+            .map_err(fs::TryLockError::Error)?;
+        file.try_lock()?;
+        Ok(IndexLock { _file: file })
+    }
+
+    /// Takes it once whoever has it is done, as when two agents prompt at once, waiting a little.
+    /// None also where the system can't say.
+    fn wait(shared: &Path) -> Option<IndexLock> {
+        let deadline = SystemTime::now() + LOCK_WAIT;
+        loop {
+            match IndexLock::take(shared) {
+                Ok(lock) => return Some(lock),
+                Err(fs::TryLockError::WouldBlock) if SystemTime::now() < deadline && !stopped() => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(_) => return None,
+            }
+        }
+    }
+}
+
+/// Removes the indexes of passes whose process was killed: files `Own` named and nobody else
+/// would have, not touched for `least`, of a process that isn't there.
+fn clear_left(dir: &Path, least: Duration) {
+    #[cfg(unix)]
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        use std::os::unix::fs::MetadataExt;
+        let name = entry.file_name();
+        let Some(process) = name.to_str().and_then(process_of) else {
+            continue;
+        };
+        // Its own date is set back, so by when it was last touched at all.
+        let old = entry.metadata().is_ok_and(|left| {
+            let touched = Duration::from_secs(u64::try_from(left.ctime()).unwrap_or(u64::MAX));
+            let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+            left.is_file() && now.is_ok_and(|now| now.saturating_sub(touched) >= least)
+        });
+        // SAFETY: signal 0 only asks whether there's such a process.
+        let gone = old
+            && unsafe { libc::kill(process, 0) } != 0
+            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+        if gone {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (dir, least);
+}
+
+/// The process that `Own::new` named a file for, or its git the lock beside it.
+#[cfg(unix)]
+fn process_of(name: &str) -> Option<i32> {
+    let made = name.strip_suffix(".lock").unwrap_or(name);
+    let mut parts = made.strip_prefix(OWN)?.split('-');
+    let (process, count, moment) = (parts.next()?, parts.next()?, parts.next()?);
+    let process: i32 = process.parse().ok().filter(|process| *process > 0)?;
+    let (count, moment): (u64, u128) = (count.parse().ok()?, moment.parse().ok()?);
+    // Written out again, so nothing that only reads as one is taken for it.
+    (made == format!("{OWN}{process}-{count}-{moment}") && moment > 1_000_000_000_000_000_000)
+        .then_some(process)
+}
+
 /// The tree object for the working directory as it stands, ignored files and untracked files
 /// over `LARGEST_UNTRACKED` aside.
 pub(crate) fn snapshot_tree(root: &Path) -> Option<String> {
     let dir = path_said(root, &["rev-parse", "--absolute-git-dir"])?;
     // Kept from one checkpoint to the next, so git knows each file's size and time and hashes
     // only what changed. Rebuilt from scratch, every file was read again on every prompt.
-    let index = dir.join("cellix-index");
-    let lock = dir.join("cellix-index.lock");
-    if let Some(tree) = snapshot_with(root, &dir, &index) {
-        return Some(tree);
-    }
-    // Another checkpoint has it, as when two agents prompt at once, or had it a moment ago
-    // and has let go since: this one waits a little for the lock to go, and tries again.
-    let deadline = SystemTime::now() + LOCK_WAIT;
-    while lock.exists() && SystemTime::now() < deadline && !stopped() {
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let shared = shared_index(root, &dir)?;
+    clear_left(&dir, LEFT);
+    // Without it this one is taken all the same, so a checkpoint is only ever lost to git itself.
+    let lock = IndexLock::wait(&shared);
     // Nobody waits for it any more: nothing is copied or tried again.
     if stopped() {
         return None;
     }
-    if let Some(tree) = snapshot_with(root, &dir, &index) {
-        return Some(tree);
+    let mut own = Own::new(&dir);
+    if let Ok(seed) = fs::File::open(&shared)
+        && own.copy(seed, true).is_err()
+    {
+        own = Own::new(&dir);
     }
-    // Still not: it works from an index of its own, which nothing else can hold, so a
-    // checkpoint is only ever lost to git itself. Named for the process and thread, since
-    // checkpoints can run side by side in one.
-    let own = dir.join(format!(
-        "cellix-index-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
-    let _ = fs::copy(&index, &own);
-    // A copy taken while the other was writing can't be read; then this one starts afresh.
-    let tree = snapshot_with(root, &dir, &own).or_else(|| {
-        let _ = fs::remove_file(&own);
-        snapshot_with(root, &dir, &own)
+    let tree = snapshot_with(root, &dir, &mut own).or_else(|| {
+        if stopped() {
+            return None;
+        }
+        // The shared one may be one git can't read: afresh, which mends it.
+        own = Own::new(&dir);
+        snapshot_with(root, &dir, &mut own)
     });
-    // With nobody writing the shared one, this one's takes its place in one step. If the
-    // shared one couldn't be read, that mends it; either way the next checkpoint has every
-    // file's size and time to go by. While another holds it, the shared one is left alone.
-    if tree.is_some() && !lock.exists() {
-        let _ = fs::rename(&own, &index);
+    // Also where there's no tree: what was read by then needn't be read again. While another
+    // has the shared one, that's left alone.
+    if lock.is_some() {
+        own.publish(&shared);
     }
-    let _ = fs::remove_file(&own);
     tree
 }
 
-fn snapshot_with(root: &Path, dir: &Path, index: &Path) -> Option<String> {
-    let lock = dir.join("cellix-index.lock");
-    if fs::metadata(&lock)
-        .and_then(|m| m.modified())
-        .is_ok_and(|at| SystemTime::now().duration_since(at).unwrap_or_default() > STALE_LOCK)
-    {
-        let _ = fs::remove_file(&lock);
-    }
-    if !index.exists() {
+fn snapshot_with(root: &Path, dir: &Path, own: &mut Own) -> Option<String> {
+    if !own.made {
         // The repository's own index already knows the tracked files, so the first checkpoint
-        // hashes only what has changed since they were staged.
-        let seeded = fs::copy(dir.join("index"), index).is_ok();
+        // writes only what has changed since they were staged. It reads them all, once.
+        let seeded = match fs::File::open(dir.join("index")) {
+            Ok(seed) => {
+                own.copy(seed, false).ok()?;
+                true
+            }
+            Err(_) => false,
+        };
         if !seeded && git(root, &["rev-parse", "--verify", "-q", "HEAD"]).is_some() {
-            git_with_index(root, index, &["read-tree", "HEAD"])?;
+            own.write(root, &["read-tree", "HEAD"], &[])?;
         }
     }
+    let index = own.at.clone();
     // What's already in it, tracked or added by an earlier checkpoint, as it stands now.
     // Git refuses to when it's nothing yet, as in a new repository or a folder of new files.
-    if !git_with_index(root, index, &["ls-files", "-z", "."])?.is_empty() {
-        git_with_index(root, index, &["add", "-u", "."])?;
+    if !git_with_index(root, &index, &["ls-files", "-z", "."])?.is_empty() {
+        own.write(root, &["add", "-u", "."], &[])?;
     }
+    own.looked_at();
     let list = || {
         let args = ["ls-files", "-z", "-o", "--exclude-standard", "."];
-        git_with_index(root, index, &args)
+        git_with_index(root, &index, &args)
     };
     let untracked = list()?;
     let mut small = Vec::new();
@@ -143,9 +338,10 @@ fn snapshot_with(root: &Path, dir: &Path, index: &Path) -> Option<String> {
     }
     if !small.is_empty() {
         let args = ["add", "--pathspec-from-file=-", "--pathspec-file-nul"];
-        git_with_index_fed(root, index, &args, &small)?;
+        own.write(root, &args, &small)?;
     }
-    let tree = git_with_index(root, index, &["write-tree"])?;
+    // It writes the index too, with the trees it made.
+    let tree = own.write(root, &["write-tree"], &[])?;
     Some(text_of(tree).trim().to_string())
 }
 
@@ -962,6 +1158,230 @@ mod tests {
         assert_eq!(turns(&root).len(), 2);
     }
 
+    /// Waits for a second to begin, so there's most of one to change a file twice in.
+    fn a_second_begins() {
+        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+        let into = Duration::from_nanos(u64::from(now.unwrap().subsec_nanos()));
+        std::thread::sleep(Duration::from_millis(1020) - into.min(Duration::from_secs(1)));
+    }
+
+    fn second_changed(file: &Path) -> u64 {
+        let changed = fs::metadata(file).unwrap().modified().unwrap();
+        let since = changed.duration_since(SystemTime::UNIX_EPOCH);
+        since.unwrap().as_secs()
+    }
+
+    /// Has a checkpoint that takes over a second read a file that's changed again in the second
+    /// it was read, to words as long. The next checkpoint has it as it is: git took it as read,
+    /// and an undo would have written the words before (#404). With `ended`, the long one is
+    /// ended once it has read the file and before it's done. A machine that's too slow for both
+    /// changes to be in one second tries again.
+    #[cfg(unix)]
+    fn changed_in_the_second_it_was_read(ended: bool) {
+        for _ in 0..10 {
+            let dir = repo();
+            let root = dir.path().canonicalize().unwrap();
+            let own = root.join(".git");
+            let file = root.join("a.txt");
+            fs::write(&file, "000\n").unwrap();
+            fs::write(root.join("z.txt"), "before\n").unwrap();
+            assert!(checkpoint(&root, "Both known").is_some());
+            // The other one, which git comes to after it, takes over a second. A new one, which
+            // it comes to last, never ends by itself within the test's time.
+            let slow = "echo \"$GIT_INDEX_FILE\" > .git/slow; sleep 1.3; cat";
+            git(&root, &["config", "filter.slow.clean", slow]).unwrap();
+            let hangs = "echo > .git/hung; sleep 60; cat";
+            git(&root, &["config", "filter.hangs.clean", hangs]).unwrap();
+            fs::create_dir_all(own.join("info")).unwrap();
+            let rules = "z.txt filter=slow\nnew.txt filter=hangs\n";
+            fs::write(own.join("info/attributes"), rules).unwrap();
+            if ended {
+                fs::write(root.join("new.txt"), "new\n").unwrap();
+            }
+            fs::write(root.join("z.txt"), "after\n").unwrap();
+            a_second_begins();
+            fs::write(&file, "111\n").unwrap();
+            let read_in = second_changed(&file);
+            let stop = Stop::default();
+            let work = {
+                let (root, stop) = (root.clone(), stop.clone());
+                std::thread::spawn(move || stop.over(|| checkpoint(&root, "Long")))
+            };
+            let began = std::time::Instant::now();
+            let comes = |name: &str| {
+                while !own.join(name).exists() {
+                    assert!(began.elapsed() < Duration::from_secs(30), "no {name}");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            };
+            comes("slow");
+            fs::write(&file, "222\n").unwrap();
+            if ended {
+                comes("hung");
+                stop.stop();
+            }
+            let long = work.join().unwrap();
+            assert_eq!(long.is_none(), ended);
+            // Killed at any moment, it can't have left the shared one dated too late.
+            let used = fs::read_to_string(own.join("slow")).unwrap();
+            assert!(used.contains("cellix-index-"), "on the shared one: {used}");
+            // What it had read by then, by the index it left.
+            let index = own.join(SHARED);
+            let had = git_with_index(&root, &index, &["show", ":a.txt"]);
+            if second_changed(&file) != read_in || had.as_deref() != Some(b"111\n") {
+                continue;
+            }
+            fs::remove_file(own.join("info/attributes")).unwrap();
+            let next = checkpoint(&root, "The next").expect("a checkpoint");
+            let has = git(&root, &["show", &format!("{}:a.txt", next.commit)]);
+            assert_eq!(has.as_deref(), Some("222\n"));
+            return;
+        }
+        panic!("never both changes in one second");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_changed_in_the_second_it_was_read_is_in_the_next_checkpoint() {
+        changed_in_the_second_it_was_read(false);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_changed_as_an_ended_checkpoint_read_it_is_in_the_next() {
+        changed_in_the_second_it_was_read(true);
+    }
+
+    /// The first checkpoint begins with the project's own index, and with its date: a file
+    /// changed in the second it was staged is in it as it is, not as staged (#404).
+    #[test]
+    fn a_file_changed_in_the_second_it_was_staged_is_in_the_first_checkpoint() {
+        for _ in 0..10 {
+            let dir = repo();
+            let root = dir.path();
+            let file = root.join("a.txt");
+            a_second_begins();
+            fs::write(&file, "111\n").unwrap();
+            git(root, &["add", "a.txt"]).unwrap();
+            let staged_in = second_changed(&root.join(".git/index"));
+            fs::write(&file, "222\n").unwrap();
+            if second_changed(&file) != staged_in {
+                continue;
+            }
+            std::thread::sleep(Duration::from_millis(1100));
+            let first = checkpoint(root, "The first").expect("a checkpoint");
+            let had = git(root, &["show", &format!("{}:a.txt", first.commit)]);
+            assert_eq!(had.as_deref(), Some("222\n"));
+            return;
+        }
+        panic!("never staged and changed in one second");
+    }
+
+    /// An index from before, dated by git as it was done, can hold a file as it was with nothing
+    /// to show for it: the project's own after a long add, or an older version's. The first
+    /// checkpoint looks into each file, so it has it as it stands, and so has the next (#404).
+    #[test]
+    fn an_index_dated_too_late_is_looked_through() {
+        let dir = repo();
+        let root = dir.path();
+        let own = root.join(".git");
+        // Whether a file was changed is told by its size and time alone, so it can be shown here.
+        git(root, &["config", "core.trustctime", "false"]).unwrap();
+        let file = root.join("a.txt");
+        fs::write(&file, "111\n").unwrap();
+        let changed = fs::metadata(&file).unwrap().modified().unwrap();
+        git(root, &["add", "a.txt"]).unwrap();
+        fs::write(&file, "222\n").unwrap();
+        let at = |path: &Path, moment: SystemTime| {
+            let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+            file.set_modified(moment).unwrap();
+        };
+        at(&file, changed);
+        let late = changed + Duration::from_secs(5);
+        at(&own.join("index"), late);
+        fs::copy(own.join("index"), own.join("cellix-index")).unwrap();
+        at(&own.join("cellix-index"), late);
+        let missed = git(root, &["diff", "--name-only", "a.txt"]).unwrap();
+        assert_eq!(missed, "", "git sees it, so this shows nothing");
+        for label in ["The first", "The next"] {
+            let turn = checkpoint(root, label).unwrap();
+            assert_eq!(text_at(root, &turn.commit, Path::new("a.txt")), "222\n");
+        }
+        // Looked through once: what's kept says so.
+        let kept = fs::metadata(own.join(SHARED)).unwrap().modified().unwrap();
+        assert!(kept > never() + Duration::from_secs(60));
+    }
+
+    /// A copy is dated as what was copied, though another takes its place on the way.
+    #[test]
+    fn a_copied_index_has_its_own_date() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join(SHARED);
+        let write = |path: &Path, words: &str, seconds: u64| {
+            fs::write(path, words).unwrap();
+            let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+            file.set_modified(never() + Duration::from_secs(seconds))
+                .unwrap();
+        };
+        write(&shared, "newer", 2000);
+        let seed = fs::File::open(&shared).unwrap();
+        let other = dir.path().join("other");
+        write(&other, "older", 1000);
+        // Windows can refuse this while the other is open; then there's nothing to mix up.
+        let _ = fs::rename(&other, &shared);
+        let mut own = Own::new(dir.path());
+        own.copy(seed, true).unwrap();
+        assert_eq!(fs::read_to_string(&own.at).unwrap(), "newer");
+        let dated = fs::metadata(&own.at).unwrap().modified().unwrap();
+        assert_eq!(dated, never() + Duration::from_secs(2000));
+        let at = own.at.clone();
+        drop(own);
+        assert!(!at.exists());
+    }
+
+    /// Only what a pass named for itself is cleared away, and only once its process is gone.
+    #[cfg(unix)]
+    #[test]
+    fn only_what_a_killed_pass_left_is_cleared_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        let mut ended = Command::new("true").spawn().unwrap();
+        let gone = ended.id();
+        ended.wait().unwrap();
+        let moment = "1798200000000000000";
+        let left = [
+            format!("{OWN}{gone}-0-{moment}"),
+            format!("{OWN}{gone}-1-{moment}.lock"),
+        ];
+        let kept = [
+            format!("{OWN}{}-0-{moment}", std::process::id()),
+            format!("{OWN}{gone}"),
+            format!("{OWN}{gone}-backup"),
+            format!("{OWN}{gone}-0-{moment}-backup"),
+            format!("{OWN}{gone}-0-{moment}.lock.old"),
+            format!("{OWN}{gone}-00-{moment}"),
+            format!("{OWN}{gone}-0-12"),
+            format!("{OWN}0-0-{moment}"),
+            SHARED.to_string(),
+            "cellix-index".to_string(),
+        ];
+        for name in left.iter().chain(&kept) {
+            fs::write(at(name), "").unwrap();
+        }
+        let link = at(&format!("{OWN}{gone}-2-{moment}"));
+        std::os::unix::fs::symlink(at("cellix-index"), &link).unwrap();
+        clear_left(dir.path(), Duration::from_secs(600));
+        assert!(left.iter().all(|name| at(name).exists()), "too soon");
+        clear_left(dir.path(), Duration::ZERO);
+        for name in &left {
+            assert!(!at(name).exists(), "{name} is left");
+        }
+        for name in &kept {
+            assert!(at(name).exists(), "{name} is gone");
+        }
+        assert!(link.symlink_metadata().is_ok(), "the link is gone");
+    }
+
     /// A checkpoint given up ends its git and the filter that hung it, leaves no lock for the
     /// next to wait on and makes no checkpoint, and the one after it is taken as ever (#397).
     #[cfg(unix)]
@@ -991,7 +1411,8 @@ mod tests {
             assert!(began.elapsed() < Duration::from_secs(30), "never hung");
             std::thread::sleep(Duration::from_millis(10));
         };
-        assert!(own.join("cellix-index.lock").exists(), "it held its lock");
+        let held = || IndexLock::take(&own.join(SHARED)).is_err();
+        assert!(held(), "it held its lock");
         let asked = std::time::Instant::now();
         stop.stop();
         assert_eq!(work.join().unwrap(), None);
@@ -1008,7 +1429,7 @@ mod tests {
             assert!(asked.elapsed() < Duration::from_secs(20), "it runs on");
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert!(!own.join("cellix-index.lock").exists(), "its lock is left");
+        assert!(!held(), "its lock is left");
         assert!(turns(&root).is_empty());
         fs::write(own.join("go"), "").unwrap();
         assert!(checkpoint(&root, "The next").is_some());
@@ -1578,12 +1999,24 @@ mod tests {
         // And while another checkpoint holds the shared index, this one is still taken, and
         // the shared index, which saves hashing every file again, is kept.
         let git_dir = root.join(".git");
-        fs::write(git_dir.join("cellix-index.lock"), "").unwrap();
+        let shared = git_dir.join(SHARED);
+        let is = || {
+            (
+                fs::read(&shared).unwrap(),
+                fs::metadata(&shared).unwrap().modified().unwrap(),
+            )
+        };
+        let (lock, was) = (IndexLock::take(&shared).unwrap(), is());
         write(root, "kept.txt", "third\n");
         let third = checkpoint(root, "agent three");
         assert!(third.is_some(), "taken from a copy of its own");
-        assert!(git_dir.join("cellix-index").exists());
-        fs::remove_file(git_dir.join("cellix-index.lock")).unwrap();
+        assert!(is() == was, "the shared one was replaced");
+        // And it's still held, whatever that one did, till whoever has it lets go.
+        assert!(IndexLock::take(&shared).is_err(), "it lost its lock");
+        drop(lock);
+        write(root, "kept.txt", "fourth\n");
+        assert!(checkpoint(root, "agent four").is_some());
+        assert!(is() != was, "never replaced again");
     }
 
     #[test]
@@ -1612,10 +2045,7 @@ mod tests {
             );
         }
         let git_dir = root.join(".git");
-        assert!(
-            git_dir.join("cellix-index").exists(),
-            "the shared index is kept"
-        );
+        assert!(git_dir.join(SHARED).exists(), "the shared index is kept");
         assert!(
             !fs::read_dir(&git_dir)
                 .unwrap()
@@ -1730,7 +2160,7 @@ mod tests {
         let turn = checkpoint(&root, "First").unwrap();
         assert_eq!(text_at(&root, &turn.commit, Path::new("f.txt")), "was\n");
         if own.join("HEAD").is_file() && !cfg!(windows) {
-            assert!(own.join("cellix-index").is_file());
+            assert!(own.join(SHARED).is_file());
             assert!(!dir.path().join("own").exists());
         }
     }
@@ -1777,7 +2207,7 @@ mod tests {
         write(dir.path(), "made.txt", "one\n");
         let first = checkpoint(dir.path(), "one").unwrap();
         let git_dir = git(dir.path(), &["rev-parse", "--absolute-git-dir"]).unwrap();
-        assert!(Path::new(git_dir.trim()).join("cellix-index").exists());
+        assert!(Path::new(git_dir.trim()).join(SHARED).exists());
         // A file an earlier checkpoint took in, then deleted, leaves the next one.
         fs::remove_file(dir.path().join("made.txt")).unwrap();
         write(dir.path(), "kept.txt", "changed again\n");
