@@ -28,6 +28,8 @@ const MEMORY_COL: u16 = 16;
 const CPU_COL: u16 = 12;
 /// The columns a row's button stands in.
 const ACT_COL: u16 = 14;
+/// The fewest columns of a name a narrow row keeps beside its button.
+const LEAST_NAME: u16 = 10;
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 
 /// A row of the list, and an area of the picture that stands for one.
@@ -1203,7 +1205,11 @@ fn list(
     // There it keeps no column for buttons either: the row pointed at or picked has its own
     // beside the figures.
     let (act, cpu, memory) = match narrow {
-        true => (0, CPU_COL - 2, MEMORY_COL - 1),
+        // By the widest words a size takes, so none runs under a button.
+        true => {
+            let widest = ink.measure.width("at least 99.9 GB", font(100, false));
+            (0, CPU_COL - 2, widest.ceil() as u16 + 1)
+        }
         false => (ACT_COL, CPU_COL, MEMORY_COL),
     };
     let cpu_at = right.saturating_sub(act);
@@ -1274,7 +1280,9 @@ fn list(
                     _ => "Go to Tab",
                 };
                 (ink.button_width(label), label, act)
-            });
+            })
+            // Narrow, none where it would leave no name to read: Enter does it.
+            .filter(|(wide, ..)| !narrow || name_end >= at + 3 + LEAST_NAME + wide + 1);
         let name_right = match &button {
             Some((wide, ..)) if narrow => name_end.saturating_sub(wide + 1),
             _ => name_end,
@@ -1311,7 +1319,9 @@ fn list(
         ink.words_right((cpu_at, r), &cpu, (dim(&cpu), 100));
         if let Some((wide, label, act)) = button {
             let edge = if narrow { name_end } else { right };
-            ink.button((edge.saturating_sub(wide), r), label, false, act);
+            let start = edge.saturating_sub(wide);
+            ink.button((start, r), label, false, act);
+            ink.mark((start, r), (wide, 1), &Named::MachineAct(line.key.clone()));
         }
         ink.ground = theme.text.bg;
         r += 1;

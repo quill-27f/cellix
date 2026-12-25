@@ -23001,5 +23001,19 @@
     "title": "The status bar says memory is short, with a tip, and a press opens Machine",
     "test": "the_bar_says_memory_is_short_with_the_page_shut_and_a_press_opens_it",
     "passes": false
+  },
+  {
+    "id": "machine-tab-button-only-once-shown",
+    "milestone": 17,
+    "title": "A narrow row's button takes no press before it has been on the screen",
+    "test": "a_narrow_rows_button_takes_no_press_before_it_has_been_on_the_screen",
+    "passes": false
+  },
+  {
+    "id": "machine-tab-very-narrow-keeps-the-name",
+    "milestone": 17,
+    "title": "A very narrow row keeps its name and goes by Enter",
+    "test": "a_very_narrow_row_keeps_its_name_and_goes_by_enter",
+    "passes": false
   }
 ]

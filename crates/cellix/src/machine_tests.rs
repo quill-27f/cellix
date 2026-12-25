@@ -579,13 +579,28 @@ fn a_job_is_stopped_only_after_the_question_is_answered_so() {
     for words in [
         "/made-up/harbor",
         "Claude 1 started it",
-        "Claude 1 sees that it was stopped.",
-        "Nothing else is",
+        "Claude 1 sees",
         "Keep Running",
         "Stop the Job",
     ] {
         assert!(text.contains(words), "{words:?} missing:\n{text}");
     }
+    // The last sentence wraps in the box: its own lines, joined, say it whole.
+    let grid = screen(&spaces);
+    let from = "Claude 1 sees";
+    let (x, y) = (0..grid.height())
+        .find_map(|y| {
+            let line = grid.row_text(y);
+            let at = line.find(from)?;
+            Some((line[..at].chars().count(), y))
+        })
+        .unwrap();
+    let of_box = |y| -> String { grid.row_text(y).chars().skip(x).take(58).collect() };
+    let joined = format!("{} {}", of_box(y).trim(), of_box(y + 1).trim());
+    assert_eq!(
+        joined,
+        "Claude 1 sees that it was stopped. Nothing else is stopped."
+    );
     // Keep Running has the keyboard: Enter keeps it.
     seen(&mut spaces);
     key(&mut spaces, Key::Enter);
@@ -962,4 +977,36 @@ fn the_bar_says_memory_is_short_with_the_page_shut_and_a_press_opens_it() {
 
     spaces.machine_read(calm());
     assert_eq!(foot(&spaces).1, "");
+}
+
+#[test]
+fn a_narrow_rows_button_takes_no_press_before_it_has_been_on_the_screen() {
+    let (dir, mut spaces) = narrow();
+    let mut busy = short();
+    busy.workspaces[1].folder = dir.path().join("harbor");
+    spaces.machine_read(busy);
+    let y = row(&spaces, "Claude 1");
+    mouse(&mut spaces, MouseKind::Move, (10, y));
+    let line = screen(&spaces).row_text(y);
+    let at = line.find("Go to Tab").unwrap_or_else(|| panic!("{line}"));
+    let x = line[..at].chars().count() as u16 + 1;
+    mouse(&mut spaces, MouseKind::Move, (10, 0));
+    seen(&mut spaces);
+    // No move first: the press itself would bring the button up.
+    press(&mut spaces, (x, y));
+    assert!(spaces.layer.is_some(), "it picked the row and went nowhere");
+    seen(&mut spaces);
+    press(&mut spaces, (x, y));
+    assert!(spaces.layer.is_none(), "shown, it goes");
+}
+
+#[test]
+fn a_very_narrow_row_keeps_its_name_and_goes_by_enter() {
+    let (_dir, mut spaces) = window(40);
+    spaces.machine_read(short());
+    key(&mut spaces, Key::Down);
+    key(&mut spaces, Key::Down);
+    let text = screen(&spaces).text();
+    assert!(text.contains("Claude 1"), "{text}");
+    assert!(!text.contains("Go to Tab"), "{text}");
 }

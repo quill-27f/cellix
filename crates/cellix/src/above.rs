@@ -640,6 +640,8 @@ pub enum Named {
     Card(CardRow),
     /// A row of Machine's list, or what stands for one above it.
     Machine(machine_page::Key),
+    /// The button on a row of Machine's list, where the row has one on the screen.
+    MachineAct(machine_page::Key),
 }
 
 /// What one line of the screen shows of the layer's rows: each row on it by where it starts

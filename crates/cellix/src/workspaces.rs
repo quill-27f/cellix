@@ -3173,7 +3173,7 @@ impl Workspaces {
             }
             MouseKind::Left => {
                 let laid = self.lay_out_layer(None);
-                let hit = (laid.spots.iter())
+                let mut hit = (laid.spots.iter())
                     // What was drawn last is on top: a button on a card is its own.
                     .rev()
                     .find(|(rect, _)| rect.contains(mouse.x, mouse.y))
@@ -3187,6 +3187,29 @@ impl Workspaces {
                         layer.choosing = false;
                     }
                     return;
+                }
+                // A button of Machine's list takes a press only where the window showed it: one
+                // the pointer has only now brought up leaves the press to its row.
+                if matches!(hit, Some(LayerHit::GoTo(..) | LayerHit::AskStop(_))) {
+                    let button = |line: &crate::above::Line| {
+                        line.iter().find_map(|(at, wide, named, _)| match named {
+                            crate::above::Named::MachineAct(key)
+                                if (*at..at + wide).contains(&mouse.x) =>
+                            {
+                                Some(key.clone())
+                            }
+                            _ => None,
+                        })
+                    };
+                    let there = (laid.lines().into_iter())
+                        .find(|(at, _)| *at == mouse.y)
+                        .and_then(|(_, line)| button(&line));
+                    let shown = (self.layer_rows.borrow_mut())
+                        .at(&self.layer_draws.borrow(), mouse.y)
+                        .and_then(|(line, _)| button(line));
+                    if let Some(key) = there.filter(|key| shown.as_ref() != Some(key)) {
+                        hit = Some(LayerHit::Machine(key));
+                    }
                 }
                 // A press on a row acts on the row the window showed there, unchanged, and one
                 // that approves, removes or stops only once it has stood there long enough to
@@ -3575,7 +3598,9 @@ impl Workspaces {
             .flat_map(|(_, line, _)| line.iter())
             .filter_map(|(.., named, _)| match named {
                 crate::above::Named::Note(row) => Some(row.clone()),
-                crate::above::Named::Card(_) | crate::above::Named::Machine(_) => None,
+                crate::above::Named::Card(_)
+                | crate::above::Named::Machine(_)
+                | crate::above::Named::MachineAct(_) => None,
             })
             .collect()
     }
