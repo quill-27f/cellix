@@ -1418,7 +1418,6 @@ fn read_from(
     behind: bool,
 ) -> io::Result<(Vec<ct::Event>, bool)> {
     let read = read()?;
-    crate::input_trace::note(|| format!("window read {}", crate::input_trace::event(&read)));
     let bytes = bytes_of(&read);
     // What was held for a report where it's read, and given back from there, is no answer's start;
     // and of an Esc read as two ESC bytes, the second is one only where the first ended an answer.
@@ -1429,6 +1428,13 @@ fn read_from(
         },
         _ => cellix_term::Marks::default(),
     };
+    crate::input_trace::note(|| {
+        if marks.second {
+            // No key by itself: it says nothing of what's taken.
+            return "window has the second ESC of a press of Esc".into();
+        }
+        format!("window read {}", crate::input_trace::event(&read))
+    });
     let mut events = Vec::new();
     if matches!(
         read,
@@ -4243,6 +4249,24 @@ mod tests {
             true
         }
 
+        /// What the fork alone makes of it, with no answer looked for: the second ESC of a press
+        /// left out.
+        fn keys_alone(self) -> String {
+            let mut plain = String::new();
+            while self.poll(Duration::from_secs(5)) {
+                for event in self.events.borrow_mut().drain(..) {
+                    let second = matches!(&event, ct::Event::Key(key)
+                        if key.state.contains(ct::KeyEventState::SECOND));
+                    let told =
+                        matches!(event, ct::Event::CellSize(..) | ct::Event::DeviceAttributes);
+                    if !second && !told {
+                        plain += &as_text(&event);
+                    }
+                }
+            }
+            plain
+        }
+
         /// Reads it all as the loop does, which asked for the colour and a cell's size and holds
         /// what may start an answer for `asked` ms. After its first look it's busy till `busy`,
         /// and each event takes it `takes` ms.
@@ -4352,6 +4376,7 @@ mod tests {
                 _ => "<mouse>",
             },
             ct::Event::FocusGained => "<focus>",
+            ct::Event::FocusLost => "<left>",
             // Such as Ctrl+Alt+G: an Esc with an answer's BEL right behind it.
             ct::Event::Key(key) => return format!("<{:?} {:?}>", key.modifiers, key.code),
             event => panic!("{event:?}"),
@@ -5070,17 +5095,7 @@ mod tests {
                 at += [0, 10, 80, 400][any(4)];
                 pieces.push((at, bits[any(bits.len())]));
             }
-            let alone = Wire::new(&pieces);
-            let mut plain = String::new();
-            while alone.poll(Duration::from_secs(5)) {
-                for event in alone.events.borrow_mut().drain(..) {
-                    let second = matches!(&event, ct::Event::Key(key)
-                        if key.state.contains(ct::KeyEventState::SECOND));
-                    if !second {
-                        plain += &as_text(&event);
-                    }
-                }
-            }
+            let plain = Wire::new(&pieces).keys_alone();
             let heard = Wire::new(&pieces).heard(250, 0, 0);
             assert_eq!(
                 heard.text(),
@@ -5089,6 +5104,65 @@ mod tests {
                 shown(&pieces)
             );
         }
+    }
+
+    /// An Esc that comes as two ESC bytes is one press: with nothing asked, with a question out and
+    /// with its answers owed, whatever comes behind it. In the midst of an answer cut anywhere it's
+    /// no more presses than the same bytes are as keys: cut right behind an ESC of the answer's own,
+    /// that's one more, which nobody can tell from a press.
+    #[cfg(unix)]
+    #[test]
+    fn an_esc_read_as_two_is_one_press() {
+        let escs = |text: &str| text.matches('\x1b').count();
+        let mut wrong = Vec::new();
+        for (after, given) in [
+            ("", ""),
+            ("j", "j"),
+            ("[O", "<left>"),
+            ("\x1b[A", "<up>"),
+            ("\x1b[<35;12;5M", "<move>"),
+            ("\x1b", "\x1b"),
+        ] {
+            for gap in [15, 80, 400] {
+                // As the question goes out, past its time, and with nothing to come any more.
+                for at in [0, 100, 1000, 21_300] {
+                    // Later than an Esc is held, that's no sequence's rest.
+                    let given = if after == "[O" && gap > 15 {
+                        "[O"
+                    } else {
+                        given
+                    };
+                    let pieces = [(at, &b"\x1b\x1b"[..]), (at + gap, after.as_bytes())];
+                    let text = Wire::new(&pieces).heard(250, 0, 0).text();
+                    // The window's going behind another may go past an Esc that's held.
+                    let past = given == "<left>" && text == "<left>\x1b";
+                    if text != format!("\x1b{given}") && !past {
+                        wrong.push(format!("{after:?} at {at} and {gap} more: {text:?}"));
+                    }
+                }
+            }
+        }
+        let bell = b"\x1b]11;rgb:1010/1111/1414\x07";
+        let size = b"\x1b[6;37;17t\x1b[?62;22c";
+        for answer in [COLOUR, bell, GRAPHICS, size] {
+            for cut in 1..answer.len() {
+                let (start, end) = answer.split_at(cut);
+                let end = [end, b"x"].concat();
+                for (first, next) in [(10, 10), (10, 80), (10, 200), (80, 10), (80, 80)] {
+                    let pieces = [
+                        (0, start),
+                        (first, &b"\x1b\x1b"[..]),
+                        (first + next, &end[..]),
+                    ];
+                    let heard = Wire::new(&pieces).heard(250, 0, 0).text();
+                    let keys = Wire::new(&pieces).keys_alone();
+                    if escs(&heard) > escs(&keys) {
+                        wrong.push(format!("{}: {heard:?}, as keys {keys:?}", shown(&pieces)));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}:\n{}", wrong.len(), wrong.join("\n"));
     }
 
     /// A cell's size, or the attributes behind it, cut after its Esc is told in its place among

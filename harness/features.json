@@ -23799,6 +23799,13 @@
     "passes": true
   },
   {
+    "id": "esc-as-two-bytes-is-one-press",
+    "milestone": 17,
+    "title": "An Esc that comes as two bytes, as Alt+Esc does, is one press while the terminal is asked its colour",
+    "test": "an_esc_that_comes_as_two_is_one_press_while_the_colour_is_asked",
+    "passes": true
+  },
+  {
     "id": "colour-asked-goes-behind",
     "milestone": 17,
     "title": "A window that goes behind again while the terminal is asked its colour counts as behind",

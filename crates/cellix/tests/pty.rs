@@ -1993,6 +1993,11 @@ impl CutInput {
         Self { dir, home, screen }
     }
 
+    /// How often the window took Esc for a press from `from` on.
+    fn escs_taken(&self, from: usize) -> usize {
+        self.since(from).matches("window takes key Esc").count()
+    }
+
     /// The trace from `from` on.
     fn since(&self, from: usize) -> String {
         let all = std::fs::read_to_string(self.home.path().join("trace.txt"));
@@ -2047,9 +2052,23 @@ impl CutInput {
     /// where a read ended at each cut, with so many bytes begun, by the trace, and where those that
     /// should come within an Esc's time did; another is made where it doesn't.
     fn gives(&mut self, parts: &[(&[u8], u64, usize)], read: &[&str], text: &str) {
-        let what = format!("{parts:?}");
+        self.gives_asked(parts, read, text, false);
+    }
+
+    /// The same, sent as the terminal has just been asked its colour, if it's to be `asked`.
+    fn gives_asked(
+        &mut self,
+        parts: &[(&[u8], u64, usize)],
+        read: &[&str],
+        text: &str,
+        asked: bool,
+    ) {
+        let what = format!("{parts:?}, asked {asked}");
         for _ in 0..20 {
             self.clear();
+            if asked {
+                come_back_asked(&mut self.screen, b"\x1b[I");
+            }
             let from = self.since(0).len();
             let mut in_time = true;
             for (part, after, _) in parts {
@@ -2064,8 +2083,12 @@ impl CutInput {
                 self.screen.send(part);
                 in_time &= after >= ESC_SOON || waited.elapsed() < ESC_SOON;
             }
+            let escs = read.iter().filter(|key| key.starts_with("key Esc")).count();
             let deadline = Instant::now() + Duration::from_secs(10);
-            while self.read(from).len() < read.len() && Instant::now() < deadline {
+            // One that may start an answer is taken once the question has had its time.
+            while (self.read(from).len() < read.len() || self.escs_taken(from) < escs)
+                && Instant::now() < deadline
+            {
                 std::thread::sleep(Duration::from_millis(10));
             }
             // Anything more would come by now, an Esc that was held too.
@@ -2082,6 +2105,8 @@ impl CutInput {
                 continue;
             }
             assert_eq!(self.read(from), read, "{what}:\n{trace}");
+            // What was read is what was pressed: an Esc that came as two is one.
+            assert_eq!(self.escs_taken(from), escs, "{what}:\n{trace}");
             self.has(text, &what);
             return;
         }
@@ -2127,6 +2152,23 @@ fn a_sequence_cut_after_its_esc_is_whole() {
     input.gives(&[(one, 0, 1), (b"[", 15, 2)], &[esc, char], "[]");
     input.gives(&[(one, 0, 1)], &[esc], "");
     input.gives(&[(two, 0, 1)], &[esc], "");
+    input.end();
+}
+
+/// The same of an Esc and what comes behind it while the terminal is asked its colour, and has
+/// what may start its answer held for that: an Esc that came as two bytes is taken once.
+#[test]
+#[cfg(unix)]
+fn an_esc_that_comes_as_two_is_one_press_while_the_colour_is_asked() {
+    let mut input = CutInput::start();
+    let (esc, char) = ("key Esc Press", "key char Press");
+    let (one, two): (&[u8], &[u8]) = (b"\x1b", b"\x1b\x1b");
+    for press in [one, two] {
+        input.gives_asked(&[(press, 0, 1), (b"j", 15, 0)], &[esc, char], "j", true);
+        input.gives_asked(&[(press, 0, 1)], &[esc], "", true);
+    }
+    let lost = [esc, "focus lost"];
+    input.gives_asked(&[(two, 0, 1), (b"[O", 15, 0)], &lost, "", true);
     input.end();
 }
 
@@ -4327,12 +4369,13 @@ impl Typed {
     }
 }
 
-/// How often the window has read an Esc as a key of its own, by its trace: the fork gives one that
-/// nothing went on with in time.
+/// How often the window has read an Esc by itself, by its trace: the fork gives one that nothing
+/// went on with in time. The second of two is one such, whether or not it turns out a key.
 #[cfg(unix)]
 fn escs_read(trace: &Path) -> usize {
     let trace = std::fs::read_to_string(trace).unwrap_or_default();
-    trace.matches("window read key Esc").count()
+    let second = trace.matches("window has the second ESC").count();
+    trace.matches("window read key Esc").count() + second
 }
 
 /// Whether it has read so many within the time an answer cut there has.
