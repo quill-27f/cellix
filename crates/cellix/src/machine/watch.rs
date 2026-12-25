@@ -23,8 +23,11 @@ pub struct Watch {
 }
 
 impl Watch {
-    /// None where no thread can be started: nothing is shown then.
+    /// None where no thread can be started, or where what's shown is made up.
     pub fn start() -> Option<Self> {
+        if super::made_up() {
+            return None;
+        }
         let mut reader = Reader::default();
         Self::by(move |first| {
             if first {

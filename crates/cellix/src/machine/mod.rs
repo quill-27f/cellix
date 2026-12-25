@@ -566,6 +566,11 @@ impl Steady {
     }
 }
 
+/// Whether what's shown is made up, as the tour's: then nothing here is read beside it.
+pub(crate) fn made_up() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("CELLIX_SCENE_MACHINE").is_some()
+}
+
 /// Every process there is now (`system::reading`).
 fn processes() -> Option<Reading> {
     #[cfg(test)]

@@ -2532,7 +2532,7 @@ pub struct App {
     /// Whether the agents on this machine were looked for, for the welcome page to offer them.
     agents_looked: bool,
     /// Reads the machine's totals for the bottom bar. None in tests, whose bar would else be
-    /// that of whatever machine they run on.
+    /// that of whatever machine they run on, and where that's made up.
     gauge: Option<crate::machine::Gauge>,
     /// Whether VS Code's user folder was found under the home folder, so the welcome page
     /// offers to bring its settings across.
@@ -3207,7 +3207,7 @@ impl App {
             git_now: None,
             agents: Agents::default(),
             agents_looked: false,
-            gauge: (!cfg!(test)).then(crate::machine::Gauge::default),
+            gauge: (!cfg!(test) && !crate::machine::made_up()).then(crate::machine::Gauge::default),
             vscode_found: false,
             server_words: Vec::new(),
             state_symbols: VecDeque::new(),
