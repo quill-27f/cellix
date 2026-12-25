@@ -1228,14 +1228,15 @@ def workspaces(scratch):
            ["until", "Keep Running"], ["wait", 0.6], yes, ["until", "Still runs"], ["wait", 0.6]],
           CODE_FILE, size="72x44", **stopping())
     shoot("381-machine-stopped-news",
+          # The tab's count stands in its word's cells, so the click is by the word's start.
           # A row's button is drawn under the pointer alone.
-          [*still, ["click", ["Notifications"]], ["until", "Still runs"],
+          [*still, ["click", ["Notificati"]], ["until", "Still runs"],
            ["move", ["Still runs"]], ["until", "Open Machine"], ["wait", 0.6]],
           CODE_FILE, size="160x48", **stopping())
     # The other job's ends: said in passing, with no row.
     build = ["keys", "\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r"]
     shoot("381-machine-ended",
-          [*seen, build, ["until", "Keep Running"], ["wait", 0.6], yes, ["until", "ended"],
+          [*seen, build, ["until", "Keep Running"], ["wait", 0.6], yes, ["until", "Ended: "],
            ["wait", 0.6]], CODE_FILE, size="160x48", **stopping())
     # More than the machine: the charges add up to more than it holds.
     shoot("381-machine-over", [*command("Show Machine"), ["until", "add up to more than the"], ["wait", 0.8]],
