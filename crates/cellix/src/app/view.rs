@@ -1192,7 +1192,7 @@ impl App {
                     title: item.title.clone(),
                     detail: item.detail.clone(),
                     ago_ms: ago(item.since),
-                    target: target_to_wire(&item.target),
+                    target: target_to_wire(&self.listed_target(item)),
                     answerable: self.answerable(&item.key),
                     folder: String::new(),
                     place: title.clone(),

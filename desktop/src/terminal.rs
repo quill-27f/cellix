@@ -459,6 +459,8 @@ fn alerts_of(summary: &cellix_wire::Summary) -> Vec<crate::alerts::Item> {
                 age: item.ago_ms / 1000,
                 key: Some(item.key.clone()),
                 occurrence: item.occurrence,
+                unknown_tab: matches!(&item.target,
+                    cellix_wire::InboxTarget::Session(name) if name.is_empty()),
                 // An ask's detail is the agent's name (`square_asks`, `note_agent`), a plan's
                 // its author's before its file's (`note_plan`); others' say something else.
                 who: matches!(item.kind, Kind::Permission | Kind::Plan | Kind::Question)
@@ -5887,6 +5889,12 @@ fn desktop_reads_quit_compass_and_bounded_alerts_from_the_server_summary() {
     let routed = alerts_of(&summary);
     assert_eq!(routed[99].announce, Some(true));
     assert_eq!(routed[98].announce, Some(false));
+    // A row that names no agent's tab is one whose tab isn't known: its button says so.
+    assert!(!routed[99].unknown_tab, "an older workspace's says nothing");
+    for (name, unknown) in [("Claude Code", false), ("", true)] {
+        summary.inbox.last_mut().unwrap().target = InboxTarget::Session(name.into());
+        assert_eq!(alerts_of(&summary)[99].unknown_tab, unknown, "{name:?}");
+    }
 }
 
 #[test]

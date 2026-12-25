@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 821 if CELLS else 845
+SCENES_IN_ALL = 826 if CELLS else 850
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -2358,6 +2358,11 @@ def team_scenes(scratch):
         ("170-agent-asks-full", [*asks, *command("View: Toggle Maximized Side Pane"),
                                  ["until", "⤡"],
                                  ["until", "wants to start"], ["wait", 0.6]], {}),
+        # The wish in Notifications: a press shows the card that asks (#365).
+        ("170-agent-asks-inbox", [*asks, *SHOW_NOTIFICATIONS, ["until", "NEEDS YOU"],
+                                  ["move", *ON("wants to start")], ["wait", 0.5]], {}),
+        ("170-agent-asks-inbox-narrow", [*asks, *SHOW_NOTIFICATIONS, ["until", "NEEDS YOU"],
+                                         ["move", *ON("wants to start")], ["wait", 0.5]], {"size": "100x40"}),
         ("171-agent-started", allowed, {}),
         ("172-agents-helper", [*allowed, *LIST_AGENTS, ["until", "reviewer"], ["wait", 0.6]], {}),
         ("173-peek", [*allowed, *LIST_AGENTS, ["until", "reviewer"], ["click", *ON("reviewer")], ["until", "Open in Tab"], ["wait", 0.8]], {}),
@@ -4296,6 +4301,18 @@ def bar_counts(scratch):
               CODE_FILE, env=asks, size="150x44", **light)
         shoot(f"148-bar-three-need-you{look}", [*ask, *ask, *ask, *file, ["until-painted", "An agent needs you (3)"]],
               CODE_FILE, env=asks, size="150x44", **light)
+    # A finished turn whose tab has closed since, beside another agent of its name: its button
+    # says that it lists the agents, never that it goes to a tab (#365).
+    # Its tab's own ×, after the file's, and Stop, as the agent in it still runs. The dialog
+    # takes an answer once it has stood a moment.
+    closed = [*one, *one, ["wait", 1.0], ["click", *ON("×", 0, 0, 1)], ["until", "Stop Claude Code?"],
+              ["wait", 1.0], ["keys", "\t"], ["wait", 1.0], ["keys", "\r"], ["gone", "Stop Claude Code?"],
+              ["wait", 0.6],
+              *SHOW_NOTIFICATIONS, ["until", "finished its turn"], ["move", *ON("finished its turn")],
+              ["wait", 0.5]]
+    for look, how in [("", {}), ("-light", {"background": "eff1f5"}), ("-narrow", {"size": "100x40"})]:
+        shoot(f"149-notifications-tab-closed{look}", closed, CODE_FILE, env=path, expect="Show Agents",
+              **{"size": "150x44", **how})
 
 
 def agent_clashes(scratch):

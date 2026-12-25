@@ -5072,7 +5072,9 @@ workspace, with the bar at the foot still under it (approved in Claude Design, b
   everywhere. A row's mark is on its colour's wash; under the pointer it shows its action (Go to
   Tab, Open Plan, Show Session, Open Thread, See Failures) and an × to let it go. An agent's own
   question is answered in its own dialog, so its row goes to the very tab that asked, found by the
-  session its news came from (two Claude Code tabs went to the first of that name); Cellix's own
+  session its news came from (two Claude Code tabs went to the first of that name). The inbox keeps
+  the tab each row came from as it's noted; a name proves none, so where that tab has closed or was
+  never known the row lists the agents, and never brings another agent's tab forward (#365). Cellix's own
   question, one agent's leave to start another, goes to its card the same way. In 0.39.2 no row
   answered a request (`above::LISTS_ANSWER`): a list couldn't prove on the wire which request
   the person saw. From 0.40 (#172, wire 1.43) the terminal's layer answers an ACP agent's ask and
@@ -8315,7 +8317,9 @@ system notifications without putting project content in a system banner. Returni
 to a workspace still requires a separate action to answer a prompt.
 
 Over the wire, a summary's rows carry their keys, which Desktop keeps but never draws
-or says. A row that still waits has Go to Tab: it brings its workspace forward and
+or says. A row that still waits has Go to Tab, or what a press does where no tab is known
+for it: Show Agents, where the row's target names no agent, and Show Question for an agent's
+wish to start another, whose card asks. Pressed, it brings its workspace forward and
 sends `Attend` with that key to that workspace's own server, which opens the tab in
 Desktop's view only. Pressed while the workspace is away, the key is held until it is
 back and a summary since the press still has it; otherwise the workspace opens and says

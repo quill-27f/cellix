@@ -15,13 +15,18 @@ pub(crate) const GO_TO_TAB: &str = "Go to Tab";
 /// The button of an answer to a comment, as the terminal's Notifications has it.
 const OPEN_THREAD: &str = "Open Thread";
 
-/// What the button that opens a row says, by the key of what it opens where that still waits.
-fn opens(key: Option<&str>, kind: &str) -> &'static str {
-    match key {
-        Some(_) if kind == "Reply" => OPEN_THREAD,
-        Some(key) => cellix_wire::InboxItem::press(key).unwrap_or(GO_TO_TAB),
-        None => "Open workspace",
-    }
+/// What the button that opens a row of `kind` says, by the key of what it opens where that still
+/// waits, and whether its tab is `unknown`, which lists the agents.
+fn opens(key: Option<&str>, kind: &str, unknown: bool) -> &'static str {
+    let Some(key) = key else {
+        return "Open workspace";
+    };
+    let own = if kind == "Reply" {
+        OPEN_THREAD
+    } else {
+        GO_TO_TAB
+    };
+    cellix_wire::InboxItem::pressed(key, unknown).unwrap_or(own)
 }
 const GAP: Duration = Duration::from_secs(5);
 /// How long a workspace is in front before its finished news counts as seen (#171).
@@ -43,6 +48,9 @@ pub struct Item {
     /// to that workspace's own server; it's never drawn or said.
     #[serde(skip)]
     pub key: Option<String>,
+    /// No tab is known to be its agent's, so opening it lists the agents: from a summary.
+    #[serde(skip)]
+    pub unknown_tab: bool,
     /// The agent that asks, by its tab's name: from a summary, as `key` is, and only for an
     /// ask. A workspace's line in the sidebar names it (#171).
     #[serde(skip)]
@@ -331,6 +339,7 @@ impl Center {
                     age: *age,
                     key: None,
                     occurrence: 0,
+                    unknown_tab: false,
                     // The agent an ask names first, as a hook's detail has it.
                     who: (text.split_once(" asks").map(|(who, _)| who.to_owned()))
                         .filter(|_| *needs),
@@ -345,6 +354,35 @@ impl Center {
                 }
             }
         }
+    }
+
+    /// Rows with no tab to go to, as a workspace sends them: an agent's wish to start another,
+    /// which its card asks, and a finished turn whose tab has closed since (#365).
+    #[cfg(all(feature = "visual", unix))]
+    pub(super) fn preview_no_tab(&mut self, entry: &Bookmark) {
+        self.preview = true;
+        let row = |key: &str, kind: &str, title: &str, age| Item {
+            id: key.into(),
+            announce: None,
+            title: title.into(),
+            kind: kind.into(),
+            needs: kind == "Permission",
+            age,
+            key: Some(key.into()),
+            occurrence: 0,
+            unknown_tab: true,
+            who: None,
+        };
+        let items = [
+            row(
+                "start:reviewer#1",
+                "Permission",
+                "Claude Code wants to start Codex as reviewer",
+                60,
+            ),
+            row("done:1", "Finished", "Codex finished its turn", 240),
+        ];
+        self.sync(entry, &items, Some(Instant::now()), true);
     }
 
     fn sync(&mut self, entry: &Bookmark, items: &[Item], at: Option<Instant>, live: bool) {
@@ -946,7 +984,8 @@ impl Desktop {
                                 // What still waits, by its key, opens where it waits, as Go to
                                 // Tab does in the terminal; the rest opens its workspace.
                                 let key = row.item.key.clone().filter(|_| row.current);
-                                let word = opens(key.as_deref(), &row.item.kind);
+                                let word =
+                                    opens(key.as_deref(), &row.item.kind, row.item.unknown_tab);
                                 let open = Button::new(RichText::new(word).color(accent))
                                     .fill(accent.gamma_multiply(0.12))
                                     .corner_radius(pill);
@@ -1048,6 +1087,7 @@ mod tests {
             kind: if needs { "Plan" } else { "TestFailed" }.into(),
             age: 0,
             key: None,
+            unknown_tab: false,
             who: None,
             occurrence: 0,
         }
@@ -1585,6 +1625,8 @@ mod tests {
         let (orchard, docs) = (tab("orchard"), tab("docs"));
         app.tabs.extend([orchard, docs]);
         let ask = "start:claude#1";
+        // A wish to start another is asked by its card, which is what a press shows.
+        const SHOWS: &str = "Show Question";
         let mut server = serve(&mut app.tabs[0].client, &ctx, &[ask]);
         let show = |app: &mut Desktop| {
             app.select(1);
@@ -1595,11 +1637,11 @@ mod tests {
         };
         let words = show(&mut app);
         assert!(
-            words.iter().any(|w| w == GO_TO_TAB) && !words.iter().any(|w| w == "Open workspace"),
+            words.iter().any(|w| w == SHOWS) && !words.iter().any(|w| w == "Open workspace"),
             "{words:?}"
         );
         // Live: its workspace comes forward, and its server is asked at once.
-        press(&mut app, &ctx, ("orchard", GO_TO_TAB));
+        press(&mut app, &ctx, ("orchard", SHOWS));
         assert_eq!((app.current, app.page == crate::Page::Session), (0, true));
         assert_eq!(commands(&mut server), [WireCommand::Attend(ask.into())]);
         // Away, as when the Mac slept: the row is last known, and still goes there.
@@ -1609,7 +1651,7 @@ mod tests {
             words.iter().any(|w| w == "Offline · last known"),
             "{words:?}"
         );
-        press(&mut app, &ctx, ("orchard", GO_TO_TAB));
+        press(&mut app, &ctx, ("orchard", SHOWS));
         assert_eq!(app.current, 0);
         assert_eq!(app.tabs[0].client.going_and_said(), (Some(ask), None));
         assert!(
@@ -1622,7 +1664,7 @@ mod tests {
         // Answered while it was away: it opens, says so, and asks its server nothing.
         app.tabs[0].client.fake_away();
         show(&mut app);
-        press(&mut app, &ctx, ("orchard", GO_TO_TAB));
+        press(&mut app, &ctx, ("orchard", SHOWS));
         let mut later = serve(&mut app.tabs[0].client, &ctx, &[]);
         assert_eq!(app.current, 0);
         assert!(commands(&mut later).is_empty());
@@ -1634,7 +1676,7 @@ mod tests {
         let mut again = serve(&mut app.tabs[0].client, &ctx, &[ask]);
         app.tabs[0].client.fake_away();
         show(&mut app);
-        press(&mut app, &ctx, ("orchard", GO_TO_TAB));
+        press(&mut app, &ctx, ("orchard", SHOWS));
         app.select(1);
         assert_eq!(app.tabs[0].client.going_and_said().0, None);
         let mut quiet = serve(&mut app.tabs[0].client, &ctx, &[ask]);
@@ -1644,8 +1686,8 @@ mod tests {
         let mut docs = serve(&mut app.tabs[1].client, &ctx, &[theirs]);
         app.tabs[0].client.fake_away();
         show(&mut app);
-        press(&mut app, &ctx, ("orchard", GO_TO_TAB));
-        press(&mut app, &ctx, ("docs", GO_TO_TAB));
+        press(&mut app, &ctx, ("orchard", SHOWS));
+        press(&mut app, &ctx, ("docs", SHOWS));
         assert_eq!(app.current, 1);
         assert_eq!(commands(&mut docs), [WireCommand::Attend(theirs.into())]);
         assert_eq!(app.tabs[0].client.going_and_said().0, None);
@@ -2340,14 +2382,36 @@ exec '{cli}' "$@""#,
     /// does, never that it goes to a tab (codex-review on #347).
     #[test]
     fn a_row_of_an_earlier_session_says_it_lists_the_agents() {
-        assert_eq!(opens(Some("runs:12"), "Finished"), "Show Agents");
-        assert_eq!(opens(Some("ended:12"), "Finished"), "Show Agents");
+        assert_eq!(opens(Some("runs:12"), "Finished", false), "Show Agents");
+        assert_eq!(opens(Some("ended:12"), "Finished", false), "Show Agents");
         assert_eq!(
-            opens(Some("stopped-since:1-2"), "Finished"),
+            opens(Some("stopped-since:1-2"), "Finished", true),
             "Show to Resume"
         );
-        assert_eq!(opens(Some("done:a"), "Finished"), GO_TO_TAB);
-        assert_eq!(opens(Some("done:a"), "Reply"), OPEN_THREAD);
-        assert_eq!(opens(None, "Reply"), "Open workspace");
+        assert_eq!(opens(Some("done:a"), "Finished", false), GO_TO_TAB);
+        assert_eq!(opens(Some("done:a"), "Reply", false), OPEN_THREAD);
+        assert_eq!(opens(None, "Reply", false), "Open workspace");
+    }
+
+    /// A row whose agent's tab isn't known says that it lists the agents, and a wish to start
+    /// another that it shows its question, tab or none: what the workspace does at the press.
+    #[test]
+    fn a_row_without_a_known_tab_never_says_it_goes_to_one() {
+        for key in [
+            "ask:a",
+            "done:a",
+            "compacting:a",
+            "context:1-2",
+            "clash:port:3000",
+        ] {
+            assert_eq!(opens(Some(key), "Question", false), GO_TO_TAB, "{key}");
+            assert_eq!(opens(Some(key), "Question", true), "Show Agents", "{key}");
+        }
+        for unknown in [false, true] {
+            let start = opens(Some("start:helper#1"), "Permission", unknown);
+            assert_eq!(start, "Show Question");
+        }
+        assert_eq!(opens(Some("reply:1"), "Reply", false), OPEN_THREAD);
+        assert_eq!(opens(None, "Question", true), "Open workspace");
     }
 }

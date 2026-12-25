@@ -23057,5 +23057,62 @@
     "title": "A launched lead whose record fails isn't said to have failed (#347)",
     "test": "a_launched_lead_whose_record_fails_is_not_said_to_have_failed",
     "passes": false
+  },
+  {
+    "id": "attend-no-namesake",
+    "milestone": 17,
+    "title": "A finished turn whose tab has closed lists the agents and never brings another agent of its name forward (#365)",
+    "test": "a_finished_row_never_brings_a_namesakes_tab_forward",
+    "passes": true
+  },
+  {
+    "id": "attend-clash-own-tab",
+    "milestone": 17,
+    "title": "Go to Tab on a port two agents meet on goes to the very tab that wants it, renamed or numbered (#365)",
+    "test": "a_clash_goes_to_its_own_tab_renamed_or_numbered",
+    "passes": true
+  },
+  {
+    "id": "attend-start-card",
+    "milestone": 17,
+    "title": "A wish to start another with no tab known keeps to its card, and says so where another comes first (#365)",
+    "test": "a_wish_to_start_without_a_known_tab_keeps_to_its_card",
+    "passes": true
+  },
+  {
+    "id": "attend-never-another",
+    "milestone": 17,
+    "title": "No notification brings forward an agent it is not known to come from, and its button never says it goes to a tab (#365)",
+    "test": "no_row_brings_forward_an_agent_it_isnt_known_to_come_from",
+    "passes": true
+  },
+  {
+    "id": "attend-desktop-words",
+    "milestone": 17,
+    "title": "In Desktop, a row whose tab is not known says it lists the agents, and a wish to start another that it shows its question (#365)",
+    "test": "a_row_without_a_known_tab_never_says_it_goes_to_one",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "attend-clash-taken-over",
+    "milestone": 17,
+    "title": "A port another tab takes over between two looks is another clash, whose row goes to that tab (#365)",
+    "test": "a_clash_another_tab_takes_over_goes_to_that_tab",
+    "passes": true
+  },
+  {
+    "id": "attend-layer-words",
+    "milestone": 17,
+    "title": "In the layer, a row whose tab has closed says it lists the agents, in the workspace in front and in one behind (#365)",
+    "test": "a_row_whose_tab_closed_says_it_lists_the_agents_in_every_workspace",
+    "passes": true
+  },
+  {
+    "id": "attend-stopped-card",
+    "milestone": 17,
+    "title": "A row of an agent that has stopped since goes to its own card, never to one of its name that runs; with the card closed the agents are listed (#365)",
+    "test": "a_row_of_one_stopped_since_goes_to_its_own_card",
+    "passes": true
   }
 ]

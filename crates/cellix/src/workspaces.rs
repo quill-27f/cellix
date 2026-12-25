@@ -2890,6 +2890,7 @@ impl Workspaces {
                     asked: workspace.space.asked(&item.key),
                     item: crate::inbox::Waiting {
                         key: workspace.space.listed_key(&item.key),
+                        target: workspace.space.listed_target(item),
                         ..item.clone()
                     },
                 });

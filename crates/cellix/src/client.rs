@@ -422,7 +422,6 @@ impl Space {
         }
     }
 
-    /// What waits in this workspace.
     /// `key` of one of `inbox_items` as its row carries it: a remote's already does.
     pub fn listed_key(&self, key: &str) -> String {
         match self {
@@ -431,6 +430,16 @@ impl Space {
         }
     }
 
+    /// Where one of `inbox_items` goes, as its row says it: worked out here, where its tab may
+    /// have closed since (`App::listed_target`); a remote's server has already.
+    pub fn listed_target(&self, item: &Waiting) -> crate::inbox::Target {
+        match self {
+            Self::Local(app) => app.listed_target(item),
+            Self::Remote(_) => item.target.clone(),
+        }
+    }
+
+    /// What waits in this workspace.
     pub fn inbox_items(&self) -> &[Waiting] {
         match self {
             Self::Local(app) => &app.inbox.items,

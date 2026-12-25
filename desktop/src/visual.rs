@@ -282,6 +282,16 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             app.appearance(ctx);
             app.alerts.preview(&app.library.bookmarks, true);
         }
+        "inbox-no-tab" | "inbox-no-tab-dark" => {
+            app.page = Page::Notifications;
+            app.library.theme = if scene == "inbox-no-tab" {
+                Theme::Light
+            } else {
+                Theme::Dark
+            };
+            app.appearance(ctx);
+            app.alerts.preview_no_tab(&app.library.bookmarks[0]);
+        }
         "search" => app.page = Page::Search,
         "settings" | "settings-notifications" => app.page = Page::Settings,
         "settings-font" => {

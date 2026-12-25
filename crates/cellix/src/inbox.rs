@@ -125,7 +125,8 @@ pub struct Waiting {
 impl Waiting {
     /// What a press on its row does, as the row's button says.
     pub(crate) fn action(&self) -> &'static str {
-        cellix_wire::InboxItem::press(&self.key).unwrap_or(self.kind.action())
+        let unknown = matches!(&self.target, Target::Session(name) if name.is_empty());
+        cellix_wire::InboxItem::pressed(&self.key, unknown).unwrap_or(self.kind.action())
     }
 }
 
@@ -155,6 +156,9 @@ pub struct Inbox {
     let_go: std::collections::HashMap<String, Vec<LetGo>>,
     /// Which of its agent's workers asks what waits under a key, where it's one of them.
     askers: std::collections::HashMap<String, String>,
+    /// The tab what waits under a key came from, by what names it while it runs
+    /// (`Session::tab_key`), told as it's noted: an agent's name is no proof of its tab (#365).
+    tabs: std::collections::HashMap<String, String>,
 }
 
 /// A question the person let go of: who asked it, a worker of the agent or the agent itself,
@@ -237,6 +241,39 @@ impl Inbox {
         self.askers.remove(key);
     }
 
+    /// Says which tab what's just been noted under `key` came from, or that it isn't known: said
+    /// after each `note`, which forgets the last one's.
+    pub fn remember_tab(&mut self, key: &str, tab: Option<String>) {
+        let items = &self.items;
+        self.tabs.retain(|k, _| items.iter().any(|w| w.key == *k));
+        match tab {
+            Some(tab) => self.tabs.insert(key.to_string(), tab),
+            None => self.tabs.remove(key),
+        };
+    }
+
+    /// The tab what waits under `key` came from, where that was known as it was noted.
+    pub fn tab_of(&self, key: &str) -> Option<&str> {
+        self.tabs.get(key).map(String::as_str)
+    }
+
+    /// Whether a tab was ever known for what waits under `key`: told as it was noted, or named
+    /// by the key itself.
+    pub fn had_tab(&self, key: &str) -> bool {
+        let names = [
+            "context:",
+            "ask:tab:",
+            cellix_wire::InboxItem::STOPPED_SINCE,
+        ];
+        let program = |kind: &str| {
+            let about = key.strip_prefix(kind);
+            about.is_some_and(|about| about.starts_with(crate::program::SESSION))
+        };
+        self.tabs.contains_key(key)
+            || names.iter().any(|kind| key.starts_with(kind))
+            || ["ask:", "done:", "compacting:"].into_iter().any(program)
+    }
+
     /// Adds `item`, in place of anything with its key, as news to tell.
     /// An item that comes with an occurrence keeps it: its owner gave it, for a request whose
     /// every change it counts itself (#172).
@@ -244,6 +281,7 @@ impl Inbox {
         if item.occurrence == 0 {
             item.occurrence = occurrence();
         }
+        self.tabs.remove(&item.key);
         self.items.retain(|w| w.key != item.key);
         self.fresh.retain(|w| w.key != item.key);
         self.fresh.push(item.clone());
@@ -516,6 +554,14 @@ pub const GONE: &str = "That request is gone: it was answered or withdrawn.";
 /// What the person is told when the agent's tab a row opens has closed since: the side pane
 /// lists the agents instead.
 pub const TAB_GONE: &str = "Its agent's tab has closed since: the agents are listed instead";
+
+/// What they're told where it was never known which tab a row came from.
+pub const TAB_UNKNOWN: &str =
+    "Which tab it came from isn't known here: the agents are listed instead";
+
+/// What they're told where an agent's wish to start another has no tab to bring forward: its
+/// card asks, whichever tab is in front.
+pub const ASKED_IN_CARD: &str = "Allow or deny it in its card here";
 
 /// Between a row's key and the request it stands for, in the key a row carries (0.39.2).
 pub const REQUEST: char = '\u{1f}';

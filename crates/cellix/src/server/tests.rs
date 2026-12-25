@@ -3060,6 +3060,9 @@ fn go_to_tab_from_one_window_opens_the_agent_in_that_window_only() {
                 target: crate::inbox::Target::Session("Claude Code".to_string()),
                 occurrence: 0,
             });
+            // The tab it came from, as the agent's own news tells it.
+            let tab = core.app_mut().dock_for_test().sessions[0].tab_key();
+            core.app_mut().inbox.remember_tab(key, Some(tab));
         };
         asks(&mut core, "permission:claude");
         desktop

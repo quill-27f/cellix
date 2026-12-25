@@ -18715,8 +18715,13 @@ impl App {
     /// Agents icon's alert then count one list.
     fn square_asks(&mut self) {
         for (by, ask) in self.asks_not_noted() {
-            self.inbox.asked_by(&ask.key, by);
+            let key = ask.key.clone();
+            self.inbox.asked_by(&key, by);
             self.inbox.note(ask);
+            let tab = self
+                .tab_by_key(&key)
+                .map(|i| self.dock.sessions[i].tab_key());
+            self.inbox.remember_tab(&key, tab);
         }
         let gone: Vec<String> = (self.inbox.items.iter())
             .map(|w| w.key.clone())
@@ -20661,7 +20666,8 @@ impl App {
             let session = &self.dock.sessions[index];
             let name = self.dock.session_label(index);
             let agent = session.name.clone();
-            let key = format!("context:{}", session.tab_key());
+            let tab = session.tab_key();
+            let key = format!("context:{tab}");
             let soon = if percent >= crate::transcript::FULL {
                 "it compacts any moment"
             } else {
@@ -20670,12 +20676,13 @@ impl App {
             self.inbox.note(Waiting {
                 occurrence: 0,
                 kind: Waits::Context,
-                key,
+                key: key.clone(),
                 title: format!("{name}'s context is {percent}% full: {soon}"),
                 detail: "Compacting summarises the chat and loses its detail".to_string(),
                 since: std::time::Instant::now(),
                 target: WaitTarget::Session(agent),
             });
+            self.inbox.remember_tab(&key, Some(tab));
         }
         // Once under again, its warning has nothing more to say.
         let calm: Vec<String> = (self.dock.sessions.iter())
@@ -25146,6 +25153,9 @@ impl App {
         use cellix_agent::AgentState;
         let asking = format!("ask:{}", event.session);
         let done = format!("done:{}", event.session);
+        // Which tab says it, kept with the row: once that has closed, another agent of the same
+        // name isn't it (#365).
+        let from = (self.tab_of(event)).map(|i| self.dock.sessions[i].tab_key());
         let item = |kind, key: String, title: String, detail: String| Waiting {
             occurrence: 0,
             kind,
@@ -25176,12 +25186,14 @@ impl App {
                 };
                 let tab = tab.map(|i| format!("ask:tab:{}", self.dock.sessions[i].tab_key()));
                 self.inbox.note_question(asked, tab.as_deref(), by);
+                self.inbox.remember_tab(&asking, from);
             }
             AgentState::Idle if event.detail == "Finished" => {
                 self.inbox.ask_over(&asking);
                 let title = format!("{} finished its turn", event.agent);
                 self.inbox
-                    .note(item(Waits::Finished, done, title, String::new()));
+                    .note(item(Waits::Finished, done.clone(), title, String::new()));
+                self.inbox.remember_tab(&done, from);
             }
             // Compacting as its context filled: news that what it summarises away is gone, as
             // its warning said it would be. Asked for with `/compact`, the person knows.
@@ -25191,7 +25203,9 @@ impl App {
                 let title = format!("{} is compacting its context", event.agent);
                 let detail = "Its context filled; what the summary leaves out is gone".to_string();
                 let key = format!("compacting:{}", event.session);
-                self.inbox.note(item(Waits::Context, key, title, detail));
+                self.inbox
+                    .note(item(Waits::Context, key.clone(), title, detail));
+                self.inbox.remember_tab(&key, from);
             }
             AgentState::Working => {
                 self.inbox.ask_over(&asking);
@@ -25589,12 +25603,73 @@ impl App {
                 asked: self.list_asked(&item.key),
                 item: crate::inbox::Waiting {
                     key: self.listed_key(&item.key),
+                    target: self.listed_target(item),
                     ..item.clone()
                 },
             })
             .collect();
         rows.extend(self.compass.listed(&root));
         crate::inbox::sorted(rows)
+    }
+
+    /// The tab a row's own key proves, by the kind of news it is: a context's names its tab, and
+    /// an agent's names the tab outright, the program that said it itself, or the session. Any
+    /// other's says what it's about and no tab, however like a session it reads (codex-review on
+    /// #365). An agent's name proves none.
+    fn tab_by_key(&self, key: &str) -> Option<usize> {
+        let (kind, about) = key.split_once(':')?;
+        let keyed = |tab: &str| {
+            let mut sessions = self.dock.sessions.iter();
+            sessions.position(|s| !s.exited && s.tab_key() == tab)
+        };
+        match kind {
+            "context" => keyed(about),
+            "ask" | "done" | "compacting" => {
+                if let Some(tab) = crate::program::tab_of(key) {
+                    return keyed(tab);
+                }
+                // By its session, so of two Claude Code tabs the one that asked comes forward,
+                // not the first of that name (to-do 63).
+                match about.strip_prefix("tab:") {
+                    Some(tab) => keyed(tab),
+                    None => self.agent_tab(about),
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// The tab a press on `item` brings forward: the one its key proves, or the one it was
+    /// noted from, while that's open. Never another's in its place, whatever its name: closing
+    /// the one that came forward closed the wrong agent (#365).
+    fn tab_waiting(&self, item: &Waiting) -> Option<usize> {
+        use cellix_wire::InboxItem;
+        // None here is known to be a session of an earlier Cellix.
+        if InboxItem::of_none_here(&item.key) {
+            return None;
+        }
+        // One that stopped since has its card, which resumes it, or none.
+        if let Some(kept) = item.key.strip_prefix(InboxItem::STOPPED_SINCE) {
+            let mut sessions = self.dock.sessions.iter();
+            return sessions
+                .position(|s| s.stopped.is_some() && s.kept_as().as_deref() == Some(kept));
+        }
+        self.tab_by_key(&item.key).or_else(|| {
+            let tab = self.inbox.tab_of(&item.key)?;
+            let mut sessions = self.dock.sessions.iter();
+            sessions.position(|s| !s.exited && s.tab_key() == tab)
+        })
+    }
+
+    /// Where a row says it goes: an agent's tab without a name where none is known to be its,
+    /// so its button says the agents are listed, in the terminal and in Desktop.
+    pub(crate) fn listed_target(&self, item: &Waiting) -> WaitTarget {
+        match &item.target {
+            WaitTarget::Session(_) if self.tab_waiting(item).is_none() => {
+                WaitTarget::Session(String::new())
+            }
+            target => target.clone(),
+        }
     }
 
     /// Whether what waits under `key` is the card in front, Cellix's own question of whether
@@ -25756,10 +25831,12 @@ impl App {
             self.say(crate::inbox::GONE);
             return;
         };
-        // A question queued behind another shows only once that one is answered: Go to Tab
+        // A question queued behind another shows only once that one is answered: Show Question
         // brings up the one in front, and says so, never another's card without a word
         // (codex-106's recheck of 0.39.2).
-        if item.key.starts_with("start:")
+        let wish = item.key.starts_with(cellix_wire::InboxItem::START);
+        let mut behind = false;
+        if wish
             && self.team.front_card().as_deref() != Some(item.key.as_str())
             && let Some(crate::team_core::Step::Consent(front)) =
                 self.team.asking.front().map(|p| &p.step)
@@ -25770,47 +25847,12 @@ impl App {
                 front.what(),
                 front.name
             ));
+            behind = true;
         }
         match &item.target {
-            WaitTarget::Session(agent) => {
-                let live = |s: &Session| s.agent() && !s.exited;
-                // A program that said it itself is in its own tab, a shell's too.
-                let reported = crate::program::tab_of(&item.key).and_then(|tab| {
-                    let mut found = self.dock.sessions.iter();
-                    found.position(|s| !s.exited && s.tab_key() == tab)
-                });
-                // The exact tab the news came from, by its session, so of two Claude Code tabs
-                // the one that asked comes forward, not the first of that name (to-do 63).
-                let session = item.key.split_once(':').map_or("", |(_, s)| s);
-                let exact = match session.strip_prefix("tab:") {
-                    Some(tab) => {
-                        (self.dock.sessions.iter()).position(|s| !s.exited && s.tab_key() == tab)
-                    }
-                    None => self.agent_tab(session).or_else(|| {
-                        (self.dock.sessions.iter())
-                            .position(|s| !s.exited && s.tab_key() == session)
-                    }),
-                };
-                let named = self
-                    .dock
-                    .sessions
-                    .iter()
-                    .position(|s| live(s) && s.name == *agent);
-                // One that stopped since has its card, which resumes it, or none.
-                let since = item.key.strip_prefix(cellix_wire::InboxItem::STOPPED_SINCE);
-                let card = since.and_then(|key| {
-                    let mut found = self.dock.sessions.iter();
-                    found.position(|s| s.stopped.is_some() && s.kept_as().as_deref() == Some(key))
-                });
-                let own = reported
-                    .or(exact)
-                    .or(named)
-                    .or_else(|| self.dock.sessions.iter().position(live));
-                let own = if since.is_some() { card } else { own };
-                // None here is known to be a session of an earlier Cellix: whichever came forward,
-                // closing it closed the wrong one.
+            WaitTarget::Session(_) => {
                 let none_here = cellix_wire::InboxItem::of_none_here(&item.key);
-                match own.filter(|_| !none_here) {
+                match self.tab_waiting(&item) {
                     // A helper has no tab to bring forward: it's looked at in peek.
                     Some(index)
                         if !self.dock.sessions[index].tabbed
@@ -25826,15 +25868,26 @@ impl App {
                         self.dock.front = Front::Session;
                         self.dock.focused = true;
                     }
-                    // Its tab has gone since: the list, and what can be started, said so.
+                    // A wish to start another is asked by its card, whatever is in front: its
+                    // agent's tab, gone or never known, changes nothing of that. Where another
+                    // card comes first, that's been said.
+                    None if wish => {
+                        if !behind {
+                            self.say(crate::inbox::ASKED_IN_CARD);
+                        }
+                    }
+                    // Its tab has gone since, or was never known: the list, and what can be
+                    // started, said so.
                     None => {
                         self.dock.open = true;
                         self.refresh_agents();
                         self.dock.show_list();
                         self.say(if none_here {
                             format!("{}. {NONE_KNOWN}", item.title)
-                        } else {
+                        } else if self.inbox.had_tab(&item.key) {
                             crate::inbox::TAB_GONE.to_string()
+                        } else {
+                            crate::inbox::TAB_UNKNOWN.to_string()
                         });
                     }
                 }
@@ -37781,6 +37834,8 @@ mod agent_tab_tests;
 mod agents_list_tests;
 #[cfg(test)]
 mod ask_tests;
+#[cfg(test)]
+mod attend_tests;
 #[cfg(test)]
 mod blink_tests;
 #[cfg(test)]

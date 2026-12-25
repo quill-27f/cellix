@@ -153,6 +153,10 @@ impl InboxItem {
     /// the name its record is kept by follows, whose card resumes it.
     pub const STOPPED_SINCE: &str = "stopped-since:";
 
+    /// Begins the key of an agent's wish to start another, which its card asks: a press shows
+    /// that card, with the tab of the agent that asks where that's known.
+    pub const START: &str = "start:";
+
     /// Whether `key` is of a session of an earlier Cellix, which none here is known to be: a
     /// press on its row lists the agents, never brings one forward (codex-review on #347).
     pub fn of_none_here(key: &str) -> bool {
@@ -166,9 +170,17 @@ impl InboxItem {
             Some("Show Agents")
         } else if key.starts_with(Self::STOPPED_SINCE) {
             Some("Show to Resume")
+        } else if key.starts_with(Self::START) {
+            Some("Show Question")
         } else {
             None
         }
+    }
+
+    /// The same, where the row may be one no tab is known for, `unknown`, as its target
+    /// without a name says: a press on that lists the agents (#365).
+    pub fn pressed(key: &str, unknown: bool) -> Option<&'static str> {
+        Self::press(key).or(unknown.then_some("Show Agents"))
     }
 }
 
