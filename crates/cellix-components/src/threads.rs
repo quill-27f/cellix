@@ -205,6 +205,8 @@ const LOCAL_BUTTONS: [&str; 2] = [REPLY, RESOLVE];
 const LOCAL_MENU: [&str; 3] = [VALIDATE, POLISH, COPY];
 /// The filled button's words with no agent here to name: a press offers to start one.
 const SEND_ANY: &str = "Send to Agent";
+/// What it says on a card too narrow for that beside its "⋯".
+const SEND_SHORT: &str = "Send";
 const DRAFT_BUTTONS: [&str; 6] = [POST, VALIDATE, POLISH, COPY, ASK, REPLY];
 const FAILED_BUTTONS: [&str; 6] = [RETRY, VALIDATE, POLISH, COPY, ASK, REPLY];
 const POSTING_BUTTONS: [&str; 1] = [COPY];
@@ -445,7 +447,17 @@ pub fn send_words(agent: &str) -> &'static str {
 
 /// Whether a button is a card's Send.
 fn is_send(label: &str) -> bool {
-    label.starts_with("Send to ")
+    label == SEND_SHORT || label.starts_with("Send to ")
+}
+
+/// What the button that sends says in `room` columns where `label` is too wide for them, the
+/// most of it that fits. None for another button, and with room for none.
+fn send_in(label: &str, room: f32, measure: &dyn Measure) -> Option<&'static str> {
+    [SEND_ANY, SEND_SHORT].into_iter().find(|less| {
+        is_send(label)
+            && less.len() < label.len()
+            && chip_cells(less, measure).chars().count() as f32 <= room
+    })
 }
 
 /// The chips of a card's buttons, in their order.
@@ -531,7 +543,15 @@ fn deck_flow(deck: Deck, short: bool, width: f32, measure: &dyn Measure) -> Deck
     let mut more = Vec::new();
     let mut used = 0.0;
     for label in deck_chips(deck) {
-        let wide = chip_cells(label, measure).chars().count() as f32;
+        let mut label = label;
+        let mut wide = chip_cells(label, measure).chars().count() as f32;
+        // A long agent's name ran past the card's edge.
+        if wide > width
+            && let Some(less) = send_in(label, width, measure)
+        {
+            label = less;
+            wide = chip_cells(label, measure).chars().count() as f32;
+        }
         match rows.last_mut() {
             _ if !more.is_empty() => more.push(label),
             Some(row) if used + gap + wide <= width + 1.0 => {
@@ -599,11 +619,18 @@ fn deck_flow(deck: Deck, short: bool, width: f32, measure: &dyn Measure) -> Deck
     // The "⋯", with room for it made on the last row by what it then holds.
     let mut last = rows.pop().unwrap_or_default();
     let mut used = chips(&last);
-    while used + plain(&[MORE]) > room + gap && last.len() > 1 {
-        if let Some(label) = last.pop() {
-            more.insert(0, label);
-            used -= chip_cells(label, measure).chars().count() as f32 + gap;
+    // Its box and a column before it are kept free first: a chip that reached into them took
+    // its press, and sent the comment (#333).
+    let most = room + 1.0 - plain(&[MORE]);
+    while used > most {
+        let Some(label) = last.pop() else { break };
+        used -= chips(&[label]);
+        // The one that sends says less before it goes in the menu.
+        if let Some(less) = send_in(label, most - used - gap, measure) {
+            last.push(less);
+            break;
         }
+        more.insert(0, label);
     }
     rows.push(last);
     more.extend(ends.iter().copied());
@@ -612,6 +639,14 @@ fn deck_flow(deck: Deck, short: bool, width: f32, measure: &dyn Measure) -> Deck
         ends: vec![MORE],
         more,
     }
+}
+
+/// Whether a card's `label` is a button in a box though it's a plain mark elsewhere. The
+/// reviewer's card keeps five actions behind its "⋯", so it's a quiet button in the words'
+/// colour, as Reply is: as plain dots it was the faintest thing on the card (the ui-expert,
+/// 14 December).
+fn is_boxed(label: &str, deck: Deck) -> bool {
+    label == MORE && matches!(deck, Deck::Local(..))
 }
 
 /// A button as its label, its padded cells and the column it starts at.
@@ -636,7 +671,8 @@ fn deck_rows(
     if rows.is_empty() {
         rows.push(Vec::new());
     }
-    let (ends, nudge) = edits(area, &laid.ends, view, measure);
+    let boxed = is_boxed(MORE, deck) && laid.ends == [MORE];
+    let (ends, nudge) = edits(area, (&laid.ends, boxed), view, measure);
     if let Some(last) = rows.last_mut() {
         last.extend(ends);
     }
@@ -3791,14 +3827,14 @@ fn reply_edits(
     let labels: &[&'static str] = if own { &EDITS } else { &EDITS[1..] };
     let a = across(area, view, measure);
     let said = a.text + measure.width(author, small()) + f32::from(BUTTON_GAP);
-    let (placed, nudge) = edits(area, labels, view, measure);
+    let (placed, nudge) = edits(area, (labels, false), view, measure);
     let fits = placed
         .first()
         .is_some_and(|(_, _, x)| f32::from(*x) >= said);
     if fits {
         (placed, nudge)
     } else {
-        edits(area, &[MORE], view, measure)
+        edits(area, (&[MORE], false), view, measure)
     }
 }
 
@@ -3847,16 +3883,21 @@ fn icon_columns(tall: f32, measure: &dyn Measure) -> f32 {
 
 /// Edit and Delete, or the "⋯", as (label, cells, start column), ending at the card's right,
 /// so they stand apart from what answers the comment; and how far right of their cells
-/// they're painted, so what the last shows ends on the card's right column, `CARD_INSET` in.
+/// they're painted, so what the last shows ends on the card's right column, `CARD_INSET` in:
+/// its words or dots, or its box where it's `boxed`.
 fn edits(
     area: Rect,
-    labels: &[&'static str],
+    (labels, boxed): (&[&'static str], bool),
     view: View,
     measure: &dyn Measure,
 ) -> (Vec<(&'static str, String, u16)>, f32) {
     let last = labels.last().copied().unwrap_or_default();
-    let slack =
-        (plain_cells(last, measure).chars().count() as f32 - plain_shown(last, measure)) / 2.0;
+    let slack = match boxed {
+        true => 0.0,
+        false => {
+            (plain_cells(last, measure).chars().count() as f32 - plain_shown(last, measure)) / 2.0
+        }
+    };
     let (mut end, nudge) = cell_of(across(area, view, measure).end + slack);
     let mut placed = Vec::new();
     for label in labels.iter().rev() {
@@ -5679,10 +5720,7 @@ pub fn draw(
                         && index == 0
                         && (matches!(label, POST | RETRY)
                             || (is_send(label) && matches!(deck, Deck::Local(_, true))));
-                    // The reviewer's card keeps five actions behind its "⋯", so it's a quiet
-                    // button in the words' colour, as Reply is: as plain dots it was the
-                    // faintest thing on the card (the ui-expert, 14 December).
-                    let boxed = label == MORE && matches!(deck, Deck::Local(..));
+                    let boxed = is_boxed(label, *deck);
                     let plain =
                         !boxed && (EDITS.contains(&label) || label == MORE || label == OPEN_IN_DOC);
                     let fill = match (main, on_it, plain) {
@@ -5937,6 +5975,134 @@ mod tests {
         let plain = drawn(&Plain);
         assert!(plain.contains("a **bold** word"), "{plain}");
         assert!(!plain.contains("BOLD"), "{plain}");
+    }
+
+    /// The "⋯" on the reviewer's card is a box, and the box ends on the card's right column with
+    /// the line and the words over it: placed as plain dots are, by its dots, it stood 9 px
+    /// past them (#333).
+    #[test]
+    fn the_box_that_opens_a_cards_menu_ends_with_the_card() {
+        let pixels = cellix_render::FontMeasure::new(17, 37);
+        let measures: [&dyn Measure; 2] = [&pixels, &CellMeasure];
+        for measure in measures {
+            for width in 16..100 {
+                let area = Rect::new(7, 0, width, 40);
+                let end = across(area, View::default(), measure).end;
+                let deck = Deck::Local("Send to Agent", true);
+                let (rows, nudge) = deck_rows(area, (deck, false), View::default(), measure);
+                let (label, cells, x) = rows.last().unwrap().last().unwrap();
+                assert_eq!(*label, MORE);
+                let at = f32::from(*x + cells.chars().count() as u16) + nudge;
+                assert!((at - end).abs() < 0.01, "{width}: {at} for {end}");
+            }
+        }
+    }
+
+    /// No two of a card's buttons share a column, however narrow the panel and long the
+    /// agent's name, and a press on the "⋯" where it's painted opens the menu. In a panel of
+    /// 28 columns the button that sends reached under it, and took the press (#333).
+    #[test]
+    fn a_press_on_a_cards_menu_never_sends_the_comment() {
+        let thread: Thread =
+            serde_json::from_str(r#"{"id":1,"file":"a.md","line":1,"quote":"","text":"open"}"#)
+                .unwrap();
+        let threads = [&thread];
+        let pixels = cellix_render::FontMeasure::new(17, 37);
+        let measures: [&dyn Measure; 2] = [&pixels, &CellMeasure];
+        let agents = ["", "Pi", "Claude Code", "An agent with a very long name"];
+        for measure in measures {
+            for (agent, compact, lit) in agents.iter().flat_map(|agent| {
+                [
+                    (true, None),
+                    (true, Some(1)),
+                    (false, None),
+                    (false, Some(1)),
+                ]
+                .map(|(compact, lit)| (agent, compact, lit))
+            }) {
+                for width in 16..100 {
+                    let view = View {
+                        compact,
+                        lit,
+                        ..View::default()
+                    };
+                    let shown: Shown = (&threads, None, agent, (0, false), view);
+                    let area = Rect::new(0, 0, width, 40);
+                    let what = format!("{width} columns, {agent:?}, {compact}, {lit:?}");
+                    let deck = Deck::Local(send_words(agent), true);
+                    let (rows, _) = deck_rows(area, (deck, is_short(1, None, view)), view, measure);
+                    for row in &rows {
+                        for two in row.windows(2) {
+                            let end = two[0].2 + two[0].1.chars().count() as u16;
+                            assert!(end < two[1].2, "{what}: {row:?}");
+                        }
+                    }
+                    // One button sends, on the card wherever "Send" fits beside the "⋯", and
+                    // in its menu where it doesn't.
+                    let a = across(area, view, measure);
+                    let columns = |cells: &str| cells.chars().count() as f32;
+                    let on_card: Vec<_> = rows
+                        .iter()
+                        .flatten()
+                        .filter(|(label, ..)| is_send(label))
+                        .collect();
+                    let menu = more_of(area, shown, 1, measure);
+                    let in_menu = menu.iter().filter(|(label, _)| is_send(label));
+                    let hits: Vec<Hit> = on_card
+                        .iter()
+                        .map(|(label, ..)| deck_hit(label, 1))
+                        .chain(in_menu.map(|(_, hit)| *hit))
+                        .collect();
+                    assert_eq!(hits, [Hit::Ask(1)], "{what}: {rows:?}, {menu:?}");
+                    let least = columns(&chip_cells(SEND_SHORT, measure))
+                        + 1.0
+                        + columns(&plain_cells(MORE, measure));
+                    if least <= a.end - a.text {
+                        assert_eq!(on_card.len(), 1, "{what}: it fits: {rows:?}");
+                    }
+                    for (_, cells, _) in on_card {
+                        let end = a.text + columns(cells);
+                        assert!(end <= a.end + 0.01, "{what}: past the card: {rows:?}");
+                    }
+                    // The pointer is on the card, as it is for a press: a short one's buttons
+                    // stand only then.
+                    let on = lines(shown, text_width(area, view, measure), measure)
+                        .iter()
+                        .position(|line| matches!(line, Line::Header(..)))
+                        .map(|row| (3, row as u16));
+                    let mut grid = Grid::new(width, 40, Style::default());
+                    let look = (measure, &Theme::default());
+                    draw(&mut grid, area, shown, 0, on, look);
+                    let (x, y) = if measure.in_cells() {
+                        (0..40)
+                            .flat_map(|y| (0..width).map(move |x| (x, y)))
+                            .filter(|(x, y)| grid.cell(*x, *y).symbol == MORE)
+                            .map(|(x, y)| (x, f32::from(y) + 0.5))
+                            .next_back()
+                    } else {
+                        grid.paint.iter().rev().find_map(|paint| match paint {
+                            Paint::Icon {
+                                bounds: b,
+                                icon: Icon::More,
+                                ..
+                            } => {
+                                let unit = cellix_render::UNIT;
+                                let y = (b.y + b.h / 2) as f32 / unit as f32;
+                                Some((((b.x + b.w / 2) / unit) as u16, y))
+                            }
+                            _ => None,
+                        })
+                    }
+                    .unwrap_or_else(|| panic!("{what}: no ⋯ painted"));
+                    let press = (x, y as u16, y);
+                    assert_eq!(
+                        hit(area, shown, 0, press, measure),
+                        Some(Hit::More(1)),
+                        "{what}"
+                    );
+                }
+            }
+        }
     }
 
     /// A rewrite's three buttons share a row where they fit; on a narrower card they flow

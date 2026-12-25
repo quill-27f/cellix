@@ -9681,3 +9681,10 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - A test corrected on the way: `an_edited_cell_held_back_names_the_code_that_ran` clicked twice at one place, which is a double press and selects the word, so it failed for the wrong reason before the change. It clicks once now, and fails before it for the right one.
 - The room over and under a result's text is even, measured in the pictures: 68 px and 69. Nothing to change there.
 - Run: Clippy, and the tests of cells, comments, messages, Review and suggestions, 523, all green. `a_name_that_isnt_text_never_passes_for_the_waited_files` runs only on Linux, and hadn't there yet with its new words. No full verify.
+
+## 2026-12-25 · The box that opens a comment's menu ends with its card (#333)
+
+- The "..." on a comment's card stood 9 px past the line and the words over it. It was plain dots till 14 December, set so that the dots end on the card's right column, and has been a button in a box since. The box ends there now, as every other button does.
+- A test changed: `every_card_keeps_one_inset_on_every_side` measured the 24 px to the dots, from before the box, and so held the fault in place. It measures the box, and wants the dots in its middle.
+- No two of a card's buttons share a column. In a narrow panel the button that sends would have reached under the "...", and taken its press: the menu's room is kept free first now, and "Send to Claude Code" says "Send to Agent", then "Send", where there's less. A long agent's name alone on its row ran past the card's edge, and is shortened the same way (#351).
+- Run: Clippy on this with #332 and #333 under it, and the tests of cards, comments, threads and rewrites, 304, all green. In the picture of Comments the box ends under the card's line. A narrow panel was tested, not pictured. No full verify.

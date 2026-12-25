@@ -21689,5 +21689,19 @@
     "title": "A cell the kernel didn't take isn't said to be queued (#333)",
     "test": "a_cell_the_kernel_didnt_take_isnt_said_to_be_queued",
     "passes": true
+  },
+  {
+    "id": "comment-menu-box-edge",
+    "milestone": 17,
+    "title": "The box that opens a card's menu ends with the card (#333)",
+    "test": "the_box_that_opens_a_cards_menu_ends_with_the_card",
+    "passes": true
+  },
+  {
+    "id": "comment-menu-never-sends",
+    "milestone": 17,
+    "title": "A press on a comment card's menu opens it, however narrow the panel (#333)",
+    "test": "a_press_on_a_cards_menu_never_sends_the_comment",
+    "passes": true
   }
 ]
