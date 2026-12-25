@@ -9973,3 +9973,12 @@ argument". An attach that was taken by a server that then went was said to have 
 - For 0.41.6, with the gate (claude-1): taking a host that answers as the lead, once its token is tied to the opening before the spawn, and "Open another anyway", tied to the attempt it warns of, with what's known of that attempt kept. A first form, held by codex-review, is on `refs/wip/claude-stop-opening-anyway`.
 - The tour has scenes 366 to 368: Manage harness and the approval page where the lead may be running.
 - Unverified: the full verify, Linux and Windows. Its rows are false until then.
+
+## 2026-12-25 · A start that's refused never moves the lead (claude-stop)
+
+- Manage harness offered "Start in Codex" while it said the lead may be running, and that Cellix opens no second one. Pressed, the lead was recorded as Codex, and its start then refused: Codex led, and nothing had started. It isn't offered while that's unclear, whichever agent leads.
+- The same could come of a page that had stood open while another window opened a lead. The move is now checked by the very record it's written to, so a pause just before it counts too (codex-review): not while a lead is open, being opened or may be running, nor where the harness is paused or pins a model. The question stays, with why, and Now says what's known since: that the lead may be running, not that it failed.
+- A start refused because an earlier lead may still run is said so as well, where it was said to have failed.
+- Team, Retry and the approval page start the lead that's recorded, or record the first one, and move none. "Move to Codex…" in Harness settings starts nothing, so it's as it was.
+- What only the start itself finds, such as an agent that isn't signed in, still comes after the move.
+- Unverified: the full verify, Linux and Windows. Its rows are false until then.

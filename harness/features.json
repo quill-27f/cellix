@@ -23045,6 +23045,20 @@
     "passes": false
   },
   {
+    "id": "lead-unclear-not-elsewhere",
+    "milestone": 17,
+    "title": "While the lead may be running, Manage harness doesn't offer to start it in another agent",
+    "test": "a_lead_that_may_run_is_offered_in_no_other_agent",
+    "passes": false
+  },
+  {
+    "id": "lead-refused-not-moved",
+    "milestone": 17,
+    "title": "Start in another agent moves the lead only where that start isn't refused",
+    "test": "a_start_thats_refused_never_moves_the_lead",
+    "passes": false
+  },
+  {
     "id": "lead-superseded-mark",
     "milestone": 17,
     "title": "A superseded lead never writes over a later one's mark (#347)",

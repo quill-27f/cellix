@@ -3050,8 +3050,10 @@ fn now_card(
                 .unwrap_or_else(|| "Starting the lead…".into()),
         )
     } else if state.retry {
+        // Not while the lead may be running: that start is refused.
         let other = (page.team_agents.iter())
             .find(|id| Some(**id) != m.lead.as_deref())
+            .filter(|_| !page.lead_unsure())
             .filter(|id| {
                 !m.agents
                     .iter()

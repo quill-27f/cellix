@@ -408,6 +408,15 @@ pub fn inspect(root: &Path, request: Option<&str>) -> io::Result<serde_json::Val
 }
 
 pub fn record(root: &Path, request: Request) -> io::Result<serde_json::Value> {
+    record_if(root, request, |_| Ok(()))
+}
+
+/// `record`, where `may` lets it by the very record it's written to.
+pub(crate) fn record_if(
+    root: &Path,
+    request: Request,
+    may: impl FnOnce(&History) -> io::Result<()>,
+) -> io::Result<serde_json::Value> {
     request.check()?;
     let mut receipt = None;
     update(root, |history| {
@@ -424,6 +433,7 @@ pub fn record(root: &Path, request: Request) -> io::Result<serde_json::Value> {
             receipt = Some(receipt_view(history, prior)?);
             return Ok(false);
         }
+        may(history)?;
         let current = status(&history.coordination);
         if Some(request.approved_revision.as_str()) != history.head()
             || request.expected_sequence != current.sequence

@@ -213,9 +213,30 @@ impl App {
             self.reveal_work_note();
             return;
         }
+        // What a refusal says of the lead, where it's that it may be running.
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut unsure: Option<setup::LeadIssue> = None;
         #[cfg(unix)]
-        let done =
-            crate::harness_revisions::manage::record(&page.root, &manage, &ask, page.reason.text());
+        let done = if page.start_after_move {
+            // Moved to be started there: not where that start would be refused.
+            use crate::harness_revisions::{lead_start, manage as managing};
+            let reason = page.reason.text();
+            let moved = lead_start::Move::begin(&page.root)
+                .map_err(|e| e.to_string())
+                .and_then(|to| {
+                    managing::record_if(&page.root, &manage, &ask, reason, |h| to.may(h))
+                });
+            moved.map_err(|why| {
+                let leads = manage.lead.as_deref();
+                let cli = leads.and_then(crate::ask::Cli::from_setting);
+                let (said, issue) =
+                    lead_start::unmoved(&why, cli.unwrap_or(crate::ask::Cli::Claude));
+                unsure = issue;
+                said
+            })
+        } else {
+            crate::harness_revisions::manage::record(&page.root, &manage, &ask, page.reason.text())
+        };
         #[cfg(not(unix))]
         let done: Result<String, String> = {
             let _ = (&ask, &manage);
@@ -255,6 +276,12 @@ impl App {
             Err(why) => {
                 page.note = Some((why, true));
                 page.focus = Some(SetupHit::Field(Field::Reason));
+                if let Some(issue) = unsure {
+                    let said = format!("{} {}", not_started(&issue, "."), issue.why);
+                    page.team_note = Some((said, true));
+                    page.lead_failed = true;
+                    page.lead_why = Some(issue);
+                }
                 return;
             }
         }
@@ -1773,11 +1800,7 @@ impl App {
                 self.ask_manage(Ask::Lead(to));
                 if let Some(page) = &mut self.setup_page {
                     let from = from.as_deref().map_or("The lead", setup::agent_name);
-                    page.reason = crate::field::TextBox::new(if page.lead_unsure() {
-                        format!("{from} may not have started")
-                    } else {
-                        format!("{from} didn't start")
-                    });
+                    page.reason = crate::field::TextBox::new(format!("{from} didn't start"));
                     page.start_after_move = true;
                 }
             }

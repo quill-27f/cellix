@@ -56,6 +56,10 @@ impl Opening {
     /// the person, one file under one name, holding nothing else. Anything else is left as it is,
     /// as by a link it's another file, which was emptied (codex-review).
     fn lock(root: &Path) -> io::Result<(std::fs::File, String)> {
+        Self::lock_within(root, OPENING_WAIT)
+    }
+
+    fn lock_within(root: &Path, wait: std::time::Duration) -> io::Result<(std::fs::File, String)> {
         use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
         let path = super::record_file(&super::Workspace::open(root)?, false)?;
         let path = path.with_extension("opening");
@@ -66,7 +70,7 @@ impl Opening {
             .mode(0o600)
             .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
         let mut file = cellix_components::private::open_or_make(&mut options, &path)?;
-        let until = std::time::Instant::now() + OPENING_WAIT;
+        let until = std::time::Instant::now() + wait;
         loop {
             match file.try_lock() {
                 Ok(()) => break,
@@ -137,6 +141,91 @@ impl Opening {
     }
 }
 
+/// The lead being moved to another agent to be started there. Held until that's recorded, so that
+/// no lead is opened in between; asked as the person presses, so it waits for nobody.
+pub(crate) struct Move {
+    _held: std::fs::File,
+    said: String,
+}
+
+const EARLIER_OPEN: &str = "an earlier revision has a live or unconfirmed native lead";
+
+impl Move {
+    pub(crate) fn begin(root: &Path) -> io::Result<Self> {
+        let (held, said) = Opening::lock_within(root, std::time::Duration::ZERO)?;
+        Ok(Self { _held: held, said })
+    }
+
+    /// Whether a start there wouldn't be refused, by the very record the move is written to: it
+    /// was refused with the lead moved already, which then led with nothing started.
+    pub(crate) fn may(&self, history: &History) -> io::Result<()> {
+        history.ensure_running()?;
+        if let Some(head) = history.head() {
+            startable(history, head)?;
+        }
+        let boot = boot_id();
+        for (revision, receipt) in &history.lead_starts {
+            if confirmed_ended(receipt, boot.as_deref()) {
+                continue;
+            }
+            match receipt.state {
+                // Cut short before anything was started, as `request` takes it.
+                State::Opening if self.said == receipt.token_hash => {}
+                State::Opening => return Err(invalid(describe(State::Opening, revision))),
+                State::Opened => return Err(invalid(EARLIER_OPEN)),
+                State::Requested | State::Checking | State::Blocked => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What a move that was refused with `why` says in the foot, and what's known of the lead by it
+/// where that's that it may be running: `cli` still leads.
+pub(crate) fn unmoved(why: &str, cli: Cli) -> (String, Option<crate::harness_setup::LeadIssue>) {
+    if why.starts_with("harness paused by") {
+        return (
+            "Not moved: the harness is paused. Resume it first.".into(),
+            None,
+        );
+    }
+    let issue = issue(why, cli);
+    if !issue.unsure {
+        return (format!("Not moved: {}.", why.trim_end_matches('.')), None);
+    }
+    let said = if why.contains(OPENING_NOW) {
+        "Not moved: a lead is being opened right now. Wait a moment, then try again."
+    } else {
+        "Not moved: the lead may be running. Look for its harness-lead tab in the Agents tab."
+    };
+    (said.into(), Some(issue))
+}
+
+/// Leaves the approved revision's lead at opening, with nothing to say how far that came.
+#[cfg(test)]
+pub(crate) fn leave_opening(root: &Path, cli: Cli) {
+    update(root, |record| {
+        let revision = record.head().unwrap().to_string();
+        record.schema_version = record.schema_version.max(8);
+        record.lead_starts.insert(
+            revision,
+            Receipt {
+                provider: cli,
+                token_hash: digest("another window's"),
+                state: State::Opening,
+                attempt: 1,
+                boot: boot_id(),
+                held: None,
+                host_directory: None,
+                pid: None,
+                issue: None,
+            },
+        );
+        Ok(true)
+    })
+    .unwrap();
+}
+
 fn digest(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
@@ -198,11 +287,22 @@ pub(crate) fn at_approval(why: &str, cli: Cli) -> crate::harness_setup::LeadIssu
 /// Whether what a start said leaves it open whether a lead runs: it's never said to have failed
 /// then.
 fn unsure(why: &str) -> bool {
-    [
+    let open = [
         OPENING_NOW,
         "Launch of harness-lead",
         "Opening the native lead is unconfirmed",
         "broker reply is unconfirmed",
+    ];
+    open.iter().any(|said| why.contains(said)) || earlier(why)
+}
+
+/// Whether what a start said is that a lead from an earlier one may still run.
+fn earlier(why: &str) -> bool {
+    [
+        "already open",
+        "termination is unconfirmed",
+        "Preflight for harness-lead",
+        EARLIER_OPEN,
     ]
     .iter()
     .any(|said| why.contains(said))
@@ -319,11 +419,7 @@ fn cause(
     if why.contains(OPENING_NOW) {
         return format!("A lead is being opened right now. Wait a moment, {again}");
     }
-    if why.contains("already open")
-        || why.contains("termination is unconfirmed")
-        || why.contains("Preflight for harness-lead")
-        || why.contains("live or unconfirmed native lead")
-    {
+    if earlier(why) {
         *help = Some(LeadHelp::Agents);
         return format!(
             "A lead from an earlier start may still be running. Find its harness-lead tab in \
@@ -562,9 +658,7 @@ pub fn request(root: &Path, revision: &str, cli: Cli, restart: bool) -> io::Resu
             return Err(invalid(describe(State::Opening, rev)));
         }
         if others.any(|(_, receipt)| receipt.state == State::Opened) {
-            return Err(invalid(
-                "an earlier revision has a live or unconfirmed native lead",
-            ));
+            return Err(invalid(EARLIER_OPEN));
         }
         record.schema_version = record.schema_version.max(8);
         record.lead_starts.insert(
@@ -904,6 +998,69 @@ mod tests {
                 assert_eq!(state(&root, &revision), State::Opening);
             }
         }
+    }
+
+    /// The lead is moved to be started elsewhere only where none is open, being opened or may be:
+    /// one cut short before anything was started stands in no way (claude-1).
+    #[test]
+    fn a_lead_is_moved_only_while_none_may_run() {
+        let (_dirs, root, revision, token) = left_at(State::Checking);
+        let asked = || Move::begin(&root)?.may(&History::read(&root)?);
+        let refused = |words: &str| {
+            let (said, issue) = unmoved(&asked().unwrap_err().to_string(), Cli::Claude);
+            assert!(said.contains(words), "{words}: {said}");
+            assert!(issue.unwrap().unsure, "{words}");
+        };
+        asked().unwrap();
+        let mut opening = begun(&root, &revision, &token);
+        refused("being opened right now");
+        opening.spawns().unwrap();
+        drop(opening);
+        refused("may be running");
+        std::fs::write(mark(&root), digest(&token)).unwrap();
+        asked().unwrap();
+        update(&root, |record| {
+            let receipt = record.lead_starts.get_mut(&revision).unwrap();
+            receipt.state = State::Opened;
+            // With no pid, its end can't be told.
+            receipt.held = Some("1-2".into());
+            receipt.host_directory = Some(crate::hold::folder_of(&root));
+            Ok(true)
+        })
+        .unwrap();
+        assert_eq!(state(&root, &revision), State::Opened);
+        refused("may be running");
+    }
+
+    /// A pause from another process once the move has begun is seen all the same, by the record
+    /// the move is written to: it changes neither the revision nor who leads (codex-review).
+    #[test]
+    fn a_pause_as_the_lead_is_moved_keeps_it_where_it_was() {
+        use super::super::{leadership, run_control};
+        let (_dirs, root, revision, _) = left_at(State::Blocked);
+        let to = |provider: &str, sequence| leadership::Request {
+            expected_sequence: sequence,
+            approved_revision: revision.clone(),
+            request_id: format!("to-{provider}"),
+            action: leadership::Action::Transfer {
+                provider: provider.into(),
+            },
+            reason: "The test's".into(),
+        };
+        leadership::record(&root, to("claude", 0)).unwrap();
+        let begun = Move::begin(&root).unwrap();
+        run_control::record(&root, "elsewhere", "Not now", None).unwrap();
+        let moved = leadership::record_if(&root, to("codex", 1), |h| begun.may(h));
+        let why = moved.unwrap_err().to_string();
+        assert_eq!(
+            unmoved(&why, Cli::Claude).0,
+            "Not moved: the harness is paused. Resume it first."
+        );
+        let history = History::read(&root).unwrap();
+        assert_eq!(
+            leadership::status(&history.coordination).lead,
+            Some("claude")
+        );
     }
 
     /// A mark that's another file by a link, or that holds what Cellix never wrote, is left as it

@@ -384,6 +384,17 @@ fn not_assigned(root: &Path, error: &std::io::Error) -> String {
 
 /// Records `ask` with `reason`, against what `manage` read. Says what was done.
 pub fn record(root: &Path, manage: &Manage, ask: &Ask, reason: &str) -> Result<String, String> {
+    record_if(root, manage, ask, reason, |_| Ok(()))
+}
+
+/// `record`, where `may` lets a change of who leads by the very record it's written to.
+pub(crate) fn record_if(
+    root: &Path,
+    manage: &Manage,
+    ask: &Ask,
+    reason: &str,
+    may: impl FnOnce(&History) -> std::io::Result<()>,
+) -> Result<String, String> {
     let reason = reason.trim();
     if reason.is_empty() {
         return Err("Say why first: it's kept with the change.".into());
@@ -394,7 +405,7 @@ pub fn record(root: &Path, manage: &Manage, ask: &Ask, reason: &str) -> Result<S
         cellix_review::todos::now()
     );
     let coordination = |action: Action| {
-        leadership::record(
+        leadership::record_if(
             root,
             Request {
                 expected_sequence: manage.sequence,
@@ -403,6 +414,7 @@ pub fn record(root: &Path, manage: &Manage, ask: &Ask, reason: &str) -> Result<S
                 action,
                 reason: reason.to_owned(),
             },
+            may,
         )
         .map(|_| ())
         .map_err(|e| e.to_string())
