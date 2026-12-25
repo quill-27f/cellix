@@ -24976,5 +24976,40 @@
     "title": "Answers one inside another that start-up read a part of are both dropped, and their late end is no press of Esc",
     "test": "an_end_behind_two_answers_a_wait_began_is_no_press",
     "passes": true
+  },
+  {
+    "id": "machine-page-folds",
+    "milestone": 17,
+    "title": "The Machine picture puts two or more pieces too narrow to name into one N more",
+    "test": "two_or_more_that_cannot_say_their_names_stand_as_one",
+    "passes": false
+  },
+  {
+    "id": "machine-page-widens",
+    "milestone": 17,
+    "title": "A piece that must say its name is never narrower than it",
+    "test": "a_narrow_one_is_widened_and_the_others_give_the_room",
+    "passes": false
+  },
+  {
+    "id": "machine-page-away-rows",
+    "milestone": 17,
+    "title": "A workspace elsewhere stands under its box where that's proven, else apart, and is in no sum",
+    "test": "a_workspace_elsewhere_stands_under_its_box_or_apart_and_is_in_no_sum",
+    "passes": false
+  },
+  {
+    "id": "machine-page-held-gone",
+    "milestone": 17,
+    "title": "A held row of a box, or of what's elsewhere or unplaced, is not said to have ended",
+    "test": "a_held_row_of_a_box_or_of_what_is_elsewhere_or_unplaced_is_not_said_to_have_ended",
+    "passes": false
+  },
+  {
+    "id": "machine-page-agent-pieces",
+    "milestone": 17,
+    "title": "An agent's piece is itself only with one job in its session",
+    "test": "an_agent_is_itself_only_with_one_job_in_its_session",
+    "passes": false
   }
 ]

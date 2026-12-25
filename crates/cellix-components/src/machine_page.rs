@@ -476,6 +476,23 @@ impl Page {
                 *line = now.clone();
                 continue;
             }
+            line.act = None;
+            // What's gone from these three isn't known to have ended: a tab may have been
+            // closed here or its link changed, sessions may have found their workspace, and a
+            // box's marks may not have been read just then.
+            let gone = match line.key {
+                Key::Away(_) => Some("not open here now"),
+                Key::Unplaced => Some("has changed"),
+                Key::Box(_) => Some("can’t be read now"),
+                _ => None,
+            };
+            if let Some(gone) = gone {
+                line.ended = false;
+                line.unsure = true;
+                line.note = gone.to_string();
+                line.why = None;
+                continue;
+            }
             // Gone from a reading that couldn't tell all, it isn't known to have ended.
             let unsure = (self.busy.as_ref()).is_some_and(|busy| {
                 let of = busy.workspaces.iter().find(|w| w.folder == line.folder);
@@ -483,7 +500,6 @@ impl Page {
             });
             // Nor is a session that becomes known proof that one of the unknown has ended.
             let unknown = matches!(line.key, Key::Unknown(..));
-            line.act = None;
             line.ended = !unsure && !unknown;
             line.unsure = !line.ended;
             if line.unsure {
@@ -1184,7 +1200,11 @@ fn parts(w: &Workspace, biggest: ProcId, whole: f64, by_cpu: bool, machine: &Mac
                 let note = format!("{} · {said}", held.name);
                 let hot = machine.short && !by_cpu;
                 push(&mut parts, job.words.clone(), note, v, hot);
-                let itself = format!("{} itself", held.name);
+                // What's left of the session holds its other jobs too.
+                let itself = match held.jobs.len() {
+                    1 => format!("{} itself", held.name),
+                    _ => format!("{} and its other jobs", held.name),
+                };
                 plain(&mut parts, itself, value(held.load) - v);
             }
             None => plain(&mut parts, held.name.clone(), value(held.load)),
@@ -1441,6 +1461,84 @@ mod tests {
         assert_eq!(maven.note, "in Vitrine");
         page.press(Key::Box(id));
         assert!(page.lines().iter().all(|line| line.name != "maven"));
+    }
+
+    #[test]
+    fn a_held_row_of_a_box_or_of_what_is_elsewhere_or_unplaced_is_not_said_to_have_ended() {
+        let id = ProcId { pid: 9, started: 1 };
+        let busy = Busy {
+            boxes: vec![LinuxBox {
+                id,
+                kind: BoxKind::Vitrine,
+                tie: None,
+                load: Load::default(),
+            }],
+            unplaced: Some(Unplaced {
+                sessions: 1,
+                ..Unplaced::default()
+            }),
+            ..Busy::default()
+        };
+        let atlas = Away {
+            key: "atlas".to_string(),
+            name: "atlas".to_string(),
+            machine: "lab".to_string(),
+            within: None,
+            why: crate::machine::Untold::NotRead,
+        };
+        let mut page = Page::default();
+        page.take(busy, false, Instant::now());
+        page.open_elsewhere(vec![atlas], false);
+        page.picked = Some(Key::Box(id));
+        page.open_elsewhere(Vec::new(), true);
+        page.take(Busy::default(), true, Instant::now());
+        for (key, note) in [
+            (Key::Box(id), "can’t be read now"),
+            (Key::Unplaced, "has changed"),
+            (Key::Away("atlas".to_string()), "not open here now"),
+        ] {
+            let line = page.lines().iter().find(|line| line.key == key);
+            let line = line.expect("held");
+            assert!(!line.ended && line.unsure, "{note}");
+            assert_eq!(line.note, note);
+            assert!(line.act.is_none() && line.why.is_none(), "{note}");
+        }
+    }
+
+    #[test]
+    fn an_agent_is_itself_only_with_one_job_in_its_session() {
+        let job = |pid| Job {
+            id: ProcId { pid, started: 1 },
+            words: "test".to_string(),
+            since: Duration::ZERO,
+            load: Load {
+                memory: Some(100),
+                ..Load::default()
+            },
+            stops: false,
+            stop: None,
+        };
+        for (jobs, name) in [
+            (vec![job(1)], "Claude 1 itself"),
+            (vec![job(1), job(2)], "Claude 1 and its other jobs"),
+        ] {
+            let w = Workspace {
+                sessions: vec![Held {
+                    socket: PathBuf::new(),
+                    name: "Claude 1".to_string(),
+                    kind: "claude".to_string(),
+                    load: Load {
+                        memory: Some(1000),
+                        ..Load::default()
+                    },
+                    jobs,
+                }],
+                ..Workspace::default()
+            };
+            let parts = parts(&w, job(1).id, 1000.0, false, &Machine::default());
+            let names: Vec<&str> = parts.iter().map(|part| part.name.as_str()).collect();
+            assert_eq!(names, [name, "test"]);
+        }
     }
 
     #[test]
