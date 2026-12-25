@@ -761,7 +761,7 @@ impl Page {
             (!away.within.is_some_and(here)).then(|| away_line(away, 0, format!("on {machine}")))
         }));
         for line in &mut rows {
-            line.room = line.why.clone();
+            line.room = line.why.clone().map(|why| (why, line.name.clone()));
         }
         rows
     }
@@ -913,9 +913,9 @@ pub struct Line {
     pub why: Option<String>,
     /// The box it stands under.
     pub under: Option<ProcId>,
-    /// The reason a terminal made room for: `why` as it was when the row was listed. Held rows
-    /// keep it, so none under them moves as a reason comes and goes.
-    pub room: Option<String>,
+    /// What a terminal made room for: `why` and `name` as they were when the row was listed.
+    /// Held rows keep it, so none under them moves as a reason comes and goes.
+    pub room: Option<(String, String)>,
 }
 
 /// A row with nothing said of it but its name.

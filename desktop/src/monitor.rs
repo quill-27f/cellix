@@ -172,8 +172,8 @@ fn collect(mut child: Child, grace: Duration) {
 }
 
 /// What a scene's picture of the page waits for.
-#[cfg(all(feature = "visual", unix))]
-#[derive(Default, PartialEq)]
+#[cfg(all(any(test, feature = "visual"), unix))]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub(super) enum Awaits {
     #[default]
     Nothing,
@@ -200,7 +200,7 @@ pub(super) struct Monitor {
     #[cfg(all(feature = "visual", unix))]
     frames: u32,
     /// A scene's: what its picture waits for beside the reader's first line.
-    #[cfg(all(feature = "visual", unix))]
+    #[cfg(all(any(test, feature = "visual"), unix))]
     pub(super) awaits: Awaits,
     /// A scene's: the page is scrolled to its end.
     #[cfg(all(feature = "visual", unix))]
@@ -275,10 +275,22 @@ impl Monitor {
 
     /// Shows why, and none of the numbers read before: they'd pass for new ones.
     fn fail(&mut self, why: String) {
-        *self = Self {
+        let mut failed = Self {
             failed: Some(why),
             ..Self::default()
         };
+        // A scene still waits for what it pictures: the error page isn't it.
+        #[cfg(all(any(test, feature = "visual"), unix))]
+        {
+            failed.awaits = self.awaits;
+        }
+        *self = failed;
+    }
+
+    /// Whether a scene's picture can't come any more: it shows what a reading says.
+    #[cfg(all(any(test, feature = "visual"), unix))]
+    fn lost(&self) -> bool {
+        self.failed.is_some() && self.awaits != Awaits::Nothing
     }
 }
 
@@ -397,6 +409,13 @@ impl Desktop {
                 .reader
                 .as_ref()
                 .is_some_and(|reader| reader.said);
+            if self.monitor.lost() {
+                eprintln!(
+                    "no picture: {}",
+                    self.monitor.failed.as_deref().unwrap_or("")
+                );
+                std::process::exit(1);
+            }
             if read || self.monitor.failed.is_some() {
                 self.monitor.frames += 1;
                 let come = match self.monitor.awaits {
@@ -1373,6 +1392,23 @@ mod tests {
         monitor.readings.open_elsewhere(vec![away("kite")], true);
         monitor.readings.take(leads("Ada"), true, Instant::now());
         assert_eq!(y(&mut monitor), before);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn desktop_keeps_what_a_scene_waits_for_when_the_reading_fails() {
+        for awaits in [Awaits::InItsBox, Awaits::Sign] {
+            let mut monitor = Monitor {
+                awaits,
+                ..Monitor::default()
+            };
+            assert!(!monitor.lost());
+            monitor.fail("The reading ended.".into());
+            assert!(monitor.awaits == awaits && monitor.lost());
+        }
+        let mut plain = Monitor::default();
+        plain.fail("The reading ended.".into());
+        assert!(!plain.lost());
     }
 
     #[test]

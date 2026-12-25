@@ -1106,6 +1106,37 @@ fn a_stale_press_on_a_reason_picks_no_other_job() {
     assert_eq!(picked(&spaces), Some(second), "{}", screen(&spaces).text());
 }
 
+/// Beside its job a reason stands whole or not at all.
+#[test]
+fn a_reason_is_never_cut_beside_a_long_name_or_as_it_comes_while_held() {
+    let with = |words: &str, why: Option<Why>| {
+        let mut busy = short();
+        let job = &mut busy.workspaces[1].sessions[0].jobs[0];
+        job.words = words.to_string();
+        if let Some(why) = why {
+            job.stop = Some(Stop::Not(why));
+            job.stops = false;
+        }
+        busy
+    };
+    let (_dir, mut spaces) = window(130);
+    let why = Why::Interpreter("python".to_string());
+    spaces.machine_read(with("python build_dependencies.py", Some(why)));
+    let y = row(&spaces, "python build_dependencies.py");
+    mouse(&mut spaces, MouseKind::Move, (10, y));
+    let text = screen(&spaces).text();
+    assert!(text.contains("from its agent’s tab"), "{text}");
+
+    // A reason that comes while the row is held, with no room made for it.
+    let (_dir, mut spaces) = window(72);
+    spaces.machine_read(with("cargo test", None));
+    let y = row(&spaces, "cargo test");
+    mouse(&mut spaces, MouseKind::Move, (10, y));
+    spaces.machine_read(with("cargo test", Some(Why::Tests)));
+    let text = screen(&spaces).text();
+    assert!(!text.contains("· Can"), "{text}");
+}
+
 #[test]
 fn stop_takes_no_key_or_press_before_its_question_has_been_seen() {
     let (_dir, mut spaces) = window(170);
