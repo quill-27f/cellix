@@ -4553,9 +4553,21 @@ fn a_colour_asked_as_cellix_leaves_isnt_left_to_the_shell() {
     assert!(trace.contains(&format!("{WAITS}0 ms")), "{trace}");
     assert_eq!(rest, "", "{trace}");
     // A cell's size that comes late answers another question, and ends no wait for this one.
-    let late: &[(&str, &[u8])] = &[(WAITS, b"\x1b[6;40;19t"), ("window read CellSize", answer)];
+    // The answer comes 80 ms behind it: a Cellix that went by the size has gone by then.
+    let late: &[(&str, &[u8])] = &[
+        (WAITS, b"\x1b[6;40;19t"),
+        ("window read CellSize", b""),
+        ("", b""),
+        ("", answer),
+    ];
     let (rest, trace) = left(true, ("20", "0"), late);
     assert_eq!(rest, "", "{trace}");
+    let (_, behind) = trace.split_once("window read CellSize").unwrap();
+    let (waiting, _) = behind.split_once("window has waited").expect(&trace);
+    assert!(
+        waiting.contains("window read key"),
+        "went by the size:\n{trace}"
+    );
     // And one that never ends, a letter at a time, keeps Cellix no longer than the question does:
     // 2 s, of the 4.8 these take.
     let mut paced: Vec<(&str, &[u8])> = vec![(WAITS, b"\x1b]11;")];
@@ -15015,9 +15027,34 @@ fn long_file_set(answer: Option<&str>, settings: &str) -> (PixelWindow, [tempfil
     long_file_waiting(answer, settings, "1")
 }
 
-/// The same, where the terminal's answers have so many times as long to come.
+/// The same, where the terminal's answers have so many times as long to come. As it starts, Cellix
+/// waits its 250 ms for the terminal to say that the mouse can be told in pixels. Heard later, it's
+/// told in cells for that window's life, and none of these tests is of that: it's started again.
 #[cfg(unix)]
 fn long_file_waiting(
+    answer: Option<&str>,
+    settings: &str,
+    times: &str,
+) -> (PixelWindow, [tempfile::TempDir; 3]) {
+    let whole = answer.is_none_or(|answer| answer.contains("\x1b[6;"));
+    for _ in 0..10 {
+        let (mut window, folders) = start_long_file(answer, settings, times);
+        let pixels = {
+            let all = window.screen.all.lock().unwrap();
+            all.windows(8).any(|said| said == b"\x1b[?1016h")
+        };
+        if pixels || !whole {
+            return (window, folders);
+        }
+        window.screen.close();
+        let _ = window.screen.wait_end();
+    }
+    panic!("SET-UP: Cellix never heard in time that the mouse can be told in pixels");
+}
+
+/// Starts one, once.
+#[cfg(unix)]
+fn start_long_file(
     answer: Option<&str>,
     settings: &str,
     times: &str,
