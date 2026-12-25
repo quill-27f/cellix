@@ -228,6 +228,8 @@ const EXPIRED: u8 = 2;
 const DONE: u8 = 3;
 /// Some were asked, and none is being asked right now: a look goes on, which can hang.
 const BETWEEN: u8 = 4;
+/// The first signal failed, so nothing went and nothing will.
+const FAILED: u8 = 5;
 
 /// The person's yes to one stop. The thread that sends and the window that waits both have it,
 /// and only one of them can take it out of waiting. The sender has it to itself for each signal and
@@ -303,9 +305,20 @@ impl Order {
 
     /// Its sender is through with it, whatever came of it: no signal goes by it after this.
     pub fn finish(&self) {
-        if !self.expire() {
-            self.state.store(DONE, Ordering::SeqCst);
-        }
+        self.leaves(EXPIRED);
+        // That the first one failed stands: it's all that says nothing went.
+        self.moves(SENDS, DONE);
+        self.moves(BETWEEN, DONE);
+    }
+
+    /// The first signal, which it was taken for, wasn't sent: it's over.
+    fn fail(&self) {
+        self.moves(SENDS, FAILED);
+    }
+
+    /// Whether its first signal is known to have failed.
+    pub fn failed(&self) -> bool {
+        self.state.load(Ordering::SeqCst) == FAILED
     }
 
     /// Whether a signal may still go by it.
@@ -442,7 +455,7 @@ pub(super) fn send<P: Processes>(
     }
     if !procs.ask(hold, top.id) {
         // Nothing more is sent, and the look for why can hang.
-        order.finish();
+        order.fail();
         return Err(match procs.look(top.id) {
             Looked::Gone => Nothing::Ended,
             _ => Nothing::Refused,

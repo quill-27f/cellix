@@ -143,9 +143,10 @@ impl Stopping {
                     });
                 }
                 Err(TryRecvError::Empty) => break,
-                // It's gone. Only an order that can still be taken back was surely not sent.
+                // It's gone. Only an order that can still be taken back, or whose first signal
+                // failed, was surely not sent.
                 Err(TryRecvError::Disconnected) => {
-                    let back = self.sent.is_none() && self.order.expire();
+                    let back = self.sent.is_none() && (self.order.expire() || self.order.failed());
                     return Some(if back {
                         Came::Nothing(Nothing::Refused)
                     } else {
@@ -159,7 +160,14 @@ impl Stopping {
             return Some(Came::Nothing(Nothing::Late));
         }
         let waited = now.steady.saturating_duration_since(self.given.steady);
-        (waited >= SILENT).then_some(Came::Unsure)
+        (waited >= SILENT).then(|| {
+            if self.order.failed() {
+                // The look for why hangs, and nothing went all the same.
+                Came::Nothing(Nothing::Refused)
+            } else {
+                Came::Unsure
+            }
+        })
     }
 }
 

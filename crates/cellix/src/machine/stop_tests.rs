@@ -838,3 +838,59 @@ fn an_order_is_held_across_each_signal() {
     let went = send(&holds, &order, &plan, &mut || Ok(plan.clone())).unwrap();
     assert_eq!((went.asked.len(), holds.2.get()), (3, 3));
 }
+
+/// Where the first signal failed, a look for why that hangs, or ends as a panic does, is never
+/// told as a job that may have been asked (codex-review on ac845cc92).
+#[test]
+fn a_failed_signal_is_told_as_nothing_sent_whatever_the_look_for_why_does() {
+    use super::stopping::{Came, One};
+    use std::sync::mpsc::channel;
+    for panics in [false, true] {
+        let given = Moment::now();
+        let later = |by| {
+            let by = Duration::from_secs(by);
+            Moment {
+                steady: given.steady + by,
+                wall: given.wall + by,
+            }
+        };
+        let (tell, hangs) = channel();
+        let (go, wait) = channel::<()>();
+        let send = move |order: &Order| {
+            let (all, plan) = job();
+            let mut stand = Stand::of(&all);
+            stand.now.set(given);
+            stand.refuse.insert(id(20));
+            let hang = |_: &Stand| {
+                tell.send(()).unwrap();
+                let _ = wait.recv();
+                if panics {
+                    // With nothing printed.
+                    std::panic::resume_unwind(Box::new(()));
+                }
+            };
+            let at = At::the(&stand, (20, 4), &hang);
+            super::stop::send(&at, order, &plan, &mut || Ok(plan.clone()))
+        };
+        let one = One::default();
+        let mut stopping = one.begin(given, send, |_| After::default()).ok().unwrap();
+        hangs.recv().unwrap();
+        let refused = Some(Came::Nothing(Nothing::Refused));
+        if panics {
+            go.send(()).unwrap();
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            let came = loop {
+                let came = stopping.poll(given);
+                if came.is_some() || std::time::Instant::now() > deadline {
+                    break came;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            };
+            assert_eq!(came, refused);
+        } else {
+            assert_eq!(stopping.poll(later(19)), None);
+            assert_eq!(stopping.poll(later(20)), refused);
+            go.send(()).unwrap();
+        }
+    }
+}
