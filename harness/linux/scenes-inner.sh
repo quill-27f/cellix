@@ -42,6 +42,8 @@ for asked in "$@"; do
     machine=""
     case "$scene" in
         monitor-over) machine=CELLIX_SCENE_MACHINE=over ;;
+        # More workspaces than the window holds, for its end.
+        monitor-end) machine=CELLIX_SCENE_MACHINE=many ;;
         monitor*) machine=CELLIX_SCENE_MACHINE=short ;;
     esac
     # The Machine page's CLI is looked for beside Desktop, which is built apart, then on the PATH.

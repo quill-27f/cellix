@@ -422,7 +422,6 @@ impl Space {
         }
     }
 
-    /// What waits in this workspace.
     /// `key` of one of `inbox_items` as its row carries it: a remote's already does.
     pub fn listed_key(&self, key: &str) -> String {
         match self {
@@ -431,6 +430,16 @@ impl Space {
         }
     }
 
+    /// Where one of `inbox_items` goes, as its row says it: worked out here, where its tab may
+    /// have closed since (`App::listed_target`); a remote's server has already.
+    pub fn listed_target(&self, item: &Waiting) -> crate::inbox::Target {
+        match self {
+            Self::Local(app) => app.listed_target(item),
+            Self::Remote(_) => item.target.clone(),
+        }
+    }
+
+    /// What waits in this workspace.
     pub fn inbox_items(&self) -> &[Waiting] {
         match self {
             Self::Local(app) => &app.inbox.items,
@@ -495,18 +504,14 @@ impl Space {
                     return 0;
                 }
                 let was = |item: &Waiting| {
-                    !item.kind.needs_you()
+                    item.clears()
                         && (shown.iter()).any(|(key, occurrence)| {
                             *key == item.key && *occurrence == item.occurrence
                         })
                 };
                 remote.inbox.retain(|item| !was(item));
                 remote.command(WireCommand::ClearShown(shown.to_vec()));
-                remote
-                    .inbox
-                    .iter()
-                    .filter(|item| !item.kind.needs_you())
-                    .count()
+                remote.inbox.iter().filter(|item| item.clears()).count()
             }
         }
     }
@@ -3558,9 +3563,27 @@ fn listed_out(row: &Listed, at: Instant, minor: u16) -> wire::InboxItem {
 
 #[cfg(test)]
 mod tests {
-    /// Asked for a tab it doesn't know, a window does nothing: it keeps the page it has.
+    /// Asked for the Machine tab, a window from before it reads a tab it doesn't know, and
+    /// does nothing: it keeps the page it has.
     #[test]
     fn a_tab_this_window_does_not_know_leaves_its_page_as_it_is() {
+        /// The tabs as a window had them before 1.47.
+        #[derive(Debug, PartialEq, serde::Deserialize)]
+        enum OlderTab {
+            Workspaces,
+            Projects,
+            Notifications,
+            #[serde(other)]
+            Unknown,
+        }
+        #[derive(serde::Deserialize)]
+        enum OlderAsk {
+            Above(OlderTab),
+        }
+        let ask = cellix_wire::WorkspaceAsk::Above(cellix_wire::AboveTab::Machine);
+        let bytes = cellix_wire::encode(&ask).unwrap();
+        let OlderAsk::Above(tab) = cellix_wire::decode(&bytes).unwrap();
+        assert_eq!(tab, OlderTab::Unknown);
         let ask = cellix_wire::WorkspaceAsk::Above(cellix_wire::AboveTab::Unknown);
         assert!(super::request_in(ask).is_none());
     }

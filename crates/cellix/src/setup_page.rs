@@ -515,6 +515,11 @@ pub struct Page {
 }
 
 impl Page {
+    /// Whether the lead's last start left it open whether it runs.
+    pub(crate) fn lead_unsure(&self) -> bool {
+        self.lead_failed && self.lead_why.as_ref().is_some_and(|issue| issue.unsure)
+    }
+
     /// A page for `root`, on the questions, or for an existing project on its first screen.
     pub fn new(root: &Path, adopt: bool) -> Self {
         let (seen, kinds, deliverable) = Seen::read(root);
@@ -2037,10 +2042,12 @@ fn note(pen: &mut Pen, page: &Page, (x, r): (u16, u16), right: u16) -> u16 {
     if rows > 0 {
         rows += 1;
     }
-    let fg = if *problem {
-        pen.theme.error
-    } else {
-        pen.theme.git_added
+    // A lead that may be running is no failure: as in Manage harness.
+    let unsure = (page.lead_why.as_ref()).is_some_and(|i| i.unsure && note.ends_with(&i.why));
+    let fg = match problem {
+        true if unsure => guess_colour(pen.theme),
+        true => pen.theme.error,
+        false => pen.theme.git_added,
     };
     rows + pen.para((x, r + rows), note, (fg, NOTE), right)
 }
@@ -2834,6 +2841,8 @@ fn run_state(pen: &Pen, page: &Page, m: &Manage) -> RunState {
         ("Paused", "Paused by you".to_string(), held)
     } else if !lead_open && page.lead_start.is_some() {
         ("Starting", "Starting the lead…".to_string(), quiet)
+    } else if !lead_open && page.lead_unsure() {
+        ("Lead unclear", "The lead may be running".to_string(), held)
     } else if !lead_open && page.lead_failed {
         (
             "Lead failed",
@@ -2865,6 +2874,7 @@ fn run_state(pen: &Pen, page: &Page, m: &Manage) -> RunState {
         "Paused" => ("paused", held),
         "Starting" => ("starting…", quiet),
         "Lead failed" => ("failed to start", pen.theme.error),
+        "Lead unclear" => ("may be running", held),
         "Not started" => ("not started", quiet),
         // Work out through another tab says nothing of the lead's own: not started.
         _ if !lead_open => ("not started", quiet),
@@ -3042,8 +3052,10 @@ fn now_card(
                 .unwrap_or_else(|| "Starting the lead…".into()),
         )
     } else if state.retry {
+        // Not while the lead may be running: that start is refused.
         let other = (page.team_agents.iter())
             .find(|id| Some(**id) != m.lead.as_deref())
+            .filter(|_| !page.lead_unsure())
             .filter(|id| {
                 !m.agents
                     .iter()
@@ -3331,6 +3343,7 @@ fn team_rows(
         } else if role.lead {
             match state.tag {
                 "Lead failed" => (Some(("failed", pen.theme.error)), None),
+                "Lead unclear" => (Some(("may be running", state.lead_fg)), None),
                 "Starting" => (Some(("starting…", quiet)), None),
                 _ => (Some(("not started", quiet)), None),
             }

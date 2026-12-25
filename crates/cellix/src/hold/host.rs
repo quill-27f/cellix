@@ -7,13 +7,13 @@ use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 
-use super::{Job, Stopped};
+use super::{Asked, Job, Stopped};
 use crate::clock::Clock;
 use crate::outbox::Outbox;
 use crate::prof::PtyTrace;
@@ -53,6 +53,9 @@ const SIZE: u8 = b's';
 /// socket replaced or linked at a host's path never gets its input or the word to stop (noend
 /// final review, 2 and 3). A Cellix from before ignores it.
 const IDENT: u8 = b'n';
+/// From the host: that it takes its own quit's mark away once its program has ended
+/// (`settle_own`). One from before doesn't say so, and a server waits to hear of its end.
+const SETTLES: u8 = b'e';
 /// How long a connection waits to be made and for its host to say who it is.
 const IDENT_WAIT: Duration = Duration::from_secs(5);
 /// The longest token a host says.
@@ -72,12 +75,16 @@ const ALTERNATE: [u16; 3] = [47, 1047, 1049];
 /// The longest unfinished private mode sequence carried from one output to the next.
 const LONGEST_MODES: usize = 64;
 
-fn send_frame(stream: &mut impl Write, kind: u8, payload: &[u8]) -> io::Result<()> {
+fn frame(kind: u8, payload: &[u8]) -> Vec<u8> {
     let mut frame = Vec::with_capacity(payload.len() + 5);
     frame.push(kind);
     frame.extend((payload.len() as u32).to_be_bytes());
     frame.extend(payload);
-    stream.write_all(&frame)
+    frame
+}
+
+fn send_frame(stream: &mut impl Write, kind: u8, payload: &[u8]) -> io::Result<()> {
+    stream.write_all(&frame(kind, payload))
 }
 
 /// The token a host says first, of `length` bytes, all of it by `deadline`: refused if what
@@ -115,7 +122,7 @@ fn read_by(
                 "what answered didn't say who it is in time",
             ));
         }
-        stream.set_read_timeout(Some(left))?;
+        cellix_agent::route::wait_at_most(stream, Some(left))?;
         match stream.read(buffer) {
             Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
             Ok(read) => buffer = &mut buffer[read..],
@@ -172,7 +179,7 @@ pub fn held_program(socket: &Path) -> Option<(Job, u32)> {
 /// The token the notes beside `socket` name: none only where they have no token at all, as
 /// notes from before tokens have none. A token that's there but isn't one, `null` among them,
 /// is refused, never taken for none.
-fn token_of(socket: &Path) -> io::Result<Option<String>> {
+pub(super) fn token_of(socket: &Path) -> io::Result<Option<String>> {
     let bytes = read_plain(&socket.with_extension("json"), NOTES_MOST)?;
     token_in(&bytes, socket)
 }
@@ -583,7 +590,7 @@ const NAMES_TRIED: usize = 64;
 /// none made in its place can be taken for it while it's open.
 struct Reservation {
     socket: PathBuf,
-    lock: std::fs::File,
+    lock: Locked,
     /// The token its host says on every connection.
     id: String,
 }
@@ -710,10 +717,11 @@ fn reserve(
         };
         let used = ["sock", "json"]
             .iter()
-            .any(|extension| something_at(&socket.with_extension(extension)));
+            .any(|extension| something_at(&socket.with_extension(extension)))
+            || kept_at(&folder.join(super::STOPPED), &name);
         let reservation = Reservation {
             socket,
-            lock,
+            lock: Locked(lock),
             id: id.to_string(),
         };
         if used {
@@ -729,6 +737,23 @@ fn reserve(
         io::ErrorKind::AddrInUse,
         format!("no name was free in {}", folder.display()),
     ))
+}
+
+/// Whether anything of a stopped record is in `aside` under `name`, or can't be told: its notes,
+/// or only a mark or a side file that a quit or a clean-up cut short left. An agent given that
+/// name couldn't be kept by a later quit, which then left it running (codex-review on #360, 2).
+fn kept_at(aside: &Path, name: &str) -> bool {
+    let mut entries = match std::fs::read_dir(aside) {
+        Ok(entries) => entries,
+        Err(e) => return e.kind() != io::ErrorKind::NotFound,
+    };
+    entries.any(|entry| {
+        entry.map_or(true, |entry| {
+            let file = entry.file_name();
+            let rest = file.as_encoded_bytes().strip_prefix(name.as_bytes());
+            rest.is_some_and(|rest| rest.starts_with(b"."))
+        })
+    })
 }
 
 /// Makes the lock at `path`, which must not be there yet: a name's, taken.
@@ -897,9 +922,29 @@ fn bound_by(lock: &std::fs::File) -> Option<(u64, u64)> {
     Some((dev.parse().ok()?, ino.parse().ok()?))
 }
 
+/// A lock's file, unlocked as it's let go of: closed alone, it stays locked while a process being
+/// started here has it open still, and the next look takes an ended host for a living one. A host
+/// that's killed can't say so; the system lets go of its lock.
+#[derive(Debug)]
+pub(crate) struct Locked(pub(crate) std::fs::File);
+
+impl std::ops::Deref for Locked {
+    type Target = std::fs::File;
+
+    fn deref(&self) -> &std::fs::File {
+        &self.0
+    }
+}
+
+impl Drop for Locked {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// `file`, once it holds the exclusive lock on itself and is still the file at `path`: one
 /// taken away and made again meanwhile is another's.
-fn locked(file: std::fs::File, path: &Path) -> Option<std::fs::File> {
+fn locked(file: std::fs::File, path: &Path) -> Option<Locked> {
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::MetadataExt;
     // SAFETY: a lock on a descriptor this function owns; it goes with the descriptor.
@@ -907,12 +952,13 @@ fn locked(file: std::fs::File, path: &Path) -> Option<std::fs::File> {
         return None;
     }
     let own = file.metadata().ok().map(|m| (m.dev(), m.ino()));
+    let file = Locked(file);
     (own.is_some() && file_of(path) == own).then_some(file)
 }
 
 /// Takes `socket`'s name for this host, for as long as it runs: nothing else here touches the
 /// files of a name whose lock is held. Closed on exec, so the program never holds it.
-fn take_name(socket: &Path) -> io::Result<std::fs::File> {
+fn take_name(socket: &Path) -> io::Result<Locked> {
     use std::os::unix::fs::OpenOptionsExt;
     let path = socket.with_extension(LOCK);
     let file = std::fs::OpenOptions::new()
@@ -938,7 +984,7 @@ fn take_name(socket: &Path) -> io::Result<std::fs::File> {
 }
 
 /// This host's lock on its name, held until it exits.
-static NAME: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
+static NAME: std::sync::OnceLock<Locked> = std::sync::OnceLock::new();
 
 /// The files a host keeps beside its socket, by extension.
 const BESIDE: [&str; 8] = [
@@ -1054,6 +1100,387 @@ pub fn keep_to_resume(socket: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// A new file beside `path` that says `words`, to be put in its place whole: under a name of its
+/// own each time. One fixed name could be another's file, or, after a crash, a second name of the
+/// mark itself, which the next words were then written into (codex-review on #360, 3).
+fn scratch(path: &Path, words: &[u8]) -> io::Result<PathBuf> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let making = path.with_extension(format!("{}.making", cellix_agent::new_token()?));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&making)?;
+    file.write_all(words).inspect_err(|_| {
+        let _ = std::fs::remove_file(&making);
+    })?;
+    Ok(making)
+}
+
+/// Makes the file `path`, saying `words`, whole or not at all, and never over one that's there.
+fn place_new(path: &Path, words: &[u8]) -> io::Result<()> {
+    let making = scratch(path, words)?;
+    let made = std::fs::hard_link(&making, path);
+    let _ = std::fs::remove_file(&making);
+    made
+}
+
+/// `keep_to_resume`, for Stop and Quit, before the host that said `id` is told to stop: the
+/// record is marked first as what may still run here (`UNSURE`), by the name of its `launch`,
+/// and the mark is read back, `wrote` having been called between. Unmarked, one the word to stop
+/// didn't reach was offered to resume beside the agent that ran on (#360). The host takes the
+/// mark away as its program ends (`settle_own`).
+///
+/// Only its own notes are kept, by their token, and nothing that's aside at that name already is
+/// written over but by the same launch: a stale connection kept another host's notes as its own,
+/// and a name given out again took an earlier record with it (codex-review on #360, 2). Its own
+/// earlier record, as of an agent joined again, stays as it is, with a newer word of what
+/// resumes it.
+fn keep_to_quit(
+    socket: &Path,
+    id: Option<&str>,
+    launch: &str,
+    wrote: impl FnOnce(&Path),
+) -> Result<(), String> {
+    let (Some(folder), Some(name)) = (socket.parent(), socket.file_name()) else {
+        return Err(format!("couldn't find the folder of {}", socket.display()));
+    };
+    let aside = folder.join(super::STOPPED);
+    if !own_store(folder) || ensure_private(&aside).is_err() {
+        return Err(format!("couldn't write in {}", aside.display()));
+    }
+    let notes = socket.with_extension("json");
+    match token_of(socket) {
+        Err(_) => return Err(format!("couldn't read {}", notes.display())),
+        Ok(live) if live.as_deref() != id => {
+            return Err(format!(
+                "found another session's notes in {}",
+                notes.display()
+            ));
+        }
+        Ok(_) => {}
+    }
+    let kept = aside.join(name);
+    let anothers = || {
+        format!(
+            "couldn't write in {}: what's there at its name isn't known to be its own",
+            aside.display()
+        )
+    };
+    let earlier = something_at(&kept.with_extension("json"));
+    let own = if earlier {
+        id.is_some() && token_of(&kept).is_ok_and(|token| token.as_deref() == id)
+    } else {
+        !(BESIDE.iter().chain([&super::CLAIMED]))
+            .any(|extension| something_at(&kept.with_extension(extension)))
+    };
+    let mark = kept.with_extension(super::UNSURE);
+    let ours = Asked::Quit(launch.to_string());
+    let said = Asked::at(&mark);
+    let markable = match &said {
+        None => true,
+        // Its own, joined again since: only that move's end, seen, settles it.
+        Some(Asked::Move) => earlier,
+        Some(said) => *said == ours,
+    };
+    if !own || !markable {
+        return Err(anothers());
+    }
+    if said.is_none() {
+        if place_new(&mark, format!("quit {launch}").as_bytes()).is_err() {
+            return Err(format!("couldn't mark its record in {}", aside.display()));
+        }
+        wrote(&mark);
+        // Gone meanwhile proves no end by itself, so its notes stay where they are.
+        if Asked::at(&mark) != Some(ours) {
+            quit_ended(socket, launch);
+            return Err(format!(
+                "couldn't read back the mark on its record in {}",
+                aside.display()
+            ));
+        }
+    }
+    let kept = if earlier {
+        freshen(socket, &kept).map_err(|_| format!("couldn't write in {}", aside.display()))
+    } else {
+        keep_to_resume(socket)
+    };
+    if kept.is_err() && said.is_none() {
+        quit_ended(socket, launch);
+    }
+    kept
+}
+
+/// Gives the record `kept` aside of the agent at `socket` the word beside that socket of what
+/// resumes it now, whole or not at all, and says a quit stopped it.
+fn freshen(socket: &Path, kept: &Path) -> io::Result<()> {
+    match read_plain(&socket.with_extension("agent"), NOTES_MOST) {
+        Ok(word) => {
+            let making = scratch(kept, &word)?;
+            std::fs::rename(&making, kept.with_extension("agent")).inspect_err(|_| {
+                let _ = std::fs::remove_file(&making);
+            })?;
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    write_plain(&kept.with_extension(super::QUIT), b"")
+}
+
+/// Takes away the mark a quit of `launch` left, whose program is proven to have ended: only one
+/// read to be that, never another launch's at that name, a move's, or one that can't be read; nor
+/// one beside another launch's record, whose own end this doesn't prove.
+fn quit_ended(socket: &Path, launch: &str) {
+    if let Ok(kept) = kept_aside(socket) {
+        let mark = kept.with_extension(super::UNSURE);
+        if Asked::at(&mark) == Some(Asked::Quit(launch.to_string())) && no_others(&kept, launch) {
+            let _ = std::fs::remove_file(mark);
+        }
+    }
+}
+
+/// Whether the record `kept` aside is the one of `launch`, or none is there yet.
+fn no_others(kept: &Path, launch: &str) -> bool {
+    match token_of(kept) {
+        Ok(Some(id)) => id == launch,
+        // One from before tokens, which the mark's name for its connection alone tells.
+        Ok(None) => launch.starts_with('-'),
+        Err(e) => e.kind() == io::ErrorKind::NotFound,
+    }
+}
+
+/// How the record of an agent a quit told to stop stands.
+#[derive(Clone, Copy, PartialEq)]
+enum Standing {
+    /// Marked by that quit as what may still run.
+    Asked,
+    /// Its mark is gone and it's there: only its own end, proven, does that.
+    Settled,
+    /// It was closed or resumed.
+    Gone,
+    /// It can't be told now, or its mark and its notes disagree: nobody is told to stop.
+    Unclear,
+}
+
+/// How the record of `launch` beside `socket` stands: its mark and its notes must both name it.
+fn standing(socket: &Path, launch: &str) -> Standing {
+    let Ok(kept) = kept_aside(socket) else {
+        return Standing::Unclear;
+    };
+    // The mark first: a record that's forgotten loses its notes before its mark.
+    let asked = Asked::at(&kept.with_extension(super::UNSURE));
+    let own = match token_of(&kept) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            // Taken for a moment, to be looked at again.
+            return match something_at(&kept.with_extension(super::CLAIMED)) {
+                true => Standing::Unclear,
+                false => Standing::Gone,
+            };
+        }
+        token => token.is_ok_and(|id| id.as_deref() == Some(launch)),
+    };
+    match asked {
+        None if own => Standing::Settled,
+        Some(Asked::Quit(said)) if own && said == launch => Standing::Asked,
+        _ => Standing::Unclear,
+    }
+}
+
+/// What has come of telling an agent to stop again (`stop_again`).
+#[derive(Default)]
+pub(crate) struct Again {
+    /// When it was first due to be told again.
+    asked: std::sync::OnceLock<std::time::Instant>,
+    /// Whether the word was sent again, whatever was heard after.
+    told: AtomicBool,
+    /// Whether it was known to run as it was told again.
+    ran_on: AtomicBool,
+    /// Whether it's proven to have ended: heard, or settled by its host.
+    over: AtomicBool,
+}
+
+impl Again {
+    pub(crate) fn told(&self) -> bool {
+        self.told.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn ran_on(&self) -> bool {
+        self.ran_on.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn over(&self) -> bool {
+        self.over.load(Ordering::SeqCst)
+    }
+
+    /// Whether it has had its time to end since it was due, and isn't known to have.
+    pub(crate) fn silent(&self) -> bool {
+        !self.over() && (self.asked.get()).is_some_and(|at| at.elapsed() > STOP_GRACE + SETTLING)
+    }
+}
+
+/// What a host needs beside `STOP_GRACE` to have settled its record, once its program ended.
+const SETTLING: Duration = Duration::from_secs(1);
+/// How long a host's kept output may take to come before it's told to stop all the same.
+const CAUGHT_UP: Duration = Duration::from_secs(10);
+
+/// Tells the agent `name`, which a quit of `launch` told to stop at `socket` and isn't known to
+/// have reached, to stop again, on a thread of its own, until it's proven to have ended or its
+/// record is gone: a word that was written may never have been read (codex-review on #360, 1).
+/// Only while the record, its mark and the host all name that launch, and `going` is held, which
+/// hears what comes of it; what can't be read for a moment is looked at again. The quit's own
+/// word has its time first. Says whether that thread runs.
+pub(crate) fn stop_again(
+    socket: PathBuf,
+    launch: String,
+    name: String,
+    going: std::sync::Weak<Again>,
+) -> bool {
+    let telling = move || tell_again(&socket, &launch, &name, &going, || {});
+    std::thread::Builder::new().spawn(telling).is_ok()
+}
+
+/// `stop_again`, on this thread, `joined` being called just before it's looked at whether the
+/// word may be sent.
+fn tell_again(
+    socket: &Path,
+    launch: &str,
+    name: &str,
+    going: &std::sync::Weak<Again>,
+    joined: impl Fn(),
+) {
+    let young = || {
+        let mark = kept_aside(socket).map(|kept| kept.with_extension(super::UNSURE));
+        let made = mark.and_then(|mark| std::fs::symlink_metadata(mark)?.modified());
+        let age = made.ok().and_then(|made| made.elapsed().ok());
+        age.is_some_and(|age| age < STOP_GRACE + SETTLING)
+    };
+    let mut gone = false;
+    loop {
+        let stands = standing(socket, launch);
+        let mut due = false;
+        {
+            let Some(again) = going.upgrade() else {
+                return;
+            };
+            match stands {
+                Standing::Settled => {
+                    again.over.store(true, Ordering::SeqCst);
+                    return;
+                }
+                // Twice, as it's renamed for a moment where it's looked at to be resumed.
+                Standing::Gone if gone => return,
+                Standing::Asked if young() => {}
+                Standing::Asked => {
+                    due = true;
+                    let _ = again.asked.set(std::time::Instant::now());
+                }
+                Standing::Gone | Standing::Unclear => {}
+            }
+        }
+        gone = stands == Standing::Gone;
+        if due && something_at(socket) && heard_to_end(socket, launch, name, going, &joined) {
+            quit_ended(socket, launch);
+            if let Some(again) = going.upgrade() {
+                again.over.store(true, Ordering::SeqCst);
+            }
+            return;
+        }
+        std::thread::sleep(match stands {
+            Standing::Asked if !due => Duration::from_millis(100),
+            _ => Duration::from_secs(1),
+        });
+    }
+}
+
+/// Lets go of a program's output as it comes: queued for nobody, a busy one's filled the memory
+/// (codex-review on #360).
+struct Discards;
+
+impl super::Sink for Discards {
+    fn put(&self, _: Vec<u8>) -> bool {
+        true
+    }
+}
+
+/// Joins the host of `launch` and tells it to stop its agent, unless that had ended already:
+/// says whether it was heard to have ended, before or after. Lets the host go once nobody holds
+/// `going`, however long it stays without a word.
+fn heard_to_end(
+    socket: &Path,
+    launch: &str,
+    name: &str,
+    going: &std::sync::Weak<Again>,
+    joined: &impl Fn(),
+) -> bool {
+    let Ok(held) = Held::connect_as(socket, Some(launch)) else {
+        return false;
+    };
+    let closed = Arc::new(AtomicBool::new(false));
+    let closing = closed.clone();
+    if (held.listen(Discards, move || closing.store(true, Ordering::SeqCst))).is_err() {
+        return false;
+    }
+    // A host says that its program had ended right after what it kept and `SETTLES`, however
+    // long all that takes: before then it isn't known whether it runs.
+    let began = std::time::Instant::now();
+    let caught_up = || held.settles.load(Ordering::SeqCst);
+    while !closed.load(Ordering::SeqCst)
+        && !caught_up()
+        && began.elapsed() < CAUGHT_UP
+        && going.strong_count() > 0
+    {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    for _ in 0..10 {
+        if held.program_ended() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // Gone before it could be told: it's looked for again.
+    if closed.load(Ordering::SeqCst) {
+        return held.program_ended();
+    }
+    joined();
+    // Once more, as its host may have settled it meanwhile, or the person closed it.
+    let may = standing(socket, launch) == Standing::Asked;
+    let Some(again) = going.upgrade().filter(|_| may) else {
+        let _ = held.stream.shutdown(std::net::Shutdown::Both);
+        return false;
+    };
+    let running = caught_up() && program_runs(socket);
+    if held.program_ended() {
+        return true;
+    }
+    again.told.store(true, Ordering::SeqCst);
+    if running {
+        again.ran_on.store(true, Ordering::SeqCst);
+    }
+    drop(again);
+    held.stop(name);
+    // Until the host lets go, or nobody here waits for it any more.
+    while !closed.load(Ordering::SeqCst) {
+        if going.strong_count() == 0 {
+            let _ = held.stream.shutdown(std::net::Shutdown::Both);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    held.program_ended()
+}
+
+/// Whether the program whose number is kept with the record of `socket`, or beside it, is there.
+fn program_runs(socket: &Path) -> bool {
+    let kept = kept_aside(socket).map(|kept| kept.with_extension("pid"));
+    let said = (kept.and_then(|kept| read_plain(&kept, 32)))
+        .or_else(|_| read_plain(&socket.with_extension("pid"), 32));
+    let pid = said.ok().and_then(|said| String::from_utf8(said).ok());
+    let pid = pid.and_then(|pid| pid.trim().parse::<i32>().ok());
+    // SAFETY: signal 0 only asks whether it's there.
+    pid.is_some_and(|pid| pid > 0 && unsafe { libc::kill(pid, 0) } == 0)
+}
+
 /// `keep_to_resume`, for a move to `machine`: the record is marked first as what may still run
 /// here (`UNSURE`) and as moving there (`MOVING`), and both marks are read back, before
 /// anything is kept aside where a Cellix would find it. Kept aside first, a Cellix that looked
@@ -1102,11 +1529,19 @@ pub fn keep_to_move(socket: &Path, machine: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Takes `keep_to_move`'s mark that the agent at `socket` may still run here away, once it's
-/// seen to have ended.
-pub fn seen_ended(socket: &Path) {
+/// Takes the mark that the agent at `socket` may still run here away, a move's or its own
+/// quit's, once `launch` is seen to have ended. Another launch's quit's stays, and so does one
+/// that can't be read, which may be another's (codex-review on #360, 3).
+pub(crate) fn seen_ended(socket: &Path, launch: &str) {
     if let Ok(kept) = kept_aside(socket) {
-        let _ = std::fs::remove_file(kept.with_extension(super::UNSURE));
+        let mark = kept.with_extension(super::UNSURE);
+        match Asked::at(&mark) {
+            Some(Asked::Move) if no_others(&kept, launch) => {
+                let _ = std::fs::remove_file(mark);
+            }
+            Some(Asked::Quit(_)) => quit_ended(socket, launch),
+            Some(Asked::Move | Asked::Unknown) | None => {}
+        }
     }
 }
 
@@ -1115,7 +1550,7 @@ pub fn seen_ended(socket: &Path) {
 /// it, and each sent its conversation (Codex's 68ef337a review, 4).
 #[derive(Debug)]
 pub struct Moving {
-    _held: std::fs::File,
+    _held: Locked,
     path: PathBuf,
 }
 
@@ -1240,6 +1675,11 @@ pub fn unread_stopped(folder: &Path) -> usize {
 /// What stopped without finishing, as when the machine restarted, oldest first. Each has the
 /// job it ran, what it last showed, and how to resume it if an agent left word.
 pub fn stopped(folder: &Path) -> Vec<Stopped> {
+    stopped_by(folder, |_| {})
+}
+
+/// `stopped`, calling `looked` for each record once its mark has been read.
+fn stopped_by(folder: &Path, looked: impl Fn(&Path)) -> Vec<Stopped> {
     let aside = folder.join(super::STOPPED);
     // Anything still in the folder whose host is gone is put aside first.
     left_running(folder);
@@ -1256,15 +1696,15 @@ pub fn stopped(folder: &Path) -> Vec<Stopped> {
         }
         // One whose host was told to end as it moved, and wasn't seen to, may still run here:
         // it's listed so, and nothing here settles that, not its host's lock nor its names
-        // gone, as a program can outlive its host; only its end seen does (`seen_ended`)
+        // gone, as a program can outlive its host; only its end seen does (`seen_ended`), or,
+        // for one a quit stopped, its host's own word that it ended (`settle_own`)
         // (Codex's 4c03eaff review, 2). A mark that can't be looked at is there (Codex's
         // 0efc280e review, 5).
-        let (unsure, last_seen) =
-            match std::fs::symlink_metadata(path.with_extension(super::UNSURE)) {
-                Err(e) if e.kind() == io::ErrorKind::NotFound => (false, None),
-                Ok(mark) => (true, mark.modified().ok()),
-                Err(_) => (true, None),
-            };
+        let mark = path.with_extension(super::UNSURE);
+        let last_seen = (std::fs::symlink_metadata(&mark).ok()).and_then(|m| m.modified().ok());
+        let asked = Asked::at(&mark);
+        let unsure = asked.is_some();
+        looked(&path);
         // One that can't be read now, as for a moment, or as a FIFO, is unknown, not gone: it's
         // left as it is (`unread_stopped` says so). Only notes read whole that say nothing are
         // taken away (Codex's d5cca529 review, 3).
@@ -1275,6 +1715,8 @@ pub fn stopped(folder: &Path) -> Vec<Stopped> {
             let _ = std::fs::remove_file(&path);
             continue;
         };
+        // Only the launch its own notes name may be told to stop by it.
+        let asked = asked.map(|asked| asked.beside(token_in(&notes, &path)));
         let when = entry.metadata().and_then(|m| m.modified()).ok();
         let log = path.with_extension("log");
         let ended = std::fs::metadata(&log)
@@ -1310,6 +1752,7 @@ pub fn stopped(folder: &Path) -> Vec<Stopped> {
                 by_quit,
                 moving,
                 unsure,
+                asked,
                 last_seen,
                 notes: path,
             },
@@ -1336,6 +1779,11 @@ pub struct Held {
     /// Whether the host said its program ended: only that proves it did, as a connection that
     /// went says nothing of the program.
     ended: Arc<std::sync::atomic::AtomicBool>,
+    /// Whether the host said it takes its own quit's mark away (`SETTLES`).
+    settles: Arc<std::sync::atomic::AtomicBool>,
+    /// What a quit's mark calls this launch: the token, or, of a host from before them, a name
+    /// this connection alone has.
+    launch: String,
 }
 
 /// Writes keys to a host, for the session to use like any writer.
@@ -1420,7 +1868,7 @@ impl Held {
         let mut stream = connect_within(socket, IDENT_WAIT)?;
         if let Some(id) = id {
             let said = read_ident(&mut stream, id.len(), deadline);
-            stream.set_read_timeout(None)?;
+            cellix_agent::route::wait_at_most(&stream, None)?;
             if said?.as_slice() != id.as_bytes() {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
@@ -1441,6 +1889,11 @@ impl Held {
             out,
             id: id.map(str::to_string),
             ended: Arc::default(),
+            settles: Arc::default(),
+            launch: id.map_or_else(
+                || format!("-{}", cellix_agent::new_token().unwrap_or_default()),
+                str::to_string,
+            ),
         })
     }
 
@@ -1506,8 +1959,8 @@ impl Held {
         let foreground = self.foreground.clone();
         let size = self.size.clone();
         let replayed = self.replayed.clone();
-        let said_ended = self.ended.clone();
-        let mut replies = self.out.clone();
+        let settles = self.settles.clone();
+        let (replies, to) = (self.out.clone(), self.to());
         let mut trace = PtyTrace::start(&self.socket, "received");
         std::thread::Builder::new().spawn(move || {
             let mut past = true;
@@ -1527,11 +1980,13 @@ impl Held {
                         }
                     }
                     EXITED => {
-                        said_ended.store(true, Ordering::SeqCst);
-                        // Use the same queue as WATCH so the host sees the role first.
-                        let _ = send_frame(&mut replies, SEEN, &[]);
+                        // Use the same queue as WATCH so the host sees the role first. The end
+                        // is known here (`ended`) with that word, as a process that knows it
+                        // may end at once.
+                        crate::last_words::seen(&replies, to, &frame(SEEN, &[]));
                         break;
                     }
+                    SETTLES => settles.store(true, Ordering::SeqCst),
                     AT_PROMPT => {
                         past = false;
                         if let Ok(mut flag) = at_prompt.lock() {
@@ -1586,8 +2041,45 @@ impl Held {
         let _ = self.stream.shutdown(std::net::Shutdown::Both);
     }
 
+    /// Bytes queued to the host and not yet written.
+    #[cfg(test)]
+    pub(crate) fn unwritten(&self) -> usize {
+        self.out.waiting()
+    }
+
+    /// Who a last word to this host is for.
+    fn to(&self) -> crate::last_words::To {
+        crate::last_words::To {
+            socket: self.socket.clone(),
+            id: self.id.clone(),
+            ended: self.ended.clone(),
+            settles: self.settles.clone(),
+            launch: self.launch.clone(),
+        }
+    }
+
+    /// Keeps its record to resume, before Stop and Quit tells it to stop, marked as what may
+    /// still run here until it's known to have ended. Refused where it can't be proven to be
+    /// this one's record.
+    pub fn keep_to_quit(&self) -> Result<(), String> {
+        keep_to_quit(&self.socket, self.id(), &self.launch, |_| {})?;
+        crate::last_words::kept(self.to());
+        Ok(())
+    }
+
+    /// Takes the mark that it may still run here away, as its end was heard here.
+    pub fn settle_seen(&self) {
+        seen_ended(&self.socket, &self.launch);
+    }
+
     pub fn kill(&self) {
-        let _ = send_frame(&mut self.out.clone(), KILL, &[]);
+        crate::last_words::stop(&self.out, self.to(), None, &frame(KILL, &[]));
+    }
+
+    /// Tells it to stop what it runs, called `name`: queued, as all that's sent it is, so a
+    /// server that ends waits for it to be written first (`last_words::finish`).
+    pub fn stop(&self, name: &str) {
+        crate::last_words::stop(&self.out, self.to(), Some(name), &frame(KILL, &[]));
     }
 }
 
@@ -2370,6 +2862,7 @@ fn bind_in_place(path: &Path) -> io::Result<(std::os::fd::OwnedFd, (u64, u64))> 
 fn run(socket: &Path, quiet_socket: std::os::fd::OwnedFd) -> io::Result<()> {
     let notes = socket.with_extension("json");
     let Notes { job, id } = notes_of(socket)?;
+    let _ = OWN_ID.set(id.clone());
     if let Some(test) = std::env::var_os(TEST_NAME_VAR).filter(|t| !t.is_empty()) {
         let _ = write_plain(&socket.with_extension(TEST_NAME), test.as_encoded_bytes());
     }
@@ -2513,6 +3006,8 @@ fn run(socket: &Path, quiet_socket: std::os::fd::OwnedFd) -> io::Result<()> {
             // and wait for its last call to take_output, however long that takes.
             drop(notify);
             let _ = output.join();
+            // Before anyone is told, so who hears of its end finds the record settled.
+            settle_own(&place);
             if let Ok(mut shared) = ended.lock() {
                 shared.exited = true;
                 shared.tell(EXITED, &[]);
@@ -2630,7 +3125,8 @@ impl Serving {
             .and_then(|()| send_frame(&mut out, OUTPUT, front))
             .and_then(|()| send_frame(&mut out, OUTPUT, back))
             .and_then(|()| send_frame(&mut out, AT_PROMPT, &[u8::from(shared.at_prompt)]))
-            .and_then(|()| send_frame(&mut out, FOREGROUND, &shared.foreground))?;
+            .and_then(|()| send_frame(&mut out, FOREGROUND, &shared.foreground))
+            .and_then(|()| send_frame(&mut out, SETTLES, &[]))?;
         if shared.exited {
             send_frame(&mut out, EXITED, &[])?;
         }
@@ -2778,6 +3274,17 @@ const STOP_GRACE: Duration = Duration::from_secs(3);
 /// The socket this host bound, as (device, inode): what at its path is its own.
 static BOUND: std::sync::OnceLock<Option<(u64, u64)>> = std::sync::OnceLock::new();
 
+/// The token this host's start made for it.
+static OWN_ID: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+/// Takes away the mark a quit left on this host's own record, as its program has ended: the
+/// host alone is sure to be there for an end that comes late, with no server (#360).
+fn settle_own(socket: &Path) {
+    if let Some(Some(id)) = OWN_ID.get() {
+        quit_ended(socket, id);
+    }
+}
+
 /// Whether this host's socket is known to be out of reach: not found, or another file in its
 /// place. A look that fails any other way says nothing.
 fn unreachable(socket: &Path) -> bool {
@@ -2806,6 +3313,8 @@ fn file_of(path: &Path) -> Option<(u64, u64)> {
 /// live host, and while the socket there is the one it bound or none: one bound there since,
 /// with its own notes, is another's. Its lock goes last, and is let go as the host exits.
 fn finish(socket: &Path) -> ! {
+    // Again: a quit may have marked it since its program ended.
+    settle_own(socket);
     take_away(socket);
     crate::apart::release();
     std::process::exit(0);
@@ -2880,6 +3389,23 @@ mod tests {
             file
         });
         (socket, held)
+    }
+
+    /// A host that said who it is, and what it had, is heard though it closed at once: macOS
+    /// takes no timeout for a socket whose peer has closed.
+    #[test]
+    fn a_host_that_has_closed_is_heard_whole() {
+        let (mut asker, mut host) = UnixStream::pair().unwrap();
+        for (tag, payload) in [(IDENT, b"token"), (OUTPUT, b"words")] {
+            host.write_all(&[tag, 0, 0, 0, 5]).unwrap();
+            host.write_all(payload).unwrap();
+        }
+        drop(host);
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        assert_eq!(read_ident(&mut asker, 5, deadline).unwrap(), b"token");
+        cellix_agent::route::wait_at_most(&asker, None).unwrap();
+        let (tag, payload) = read_frame(&mut asker).unwrap();
+        assert_eq!((tag, &payload[..]), (OUTPUT, &b"words"[..]));
     }
 
     /// A harness role is the member's from its start, then whatever was linked since, kept
@@ -3445,7 +3971,8 @@ mod tests {
             "a refused entry whose host holds its lock was taken away"
         );
         assert!(!aside.exists());
-        drop(held);
+        // As the system lets go of it when a host ends: free, whatever another test's child has.
+        held.unwrap().unlock().unwrap();
         left_running(&folder);
         assert!(!socket.exists(), "an entry whose host is gone stayed");
         assert!(aside.exists(), "its notes weren't put aside to resume");
@@ -3455,6 +3982,26 @@ mod tests {
                 "{extension} stayed"
             );
         }
+    }
+
+    /// A look that let go of an ended host's lock leaves it free for the next, though a process
+    /// being started has it open still: it has all this one's files till it runs its program. One
+    /// open looks twice, and the agent wasn't offered. A second handle stands in for the process.
+    #[test]
+    fn a_lock_a_look_let_go_of_is_free_though_a_child_has_it_still() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("sessions");
+        let (socket, host) = left_entry(&folder, true);
+        host.unwrap().unlock().unwrap();
+        let path = socket.with_extension(LOCK);
+        let look = locked(open_lock(&path).unwrap(), &path).unwrap();
+        let child = look.try_clone().unwrap();
+        left_running(&folder);
+        assert!(socket.exists(), "taken away under another look");
+        drop(look);
+        left_running(&folder);
+        assert!(!socket.exists(), "an entry whose host is gone stayed");
+        drop(child);
     }
 
     /// Whether the program asked to hear of focus is followed through its output however
@@ -3606,5 +4153,379 @@ mod tests {
         let shared = shared.lock().unwrap();
         let left: Vec<u64> = shared.clients.iter().map(|c| c.visit).collect();
         assert_eq!(left, [2], "the one asleep was let go");
+    }
+
+    /// A quit's mark that can't be read back proves nothing: the notes stay beside the socket,
+    /// and it isn't kept (codex-review on #360, 3).
+    #[test]
+    fn a_quits_mark_that_cant_be_read_back_leaves_the_notes_where_they_are() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        for (case, meddle) in [("gone", true), ("unreadable", false)] {
+            let folder = dir.path().join(case);
+            let (socket, _held) = left_entry(&folder, true);
+            let notes = std::fs::read(socket.with_extension("json")).unwrap();
+            let kept = keep_to_quit(&socket, None, "-its", |mark| {
+                if meddle {
+                    std::fs::remove_file(mark).unwrap();
+                } else {
+                    let none = std::fs::Permissions::from_mode(0o000);
+                    std::fs::set_permissions(mark, none).unwrap();
+                }
+            });
+            assert!(kept.is_err(), "{case}: kept unproven");
+            assert_eq!(std::fs::read(socket.with_extension("json")).unwrap(), notes);
+            let aside = folder.join(super::super::STOPPED).join("1-2.json");
+            assert!(!aside.exists(), "{case}");
+        }
+    }
+
+    /// An end seen takes away a move's mark, and its own quit's, and none that's another's,
+    /// says something else, or can't be read (codex-review on #360, 3).
+    #[test]
+    fn an_end_seen_takes_away_only_a_mark_read_to_be_its_own() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        for (case, said, mode, goes) in [
+            ("move", "", 0o600, true),
+            ("own", "quit its", 0o600, true),
+            ("another", "quit another", 0o600, false),
+            // Its own name beside another launch's record, whose end this isn't.
+            ("beside its", "quit its", 0o600, true),
+            ("beside another", "quit its", 0o600, false),
+            ("malformed", "what", 0o600, false),
+            ("unreadable", "quit another", 0o000, false),
+        ] {
+            let folder = dir.path().join(case);
+            let aside = folder.join(super::super::STOPPED);
+            ensure_private(&folder).unwrap();
+            ensure_private(&aside).unwrap();
+            let mark = aside.join("1-2.unsure");
+            std::fs::write(&mark, said).unwrap();
+            if let Some(whose) = case.strip_prefix("beside ") {
+                let notes = format!(r#"{{"id":"{whose}"}}"#);
+                std::fs::write(mark.with_extension("json"), notes).unwrap();
+            }
+            std::fs::set_permissions(&mark, std::fs::Permissions::from_mode(mode)).unwrap();
+            seen_ended(&folder.join("1-2.sock"), "its");
+            assert_eq!(!mark.exists(), goes, "{case}");
+        }
+    }
+
+    /// Whether a record may still run, and who told it to end, are one look: its host taking
+    /// the mark away while the rest is read once left a quit's called a move's, for good
+    /// (codex-review on #360, 4).
+    #[test]
+    fn a_mark_that_goes_as_its_record_is_read_is_still_known_for_a_quits() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("held");
+        let (socket, _held) = left_entry(&folder, true);
+        let notes = socket.with_extension("json");
+        let mut said: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&notes).unwrap()).unwrap();
+        said["id"] = "its".into();
+        std::fs::write(&notes, said.to_string()).unwrap();
+        keep_to_quit(&socket, Some("its"), "its", |_| {}).unwrap();
+        std::fs::remove_file(&socket).unwrap();
+        let mut found = stopped_by(&folder, |notes| {
+            std::fs::remove_file(notes.with_extension("unsure")).unwrap();
+        });
+        let record = &mut found[0];
+        assert!(record.unsure);
+        assert_eq!(record.asked, Some(Asked::Quit("its".into())));
+        assert!(record.look_again().is_err(), "it changed since");
+        assert!(!record.unsure && record.asked.is_none());
+    }
+
+    /// A record aside in `folder` whose notes name `id` and whose mark names `launch`, both a
+    /// minute old, so the quit's own word has had its time: where its host's socket would be.
+    fn asked_to_stop(folder: &Path, id: &str, launch: &str) -> (PathBuf, PathBuf) {
+        let aside = folder.join(super::super::STOPPED);
+        ensure_private(folder).unwrap();
+        ensure_private(&aside).unwrap();
+        std::fs::write(aside.join("1-2.json"), format!(r#"{{"id":"{id}"}}"#)).unwrap();
+        let mark = aside.join("1-2.unsure");
+        std::fs::write(&mark, format!("quit {launch}")).unwrap();
+        let old = std::time::SystemTime::now() - Duration::from_secs(60);
+        let file = std::fs::File::options().write(true).open(&mark).unwrap();
+        file.set_modified(old).unwrap();
+        (folder.join("1-2.sock"), mark)
+    }
+
+    /// Stands in for the host that says `id` at `socket`: `greets` on each connection, and says
+    /// how often it was told to stop, `told` being called each time and the connection let go.
+    fn stands_in(
+        socket: &Path,
+        id: &str,
+        greets: impl Fn(&mut UnixStream) + Send + 'static,
+        told: impl Fn() + Send + 'static,
+    ) -> (Arc<AtomicBool>, std::thread::JoinHandle<usize>) {
+        let listener = UnixListener::bind(socket).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let (over, id) = (Arc::new(AtomicBool::new(false)), id.to_string());
+        let ends = over.clone();
+        let host = std::thread::spawn(move || {
+            let mut count = 0;
+            while !ends.load(Ordering::SeqCst) {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                };
+                stream.set_nonblocking(false).unwrap();
+                let _ = send_frame(&mut stream, IDENT, id.as_bytes());
+                greets(&mut stream);
+                while let Ok((kind, _)) = read_frame(&mut stream) {
+                    if kind == KILL {
+                        count += 1;
+                        told();
+                        break;
+                    }
+                }
+            }
+            count
+        });
+        (over, host)
+    }
+
+    fn says_it_settles(stream: &mut UnixStream) {
+        let _ = send_frame(stream, SETTLES, &[]);
+    }
+
+    /// The word to stop is said again only where the record, its mark and the host all name one
+    /// launch, looked at once more just before it's sent (codex-review on #360, 1).
+    #[test]
+    fn a_stop_is_said_again_only_to_the_launch_its_record_names() {
+        let dir = tempfile::tempdir().unwrap();
+        for (case, record, host) in [
+            ("another's record", "a", "b"),
+            ("another listens", "b", "c"),
+            ("settled meanwhile", "b", "b"),
+        ] {
+            let folder = dir.path().join(case.replace(' ', "-"));
+            let (socket, mark) = asked_to_stop(&folder, record, "b");
+            let (over, host) = stands_in(&socket, host, says_it_settles, || {});
+            let again = Arc::new(Again::default());
+            let going = Arc::downgrade(&again);
+            let place = socket.clone();
+            let telling = std::thread::spawn(move || {
+                tell_again(&place, "b", "Codex", &going, || {
+                    // In that case alone: gone in each, it was what kept the others from being told.
+                    if case == "settled meanwhile" {
+                        let _ = std::fs::remove_file(&mark);
+                    }
+                });
+            });
+            std::thread::sleep(Duration::from_secs(3));
+            assert!(!again.told(), "{case}");
+            assert_eq!(again.over(), case == "settled meanwhile", "{case}");
+            drop(again);
+            telling.join().unwrap();
+            over.store(true, Ordering::SeqCst);
+            assert_eq!(host.join().unwrap(), 0, "{case}: told to stop");
+        }
+    }
+
+    /// A host that settles its record and goes before it's heard has its agent's end proven all
+    /// the same, after it was told again; that it had run on is said only where its program was
+    /// known to be there. A fault that passes doesn't end the telling (codex-review on #360, 5
+    /// and 6).
+    #[test]
+    fn an_end_settled_after_the_word_and_never_heard_is_known() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        for known in [false, true] {
+            let folder = dir.path().join(format!("known-{known}"));
+            let (socket, mark) = asked_to_stop(&folder, "b", "b");
+            if known {
+                let pid = std::process::id().to_string();
+                std::fs::write(mark.with_extension("pid"), pid).unwrap();
+            }
+            let mode = std::fs::Permissions::from_mode;
+            std::fs::set_permissions(&mark, mode(0o000)).unwrap();
+            let settled = mark.clone();
+            let (over, host) = stands_in(&socket, "b", says_it_settles, move || {
+                std::fs::remove_file(&settled).unwrap();
+            });
+            let again = Arc::new(Again::default());
+            assert!(stop_again(
+                socket,
+                "b".into(),
+                "Codex".into(),
+                Arc::downgrade(&again)
+            ));
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(!again.told(), "told by a mark nobody could read");
+            std::fs::set_permissions(&mark, mode(0o600)).unwrap();
+            let start = std::time::Instant::now();
+            while !again.over() {
+                assert!(start.elapsed() < Duration::from_secs(20), "never known");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!((again.told(), again.ran_on()), (true, known));
+            over.store(true, Ordering::SeqCst);
+            assert_eq!(host.join().unwrap(), 1);
+        }
+    }
+
+    /// One whose program had ended is only settled, however late it says so behind what it kept:
+    /// it's neither told to stop nor said to have run on (codex-review on #360, 6).
+    #[test]
+    fn an_end_behind_a_slow_replay_isnt_taken_for_running_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let (socket, mark) = asked_to_stop(&dir.path().join("held"), "b", "b");
+        let pid = std::process::id().to_string();
+        std::fs::write(mark.with_extension("pid"), pid).unwrap();
+        let slowly = |stream: &mut UnixStream| {
+            for _ in 0..8 {
+                std::thread::sleep(Duration::from_millis(100));
+                let _ = send_frame(stream, OUTPUT, b"earlier");
+            }
+            let _ = send_frame(stream, SETTLES, &[]);
+            let _ = send_frame(stream, EXITED, &[]);
+        };
+        let (over, host) = stands_in(&socket, "b", slowly, || {});
+        let again = Arc::new(Again::default());
+        tell_again(&socket, "b", "Codex", &Arc::downgrade(&again), || {});
+        assert!(again.over() && !again.told() && !again.ran_on());
+        assert!(!mark.exists(), "not settled");
+        over.store(true, Ordering::SeqCst);
+        drop(again);
+        assert_eq!(host.join().unwrap(), 0);
+    }
+
+    /// A crash as the mark was made leaves it a second name, `making`; that, or anybody's file at
+    /// that name, is never written into nor taken away (codex-review on #360, 3).
+    #[test]
+    fn a_leftover_of_the_marks_making_is_never_written_into() {
+        let dir = tempfile::tempdir().unwrap();
+        for linked in [true, false] {
+            let folder = dir.path().join(format!("linked-{linked}"));
+            let (socket, mark) = asked_to_stop(&folder, "b", "b");
+            let making = mark.with_extension("making");
+            if linked {
+                std::fs::hard_link(&mark, &making).unwrap();
+            } else {
+                std::fs::remove_file(&mark).unwrap();
+                std::fs::write(&making, "somebody's").unwrap();
+            }
+            let before = std::fs::read(&making).unwrap();
+            std::fs::write(socket.with_extension("json"), r#"{"id":"b"}"#).unwrap();
+            std::fs::write(socket.with_extension("agent"), "a newer word").unwrap();
+            keep_to_quit(&socket, Some("b"), "b", |_| {}).unwrap();
+            assert_eq!(Asked::at(&mark), Some(Asked::Quit("b".into())));
+            assert_eq!(std::fs::read(&making).unwrap(), before);
+            let word = std::fs::read(mark.with_extension("agent")).unwrap();
+            assert_eq!(word, b"a newer word");
+            let names = std::fs::read_dir(mark.parent().unwrap()).unwrap();
+            let left = names
+                .flatten()
+                .filter(|entry| entry.path().extension().is_some_and(|e| e == "making"));
+            assert_eq!(left.count(), 1, "its own scratch was left");
+        }
+    }
+
+    /// The most memory this process has held, in bytes.
+    fn most_held() -> u64 {
+        // SAFETY: all zeros is a whole `rusage`, which the call fills.
+        let used = unsafe {
+            let mut used: libc::rusage = std::mem::zeroed();
+            assert_eq!(libc::getrusage(libc::RUSAGE_SELF, &mut used), 0);
+            used
+        };
+        let unit = if cfg!(target_os = "macos") { 1 } else { 1024 };
+        used.ru_maxrss as u64 * unit
+    }
+
+    /// A host from before `SETTLES`, whose program prints without end, is told to stop all the
+    /// same, and none of what it prints is kept meanwhile (codex-review on #360). In a process of
+    /// its own, whose memory is this test's alone.
+    #[test]
+    fn a_busy_hosts_output_isnt_kept_while_its_told_to_stop() {
+        const ALONE: &str = "CELLIX_TEST_ALONE";
+        const PRINTS: usize = 256 << 20;
+        if std::env::var_os(ALONE).is_none() {
+            let test = std::thread::current().name().unwrap().to_string();
+            let mut alone = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", &test, "--nocapture"])
+                .env(ALONE, "1")
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let start = std::time::Instant::now();
+            let ended = loop {
+                if alone.try_wait().unwrap().is_some() {
+                    break true;
+                }
+                if start.elapsed() > Duration::from_secs(90) {
+                    let _ = alone.kill();
+                    break false;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            };
+            let out = alone.wait_with_output().unwrap();
+            assert!(ended && out.status.success(), "ended {ended}: {out:?}");
+            // A name that fits none passes too, having run nothing.
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(said.contains("1 passed"), "SET-UP: it ran no test: {said}");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (socket, mark) = asked_to_stop(&dir.path().join("held"), "b", "b");
+        let sent = Arc::new(AtomicUsize::new(0));
+        let sending = sent.clone();
+        let prints = move |stream: &mut UnixStream| {
+            let some = vec![b'x'; 64 << 10];
+            while sending.load(Ordering::SeqCst) < PRINTS
+                && send_frame(stream, OUTPUT, &some).is_ok()
+            {
+                sending.fetch_add(some.len(), Ordering::SeqCst);
+            }
+        };
+        let (over, host) = stands_in(&socket, "b", prints, move || {
+            let _ = std::fs::remove_file(&mark);
+        });
+        let again = Arc::new(Again::default());
+        let before = most_held();
+        tell_again(&socket, "b", "Codex", &Arc::downgrade(&again), || {});
+        let more = most_held().saturating_sub(before);
+        assert!(again.told() && again.over() && !again.ran_on());
+        assert!(sent.load(Ordering::SeqCst) >= PRINTS, "SET-UP: too slow");
+        assert!(more < 64 << 20, "{more} bytes were kept");
+        over.store(true, Ordering::SeqCst);
+        assert_eq!(host.join().unwrap(), 1);
+    }
+
+    /// A host that takes the word to stop and then neither answers nor lets go keeps nobody
+    /// waiting once the workspace goes (codex-review on #360).
+    #[test]
+    fn a_host_that_never_answers_is_let_go_with_the_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let (socket, _mark) = asked_to_stop(&dir.path().join("held"), "b", "b");
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let (heard, told) = std::sync::mpsc::channel();
+        let (over, host) = stands_in(&socket, "b", says_it_settles, move || {
+            heard.send(()).unwrap();
+            // The connection stays open meanwhile.
+            let _ = held.recv();
+        });
+        let again = Arc::new(Again::default());
+        let going = Arc::downgrade(&again);
+        let telling = std::thread::spawn(move || {
+            tell_again(&socket, "b", "Codex", &going, || {});
+        });
+        told.recv_timeout(Duration::from_secs(20)).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!telling.is_finished(), "SET-UP: it waits for no answer");
+        drop(again);
+        let start = std::time::Instant::now();
+        while !telling.is_finished() {
+            assert!(start.elapsed() < Duration::from_secs(10), "it waits on");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        telling.join().unwrap();
+        over.store(true, Ordering::SeqCst);
+        drop(release);
+        assert_eq!(host.join().unwrap(), 1);
     }
 }

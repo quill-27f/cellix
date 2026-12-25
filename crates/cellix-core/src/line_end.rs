@@ -30,6 +30,25 @@ pub fn of(rope: &Rope) -> &'static str {
     }
 }
 
+/// The place before the character that ends at `at`: before both halves of a `\r\n`, which is one
+/// line's end.
+pub fn before(rope: &Rope, at: usize) -> usize {
+    let both = at >= 2 && rope.char(at - 1) == '\n' && rope.char(at - 2) == '\r';
+    at.saturating_sub(if both { 2 } else { 1 })
+}
+
+/// The place after the character that starts at `at`, by the same rule.
+pub fn after(rope: &Rope, at: usize) -> usize {
+    let len = rope.len_chars();
+    let both = at + 1 < len && rope.char(at) == '\r' && rope.char(at + 1) == '\n';
+    (at + if both { 2 } else { 1 }).min(len)
+}
+
+/// Whether `at` is between the halves of a `\r\n`, where no caret stands and no edit begins.
+pub fn splits(rope: &Rope, at: usize) -> bool {
+    at > 0 && at < rope.len_chars() && rope.char(at - 1) == '\r' && rope.char(at) == '\n'
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -48,6 +67,27 @@ mod tests {
             ("a\rb\r\n", "\n"),
         ] {
             assert_eq!(of(&Rope::from_str(text)), end, "{text:?}");
+        }
+    }
+
+    /// One step over each character, and over a `\r\n` as over one; a `\r` or a `\n` alone, in
+    /// either order, is one by itself.
+    #[test]
+    fn a_line_end_of_two_characters_is_one_step() {
+        for (text, places) in [
+            ("a\r\nb", vec![0, 1, 3, 4]),
+            ("\r\n\r\n", vec![0, 2, 4]),
+            ("a\nb", vec![0, 1, 2, 3]),
+            ("\n\r", vec![0, 1, 2]),
+            ("\r\r\n", vec![0, 1, 3]),
+        ] {
+            let rope = Rope::from_str(text);
+            for two in places.windows(2) {
+                assert_eq!(after(&rope, two[0]), two[1], "{text:?}");
+                assert_eq!(before(&rope, two[1]), two[0], "{text:?}");
+            }
+            assert_eq!(before(&rope, 0), 0);
+            assert_eq!(after(&rope, rope.len_chars()), rope.len_chars());
         }
     }
 }

@@ -147,6 +147,14 @@ impl App {
         self.team.remote = true;
     }
 
+    /// Keeps which tab a wish to start another came from: its agent's, by the name others reach
+    /// it by, which no two here share. One without such a name has none that's known.
+    fn asked_from(&mut self, key: &str, caller: Option<&str>) {
+        let tab = (caller.and_then(|name| self.member_index(name)))
+            .map(|index| self.dock.sessions[index].tab_key());
+        self.inbox.remember_tab(key, tab);
+    }
+
     /// What the folder's broker says of its own accord.
     pub(super) fn broker_note(&mut self, note: cellix_agent::route::Note) {
         use cellix_agent::route::Note;
@@ -172,6 +180,7 @@ impl App {
                     since: Instant::now(),
                     target: WaitTarget::Session(session),
                 });
+                self.asked_from(&key, caller.as_deref());
                 self.team
                     .show_card(&mut self.dock.sessions, &key, start, caller);
             }
@@ -257,16 +266,20 @@ impl App {
                         title,
                         detail,
                         session,
+                        caller,
                         ..
-                    } => self.inbox.note(Waiting {
-                        kind: Waits::Permission,
-                        key,
-                        title,
-                        detail,
-                        since: Instant::now(),
-                        target: WaitTarget::Session(session),
-                        occurrence: 0,
-                    }),
+                    } => {
+                        self.inbox.note(Waiting {
+                            kind: Waits::Permission,
+                            key: key.clone(),
+                            title,
+                            detail,
+                            since: Instant::now(),
+                            target: WaitTarget::Session(session),
+                            occurrence: 0,
+                        });
+                        self.asked_from(&key, caller.as_deref());
+                    }
                     Effect::Answered(key) => self.inbox.drop_key(&key),
                     Effect::KeepAlways => {
                         let _ = self.keep_state_said();

@@ -463,6 +463,11 @@ fn alerts_of(summary: &cellix_wire::Summary) -> Vec<crate::alerts::Item> {
                 age: item.ago_ms / 1000,
                 key: Some(item.key.clone()),
                 occurrence: item.occurrence,
+                detail: (cellix_wire::InboxItem::is_note(&item.key) && !item.detail.is_empty())
+                    .then(|| item.detail.chars().filter(|c| !c.is_control()))
+                    .map(|words| words.take(200).collect()),
+                unknown_tab: matches!(&item.target,
+                    cellix_wire::InboxTarget::Session(name) if name.is_empty()),
                 // An ask's detail is the agent's name (`square_asks`, `note_agent`), a plan's
                 // its author's before its file's (`note_plan`); others' say something else.
                 who: matches!(item.kind, Kind::Permission | Kind::Plan | Kind::Question)
@@ -5871,6 +5876,48 @@ fn desktop_resizes_a_workspace_over_the_stdio_bridge() {
     term.disconnect();
 }
 
+/// Two kernels of one notebook that nobody saw end have the same title: their rows say which is
+/// which by what a note says under it, its process and where to end it. No other row's detail
+/// is taken, as it can hold an agent's words (#322).
+#[test]
+fn two_kernels_of_one_notebook_are_told_apart() {
+    use cellix_wire::{InboxItem, InboxKind, InboxTarget, Summary};
+    let item = |key: &str, detail: &str| InboxItem {
+        kind: InboxKind::Finished,
+        key: key.into(),
+        title: "The kernel of analysis.ipynb may still run".into(),
+        detail: detail.into(),
+        ago_ms: 0,
+        target: InboxTarget::Session(String::new()),
+        answerable: false,
+        folder: String::new(),
+        place: String::new(),
+        here: true,
+        occurrence: 1,
+        words: Vec::new(),
+        allow_once: false,
+        reject_once: false,
+    };
+    let summary = Summary {
+        inbox: vec![
+            item("kernel:a-1", "Process 41\u{1b} wasn't seen to end"),
+            item("kernel:a-2", "Process 42 wasn't seen to end"),
+            item("done:x", "an agent's words"),
+        ],
+        ..Summary::default()
+    };
+    let alerts = alerts_of(&summary);
+    let said: Vec<_> = alerts.iter().map(|item| item.detail.as_deref()).collect();
+    assert_eq!(
+        said,
+        [
+            Some("Process 41 wasn't seen to end"),
+            Some("Process 42 wasn't seen to end"),
+            None
+        ]
+    );
+}
+
 #[test]
 fn desktop_reads_quit_compass_and_bounded_alerts_from_the_server_summary() {
     use cellix_wire::{InboxItem, InboxKind, InboxTarget, QuitState, Summary};
@@ -5937,6 +5984,12 @@ fn desktop_reads_quit_compass_and_bounded_alerts_from_the_server_summary() {
     let routed = alerts_of(&summary);
     assert_eq!(routed[99].announce, Some(true));
     assert_eq!(routed[98].announce, Some(false));
+    // A row that names no agent's tab is one whose tab isn't known: its button says so.
+    assert!(!routed[99].unknown_tab, "an older workspace's says nothing");
+    for (name, unknown) in [("Claude Code", false), ("", true)] {
+        summary.inbox.last_mut().unwrap().target = InboxTarget::Session(name.into());
+        assert_eq!(alerts_of(&summary)[99].unknown_tab, unknown, "{name:?}");
+    }
 }
 
 #[test]

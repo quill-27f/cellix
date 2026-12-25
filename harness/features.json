@@ -22814,74 +22814,1045 @@
     "passes": true
   },
   {
+    "id": "answer-read-after-close",
+    "milestone": 17,
+    "title": "A server's answer is read whole on macOS where it closed as soon as it had answered, so a healthy one isn't said not to have",
+    "test": "an_answer_is_read_though_its_server_has_closed",
+    "passes": true
+  },
+  {
+    "id": "host-heard-after-close",
+    "milestone": 17,
+    "title": "A host that said who it is and closed at once is heard whole on macOS",
+    "test": "a_host_that_has_closed_is_heard_whole",
+    "passes": true
+  },
+  {
+    "id": "refusal-read-after-close",
+    "milestone": 17,
+    "title": "On macOS a window hears a server that refused it and closed at once, and starts no other for it",
+    "test": "a_greeting_answered_and_closed_before_its_waited_for_is_the_answer",
+    "passes": true
+  },
+  {
+    "id": "attach-read-after-close",
+    "milestone": 17,
+    "title": "On macOS a window taken by a server that then went reads what it said and its end",
+    "test": "an_attach_answered_then_closed_is_read_to_its_end",
+    "passes": true
+  },
+  {
+    "id": "server-stop-word-kept",
+    "milestone": 17,
+    "title": "A stop's word to an agent's host isn't lost as the server ends, also where the host is slow to read (#347)",
+    "test": "the_word_to_stop_reaches_a_slow_host_as_the_server_ends",
+    "passes": true
+  },
+  {
+    "id": "server-seen-word-kept",
+    "milestone": 17,
+    "title": "That an agent was seen to end reaches a slow host as the server ends, so the host goes too (#347)",
+    "test": "the_word_that_a_program_ended_reaches_a_slow_host_as_the_server_ends",
+    "passes": true
+  },
+  {
+    "id": "server-stop-word-bounded",
+    "milestone": 17,
+    "title": "Hosts that never read keep a server from ending for two seconds at most, all together, and their agents are named as maybe running (#347)",
+    "test": "hosts_that_never_read_dont_keep_the_server_from_ending",
+    "passes": true
+  },
+  {
+    "id": "server-signal-word-bounded",
+    "milestone": 17,
+    "title": "Ended by a signal, a server waits a second at most for a held host (#347)",
+    "test": "a_signal_waits_a_second_at_most_for_a_held_host",
+    "passes": true
+  },
+  {
+    "id": "server-stop-word-judged",
+    "milestone": 17,
+    "title": "A word to stop is judged by its own write, not by what's queued before or behind it (#347)",
+    "test": "a_word_to_stop_is_judged_by_its_own_write",
+    "passes": true
+  },
+  {
+    "id": "server-stop-beside-held-host",
+    "milestone": 17,
+    "title": "cellix server stop ends in time beside a held host and names its agent, which hears the word later (#347)",
+    "test": "server_stop_ends_beside_a_held_host_that_hears_the_word_later",
+    "passes": true
+  },
+  {
+    "id": "quit-record-after-end",
+    "milestone": 17,
+    "title": "Stop and Quit offers an agent to resume only once it's known to have ended; until then its card says it may still run (#360)",
+    "test": "a_quits_record_is_offered_to_resume_only_once_its_agent_ended",
+    "passes": true
+  },
+  {
+    "id": "look-lets-go-of-lock",
+    "milestone": 17,
+    "title": "A look at what runs lets go of an ended host's lock outright, so the next look isn't told it lives by a process just being started",
+    "test": "a_lock_a_look_let_go_of_is_free_though_a_child_has_it_still",
+    "passes": true
+  },
+  {
+    "id": "quit-record-settled-by-host",
+    "milestone": 17,
+    "title": "An agent's own host settles the record its quit kept as it ends, never another launch's or a move's (#360)",
+    "test": "a_host_settles_the_record_of_its_own_quit_alone",
+    "passes": true
+  },
+  {
+    "id": "quit-record-card",
+    "milestone": 17,
+    "title": "The card of an agent a quit may not have stopped says so, and offers to resume it once it ended (#360)",
+    "test": "an_agent_a_quit_may_not_have_stopped_says_so_until_it_ended",
+    "passes": true
+  },
+  {
+    "id": "quit-record-waits-for-nothing",
+    "milestone": 17,
+    "title": "An ordinary Stop and Quit waits for no agent to end (#360)",
+    "test": "a_quit_leaves_its_record_to_a_host_that_settles_it",
+    "passes": true
+  },
+  {
+    "id": "quit-tells-again",
+    "milestone": 17,
+    "title": "The next open tells an agent a quit never reached to stop again, says so in Notifications, and offers it to resume (#360)",
+    "test": "the_next_open_tells_an_agent_a_quit_never_reached_to_stop",
+    "passes": true
+  },
+  {
+    "id": "quit-written-not-read",
+    "milestone": 17,
+    "title": "An agent whose host never read the word to stop isn't offered as stopped, and ends once it does (#360)",
+    "test": "a_stop_written_but_not_read_leaves_a_way_back_to_its_agent",
+    "passes": true
+  },
+  {
+    "id": "quit-alone-one-agent",
+    "milestone": 17,
+    "title": "A quit without a server brings back one agent with its conversation, never two (#360)",
+    "test": "a_quit_without_a_server_brings_back_one_agent_with_its_conversation",
+    "passes": true
+  },
+  {
+    "id": "quit-keeps-its-own-record",
+    "milestone": 17,
+    "title": "A quit keeps no other launch's record and writes over none (#360)",
+    "test": "a_quit_keeps_no_other_launchs_record_and_writes_over_none",
+    "passes": true
+  },
+  {
+    "id": "quit-told-by-its-record",
+    "milestone": 17,
+    "title": "An agent is told to stop again only where its record, its mark and its host name one launch (#360)",
+    "test": "a_stop_is_said_again_only_to_the_launch_its_record_names",
+    "passes": true
+  },
+  {
+    "id": "quit-mismatch-stops-none",
+    "milestone": 17,
+    "title": "A stopped record whose mark names another launch stops no agent (#360)",
+    "test": "a_mark_that_names_another_launch_stops_no_agent",
+    "passes": true
+  },
+  {
+    "id": "quit-end-unheard-is-said",
+    "milestone": 17,
+    "title": "An agent's end after it was told to stop again is said, also where its host went unheard, and it's told once its mark can be read (#360)",
+    "test": "a_stop_is_said_again_once_its_mark_can_be_read",
+    "passes": true
+  },
+  {
+    "id": "quit-slow-replay-not-running",
+    "milestone": 17,
+    "title": "An agent that had ended isn't said to have run on, however late its host says so (#360)",
+    "test": "an_end_behind_a_slow_replay_isnt_taken_for_running_on",
+    "passes": true
+  },
+  {
+    "id": "quit-warnings-by-launch",
+    "milestone": 17,
+    "title": "Two agents of one name keep their own warnings (#360)",
+    "test": "an_end_takes_away_no_warning_of_another_agent_of_its_name",
+    "passes": true
+  },
+  {
+    "id": "quit-name-passed-over",
+    "milestone": 17,
+    "title": "A name any part of a stopped record has isn't given to another agent (#360)",
+    "test": "a_name_a_stopped_record_has_is_passed_over",
+    "passes": true
+  },
+  {
+    "id": "quit-mark-scratch",
+    "milestone": 17,
+    "title": "A leftover of a mark's making is never written into (#360)",
+    "test": "a_leftover_of_the_marks_making_is_never_written_into",
+    "passes": true
+  },
+  {
+    "id": "quit-told-keeps-no-output",
+    "milestone": 17,
+    "title": "A busy agent's output isn't kept while it's told to stop again (#360)",
+    "test": "a_busy_hosts_output_isnt_kept_while_its_told_to_stop",
+    "passes": true
+  },
+  {
+    "id": "quit-told-lets-go",
+    "milestone": 17,
+    "title": "A host that never answers the word to stop is let go with the workspace (#360)",
+    "test": "a_host_that_never_answers_is_let_go_with_the_workspace",
+    "passes": true
+  },
+  {
+    "id": "lead-cut-short",
+    "milestone": 17,
+    "title": "A lead cut short before its start can be opened again (#347)",
+    "test": "a_lead_cut_short_before_its_start_can_be_opened_again",
+    "passes": true
+  },
+  {
+    "id": "lead-may-run",
+    "milestone": 17,
+    "title": "A lead that may run isn't opened again (#347)",
+    "test": "a_lead_that_may_run_is_not_opened_again",
+    "passes": true
+  },
+  {
+    "id": "lead-mark-its-own",
+    "milestone": 17,
+    "title": "A lead never writes over a file that isn't its mark (#347)",
+    "test": "a_lead_never_writes_over_a_file_that_isnt_its_mark",
+    "passes": true
+  },
+  {
+    "id": "lead-failed-before",
+    "milestone": 17,
+    "title": "A lead that failed before its start isn't left opening (#347)",
+    "test": "a_lead_that_failed_before_its_start_is_not_left_opening",
+    "passes": true
+  },
+  {
+    "id": "lead-may-run-words",
+    "milestone": 17,
+    "title": "A lead that may run is never said to have failed (#347)",
+    "test": "a_lead_that_may_run_is_never_said_to_have_failed",
+    "passes": true
+  },
+  {
+    "id": "lead-unclear-not-elsewhere",
+    "milestone": 17,
+    "title": "While the lead may be running, Manage harness doesn't offer to start it in another agent",
+    "test": "a_lead_that_may_run_is_offered_in_no_other_agent",
+    "passes": true
+  },
+  {
+    "id": "lead-refused-not-moved",
+    "milestone": 17,
+    "title": "Start in another agent moves the lead only where that start isn't refused",
+    "test": "a_start_thats_refused_never_moves_the_lead",
+    "passes": true
+  },
+  {
+    "id": "lead-unclear-amber",
+    "milestone": 17,
+    "title": "Beside the approval, a lead that may be running isn't said as an error",
+    "test": "a_lead_that_may_run_isnt_said_as_an_error_beside_the_approval",
+    "passes": true
+  },
+  {
+    "id": "lead-mark-let-go",
+    "milestone": 17,
+    "title": "Nobody is told a lead is being opened once the one who was opening it has let go",
+    "test": "a_leads_mark_is_free_once_let_go_though_a_child_has_it_open",
+    "passes": true
+  },
+  {
+    "id": "lead-superseded-mark",
+    "milestone": 17,
+    "title": "A superseded lead never writes over a later one's mark (#347)",
+    "test": "a_superseded_lead_never_writes_over_a_later_ones_mark",
+    "passes": true
+  },
+  {
+    "id": "lead-launched-unrecorded",
+    "milestone": 17,
+    "title": "A launched lead whose record fails isn't said to have failed (#347)",
+    "test": "a_launched_lead_whose_record_fails_is_not_said_to_have_failed",
+    "passes": true
+  },
+  {
+    "id": "attend-no-namesake",
+    "milestone": 17,
+    "title": "A finished turn whose tab has closed lists the agents and never brings another agent of its name forward (#365)",
+    "test": "a_finished_row_never_brings_a_namesakes_tab_forward",
+    "passes": true
+  },
+  {
+    "id": "attend-clash-own-tab",
+    "milestone": 17,
+    "title": "Go to Tab on a port two agents meet on goes to the very tab that wants it, renamed or numbered (#365)",
+    "test": "a_clash_goes_to_its_own_tab_renamed_or_numbered",
+    "passes": true
+  },
+  {
+    "id": "attend-start-card",
+    "milestone": 17,
+    "title": "A wish to start another with no tab known keeps to its card, and says so where another comes first (#365)",
+    "test": "a_wish_to_start_without_a_known_tab_keeps_to_its_card",
+    "passes": true
+  },
+  {
+    "id": "attend-never-another",
+    "milestone": 17,
+    "title": "No notification brings forward an agent it is not known to come from, and its button never says it goes to a tab (#365)",
+    "test": "no_row_brings_forward_an_agent_it_isnt_known_to_come_from",
+    "passes": true
+  },
+  {
+    "id": "attend-desktop-words",
+    "milestone": 17,
+    "title": "In Desktop, a row whose tab is not known says it lists the agents, and a wish to start another that it shows its question (#365)",
+    "test": "a_row_without_a_known_tab_never_says_it_goes_to_one",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "attend-clash-taken-over",
+    "milestone": 17,
+    "title": "A port another tab takes over between two looks is another clash, whose row goes to that tab (#365)",
+    "test": "a_clash_another_tab_takes_over_goes_to_that_tab",
+    "passes": true
+  },
+  {
+    "id": "attend-layer-words",
+    "milestone": 17,
+    "title": "In the layer, a row whose tab has closed says it lists the agents, in the workspace in front and in one behind (#365)",
+    "test": "a_row_whose_tab_closed_says_it_lists_the_agents_in_every_workspace",
+    "passes": true
+  },
+  {
+    "id": "attend-stopped-card",
+    "milestone": 17,
+    "title": "A row of an agent that has stopped since goes to its own card, never to one of its name that runs; with the card closed the agents are listed (#365)",
+    "test": "a_row_of_one_stopped_since_goes_to_its_own_card",
+    "passes": true
+  },
+  {
+    "id": "news-outside-agent",
+    "milestone": 17,
+    "title": "An agent in another terminal never takes over, marks or rings for the tab of its namesake here (#367)",
+    "test": "an_agent_in_another_terminal_never_takes_its_namesakes_tab",
+    "passes": true
+  },
+  {
+    "id": "news-closed-tab",
+    "milestone": 17,
+    "title": "Late news of a closed tab never goes to its only namesake (#367)",
+    "test": "a_closed_tabs_late_news_never_goes_to_its_namesake",
+    "passes": true
+  },
+  {
+    "id": "news-wrapped-agent",
+    "milestone": 17,
+    "title": "An agent a wrapper runs is found by the process over it where its news has no name (#367)",
+    "test": "an_agent_a_wrapper_runs_is_found_without_a_name",
+    "passes": true
+  },
+  {
+    "id": "news-inner-agent",
+    "milestone": 17,
+    "title": "An agent that a tab's agent runs never takes the tab over, though it inherits its name (#367)",
+    "test": "an_agent_run_by_a_tabs_agent_never_takes_the_tab",
+    "passes": true
+  },
+  {
+    "id": "news-outside-ended",
+    "milestone": 17,
+    "title": "What an agent in another terminal says as it ends takes no tab here (#367)",
+    "test": "an_agent_outside_that_has_ended_takes_no_tab",
+    "passes": true
+  },
+  {
+    "id": "news-two-wrappers",
+    "milestone": 17,
+    "title": "The first question of an agent that two wrappers start reaches the person on its own tab, named or not (#367)",
+    "test": "a_question_through_two_wrappers_is_its_tabs",
+    "passes": true
+  },
+  {
+    "id": "news-program-over",
+    "milestone": 17,
+    "title": "A tab whose first news named the process over it still takes the question of its own program (#367)",
+    "test": "what_runs_a_tabs_program_is_no_agent_over_it",
+    "passes": true
+  },
+  {
+    "id": "news-speaker-over",
+    "milestone": 17,
+    "title": "A speaker over the tab is no evidence of an inner agent, however deep the agent runs (#367)",
+    "test": "a_speaker_over_the_tab_proves_no_inner_agent",
+    "passes": true
+  },
+  {
+    "id": "news-without-id",
+    "milestone": 17,
+    "title": "Agents whose hooks give no session id are told apart by name and process, and a press goes to the one that asks (#367)",
+    "test": "agents_without_a_session_id_are_told_apart",
+    "passes": true
+  },
+  {
+    "id": "news-unplaced-asks",
+    "milestone": 17,
+    "title": "An agent under no tab and in no terminal, which can't be told from a tab's own, asks at the one tab of its name, until the tab's own agent has spoken (#367)",
+    "test": "an_agent_that_cant_be_placed_asks_at_the_tab_until_the_tabs_own_has_spoken",
+    "passes": true
+  },
+  {
+    "id": "news-parent-ended",
+    "milestone": 17,
+    "title": "An agent whose parent process has ended still asks at the tab whose terminal it's in (#367)",
+    "test": "an_agent_whose_parent_ended_still_asks_at_its_tab",
+    "passes": true
+  },
+  {
+    "id": "news-outside-proof",
+    "milestone": 17,
+    "title": "An agent is outside only where its terminal is known to be another: not through tmux, a container, or a process that can't be read (#367)",
+    "test": "only_a_terminal_known_to_be_another_proves_an_agent_outside",
+    "passes": true
+  },
+  {
+    "id": "news-beside-question",
+    "milestone": 17,
+    "title": "Another agent's news from the process of one that asks leaves the question standing, and a press on it goes to its tab (#367)",
+    "test": "another_agents_news_from_the_process_leaves_the_question",
+    "passes": true
+  },
+  {
+    "id": "news-new-session-ends",
+    "milestone": 17,
+    "title": "A new session of the agent that asked, in its process, ends the question nobody can answer any more (#367)",
+    "test": "a_new_session_of_the_agent_that_asked_ends_its_question",
+    "passes": true
+  },
+  {
+    "id": "news-tabs-terminal",
+    "milestone": 17,
+    "title": "An agent in a tab's own terminal asks at that tab, though its parent has ended and another process there has spoken (#367)",
+    "test": "an_agent_in_the_tabs_terminal_asks_there_after_another_has_spoken",
+    "passes": true
+  },
+  {
+    "id": "news-untold-no-proof",
+    "milestone": 17,
+    "title": "News that couldn't be told between two tabs isn't held against its agent once one tab is left (#367)",
+    "test": "news_that_couldnt_be_told_apart_is_no_proof_for_later",
+    "passes": true
+  },
+  {
+    "id": "news-number-again",
+    "milestone": 17,
+    "title": "A process that has the number and session of one proven to be outside is judged by itself (#367)",
+    "test": "a_number_used_again_inherits_no_proof",
+    "passes": true
+  },
+  {
+    "id": "news-beside-same-session",
+    "milestone": 17,
+    "title": "Another agent's news with the session id of one that asks changes nothing, and the one that asked still ends its question (#367)",
+    "test": "another_agents_news_with_the_same_session_leaves_the_question",
+    "passes": true
+  },
+  {
+    "id": "notebook-stop-confirmed",
+    "milestone": 17,
+    "title": "A stopped kernel is gone before it's said to be (#322)",
+    "test": "a_stopped_kernel_is_gone_before_it_is_said_to_be",
+    "passes": true
+  },
+  {
+    "id": "notebook-stop-unsure",
+    "milestone": 17,
+    "title": "A kernel nobody saw end is said to be unsure (#322)",
+    "test": "a_kernel_nobody_saw_end_is_said_to_be_unsure",
+    "passes": true
+  },
+  {
+    "id": "notebook-stop-one-bound",
+    "milestone": 17,
+    "title": "Kernels told at once end within one bound (#322)",
+    "test": "kernels_told_at_once_end_within_one_bound",
+    "passes": true
+  },
+  {
+    "id": "notebook-leaving-asks",
+    "milestone": 17,
+    "title": "Closing or quitting asks before it stops a cell (#322)",
+    "test": "leaving_asks_before_it_stops_a_cell",
+    "passes": true
+  },
+  {
+    "id": "notebook-jobs-at-kernel",
+    "milestone": 17,
+    "title": "A cell gone from the page still counts as running (#322)",
+    "test": "a_cell_gone_from_the_page_still_counts_as_running",
+    "passes": true
+  },
+  {
+    "id": "notebook-quit-unsaved-result",
+    "milestone": 17,
+    "title": "A result that can't be saved as Cellix quits is asked about (#322)",
+    "test": "a_result_that_cant_be_saved_as_cellix_quits_is_asked_about",
+    "passes": true
+  },
+  {
+    "id": "notebook-stopping-cancel",
+    "milestone": 17,
+    "title": "A quit that waits for a kernel can be cancelled (#322)",
+    "test": "a_quit_that_waits_for_a_kernel_can_be_cancelled",
+    "passes": true
+  },
+  {
+    "id": "notebook-unsure-asks",
+    "milestone": 17,
+    "title": "A kernel that may still run isn't replaced unasked (#322)",
+    "test": "a_kernel_that_may_still_run_isnt_replaced_unasked",
+    "passes": true
+  },
+  {
+    "id": "notebook-renamed-result",
+    "milestone": 17,
+    "title": "A result never goes into a file renamed or put there since (#322)",
+    "test": "a_result_never_goes_into_a_file_renamed_or_put_there_since",
+    "passes": true
+  },
+  {
+    "id": "notebook-close-others",
+    "milestone": 17,
+    "title": "Close Others leaves running cells, and an idle kernel stops unasked (#322)",
+    "test": "close_others_leaves_running_cells_and_an_idle_kernel_stops_unasked",
+    "passes": true
+  },
+  {
+    "id": "notebook-one-way-out",
+    "milestone": 17,
+    "title": "Every way out passes the one check (#322)",
+    "test": "every_way_out_passes_the_one_check",
+    "passes": true
+  },
+  {
+    "id": "notebook-close-others-stopping",
+    "milestone": 17,
+    "title": "Close Others waits for a kernel that is stopping (#322)",
+    "test": "close_others_waits_for_a_kernel_that_is_stopping",
+    "passes": true
+  },
+  {
+    "id": "notebook-state-close-result",
+    "milestone": 17,
+    "title": "A state window never drops a result it wasn't told of (#322)",
+    "test": "a_state_window_never_drops_a_result_it_wasnt_told_of",
+    "passes": true
+  },
+  {
+    "id": "notebook-yes-is-bound",
+    "milestone": 17,
+    "title": "A yes to stop cells is only for those it named (#322)",
+    "test": "a_yes_to_stop_cells_is_only_for_those_it_named",
+    "passes": true
+  },
+  {
+    "id": "notebook-save-question-run",
+    "milestone": 17,
+    "title": "A cell started under the save question is asked about (#322)",
+    "test": "a_cell_started_under_the_save_question_is_asked_about",
+    "passes": true
+  },
+  {
+    "id": "notebook-quit-with-window",
+    "milestone": 17,
+    "title": "A quit goes with the window that asked (#322)",
+    "test": "a_quit_goes_with_the_window_that_asked",
+    "passes": true
+  },
+  {
+    "id": "notebook-runner-no-word",
+    "milestone": 17,
+    "title": "A runner that ends without a word leaves a warning (#322)",
+    "test": "a_runner_that_ends_without_a_word_leaves_a_warning",
+    "passes": true
+  },
+  {
+    "id": "notebook-start-fails-clean",
+    "milestone": 17,
+    "title": "A start that fails leaves no kernel as it says so (#322)",
+    "test": "a_start_that_fails_leaves_no_kernel_as_it_says_so",
+    "passes": true
+  },
+  {
+    "id": "notebook-stop-slow-start",
+    "milestone": 17,
+    "title": "A stop during a slow start leaves no kernel (#322)",
+    "test": "a_stop_during_a_slow_start_leaves_no_kernel",
+    "passes": true
+  },
+  {
+    "id": "notebook-unseen-end-noted",
+    "milestone": 17,
+    "title": "An end nobody saw is noted until it's told (#322)",
+    "test": "an_end_nobody_saw_is_noted_until_its_told",
+    "passes": true
+  },
+  {
+    "id": "notebook-dont-save-is-bound",
+    "milestone": 17,
+    "title": "Don't Save answers for one window, one tab and what it showed (#322)",
+    "test": "dont_save_answers_for_one_window_one_tab_and_what_it_showed",
+    "passes": true
+  },
+  {
+    "id": "notebook-unseen-end-holds",
+    "milestone": 17,
+    "title": "An end nobody saw holds a quit and waits to be shown (#322)",
+    "test": "an_end_nobody_saw_holds_a_quit_and_waits_to_be_shown",
+    "passes": true
+  },
+  {
+    "id": "notebook-server-stop-asks",
+    "milestone": 17,
+    "title": "A server's stop asks about a notebook's cells and its idle kernel (#322)",
+    "test": "server_stop_asks_about_a_notebooks_cells_and_its_idle_kernel",
+    "passes": true
+  },
+  {
+    "id": "notebook-server-stop-keeps-output",
+    "milestone": 17,
+    "title": "A server's stop keeps what a running cell printed (#322)",
+    "test": "server_stop_keeps_what_a_running_cell_printed",
+    "passes": true
+  },
+  {
+    "id": "notebook-results-recovered",
+    "milestone": 17,
+    "title": "A notebook's unsaved results come back with its edits (#322)",
+    "test": "a_notebooks_unsaved_results_come_back_with_its_edits",
+    "passes": true
+  },
+  {
+    "id": "notebook-last-window-asks",
+    "milestone": 17,
+    "title": "The last window asks about a notebook's cells and results (#322)",
+    "test": "the_last_window_asks_about_a_notebooks_cells_and_results",
+    "passes": true
+  },
+  {
+    "id": "notebook-stop-word-lapses",
+    "milestone": 17,
+    "title": "A stop's word lapses once another cell is sent (#322)",
+    "test": "a_stops_word_lapses_once_another_cell_is_sent",
+    "passes": true
+  },
+  {
+    "id": "notebook-desktop-last-window",
+    "milestone": 17,
+    "title": "Desktop's last window asks about a notebook's cells (#322)",
+    "test": "the_last_window_asks_about_a_notebooks_cells",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "notebook-kept-result-own-cell",
+    "milestone": 17,
+    "title": "A kept result goes back only into its own cell (#322)",
+    "test": "a_kept_result_goes_back_only_into_its_own_cell",
+    "passes": true
+  },
+  {
+    "id": "notebook-result-newer-file",
+    "milestone": 17,
+    "title": "A result that comes back never goes over a newer file (#322)",
+    "test": "a_result_that_comes_back_never_goes_over_a_newer_file",
+    "passes": true
+  },
+  {
+    "id": "notebook-result-kept-apart",
+    "milestone": 17,
+    "title": "A result without its cell is kept apart (#322)",
+    "test": "a_result_without_its_cell_is_kept_apart",
+    "passes": true
+  },
+  {
+    "id": "notebook-page-no-notebook",
+    "milestone": 17,
+    "title": "A notebook's page never stands over a file that is no notebook (#322)",
+    "test": "a_notebooks_page_never_stands_over_a_file_that_is_no_notebook",
+    "passes": true
+  },
+  {
+    "id": "notebook-lost-results-said",
+    "milestone": 17,
+    "title": "Results a signalled server couldn't keep are said to be lost (#322)",
+    "test": "results_a_signalled_server_couldnt_keep_are_said_so",
+    "passes": true
+  },
+  {
+    "id": "notebook-apart-replaces-nothing",
+    "milestone": 17,
+    "title": "Results kept apart go in no other file's place (#322)",
+    "test": "what_is_kept_apart_replaces_nothing",
+    "passes": true
+  },
+  {
+    "id": "notebook-apart-said",
+    "milestone": 17,
+    "title": "A result that only went apart isn't said to be back (#322)",
+    "test": "a_result_that_only_went_apart_isnt_said_to_be_back",
+    "passes": true
+  },
+  {
+    "id": "notebook-warning-of-each",
+    "milestone": 17,
+    "title": "A warning shown for one kernel leaves the other's to tell (#322)",
+    "test": "a_warning_shown_for_one_kernel_leaves_the_other_to_tell",
+    "passes": true
+  },
+  {
+    "id": "notebook-warning-narrow",
+    "milestone": 17,
+    "title": "A narrow window says in short that a kernel may still run (#322)",
+    "test": "a_narrow_window_says_a_kernel_may_still_run_in_short",
+    "passes": true
+  },
+  {
+    "id": "notebook-result-after-dont-save",
+    "milestone": 17,
+    "title": "A result that comes after Don't Save is kept (#322)",
+    "test": "a_result_after_dont_save_is_kept",
+    "passes": true
+  },
+  {
+    "id": "notebook-cancelled-quit-keeps",
+    "milestone": 17,
+    "title": "A cancelled quit keeps what Don't Save would have lost (#322)",
+    "test": "a_cancelled_quit_keeps_what_dont_save_would_have_lost",
+    "passes": true
+  },
+  {
+    "id": "notebook-refused-quit-answer",
+    "milestone": 17,
+    "title": "A refused quit's answer isn't the next one's (#322)",
+    "test": "a_refused_quits_answer_is_not_the_next_ones",
+    "passes": true
+  },
+  {
+    "id": "notebook-finished-result-kept",
+    "milestone": 17,
+    "title": "A finished result is kept though the text is as saved (#322)",
+    "test": "a_finished_result_is_kept_though_the_text_is_as_saved",
+    "passes": true
+  },
+  {
+    "id": "notebook-exit-says-each",
+    "milestone": 17,
+    "title": "The exit says every kernel nobody saw end (#322)",
+    "test": "the_exit_says_every_kernel_nobody_saw_end",
+    "passes": true
+  },
+  {
+    "id": "notebook-kernel-note-opens",
+    "milestone": 17,
+    "title": "A kernel's note opens its notebook and stays (#322)",
+    "test": "a_kernels_note_opens_its_notebook_and_stays",
+    "passes": true
+  },
+  {
+    "id": "notebook-kernel-note-desktop",
+    "milestone": 17,
+    "title": "Desktop shows a kernel's note as no finished turn (#322)",
+    "test": "a_kernels_note_is_no_finished_turn",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "notebook-kernel-card-process",
+    "milestone": 17,
+    "title": "Desktop's card of a kernel shows its process (#322)",
+    "test": "a_kernels_card_shows_its_process",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "notebook-kernels-told-apart",
+    "milestone": 17,
+    "title": "Desktop tells two kernels of one notebook apart (#322)",
+    "test": "two_kernels_of_one_notebook_are_told_apart",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "notebook-bar-may-still-run",
+    "milestone": 17,
+    "title": "The notebook's bar says that a kernel may still run (#322)",
+    "test": "the_bar_says_that_a_kernel_may_still_run",
+    "passes": true
+  },
+  {
+    "id": "notebook-failed-start-keeps-warning",
+    "milestone": 17,
+    "title": "A yes that starts no kernel leaves the warning (#322)",
+    "test": "a_yes_that_starts_no_kernel_leaves_the_warning",
+    "passes": true
+  },
+  {
+    "id": "notebook-late-end-own-tab",
+    "milestone": 17,
+    "title": "A kernel's late end is never the next notebook's (#322)",
+    "test": "a_late_end_is_never_the_next_notebooks",
+    "passes": true
+  },
+  {
+    "id": "notebook-kernel-dies-in-a-cell",
+    "milestone": 17,
+    "title": "A kernel that dies in a cell leaves none running (#322)",
+    "test": "a_kernel_that_dies_in_a_cell_leaves_none_running",
+    "passes": true
+  },
+  {
+    "id": "notebook-quit-says-keep-running",
+    "milestone": 17,
+    "title": "Quit says what Keep Running does with the cells (#322)",
+    "test": "a_quit_says_what_keep_running_does",
+    "passes": true
+  },
+  {
+    "id": "delete-at-several-carets-outside",
+    "milestone": 17,
+    "title": "Delete with a caret at each line's end ends neither a window of its own nor a server",
+    "test": "delete_at_the_files_end_with_several_carets_ends_nothing",
+    "passes": true
+  },
+  {
+    "id": "a-report-holds-no-input",
+    "milestone": 17,
+    "title": "A report from the terminal that Cellix never asked for, such as of the system going dark, holds no key, click or wheel back",
+    "test": "a_report_nobody_asked_for_holds_no_input",
+    "passes": true
+  },
+  {
+    "id": "enter-ends-a-line-as-the-file-does",
+    "milestone": 17,
+    "title": "Enter and the commands that add or move a line end it as the file's own lines end, and Backspace takes that end as one",
+    "test": "enter_ends_a_line_as_the_files_own_do",
+    "passes": true
+  },
+  {
+    "id": "enter-in-a-state-window-ends-a-line-so",
+    "milestone": 17,
+    "title": "Enter in a state window ends a line as the file's own lines end",
+    "test": "enter_in_a_state_window_ends_a_line_as_the_files_own_do",
+    "passes": true
+  },
+  {
+    "id": "no-split-line-end",
+    "milestone": 17,
+    "title": "No motion stops inside a CRLF, and no command splits one",
+    "test": "no_command_splits_a_line_end_of_two_characters",
+    "passes": true
+  },
+  {
+    "id": "table-line-ends",
+    "milestone": 17,
+    "title": "A changed table keeps its own line ends, and the caret its cell",
+    "test": "a_changed_table_keeps_its_line_ends",
+    "passes": true
+  },
+  {
+    "id": "tracked-edit-is-one-step",
+    "milestone": 17,
+    "title": "With Track Changes on, an edit is one step to undo at every caret, and a line's end is never split",
+    "test": "a_tracked_edit_is_one_step_at_every_caret_and_splits_no_line_end",
+    "passes": true
+  },
+  {
+    "id": "kept-marker-let-go",
+    "milestone": 17,
+    "title": "A copy of comments let go of is told of though a process being started has its marker open",
+    "test": "a_marker_let_go_of_is_free_though_a_child_has_it_still",
+    "passes": true
+  },
+  {
+    "id": "discard-late-file",
+    "milestone": 17,
+    "title": "A file that comes after the last look isn't written over",
+    "test": "a_file_that_comes_after_the_last_look_stays",
+    "passes": true
+  },
+  {
+    "id": "discard-made-folders",
+    "milestone": 17,
+    "title": "Folders made for a file that isn't made go again",
+    "test": "folders_made_for_a_file_that_isnt_go_again",
+    "passes": true
+  },
+  {
+    "id": "undo-past-turn-end",
+    "milestone": 17,
+    "title": "A past turn whose end isn't a point here makes none of it",
+    "test": "a_past_turn_whose_end_isnt_a_point_here_makes_none_of_it",
+    "passes": true
+  },
+  {
+    "id": "doubted-looked-for-first",
+    "milestone": 17,
+    "title": "A comment that may have been posted is looked for in its doc before Retry",
+    "test": "a_comment_that_may_have_been_posted_is_looked_for_first",
+    "passes": true
+  },
+  {
+    "id": "doubted-warned-narrow",
+    "milestone": 17,
+    "title": "A Retry that could post twice is never without its warning",
+    "test": "a_retry_that_could_post_twice_is_never_without_its_warning",
+    "passes": true
+  },
+  {
+    "id": "remote-counts-apart",
+    "milestone": 17,
+    "title": "A remote doc's counts never stand on each other",
+    "test": "a_remote_docs_counts_never_stand_on_each_other",
+    "passes": true
+  },
+  {
+    "id": "reply-buttons-narrow",
+    "milestone": 17,
+    "title": "A reply's buttons are pressed where they stand on a narrow card",
+    "test": "a_replys_buttons_are_pressed_where_they_stand_on_a_narrow_card",
+    "passes": true
+  },
+  {
+    "id": "card-open-gives-way",
+    "milestone": 17,
+    "title": "A card's own Open in Doc gives way to that of a reply that may have been posted",
+    "test": "a_cards_open_in_doc_gives_way_to_its_replys",
+    "passes": true
+  },
+  {
+    "id": "reply-buttons-card-fill",
+    "milestone": 17,
+    "title": "A reply's plain buttons are filled as its card's own are, on a lit card too",
+    "test": "a_replys_buttons_are_filled_as_their_cards_are",
+    "passes": true
+  },
+  {
+    "id": "card-button-edges",
+    "milestone": 17,
+    "title": "A card's button is pressed where it's painted, to its edges and its foot",
+    "test": "a_cards_button_is_pressed_where_its_painted",
+    "passes": true
+  },
+  {
+    "id": "open-foot-never-posts",
+    "milestone": 17,
+    "title": "The foot of Open in Doc never posts again",
+    "test": "the_foot_of_open_in_doc_never_posts_again",
+    "passes": true
+  },
+  {
+    "id": "each-doubted-reply-by-itself",
+    "milestone": 17,
+    "title": "Each reply that may have been posted is retried by itself",
+    "test": "each_reply_that_may_have_been_posted_is_retried_by_itself",
+    "passes": true
+  },
+  {
+    "id": "copy-edge-never-posts",
+    "milestone": 17,
+    "title": "The edge of Copy never posts what's under it",
+    "test": "the_edge_of_copy_never_posts_whats_under_it",
+    "passes": true
+  },
+  {
+    "id": "undrawn-send-never-pressed",
+    "milestone": 17,
+    "title": "A Send that isn't drawn is never pressed",
+    "test": "a_send_that_isnt_drawn_is_never_pressed",
+    "passes": true
+  },
+  {
     "id": "machine-tab-says-what-is-short",
     "milestone": 17,
     "title": "The Machine tab says whether memory is short, which job holds the most, and lists the workspaces largest first",
     "test": "the_machine_tab_says_what_is_short_and_who_holds_it",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-rows-hold-their-order",
     "milestone": 17,
     "title": "The Machine tab's rows never move from under the pointer or a picked row as readings change",
     "test": "rows_hold_their_order_under_the_pointer_and_while_one_is_picked",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-keyboard",
     "milestone": 17,
     "title": "The Machine tab by keyboard: walk the list, open a workspace, draw by memory or cores",
     "test": "the_keyboard_walks_the_list_and_opens_a_workspace_and_orders_by_cores",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-never-zero-for-unknown",
     "milestone": 17,
     "title": "What the system doesn't say is said as not known or at least, never as nothing",
     "test": "what_the_system_does_not_say_is_never_nothing",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-nothing-opens-under-the-pointer",
     "milestone": 17,
     "title": "Nothing on the Machine tab opens by itself while the pointer is on the list",
     "test": "nothing_opens_by_itself_under_the_pointer",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-ended-rows-stay",
     "milestone": 17,
     "title": "An ended job keeps its row on the Machine tab while the pointer is on the list",
     "test": "an_ended_job_keeps_its_row_while_the_pointer_is_on_the_list",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-press-acts-on-what-was-shown",
     "milestone": 17,
     "title": "A press on the Machine tab acts only on what the window showed there",
     "test": "a_press_on_what_was_not_shown_there_does_nothing",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-unknown-space-is-nobodys",
     "milestone": 17,
     "title": "Memory no number accounts for is drawn as not known and given to nobody",
     "test": "space_no_number_accounts_for_belongs_to_nobody",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-first-list-under-a-resting-pointer",
     "milestone": 17,
     "title": "The Machine tab's first list comes though the pointer rests where it will be",
     "test": "a_pointer_resting_where_the_list_will_be_does_not_keep_it_empty",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-chart-keeps-its-room",
     "milestone": 17,
     "title": "The Machine tab's list doesn't move when the chart can first be drawn",
     "test": "the_list_stays_put_when_the_cores_become_known",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-stop-asks-first",
@@ -22902,14 +23873,14 @@
     "milestone": 17,
     "title": "Go to Tab on the Machine tab goes to the session's workspace",
     "test": "go_to_tab_leaves_the_layer_for_the_workspace_of_the_session",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-older-peer-keeps-its-page",
     "milestone": 17,
     "title": "A peer from before the Machine tab keeps its page when asked for it",
     "test": "a_tab_this_window_does_not_know_leaves_its_page_as_it_is",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-stop-only-once-seen",
@@ -22965,224 +23936,224 @@
     "milestone": 17,
     "title": "Everything else's CPU says it holds programs that ran only a moment",
     "test": "everything_elses_cpu_says_it_holds_programs_that_ran_only_a_moment",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-narrow-ages-whole",
     "milestone": 17,
     "title": "Narrow, the Machine tab's list says each job's age whole",
     "test": "a_narrow_list_says_each_jobs_age_whole",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-narrow-button-on-the-row",
     "milestone": 17,
     "title": "Narrow, Go to Tab stands on the row pointed at or picked alone",
     "test": "a_narrow_list_has_go_to_tab_on_the_row_pointed_at_or_picked_alone",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-narrow-switch",
     "milestone": 17,
     "title": "A narrow page switches between memory and CPU by the mouse",
     "test": "a_narrow_page_switches_between_memory_and_cpu_by_the_mouse",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-heaviest-job-size",
     "milestone": 17,
     "title": "The heaviest job says its size in the picture",
     "test": "the_heaviest_job_says_its_size_in_the_picture",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-bar-sign",
     "milestone": 17,
     "title": "The status bar says memory is short, with a tip, and a press opens Machine",
     "test": "the_bar_says_memory_is_short_with_the_page_shut_and_a_press_opens_it",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-button-only-once-shown",
     "milestone": 17,
     "title": "A narrow row's button takes no press before it has been on the screen",
     "test": "a_narrow_rows_button_takes_no_press_before_it_has_been_on_the_screen",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-very-narrow-keeps-the-name",
     "milestone": 17,
     "title": "A very narrow row keeps its name and goes by Enter",
     "test": "a_very_narrow_row_keeps_its_name_and_goes_by_enter",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-sign-from-a-server",
     "milestone": 17,
     "title": "A server's status bar says memory is short, and a press opens Machine in its window",
     "test": "pty_a_servers_bar_says_memory_is_short_and_a_press_opens_machine",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-sign-redraws",
     "milestone": 17,
     "title": "A change of the memory sign alone redraws",
     "test": "a_change_of_the_sign_alone_asks_for_a_redraw",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-memory-short-on-the-wire",
     "milestone": 17,
-    "title": "Memory short is said on the wire to old and new peers alike",
+    "title": "New peers read the memory warning, and an older peer can still read the summary",
     "test": "a_summary_says_memory_is_short_to_old_and_new_peers_alike",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-desktop-sidebar-sign",
     "milestone": 17,
     "title": "Desktop's sidebar foot says memory is short",
     "test": "desktop_says_at_the_sidebars_foot_that_memory_is_short",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-desktop-unread",
     "milestone": 17,
     "title": "Desktop's Machine page says why it can't be read",
     "test": "desktop_says_why_the_machine_cant_be_read",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-desktop-reader-ends",
     "milestone": 17,
     "title": "Desktop's Machine page leaves no reader behind",
     "test": "desktop_leaves_no_machine_reader_behind",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-desktop-reading-age",
     "milestone": 17,
     "title": "A machine reading's age is from when it came",
     "test": "desktop_counts_a_machine_readings_age_from_when_it_came",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-desktop-presses-shown",
     "milestone": 17,
     "title": "Desktop's Machine page presses only what it showed",
     "test": "desktop_presses_only_what_the_machine_page_showed",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-desktop-newest-go",
     "milestone": 17,
     "title": "Only the newest Go to Tab is kept",
     "test": "desktop_keeps_only_the_newest_go_to_tab",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-headline-shown",
     "milestone": 17,
     "title": "The headline's Go to takes no press once the lead changed",
     "test": "the_headlines_go_to_takes_no_press_after_another_takes_the_lead",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-partial",
     "milestone": 17,
     "title": "Machine says at least where something could not be read",
     "test": "a_machine_page_says_at_least_where_a_process_could_not_be_read",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-unsure",
     "milestone": 17,
     "title": "A held row that can't be read is not said to have ended",
     "test": "a_machine_row_held_while_it_cannot_be_read_is_not_said_to_have_ended",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-incomplete",
     "milestone": 17,
     "title": "An incomplete Machine list says so",
     "test": "a_machine_list_says_it_may_be_incomplete_and_what_it_could_read",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-same-name",
     "milestone": 17,
     "title": "Sessions that can't be told apart are one row",
     "test": "sessions_of_one_name_that_cannot_be_told_apart_are_one_row",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-picture-parts",
     "milestone": 17,
     "title": "The picture says at least where the list does",
     "test": "a_machine_picture_says_at_least_where_its_list_does",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-unread",
     "milestone": 17,
-    "title": "Machine drops old numbers when no reading comes",
+    "title": "Machine clears the numbers and the pick on a failure",
     "test": "a_machine_page_drops_old_numbers_when_no_reading_comes",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-most-unproven",
     "milestone": 17,
     "title": "A job with no memory reading leaves the most unproven",
     "test": "a_job_with_no_memory_reading_leaves_the_most_unproven",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-now-known",
     "milestone": 17,
     "title": "A session that becomes known is not said to have ended",
     "test": "a_session_that_becomes_known_is_not_said_to_have_ended",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-fixed-rows",
     "milestone": 17,
     "title": "The Machine list keeps its rows when it may be incomplete",
     "test": "a_machine_list_stays_on_its_rows_when_it_may_be_incomplete",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-desktop-rows-stay",
     "milestone": 17,
     "title": "Desktop's Machine list stays in place whatever the headline says",
     "test": "desktop_keeps_the_machine_list_in_place_whatever_the_headline_says",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-over",
     "milestone": 17,
     "title": "Charges over what is in use are said, with what is in memory",
     "test": "a_machine_charged_over_its_size_says_so_and_what_is_in_memory",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-free-share",
     "milestone": 17,
     "title": "What is free keeps its share of the picture",
     "test": "what_is_free_keeps_its_share_of_a_picture_that_comes_to_more",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-over-exact",
     "milestone": 17,
     "title": "The workspaces are said to pass what is in use only when they do",
     "test": "the_workspaces_are_said_to_pass_what_is_in_use_only_when_they_do",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-part-in-memory",
     "milestone": 17,
     "title": "A row that is a part says no exact amount in memory",
     "test": "a_machine_row_that_is_a_part_says_no_exact_amount_in_memory",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-read-whose-work",

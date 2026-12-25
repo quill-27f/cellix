@@ -24,6 +24,10 @@ const GRACE: Duration = Duration::from_secs(5);
 const ROW: f32 = 28.;
 /// The height of the line over the picture.
 const HEAD: f32 = 30.;
+/// The air between an area's edges and the parts in it.
+const INSET: f32 = 8.;
+/// The air between one area's edge and the next's.
+const AREA_GAP: f32 = 4.;
 const NARROW: f32 = 720.;
 
 /// The reader process, one to a window, ended when dropped.
@@ -31,6 +35,9 @@ struct Reader {
     /// Closing it is how the reader is told to end.
     stdin: Option<ChildStdin>,
     child: Option<Child>,
+    /// A scene's: a line has been taken.
+    #[cfg(all(feature = "visual", unix))]
+    said: bool,
     /// Each with when it came, whenever it's taken.
     lines: Receiver<(Instant, Result<Busy, String>)>,
     heard: Instant,
@@ -101,6 +108,8 @@ impl Reader {
             child: Some(child),
             lines,
             heard: Instant::now(),
+            #[cfg(all(feature = "visual", unix))]
+            said: false,
         };
         std::thread::Builder::new()
             .name("machine-read".into())
@@ -175,9 +184,33 @@ pub(super) struct Monitor {
     over_list: bool,
     /// The row the keys went to, to be scrolled into view.
     reveal: Option<usize>,
+    /// A scene's: the frames drawn since the reader's first line.
+    #[cfg(all(feature = "visual", unix))]
+    frames: u32,
+    /// A scene's: the page is scrolled to its end.
+    #[cfg(all(feature = "visual", unix))]
+    pub(super) to_end: bool,
 }
 
 impl Monitor {
+    /// Ten made-up minutes behind a scene's first reading, for its graphs.
+    #[cfg(all(feature = "visual", unix))]
+    pub(super) fn made_up_past(&mut self) {
+        const GIB: u64 = 1024 * 1024 * 1024;
+        for n in (1..60u64).rev() {
+            let Some(at) = Instant::now().checked_sub(Duration::from_secs(10 * n)) else {
+                continue;
+            };
+            let share = (60 - n) as f64 / 60.;
+            let mut busy = Busy::default();
+            busy.machine.cores = 10;
+            busy.machine.cpu = Some(2. + 4. * share + (n % 7) as f64 / 5.);
+            busy.machine.memory_total = Some(32 * GIB);
+            busy.machine.memory_free = Some(GIB * 15 - (share * 10.5 * GIB as f64) as u64);
+            self.readings.take(busy, false, at);
+        }
+    }
+
     /// Keeps a reader while the page is `up`, and takes what it has read. Shut, nothing is
     /// kept: what's read next is read anew.
     fn poll(&mut self, up: bool, cli: impl FnOnce() -> std::path::PathBuf, ctx: &Context) {
@@ -202,6 +235,10 @@ impl Monitor {
             match reader.lines.try_recv() {
                 Ok((at, Ok(busy))) => {
                     reader.heard = at;
+                    #[cfg(all(feature = "visual", unix))]
+                    {
+                        reader.said = true;
+                    }
                     self.readings.take(busy, self.over_list, at);
                 }
                 Ok((_, Err(ended))) => why = Some(ended),
@@ -312,13 +349,25 @@ impl Desktop {
                     }
                 });
             });
-        // The scene's picture, once a reading is on the page: the second frame's, which the
-        // other scenes take, comes before the reader's first line.
+        // The scene's picture, some frames after the reader's first line, which comes after
+        // the second frame's picture the other scenes take.
         #[cfg(all(feature = "visual", unix))]
-        if std::env::var_os("CELLIX_SCENE_CAPTURE").is_some()
-            && (self.monitor.readings.busy().is_some() || self.monitor.failed.is_some())
-        {
-            crate::visual::capture(ui.ctx(), "Machine");
+        if std::env::var_os("CELLIX_SCENE_CAPTURE").is_some() {
+            let read = self
+                .monitor
+                .reader
+                .as_ref()
+                .is_some_and(|reader| reader.said);
+            if read || self.monitor.failed.is_some() {
+                self.monitor.frames += 1;
+                // The sidebar's sign comes from the workspace's server, in its own time.
+                let signed = self.tabs.is_empty()
+                    || (self.tabs.iter()).any(|tab| tab.client.memory_short().is_some());
+                if self.monitor.frames > 20 && signed {
+                    crate::visual::capture(ui.ctx(), "Machine");
+                }
+                ui.ctx().request_repaint();
+            }
         }
         if again {
             self.monitor = Monitor::default();
@@ -349,7 +398,7 @@ fn draw(ui: &mut Ui, monitor: &mut Monitor) -> Option<Act> {
         "This computer"
     };
     ui.horizontal_wrapped(|ui| {
-        ui.heading("Machine");
+        ui.label(heavy("Machine").heading());
         ui.colored_label(weak, model::what(&busy, here, narrow));
     });
     let headline = model::headline(&busy, narrow);
@@ -371,31 +420,45 @@ fn draw(ui: &mut Ui, monitor: &mut Monitor) -> Option<Act> {
             act = Some(Act::GoTo(folder.clone(), socket.clone()));
         }
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            let said = egui::RichText::new(&headline.said).strong().size(16.);
+            let said = heavy(&headline.said).strong().size(16.);
             let said = if busy.machine.short {
                 said.color(amber)
             } else {
                 said
             };
             ui.add(egui::Label::new(said).truncate());
+            // Cut off, the sentence would lose what matters, so the short form stands in.
+            let body = egui::TextStyle::Body.resolve(ui.style()).size;
             if let Some(most) = &headline.most {
+                let most = match &headline.most_short {
+                    Some(short) if width(ui, most, body) > ui.available_width() => short,
+                    _ => most,
+                };
                 let most = egui::RichText::new(most).color(weak);
                 ui.add(egui::Label::new(most).truncate());
             }
         });
     });
-    ui.horizontal(|ui| {
+    let line = vec2(ui.available_width(), ROW);
+    ui.allocate_ui_with_layout(line, across, |ui| {
+        ui.set_min_size(line);
         let by_cpu = monitor.readings.by_cpu;
-        ui.colored_label(weak, model::picture_title(by_cpu));
-        for (name, cpu) in [("Memory", false), ("CPU", true)] {
-            if ui.selectable_label(by_cpu == cpu, name).clicked() {
+        for (name, cpu) in [("CPU", true), ("Memory", false)] {
+            // Both halves are outlined: an unpicked one with none reads as a label.
+            let half = egui::Button::new(name)
+                .selected(by_cpu == cpu)
+                .frame_when_inactive(true);
+            if ui.add(half).clicked() {
                 monitor.readings.order_by(cpu);
             }
         }
-        // Beside the heading, where it moves nothing.
-        if let Some(said) = model::over(&busy, narrow).filter(|_| !by_cpu) {
-            ui.add(egui::Label::new(egui::RichText::new(said).color(weak)).truncate());
-        }
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.colored_label(weak, model::picture_title(by_cpu));
+            // Beside the heading, where it moves nothing.
+            if let Some(said) = model::over(&busy, narrow).filter(|_| !by_cpu) {
+                ui.add(egui::Label::new(egui::RichText::new(said).color(weak)).truncate());
+            }
+        });
     });
     if let Some(row) = picture(ui, &monitor.readings, &busy, narrow) {
         act = Some(Act::Pick(row));
@@ -407,6 +470,10 @@ fn draw(ui: &mut Ui, monitor: &mut Monitor) -> Option<Act> {
     let said = if lacks { model::INCOMPLETE } else { " " };
     ui.add(egui::Label::new(egui::RichText::new(said).color(weak)).truncate());
     let list = ui.scope(|ui| list(ui, &monitor.readings, &busy, reveal));
+    #[cfg(all(feature = "visual", unix))]
+    if monitor.to_end {
+        ui.scroll_to_rect(list.response.rect, Some(egui::Align::BOTTOM));
+    }
     monitor.over_list = ui.rect_contains_pointer(list.response.rect);
     act.or(list.inner)
 }
@@ -426,6 +493,72 @@ fn width(ui: &Ui, text: &str, size: f32) -> f32 {
         .x
 }
 
+/// The weight of the headline and of the names a level up: workspaces over their sessions.
+const HEAVY: f32 = 600.;
+
+fn heavy(said: &str) -> egui::RichText {
+    egui::RichText::new(said).variation(b"wght", HEAVY)
+}
+
+/// `words`, heavier.
+fn name(ui: &Ui, clip: Rect, at: Pos2, text: &str, size: f32, ink: egui::Color32) {
+    let format = egui::TextFormat {
+        font_id: FontId::proportional(size),
+        color: ink,
+        coords: egui::epaint::text::VariationCoords::new([(b"wght", HEAVY)]),
+        ..Default::default()
+    };
+    let job = egui::text::LayoutJob::single_section(text.to_string(), format);
+    let painter = ui.painter().with_clip_rect(clip);
+    let galley = painter.layout_job(job);
+    painter.galley(at, galley, ink);
+}
+
+/// What a row is, as the terminal marks it: an agent, what it runs, or the rest.
+fn mark(ui: &Ui, center: Pos2, icon: cellix_render::Icon, ink: egui::Color32) {
+    let p = ui.painter();
+    let stroke = Stroke::new(1.3, ink);
+    let at = |x, y| center + vec2(x, y);
+    let line = |points: &[(f32, f32)]| {
+        let points = points.iter().map(|&(x, y)| at(x, y)).collect();
+        p.add(egui::Shape::line(points, stroke));
+    };
+    match icon {
+        cellix_render::Icon::Agents => {
+            let head = Rect::from_min_max(at(-6., -2.), at(6., 6.));
+            p.rect_stroke(head, 2., stroke, StrokeKind::Middle);
+            line(&[(0., -2.), (0., -6.)]);
+            for x in [-2.5, 2.5] {
+                p.circle_filled(at(x, 2.), 1.1, ink);
+            }
+        }
+        cellix_render::Icon::Terminal => {
+            line(&[(-6., -4.), (-2., 0.), (-6., 4.)]);
+            line(&[(0., 4.), (6., 4.)]);
+        }
+        cellix_render::Icon::More => {
+            for x in [-4.5, 0., 4.5] {
+                p.circle_filled(at(x, 0.), 1.3, ink);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A rounded area's edge in dashes, for what is nobody's.
+fn dashed(ui: &Ui, block: Rect, stroke: Stroke) {
+    let r = block.shrink(0.5);
+    let points = [
+        r.left_top(),
+        r.right_top(),
+        r.right_bottom(),
+        r.left_bottom(),
+        r.left_top(),
+    ];
+    let dashes = egui::Shape::dashed_line(&points, stroke, 4., 3.);
+    ui.painter().extend(dashes);
+}
+
 /// The areas side by side, each as wide as its share; gives the row a press on one picks.
 fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Row> {
     let Some((whole, areas)) = model::areas(page, busy, narrow) else {
@@ -437,18 +570,24 @@ fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Ro
     let visuals = ui.visuals();
     let (text, weak) = (visuals.text_color(), visuals.weak_text_color());
     let line = visuals.widgets.noninteractive.bg_stroke;
-    let fill = visuals.faint_bg_color;
-    let raised = visuals.widgets.inactive.weak_bg_fill;
+    // Workspaces stand off the ground, and what's in them off them.
+    // In the light theme a control's fill is white, which hardly shows on the ground there.
+    let fill = if visuals.dark_mode {
+        visuals.widgets.inactive.weak_bg_fill
+    } else {
+        visuals.panel_fill.lerp_to_gamma(text, 0.08)
+    };
+    let raised = fill.lerp_to_gamma(text, 0.08);
     let amber = crate::alerts::approval_colour(ui);
     const GAP: f32 = 2.;
     let shares = model::shares(whole, &areas);
-    let across = rect.width() - GAP * areas.len().saturating_sub(1) as f32;
+    let across = rect.width() - AREA_GAP * areas.len().saturating_sub(1) as f32;
     let mut at = rect.left();
     let mut pressed = None;
     for (area, share) in areas.iter().zip(shares) {
         let wide = (across * share as f32).max(0.);
         let block = Rect::from_min_size(pos2(at, rect.top()), vec2(wide, rect.height()));
-        at += wide + GAP;
+        at += wide + AREA_GAP;
         let response = ui.interact(
             block,
             egui::Id::unique(("monitor-area", &area.name, format!("{:?}", area.key))),
@@ -469,8 +608,13 @@ fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Ro
         if area.look == model::Look::Workspace {
             ui.painter().rect_filled(block, 4., fill);
         }
-        ui.painter()
-            .rect_stroke(block, 4., border, StrokeKind::Inside);
+        let nobodys = matches!(area.look, model::Look::Free | model::Look::Unknown);
+        if nobodys && !chosen && !response.hovered() {
+            dashed(ui, block, Stroke::new(1., weak.gamma_multiply(0.7)));
+        } else if area.look != model::Look::Workspace || chosen || response.hovered() {
+            ui.painter()
+                .rect_stroke(block, 4., border, StrokeKind::Inside);
+        }
         let room = block.shrink(9.);
         // Whole or not at all: where they don't fit, the pointer and the list say them.
         // "Everything else" has a short word for where the long one doesn't fit.
@@ -484,20 +628,22 @@ fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Ro
             } else {
                 weak
             };
-            words(ui, block, room.min, Align2::LEFT_TOP, name, 13., ink);
+            if area.look == model::Look::Workspace {
+                self::name(ui, block, room.min, name, 13., ink);
+            } else {
+                words(ui, block, room.min, Align2::LEFT_TOP, name, 13., ink);
+            }
             let under = room.min + vec2(0., 20.);
             words(ui, block, under, Align2::LEFT_TOP, &area.said, 12., weak);
         }
         let total: f64 = area.parts.iter().map(|p| p.value).sum();
-        if total <= 0. || wide < 24. {
+        if total <= 0. || wide < 32. {
             continue;
         }
+        let tall = if narrow { 32. } else { 62. };
         let foot = Rect::from_min_max(
-            pos2(
-                block.left() + GAP,
-                block.bottom() - if narrow { 34. } else { 64. },
-            ),
-            block.right_bottom() - vec2(GAP, GAP),
+            pos2(block.left() + INSET, block.bottom() - INSET - tall),
+            block.right_bottom() - vec2(INSET, INSET),
         );
         let across = foot.width() - GAP * area.parts.len().saturating_sub(1) as f32;
         let mut x = foot.left();
@@ -533,7 +679,26 @@ fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Ro
 fn figures(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) {
     let weak = ui.visuals().weak_text_color();
     ui.horizontal_wrapped(|ui| {
-        for (name, value, graph) in model::figures(page, busy, narrow) {
+        let mut said = model::figures(page, busy, narrow);
+        let gap = ui.spacing().item_spacing.x;
+        let needs = |ui: &Ui, (name, value, graph): &(&str, String, Option<bool>)| {
+            let bars = if graph.is_some() { 96. + gap } else { 0. };
+            width(ui, name, 13.) + width(ui, value, 13.) + gap + bars
+        };
+        // Load is the first to go: one figure alone on a second row reads as something else.
+        let whole: f32 = said.iter().map(|f| needs(ui, f) + 12. + 2. * gap).sum();
+        if whole - 12. - 2. * gap > ui.available_width() {
+            said.retain(|(name, ..)| *name != "Load");
+        }
+        for figure in said {
+            let needs = needs(ui, &figure);
+            let (name, value, graph) = figure;
+            // A figure goes to the next row whole, never its name without its number.
+            if ui.cursor().left() > ui.max_rect().left()
+                && ui.available_size_before_wrap().x < needs
+            {
+                ui.end_row();
+            }
             ui.colored_label(weak, name);
             if !value.is_empty() {
                 ui.label(value);
@@ -549,26 +714,34 @@ fn figures(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) {
 fn spark(ui: &mut Ui, page: &Readings, of_cpu: bool) {
     const BARS: u32 = 24;
     const WIDE: f32 = 4.;
-    let (rect, _) = ui.allocate_exact_size(vec2(BARS as f32 * WIDE, 16.), Sense::hover());
-    let Some((now, ..)) = page.history().back() else {
+    let history = page.history();
+    let Some((now, ..)) = history.back().filter(|_| history.len() > 1) else {
         return;
     };
     let span = model::HISTORY / BARS;
+    let bars: Vec<Option<f32>> = (0..BARS)
+        .rev()
+        .map(|back| {
+            let known: Vec<f32> = (history.iter())
+                .filter(|(then, ..)| {
+                    let age = now.saturating_duration_since(*then);
+                    age >= span * back && age < span * (back + 1)
+                })
+                .filter_map(|(_, cpu, memory)| if of_cpu { *cpu } else { *memory })
+                .collect();
+            let mean = known.iter().sum::<f32>() / known.len() as f32;
+            (!known.is_empty()).then(|| mean.clamp(0., 1.))
+        })
+        .skip_while(Option::is_none)
+        .collect();
+    let size = vec2(bars.len() as f32 * WIDE, 16.);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let ink = ui.visuals().weak_text_color();
-    for bar in 0..BARS {
-        let back = BARS - 1 - bar;
-        let known: Vec<f32> = (page.history().iter())
-            .filter(|(then, ..)| {
-                let age = now.saturating_duration_since(*then);
-                age >= span * back && age < span * (back + 1)
-            })
-            .filter_map(|(_, cpu, memory)| if of_cpu { *cpu } else { *memory })
-            .collect();
-        if known.is_empty() {
+    for (at, share) in bars.into_iter().enumerate() {
+        let Some(share) = share else {
             continue;
-        }
-        let share = (known.iter().sum::<f32>() / known.len() as f32).clamp(0., 1.);
-        let left = rect.left() + bar as f32 * WIDE;
+        };
+        let left = rect.left() + at as f32 * WIDE;
         let top = rect.bottom() - 1. - share * (rect.height() - 1.);
         let bar = Rect::from_min_max(pos2(left, top), pos2(left + WIDE - 1., rect.bottom()));
         ui.painter().rect_filled(bar, 0., ink);
@@ -589,7 +762,7 @@ fn list(ui: &mut Ui, page: &Readings, busy: &Busy, reveal: Option<usize>) -> Opt
     let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
     let cpu_right = head.right() - act_wide;
     let memory_right = cpu_right - cpu_wide;
-    let title = head.left_center() + vec2(8., 0.);
+    let title = head.left_center();
     words(
         ui,
         head,
@@ -618,10 +791,12 @@ fn list(ui: &mut Ui, page: &Readings, busy: &Busy, reveal: Option<usize>) -> Opt
         let chosen = page.picked.as_ref() == Some(&line.key);
         if chosen || ui.rect_contains_pointer(row) {
             let back = if chosen { picked } else { hover };
-            ui.painter().rect_filled(row, 4., back);
+            // The ground reaches past the words, which stand on the page's left edge.
+            ui.painter()
+                .rect_filled(row.expand2(vec2(8., 0.)), 4., back);
         }
         let middle = row.center().y;
-        let x = row.left() + 8. + f32::from(line.depth) * 24.;
+        let x = row.left() + f32::from(line.depth) * 24.;
         if matches!(line.key, Row::Place(_)) {
             let open = line.icon.0 == cellix_render::Icon::ChevronDown;
             let at = pos2(x + 5., middle);
@@ -633,6 +808,8 @@ fn list(ui: &mut Ui, page: &Readings, busy: &Busy, reveal: Option<usize>) -> Opt
             let points = points.map(|p| at + p).to_vec();
             ui.painter()
                 .add(egui::Shape::line(points, Stroke::new(1.4, weak)));
+        } else {
+            mark(ui, pos2(x + 6., middle), line.icon.0, weak);
         }
         let quiet = line.ended
             || line.unsure
@@ -648,7 +825,12 @@ fn list(ui: &mut Ui, page: &Readings, busy: &Busy, reveal: Option<usize>) -> Opt
         });
         let name_end = Rect::from_min_max(row.min, pos2(memory_right - memory_wide, row.max.y));
         let at = pos2(x + 20., middle);
-        words(ui, name_end, at, Align2::LEFT_CENTER, &line.name, 13., ink);
+        if matches!(line.key, Row::Place(_)) {
+            let top = at - vec2(0., 8.);
+            self::name(ui, name_end, top, &line.name, 13., ink);
+        } else {
+            words(ui, name_end, at, Align2::LEFT_CENTER, &line.name, 13., ink);
+        }
         let after = at.x + width(ui, &line.name, 13.) + 6.;
         // Whole or not at all: a cut age says nothing.
         let note = (model::notes(line).into_iter())
@@ -932,5 +1114,35 @@ mod tests {
         long.workspaces[0].sessions[0].jobs[0].words = "cargo test ".repeat(20);
         monitor.readings.take(long, false, Instant::now());
         assert_eq!(at(&ctx, &mut monitor), before);
+    }
+
+    #[test]
+    fn desktop_says_the_heaviest_job_in_short_where_the_sentence_would_be_cut() {
+        let ctx = Context::default();
+        let mut monitor = Monitor::default();
+        let mut busy = leads("Ada");
+        busy.machine.short = true;
+        busy.workspaces[0].sessions[0].jobs[0].words = "cargo test --workspace --release".into();
+        monitor.readings.take(busy.clone(), false, Instant::now());
+        let headline = model::headline(&busy, false);
+        let (most, short) = (headline.most.unwrap(), headline.most_short.unwrap());
+        for (wide, said) in [(1400., &most), (720., &short)] {
+            let mut texts = Vec::new();
+            // Twice: the first frame only measures.
+            for _ in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(wide, 720.))),
+                    ..Default::default()
+                };
+                let output = crate::tests::headless(&ctx, input, |ui| drop(draw(ui, &mut monitor)));
+                texts = (output.shapes.iter())
+                    .filter_map(|shape| match &shape.shape {
+                        egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                        _ => None,
+                    })
+                    .collect();
+            }
+            assert!(texts.iter().any(|t| t == said), "{wide}: {texts:?}");
+        }
     }
 }

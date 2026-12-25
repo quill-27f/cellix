@@ -279,6 +279,7 @@ fn every_kind_needs_the_person_everywhere_or_nowhere() {
         let line = |seen| {
             cellix_components::want::line(&[cellix_components::want::Waiting {
                 kind: &sent,
+                key: None,
                 title: "Something happened",
                 who: None,
                 age: 5,

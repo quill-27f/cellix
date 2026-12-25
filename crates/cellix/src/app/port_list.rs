@@ -31,6 +31,7 @@ impl App {
             .filter_map(|(s, (name, _))| {
                 Some(Tab {
                     name,
+                    key: s.tab_key(),
                     pid: s.program_pid()?,
                 })
             })

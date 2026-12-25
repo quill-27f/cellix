@@ -160,7 +160,7 @@ impl App {
     /// A right click in the Comments pane: on a card, Copy where words on the cards are
     /// selected, Copy Comment and Copy Quote; on a link, the link's rows over those (the user,
     /// 20 November: "I cannot do copy paste from comments, which is a crucial feature").
-    pub(super) fn comment_link_menu(&mut self, screen: Rect, at: (u16, u16, f32)) {
+    pub(super) fn comment_link_menu(&mut self, screen: Rect, at: (f32, u16, f32)) {
         let top = self.dock.tops.of(Front::Comments);
         let (hit, card) = self.card_rows(|shown, measure| {
             let hit = threads::hit(screen, shown, top, at, measure);
@@ -205,7 +205,7 @@ impl App {
             None => items,
         };
         if !items.is_empty() {
-            self.show_link_menu((at.0, at.1), items);
+            self.show_link_menu((at.0 as u16, at.1), items);
         }
     }
 
@@ -309,7 +309,7 @@ impl App {
             return false;
         }
         let top = self.dock.tops.of(Front::Comments);
-        let at = (x, y, self.view.pointer.1);
+        let at = (self.view.pointer.0, y, self.view.pointer.1);
         self.card_rows(|shown, measure| threads::hit(screen, shown, top, at, measure))
             .is_some_and(|hit| matches!(hit, ThreadHit::Link(..)))
     }

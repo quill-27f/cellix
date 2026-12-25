@@ -3251,6 +3251,239 @@ fn server_stop_refuses_while_an_agent_runs_and_ends_both_with_yes() {
     assert_eq!(none.status.code(), Some(3), "{none:?}");
 }
 
+/// A host this test started, held with SIGSTOP and let go again, also where the test fails.
+struct Paused(signal::Kept);
+
+impl Paused {
+    fn new(kept: &signal::Kept) -> Self {
+        assert!(
+            kept.signal(libc::SIGSTOP),
+            "{kept:?} ended before its pause"
+        );
+        Self(kept.clone())
+    }
+}
+
+impl Drop for Paused {
+    fn drop(&mut self) {
+        self.0.signal(libc::SIGCONT);
+    }
+}
+
+/// Ends a host a failed test leaves, its program with it, only while it's still the one kept.
+struct EndsHost(signal::Kept);
+
+impl Drop for EndsHost {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.signal(libc::SIGKILL);
+        }
+    }
+}
+
+/// The host that runs `helper`: its parent, as the system says, and a host of `place`'s own.
+fn host_of(place: &Place, helper: u32) -> signal::Kept {
+    let out = (Command::new("ps").args(["-o", "ppid=", "-p", &helper.to_string()]))
+        .output()
+        .unwrap();
+    let pid: u32 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
+    let cache = place.cache().display().to_string();
+    let what = signal::started(pid).unwrap();
+    assert!(
+        what.contains("session-host") && what.contains(&cache),
+        "{what}"
+    );
+    signal::Kept::new(pid, &cache)
+}
+
+/// `cellix server stop` ends the server in time though an agent's host is held, and names the
+/// agent it left running; let go, that host hears the word all the same (#347).
+#[test]
+fn server_stop_ends_beside_a_held_host_that_hears_the_word_later() {
+    let place = Place::new();
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    let helper = start_helper(&mut client, &place, "helper");
+    let host = host_of(&place, helper);
+    let _ends = (EndsOnFailure(&place, None), EndsHost(host.clone()));
+    let paused = Paused::new(&host);
+    let began = Instant::now();
+    let stopped = server(&place, &["stop", "--yes", &folder.display().to_string()]);
+    let took = began.elapsed();
+    assert!(stopped.status.success(), "{stopped:?}");
+    assert!(took < Duration::from_secs(15), "held up for {took:?}");
+    let said = String::from_utf8_lossy(&stopped.stdout);
+    assert!(
+        said.contains("helper runs there, left running"),
+        "{stopped:?}"
+    );
+    drop(paused);
+    wait_until("its host never heard it", || !host.signal(0));
+    wait_until("the agent outlived its host", || !alive(helper));
+}
+
+/// Stands in for Jupyter's client library, which the notebook's runner takes from its folder:
+/// a cell runs until a file named `go` is there, for 60 s at most.
+const JUPYTER: &str = r#"
+import os, queue, subprocess, sys, time
+KERNEL = "import time; time.sleep(60)"
+class KernelManager:
+    provisioner = None
+    def __init__(self, kernel_name):
+        self.said = []
+    def start_kernel(self):
+        self.kernel = subprocess.Popen([sys.executable, '-c', KERNEL], start_new_session=True,
+                                       stdout=subprocess.DEVNULL)
+    def client(self):
+        return self
+    def start_channels(self):
+        pass
+    def wait_for_ready(self, timeout):
+        pass
+    def interrupt_kernel(self):
+        self.said.append(('stream', {'name': 'stdout', 'text': 'last words\n'}))
+    def is_alive(self):
+        return self.kernel.poll() is None
+    def execute(self, code, allow_stdin):
+        self.said = [('stream', {'name': 'stdout', 'text': 'half way\n'})]
+        return 1
+    def get_iopub_msg(self, timeout):
+        if self.said:
+            kind, content = self.said.pop(0)
+        elif os.path.exists('go'):
+            kind, content = 'status', {'execution_state': 'idle'}
+        else:
+            time.sleep(timeout)
+            raise queue.Empty
+        return {'parent_header': {'msg_id': 1}, 'msg_type': kind, 'content': content}
+"#;
+
+/// A window on `place` with a notebook open whose one cell has printed and still runs, its text
+/// cell typed in where it's `edited`.
+fn running_notebook(place: &Place, edited: bool) -> (Client, PathBuf, String) {
+    let package = place.root.join("jupyter_client");
+    std::fs::create_dir(&package).unwrap();
+    std::fs::write(package.join("__init__.py"), "").unwrap();
+    std::fs::write(package.join("manager.py"), JUPYTER).unwrap();
+    let book = place.root.join("analysis.ipynb");
+    let cell = serde_json::json!({"cell_type": "code", "id": "a", "execution_count": null,
+        "metadata": {}, "outputs": [], "source": ["one()"]});
+    let words = serde_json::json!({"cell_type": "markdown", "id": "w", "metadata": {},
+        "source": ["Words"]});
+    let json = serde_json::json!({"cells": [words, cell], "metadata": {}, "nbformat": 4,
+        "nbformat_minor": 5});
+    std::fs::write(&book, json.to_string()).unwrap();
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let folder = folder.display().to_string();
+    let mut client = Client::attach(place, &[], &[], cellix_wire::MAJOR);
+    client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    client.send(&ClientMsg::Command(WireCommand::OpenFile(
+        book.display().to_string(),
+    )));
+    client.wait_for("one()");
+    if edited {
+        for c in "mine ".chars() {
+            client.key(c);
+        }
+        client.wait_for("mine ");
+    }
+    let key = |key, mods| {
+        ClientMsg::Input(Input::Key {
+            key,
+            mods,
+            repeat: false,
+        })
+    };
+    client.send(&key(Key::F(1), Mods::default()));
+    for c in "Run All Cells".chars() {
+        client.key(c);
+    }
+    client.wait_for("Run All Cells");
+    client.send(&key(Key::Enter, Mods::default()));
+    client.wait_for("half way");
+    (client, book, folder)
+}
+
+/// Waits until `server ls` names `words` among what runs: it lists what the server counted at
+/// its last tick.
+#[track_caller]
+fn ls_names(place: &Place, words: &str) {
+    wait_until("ls never named it", || {
+        server_ls(place).first().is_some_and(|s| {
+            s["running"].as_array().is_some_and(|names| {
+                names
+                    .iter()
+                    .any(|n| n.as_str().is_some_and(|n| n.contains(words)))
+            })
+        })
+    });
+}
+
+/// A notebook's running cells are work a server's stop names and asks about, though no agent
+/// runs. Once they're done it names the idle kernel, whose variables would be lost, and with a
+/// yes it ends all, with what was printed saved (#322).
+#[test]
+fn server_stop_asks_about_a_notebooks_cells_and_its_idle_kernel() {
+    let place = Place::new();
+    let (client, book, folder) = running_notebook(&place, false);
+    let refuses = |words: &str| {
+        let refused = server(&place, &["stop", "--", &folder]);
+        let said = String::from_utf8_lossy(&refused.stderr).to_string();
+        assert_eq!(refused.status.code(), Some(4), "{said}");
+        assert!(said.contains(words) && said.contains("--yes"), "{said}");
+    };
+    ls_names(&place, "cells in analysis.ipynb");
+    refuses("cells in analysis.ipynb");
+    std::fs::write(place.root.join("go"), "").unwrap();
+    ls_names(&place, "analysis.ipynb's idle kernel");
+    refuses("analysis.ipynb's idle kernel");
+    let pid = server_pid(&place) as u32;
+    let stopped = server(&place, &["stop", "--yes", "--", &folder]);
+    assert!(stopped.status.success(), "{stopped:?}");
+    wait_until("the stop left the server running", || !alive(pid));
+    let saved = std::fs::read_to_string(&book).unwrap();
+    assert!(saved.contains("half way"), "{saved}");
+    let _ = client.detach();
+}
+
+/// A server stopped while a cell still runs keeps all it printed, its last words on being
+/// interrupted among them: in the notebook's file, or, where the person has unsaved edits
+/// there, beside those, with the file left alone and that said. Another file with unsaved
+/// edits has no results to be warned of (#322).
+#[test]
+fn server_stop_keeps_what_a_running_cell_printed() {
+    for edited in [false, true] {
+        let place = Place::new();
+        let (mut client, book, folder) = running_notebook(&place, edited);
+        type_into_notes(&mut client, &place, "changed ");
+        let pid = server_pid(&place) as u32;
+        // What the yes is for is said before it's given; the stop itself doesn't list it again.
+        ls_names(&place, "cells in analysis.ipynb");
+        let asked = server(&place, &["stop", "--", &folder]);
+        let said = String::from_utf8_lossy(&asked.stderr).to_string();
+        assert_eq!(asked.status.code(), Some(4), "{said}");
+        assert!(said.contains("cells in analysis.ipynb"), "{said}");
+        let stopped = server(&place, &["stop", "--yes", "--", &folder]);
+        assert!(stopped.status.success(), "{stopped:?}");
+        wait_until("the stop left the server running", || !alive(pid));
+        let file = std::fs::read_to_string(&book).unwrap();
+        let state = place.state();
+        let kept = std::fs::read_to_string(&state).unwrap();
+        for words in ["half way", "last words"] {
+            assert_eq!(file.contains(words), !edited, "{words}: {file}");
+            assert_eq!(kept.contains(words), edited, "{words}: {kept}");
+        }
+        assert!(!file.contains("mine") && kept.contains("changed "));
+        let notes: String = std::fs::read_dir(state.parent().unwrap())
+            .unwrap()
+            .filter_map(|entry| std::fs::read_to_string(entry.unwrap().path()).ok())
+            .collect();
+        assert_eq!(notes.contains("The last results in analysis.ipynb"), edited);
+        assert!(!notes.contains("The last results in notes.txt"));
+        let _ = client.detach();
+    }
+}
+
 /// What `cellix server ls` says a stop ends is the server's own count, and a stop given the
 /// token it listed ends nothing that wasn't listed: once an agent starts, the old token stops
 /// nothing, and the new one stops both (Codex on #107, 11 and 12).

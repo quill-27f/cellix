@@ -172,7 +172,10 @@ impl App {
                 editor.title()
             ));
         }
-        let closed = self.editors.remove(index);
+        let cleared = self.clear_to_discard(index)?;
+        let Some(closed) = cleared.and_then(|cleared| self.take_tab(cleared)) else {
+            return Ok(());
+        };
         if let Some(plan) = &self.plan
             && closed.buffer.path() == Some(plan.path.as_path())
         {

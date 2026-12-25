@@ -2,6 +2,51 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.41.5] - 2026-12-25
+
+Before you update:
+- **Restart running workspace servers after the update**, or the old version goes on running in them. Let your notebooks' cells finish and save the notebooks first: a server from before this version doesn't keep their results as it stops.
+
+### Fixed
+- **Stopping a notebook stops its cells.** Closing its tab, Restart Kernel, Quit and closing the last window now stop the cell that's running and the ones waiting, and ask the kernel to end. Before a close or a quit stops cells, Cellix asks and says how many; Restart Kernel stops them without asking. Where the workspace can stay open without its window, Quit also offers Keep Running, which lets the cells go on. Stay Open cancels the closing, but cells that are being stopped already still stop. Cellix saves what it has received of a cell's output, unless you choose not to save it or the file can't be written. If Cellix can't tell whether a kernel has ended, a notification says so, with its process number where that's known, and stays until you dismiss it. While the workspace stays open, a click on it goes to the notebook's tab, or to the notebook that's at its path now; in Desktop, its button does.
+- **A notebook's result that no longer fits its cell isn't lost.** One kept with your unsaved edits, whose cell has changed by the time you open the folder again, gets a notebook of its own, and Notifications says where.
+- **A notebook's kernel that dies by itself** no longer leaves its cell showing as running. The next cell you run starts a new kernel.
+- **An agent that may not have got the word to stop is named.** When you stop a workspace, Cellix waits, two seconds at most, until the word has gone out to each agent. Any it can't be sure of are listed by name in Notifications when you open the workspace again. After Stop and Quit, an agent with a conversation to resume is then told to stop once more, where Cellix can tell it for certain, and Notifications says what came of it. While that isn't certain, its card says so, and Resume asks first. Check that it has stopped before you choose Resume Anyway, or it can run twice.
+- **A notification no longer brings up another agent in place of one whose tab has closed.** For an agent's ordinary news, its button says Show Agents then, and lists them. Closing what came up could end the wrong one.
+- **An agent known to be in another terminal is no longer taken for one of your tabs.** Its news went to the tab of the same agent here: that tab was marked, rang, and stayed tied to the other session. While a tab's question waits, news from a second agent in the same program no longer hides it, unless that one asks too.
+- **A comment or reply that may have been posted: look first, then retry.** Open in Doc is the button that stands out now, where Cellix knows the document's link, and Retry, which could post it twice, is always a plain one. The head of the pane counts such a comment as unsure and no longer as posted.
+- **A press on the edge of a comment card's button is that button's.** On its lowest few pixels, the button below took the press: Post to Doc under Post Reply or Copy, or, on a narrow card, Send under Accept Rewrite. On its right edge nothing happened. Over the cards, the top edge of Send was Check My Review's.
+- **The notice of comments left in a file of their own is no longer missed** when Cellix opens a folder's tabs again. It could stay away till the next open.
+- **A harness lead whose start was cut short can be opened again when Cellix can tell that nothing started**, without restarting the computer. Where Cellix can't tell whether the lead runs, it says "may be running", why, and what to do. A start that's refused because a lead may already be running, or because the harness is paused, no longer changes which agent leads.
+- **The window no longer goes deaf when the system changes between light and dark.** With a report from the terminal that Cellix doesn't know, every key and click was lost until you typed c or u.
+- **Enter ends a line as the file does.** In a file with Windows line ends it put in a plain one. Commands that add, copy, move or comment lines do the same, and Backspace and Delete take such a line end whole.
+- **Track Changes with several cursors.** A paste over a selection reaches every cursor, one Undo takes it back whole, and a Windows line end is no longer split. With words selected, Cut marks those and nothing else: it could leave them and mark the character before another cursor instead.
+- **On macOS, `cellix server ls` and `stop` no longer miss a healthy server** that had answered and closed the connection already, or whose answer was long. It could be shown as not answering, and `--all` left it out.
+
+### Known
+- **If the Cellix process that runs a notebook is killed while a cell runs, the cell ends too**, and what it had printed since the last save is gone. That's the workspace's server where it has one; closing a window alone doesn't end it. Run the cell again.
+- If a kernel takes too long to stop, the last of its cell's output can be missing.
+- If you rename a notebook while its cell runs, the result stays in the open tab, unsaved, and goes into no file. Copy what you need before you close the tab.
+- A program that a notebook's cell started on its own, in the background, can run on after the kernel is stopped. End it yourself.
+- If you close a notebook whose old kernel may still be running and open it again, its first cell starts a new kernel without asking. The notification about the old one stays, with its process number if that's known.
+- **A stop doesn't reach an agent the workspace hasn't joined yet**, as one started a moment before. It runs on, and you find it as a running tab when you open the workspace again, if it answers then. If there's no such tab, make sure that its process has ended before you start it again.
+- **A question can go unseen in rare cases. Look in the tab itself:**
+  - where the tab's command starts a program like tmux that Cellix doesn't know, and that doesn't pass on the tab's name;
+  - where the agent runs in a tmux first started from another tab that has closed since;
+  - where a second agent of the same kind runs in tmux inside a tab whose own agent has said something already;
+  - where several tabs run the same agent and nothing in its news says which tab it's from;
+  - where two agents give no session of their own: the second one's question takes the first one's place in the list.
+- Before a tab's own agent has said its first word, one outside Cellix that can't be told apart can be taken for it.
+- Where a harness lead's program may already have begun, or its start was cut short in an earlier version, Cellix can't tell whether it runs, even if it does: look for its tab. If it isn't there, restart the computer, then press Retry.
+- If a lead's new agent can't start, as when it isn't signed in, it still counts as the lead. Change it back in Manage harness.
+- If a server's list has changed since you were asked about a stop, cancel and press Stop again. Ctrl+C doesn't take back a `cellix server stop` that was sent.
+- **Where a reply may have been posted**, look in the document before you press Retry.
+- What you type in the first moment after coming back to Cellix's window can be lost, for up to a quarter of a second, or a second in tmux. If you switch away again in that same moment, Cellix can miss it, and a request that came while you were away may take your first press on return. Look before you press.
+- With the pointer on the lowest edge of a comment card's button, or the top edge of Send over the cards, the button beside that edge can light up. The press is right.
+- In a narrow pane, a card you haven't pressed doesn't say that a reply of yours failed or may have been posted, and the head's count is of comments only. Press the card to see its replies.
+- On a disk that can't lock files, as some network drives, Cellix keeps your unsaved comments in their own file but doesn't tell you of it the next time you open the project. Look for `threads.mine-` files in `.cellix`.
+- The other points under Known in 0.41.4 stand, except those named as fixed here.
+
 ## [0.41.4] - 2026-12-25
 
 Before you update:

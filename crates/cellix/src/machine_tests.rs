@@ -1136,34 +1136,53 @@ fn narrow() -> (tempfile::TempDir, Workspaces) {
 #[test]
 fn a_narrow_list_has_go_to_tab_on_the_row_pointed_at_or_picked_alone() {
     let (_dir, mut spaces) = narrow();
-    assert!(!screen(&spaces).text().contains("Go to Tab"));
-    let y = row(&spaces, "Claude 1");
+    let buttons = |spaces: &Workspaces| screen(spaces).text().matches("Go to Tab").count();
+    assert_eq!(buttons(&spaces), 0);
+    let (y, other) = (row(&spaces, "Claude 1"), row(&spaces, "Codex 1"));
+    // One on the whole screen, on Claude 1's row, and so none on Codex 1's.
+    let on_claude_alone = |spaces: &Workspaces| {
+        let grid = screen(spaces);
+        assert_eq!(buttons(spaces), 1, "{}", grid.text());
+        assert!(grid.row_text(y).contains("Go to Tab"), "{}", grid.text());
+        assert!(
+            !grid.row_text(other).contains("Go to Tab"),
+            "{}",
+            grid.text()
+        );
+    };
     mouse(&mut spaces, MouseKind::Move, (10, y));
-    assert!(screen(&spaces).row_text(y).contains("Go to Tab"));
+    on_claude_alone(&spaces);
     mouse(&mut spaces, MouseKind::Move, (10, 0));
-    assert!(!screen(&spaces).text().contains("Go to Tab"));
+    assert_eq!(buttons(&spaces), 0);
     key(&mut spaces, Key::Down);
     key(&mut spaces, Key::Down);
-    assert!(screen(&spaces).row_text(y).contains("Go to Tab"));
+    on_claude_alone(&spaces);
 }
 
 #[test]
 fn a_narrow_page_switches_between_memory_and_cpu_by_the_mouse() {
     let (_dir, mut spaces) = narrow();
-    press_last_but_the_heading(&mut spaces, "CPU");
-    assert!(screen(&spaces).text().contains("Idle"));
+    // By memory the picture has what's free; by CPU, what's idle.
+    let shows = |spaces: &Workspaces, there: &str, gone: &str| {
+        let text = screen(spaces).text();
+        assert!(text.contains(there) && !text.contains(gone), "{text}");
+    };
+    shows(&spaces, "Free", "Idle");
+    press_the_switch(&mut spaces, "CPU");
+    shows(&spaces, "Idle", "Free");
+    press_the_switch(&mut spaces, "Memory");
+    shows(&spaces, "Free", "Idle");
 }
 
-/// Presses the first place below the headline that says `text` with "Memory" before it: the
-/// switch.
-fn press_last_but_the_heading(spaces: &mut Workspaces, text: &str) {
+/// Presses `half` of the switch: the first row with "Memory" and then "CPU" on it.
+fn press_the_switch(spaces: &mut Workspaces, half: &str) {
     let grid = screen(spaces);
     let (x, y) = (0..grid.height())
         .find_map(|y| {
             let line = grid.row_text(y);
-            let at = line
-                .find(text)
-                .filter(|at| line[..*at].contains("Memory"))?;
+            let memory = line.find("Memory")?;
+            line[memory..].find("CPU")?;
+            let at = line.find(half)?;
             Some((line[..at].chars().count() as u16, y))
         })
         .unwrap_or_else(|| panic!("no switch in {}", grid.text()));
@@ -1260,7 +1279,7 @@ fn a_very_narrow_row_keeps_its_name_and_goes_by_enter() {
 }
 
 #[test]
-fn a_change_of_the_sign_alone_asks_for_a_redraw() {
+fn the_bar_takes_new_totals_as_a_change_and_the_same_ones_as_none() {
     let (_dir, mut spaces) = window(170);
     let app = spaces.app_mut();
     assert!(app.machine_totals(&short().machine));
