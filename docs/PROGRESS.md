@@ -10386,7 +10386,16 @@ argument". An attach that was taken by a server that then went was said to have 
 ## A message is entered only behind its own text (found with #324; claude-leads)
 
 - A message to an agent is its text and then an Enter. Where the agent had stopped reading and the text was refused, the Enter was sent all the same: with room come between the two, it sent whatever the person had begun there. No Enter goes now without the text (`send_line`, `deliver`, `submit`).
-- Whoever sends hears it. Comments that didn't go keep waiting and the bar says why, where they were marked as sent; a comment on a web page is queued for the next prompt; a to-do isn't marked as given to a tab; `cellix agent send` fails with the reason.
+- Whoever sends hears what the window's own queue refused. Comments that didn't go keep waiting and the bar says why, where they were marked as sent; a comment on a web page is queued for the next prompt; a to-do isn't marked as given to a tab; `cellix agent send` fails with the reason.
 - Where the text went and only its Enter was refused, the words say to press Enter there. The comments in it still count as waiting, so they can go a second time.
 - A to-do given to an agent with a name goes by `cellix agent send`'s way, whose answer nobody hears there: it's marked as given whatever comes of it, as before.
+- Left for #408: a session that a host runs has a second queue, the host's to the program. What that one refuses nobody hears, and the Enter behind it can still go. A memory in the host of what it refused was tried and taken out: the bytes don't say whose an Enter is.
+- Not compiled and not run yet.
+
+## A message's Enter stays with its text and its session (found with #324; claude-leads)
+
+- After codex-review on d3dc8c6e5. `cellix agent send` enters a message a moment after typing it, and looked the agent up by name again for that. With the session ended meanwhile, one of the same name got a bare Enter, or the ended one did. The Enter is kept for the session its text went to now, and is dropped, with the sender told, if that one has ended. A message is no longer typed into an ended session either.
+- A message of control characters alone, such as an escape, came to nothing as it was typed, and its Enter went. It's refused before anything is typed.
+- Of two messages sent to one agent at once each has its own Enter as far as the window's queue goes: that held already, and has a test now.
+- Left, by reading: with both of those taken, the second text goes in before the first one's Enter, so the two are sent as one message, and the second Enter comes alone.
 - Not compiled and not run yet.

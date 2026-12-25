@@ -1461,6 +1461,90 @@ mod tests {
         assert_eq!((got.as_str(), refused), (whole.trim_end_matches('\r'), 1));
     }
 
+    /// Of two messages sent at once, each has its own Enter: one refused has none, whichever it
+    /// was, and with both refused there's none to send what the person had begun.
+    #[test]
+    fn of_two_messages_at_once_only_one_taken_is_entered() {
+        let (_dir, mut app, fake) = project();
+        let _lead = lead(&mut app, &fake);
+        let index = app.member_index("claude-1").unwrap();
+        let budget = crate::dock::Budget::of(&mut app.dock.sessions[index]);
+        for taken in [[false, false], [true, false], [false, true]] {
+            // Neither is entered yet: that takes a poll, and the time between the two.
+            let sending = taken.map(|taken| {
+                budget.room(if taken { 1 << 20 } else { 0 });
+                call(&mut app, &Caller::default(), send("claude-1", "carry on"))
+            });
+            let (typed, refused) = budget.took();
+            assert_eq!(typed.matches("carry on").count() + refused, 2);
+            assert!(!typed.contains('\r'), "{typed:?}");
+            budget.room(1 << 20);
+            for (sending, taken) in sending.iter().zip(taken) {
+                let said = answered(&mut app, sending);
+                assert_eq!(said.code == code::OK, taken, "{said:?}");
+            }
+            let until = Instant::now() + Duration::from_millis(400);
+            while Instant::now() < until {
+                app.poll();
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let enters = "\r".repeat(taken.iter().filter(|taken| **taken).count());
+            assert_eq!(budget.took(), (enters, 0), "{taken:?}");
+        }
+    }
+
+    /// The Enter of a message goes to the session its text went to: ended meanwhile, with
+    /// another of its name started or not, neither gets a bare one.
+    #[test]
+    fn a_message_isnt_entered_in_another_session_of_its_name() {
+        for followed in [true, false] {
+            let (dir, mut app, fake) = project();
+            let _lead = lead(&mut app, &fake);
+            app.start_session("Claude Code", &[fake], &[], dir.path());
+            shows_in(&mut app, "claude-2", "fake agent up");
+            let first = app.member_index("claude-1").unwrap();
+            let second = app.member_index("claude-2").unwrap();
+            let budgets = [first, second].map(|index| {
+                let budget = crate::dock::Budget::of(&mut app.dock.sessions[index]);
+                budget.room(1 << 20);
+                budget
+            });
+            let sending = call(&mut app, &Caller::default(), send("claude-1", "carry on"));
+            assert!(budgets[0].took().0.contains("carry on"));
+            app.dock.sessions[first].exited = true;
+            if followed {
+                let member = app.dock.sessions[second].member.as_mut().unwrap();
+                member.name = "claude-1".into();
+            }
+            let said = answered(&mut app, &sending);
+            assert_eq!(said.code, code::FAILED, "{said:?}");
+            assert!(
+                said.error.contains("closed before the message was entered"),
+                "{said:?}"
+            );
+            for budget in &budgets {
+                assert_eq!(budget.took(), (String::new(), 0));
+            }
+        }
+    }
+
+    /// A message that's blank once what can't be typed is out of it is refused: nothing of it
+    /// would go but its Enter, which would send what the person had begun.
+    #[test]
+    fn a_message_of_control_characters_alone_is_refused() {
+        let (_dir, mut app, fake) = project();
+        let _lead = lead(&mut app, &fake);
+        let index = app.member_index("claude-1").unwrap();
+        let budget = crate::dock::Budget::of(&mut app.dock.sessions[index]);
+        budget.room(1 << 20);
+        for text in ["\u{1b}", "\u{1b} \u{3}\n"] {
+            let sending = call(&mut app, &Caller::default(), send("claude-1", text));
+            let said = answered(&mut app, &sending);
+            assert_eq!(said.code, code::USAGE, "{said:?}");
+            assert_eq!(budget.took(), (String::new(), 0), "{text:?}");
+        }
+    }
+
     /// A start's card says more than a row can (the task, where it runs, its program by
     /// name): its row takes Deny and Go to Tab, never Allow (codex-106 on 6aaa16f3, 3).
     #[test]

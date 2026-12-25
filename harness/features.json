@@ -25050,8 +25050,22 @@
   {
     "id": "a-message-is-entered-behind-its-text",
     "milestone": 17,
-    "title": "A message is entered only where its own text was taken, and whoever sent it hears when it wasn't",
+    "title": "A message is entered only where the window's own queue took its text, and whoever sent it hears when it didn't",
     "test": "a_message_is_entered_only_where_its_text_went",
+    "passes": false
+  },
+  {
+    "id": "an-enter-stays-with-its-session",
+    "milestone": 17,
+    "title": "A message's delayed Enter goes only to the live session its text went to",
+    "test": "a_message_isnt_entered_in_another_session_of_its_name",
+    "passes": false
+  },
+  {
+    "id": "a-blank-message-is-refused",
+    "milestone": 17,
+    "title": "A message to an agent that's blank without its control characters is refused, and no Enter goes",
+    "test": "a_message_of_control_characters_alone_is_refused",
     "passes": false
   }
 ]

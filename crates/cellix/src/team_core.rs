@@ -259,6 +259,14 @@ impl Pending {
     }
 }
 
+/// A message's text that went in, waiting for its Enter.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TypedIn {
+    at: Instant,
+    /// The session it went to, by its `local_id`: its name can be another's by the Enter.
+    session: usize,
+}
+
 pub(crate) enum Step {
     /// Answered: nothing is left to do.
     Answered,
@@ -279,7 +287,7 @@ pub(crate) enum Step {
         name: String,
         text: String,
         force: bool,
-        typed: Option<Instant>,
+        typed: Option<TypedIn>,
         then: Then,
     },
     /// Waiting for an agent, or the caller's children, to stop working.
@@ -1501,16 +1509,32 @@ impl Team {
         &mut self,
         sessions: &mut [Session],
         pending: &mut Pending,
-        (name, text, force, typed): (String, String, bool, Option<Instant>),
+        (name, text, force, typed): (String, String, bool, Option<TypedIn>),
         then: Then,
     ) -> Option<Step> {
-        let Some(index) = member_index(sessions, &name) else {
-            let error = format!("{name} closed before the message went in");
+        // Its Enter goes to the session its text went to, never to another that has its name by
+        // now, and nothing goes to one that has ended.
+        let index = match &typed {
+            Some(typed) => sessions.iter().position(|s| s.local_id == typed.session),
+            None => member_index(sessions, &name),
+        };
+        let Some(index) = index.filter(|index| !sessions[*index].exited) else {
+            let error = match typed {
+                Some(_) => format!("{name} closed before the message was entered"),
+                None => format!("{name} closed before the message went in"),
+            };
             answer(&pending.reply, Answer::fail(code::FAILED, error));
             return None;
         };
+        // Nothing of it would be typed, and its Enter would send what the person has begun.
+        if typed.is_none() && !text.is_empty() && crate::dock::pasteable(&text).trim().is_empty() {
+            let error = "nothing in that message can be typed: it's blank without its control \
+                         characters";
+            answer(&pending.reply, Answer::fail(code::USAGE, error));
+            return None;
+        }
         let (quiet, draft) = (self.quiet, self.draft);
-        let Some(at) = typed else {
+        let Some(TypedIn { at, .. }) = typed else {
             // Held while the agent asks the person something, since what's typed would answer
             // it: a helper's report to a lead waiting on leave to run a command arrives once
             // they've answered. Refused if they haven't by the send's deadline.
@@ -1535,7 +1559,10 @@ impl Team {
                     answer(&pending.reply, Answer::fail(code::FAILED, error));
                     return None;
                 }
-                Some(Instant::now())
+                Some(TypedIn {
+                    at: Instant::now(),
+                    session: session.local_id,
+                })
             } else if Instant::now() >= pending.until {
                 let error = format!(
                     "the person kept typing in {name}, so nothing was typed; try again later"
