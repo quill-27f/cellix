@@ -1495,3 +1495,26 @@ fn a_machine_page_drops_old_numbers_when_no_reading_comes() {
         "{text}"
     );
 }
+
+#[test]
+fn a_machine_charged_over_its_size_says_so_and_what_is_in_memory() {
+    let (_dir, mut spaces) = window(170);
+    let mut busy = short();
+    let harbor = &mut busy.workspaces[1];
+    harbor.load = load(29.0, 41.0);
+    let job = &mut harbor.sessions[0].jobs[0].load;
+    *job = load(23.9, 31.0);
+    job.resident = Some(gib(2.7));
+    busy.elsewhere.memory = None;
+    spaces.machine_read(busy);
+    let grid = screen(&spaces);
+    let text = grid.text();
+    assert!(text.contains("add up to more than 32 GB"), "{text}");
+    let rest = grid.row_text(row(&spaces, "Everything else"));
+    assert!(rest.contains("not known"), "{rest}");
+    let job = grid.row_text(row(&spaces, "cargo test"));
+    assert!(job.contains("2.7 GB of it in memory now"), "{job}");
+    assert!(job.contains("23.9 GB"), "{job}");
+    let most = "23.9 GB, 2.7 GB of it in memory now";
+    assert!(text.contains(most), "{text}");
+}

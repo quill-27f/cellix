@@ -388,6 +388,10 @@ fn draw(ui: &mut Ui, monitor: &mut Monitor) -> Option<Act> {
     if let Some(row) = picture(ui, &monitor.readings, &busy, narrow) {
         act = Some(Act::Pick(row));
     }
+    // Kept when empty, as the line over the list is.
+    let over = model::over(&busy, narrow).filter(|_| !monitor.readings.by_cpu);
+    let over = egui::RichText::new(over.unwrap_or_else(|| " ".to_string())).color(weak);
+    ui.add(egui::Label::new(over).truncate());
     figures(ui, &monitor.readings, &busy, narrow);
     let reveal = monitor.reveal.take();
     // Its line is kept when there's nothing to say, so the rows under it stay where they are.
@@ -429,12 +433,12 @@ fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Ro
     let raised = visuals.widgets.inactive.weak_bg_fill;
     let amber = crate::alerts::approval_colour(ui);
     const GAP: f32 = 2.;
-    let sum: f64 = areas.iter().map(|a| a.value).sum();
+    let shares = model::shares(whole, &areas);
     let across = rect.width() - GAP * areas.len().saturating_sub(1) as f32;
     let mut at = rect.left();
     let mut pressed = None;
-    for area in &areas {
-        let wide = (across * (area.value / whole.max(sum)) as f32).max(0.);
+    for (area, share) in areas.iter().zip(shares) {
+        let wide = (across * share as f32).max(0.);
         let block = Rect::from_min_size(pos2(at, rect.top()), vec2(wide, rect.height()));
         at += wide + GAP;
         let response = ui.interact(
@@ -633,15 +637,14 @@ fn list(ui: &mut Ui, page: &Readings, busy: &Busy, reveal: Option<usize>) -> Opt
         let name_end = Rect::from_min_max(row.min, pos2(memory_right - memory_wide, row.max.y));
         let at = pos2(x + 20., middle);
         words(ui, name_end, at, Align2::LEFT_CENTER, &line.name, 13., ink);
-        let said = if line.ended { "ended" } else { &line.note };
-        if !said.is_empty() {
-            let after = at.x + width(ui, &line.name, 13.) + 6.;
-            let note = format!("· {said}");
-            // Whole or not at all: a cut age says nothing.
-            if after + width(ui, &note, 12.) <= name_end.right() {
-                let at = pos2(after, middle);
-                words(ui, name_end, at, Align2::LEFT_CENTER, &note, 12., weak);
-            }
+        let after = at.x + width(ui, &line.name, 13.) + 6.;
+        // Whole or not at all: a cut age says nothing.
+        let note = (model::notes(line).into_iter())
+            .map(|said| format!("· {said}"))
+            .find(|note| after + width(ui, note, 12.) <= name_end.right());
+        if let Some(note) = note {
+            let at = pos2(after, middle);
+            words(ui, name_end, at, Align2::LEFT_CENTER, &note, 12., weak);
         }
         let (memory, cpu) = model::cells(line, busy.machine.cores, first);
         for (right, said) in [(memory_right, memory), (cpu_right, cpu)] {

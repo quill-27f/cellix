@@ -23155,5 +23155,19 @@
     "title": "Desktop's Machine list stays in place whatever the headline says",
     "test": "desktop_keeps_the_machine_list_in_place_whatever_the_headline_says",
     "passes": false
+  },
+  {
+    "id": "machine-tab-over",
+    "milestone": 17,
+    "title": "Charges over the machine's size are said, with what is in memory",
+    "test": "a_machine_charged_over_its_size_says_so_and_what_is_in_memory",
+    "passes": false
+  },
+  {
+    "id": "machine-tab-free-share",
+    "milestone": 17,
+    "title": "What is free keeps its share of the picture",
+    "test": "what_is_free_keeps_its_share_of_a_picture_that_comes_to_more",
+    "passes": false
   }
 ]

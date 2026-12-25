@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 833 if CELLS else 857
+SCENES_IN_ALL = 834 if CELLS else 858
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1187,6 +1187,9 @@ def workspaces(scratch):
     shoot("381-machine-cpu", [*seen, ["keys", "c"], ["until", "Idle"], ["wait", 0.6]], CODE_FILE,
           size="160x48", **machine("short"))
     shoot("381-machine-seeing", seen, CODE_FILE, size="160x48", **machine("seeing"))
+    # More than the machine: the charges add up to more than it holds.
+    shoot("381-machine-over", [*command("Show Machine"), ["until", "compressed or in swap"], ["wait", 0.8]],
+          CODE_FILE, size="160x48", **machine("over"))
     # The sign on the bar, the page put away, and pointed at.
     put_away = [*seen, ["keys", "\x1b"], ["until", "Memory short"], ["wait", 0.6]]
     shoot("381-machine-sign", put_away, CODE_FILE, size="160x44", **machine("short"))

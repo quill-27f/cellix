@@ -100,7 +100,10 @@ pub fn headline(busy: &Busy, narrow: bool) -> Headline {
                 },
                 job.words,
                 name_of(folder(*at)),
-                memory_said(job.load, false),
+                in_memory_words(job.load).map_or_else(
+                    || memory_said(job.load, false),
+                    |now| format!("{}, {now}", memory_said(job.load, false)),
+                ),
             )
         }),
         holder: found
@@ -158,6 +161,69 @@ pub fn figures(
 
 /// Said over a list that leaves something out.
 pub const INCOMPLETE: &str = "The list may be incomplete: some work couldn’t be read.";
+
+/// Said where the charges add up to more than the machine holds, as they can where memory is
+/// compressed or swapped out: what isn't Cellix's is then not known.
+pub fn over(busy: &Busy, narrow: bool) -> Option<String> {
+    let machine = &busy.machine;
+    let (total, free) = machine.memory_total.zip(machine.memory_free)?;
+    let unread = busy.partial || busy.elsewhere.unknown > 0;
+    if unread || busy.elsewhere.memory.is_some() {
+        return None;
+    }
+    let held: u64 = busy.workspaces.iter().filter_map(|w| w.load.memory).sum();
+    (held >= total.saturating_sub(free)).then(|| {
+        let total = size(total);
+        match narrow {
+            true => format!("Compressed or in swap: the sizes add up to more than {total}."),
+            false => format!(
+                "Some of this is compressed or in swap, so the sizes add up to more than {total}."
+            ),
+        }
+    })
+}
+
+/// Each area's share of the picture's width. What's free keeps its true share of the whole;
+/// where the others come to more than the rest, they share the rest in proportion.
+pub fn shares(whole: f64, areas: &[Area]) -> Vec<f64> {
+    let free = |a: &&Area| a.look == Look::Free;
+    let idle: f64 = areas.iter().filter(free).map(|a| a.value).sum();
+    let used: f64 = areas.iter().filter(|a| !free(a)).map(|a| a.value).sum();
+    let left = (whole - idle).max(0.0);
+    let scale = if used > left { left / used } else { 1.0 };
+    let whole = whole.max(idle);
+    areas
+        .iter()
+        .map(|a| match a.look {
+            Look::Free => a.value / whole,
+            _ => a.value * scale / whole,
+        })
+        .collect()
+}
+
+/// What's in memory now of a charge far over it, as said in view.
+fn in_memory_words(load: Load) -> Option<String> {
+    let bytes = load.in_memory()?;
+    Some(format!("{} of it in memory now", size(bytes)))
+}
+
+/// What can stand beside a row's name, the fullest first: the drawing says the first that fits
+/// whole.
+pub fn notes(line: &Line) -> Vec<String> {
+    let base = match line.ended {
+        true => "ended".to_string(),
+        false => line.note.clone(),
+    };
+    let memory = (!line.ended && !line.unsure)
+        .then(|| in_memory_words(line.load))
+        .flatten();
+    match memory {
+        None if base.is_empty() => Vec::new(),
+        None => vec![base],
+        Some(memory) if base.is_empty() => vec![memory],
+        Some(memory) => vec![format!("{memory} · {base}"), memory],
+    }
+}
 
 /// Whether some of the work couldn't be told.
 pub fn incomplete(busy: &Busy) -> bool {
@@ -940,5 +1006,30 @@ impl Asked {
             "{} sees that it was stopped. Nothing else is stopped.",
             self.by
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_free_keeps_its_share_of_a_picture_that_comes_to_more() {
+        let area = |value: f64, look| Area {
+            name: String::new(),
+            value,
+            said: String::new(),
+            key: None,
+            look,
+            parts: Vec::new(),
+        };
+        let areas = [
+            area(30.0, Look::Workspace),
+            area(10.0, Look::Workspace),
+            area(8.0, Look::Free),
+        ];
+        assert_eq!(shares(32.0, &areas), [0.5625, 0.1875, 0.25]);
+        // With room for all, each is its own share.
+        assert_eq!(shares(80.0, &areas), [0.375, 0.125, 0.1]);
     }
 }

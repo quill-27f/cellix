@@ -1,5 +1,5 @@
 //! A made-up machine, so the Machine page can be seen with no reading of this one: the tour
-//! names it in `CELLIX_SCENE_MACHINE` (`short`, `calm`, `many` or `unknown`). Built into debug
+//! names it in `CELLIX_SCENE_MACHINE` (`short`, `calm`, `many`, `over` or `unknown`). Built into debug
 //! programs only; a release never reads the variable.
 
 use std::path::PathBuf;
@@ -160,6 +160,18 @@ fn busy(name: &str) -> Busy {
             for held in busy.workspaces.iter_mut().flat_map(|w| &mut w.sessions) {
                 held.jobs.iter_mut().for_each(|job| job.stops = false);
             }
+        }
+        // The charges come to more than the machine: much of harbor's is compressed or swapped.
+        "over" => {
+            let harbor = &mut busy.workspaces[0];
+            harbor.load = load(29.0, 41.0);
+            harbor.load.resident = Some(gib(3.4));
+            let claude = &mut harbor.sessions[0];
+            claude.load = load(25.4, 33.0);
+            claude.load.resident = Some(gib(2.9));
+            claude.jobs[0].load = load(23.9, 31.0);
+            claude.jobs[0].load.resident = Some(gib(2.7));
+            busy.elsewhere.memory = None;
         }
         "unknown" => {
             busy.machine.swap_used = None;

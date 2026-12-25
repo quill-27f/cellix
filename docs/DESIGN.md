@@ -5048,7 +5048,11 @@ workspace, with the bar at the foot still under it (approved in Claude Design, b
   its row. While the pointer is on the list or a row is picked, its rows stand: an ended one stays,
   greyed, nothing opens by itself and what's new waits, and a press acts only on what the window
   showed at that place. What the system doesn't say is
-  "not known", a part is "at least", what isn't Cellix's is "about", and none of them is 0. Colour
+  "not known", a part is "at least", what isn't Cellix's is "about", and none of them is 0. Where
+  what the workspaces are charged with comes to all that's used or more, as compressed and swapped
+  memory can, what isn't Cellix's is not known, the free area keeps its true share while the rest
+  share what's left, and a line says the sizes add up to more than the machine holds. A charge more
+  than twice what's in memory at the moment says that too, on its row and in the headline. Colour
   says only what's short. A session's row, and the headline where memory is short, has Go to Tab, which goes
   to its workspace and brings its tab forward, by the message the Agents list sends. A job Cellix may stop has Stop…,
   which asks first, naming the job, who started it and what it holds: While memory is short

@@ -89,7 +89,13 @@ pub(super) fn draw(ink: &mut Ink, (x, right): (u16, u16), page: &Page, here: &st
     } else {
         ink.words((x, r), "Not known yet", (quiet, false, 100), right);
     }
-    r += chart_rows(narrow) + 1;
+    r += chart_rows(narrow);
+    if !page.by_cpu
+        && let Some(said) = model::over(busy, narrow)
+    {
+        ink.words((x, r), &said, (quiet, false, NOTE), right);
+    }
+    r += 1;
     r = figures(ink, (x, r, right), page, busy, narrow);
     // In the air over the list, which starts on the same row whether this is said or not.
     if model::incomplete(busy) {
@@ -157,16 +163,14 @@ fn picture(
     let rows = chart_rows(narrow);
     // 8 px of air between one area's edge and the next.
     let gap = if cells { 1.0 } else { 0.6 };
-    // Sizes that don't add up to the whole are still drawn across all of it.
-    let sum: f64 = areas.iter().map(|a| a.value).sum();
-    let whole = whole.max(sum);
+    let shares = model::shares(whole, areas);
     let across = f32::from(right - x) - gap * (areas.len().saturating_sub(1)) as f32;
     let mut at = f32::from(x);
     let quiet = theme.secondary_words();
     let ground = theme.text.bg;
     let mut under: Option<(f32, String)> = None;
-    for area in areas {
-        let wide = (across * (area.value / whole) as f32).max(0.0);
+    for (area, share) in areas.iter().zip(shares) {
+        let wide = (across * share as f32).max(0.0);
         let (first, last) = (at.round() as u16, (at + wide).round() as u16);
         let on = match &area.key {
             Some(key) => ink.spot(
@@ -646,18 +650,20 @@ fn list(
             false => line.name.clone(),
         };
         let end = ink.words((at + 3, r), &name, (color, strong, 100), name_right);
-        let said = if line.ended { "ended" } else { &line.note };
-        if !said.is_empty() {
-            let after = end + 1.0;
-            let note = format!("· {said}");
-            let room = f32::from(name_right) - after;
-            // Whole or not at all: a cut age says nothing.
-            if (!narrow || line.ended || line.unsure || matches!(line.key, Key::Job(_)))
-                && ink.measure.width(&note, font(NOTE, false)) <= room
-            {
-                let cell = after.ceil() as u16;
-                ink.words_at((after, cell, r), &note, (quiet, false, NOTE), name_right);
-            }
+        let after = end + 1.0;
+        let room = f32::from(name_right) - after;
+        // Whole or not at all: a cut age says nothing.
+        let note = (model::notes(line).into_iter())
+            .map(|said| format!("· {said}"))
+            .find(|note| ink.measure.width(note, font(NOTE, false)) <= room);
+        let shown = !narrow
+            || line.ended
+            || line.unsure
+            || matches!(line.key, Key::Job(_))
+            || line.load.in_memory().is_some();
+        if let Some(note) = note.filter(|_| shown) {
+            let cell = after.ceil() as u16;
+            ink.words_at((after, cell, r), &note, (quiet, false, NOTE), name_right);
         }
         let (memory, cpu) = cells(line, cores, first);
         let dim = |said: &str| if said == "not known" { quiet } else { color };
