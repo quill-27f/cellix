@@ -198,11 +198,8 @@ pub fn look(folders: Vec<(PathBuf, Option<PathBuf>)>, base: &Path) -> Option<Fou
         let at = system::sessions(id)?;
         (system::still(id) == super::found::Still::Runs(me)).then_some(at)
     };
-    let caches = Caches {
-        servers: servers.as_deref(),
-        sessions: &sessions,
-        base,
-    };
+    let caches = Caches::new(servers.as_deref(), &sessions, base);
+    let says = caches.named(says);
     let asked: Vec<Asked> = (folders.into_iter().zip(looks).zip(entries))
         .map(|(((folder, _), look), entries)| Asked {
             server: caches.server(&folder, &now, &says),
@@ -220,12 +217,6 @@ pub fn look(folders: Vec<(PathBuf, Option<PathBuf>)>, base: &Path) -> Option<Fou
     Some(joined(asked, &look))
 }
 
-/// Whether `path` is under `base`, by either's own path or where links lead.
-#[cfg(unix)]
-fn under(base: &Path, path: &Path) -> bool {
-    path.starts_with(base) || base.canonicalize().is_ok_and(|base| path.starts_with(base))
-}
-
 /// Whose cache a server keeps its sessions in.
 #[cfg(unix)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -240,18 +231,42 @@ enum Cache {
 #[cfg(unix)]
 pub(super) struct Caches<'a> {
     /// The servers' sockets, and what each said. None where they couldn't be listed.
-    pub servers: Option<&'a [cellix_agent::route::Found]>,
+    servers: Option<&'a [cellix_agent::route::Found]>,
     /// Where a process keeps its sessions by its own environment.
-    pub sessions: &'a dyn Fn(super::ProcId) -> Option<PathBuf>,
+    sessions: &'a dyn Fn(super::ProcId) -> Option<PathBuf>,
     /// Where this cache's are kept.
-    pub base: &'a Path,
+    base: &'a Path,
+    /// What was said of each process, once for a look: a link can change while it runs.
+    told: std::cell::RefCell<std::collections::HashMap<super::ProcId, Cache>>,
 }
 
 #[cfg(unix)]
-impl Caches<'_> {
+impl<'a> Caches<'a> {
+    pub fn new(
+        servers: Option<&'a [cellix_agent::route::Found]>,
+        sessions: &'a dyn Fn(super::ProcId) -> Option<PathBuf>,
+        base: &'a Path,
+    ) -> Self {
+        Self {
+            servers,
+            sessions,
+            base,
+            told: std::cell::RefCell::default(),
+        }
+    }
+
+    fn of(&self, id: super::ProcId) -> Cache {
+        if let Some(told) = self.told.borrow().get(&id) {
+            return *told;
+        }
+        let cache = self.asked(id);
+        self.told.borrow_mut().insert(id, cache);
+        cache
+    }
+
     /// By what that very process said, else by its environment. A folder's old server and the
     /// one that takes over run side by side for a while, so what one says is no word of the other.
-    fn of(&self, id: super::ProcId) -> Cache {
+    fn asked(&self, id: super::ProcId) -> Cache {
         let mut all = self.servers.unwrap_or_default().iter();
         let kept = all.find_map(|found| {
             let facts = found.facts.as_ref().filter(|facts| facts.pid == id.pid)?;
@@ -265,6 +280,11 @@ impl Caches<'_> {
                 None => return Cache::Unknown,
             },
         };
+        self.at(&at)
+    }
+
+    /// Whose cache keeps its sessions at `at`.
+    fn at(&self, at: &Path) -> Cache {
         if at == self.base {
             return Cache::Ours;
         }
@@ -313,17 +333,48 @@ impl Caches<'_> {
         }
     }
 
+    /// `says` with each folder and socket by the path this cache has for it, where a process was
+    /// started with one that leads there by a link.
+    pub fn named(&self, says: super::found::Says) -> super::found::Says {
+        let mut named = super::found::Says {
+            whole: says.whole,
+            ..Default::default()
+        };
+        for (folder, ids) in says.servers {
+            let folder = folder.canonicalize().unwrap_or(folder);
+            named.servers.entry(folder).or_default().extend(ids);
+        }
+        for (socket, ids) in says.hosts {
+            let socket = match kept_at(&socket) {
+                Some((at, rest)) if self.at(at) == Cache::Ours => self.base.join(rest),
+                _ => socket,
+            };
+            named.hosts.entry(socket).or_default().extend(ids);
+        }
+        named
+    }
+
     /// `says` without what's known to be another cache's, as a test's: a host by its socket,
     /// and a server by `of`. Any other stays, since nothing says whose it is: its socket may
     /// have been cleaned away, or it started since they were asked.
     pub fn ours(&self, mut says: super::found::Says) -> super::found::Says {
-        says.hosts.retain(|socket, _| under(self.base, socket));
+        says.hosts.retain(|socket, _| {
+            kept_at(socket).is_none_or(|(at, _)| self.at(at) != Cache::Another)
+        });
         says.servers.retain(|_, ids| {
             ids.retain(|id| self.of(*id) != Cache::Another);
             !ids.is_empty()
         });
         says
     }
+}
+
+/// Where the sessions `socket` is one of are kept, and its path from there: its project's folder
+/// and its own name.
+#[cfg(unix)]
+fn kept_at(socket: &Path) -> Option<(&Path, &Path)> {
+    let at = socket.parent()?.parent()?;
+    Some((at, socket.strip_prefix(at).ok()?))
 }
 
 /// Who answered, by what connecting came to.

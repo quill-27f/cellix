@@ -25,6 +25,8 @@ mod proc_text;
 mod reader;
 #[cfg(all(test, unix))]
 mod real_tests;
+#[cfg(all(test, unix))]
+mod seen_tests;
 #[cfg(test)]
 mod tests;
 mod watch;

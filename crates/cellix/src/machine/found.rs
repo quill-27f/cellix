@@ -208,17 +208,23 @@ pub(super) fn joined(asked: Vec<Asked>, look: &Look) -> Found {
                 whole: asked.whole,
                 ..Place::default()
             };
+            // Those that run for it by their own word. All but the one that answers are a doubt:
+            // a server that takes over, or one that was let go of.
+            let kept = says.servers.get(&place.folder);
+            let kept = kept.map_or(&[][..], Vec::as_slice);
             match asked.server {
                 Peer::Is(pid) if answers[&pid] > 1 => place.whole = false,
                 Peer::Is(pid) => {
                     place.server = now.procs.get(&pid).map(|p| p.id);
-                    place.whole &= place.server.is_some() || look.ended(false);
+                    let others = kept.iter().any(|id| Some(*id) != place.server);
+                    place.whole &= match place.server {
+                        Some(_) => !others,
+                        None => look.ended(others),
+                    };
                 }
                 Peer::Unsaid => place.whole = false,
                 // A busy one says it's there.
-                Peer::Silent => {
-                    place.whole &= look.ended(says.servers.contains_key(&place.folder));
-                }
+                Peer::Silent => place.whole &= look.ended(!kept.is_empty()),
             }
             for entry in asked.entries {
                 entry_in(&mut place, entry, look, &answers, &cellix);
@@ -258,21 +264,23 @@ fn entry_in(
         name: name.clone(),
         host,
     };
+    // Those that serve its socket by their own word.
+    let serve = says.hosts.get(&entry.socket);
+    let serve = serve.map_or(&[][..], Vec::as_slice);
     let claimed = (entry.notes.as_ref()).and_then(|notes| now.procs.get(&notes.program));
     match entry.peer {
-        // It has ended since it answered, or it couldn't be read.
-        Peer::Is(pid) if !now.procs.contains_key(&pid) => {
-            if !look.ended(false) {
-                place.unknown.push(unknown(None));
-            }
-        }
-        Peer::Is(pid) => {
+        Peer::Is(pid) if now.procs.contains_key(&pid) => {
             // Whose what's under it is can't be told where it answers for two.
             let host = cellix(pid).filter(|_| answers[&pid] == 1);
             let Some(host) = host else {
                 place.unknown.push(unknown(None));
                 return;
             };
+            // Another that serves the same socket runs something too, and nothing says what.
+            for other in serve.iter().filter(|id| **id != host) {
+                let own = Some(*other).filter(|id| !answers.contains_key(&id.pid));
+                place.unknown.push(unknown(own));
+            }
             let mut own = now.procs.values().filter(|p| {
                 let parent = now.parent(p);
                 parent.is_some_and(|parent| parent.id == host)
@@ -293,18 +301,16 @@ fn entry_in(
             }
         }
         Peer::Unsaid => place.unknown.push(unknown(None)),
+        // One that answered and is gone since is as one that doesn't answer: another may be there.
         // A busy one says itself which socket it serves. The number in the file beside it is no
         // word of that: it may be another's, and gave one workspace the other's work. Where no
         // process says so, it's what one that has ended left there.
-        Peer::Silent => {
-            let own = says.hosts.get(&entry.socket).map_or(&[][..], Vec::as_slice);
-            match own {
-                [host] if !answers.contains_key(&host.pid) => {
-                    place.unknown.push(unknown(Some(*host)));
-                }
-                [] if look.ended(false) => {}
-                _ => place.unknown.push(unknown(None)),
+        Peer::Is(_) | Peer::Silent => match serve {
+            [host] if !answers.contains_key(&host.pid) => {
+                place.unknown.push(unknown(Some(*host)));
             }
-        }
+            [] if look.ended(false) => {}
+            _ => place.unknown.push(unknown(None)),
+        },
     }
 }
