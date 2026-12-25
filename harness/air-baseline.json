@@ -851,6 +851,12 @@
   "364-manage-harness-link-open": {
     "'› HARNESS SETTINGS' below a line": 0
   },
+  "366-manage-harness-lead-unclear": {
+    "'› HARNESS SETTINGS' below a line": 0
+  },
+  "367-manage-harness-lead-unclear-72": {
+    "'› HARNESS SETTINGS' below a line": 0
+  },
   "38-hover-dialog": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
     "'ull> {' right of a line": 2
