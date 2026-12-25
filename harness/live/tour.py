@@ -1219,7 +1219,9 @@ def workspaces(scratch):
            ["until", "Keep Running"], ["wait", 0.6], yes, ["until", "Still runs"], ["wait", 0.6]],
           CODE_FILE, size="72x44", **stopping())
     shoot("381-machine-stopped-news",
-          [*still, ["click", ["Notifications"]], ["until", "Open Machine"], ["wait", 0.6]],
+          # A row's button is drawn under the pointer alone.
+          [*still, ["click", ["Notifications"]], ["until", "Still runs"],
+           ["move", ["Still runs"]], ["until", "Open Machine"], ["wait", 0.6]],
           CODE_FILE, size="160x48", **stopping())
     # The other job's ends: said in passing, with no row.
     build = ["keys", "\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r"]
