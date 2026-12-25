@@ -3897,13 +3897,13 @@ fn unblocked(dir: &TempDir) {
     fs::rename(dir.path().join("aside"), dir.path().join(".cellix")).unwrap();
 }
 
-const UNSAVED: &str = "These comments aren't saved yet";
+const UNSAVED: &str = "Your comments aren't saved yet";
 const LOSING: &str = "Quit without your comments?";
 
 /// What the status says, which is that the comments couldn't be saved.
 fn unsaved_why(app: &App) -> String {
     let said = app.message.borrow().to_string();
-    assert!(said.starts_with("Could not save comments: "), "{said}");
+    assert!(said.contains("aren't saved"), "{said}");
     said
 }
 
@@ -4122,14 +4122,14 @@ fn comments_are_never_written_over_a_file_that_is_anothers() {
         (
             "retried",
             "[]",
-            "another program wrote the comments file since",
+            "Another program changed the comments file.",
         ),
         (
             "missing",
             "[]",
-            "another program wrote the comments file since",
+            "Another program changed the comments file.",
         ),
-        ("unread", "{ nope", "the comments file can't be read"),
+        ("unread", "{ nope", "The comments file can't be read."),
     ] {
         let (dir, mut app) = if before == "retried" {
             let (dir, mut app) = commented(ASKED);
@@ -4151,10 +4151,25 @@ fn comments_are_never_written_over_a_file_that_is_anothers() {
             (dir, app)
         };
         let file = dir.path().join(".cellix/threads.json");
-        assert!(app.keep_state_said().is_err(), "{before}");
+        if before == "retried" {
+            // The copy failed with the save, a moment ago: that stands until it's tried again.
+            let clock = app.stop_clock();
+            assert!(app.keep_state_said().is_err());
+            let said = unsaved_why(&app);
+            assert!(said.contains("couldn't be kept in another file"), "{said}");
+            clock.advance(super::ASIDE_AGAIN);
+        }
+        // They're on disk in a file of their own, so nothing has to stay for them.
+        app.keep_state_said().unwrap();
+        let copy = fs::read(dir.path().join(".cellix/threads.mine-1.json")).unwrap();
+        assert_eq!(copy, serde_json::to_vec_pretty(&app.threads).unwrap());
         let said = unsaved_why(&app);
         assert!(said.contains(why), "{before}: {said}");
-        let stands = "These comments aren't saved. The comments file";
+        assert!(
+            said.contains("kept in .cellix/threads.mine-1.json"),
+            "{said}"
+        );
+        let stands = "yours aren't saved.";
         assert!(screen(&app).text().contains(stands), "{before}");
         assert_eq!(fs::read_to_string(&file).unwrap(), there, "{before}");
         app.run(Command::Quit);
@@ -4534,10 +4549,13 @@ fn whose_comments_is_asked_again_once_either_side_changed() {
             assert!(detail.starts_with("This changed since"), "{on}: {detail}");
             assert_eq!(fs::read(&file).unwrap(), there, "{on}");
             assert_eq!(texts(&app), [ASKED], "{on}");
-            for name in ["theirs", "mine"] {
-                let name = format!(".cellix/threads.{name}-1.json");
-                assert!(!dir.path().join(name).exists(), "{on}");
-            }
+            let beside = |name: &str| dir.path().join(format!(".cellix/threads.{name}.json"));
+            assert!(!beside("theirs-1").exists(), "{on}");
+            // The one they were in from the start, and no second.
+            assert!(
+                beside("mine-1").exists() && !beside("mine-2").exists(),
+                "{on}"
+            );
 
             app.press_button(answer);
             assert!(app.asking.is_none(), "{on}");
@@ -4600,32 +4618,440 @@ fn whose_comments_isnt_asked_any_more_once_they_are_saved() {
     }
 }
 
+/// What a run left in `.cellix` of comments that couldn't be saved: the copies and markers.
+fn left_beside(dir: &TempDir) -> Vec<String> {
+    let mut names: Vec<String> = (fs::read_dir(dir.path().join(".cellix")).unwrap())
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.starts_with("threads.mine-"))
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+/// A refused save puts the comments in a file of their own at once, before the question is up,
+/// and names it there and in the status. Later changes go to the same file, nothing is written
+/// while nothing changed, and it's enough for a server to end: the first signal ends it.
+#[test]
+fn comments_that_cant_be_saved_are_kept_in_a_file_of_their_own_at_once() {
+    for there in ["theirs", "{ nope", "a folder"] {
+        let (dir, mut app) = commented(ASKED);
+        app.tick();
+        let file = dir.path().join(".cellix/threads.json");
+        match there {
+            "theirs" => {
+                replaced(&dir, &app);
+            }
+            "a folder" => {
+                fs::remove_file(&file).unwrap();
+                fs::create_dir(&file).unwrap();
+            }
+            _ => fs::write(&file, there).unwrap(),
+        }
+        let id = app.threads[0].id;
+        app.thread_hit(super::ThreadHit::Resolve(id));
+        let copy = dir.path().join(".cellix/threads.mine-1.json");
+        let words = |app: &App| serde_json::to_vec_pretty(&app.threads).unwrap();
+        assert_eq!(fs::read(&copy).unwrap(), words(&app), "{there}");
+        let said = app.message.borrow().to_string();
+        assert!(
+            said.contains("kept in .cellix/threads.mine-1.json"),
+            "{said}"
+        );
+        if there != "a folder" {
+            let detail = app.asking.as_ref().unwrap().detail.clone();
+            assert!(detail.contains(".cellix/threads.mine-1.json"), "{detail}");
+            app.press_button("Cancel");
+        }
+        let stamp = || {
+            let its = fs::metadata(&copy).unwrap();
+            (its.modified().unwrap(), its.len())
+        };
+        let was = stamp();
+        for _ in 0..3 {
+            app.tick();
+        }
+        assert_eq!(stamp(), was, "{there}: written with nothing changed");
+        assert!(!app.holds_unkept(), "{there}: a server would stay");
+        app.finish_said().unwrap();
+        answered(&mut app, ASKED, "Said meanwhile");
+        assert_eq!(fs::read(&copy).unwrap(), words(&app), "{there}");
+        assert_eq!(left_beside(&dir).len(), 2, "{there}");
+    }
+}
+
+/// Either answer leaves the right files: Save Mine none of the copy, Take Theirs that one copy
+/// alone, and nothing for the next open to tell.
+#[test]
+fn an_answer_leaves_no_second_copy_and_nothing_to_tell() {
+    for answer in ["Save Mine", "Take Theirs"] {
+        let (dir, mut app) = commented(ASKED);
+        app.tick();
+        replaced(&dir, &app);
+        app.thread_hit(super::ThreadHit::Resolve(app.threads[0].id));
+        assert_eq!(left_beside(&dir).len(), 2);
+        app.press_button(answer);
+        let left: &[&str] = if answer == "Save Mine" {
+            &[]
+        } else {
+            &["threads.mine-1.json"]
+        };
+        assert_eq!(left_beside(&dir), left, "{answer}");
+        drop(app);
+        let mut again = App::new(dir.path().to_path_buf(), (210, 46));
+        again.restore_state();
+        again.tick();
+        assert_eq!(asked_title(&again), None, "{answer}");
+    }
+}
+
+/// With no file of their own to be had either, that's said with why, and a server stays for
+/// them as it did; once it can be had they're in it.
+#[cfg(unix)]
+#[test]
+fn comments_with_no_copy_to_be_had_are_said_and_stayed_for() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, mut app) = commented(ASKED);
+    app.tick();
+    replaced(&dir, &app);
+    let folder = dir.path().join(".cellix");
+    let mode = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o500);
+    app.thread_hit(super::ThreadHit::Resolve(app.threads[0].id));
+    let said = app.message.borrow().to_string();
+    let kept = (app.keep_state_said().is_ok(), app.finish_said().is_ok());
+    let stays = app.holds_unkept();
+    let detail = app.asking.as_ref().unwrap().detail.clone();
+    mode(0o700);
+    for words in [said, detail] {
+        assert!(
+            words.contains("couldn't be kept in another file either: "),
+            "{words}"
+        );
+    }
+    assert_eq!(kept, (false, false));
+    assert!(stays);
+    assert!(left_beside(&dir).is_empty());
+    app.finish_said().unwrap();
+    assert!(!app.holds_unkept());
+    assert_eq!(left_beside(&dir).len(), 2);
+}
+
+/// A quit tries the copy at once, whatever came of it a moment ago: before it asks to lose the
+/// comments, and again before it does (codex-review).
+#[test]
+fn a_quit_tries_the_copy_again_before_it_loses_the_comments() {
+    for answered in [false, true] {
+        let (dir, mut app) = commented(ASKED);
+        app.tick();
+        let _clock = app.stop_clock();
+        blocked(&dir);
+        app.thread_hit(super::ThreadHit::Resolve(app.threads[0].id));
+        if answered {
+            app.run(Command::Quit);
+            assert_eq!(asked_title(&app).as_deref(), Some(LOSING));
+        }
+        unblocked(&dir);
+        let file = dir.path().join(".cellix/threads.json");
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        if answered {
+            app.press_button("Quit Anyway");
+        } else {
+            app.run(Command::Quit);
+        }
+        assert!(app.quit, "answered: {answered}: {:?}", asked_title(&app));
+        let copy = fs::read(dir.path().join(".cellix/threads.mine-1.json")).unwrap();
+        assert_eq!(copy, serde_json::to_vec_pretty(&app.threads).unwrap());
+        assert_eq!(left_beside(&dir).len(), 2);
+    }
+}
+
+/// Where the copy is another file by now, the status and the question name that one, and the
+/// failure it follows is gone from both (codex-review).
+#[test]
+fn the_copys_name_on_the_screen_is_the_one_there_is() {
+    let (dir, mut app) = commented(ASKED);
+    app.tick();
+    replaced(&dir, &app);
+    app.thread_hit(super::ThreadHit::Resolve(app.threads[0].id));
+    fs::remove_file(dir.path().join(".cellix/threads.mine-1.open")).unwrap();
+    app.tick();
+    let said = app.message.borrow().to_string();
+    let detail = app.asking.as_ref().unwrap().detail.clone();
+    for words in [said, detail] {
+        assert!(words.contains("threads.mine-2.json"), "{words}");
+        assert!(!words.contains("threads.mine-1.json"), "{words}");
+    }
+}
+
+/// With the comments file in the way for another reason than the question was asked for, and
+/// no copy to be had, the question isn't left promising the old one: it's asked anew where
+/// there's something to answer, and gone where there isn't (codex-review).
+#[cfg(unix)]
+#[test]
+fn a_question_about_the_comments_never_outlives_its_reason() {
+    use std::os::unix::fs::PermissionsExt;
+    for (on, mode, asked) in [
+        ("unreadable", 0o500, Some(ASIDE)),
+        ("a folder", 0o500, None),
+        ("out of reach", 0o000, None),
+    ] {
+        let (dir, mut app) = commented(ASKED);
+        app.tick();
+        replaced(&dir, &app);
+        app.thread_hit(super::ThreadHit::Resolve(app.threads[0].id));
+        assert_eq!(asked_title(&app).as_deref(), Some(WHOSE), "{on}");
+        let folder = dir.path().join(".cellix");
+        let file = folder.join("threads.json");
+        for name in ["threads.mine-1.json", "threads.mine-1.open"] {
+            fs::remove_file(folder.join(name)).unwrap();
+        }
+        match on {
+            "unreadable" => fs::write(&file, "{ nope").unwrap(),
+            "a folder" => {
+                fs::remove_file(&file).unwrap();
+                fs::create_dir(&file).unwrap();
+            }
+            _ => {}
+        }
+        let set = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+        set(mode);
+        app.tick();
+        let title = asked_title(&app);
+        let detail = app.asking.as_ref().map(|q| q.detail.clone());
+        let stays = app.holds_unkept();
+        set(0o700);
+        assert_eq!(title.as_deref(), asked, "{on}");
+        assert!(stays, "{on}");
+        let said = app.message.borrow().to_string();
+        for words in detail.into_iter().chain([said]) {
+            assert!(
+                words.contains("couldn't be kept in another file"),
+                "{on}: {words}"
+            );
+            assert!(!words.contains("threads.mine-1.json"), "{on}: {words}");
+        }
+        assert!(
+            app.threads[0].resolved && app.threads[0].text == ASKED,
+            "{on}"
+        );
+    }
+}
+
+/// The file of their own the comments were in stays theirs once another set is taken in: saved
+/// after all, but not known to be on disk, it's to be taken away later, and by then the
+/// comments file has another program's. Neither that try nor a refused save of the new set
+/// writes in it, and the next open tells of it (codex-review).
+#[cfg(unix)]
+#[test]
+fn a_copy_of_the_comments_before_is_never_written_with_others() {
+    use std::os::unix::fs::PermissionsExt;
+    for refused in [false, true] {
+        let (dir, mut app) = commented(ASKED);
+        app.tick();
+        let clock = app.stop_clock();
+        replaced(&dir, &app);
+        app.thread_hit(super::ThreadHit::Resolve(app.threads[0].id));
+        let folder = dir.path().join(".cellix");
+        let copy = folder.join("threads.mine-1.json");
+        let mine = fs::read(&copy).unwrap();
+        // Files can be put in a folder that can't be read, which can't be synced.
+        let set = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+        fs::remove_file(folder.join("threads.json")).unwrap();
+        set(0o300);
+        app.tick();
+        set(0o700);
+        assert!(app.threads_unsaved.borrow().is_none(), "saved after all");
+        assert_eq!(in_file(&dir), [ASKED]);
+        assert_eq!(left_beside(&dir).len(), 2, "not known to be on disk");
+
+        let theirs = replaced(&dir, &app);
+        app.tick();
+        assert_eq!(app.threads, theirs, "taken in");
+        if refused {
+            replaced(&dir, &app);
+            app.thread_hit(super::ThreadHit::Resolve(app.threads[0].id));
+            assert!(app.threads_unsaved.borrow().is_some());
+            assert_eq!(left_beside(&dir).len(), 4, "a pair of its own");
+        }
+        clock.advance(super::ASIDE_AGAIN);
+        app.tick();
+        assert_eq!(fs::read(&copy).unwrap(), mine, "refused: {refused}");
+        drop(app);
+        let mut again = App::new(dir.path().to_path_buf(), (210, 46));
+        again.restore_state();
+        again.tick();
+        assert_eq!(asked_title(&again).as_deref(), Some(LEFT));
+        let detail = &again.asking.as_ref().unwrap().detail;
+        assert!(detail.contains("threads.mine-1.json"), "{detail}");
+        assert_eq!(fs::read(&copy).unwrap(), mine);
+    }
+}
+
+const LEFT: &str = "Open your comments from last time?";
+
+/// The copies' file in front of this window, if it is.
+fn left_in_front(app: &mut App) -> bool {
+    let shown = app.editor_mut().and_then(|e| e.buffer.path());
+    shown.is_some_and(|path| path.ends_with("threads.mine-1.json"))
+}
+
+/// Open File puts the file in front of the window that answers, over the tab that was there,
+/// with what's in the file now, and only then is it told: what isn't a file by the press is
+/// left, and told of at the next open (codex-review).
+#[cfg(unix)]
+#[test]
+fn comments_left_in_a_file_open_in_front_of_who_answers() {
+    for on in [
+        "a tab in front",
+        "the other window",
+        "a stale tab",
+        "a tab with edits",
+        "a pipe",
+    ] {
+        let (dir, mut app) = commented(ASKED);
+        app.tick();
+        replaced(&dir, &app);
+        app.thread_hit(super::ThreadHit::Resolve(app.threads[0].id));
+        drop(app);
+        let copy = dir.path().join(".cellix/threads.mine-1.json");
+        let words = fs::read_to_string(&copy).unwrap();
+
+        let mut app = App::new(dir.path().to_path_buf(), (210, 46));
+        if ["a stale tab", "a tab with edits"].contains(&on) {
+            fs::write(&copy, "[]").unwrap();
+            app.open(&copy).unwrap();
+            if on == "a tab with edits" {
+                typed(&mut app, "Mine ");
+            }
+            fs::write(&copy, &words).unwrap();
+        }
+        app.open(&dir.path().join("plan.md")).unwrap();
+        app.restore_state();
+        app.ask_left_comments();
+        assert_eq!(asked_title(&app).as_deref(), Some(LEFT), "{on}");
+        let buttons = &app.asking.as_ref().unwrap().buttons;
+        let open = buttons.iter().position(|(l, _)| *l == "Open File").unwrap();
+        if on == "a pipe" {
+            fs::remove_file(&copy).unwrap();
+            let made = std::process::Command::new("mkfifo").arg(&copy).status();
+            assert!(made.unwrap().success());
+        }
+        if on == "the other window" {
+            // Each window with a pane of its own in front.
+            app.panes = vec![app.panes[0]; 2];
+            app.view.focus = 0;
+            let other = app.add_view_sized((210, 46));
+            app.with_view(other, |app| {
+                app.view.focus = 1;
+                app.answer(open).unwrap();
+                assert!(left_in_front(app), "{on}");
+            });
+            assert!(!left_in_front(&mut app), "{on}: in the one that asked too");
+        } else {
+            app.answer(open).unwrap();
+            assert_eq!(left_in_front(&mut app), on != "a pipe", "{on}");
+        }
+        let left = left_beside(&dir);
+        if on == "a tab with edits" {
+            assert!(app.editor_mut().unwrap().buffer.text().contains("Mine "));
+        }
+        if on == "a pipe" || on == "a tab with edits" {
+            assert_eq!(left.len(), 2, "{on}");
+            let said = app.message.borrow().to_string();
+            assert!(said.starts_with("Could not open"), "{said}");
+        } else {
+            assert_eq!(left, ["threads.mine-1.json"], "{on}");
+        }
+        if on == "a stale tab" {
+            assert_eq!(app.editor_mut().unwrap().buffer.text(), words);
+        }
+    }
+}
+
+/// The next open says where the comments are that the last run couldn't save, and goes on doing
+/// so, each time, until the person opens or dismisses them: not for being drawn or put off.
+#[test]
+fn comments_left_in_a_file_are_told_of_until_the_person_acts() {
+    for answer in ["Open File", "Dismiss"] {
+        let (dir, mut app) = commented(ASKED);
+        app.tick();
+        replaced(&dir, &app);
+        app.thread_hit(super::ThreadHit::Resolve(app.threads[0].id));
+        let open = || {
+            let mut app = App::new(dir.path().to_path_buf(), (210, 46));
+            app.restore_state();
+            app.tick();
+            app
+        };
+        let beside = open();
+        assert_eq!(asked_title(&beside), None, "another window has them still");
+        drop(beside);
+        drop(app);
+
+        for _ in 0..2 {
+            let mut again = open();
+            assert_eq!(asked_title(&again).as_deref(), Some(LEFT));
+            let detail = &again.asking.as_ref().unwrap().detail;
+            assert!(detail.contains(".cellix/threads.mine-1.json"), "{detail}");
+            screen(&again);
+            again.press_button("Not Now");
+            again.tick();
+            assert_eq!(asked_title(&again), None, "asked twice in one run");
+            assert_eq!(left_beside(&dir).len(), 2);
+        }
+        let mut again = open();
+        again.press_button(answer);
+        assert_eq!(left_beside(&dir), ["threads.mine-1.json"], "{answer}");
+        let shown = again
+            .editor_mut()
+            .and_then(|e| e.buffer.path().map(Path::to_path_buf));
+        let shown = shown.is_some_and(|path| path.ends_with("threads.mine-1.json"));
+        assert_eq!(shown, answer == "Open File");
+        drop(again);
+        assert_eq!(asked_title(&open()), None, "{answer}");
+    }
+}
+
 /// A folder in the comments file's place is the person's to move: nothing offers to, it's said
 /// what's in the way, and a quit asks the plain way (claude-1).
 #[test]
 fn a_folder_in_the_comments_place_is_never_moved() {
-    let (dir, mut app) = commented(ASKED);
-    app.tick();
-    let file = dir.path().join(".cellix/threads.json");
-    fs::remove_file(&file).unwrap();
-    fs::create_dir(&file).unwrap();
-    app.thread_hit(super::ThreadHit::Resolve(app.threads[0].id));
-    assert_eq!(asked_title(&app), None);
-    let said = app.message.borrow().to_string();
-    assert!(said.contains("isn't a file. Move it away"), "{said}");
-    let text = screen(&app).text();
-    assert!(text.contains("These comments aren't saved."), "{text}");
-    assert!(!text.contains("Choose\u{2026}"), "{text}");
-    app.run(Command::Quit);
-    assert_eq!(
-        asked_title(&app).as_deref(),
-        Some("Quit without your comments?")
-    );
-    app.press_button("Cancel");
-    assert!(file.is_dir());
-    fs::remove_dir(&file).unwrap();
-    app.tick();
-    assert_eq!(in_file(&dir), [ASKED]);
+    for quits in [false, true] {
+        let (dir, mut app) = commented(ASKED);
+        app.tick();
+        let file = dir.path().join(".cellix/threads.json");
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        app.thread_hit(super::ThreadHit::Resolve(app.threads[0].id));
+        assert_eq!(asked_title(&app), None);
+        let said = app.message.borrow().to_string();
+        let first = "Move .cellix/threads.json away: your comments aren't saved.";
+        assert!(said.starts_with(first), "{said}");
+        let text = screen(&app).text();
+        assert!(text.contains("your comments aren't saved."), "{text}");
+        assert!(
+            !text.contains("Choose\u{2026}") && !text.contains("Save Mine"),
+            "{text}"
+        );
+        if !quits {
+            fs::remove_dir(&file).unwrap();
+            app.tick();
+            assert_eq!(in_file(&dir), [ASKED]);
+            assert!(left_beside(&dir).is_empty());
+            continue;
+        }
+        // With no copy of them either, a quit asks; with one, nothing would be lost.
+        let copy = dir.path().join(".cellix/threads.mine-1.json");
+        fs::write(&copy, "somebody else's").unwrap();
+        app.run(Command::Quit);
+        assert!(app.quit, "{:?}", asked_title(&app));
+        assert_eq!(fs::read_to_string(&copy).unwrap(), "somebody else's");
+        let next = fs::read(dir.path().join(".cellix/threads.mine-2.json")).unwrap();
+        assert!(app.threads[0].resolved);
+        assert_eq!(next, serde_json::to_vec_pretty(&app.threads).unwrap());
+        assert!(file.is_dir());
+    }
 }
 
 /// A reply, or changed words, written on a comment that's deleted before they're sent aren't
@@ -4729,7 +5155,12 @@ fn whose_comments_are_kept_is_the_persons_choice_and_none_are_lost() {
                         app.run(Command::Quit);
                     } else {
                         app.dock.show_comments();
-                        let (x, y) = find(&screen(&app), "Choose\u{2026}");
+                        let button = if there == "theirs" {
+                            "Choose\u{2026}"
+                        } else {
+                            "Save Mine\u{2026}"
+                        };
+                        let (x, y) = find(&screen(&app), button);
                         click(&mut app, x, y);
                     }
                 }

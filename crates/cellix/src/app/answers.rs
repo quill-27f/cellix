@@ -26,6 +26,9 @@ pub(crate) struct Raised {
     pub comments: u64,
 }
 
+/// Before the words of a question asked again.
+pub(super) const AGAIN: &str = "This changed since you were asked. ";
+
 impl App {
     /// Every unsaved file, at its revision.
     pub(super) fn unsaved_now(&self) -> Vec<(ObjectId, u64)> {
@@ -125,6 +128,15 @@ impl App {
         {
             return Err(TOO_SMALL_TO_SAY.into());
         }
+        // A file it opens is for whoever answers, to stay in front of them.
+        if let Some(confirm) = self.asking.as_ref()
+            && matches!(confirm.buttons[index].1, Choice::OpenLeftComments)
+        {
+            self.asking = None;
+            self.raised = None;
+            self.choose(Choice::OpenLeftComments);
+            return Ok(());
+        }
         let Some(raised) = self.raised.clone() else {
             // Asked before questions had askers (nothing does now): as it always was.
             let confirm = self.asking.take().expect("counted above");
@@ -212,7 +224,6 @@ impl App {
     /// In words of its own, so it doesn't read as the question already answered; once, though
     /// it's asked again and again (Codex's batch 8 review, 1).
     fn say_asked_again(&mut self) {
-        const AGAIN: &str = "This changed since you were asked. ";
         if let Some(confirm) = self.asking.as_mut()
             && !confirm.detail.starts_with(AGAIN)
         {

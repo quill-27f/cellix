@@ -22074,5 +22074,145 @@
     "title": "Words the doc has aren't changed here, and what was typed goes as a new reply",
     "test": "words_the_doc_has_arent_changed",
     "passes": true
+  },
+  {
+    "id": "comments-kept-aside",
+    "milestone": 17,
+    "title": "Comments that can't be saved are kept in a file of their own at once",
+    "test": "comments_that_cant_be_saved_are_kept_in_a_file_of_their_own_at_once",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-outlives",
+    "milestone": 17,
+    "title": "A comment that can't be saved outlives its server, killed or asked to end",
+    "test": "a_comment_that_cant_be_saved_outlives_its_server",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-ours",
+    "milestone": 17,
+    "title": "The copy of unsaved comments is written over only while it's ours",
+    "test": "a_copy_of_unsaved_comments_is_written_over_only_while_its_ours",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-goes",
+    "milestone": 17,
+    "title": "The copy goes only once its words are all saved",
+    "test": "a_copy_goes_only_once_its_words_are_all_saved",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-answered",
+    "milestone": 17,
+    "title": "An answer leaves no second copy and nothing to tell",
+    "test": "an_answer_leaves_no_second_copy_and_nothing_to_tell",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-none",
+    "milestone": 17,
+    "title": "With no copy to be had, that's said and the server stays",
+    "test": "comments_with_no_copy_to_be_had_are_said_and_stayed_for",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-told",
+    "milestone": 17,
+    "title": "The next open tells of comments left in a file until the person acts",
+    "test": "comments_left_in_a_file_are_told_of_until_the_person_acts",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-left",
+    "milestone": 17,
+    "title": "A copy left behind is told of until it's acted on, and neither half alone is",
+    "test": "a_copy_left_behind_is_told_of_until_its_acted_on",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-lock",
+    "milestone": 17,
+    "title": "A marker whose lock can't be told is a living program's",
+    "test": "a_marker_whose_lock_cant_be_told_is_a_living_programs",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-git",
+    "milestone": 17,
+    "title": "The copy and its marker are no change to git",
+    "test": "a_copy_of_unsaved_comments_is_no_change_to_git",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-pair",
+    "milestone": 17,
+    "title": "The copy counts only with its marker and once on disk",
+    "test": "a_copy_counts_only_with_its_marker_and_once_synced",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-quit",
+    "milestone": 17,
+    "title": "A quit tries the copy again before it loses the comments",
+    "test": "a_quit_tries_the_copy_again_before_it_loses_the_comments",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-named",
+    "milestone": 17,
+    "title": "The copy's name on the screen is the one there is",
+    "test": "the_copys_name_on_the_screen_is_the_one_there_is",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-open",
+    "milestone": 17,
+    "title": "Comments left in a file open in front of who answers",
+    "test": "comments_left_in_a_file_open_in_front_of_who_answers",
+    "passes": true
+  },
+  {
+    "id": "comments-save-staged",
+    "milestone": 17,
+    "title": "What another program saves while a save is written is never written over",
+    "test": "a_save_that_came_while_one_was_written_is_never_written_over",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-sync",
+    "milestone": 17,
+    "title": "A copy whose sync failed stays and is tried again",
+    "test": "a_copy_whose_sync_failed_stays_and_is_tried_again",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-unsure",
+    "milestone": 17,
+    "title": "A disk that can't sync confirms nothing",
+    "test": "a_disk_that_cant_sync_confirms_nothing",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-retire",
+    "milestone": 17,
+    "title": "The copy isn't taken away before the comments file is on disk",
+    "test": "a_copy_isnt_taken_away_before_the_comments_file_is_on_disk",
+    "passes": true
+  },
+  {
+    "id": "comments-whose-kind",
+    "milestone": 17,
+    "title": "A question about the comments never outlives its reason",
+    "test": "a_question_about_the_comments_never_outlives_its_reason",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-theirs",
+    "milestone": 17,
+    "title": "A copy of the comments before is never written with others",
+    "test": "a_copy_of_the_comments_before_is_never_written_with_others",
+    "passes": true
   }
 ]

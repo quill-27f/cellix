@@ -16,7 +16,7 @@ pub use cellix_wire::review::{Evidence, Waiting, name_from};
 /// The log, one event a line, under the project.
 const FILE: &str = ".cellix/tasks.jsonl";
 /// What `.cellix/.gitignore` holds, so nothing Cellix keeps there shows as a change.
-pub const IGNORED: &str = "threads.json\nthreads.json.tmp\nthreads.json.*.tmp\nthreads.mine-*.json\nthreads.theirs-*.json\nplans/\ntasks.jsonl\ntodos.jsonl\ncompass.jsonl\n.gitignore\nevidence/\nworktrees.json\nworktrees.json.tmp\n";
+pub const IGNORED: &str = "threads.json\nthreads.json.tmp\nthreads.json.*.tmp\nthreads.mine-*.json\nthreads.mine-*.open\nthreads.theirs-*.json\nplans/\ntasks.jsonl\ntodos.jsonl\ncompass.jsonl\n.gitignore\nevidence/\nworktrees.json\nworktrees.json.tmp\n";
 /// Where what agents attach as proof of their work is kept, under the project.
 const EVIDENCE: &str = ".cellix/evidence";
 /// Longest prompt kept. A pasted log can be megabytes; the start says what was asked.

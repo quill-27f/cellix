@@ -2816,6 +2816,81 @@ fn a_signal_ends_a_server_running_an_acp_agent_and_keeps_its_edits() {
     assert_eq!(again.detach(), 0);
 }
 
+/// A comment that can't be saved is on disk in a file of its own before its question is up: a
+/// server killed outright then loses no byte of it, and one signal ends one that isn't. The next
+/// open says where the comment is.
+#[test]
+#[cfg(unix)]
+fn a_comment_that_cant_be_saved_outlives_its_server() {
+    for signal in [libc::SIGKILL, libc::SIGTERM] {
+        let place = Place::new();
+        let folder = place.root.join(".cellix");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("threads.json"), "{ nope").unwrap();
+        let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+        client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+        let pid = server_pid(&place) as u32;
+        let ours = place.root.display().to_string();
+        let server = signal::Kept::new(pid, &ours);
+        let path = place.root.join("notes.txt").display().to_string();
+        client.send(&ClientMsg::Command(WireCommand::OpenFile(path)));
+        client.wait_for("one");
+        client.send(&ClientMsg::Input(Input::Key {
+            key: Key::Char('c'),
+            mods: Mods {
+                alt: true,
+                ..Mods::default()
+            },
+            repeat: false,
+        }));
+        client.wait_for("Enter sends");
+        let words = "Ünsaved \u{201c}words\u{201d} of mine";
+        for c in words.chars() {
+            client.key(c);
+        }
+        client.send(&ClientMsg::Input(Input::Key {
+            key: Key::Enter,
+            mods: Mods::default(),
+            repeat: false,
+        }));
+        client.wait_for("Put the comments file aside?");
+        assert!(server.signal(signal), "{server:?} ended before its signal");
+        let signalled = Instant::now();
+        while alive(pid) && signalled.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let gone = !alive(pid);
+        if !gone {
+            server.signal(libc::SIGKILL);
+        }
+        assert!(gone, "still there 5 s after signal {signal}");
+        drop(client);
+        let kept = std::fs::read(folder.join("threads.mine-1.json")).unwrap();
+        let kept: serde_json::Value = serde_json::from_slice(&kept).unwrap();
+        assert_eq!(kept.as_array().unwrap().len(), 1);
+        assert_eq!(kept[0]["text"], words);
+        let there = std::fs::read_to_string(folder.join("threads.json")).unwrap();
+        assert_eq!(there, "{ nope");
+
+        let mut again = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+        again.wait_for("Open your comments from last time?");
+        assert!(folder.join("threads.mine-1.open").exists());
+        std::thread::sleep(READ);
+        press_button(&mut again, "Dismiss");
+        wait_until("the marker outlived its answer", || {
+            !folder.join("threads.mine-1.open").exists()
+        });
+        assert!(folder.join("threads.mine-1.json").exists());
+        again.send(&ClientMsg::Shutdown {
+            keep_sessions: true,
+            end_unheld: false,
+            expect: None,
+        });
+        again.wait_heard(|m| matches!(m, ServerMsg::Bye { .. }));
+        assert_eq!(again.detach(), 0);
+    }
+}
+
 /// How long a test reads a card before it presses one of its buttons, as a person does: a
 /// card takes no press in the first 300 ms it stands (`DIALOG_ARM`, 0.39.2).
 const READ: Duration = Duration::from_millis(400);

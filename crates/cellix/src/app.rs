@@ -730,7 +730,24 @@ struct Unsaved {
     why: String,
     /// It isn't written over, as it's another's: the person says what's kept.
     refused: Option<cellix_review::threads::Refused>,
+    /// The file of their own they're in meanwhile, or why they couldn't be put in one.
+    aside: Result<String, String>,
 }
+
+/// How the Comments pane shows it.
+fn unsaved_shown(refused: Option<cellix_review::threads::Refused>) -> threads::Unsaved {
+    use cellix_review::threads::Refused;
+    match refused {
+        None => threads::Unsaved::Trying,
+        Some(Refused::Changed) => threads::Unsaved::Changed,
+        Some(Refused::Unread) => threads::Unsaved::Unread,
+        Some(Refused::NotAFile) => threads::Unsaved::InTheWay,
+    }
+}
+
+/// How long it is until a copy of the comments that couldn't be made is tried again, with
+/// nothing changed in them.
+const ASIDE_AGAIN: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// A plan an agent is waiting on an answer for.
 struct PendingPlan {
@@ -935,6 +952,10 @@ enum Choice {
     PutBackKept(kept_ask::KeptAsked),
     /// Leave them aside, said as the folder opens until they're put back.
     KeepKeptAside(kept_ask::KeptAsked),
+    /// Open the first file of comments the last run left aside.
+    OpenLeftComments,
+    /// Leave it where it is, and say nothing of it again.
+    DismissLeftComments,
     /// Throw away a file's changes, deleting it if git never knew it.
     DiscardFile(cellix_review::Discard),
     /// Export to PDF, with suggestions accepted or as they stand.
@@ -1438,6 +1459,7 @@ impl Choice {
             // Neither throws anything away: both keep the copy until its edits are kept again.
             | Choice::PutBackKept(_)
             | Choice::KeepKeptAside(_)
+            | Choice::OpenLeftComments
             | Choice::PasteFiles(_, crate::files::Conflict::KeepBoth)
             | Choice::ReceiveFile(_, _, crate::files::Conflict::KeepBoth)
             => false,
@@ -1476,6 +1498,8 @@ impl Choice {
             | Choice::DeleteComment(_)
             | Choice::DiscardHunk(_)
             | Choice::QuitLosingComments(_)
+            // The file stays, but nothing says where it is any more.
+            | Choice::DismissLeftComments
             | Choice::SaveMine(_)
             | Choice::TakeTheirs(_)
             | Choice::PostAll
@@ -2470,6 +2494,16 @@ pub struct App {
     /// Why the comments' file couldn't be written, while what's here isn't in it: each tick
     /// tries again, and a quit asks (`save_threads_again`).
     threads_unsaved: RefCell<Option<Unsaved>>,
+    /// The comments in a file of their own while theirs can't take them.
+    threads_aside: RefCell<Option<cellix_review::threads::Aside>>,
+    /// When that last couldn't be made, and of how many changes.
+    threads_aside_failed: std::cell::Cell<Option<(u64, std::time::Instant)>>,
+    /// When taking it away, the comments saved after all, last failed.
+    threads_retire_failed: std::cell::Cell<Option<std::time::Instant>>,
+    /// Such files a run before this left, nobody told of them yet, and whether the first was
+    /// asked about since this one began.
+    threads_left: Vec<cellix_review::threads::LeftAside>,
+    threads_left_asked: bool,
     /// Their file's time and length as it was last looked at (`look_at_threads`).
     threads_stamp: Option<(std::time::SystemTime, u64)>,
     /// Which set of comments these are: another once their file was taken in as another program
@@ -3088,6 +3122,11 @@ impl App {
             threads_changes: 0,
             threads_top: std::cell::Cell::new(threads_top),
             threads_unsaved: RefCell::new(None),
+            threads_aside: RefCell::new(None),
+            threads_aside_failed: std::cell::Cell::new(None),
+            threads_retire_failed: std::cell::Cell::new(None),
+            threads_left: Vec::new(),
+            threads_left_asked: false,
             threads_stamp: None,
             threads_set: 0,
             plan_had: Vec::new(),
@@ -8321,7 +8360,9 @@ impl App {
         }
         self.look_at_threads();
         let _ = self.keep_state_said();
+        self.retire_threads_aside();
         self.close_settled_whose();
+        self.ask_left_comments();
         // An agent's answer, or a picture it has only now made, arrives between events.
         self.refresh_comment_pictures();
         if let Some(view) = &mut self.dock.pdf {
@@ -11795,6 +11836,8 @@ impl App {
             Choice::Cells(edit) => self.edit_cells(edit, true),
             Choice::PutBackKept(asked) => self.put_back_kept(&asked),
             Choice::KeepKeptAside(asked) => self.keep_kept_aside(&asked),
+            Choice::OpenLeftComments => self.answer_left_comments(true),
+            Choice::DismissLeftComments => self.answer_left_comments(false),
             Choice::Overwrite => {
                 let over = self.editors.get(self.active()).and_then(|e| e.asked_about);
                 self.write_file_over(over);
@@ -16318,10 +16361,18 @@ impl App {
     fn quit_now(&mut self) {
         // A server stays while they aren't written (`finish_said`); alone, it's asked.
         let let_go = self.threads_let_go == Some(self.threads_changes);
-        if !self.served && self.save_threads_again().is_err() && !let_go {
-            if !self.comments_stuck && self.ask_whose_comments() {
-                return;
-            }
+        // A copy that couldn't be made before is tried now, before anything is asked or lost.
+        let secured = self.served || self.secure_threads().is_ok();
+        if !self.served
+            && self.threads_unsaved.borrow().is_some()
+            && !let_go
+            && !self.comments_stuck
+            && self.ask_whose_comments()
+        {
+            return;
+        }
+        // With all of them in a file of their own nothing is lost, and the next open says where.
+        if !secured && !let_go {
             let unsaved = self.threads_unsaved.borrow().clone();
             let why = unsaved.map(|u| u.why).unwrap_or_default();
             self.put_question(Confirm {
@@ -21300,11 +21351,194 @@ impl App {
         let mut file = self.threads_file.borrow_mut();
         let root = self.workspace.root();
         let saved = cellix_review::threads::save_over(root, &self.threads, &mut file);
-        *self.threads_unsaved.borrow_mut() = saved.as_ref().err().map(|e| Unsaved {
-            why: e.to_string(),
-            refused: cellix_review::threads::Refused::of(e),
-        });
+        match &saved {
+            Ok(()) => {
+                self.threads_aside_failed.set(None);
+                self.threads_unsaved.borrow_mut().take();
+                // Its words as they were saved just now, so none it has are missing there. Only
+                // at the save: a later try to take it away writes nothing in it.
+                if let Some(aside) = self.threads_aside.borrow_mut().as_mut()
+                    && self.threads_retire_failed.get().is_none()
+                    && aside.stands()
+                {
+                    let _ = aside.hold(root, &self.threads);
+                }
+                self.retire_threads_aside();
+            }
+            Err(e) => {
+                self.threads_retire_failed.set(None);
+                let aside = self.keep_threads_aside(false);
+                self.note_unsaved(Unsaved {
+                    why: e.to_string(),
+                    refused: cellix_review::threads::Refused::of(e),
+                    aside,
+                });
+            }
+        }
         saved.map_err(|e| io::Error::other(format!("Could not save comments: {e}")))
+    }
+
+    /// Takes the file of their own away once the comments are saved after all. Only this waits
+    /// for the disk to have the comments file, so it's done where there is such a file alone;
+    /// one that fails is tried again every `ASIDE_AGAIN`, the comments being in both till then.
+    fn retire_threads_aside(&self) {
+        if self.threads_unsaved.borrow().is_some() || self.threads_aside.borrow().is_none() {
+            return;
+        }
+        let failed = self.threads_retire_failed.get();
+        let now = self.clock.now();
+        if failed.is_some_and(|at| now.saturating_duration_since(at) < ASIDE_AGAIN) {
+            return;
+        }
+        let mut aside = self.threads_aside.borrow_mut();
+        let tried = (aside.as_ref()).map(|a| a.retire(self.workspace.root()));
+        let failed = matches!(tried, Some(Err(_)));
+        self.threads_retire_failed.set(failed.then_some(now));
+        if !failed {
+            // Gone, or left for the next open to look at.
+            aside.take();
+        }
+    }
+
+    /// Puts the comments in a file of their own, on disk, while theirs can't take them, so
+    /// that a crash with the question standing loses none: where that is, or why it couldn't
+    /// be done. Nothing is written where that file has them as they are, and one that couldn't
+    /// be made is tried again as they change, every `ASIDE_AGAIN`, or `now`.
+    fn keep_threads_aside(&self, now: bool) -> Result<String, String> {
+        let root = self.workspace.root();
+        let failed = self.threads_aside_failed.get();
+        let soon = failed.is_some_and(|(changes, at)| {
+            let since = self.clock.now().saturating_duration_since(at);
+            changes == self.threads_changes && since < ASIDE_AGAIN
+        });
+        if soon && !now {
+            let unsaved = self.threads_unsaved.borrow();
+            if let Some(Err(why)) = unsaved.as_ref().map(|u| &u.aside) {
+                return Err(why.clone());
+            }
+        }
+        let mut aside = self.threads_aside.borrow_mut();
+        let kept = cellix_review::threads::keep_aside(&mut aside, root, &self.threads);
+        let failed = kept
+            .is_err()
+            .then(|| (self.threads_changes, self.clock.now()));
+        self.threads_aside_failed.set(failed);
+        kept.map_err(|e| e.to_string())?;
+        Ok(aside
+            .as_ref()
+            .map(|a| a.name().to_string())
+            .unwrap_or_default())
+    }
+
+    /// Whether every comment here is on disk in a file of their own, looked at now.
+    fn threads_kept(&self) -> bool {
+        let aside = self.threads_aside.borrow();
+        aside.as_ref().is_some_and(|a| a.holds(&self.threads))
+    }
+
+    /// Has `threads_unsaved` say where the comments are and why, and says it anew where that
+    /// isn't what it last said: no old name, reason or failure stays on the screen.
+    fn note_unsaved(&self, unsaved: Unsaved) {
+        let now = (unsaved.refused, unsaved.aside.clone().ok());
+        let before = self.threads_unsaved.replace(Some(unsaved));
+        if before.is_some_and(|before| (before.refused, before.aside.ok()) != now) {
+            self.say_done("");
+        }
+    }
+
+    /// The comments are on disk: in their file, tried once more, or in one of their own, tried
+    /// at once whenever that last failed.
+    fn secure_threads(&self) -> io::Result<()> {
+        let Err(why) = self.save_threads_again() else {
+            return Ok(());
+        };
+        if !self.threads_kept() {
+            let aside = self.keep_threads_aside(true);
+            let unsaved = self.threads_unsaved.borrow().clone();
+            if let Some(unsaved) = unsaved {
+                self.note_unsaved(Unsaved { aside, ..unsaved });
+            }
+        }
+        if self.threads_kept() {
+            Ok(())
+        } else {
+            Err(why)
+        }
+    }
+
+    /// `secure_threads` for a release; a tick tries a copy that couldn't be made at its own pace.
+    fn secure_threads_on(&self, how: Keep) -> io::Result<()> {
+        match how {
+            Keep::Tick => match self.save_threads_again() {
+                Err(_) if self.threads_kept() => Ok(()),
+                saved => saved,
+            },
+            _ => self.secure_threads(),
+        }
+    }
+
+    /// Tells the person of comments a run before this left in a file of their own, once
+    /// nothing else is asked or being written. Only an answer lets go of it: put away, or never
+    /// seen, it's asked again the next time the project is opened.
+    fn ask_left_comments(&mut self) {
+        let busy = self.asking.is_some()
+            || self.dock.draft.is_some()
+            || !matches!(self.view.overlay, Overlay::None);
+        let Some(left) = self.threads_left.first() else {
+            return;
+        };
+        if busy || self.threads_left_asked {
+            return;
+        }
+        self.threads_left_asked = true;
+        let detail = format!(
+            "They couldn't be saved with the project's then, so they're kept in {}. Comments \
+             shows the project's. Open yours to copy what's missing there.",
+            left.name
+        );
+        self.put_question(Confirm {
+            title: "Open your comments from last time?".to_string(),
+            detail,
+            buttons: vec![
+                ("Not Now", Choice::Cancel),
+                ("Dismiss", Choice::DismissLeftComments),
+                ("Open File", Choice::OpenLeftComments),
+            ],
+            selected: 0,
+        });
+    }
+
+    /// Opens the file, in front, with what's in it now: a tab it had before is read anew.
+    fn open_left_comments(&mut self, left: &cellix_review::threads::LeftAside) -> io::Result<()> {
+        // Looked at first: what isn't a file any more, as a pipe, could keep the open waiting.
+        let words = left.read()?;
+        self.open(&left.path)?;
+        let editor = self.editor_mut().ok_or(io::ErrorKind::NotFound)?;
+        if editor.buffer.text() != words && !editor.buffer.is_dirty() {
+            editor.reload()?;
+        }
+        if editor.buffer.text() != words {
+            return Err(io::Error::other(
+                "its tab has other words than the file. They're told of again at the next open",
+            ));
+        }
+        Ok(())
+    }
+
+    fn answer_left_comments(&mut self, open: bool) {
+        if self.threads_left.is_empty() {
+            return;
+        }
+        let left = self.threads_left.remove(0);
+        if open && let Err(e) = self.open_left_comments(&left) {
+            self.say(format!("Could not open {}: {e}", left.name));
+            // Not seen, so it's still to be told, at the next open.
+            self.threads_left.insert(0, left);
+            return;
+        }
+        left.told();
+        // The next one, if there is one.
+        self.threads_left_asked = false;
     }
 
     /// Writes the comments where the last write of them failed. Only the write is done again,
@@ -21340,13 +21574,35 @@ impl App {
             changes: self.threads_changes,
             there,
         };
-        self.put_question(if refused == Refused::Changed {
+        let question = self.whose_question(refused, asked);
+        self.put_question(question);
+        true
+    }
+
+    /// Whose comments are kept, in the words that are so now.
+    fn whose_question(
+        &self,
+        refused: cellix_review::threads::Refused,
+        asked: WhoseAsked,
+    ) -> Confirm {
+        let aside = self
+            .threads_unsaved
+            .borrow()
+            .as_ref()
+            .map(|u| u.aside.clone());
+        let kept = match aside {
+            Some(Ok(name)) => format!("Yours are kept in {name}."),
+            Some(Err(why)) => format!("They couldn't be kept in another file either: {why}."),
+            None => String::new(),
+        };
+        if refused == cellix_review::threads::Refused::Changed {
             Confirm {
                 title: "Keep your comments or theirs?".to_string(),
-                detail: "Another program changed the comments file, and your last changes here \
-                         aren't in it. The ones you don't keep stay in a file of their own in \
-                         .cellix."
-                    .to_string(),
+                detail: format!(
+                    "Another program changed the comments file, and your last changes here \
+                     aren't in it. {kept} The ones you don't keep stay in a file of their own in \
+                     .cellix."
+                ),
                 buttons: vec![
                     ("Cancel", Choice::Cancel),
                     ("Take Theirs", Choice::TakeTheirs(asked.clone())),
@@ -21357,17 +21613,17 @@ impl App {
         } else {
             Confirm {
                 title: "Put the comments file aside?".to_string(),
-                detail: "It can't be read, so your comments here aren't saved. Save Mine keeps \
-                         it as it is under another name in .cellix, and saves yours."
-                    .to_string(),
+                detail: format!(
+                    "It can't be read, so your comments here aren't saved in it. {kept} Save Mine \
+                     keeps the old file under another name in .cellix, and saves yours."
+                ),
                 buttons: vec![
                     ("Cancel", Choice::Cancel),
                     ("Save Mine", Choice::SaveMine(asked)),
                 ],
                 selected: 0,
             }
-        });
-        true
+        }
     }
 
     /// Whether the comments here and the file in their way are those the question was asked
@@ -21389,10 +21645,42 @@ impl App {
                 .into_iter()
                 .any(|c| matches!(c, Choice::SaveMine(_)))
         });
-        if asked && self.threads_unsaved.borrow().is_none() {
+        if !asked {
+            return;
+        }
+        if self.threads_unsaved.borrow().is_none() {
             self.asking = None;
             self.raised = None;
+            return;
         }
+        // The file they're kept in may be another by now, or there at last.
+        let refused = (self.threads_unsaved.borrow().as_ref()).and_then(|u| u.refused);
+        let its = self.asking.as_ref().and_then(|confirm| {
+            confirm.buttons.iter().find_map(|(_, choice)| match choice {
+                Choice::SaveMine(asked) => Some((confirm.title.clone(), asked.clone())),
+                _ => None,
+            })
+        });
+        if let (Some(refused), Some((title, its))) = (refused, its) {
+            let now = self.whose_question(refused, its);
+            if now.title == title {
+                if let Some(confirm) = self.asking.as_mut() {
+                    let again = confirm.detail.starts_with(answers::AGAIN);
+                    let start = if again { answers::AGAIN } else { "" };
+                    confirm.detail = format!("{start}{}", now.detail);
+                }
+                return;
+            }
+        }
+        // It's in the way for another reason now, or for one nothing is asked about: another
+        // question, which no answer to this one is for, or none.
+        let view = self.raised.as_ref().map(|raised| raised.view);
+        self.asking = None;
+        self.raised = None;
+        let _ = match view {
+            Some(view) => self.with_view(view, Self::ask_whose_again),
+            None => self.ask_whose_again(),
+        };
     }
 
     fn save_mine(&mut self, asked: &WhoseAsked) {
@@ -21430,7 +21718,12 @@ impl App {
             self.say("The comments file can't be read now. Nothing was changed");
             return;
         };
-        let kept = cellix_review::threads::keep_beside(&root, &self.threads);
+        // The file they're in already, as they are now; no second one.
+        let _ = self.keep_threads_aside(true);
+        let kept = match &*self.threads_aside.borrow() {
+            Some(aside) if aside.holds(&self.threads) => aside.copy(),
+            _ => cellix_review::threads::keep_beside(&root, &self.threads),
+        };
         self.take_theirs_over(asked, theirs, file, kept);
     }
 
@@ -21455,7 +21748,14 @@ impl App {
                 let _ = self.ask_whose_again();
             }
             Ok(cellix_review::threads::KeptCopy { name, .. }) => {
+                let aside = self.threads_aside.take();
                 let news = self.take_threads(theirs, file);
+                // Told of now. Another it might have been in keeps its marker, for the next open.
+                if let Some(aside) = aside
+                    && aside.name() == name
+                {
+                    aside.told();
+                }
                 let dot = if news.is_empty() { "" } else { ". " };
                 self.say(format!(
                     "Their comments are shown now. Yours are in {name}{dot}{news}"
@@ -21509,6 +21809,11 @@ impl App {
     /// the person has to know: what waited to be sent to an agent, or was said of a plan, and is
     /// let go with the old ones; nothing where there's none.
     fn take_threads(&mut self, theirs: Vec<Thread>, file: cellix_review::threads::Known) -> String {
+        // A file still kept of the ones before is theirs alone: it's let go of as it is, for
+        // the next open to tell of, and never has these written in it.
+        self.threads_aside.take();
+        self.threads_aside_failed.set(None);
+        self.threads_retire_failed.set(None);
         self.note_numbers();
         let ours = std::mem::replace(&mut self.threads, theirs);
         self.note_numbers();
@@ -21612,14 +21917,24 @@ impl App {
     /// Says what was done to a comment, unless it isn't in the file: that's said then, as it's
     /// what the person has to know.
     fn say_done(&self, done: impl Into<String>) {
-        if let Some(Unsaved { why, refused }) = &*self.threads_unsaved.borrow() {
-            use cellix_review::threads::Refused;
-            let next = match refused {
-                Some(Refused::NotAFile) => "",
-                Some(_) => ". Choose what to keep at the top of Comments",
-                None => ". Cellix keeps trying",
+        if let Some(Unsaved {
+            why,
+            refused,
+            aside,
+        }) = &*self.threads_unsaved.borrow()
+        {
+            // What to do first, as a narrow window cuts the rest, in the words the pane has.
+            let stands = unsaved_shown(*refused);
+            let (first, rest) = stands.said();
+            let rest = match refused {
+                Some(_) => rest.to_string(),
+                None => format!("{rest}: {why}."),
             };
-            self.say(format!("Could not save comments: {why}{next}"));
+            let kept = match aside {
+                Ok(name) => format!("They're kept in {name}"),
+                Err(e) => format!("They couldn't be kept in another file either: {e}"),
+            };
+            self.say(format!("{first} {rest} {kept}"));
         } else {
             self.say(done);
         }
@@ -21812,15 +22127,7 @@ impl App {
             polish: Some(&self.checks.polish),
             bulk: self.bulk_shown(),
             undo: self.undo_notice(),
-            unsaved: self.threads_unsaved.borrow().as_ref().map(|unsaved| {
-                use cellix_review::threads::Refused;
-                match unsaved.refused {
-                    None => threads::Unsaved::Trying,
-                    Some(Refused::Changed) => threads::Unsaved::Changed,
-                    Some(Refused::Unread) => threads::Unsaved::Unread,
-                    Some(Refused::NotAFile) => threads::Unsaved::InTheWay,
-                }
-            }),
+            unsaved: (self.threads_unsaved.borrow().as_ref()).map(|u| unsaved_shown(u.refused)),
             markdown: &crate::card_page::Pages,
         }
     }
@@ -25043,7 +25350,7 @@ impl App {
     /// tabs and unsaved edits couldn't be kept, where they couldn't.
     pub fn finish(&self) -> io::Result<()> {
         let finished = self.finish_files();
-        finished.and(self.save_threads_again())
+        finished.and(self.secure_threads())
     }
 
     fn finish_files(&self) -> io::Result<()> {
@@ -25254,8 +25561,8 @@ impl App {
     /// never does. Says Ok only once every unsaved tab's whole text is on disk.
     fn keep(&self, how: Keep) -> io::Result<()> {
         let kept = self.keep_files(how);
-        // The comments too, where their file couldn't be written.
-        let comments = self.save_threads_again();
+        // The comments too, where their file couldn't be written: a file of their own will do.
+        let comments = self.secure_threads_on(how);
         kept.and(comments)
     }
 
@@ -25368,6 +25675,9 @@ impl App {
     /// can't be read, or whose file can't be opened in a tab of its own, is kept aside rather
     /// than lost, and said (Codex on #107, 6 to 8).
     pub fn restore_state(&mut self) -> usize {
+        // Any held from before first, as their markers are locked.
+        self.threads_left.clear();
+        self.threads_left = cellix_review::threads::left_aside(self.workspace.root());
         let file = self.state_file();
         let mut notes = Vec::new();
         // The folder as it is now, opened: what this run's writes say they're for (Codex's
@@ -52232,7 +52542,7 @@ chmod +x terminal-browser"#,
                 app.message.borrow().to_string()
             };
             assert!(
-                said.contains("Could not save comments"),
+                said.contains("your comments aren't saved"),
                 "{elsewhere}: {said}"
             );
         }

@@ -223,6 +223,8 @@ const STOP: &str = "Stop";
 const UNDO: &str = "Undo";
 /// Asks whose comments are kept, where their file isn't Cellix's to write.
 const CHOOSE: &str = "Choose\u{2026}";
+/// The one there's only one answer to, which asks first.
+const SAVE_MINE: &str = "Save Mine\u{2026}";
 
 fn yours(thread: &Thread) -> bool {
     thread.author.is_empty() && thread.suggested_by.is_empty()
@@ -824,6 +826,8 @@ enum Line {
     /// narrow pane breaks it into: the button that shows the resolved comments comes next,
     /// or their cards.
     EmptyHint(String),
+    /// What to do about comments that aren't saved, in the colour of what went wrong.
+    Unsaved(String),
     /// How many suggestions the document holds, which of them the caret is in, and whether
     /// Accept All, Reject All and Next fit beside the words; when they don't they come next.
     Suggestions(usize, Option<usize>, bool),
@@ -931,8 +935,8 @@ enum Line {
     BulkRun(String, bool),
     /// At the very top: what the last action did, and Undo.
     Undone(String),
-    /// Over that, while the comments' file isn't theirs to write: what's asked, and Choose.
-    Choose(String),
+    /// Over that, while the comments' file isn't theirs to write: what's asked, and its button.
+    Choose(&'static str, &'static str),
     Gap,
 }
 
@@ -3219,17 +3223,22 @@ pub enum Unsaved {
 }
 
 impl Unsaved {
-    fn said(self) -> &'static str {
+    /// What to do first, then why: in the pane, the status line and the question alike.
+    pub fn said(self) -> (&'static str, &'static str) {
         match self {
-            Self::Trying => "These comments aren't saved yet. Cellix keeps trying.",
-            Self::Changed => {
-                "These comments aren't saved. The comments file was changed elsewhere."
-            }
-            Self::Unread => "These comments aren't saved. The comments file can't be read.",
-            Self::InTheWay => {
-                "These comments aren't saved. What's at .cellix/threads.json isn't a file: \
-                 move it away."
-            }
+            Self::Trying => ("Your comments aren't saved yet.", "Cellix keeps trying"),
+            Self::Changed => (
+                "Choose whose comments to keep: yours aren't saved.",
+                "Another program changed the comments file.",
+            ),
+            Self::Unread => (
+                "Press Save Mine in Comments: yours aren't saved.",
+                "The comments file can't be read.",
+            ),
+            Self::InTheWay => (
+                "Move .cellix/threads.json away: your comments aren't saved.",
+                "It isn't a file.",
+            ),
         }
     }
 }
@@ -3251,12 +3260,18 @@ fn lay_out(
         head_width * 100.0 / f32::from(SMALL)
     };
     if let Some(unsaved) = view.unsaved {
-        let hint = wrap(unsaved.said(), hint_width, measure);
-        out.extend(hint.into_iter().map(Line::EmptyHint));
+        let (first, why) = unsaved.said();
+        let first = wrap(first, hint_width, measure);
+        out.extend(first.into_iter().map(Line::Unsaved));
+        let dot = if why.ends_with('.') { "" } else { "." };
+        let why = wrap(&format!("{why}{dot}"), hint_width, measure);
+        out.extend(why.into_iter().map(Line::EmptyHint));
         match unsaved {
             Unsaved::Trying | Unsaved::InTheWay => {}
-            Unsaved::Changed => out.push(Line::Choose("Keep yours or theirs?".to_string())),
-            Unsaved::Unread => out.push(Line::Choose("Put it aside?".to_string())),
+            Unsaved::Changed => out.push(Line::Choose("Keep yours or theirs?", CHOOSE)),
+            Unsaved::Unread => {
+                out.push(Line::Choose("Keep the old file and save yours?", SAVE_MINE));
+            }
         }
         out.push(Line::Gap);
     }
@@ -4252,8 +4267,8 @@ pub fn hit(
             let (cells, at) = end_button(UNDO, area, view, measure);
             (x >= at && x < at + cells.chars().count() as u16).then_some(Hit::Undo)
         }
-        Line::Choose(_) => {
-            let (cells, at) = end_button(CHOOSE, area, view, measure);
+        Line::Choose(_, button) => {
+            let (cells, at) = end_button(button, area, view, measure);
             (x >= at && x < at + cells.chars().count() as u16).then_some(Hit::ChooseComments)
         }
         Line::Deliver(count) => {
@@ -4967,6 +4982,13 @@ pub fn draw(
                 };
                 grid.label(side, y, none, dim, right);
             }
+            Line::Unsaved(said) => {
+                let style = Style {
+                    fg: theme.error,
+                    ..dim
+                };
+                grid.label_at(side as f32, side, y, said, style, right, SMALL);
+            }
             Line::EmptyHint(hint) => {
                 grid.label_at(side as f32, side, y, hint, dim, right, SMALL);
             }
@@ -5490,12 +5512,12 @@ pub fn draw(
                     grid.nudge_since(from, head_end(area, view).1);
                 }
             }
-            Line::Undone(said) | Line::Choose(said) => {
+            Line::Undone(_) | Line::Choose(..) => {
                 // What was done and the key that undoes it, small, with Undo at the row's end.
-                let button = if matches!(line, Line::Choose(_)) {
-                    CHOOSE
-                } else {
-                    UNDO
+                let (said, button) = match line {
+                    Line::Choose(said, button) => (*said, *button),
+                    Line::Undone(said) => (said.as_str(), UNDO),
+                    _ => unreachable!("matched above"),
                 };
                 let start = head(area);
                 let (cells, x) = end_button(button, area, view, measure);
