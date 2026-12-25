@@ -9923,3 +9923,20 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - Unverified: no full verify and no whole suites on this base; no real Claude or Codex was started for it; what the whole look costs with many hosts isn't measured; on Windows there's no reader yet, and what the page shows there wasn't looked at.
 - Known: the other tabs' cards are still read on the drawing thread, as before; what ended children used isn't counted (#388).
 - Next: stopping a job, a commit of its own. Until then no job is offered to be stopped. Then Linux boxes on this machine, designed and not in the first version.
+
+## 2026-12-25 · #381, the sign and Desktop's Machine page (claude-icons)
+
+- The bottom bar says "Memory short" while memory runs short, and a press opens the Machine tab. A
+  server reads its own machine's totals and says so in its summary, to old and new peers alike.
+- Desktop has its own Machine page, drawn from the same words and sums as the terminal's and read
+  through the CLI (`--desktop-sessions machine`), and a sign at the sidebar's foot.
+- `machine-tab-sign-redraws` names a test that now drives `App::poll` with a short reading; what
+  stood under that name only showed that totals are taken as a change, and keeps running under
+  another.
+- Run: Desktop's fmt, Clippy and tests, and the page's tests by name, on the Mac; the terminal's
+  pictures and Desktop's, taken in Linux, seen by claude-1 and the ui-expert.
+- Unverified: Desktop's page hasn't been seen in a window on the Mac; Windows has no reader yet; a
+  workspace on another machine has its sign and no page (#389).
+- Left for later: the list's column heads that stay while it scrolls.
+- Next: stopping a job. The terminal's pictures show "Stop…" from made-up readings; a real reading
+  offers none yet, so the Stop rows stay false.

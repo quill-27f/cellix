@@ -22818,70 +22818,70 @@
     "milestone": 17,
     "title": "The Machine tab says whether memory is short, which job holds the most, and lists the workspaces largest first",
     "test": "the_machine_tab_says_what_is_short_and_who_holds_it",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-rows-hold-their-order",
     "milestone": 17,
     "title": "The Machine tab's rows never move from under the pointer or a picked row as readings change",
     "test": "rows_hold_their_order_under_the_pointer_and_while_one_is_picked",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-keyboard",
     "milestone": 17,
     "title": "The Machine tab by keyboard: walk the list, open a workspace, draw by memory or cores",
     "test": "the_keyboard_walks_the_list_and_opens_a_workspace_and_orders_by_cores",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-never-zero-for-unknown",
     "milestone": 17,
     "title": "What the system doesn't say is said as not known or at least, never as nothing",
     "test": "what_the_system_does_not_say_is_never_nothing",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-nothing-opens-under-the-pointer",
     "milestone": 17,
     "title": "Nothing on the Machine tab opens by itself while the pointer is on the list",
     "test": "nothing_opens_by_itself_under_the_pointer",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-ended-rows-stay",
     "milestone": 17,
     "title": "An ended job keeps its row on the Machine tab while the pointer is on the list",
     "test": "an_ended_job_keeps_its_row_while_the_pointer_is_on_the_list",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-press-acts-on-what-was-shown",
     "milestone": 17,
     "title": "A press on the Machine tab acts only on what the window showed there",
     "test": "a_press_on_what_was_not_shown_there_does_nothing",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-unknown-space-is-nobodys",
     "milestone": 17,
     "title": "Memory no number accounts for is drawn as not known and given to nobody",
     "test": "space_no_number_accounts_for_belongs_to_nobody",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-first-list-under-a-resting-pointer",
     "milestone": 17,
     "title": "The Machine tab's first list comes though the pointer rests where it will be",
     "test": "a_pointer_resting_where_the_list_will_be_does_not_keep_it_empty",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-chart-keeps-its-room",
     "milestone": 17,
     "title": "The Machine tab's list doesn't move when the chart can first be drawn",
     "test": "the_list_stays_put_when_the_cores_become_known",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-stop-asks-first",
@@ -22902,14 +22902,14 @@
     "milestone": 17,
     "title": "Go to Tab on the Machine tab goes to the session's workspace",
     "test": "go_to_tab_leaves_the_layer_for_the_workspace_of_the_session",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-older-peer-keeps-its-page",
     "milestone": 17,
     "title": "A peer from before the Machine tab keeps its page when asked for it",
     "test": "a_tab_this_window_does_not_know_leaves_its_page_as_it_is",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-stop-only-once-seen",
@@ -22965,224 +22965,224 @@
     "milestone": 17,
     "title": "Everything else's CPU says it holds programs that ran only a moment",
     "test": "everything_elses_cpu_says_it_holds_programs_that_ran_only_a_moment",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-narrow-ages-whole",
     "milestone": 17,
     "title": "Narrow, the Machine tab's list says each job's age whole",
     "test": "a_narrow_list_says_each_jobs_age_whole",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-narrow-button-on-the-row",
     "milestone": 17,
     "title": "Narrow, Go to Tab stands on the row pointed at or picked alone",
     "test": "a_narrow_list_has_go_to_tab_on_the_row_pointed_at_or_picked_alone",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-narrow-switch",
     "milestone": 17,
     "title": "A narrow page switches between memory and CPU by the mouse",
     "test": "a_narrow_page_switches_between_memory_and_cpu_by_the_mouse",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-heaviest-job-size",
     "milestone": 17,
     "title": "The heaviest job says its size in the picture",
     "test": "the_heaviest_job_says_its_size_in_the_picture",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-bar-sign",
     "milestone": 17,
     "title": "The status bar says memory is short, with a tip, and a press opens Machine",
     "test": "the_bar_says_memory_is_short_with_the_page_shut_and_a_press_opens_it",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-button-only-once-shown",
     "milestone": 17,
     "title": "A narrow row's button takes no press before it has been on the screen",
     "test": "a_narrow_rows_button_takes_no_press_before_it_has_been_on_the_screen",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-very-narrow-keeps-the-name",
     "milestone": 17,
     "title": "A very narrow row keeps its name and goes by Enter",
     "test": "a_very_narrow_row_keeps_its_name_and_goes_by_enter",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-sign-from-a-server",
     "milestone": 17,
     "title": "A server's status bar says memory is short, and a press opens Machine in its window",
     "test": "pty_a_servers_bar_says_memory_is_short_and_a_press_opens_machine",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-sign-redraws",
     "milestone": 17,
     "title": "A change of the memory sign alone redraws",
     "test": "a_change_of_the_sign_alone_asks_for_a_redraw",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-memory-short-on-the-wire",
     "milestone": 17,
     "title": "Memory short is said on the wire to old and new peers alike",
     "test": "a_summary_says_memory_is_short_to_old_and_new_peers_alike",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-desktop-sidebar-sign",
     "milestone": 17,
     "title": "Desktop's sidebar foot says memory is short",
     "test": "desktop_says_at_the_sidebars_foot_that_memory_is_short",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-desktop-unread",
     "milestone": 17,
     "title": "Desktop's Machine page says why it can't be read",
     "test": "desktop_says_why_the_machine_cant_be_read",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-desktop-reader-ends",
     "milestone": 17,
     "title": "Desktop's Machine page leaves no reader behind",
     "test": "desktop_leaves_no_machine_reader_behind",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-desktop-reading-age",
     "milestone": 17,
     "title": "A machine reading's age is from when it came",
     "test": "desktop_counts_a_machine_readings_age_from_when_it_came",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-desktop-presses-shown",
     "milestone": 17,
     "title": "Desktop's Machine page presses only what it showed",
     "test": "desktop_presses_only_what_the_machine_page_showed",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-desktop-newest-go",
     "milestone": 17,
     "title": "Only the newest Go to Tab is kept",
     "test": "desktop_keeps_only_the_newest_go_to_tab",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-headline-shown",
     "milestone": 17,
     "title": "The headline's Go to takes no press once the lead changed",
     "test": "the_headlines_go_to_takes_no_press_after_another_takes_the_lead",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-partial",
     "milestone": 17,
     "title": "Machine says at least where something could not be read",
     "test": "a_machine_page_says_at_least_where_a_process_could_not_be_read",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-unsure",
     "milestone": 17,
     "title": "A held row that can't be read is not said to have ended",
     "test": "a_machine_row_held_while_it_cannot_be_read_is_not_said_to_have_ended",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-incomplete",
     "milestone": 17,
     "title": "An incomplete Machine list says so",
     "test": "a_machine_list_says_it_may_be_incomplete_and_what_it_could_read",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-same-name",
     "milestone": 17,
     "title": "Sessions that can't be told apart are one row",
     "test": "sessions_of_one_name_that_cannot_be_told_apart_are_one_row",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-picture-parts",
     "milestone": 17,
     "title": "The picture says at least where the list does",
     "test": "a_machine_picture_says_at_least_where_its_list_does",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-unread",
     "milestone": 17,
     "title": "Machine drops old numbers when no reading comes",
     "test": "a_machine_page_drops_old_numbers_when_no_reading_comes",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-most-unproven",
     "milestone": 17,
     "title": "A job with no memory reading leaves the most unproven",
     "test": "a_job_with_no_memory_reading_leaves_the_most_unproven",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-now-known",
     "milestone": 17,
     "title": "A session that becomes known is not said to have ended",
     "test": "a_session_that_becomes_known_is_not_said_to_have_ended",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-fixed-rows",
     "milestone": 17,
     "title": "The Machine list keeps its rows when it may be incomplete",
     "test": "a_machine_list_stays_on_its_rows_when_it_may_be_incomplete",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-desktop-rows-stay",
     "milestone": 17,
     "title": "Desktop's Machine list stays in place whatever the headline says",
     "test": "desktop_keeps_the_machine_list_in_place_whatever_the_headline_says",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-over",
     "milestone": 17,
     "title": "Charges over what is in use are said, with what is in memory",
     "test": "a_machine_charged_over_its_size_says_so_and_what_is_in_memory",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-free-share",
     "milestone": 17,
     "title": "What is free keeps its share of the picture",
     "test": "what_is_free_keeps_its_share_of_a_picture_that_comes_to_more",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-over-exact",
     "milestone": 17,
     "title": "The workspaces are said to pass what is in use only when they do",
     "test": "the_workspaces_are_said_to_pass_what_is_in_use_only_when_they_do",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-tab-part-in-memory",
     "milestone": 17,
     "title": "A row that is a part says no exact amount in memory",
     "test": "a_machine_row_that_is_a_part_says_no_exact_amount_in_memory",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-read-whose-work",
