@@ -67,12 +67,21 @@ pub(super) fn draw(ink: &mut Ink, (x, right): (u16, u16), page: &Page, here: &st
     r = headline(ink, (x, r, right), busy, narrow);
     r += 1;
     // Narrow, the switch stands alone: the chart needs no title of its own there.
+    let mut after_title = x;
     if !narrow {
         let title = picture_title(page.by_cpu);
-        ink.words((x, r), title, (quiet, true, NOTE), right);
+        let end = ink.words((x, r), title, (quiet, true, NOTE), right);
+        after_title = (end + 2.0).ceil() as u16;
     }
     let wide = |w: &str| ink.measure.width(w, font(NOTE, false)) + 2.0;
     let start = f32::from(right) - wide("Memory") - wide("CPU") - 1.0;
+    // Beside the heading, where it moves nothing.
+    if !page.by_cpu
+        && let Some(said) = model::over(busy, narrow)
+    {
+        let end = (start - 2.0).max(0.0) as u16;
+        ink.words((after_title, r), &said, (quiet, false, NOTE), end);
+    }
     for (at, name, cpu) in [
         (start, "Memory", false),
         (start + wide("Memory") + 1.0, "CPU", true),
@@ -89,13 +98,7 @@ pub(super) fn draw(ink: &mut Ink, (x, right): (u16, u16), page: &Page, here: &st
     } else {
         ink.words((x, r), "Not known yet", (quiet, false, 100), right);
     }
-    r += chart_rows(narrow);
-    if !page.by_cpu
-        && let Some(said) = model::over(busy, narrow)
-    {
-        ink.words((x, r), &said, (quiet, false, NOTE), right);
-    }
-    r += 1;
+    r += chart_rows(narrow) + 1;
     r = figures(ink, (x, r, right), page, busy, narrow);
     // In the air over the list, which starts on the same row whether this is said or not.
     if model::incomplete(busy) {
@@ -224,7 +227,12 @@ fn picture(
         // said under the pointer, and the list names it.
         let inset = if cells { 0.0 } else { 1.1 };
         let room = wide - inset * 2.0;
-        let named = ink.measure.width(&area.name, font(100, true)) <= room
+        // "Everything else" has a short word for where the long one doesn't fit.
+        let name = match area.look {
+            Look::Else if ink.measure.width(&area.name, font(100, true)) > room => "Else",
+            _ => &area.name,
+        };
+        let named = ink.measure.width(name, font(100, true)) <= room
             && ink.measure.width(&area.said, font(NOTE, false)) <= room;
         let back = ink.ground;
         ink.ground = fill
@@ -237,7 +245,7 @@ fn picture(
                 Look::Workspace => theme.text.fg,
                 _ => quiet,
             };
-            ink.words_at((start, cell, r), &area.name, (color, true, 100), last);
+            ink.words_at((start, cell, r), name, (color, true, 100), last);
             ink.words_at((start, cell, r + 1), &area.said, (quiet, false, NOTE), last);
         } else {
             if on {
@@ -269,7 +277,8 @@ fn picture(
         at += wide + gap;
     }
     if let Some((at, words)) = under {
-        tip(ink, (at, r, right), &words);
+        // Under the areas, so it covers none of the words it explains.
+        tip(ink, (at, r + rows - 1, right), &words);
     }
 }
 

@@ -169,11 +169,16 @@ pub fn bell_dot_end(measure: &dyn Measure, middle: f32) -> f32 {
 /// What the bar says while memory is short.
 pub const SIGN: &str = "Memory short";
 
-/// The columns the memory sign's chip has: its mark and words with their air, or on the cell
-/// tier the mark, a space, the words and a column either side.
+/// The room at each side of the memory sign, in columns: a whole cell, as its ground shows.
+const SIGN_SIDE: f32 = 1.0;
+
+/// The columns the memory sign's chip has: its mark and words with a cell at each side, or on
+/// the cell tier the mark, a space, the words and a column either side.
 pub fn sign_width(measure: &dyn Measure) -> f32 {
     match columns(LINE_AIR, measure) {
-        Some(air) => 3.0 * air + 2.0 * icon_half(measure) + measure.width(SIGN, STATUS_FONT),
+        Some(air) => {
+            2.0 * SIGN_SIDE + air + 2.0 * icon_half(measure) + measure.width(SIGN, STATUS_FONT)
+        }
         None => SIGN.len() as f32 + 4.0,
     }
 }
@@ -206,7 +211,7 @@ pub fn draw_sign(
     };
     grid.panel(chip, 22, Some(fill), None);
     let icon = status_icon(measure);
-    let middle = left + air + icon_half(measure);
+    let middle = left + SIGN_SIDE + icon_half(measure);
     let level = y as f32 + (top + bottom) / 2.0;
     grid.glyph(middle - icon, y, Icon::Gauge, theme.attention, "◔", style);
     if let Some(Paint::Icon { bounds, .. }) = grid.paint.last_mut() {
@@ -283,9 +288,10 @@ pub fn place(measure: &dyn Measure, ends: &Ends) -> Option<EndItems> {
         right -= icon_chip + gap - 2.0 * air;
     }
     if let Some(chip) = ends.sign {
-        right = whole(right);
+        // Its inset is its own, and what follows stands as far from its ink as from any.
+        right = whole(right - (SIGN_SIDE - air));
         end.sign = Some((right - chip, right));
-        right -= chip + gap - 2.0 * air;
+        right -= chip + gap - air - SIGN_SIDE;
     }
     let placed = [
         end.sign,
@@ -297,7 +303,8 @@ pub fn place(measure: &dyn Measure, ends: &Ends) -> Option<EndItems> {
     .into_iter()
     .flatten()
     .next();
-    end.words_end = placed.map_or(right, |(from, _)| from + air - gap);
+    let inset = if end.sign.is_some() { SIGN_SIDE } else { air };
+    end.words_end = placed.map_or(right, |(from, _)| from + inset - gap);
     Some(end)
 }
 

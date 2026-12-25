@@ -392,14 +392,14 @@ fn draw(ui: &mut Ui, monitor: &mut Monitor) -> Option<Act> {
                 monitor.readings.order_by(cpu);
             }
         }
+        // Beside the heading, where it moves nothing.
+        if let Some(said) = model::over(&busy, narrow).filter(|_| !by_cpu) {
+            ui.add(egui::Label::new(egui::RichText::new(said).color(weak)).truncate());
+        }
     });
     if let Some(row) = picture(ui, &monitor.readings, &busy, narrow) {
         act = Some(Act::Pick(row));
     }
-    // Kept when empty, as the line over the list is.
-    let over = model::over(&busy, narrow).filter(|_| !monitor.readings.by_cpu);
-    let over = egui::RichText::new(over.unwrap_or_else(|| " ".to_string())).color(weak);
-    ui.add(egui::Label::new(over).truncate());
     figures(ui, &monitor.readings, &busy, narrow);
     let reveal = monitor.reveal.take();
     // Its line is kept when there's nothing to say, so the rows under it stay where they are.
@@ -473,14 +473,18 @@ fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Ro
             .rect_stroke(block, 4., border, StrokeKind::Inside);
         let room = block.shrink(9.);
         // Whole or not at all: where they don't fit, the pointer and the list say them.
-        if width(ui, &area.name, 13.) <= room.width() && width(ui, &area.said, 12.) <= room.width()
-        {
+        // "Everything else" has a short word for where the long one doesn't fit.
+        let name = match area.look {
+            model::Look::Else if width(ui, &area.name, 13.) > room.width() => "Else",
+            _ => &area.name,
+        };
+        if width(ui, name, 13.) <= room.width() && width(ui, &area.said, 12.) <= room.width() {
             let ink = if area.look == model::Look::Workspace {
                 text
             } else {
                 weak
             };
-            words(ui, block, room.min, Align2::LEFT_TOP, &area.name, 13., ink);
+            words(ui, block, room.min, Align2::LEFT_TOP, name, 13., ink);
             let under = room.min + vec2(0., 20.);
             words(ui, block, under, Align2::LEFT_TOP, &area.said, 12., weak);
         }
