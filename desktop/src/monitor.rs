@@ -849,6 +849,10 @@ mod tests {
             ))
         };
         frame(&ctx, &mut monitor, vec![egui::Event::PointerMoved(at)]);
+        // With nothing changed under it, the press is Ada's.
+        let down = frame(&ctx, &mut monitor, vec![button(at, true)]).0;
+        let up = frame(&ctx, &mut monitor, vec![button(at, false)]).0;
+        assert_eq!(down.or(up), go());
         let held = frame(&ctx, &mut monitor, vec![button(at, true)]).0;
         assert_eq!(held, None);
         monitor.readings.take(leads("Bob"), false, Instant::now());
