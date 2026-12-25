@@ -10318,4 +10318,5 @@ argument". An attach that was taken by a server that then went was said to have 
   and a false green was as likely. All three now touch every file once they hold the lock.
 - Proven once with two containers on a volume of its own and the scripts' own line: a tree that
   must not compile, unpacked while another run held the lock, passed without the line and failed
-  with it. No test in the repository repeats that; `harness/linux/test-check.sh` passes.
+  with it. `harness/linux/test-check.sh` keeps it so: an old file has to be new by the Linux check's
+  first build, and the other two scripts, which it can't run, have to have the line before theirs.
