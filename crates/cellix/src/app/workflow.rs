@@ -53,6 +53,8 @@ pub struct State {
     format_then_save: Option<(PathBuf, Instant)>,
     /// Each unsaved file's revision and when it last changed, for saving after a pause.
     edited: HashMap<PathBuf, (u64, Instant)>,
+    /// The revision of each file auto save last couldn't save, so why is said once for it.
+    unsaved_said: HashMap<PathBuf, u64>,
     /// Folders and files opened lately.
     pub recent: Recent,
     /// Tasks run, and the problems they printed.
@@ -440,6 +442,12 @@ impl App {
             }
         }
         self.workflow.edited = seen;
+        // Saved or closed since, a file's next failure is said again.
+        let editors = &self.editors;
+        self.workflow.unsaved_said.retain(|path, _| {
+            let mut open = editors.iter().filter(|e| e.buffer.is_dirty());
+            open.any(|e| e.buffer.path() == Some(path.as_path()))
+        });
         for path in due {
             // A pause while typing: the space just typed stays.
             self.save_quietly(&path, false);
@@ -470,6 +478,13 @@ impl App {
             if cellix_core::ChangedOnDisk::of(&e).is_some() {
                 editor.buffer.see_disk();
                 editor.conflict = true;
+                return;
+            }
+            // Said once for these words, not again at every pause.
+            let now = editor.buffer.revision();
+            let note = format!("Could not save {}: {e}", editor.title());
+            if self.workflow.unsaved_said.insert(path.to_path_buf(), now) != Some(now) {
+                self.say(note);
             }
             return;
         }

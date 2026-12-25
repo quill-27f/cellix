@@ -21192,5 +21192,124 @@
     "title": "A card that came while the window was behind isn't allowed by the press that comes back, though the word of it came in two",
     "test": "a_card_that_came_behind_isnt_allowed_by_the_press_that_comes_back",
     "passes": true
+  },
+  {
+    "id": "acp-notebook",
+    "milestone": 17,
+    "title": "An ACP agent reads and writes an open notebook as its file (#304)",
+    "test": "an_acp_agent_reads_and_writes_an_open_notebook_as_its_file",
+    "passes": true
+  },
+  {
+    "id": "acp-still-loading",
+    "milestone": 17,
+    "title": "An ACP agent is given a file still loading whole (#304)",
+    "test": "an_acp_agent_is_given_a_file_still_loading_whole",
+    "passes": true
+  },
+  {
+    "id": "acp-unsettled",
+    "milestone": 17,
+    "title": "An ACP write waits until unsaved edits and a changed file are settled (#304)",
+    "test": "an_acp_write_waits_until_unsaved_edits_and_a_changed_file_are_settled",
+    "passes": true
+  },
+  {
+    "id": "acp-own-write-unsettled",
+    "milestone": 17,
+    "title": "An ACP agent's own write under unsaved edits is settled first too (#304)",
+    "test": "an_acp_agents_own_write_under_unsaved_edits_is_settled_first_too",
+    "passes": true
+  },
+  {
+    "id": "acp-stale-tab",
+    "milestone": 17,
+    "title": "An ACP agent is given the file where its tab hasn't followed yet (#304)",
+    "test": "an_acp_agent_is_given_the_file_where_its_tab_hasnt_followed_yet",
+    "passes": true
+  },
+  {
+    "id": "acp-part-given",
+    "milestone": 17,
+    "title": "An ACP agent given part of a file writes nothing over the rest (#304)",
+    "test": "an_acp_agent_given_part_of_a_file_writes_nothing_over_the_rest",
+    "passes": true
+  },
+  {
+    "id": "acp-broken-cell",
+    "milestone": 17,
+    "title": "An ACP agent writes no broken cell into an open notebook (#304)",
+    "test": "an_acp_agent_writes_no_broken_cell_into_an_open_notebook",
+    "passes": true
+  },
+  {
+    "id": "notebook-unreadable-cell",
+    "milestone": 17,
+    "title": "A notebook's cell that can't be read is kept and never ends Cellix (#304)",
+    "test": "a_cell_that_cant_be_read_is_kept_and_never_ends_cellix",
+    "passes": true
+  },
+  {
+    "id": "acp-words-gone",
+    "milestone": 17,
+    "title": "An ACP write from unsaved words no longer there is refused (#304)",
+    "test": "an_acp_write_from_unsaved_words_no_longer_there_is_refused",
+    "passes": true
+  },
+  {
+    "id": "acp-every-tab",
+    "milestone": 17,
+    "title": "An ACP agent minds unsaved words in every tab of the file (#304)",
+    "test": "an_acp_agent_minds_unsaved_words_in_every_tab_of_the_file",
+    "passes": true
+  },
+  {
+    "id": "acp-typed-while-loading",
+    "milestone": 17,
+    "title": "An ACP agent never writes a file typed in while it loads (#304)",
+    "test": "an_acp_agent_reads_but_never_writes_a_file_typed_in_while_it_loads",
+    "passes": true
+  },
+  {
+    "id": "acp-started-again",
+    "milestone": 17,
+    "title": "An ACP agent started again was given nothing yet (#304)",
+    "test": "an_acp_agent_started_again_was_given_nothing_yet",
+    "passes": true
+  },
+  {
+    "id": "acp-notebook-strays",
+    "milestone": 17,
+    "title": "An ACP agent never gets or writes a notebook whose page lost its cells (#304)",
+    "test": "an_acp_agent_never_gets_or_writes_a_notebook_whose_page_lost_its_cells",
+    "passes": true
+  },
+  {
+    "id": "notebook-strays-kept",
+    "milestone": 17,
+    "title": "A notebook's words outside its cells are never lost in a save (#304)",
+    "test": "a_notebooks_words_outside_its_cells_are_never_lost_in_a_save",
+    "passes": true
+  },
+  {
+    "id": "acp-told-absent",
+    "milestone": 17,
+    "title": "An ACP agent told there was no file never writes over one made since (#304)",
+    "test": "an_acp_agent_told_there_was_no_file_never_writes_over_one_made_since",
+    "passes": true
+  },
+  {
+    "id": "acp-two-names",
+    "milestone": 17,
+    "title": "An ACP agent that read two names of a file minds the one replaced since (#304)",
+    "test": "an_acp_agent_that_read_two_names_of_a_file_minds_the_one_replaced_since",
+    "passes": true
+  },
+  {
+    "id": "acp-given-small",
+    "milestone": 17,
+    "title": "What an ACP agent was given stays small however often it reads (#304)",
+    "test": "what_an_agent_was_given_stays_small_however_often_it_reads",
+    "passes": true
   }
 ]

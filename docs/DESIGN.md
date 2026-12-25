@@ -4449,8 +4449,9 @@ isn't the base kept unsaved edits name (#107): a change seen and let be moves th
 other, and both come from one read with its stat, by the same hash. Writes that go to the
 file and not through a buffer check against what was shown: Review's Discard and a line's undo
 write only over the file the review showed, Undo Discard only over the file as the discard left
-it, and an ACP agent's edit only over the file as it read it and never over unsaved words in its
-open buffer that it wasn't given; a paper's package line reads and writes the file at once.
+it, and an ACP agent's edit only where the very text it was given still stands, in the tab with unsaved
+words, else on disk, and was given to it whole, never over a file made since it was told of none, and never while those words
+and a changed file, or two tabs of the file, wait for the person to settle them; a paper's package line reads and writes the file at once.
 
 One Cellix holds several folders, each a whole app with its own socket, IDE port and sessions.
 A bar on the bottom row, shown even with one folder so opening another is always in reach, is

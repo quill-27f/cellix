@@ -63,6 +63,47 @@ fn joined(value: Option<&Value>) -> String {
     }
 }
 
+/// Whether a cell is one whose words can be read, and so written back.
+fn readable(cell: &Value) -> bool {
+    match cell.get("source") {
+        Some(Value::String(_)) => true,
+        Some(Value::Array(lines)) => lines.iter().all(Value::is_string),
+        _ => false,
+    }
+}
+
+/// Whether `page` has words that no cell holds: above the first, with no cell left at all, as
+/// when everything is selected and typed over, or beside the fences of a code cell. Written as
+/// a notebook they'd be gone.
+pub fn has_strays(page: &str) -> bool {
+    let blank = |lines: &[&str]| lines.iter().all(|line| line.trim().is_empty());
+    let lines: Vec<&str> = page.split('\n').collect();
+    let marks: Vec<(usize, Marker)> = (lines.iter().enumerate())
+        .filter_map(|(at, line)| Some((at, marker(line)?)))
+        .collect();
+    let first = marks.first().map_or(lines.len(), |(at, _)| *at);
+    if !blank(&lines[..first]) {
+        return true;
+    }
+    marks.iter().enumerate().any(|(nth, (at, mark))| {
+        let end = marks.get(nth + 1).map_or(lines.len(), |(next, _)| *next);
+        let cell = &lines[at + 1..end];
+        let fences = mark.code.then(|| fences(cell)).flatten();
+        fences.is_some_and(|(open, close)| !blank(&cell[..open]) || !blank(&cell[close + 1..]))
+    })
+}
+
+/// The lines of a code cell's opening and closing fence, where it has both.
+fn fences(lines: &[&str]) -> Option<(usize, usize)> {
+    let open = lines.iter().position(|l| l.starts_with("```"))?;
+    let close = lines.iter().rposition(|l| l.trim() == "```")?;
+    (close > open).then_some((open, close))
+}
+
+/// What the page says in place of a cell that can't be read.
+const UNREADABLE: &str =
+    "*This cell can't be read here. It stays in the file as it is, whatever is written here.*";
+
 /// Lines the way a notebook stores them, each keeping its newline.
 fn stored(text: &str) -> Value {
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
@@ -139,6 +180,36 @@ impl Notebook {
         })
     }
 
+    /// Whether `text` is a notebook through and through, or what in it isn't: asked before a
+    /// whole notebook is replaced by what a program sent. `read` takes more, as it must open
+    /// what's there.
+    pub fn check(text: &str) -> Result<(), String> {
+        let json: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        if !json.get("nbformat").is_some_and(Value::is_number) {
+            return Err("it has no nbformat number".to_string());
+        }
+        let Some(cells) = json.get("cells").and_then(Value::as_array) else {
+            return Err("it has no list of cells".to_string());
+        };
+        for (index, cell) in cells.iter().enumerate() {
+            if !cell.is_object() {
+                return Err(format!("cells[{index}] isn't an object"));
+            }
+            let kind = cell.get("cell_type").and_then(Value::as_str);
+            if !matches!(kind, Some("code" | "markdown" | "raw")) {
+                return Err(format!(
+                    "cells[{index}] has no cell_type of code, markdown or raw"
+                ));
+            }
+            if !readable(cell) {
+                return Err(format!(
+                    "cells[{index}] has no source that's a string or a list of strings"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// The kernel's name, as the notebook gives it.
     pub fn kernel(&self) -> String {
         let name = self.json.pointer("/metadata/kernelspec/name");
@@ -160,12 +231,15 @@ impl Notebook {
 
     /// Clears what a cell last printed, as it starts again.
     pub fn clear_outputs(&mut self, cell: usize) {
-        self.json["cells"][cell]["outputs"] = json!([]);
+        if let Some(cell) = self.cell_mut(cell) {
+            cell.insert("outputs".to_string(), json!([]));
+        }
     }
 
     /// Adds something a running cell printed or drew, joining text to the text before it.
     pub fn add_output(&mut self, cell: usize, output: Value) {
-        let Some(list) = self.json["cells"][cell]["outputs"].as_array_mut() else {
+        let list = (self.cell_mut(cell)).and_then(|c| c.get_mut("outputs")?.as_array_mut());
+        let Some(list) = list else {
             return;
         };
         let stream = |value: &Value| value["output_type"] == "stream";
@@ -183,7 +257,14 @@ impl Notebook {
 
     /// Notes the number a cell ran as.
     pub fn set_count(&mut self, cell: usize, count: Option<u64>) {
-        self.json["cells"][cell]["execution_count"] = json!(count);
+        if let Some(cell) = self.cell_mut(cell) {
+            cell.insert("execution_count".to_string(), json!(count));
+        }
+    }
+
+    /// A cell to change, if there's one at this place and it's one at all.
+    fn cell_mut(&mut self, cell: usize) -> Option<&mut serde_json::Map<String, Value>> {
+        self.json["cells"].get_mut(cell)?.as_object_mut()
     }
 
     fn cells(&self) -> &[Value] {
@@ -194,6 +275,10 @@ impl Notebook {
     pub fn page(&self) -> String {
         let mut out = String::new();
         for (index, cell) in self.cells().iter().enumerate() {
+            if !readable(cell) {
+                out.push_str(&format!("<!-- cell {index} text -->\n{UNREADABLE}\n\n"));
+                continue;
+            }
             let source = joined(cell.get("source"));
             let source = source.trim_end();
             if cell.get("cell_type").and_then(Value::as_str) == Some("code") {
@@ -264,11 +349,9 @@ impl Notebook {
 
     fn cell_from(&self, mark: Marker, lines: &[&str]) -> Value {
         let inside = if mark.code {
-            let open = lines.iter().position(|l| l.starts_with("```"));
-            let close = lines.iter().rposition(|l| l.trim() == "```");
-            match (open, close) {
-                (Some(open), Some(close)) if close > open => &lines[open + 1..close],
-                _ => lines,
+            match fences(lines) {
+                Some((open, close)) => &lines[open + 1..close],
+                None => lines,
             }
         } else {
             lines
@@ -277,6 +360,8 @@ impl Notebook {
         let source = stored(text.trim_matches('\n'));
         let kept = mark.cell.and_then(|index| self.cells().get(index));
         match kept {
+            // Never made into something else: there's no telling what it held.
+            Some(cell) if !readable(cell) => cell.clone(),
             Some(cell) => {
                 let mut cell = cell.clone();
                 cell["source"] = source;
@@ -393,6 +478,60 @@ mod tests {
         assert_eq!(notebook.count(1), Some(9));
         let written: Value = serde_json::from_str(&notebook.write(&notebook.page())).unwrap();
         assert_eq!(written["cells"][1]["execution_count"], 9);
+    }
+
+    /// A cell that can't be read keeps its JSON when the notebook is saved, and nothing asked of
+    /// it, or of a cell that isn't there, ends Cellix (#304).
+    #[test]
+    fn a_cell_that_cant_be_read_is_kept_and_never_ends_cellix() {
+        let text = r##"{"cells": [42, {"cell_type": "markdown", "source": 42},
+            {"cell_type": "code", "source": ["a", 1]}, {"cell_type": "code"},
+            {"cell_type": "markdown", "metadata": {}, "source": ["words"]}], "nbformat": 4}"##;
+        let mut notebook = Notebook::read(text).unwrap();
+        let before: Value = serde_json::from_str(text).unwrap();
+        let page = notebook.page().replace("words", "other words");
+        let after: Value = serde_json::from_str(&notebook.write(&page)).unwrap();
+        for cell in 0..4 {
+            assert_eq!(after["cells"][cell], before["cells"][cell]);
+        }
+        assert_eq!(joined(after["cells"][4].get("source")), "other words");
+        for cell in [0, 1, 9] {
+            notebook.clear_outputs(cell);
+            notebook.add_output(cell, json!({"output_type": "stream", "text": "x"}));
+            notebook.set_count(cell, Some(1));
+            notebook.outputs(cell);
+        }
+        notebook.clear_all_outputs();
+    }
+
+    #[test]
+    fn a_notebook_is_checked_cell_by_cell() {
+        assert_eq!(Notebook::check(SAMPLE), Ok(()));
+        assert_eq!(Notebook::check(r#"{"cells": [], "nbformat": 4}"#), Ok(()));
+        for (text, why) in [
+            (r#"{"cells": []}"#, "nbformat"),
+            (r#"{"nbformat": 4}"#, "list of cells"),
+            (r#"{"cells": [42], "nbformat": 4}"#, "cells[0] isn't"),
+            (
+                r#"{"cells": [{"cell_type": "chart", "source": ""}], "nbformat": 4}"#,
+                "cell_type",
+            ),
+            (
+                r#"{"cells": [{"cell_type": "raw", "source": 42}], "nbformat": 4}"#,
+                "source",
+            ),
+            (
+                r#"{"cells": [{"cell_type": "raw", "source": [42]}], "nbformat": 4}"#,
+                "source",
+            ),
+            (
+                r#"{"cells": [{"cell_type": "raw"}], "nbformat": 4}"#,
+                "source",
+            ),
+        ] {
+            let said = Notebook::check(text).unwrap_err();
+            assert!(said.contains(why), "{text}: {said}");
+        }
     }
 
     #[test]

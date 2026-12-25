@@ -54620,6 +54620,56 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert_eq!(json["cells"][1]["outputs"].as_array().unwrap().len(), 1);
     }
 
+    /// A notebook's page with words no cell holds isn't saved, by Save or by auto save, and why is
+    /// said with what helps: all of it typed over, it was saved with no cells, and words above
+    /// the first cell were dropped. A page that's empty is a notebook with none (#304).
+    #[test]
+    fn a_notebooks_words_outside_its_cells_are_never_lost_in_a_save() {
+        for auto in [false, true] {
+            for words in ["mine\n", "above", "under the last", "under one", ""] {
+                let (dir, mut app) = data_app("run.ipynb", NOTEBOOK);
+                app.clock = crate::clock::Clock::stopped();
+                let path = dir.path().join("run.ipynb");
+                let page = app.active_text().unwrap();
+                let words = match words {
+                    "above" => format!("mine\n{page}"),
+                    "under the last" => format!("{}\nmine\n", page.trim_end()),
+                    "under one" => {
+                        format!(
+                            "{}\nmine\n\n<!-- cell new text -->\nMore.\n",
+                            page.trim_end()
+                        )
+                    }
+                    words => words.to_string(),
+                };
+                app.editors[0].set_all_text(&words);
+                if auto {
+                    app.settings.auto_save = Some("after_delay".to_string());
+                    app.settings.auto_save_delay = Some(50);
+                    app.handle(Event::Tick);
+                    app.clock.advance(std::time::Duration::from_millis(120));
+                    app.handle(Event::Tick);
+                } else {
+                    app.run(Command::Save);
+                }
+                let saved = fs::read_to_string(&path).unwrap();
+                if words.is_empty() {
+                    let json: Value = serde_json::from_str(&saved).unwrap();
+                    assert_eq!(json["cells"], serde_json::json!([]));
+                    continue;
+                }
+                assert_eq!(saved, NOTEBOOK);
+                assert_eq!(app.active_text().unwrap(), words);
+                assert!(app.editors[0].buffer.is_dirty());
+                let said = app.message.borrow().clone();
+                assert!(
+                    said.contains("outside its cells") && said.contains("Undo"),
+                    "{said}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_new_cell_runs_and_keeps_its_output() {
         let (dir, mut app) = data_app("run.ipynb", NOTEBOOK);

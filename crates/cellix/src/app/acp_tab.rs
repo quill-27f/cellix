@@ -251,29 +251,33 @@ impl App {
                     }
                     return;
                 }
-                // The file is read once, before the agent is given anything: what it's given
-                // where the file isn't open, and what Cellix keeps of the disk either way, so a
-                // save after this is one it hasn't seen, and its write is refused.
+                // Read once, before the agent is given anything, and what's kept is that very
+                // text, so a save after this is one it hasn't seen, and its write is refused. A
+                // tab with no unsaved edits, or still loading, is given from the disk, which has
+                // it whole.
                 let disk = std::fs::read(&path);
-                let open = self
-                    .editors
-                    .iter()
-                    .find(|e| e.buffer.path().is_some_and(|p| same_file(p, &path)))
-                    .map(|e| e.buffer.text());
-                let text = match (open, &disk) {
-                    (Some(text), _) => Ok(text),
-                    (None, Ok(bytes)) => std::str::from_utf8(bytes)
-                        .map(str::to_owned)
-                        .map_err(|e| format!("{} couldn't be read: {e}", path.display())),
-                    (None, Err(e)) => Err(format!("{} couldn't be read: {e}", path.display())),
+                let unsaved = (self.unsaved_at(&path).into_iter())
+                    .find(|e| !e.buffer.incomplete())
+                    .map(crate::editor::Editor::as_file);
+                let read = match unsaved {
+                    Some(text) => text,
+                    None => disk.and_then(|bytes| {
+                        String::from_utf8(bytes).map_err(|e| io::Error::other(e.utf8_error()))
+                    }),
                 };
                 #[cfg(test)]
                 after_read();
-                if let Ok(text) = &text {
-                    let bytes = disk.as_deref().ok().map(acp::Bytes::of);
-                    self.acp_saw(index, &path, bytes);
-                    self.acp_given(index, &path, acp::Bytes::of(text.as_bytes()));
+                match &read {
+                    Ok(text) => {
+                        let part = crate::acp::lines_in(text, line, limit);
+                        self.acp_given(index, &path, acp::Given::new(text).part(part));
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                        self.acp_given(index, &path, acp::Given::nothing());
+                    }
+                    Err(_) => {}
                 }
+                let text = read.map_err(|e| format!("{} couldn't be read: {e}", path.display()));
                 let read = text.map(
                     |text| serde_json::json!({"content": crate::acp::lines_of(&text, line, limit)}),
                 );
@@ -286,8 +290,8 @@ impl App {
                     .map_or(0, |t| t.acp.session.entries.len());
                 let refused = (self.acp_not_text(&path))
                     .or_else(|| self.acp_read_only(&path))
-                    .or_else(|| self.acp_typed_since(index, &path))
-                    .or_else(|| self.acp_changed_since(index, &path));
+                    .or_else(|| self.acp_not_a_notebook(&path, &content))
+                    .or_else(|| self.acp_out_of_date(index, &path));
                 if let Some(why) = refused {
                     if let Some(tab) = self.dock.sessions[index].acp.as_mut() {
                         tab.acp.session.reply(id, Err(why));
@@ -299,12 +303,22 @@ impl App {
                 let written = path
                     .parent()
                     .map_or(Ok(()), std::fs::create_dir_all)
-                    .and_then(|()| std::fs::write(&path, &content));
+                    .and_then(|()| {
+                        // Told there was none, it makes one, never over one made since.
+                        if self
+                            .acp_known(index, &path)
+                            .is_some_and(|g| g.version.is_none())
+                        {
+                            let mut made = std::fs::File::create_new(&path)?;
+                            return io::Write::write_all(&mut made, content.as_bytes());
+                        }
+                        std::fs::write(&path, &content)
+                    });
                 let written = match written {
                     Ok(()) => {
                         // As it landed: written byte for byte, no line endings changed.
-                        self.acp_saw(index, &path, Some(acp::Bytes::of(content.as_bytes())));
-                        self.acp_given(index, &path, acp::Bytes::of(content.as_bytes()));
+                        let all = 0..content.len();
+                        self.acp_given(index, &path, acp::Given::new(&content).part(all));
                         if let (Some(edit), Some(tab)) =
                             (edit, self.dock.sessions[index].acp.as_mut())
                         {
@@ -335,7 +349,7 @@ impl App {
             .filter(|e| e.buffer.stands_in())
             .filter_map(|e| e.buffer.path());
         tab.chain(shown.map(|view| view.path.as_path()))
-            .any(|p| same_file(p, path) || cellix_core::one_file(p, path))
+            .any(|p| is_file(p, path))
             .then(|| format!("{} isn't text", self.acp_name(path)))
     }
 
@@ -344,8 +358,22 @@ impl App {
         (self.editors.iter())
             .filter(|e| e.buffer.read_only)
             .filter_map(|e| e.buffer.path())
-            .any(|p| same_file(p, path) || cellix_core::one_file(p, path))
+            .any(|p| is_file(p, path))
             .then(|| format!("{} is read only in Cellix", self.acp_name(path)))
+    }
+
+    /// Why no agent may write `content` to `path`: it's open as a notebook, and that isn't one,
+    /// as the page Cellix shows isn't (#304).
+    fn acp_not_a_notebook(&self, path: &Path, content: &str) -> Option<String> {
+        (self.editors.iter())
+            .filter(|e| e.notebook.is_some())
+            .filter_map(|e| e.buffer.path())
+            .find(|p| is_file(p, path))?;
+        let why = cellix_doc::notebook::Notebook::check(content).err()?;
+        let name = self.acp_name(path);
+        Some(format!(
+            "{name} is a notebook, and what you sent isn't one: {why}"
+        ))
     }
 
     /// `path` as an agent is told of it: from the project's root.
@@ -354,62 +382,95 @@ impl App {
         name.display().to_string()
     }
 
-    /// Keeps `path` as the agent in tab `index` now knows it on disk.
-    fn acp_saw(&mut self, index: usize, path: &Path, bytes: Option<acp::Bytes>) {
-        if let Some(tab) = self.dock.sessions[index].acp.as_mut() {
-            tab.on_disk.retain(|(p, _)| !same_file(p, path));
-            tab.on_disk.push((path.to_path_buf(), bytes));
+    /// Keeps what the agent in tab `index` was given of `path`, or wrote to it: under that name,
+    /// and under every other it knows the same file by, where parts of one version add up.
+    fn acp_given(&mut self, index: usize, path: &Path, given: acp::Given) {
+        let Some(tab) = self.dock.sessions[index].acp.as_mut() else {
+            return;
+        };
+        let mut all = given.clone();
+        for (_, known) in tab.given.iter_mut().filter(|(p, _)| is_file(p, path)) {
+            known.add(given.clone());
+            all.add(known.clone());
+        }
+        match tab.given.iter_mut().find(|(p, _)| p == path) {
+            Some((_, known)) => *known = all,
+            None => tab.given.push((path.to_path_buf(), all)),
         }
     }
 
-    /// Keeps what the agent in tab `index` was given of `path`, or wrote to it.
-    fn acp_given(&mut self, index: usize, path: &Path, text: acp::Bytes) {
-        if let Some(tab) = self.dock.sessions[index].acp.as_mut() {
-            tab.given.retain(|(p, _)| !same_file(p, path));
-            tab.given.push((path.to_path_buf(), text));
-        }
+    /// What the agent in tab `index` was given of `path`: by that very name if it ever asked by
+    /// it, whatever the name leads to now, else by another name of the file.
+    fn acp_known(&self, index: usize, path: &Path) -> Option<&acp::Given> {
+        let given = &self.dock.sessions[index].acp.as_ref()?.given;
+        (given.iter().find(|(p, _)| p == path))
+            .or_else(|| given.iter().find(|(p, _)| is_file(p, path)))
+            .map(|(_, given)| given)
     }
 
-    /// Why the agent in tab `index` mayn't write `path`: it's open with unsaved edits the agent
-    /// wasn't given, typed since its read or with no read at all, and the write would leave the
-    /// file and the buffer telling two stories, the person's words in neither (#138). A buffer
-    /// with no unsaved edits follows the file, so only the disk's check below applies to it.
-    fn acp_typed_since(&self, index: usize, path: &Path) -> Option<String> {
-        let open = (self.editors.iter())
-            .find(|e| e.buffer.path().is_some_and(|p| same_file(p, path)))
-            .filter(|e| e.buffer.is_dirty())?;
-        let given = (self.dock.sessions[index].acp.as_ref())
-            .and_then(|tab| tab.given.iter().find(|(p, _)| same_file(p, path)))
-            .map(|(_, given)| *given);
-        if given == Some(acp::Bytes::of(open.buffer.text().as_bytes())) {
-            return None;
+    /// Every tab the file at `path` is open in with edits that aren't saved, by whatever name.
+    fn unsaved_at(&self, path: &Path) -> Vec<&crate::editor::Editor> {
+        (self.editors.iter())
+            .filter(|e| e.buffer.is_dirty())
+            .filter(|e| e.buffer.path().is_some_and(|p| is_file(p, path)))
+            .collect()
+    }
+
+    /// Why the agent in tab `index` mayn't write `path`: what it was given isn't what stands now,
+    /// in the tab where the file is open with unsaved edits, else on disk, or it was given only
+    /// part of that. So nothing it didn't read is erased, whatever put it there: typing, Undo, a
+    /// save, a reload, a tab closed without saving, another program. Told there was no file, it
+    /// may make one only while there's none. Where unsaved edits and the file, or two tabs of
+    /// it, tell two stories, only the person can say which stands (#138, #304). A file the agent
+    /// never read, with no unsaved edits here, is written as the person allows.
+    fn acp_out_of_date(&self, index: usize, path: &Path) -> Option<String> {
+        let name = self.acp_name(path);
+        let disk = match std::fs::read(path) {
+            Ok(bytes) => Some(acp::Bytes::of(&bytes)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Some(format!("{name} couldn't be read: {e}")),
+        };
+        let unsaved = self.unsaved_at(path);
+        if unsaved.iter().any(|e| e.buffer.incomplete()) {
+            return Some(format!(
+                "{name} has unsaved edits in Cellix and is still loading: read it again once it has"
+            ));
         }
-        let name = path.strip_prefix(self.workspace.root()).unwrap_or(path);
-        Some(match given {
-            Some(_) => format!(
-                "{} was edited in Cellix since you read it: read it again first",
-                name.display()
-            ),
-            None => format!(
-                "{} has unsaved edits in Cellix: read it first",
-                name.display()
-            ),
+        let mut drafts = Vec::new();
+        for tab in &unsaved {
+            match tab.as_file() {
+                Ok(text) => drafts.push(acp::Bytes::of(text.as_bytes())),
+                Err(why) => return Some(format!("{name} can't be written: {why}")),
+            }
+        }
+        if drafts.windows(2).any(|two| two[0] != two[1]) {
+            return Some(format!(
+                "{name} is open twice in Cellix, with unsaved edits that differ: settle it in Cellix first"
+            ));
+        }
+        let began = |e: &&crate::editor::Editor| e.buffer.disk_hash().map(acp::Bytes);
+        if unsaved.iter().any(|e| disk.is_some() && began(e).is_none()) {
+            return Some(format!(
+                "{name} has unsaved edits in Cellix made while it loaded: save it in Cellix first"
+            ));
+        }
+        if unsaved.iter().any(|e| began(e) != disk) {
+            return Some(format!(
+                "{name} has unsaved edits in Cellix and changed on disk too: settle it in Cellix first"
+            ));
+        }
+        let Some(given) = self.acp_known(index, path) else {
+            return (!drafts.is_empty())
+                .then(|| format!("{name} has unsaved edits in Cellix: read it first"));
+        };
+        if given.version != drafts.first().copied().or(disk) {
+            return Some(format!(
+                "{name} has changed since you read it: read it again first"
+            ));
+        }
+        (!given.whole()).then(|| {
+            format!("you were given only part of {name} as it is now: read the whole file first")
         })
-    }
-
-    /// Why the agent in tab `index` mayn't write `path`: it changed on disk since the agent
-    /// read it, and the write would erase that. A file it never read is written as before.
-    fn acp_changed_since(&self, index: usize, path: &Path) -> Option<String> {
-        let tab = self.dock.sessions[index].acp.as_ref()?;
-        let (_, known) = tab.on_disk.iter().find(|(p, _)| same_file(p, path))?;
-        if std::fs::read(path).ok().as_deref().map(acp::Bytes::of) == *known {
-            return None;
-        }
-        let name = path.strip_prefix(self.workspace.root()).unwrap_or(path);
-        Some(format!(
-            "{} changed on disk since you read it: read it again first",
-            name.display()
-        ))
     }
 
     /// Notes in the task log that the agent in tab `index` changed `path`, as a hook notes an
@@ -446,6 +507,9 @@ impl App {
         entries.push(Entry::Note("Started again.".to_string(), Tone::Quiet));
         entries.append(&mut tab.acp.session.entries);
         tab.acp.session.entries = entries;
+        for (_, given) in &mut tab.given {
+            given.forget_parts();
+        }
         tab.back = 0;
         self.poll_acp();
     }
@@ -2428,6 +2492,11 @@ fn after_read() {
     if let Some(then) = AFTER_READ.with(|hook| hook.borrow_mut().take()) {
         then();
     }
+}
+
+/// Whether two paths are one file: by name, once resolved, or by a hard link.
+fn is_file(a: &Path, b: &Path) -> bool {
+    same_file(a, b) || cellix_core::one_file(a, b)
 }
 
 /// Whether two paths name one file, as written or once resolved.

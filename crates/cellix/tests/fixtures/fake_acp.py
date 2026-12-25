@@ -19,6 +19,7 @@ the client refuses is said, with its reason. Every turn that isn't cancelled end
 
 import json
 import os
+import re
 import queue
 import sys
 import threading
@@ -98,12 +99,22 @@ def turn(message, cwd):
         {"content": "Read the notes", "priority": "high", "status": "in_progress"},
         {"content": "Answer", "priority": "medium", "status": "pending"}]})
     named = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("FAKE_ACP_FILE", "notes.txt")
+    # "file:other.txt": that file, for this turn.
+    other = re.search(r"file:(\S+)", text)
+    if other:
+        named = other.group(1)
     notes = os.path.join(cwd, named)
     update(session, {"sessionUpdate": "tool_call", "toolCallId": "read-1",
                      "title": "Read " + named, "kind": "read", "status": "in_progress",
                      "locations": [{"path": notes}]})
-    read = ask("fs/read_text_file", {"sessionId": session, "path": notes})
-    content = read.get("result", {}).get("content", "")
+    # "lines 1-2": those lines only, each range asked for in turn, and what came put together.
+    content = ""
+    for first, last in re.findall(r"lines (\d+)-(\d+)", text) or [(None, None)]:
+        asked = {"sessionId": session, "path": notes}
+        if first:
+            asked.update(line=int(first), limit=int(last) - int(first) + 1)
+        read = ask("fs/read_text_file", asked)
+        content += read.get("result", {}).get("content", "")
     refused(session, "read", read)
     first = content.splitlines()[0] if content else "(empty)"
     update(session, {"sessionUpdate": "tool_call_update", "toolCallId": "read-1",
@@ -162,6 +173,12 @@ def turn(message, cwd):
             return
         if outcome.get("optionId") in ("allow", "always"):
             new = content + "edited by the fake agent\n"
+            # "swap": one word for another, so what was read stays the kind of file it was.
+            if "swap" in text:
+                new = content.replace("milk", "eggs")
+            # "write:": what follows, whatever was read.
+            if "write:" in text:
+                new = text.split("write:", 1)[1]
             wrote = ask("fs/write_text_file",
                         {"sessionId": session, "path": notes, "content": new})
             refused(session, "write", wrote)

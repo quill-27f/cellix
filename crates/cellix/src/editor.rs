@@ -4177,11 +4177,21 @@ impl Editor {
         self.write(Some(over))
     }
 
+    /// The words here as they'd be in the file: a notebook's page as its JSON, or why that
+    /// can't hold them.
+    pub fn as_file(&self) -> io::Result<String> {
+        let text = self.buffer.text();
+        match &self.notebook {
+            Some(_) if cellix_doc::notebook::has_strays(&text) => Err(io::Error::other(
+                "it has words outside its cells. Undo, or move them into a cell",
+            )),
+            Some(notebook) => Ok(notebook.write(&text)),
+            None => Ok(text),
+        }
+    }
+
     fn write(&mut self, over: Option<cellix_core::OnDisk>) -> io::Result<()> {
-        let text = match &self.notebook {
-            Some(notebook) => notebook.write(&self.buffer.text()),
-            None => self.buffer.text(),
-        };
+        let text = self.as_file()?;
         match over {
             Some(over) => self.buffer.save_as_over(&text, over),
             None => self.buffer.save_as(&text),

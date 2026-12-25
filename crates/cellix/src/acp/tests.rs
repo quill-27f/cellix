@@ -322,3 +322,51 @@ fn command_lines_split_as_a_shell_splits_plain_words() {
     );
     assert_eq!(split_command("  "), Vec::<String>::new());
 }
+
+/// Parts of one version add up to the whole; a part of another version begins again.
+#[test]
+fn what_an_agent_was_given_is_whole_only_when_every_part_of_it_was() {
+    let (old, new) = ("one\ntwo\nthree", "one\ntwo\nfour!");
+    let part = |text: &str, line, limit| Given::new(text).part(lines_in(text, line, limit));
+    assert!(part(old, None, None).whole() && part("", None, None).whole());
+    assert!(part(old, Some(1), None).whole() && !part(old, Some(1), Some(1)).whole());
+    let mut given = part(old, Some(3), Some(1));
+    given.add(part(old, Some(1), Some(1)));
+    assert!(!given.whole());
+    given.add(part(old, Some(1), Some(2)));
+    assert!(given.whole());
+    given.add(part(old, Some(2), Some(1)));
+    assert!(given.whole(), "a part read again takes nothing away");
+    given.add(part(new, Some(1), Some(1)));
+    assert!(!given.whole());
+}
+
+/// Read by two names in turn, what was given stays as few parts as there are gaps in it: each
+/// read copied the other's list, which doubled and more with every one (#304).
+#[test]
+fn what_an_agent_was_given_stays_small_however_often_it_reads() {
+    let text = "one\ntwo\nthree\nfour\nfive\n";
+    let part = |line, limit| Given::new(text).part(lines_in(text, line, limit));
+    let mut names = [Given::new(text), Given::new(text)];
+    let mut read = |nth: usize, given: Given| {
+        let mut all = given.clone();
+        for known in &mut names {
+            known.add(given.clone());
+            all.add(known.clone());
+        }
+        names[nth % 2] = all;
+        (
+            names[0].pieces().max(names[1].pieces()),
+            names[nth % 2].whole(),
+        )
+    };
+    for nth in 0..10 {
+        let line = if nth % 2 == 0 { 1 } else { 4 };
+        let (pieces, whole) = read(nth, part(Some(line), Some(2)));
+        assert!(pieces <= 2 && !whole, "line 3 was never given");
+    }
+    assert_eq!(read(0, part(Some(3), Some(1))), (1, true), "the gap filled");
+    for nth in 0..10 {
+        assert_eq!(read(nth, part(None, None)), (1, true));
+    }
+}
