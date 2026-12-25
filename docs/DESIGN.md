@@ -5161,7 +5161,8 @@ workspace, with the bar at the foot still under it (approved in Claude Design, b
   each piece by name and two or more too small for one together as "N more"; then the totals, and a list
   of workspaces, their agents and jobs, and of all the rest, so that nothing that runs is left out
   (#390). Of what's held, no piece is drawn wider than one that holds more: each is as wide as its share,
-  and words stand where they fit. What's free or idle keeps its true share, so where the sizes add up
+  and words stand where they fit: its name and size, else its name, else its size, which keeps its
+  "at least" or "about". What's free or idle keeps its true share, so where the sizes add up
   to more than there is, a held piece can be narrower than it. Inside a workspace the job the headline is about stays out of "N more" while
   its name fits, and is widened for it only where no part there holds more. An area too small for its
   name says it under the pointer, and a press picks its row. While the pointer is on the list or a row is picked, its rows stand: an ended one stays,
