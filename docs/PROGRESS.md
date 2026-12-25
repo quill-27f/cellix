@@ -10298,3 +10298,12 @@ argument". An attach that was taken by a server that then went was said to have 
 - The test types one letter now, which can't be read in parts, and waits for it to be read, by the input trace. It fails if the edit was kept with the lock held, which would prove nothing. Five letters were read in two parts once in 5 forced runs on the Mac.
 - Green 10 of 10 on the Mac and on Linux; with that moment forced, 20 of 20 on the Mac and 10 of 10 on Linux. The old test is red with it forced. Where a stop doesn't wait for a save under way, the new one is red 3 of 3.
 - Known: the window stands still for as long as another process holds the folder's `state.lock`, in 0.41.5 too. That's to-do #405, for the next release.
+
+## 2026-12-25 · Three tests of the terminal's answers go by what happened (to-do #409; claude-leads)
+
+- GitHub's Mac was red in three PTY tests of #314 on 22320c7d7, and nowhere else: `a_colour_asked_as_cellix_leaves_isnt_left_to_the_shell`, `a_colour_cut_by_another_answer_is_whole` and `a_size_said_behind_the_attributes_settles_the_window`.
+- The second and third had to be done within 180 and 450 ms, and said that no try of five was. The first sent the colour about 100 ms after Ctrl+Q by its own clock, and found it left to the shell. Whether that was later than the 250 ms Cellix waits, that run can't say: the test kept no trace.
+- `CELLIX_ANSWER_TIMES_FOR_TEST` gives the terminal's answers so many times as long to come. The three tests send each piece once the trace says that the one before was read, or that Cellix is leaving and waits. Without it every wait is what it was.
+- The trace says when Cellix leaves with its answer or without. The first test shows it when it's red.
+- Found by reading, not mended: a question whose time is up is forgotten at the loop's next pass, though its answer may be there unread. With Ctrl+Q read only after that, Cellix waits for nothing and the shell has that answer. It takes a pass that's held up for longer than what's left of the 250 ms.
+- Not compiled and not run yet.

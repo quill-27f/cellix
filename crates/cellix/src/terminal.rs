@@ -3878,6 +3878,7 @@ pub fn run(options: Options) -> io::Result<()> {
             .ok()
             .and_then(|ms| ms.parse().ok())
         {
+            crate::input_trace::note(|| "window is held up as it leaves".into());
             std::thread::sleep(Duration::from_millis(ms));
         }
         if spaces.quit && desktop_quit.pending_keep.is_some() {
@@ -3920,7 +3921,15 @@ pub fn run(options: Options) -> io::Result<()> {
     KEPT.store(true, Ordering::SeqCst);
     // Not from a terminal that has gone, whose end crossterm would read for ever.
     if finished.is_ok() && ended.is_ok() && !STOPPED.load(Ordering::Relaxed) {
+        let waited = asked.out().is_some() || asked_cell.out().is_some();
         read_out(&mut asked, &mut asked_cell, &mut osc, &mut replies);
+        if waited {
+            crate::input_trace::note(|| {
+                let unanswered = asked.out().is_some() || asked_cell.out().is_some();
+                let how = if unanswered { "without" } else { "with" };
+                format!("window has waited, and leaves {how} its answer")
+            });
+        }
     }
     // After a hang-up there's no terminal to tell, and the rest must still happen.
     let _ = write!(out, "\x1b]22;default\x1b\\");

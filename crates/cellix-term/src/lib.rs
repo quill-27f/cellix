@@ -25,6 +25,20 @@ use std::time::{Duration, Instant};
 
 use cellix_render::{Grid, Rect};
 
+/// How long a wait for the terminal's answers takes: `real`, or so many times that where a test
+/// says so (`CELLIX_ANSWER_TIMES_FOR_TEST`). There what was sent when decides, by the trace, and
+/// not how fast the machine is (to-do #409).
+pub fn waits(real: Duration) -> Duration {
+    static TIMES: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    let said = || {
+        std::env::var("CELLIX_ANSWER_TIMES_FOR_TEST")
+            .ok()?
+            .parse()
+            .ok()
+    };
+    real * *TIMES.get_or_init(|| said().unwrap_or(1))
+}
+
 /// What a backend did since it was last asked, for the counters `CELLIX_PROF` keeps.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Work {
