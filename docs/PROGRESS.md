@@ -9905,6 +9905,10 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - Unverified: Windows is compiled only; the packaged Desktop wasn't opened by hand; a disk without locks, only by reading.
 - The first full Mac check was red in one Desktop test of time, `a_vitrine_workspaces_browser_reaches_the_guests_web_server_through_its_console`: 208 ms between two frames for a limit of 100, with the whole Linux run beside it. Alone it's 28 to 36 ms, 10 of 10. The check runs with nothing beside it.
 
+## 2026-12-25 · Two server tests no longer fail by the temp folder's name (#375, claude-writes)
+
+- Tests only. `a_stop_from_desktop_ends_only_what_it_showed` and `a_window_let_go_stays_let_go_until_its_gone` looked for "zz" in the whole kept record, which has the temp folder's random name in it. They look in the unsaved text alone now, and the first also asserts that there is a record.
+
 ## 2026-12-25 · Stopping a notebook really stops it (#322, claude-writes)
 
 - Closing a tab left its cells running with nowhere for their output to go, and Quit and Restart Kernel didn't guarantee when the kernel stopped. In 0.41.2 and 0.41.3.
