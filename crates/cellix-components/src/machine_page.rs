@@ -1376,7 +1376,7 @@ pub fn widths(widths: &[f32], least: &[f32]) -> Vec<f32> {
     }
     let mut held = vec![false; widths.len()];
     loop {
-        let taken: f32 = (held.iter().zip(least))
+        let taken: f32 = (held.iter().zip(&least))
             .filter_map(|(held, least)| held.then_some(*least))
             .sum();
         let free: f32 = (held.iter().zip(widths))
