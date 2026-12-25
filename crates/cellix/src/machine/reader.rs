@@ -162,8 +162,7 @@ pub(super) fn settled(
             (found.whole, found.again) = (false, true);
             found.strays.extend(new.into_iter().map(|id| super::Stray {
                 id,
-                socket: None,
-                linked: None,
+                is: super::StrayIs::Unsaid,
             }));
         }
     }
@@ -584,6 +583,10 @@ impl super::Clues for Stops {
 
     fn args(&self, id: super::ProcId) -> Vec<String> {
         self.asked.args(id)
+    }
+
+    fn boxed(&self, proc: &super::Proc) -> Option<super::Boxed> {
+        self.asked.boxed(proc)
     }
 
     fn may_stop(&self) -> Result<(), super::Why> {

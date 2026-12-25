@@ -98,6 +98,7 @@ struct Told {
     held: HashMap<u32, &'static str>,
     folder: HashMap<u32, &'static str>,
     args: HashMap<u32, &'static [&'static str]>,
+    boxes: HashSet<u32>,
     asked: RefCell<Vec<u32>>,
 }
 
@@ -114,6 +115,13 @@ impl Clues for Told {
     fn args(&self, id: ProcId) -> Vec<String> {
         let args = self.args.get(&id.pid).copied().unwrap_or_default();
         args.iter().map(|a| a.to_string()).collect()
+    }
+
+    fn boxed(&self, proc: &Proc) -> Option<Boxed> {
+        self.boxes.contains(&proc.id.pid).then_some(Boxed {
+            kind: BoxKind::Vitrine,
+            tie: None,
+        })
     }
 }
 
@@ -204,6 +212,140 @@ fn a_job_seen_under_its_agent_stays_its_after_what_started_it_ended() {
     assert_eq!(found[&id(51, 9)], Whose::Elsewhere);
 }
 
+/// Every process has one owner, by what's nearest over it and never by its folder first: a host
+/// in no workspace that an agent started, its child in another workspace's folder, and a box under
+/// that. Each holds a memory of its own, so the sums say which processes are in them.
+#[test]
+fn every_process_is_in_one_sum() {
+    let stray = Stray {
+        id: id(60, 5),
+        is: StrayIs::Host {
+            socket: "/gone/1/a.sock".into(),
+            linked: None,
+        },
+    };
+    let told = Told {
+        folder: HashMap::from([(61, "/w/shop/inner"), (71, "/w/shop"), (73, "/w/shop")]),
+        boxes: HashSet::from([70, 71]),
+        ..Told::default()
+    };
+    let read = |procs: &[Proc], found: &Found, ties: &mut Ties| {
+        let mut procs = procs.to_vec();
+        for (n, proc) in procs.iter_mut().enumerate() {
+            let cost = Cost {
+                memory: 1 << n,
+                ..Cost::default()
+            };
+            proc.cost = Some(cost);
+        }
+        let now = reading(Instant::now(), &procs);
+        let machine = Machine::default();
+        let seen = busy(
+            machine,
+            MemoryIs::Footprint,
+            (None, &now),
+            found,
+            ties,
+            &told,
+        );
+        // Whose processes a row's memory is.
+        let pids = |load: Load| -> Vec<u32> {
+            let memory = load.memory.unwrap();
+            let held = procs.iter().enumerate();
+            held.filter(|(n, _)| memory & (1 << n) != 0)
+                .map(|(_, proc)| proc.id.pid)
+                .collect()
+        };
+        let mut rows: Vec<Vec<u32>> = seen.workspaces.iter().map(|w| pids(w.load)).collect();
+        rows.push(seen.unplaced.map_or_else(Vec::new, |row| pids(row.load)));
+        rows.push(seen.boxes.iter().flat_map(|one| pids(one.load)).collect());
+        rows.push(pids(seen.elsewhere));
+        let mut all = rows.concat();
+        all.sort_unstable();
+        let mut wanted: Vec<u32> = procs.iter().map(|proc| proc.id.pid).collect();
+        wanted.sort_unstable();
+        assert_eq!(all, wanted, "each once");
+        (rows, seen)
+    };
+    let ties = &mut Ties::default();
+    let known = Found {
+        strays: vec![stray],
+        whole: false,
+        ..found()
+    };
+    let procs = table(&[
+        proc(50, 21, 5, "zsh"),
+        proc(60, 21, 5, "cellix"),
+        proc(61, 60, 6, "node"),
+        proc(70, 61, 7, "vitrine"),
+        proc(71, 70, 8, "vitrine"),
+        proc(72, 1, 5, "Finder"),
+        proc(73, 1, 5, "make"),
+    ]);
+    let (rows, seen) = read(&procs, &known, ties);
+    let shop = vec![10, 20, 21, 30, 31, 50, 73];
+    assert_eq!(
+        rows,
+        [shop, vec![40], vec![60, 61], vec![70, 71], vec![1, 72]]
+    );
+    let row = seen.unplaced.unwrap();
+    assert_eq!((row.sessions, row.servers, row.processes), (1, 0, 2));
+    assert_eq!(seen.boxes.len(), 1, "one under a box is that box's");
+
+    // The host and the agent have ended, and no workspace is in the list any more: what they
+    // left is in none, wherever it runs, and never somebody else's.
+    let left = [
+        proc(1, 0, 0, "launchd"),
+        proc(50, 1, 5, "zsh"),
+        proc(61, 1, 6, "node"),
+        proc(72, 1, 5, "Finder"),
+    ];
+    let none = Found {
+        whole: true,
+        ..Found::default()
+    };
+    let (rows, _) = read(&left, &none, ties);
+    assert_eq!(rows, [vec![50, 61], vec![], vec![1, 72]]);
+    let inner = Found {
+        places: places().split_off(1),
+        ..none
+    };
+    let (rows, _) = read(&left, &inner, ties);
+    assert_eq!(rows, [vec![], vec![50, 61], vec![], vec![1, 72]]);
+
+    // A known host that a box is over is the box's, with all it runs.
+    let mut procs = table(&[proc(70, 1, 1, "vitrine")]);
+    let host = procs.iter_mut().find(|p| p.id.pid == 20).unwrap();
+    host.parent = 70;
+    let (rows, _) = read(&procs, &found(), &mut Ties::default());
+    let shop = vec![10, 30, 31];
+    assert_eq!(rows, [shop, vec![40], vec![], vec![20, 21, 70], vec![1]]);
+}
+
+/// The rest's processor time is what's left of the machine's: where the two don't fit it isn't
+/// known, and never none.
+#[test]
+fn a_rest_that_doesnt_fit_is_not_known() {
+    let start = Instant::now();
+    let cargo = |ms| table(&[used(proc(50, 21, 5, "cargo"), ms, 1)]);
+    let before = reading(start, &cargo(1000));
+    let now = reading(start + Duration::from_secs(2), &cargo(5000));
+    let rest = |cpu| {
+        let machine = Machine {
+            cpu,
+            ..Machine::default()
+        };
+        let (ties, told) = (&mut Ties::default(), Told::default());
+        let readings = (Some(&before), &now);
+        busy(machine, MemoryIs::Rss, readings, &found(), ties, &told).elsewhere
+    };
+    assert_eq!(rest(Some(5.0)).cpu, Some(3.0));
+    assert_eq!(rest(Some(2.0)).cpu, Some(0.0));
+    assert_eq!(rest(Some(1.5)).cpu, None);
+    assert_eq!(rest(None).cpu, None);
+    assert_eq!(rest(Some(1.5)).memory, Some(MIB), "its own all the same");
+}
+
 /// What a session left running when it ended is its workspace's, and nobody else's.
 #[test]
 fn what_an_ended_session_left_is_its_workspaces_own() {
@@ -216,9 +358,9 @@ fn what_an_ended_session_left_is_its_workspaces_own() {
     let now = reading(Instant::now(), &left);
     let found = whose(&now, &places, &[], &mut ties, &told).whose;
     assert_eq!(found[&id(50, 5)], Whose::Server(0));
-    // With the workspace gone from the list too, it's nobody's here.
+    // With the workspace gone from the list too, it's in none, and still nobody else's.
     let found = whose(&now, &places[1..], &[], &mut ties, &told).whose;
-    assert_eq!(found[&id(50, 5)], Whose::Elsewhere);
+    assert_eq!(found[&id(50, 5)], Whose::Unplaced);
 }
 
 #[test]

@@ -24212,6 +24212,34 @@
     "passes": false
   },
   {
+    "id": "machine-read-one-owner",
+    "milestone": 17,
+    "title": "Every process is in one sum: a box's, a workspace's, not placed, or the rest",
+    "test": "every_process_is_in_one_sum",
+    "passes": false
+  },
+  {
+    "id": "machine-read-rest-doesnt-fit",
+    "milestone": 17,
+    "title": "Processor time left over that doesn't fit is not known, never 0",
+    "test": "a_rest_that_doesnt_fit_is_not_known",
+    "passes": false
+  },
+  {
+    "id": "machine-read-linux-box",
+    "milestone": 17,
+    "title": "A Linux box is told by all of its marks",
+    "test": "a_linux_box_is_told_by_all_of_its_marks",
+    "passes": false
+  },
+  {
+    "id": "machine-away-never-missing",
+    "milestone": 17,
+    "title": "A workspace open on another machine is on the Machine page, in a box only by proof",
+    "test": "an_open_workspace_is_never_missing_and_in_a_box_only_by_proof",
+    "passes": false
+  },
+  {
     "id": "machine-read-in-memory-now",
     "milestone": 17,
     "title": "What is in memory is said where it is under half of the charge",

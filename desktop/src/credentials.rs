@@ -95,7 +95,7 @@ fn valid_user(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"-_.+".contains(&b))
 }
 
-fn guest_id(machine: &str, program: &std::path::Path) -> Result<String, String> {
+pub(super) fn guest_id(machine: &str, program: &std::path::Path) -> Result<String, String> {
     use std::process::Stdio;
     let mut command = Command::new(program);
     command

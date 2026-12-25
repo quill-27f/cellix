@@ -94,10 +94,7 @@ pub(super) fn to_stop(
         let proven = place.sessions.iter().all(|session| session.proven);
         place.whole && place.unknown.is_empty() && !place.unproven && proven
     };
-    let nobodys = whose
-        .whose
-        .values()
-        .any(|w| matches!(w, Whose::Unknown(_) | Whose::Unplaced));
+    let nobodys = whose.whose.values().any(|w| matches!(w, Whose::Unknown(_)));
     let all = found.whole && now.whole && now.unread.is_empty() && !nobodys;
     if !all || !found.places.iter().all(whole) {
         return Err(Why::Doubt);

@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use super::{Place, Proc, ProcId, Reading, Session, Stray, Unknown};
+use super::{Place, Proc, ProcId, Reading, Session, Stray, StrayIs, Unknown};
 
 /// What a look for workspaces found.
 #[derive(Clone, Debug, Default)]
@@ -281,18 +281,19 @@ fn strays(places: &[Place], look: &Look) -> Vec<Stray> {
     let hosts = says.hosts.iter().flat_map(|(socket, ids)| {
         ids.iter().map(|id| Stray {
             id: *id,
-            socket: Some(socket.clone()),
-            linked: says.linked.get(id).cloned(),
+            is: StrayIs::Host {
+                socket: socket.clone(),
+                linked: says.linked.get(id).cloned(),
+            },
         })
     });
-    let others = says.servers.values().flatten().chain(&says.unsaid);
-    let others = others.map(|id| Stray {
-        id: *id,
-        socket: None,
-        linked: None,
-    });
+    let of = |ids: &ProcId, is| Stray { id: *ids, is };
+    let servers = says.servers.values().flatten();
+    let servers = servers.map(|id| of(id, StrayIs::Server));
+    let unsaid = says.unsaid.iter().map(|id| of(id, StrayIs::Unsaid));
     hosts
-        .chain(others)
+        .chain(servers)
+        .chain(unsaid)
         .filter(|stray| !placed.contains(&stray.id) && now.get(stray.id).is_some())
         .collect()
 }

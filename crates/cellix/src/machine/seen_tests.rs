@@ -620,7 +620,7 @@ fn hosts_in_no_workspace_have_their_own_row() {
     let (machine, ties) = (Machine::default(), &mut Ties::default());
     let busy = busy(machine, MemoryIs::Rss, (None, &now), &found, ties, &Held);
     let row = busy.unplaced.unwrap();
-    assert_eq!((row.sessions, row.processes), (2, 5));
+    assert_eq!((row.sessions, row.servers, row.processes), (2, 0, 5));
     assert_eq!(row.load.memory, Some(5 * MIB));
     assert_eq!(busy.elsewhere.memory, Some(MIB), "launchd's");
 }

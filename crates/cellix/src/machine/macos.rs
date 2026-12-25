@@ -326,6 +326,23 @@ pub fn whole_args(id: ProcId) -> Option<Vec<u8>> {
 }
 
 impl Clues for Asked {
+    fn boxed(&self, proc: &Proc) -> Option<super::Boxed> {
+        use super::boxes::{Marks, boxed, may_be};
+        use std::os::unix::ffi::OsStrExt;
+        if !may_be(&proc.name) {
+            return None;
+        }
+        let start = start(proc.id.pid)?;
+        let path = start.get(4..)?.split(|byte| *byte == 0).next()?;
+        let (args, _) = arguments(&start)?;
+        boxed(&Marks {
+            started: std::ffi::OsStr::from_bytes(path).as_ref(),
+            program: &crate::hold::program_of(proc.id.pid)?,
+            first: std::str::from_utf8(args.get(1)?).ok()?,
+            home: &PathBuf::from(std::env::var_os("HOME")?),
+        })
+    }
+
     fn held(&self, id: ProcId) -> Option<PathBuf> {
         use std::os::unix::ffi::OsStrExt;
         let start = start(id.pid)?;

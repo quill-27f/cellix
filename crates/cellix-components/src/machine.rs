@@ -174,11 +174,64 @@ pub enum MemoryIs {
 /// else's.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Unplaced {
-    /// The hosts of sessions among them.
+    /// The hosts of sessions among them, and the servers, without what they run.
     pub sessions: usize,
+    pub servers: usize,
     /// How many processes that is in all.
     pub processes: usize,
     pub load: Load,
+}
+
+/// A program that a Linux of its own runs in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BoxKind {
+    Vitrine,
+    /// One for all of OrbStack's machines and containers.
+    OrbStack,
+}
+
+/// A Linux box on this machine, as this machine counts it. It's never stopped from here.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LinuxBox {
+    pub id: ProcId,
+    pub kind: BoxKind,
+    /// The box's own ID in lower case: a link that leads to the same one leads to this box, and
+    /// nothing else is proof of that. Never shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tie: Option<String>,
+    /// All of it, with what runs inside.
+    pub load: Load,
+}
+
+/// A workspace open in this window that's on another machine, which no reading of this one has.
+/// It's in no sum here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Away {
+    /// What tells it from the others, as a name or a machine's label doesn't. Never shown.
+    pub key: String,
+    pub name: String,
+    /// The machine, as the person named it.
+    pub machine: String,
+    /// The box here it's proven to be in.
+    pub within: Option<ProcId>,
+    pub why: Untold,
+}
+
+/// Why a workspace has no numbers here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Untold {
+    NotRead,
+    NotConnected,
+}
+
+impl Untold {
+    pub fn says(self) -> &'static str {
+        match self {
+            Self::NotRead => "This page doesn’t read its numbers yet.",
+            Self::NotConnected => "Not connected.",
+        }
+    }
 }
 
 /// How busy the machine is and whose work it is.
@@ -195,14 +248,18 @@ pub struct Busy {
     /// None where all of Cellix's is in a workspace.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unplaced: Option<Unplaced>,
-    /// What isn't Cellix's. Its memory is its own processes' together, as each workspace's is, so
-    /// it's known whatever theirs come to; those that don't say are in `unknown`. Its CPU is the
-    /// machine's less Cellix's, not known where some of that isn't.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub boxes: Vec<LinuxBox>,
+    /// What's neither Cellix's nor a box's. Its memory is its own processes' together, as each
+    /// workspace's is, so it's known whatever theirs come to; those whose memory couldn't be read
+    /// are in `unknown`. Its CPU isn't those processes': it's an estimate, the machine's less all
+    /// the others', with programs in it that came and went between two readings. It isn't known
+    /// where some of that isn't, or where the two don't fit.
     pub elsewhere: Load,
 }
 
 /// The form of the lines, which goes up with any change an older reader would take wrongly.
-pub const FORM: u32 = 1;
+pub const FORM: u32 = 2;
 
 /// The line that comes before any reading, and says their form.
 #[derive(Serialize, Deserialize)]
@@ -309,9 +366,16 @@ mod tests {
             gap: true,
             unplaced: Some(Unplaced {
                 sessions: 20,
-                processes: 40,
+                servers: 1,
+                processes: 41,
                 load: load(0.75, 9),
             }),
+            boxes: vec![LinuxBox {
+                id: ProcId { pid: 9, started: 1 },
+                kind: BoxKind::Vitrine,
+                tie: Some("ab12-00aa-bb".into()),
+                load: load(1.25, 10),
+            }],
             elsewhere: load(0.5, 8),
         }
     }
@@ -382,8 +446,8 @@ mod tests {
 
     #[test]
     fn the_first_line_says_the_form() {
-        assert_eq!(version_line(), r#"{"cellix_machine":1}"#);
-        assert_eq!(version_of("{\"cellix_machine\":1}\n"), Some(FORM));
+        assert_eq!(version_line(), r#"{"cellix_machine":2}"#);
+        assert_eq!(version_of("{\"cellix_machine\":2}\n"), Some(FORM));
         assert_eq!(version_of(r#"{"cellix_machine":9}"#), Some(9));
         for other in ["", "{", "{}", "1", &line_of(&busy())] {
             assert_eq!(version_of(other), None, "{other}");
