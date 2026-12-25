@@ -295,6 +295,7 @@ mod tests {
             text: "Add a refund route".into(),
             commit: None,
             threads: 0,
+            attempt: None,
         };
         tasks::record(dir.path(), &prompt).unwrap();
         let mut page = TaskPage::new(dir.path().to_path_buf());
@@ -330,6 +331,7 @@ mod tests {
             text: "Check the sample size".into(),
             commit: None,
             threads: 0,
+            attempt: None,
         };
         tasks::record(dir.path(), &prompt).unwrap();
         tasks::record(
@@ -379,6 +381,7 @@ mod tests {
             text: text.into(),
             commit: None,
             threads: 0,
+            attempt: None,
         };
         tasks::record(dir.path(), &prompt).unwrap();
         let page = TaskPage::new(dir.path().to_path_buf());
@@ -415,6 +418,7 @@ mod tests {
                 text: (*text).into(),
                 commit: None,
                 threads: 0,
+                attempt: None,
             };
             tasks::record(dir.path(), &prompt).unwrap();
         }

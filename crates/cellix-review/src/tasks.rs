@@ -23,7 +23,7 @@ const EVIDENCE: &str = ".cellix/evidence";
 const PROMPT_LENGTH: usize = 4000;
 /// Longest test output kept, from the end, where failures are.
 const OUTPUT_LENGTH: usize = 8000;
-/// Set by the prompt hook for `cellix checkpoint`, which logs the prompt with its checkpoint:
+/// For `cellix checkpoint`, to log a prompt with its checkpoint, as the tour's scenes do:
 /// the prompt, and the project whose log it goes in.
 pub const EVENT_VAR: &str = "CELLIX_TASK_EVENT";
 pub const ROOT_VAR: &str = "CELLIX_TASK_ROOT";
@@ -237,13 +237,15 @@ pub fn behind(root: &Path) -> bool {
 }
 
 /// Which prompts a history has, as one number: another one changes it, whatever its time, and
-/// one that gets from here to the log doesn't.
+/// one that gets from here to the log doesn't. So does one that has only begun: its hook can be
+/// killed, and then its agent works with nothing more said of it (codex-review on #398).
 pub fn identity(events: &[Event]) -> u64 {
     let mut prompts: Vec<(u64, &str, &str)> = (events.iter())
         .filter_map(|event| match event {
             Event::Prompt {
                 at, session, text, ..
             } => Some((*at, session.as_str(), text.as_str())),
+            Event::Begins { at, attempt } => Some((*at, "", attempt.as_str())),
             _ => None,
         })
         .collect();
@@ -254,12 +256,22 @@ pub fn identity(events: &[Event]) -> u64 {
 }
 
 /// Whether a history's latest prompt went without a checkpoint, or one sent at the same moment.
+/// One that began and isn't there may have: its hook was killed, or is at it now.
 pub fn latest_unsaved(events: &[Event]) -> bool {
     let prompts = events.iter().filter_map(|event| match event {
         Event::Prompt { at, commit, .. } => Some((*at, commit.is_none())),
         _ => None,
     });
-    prompts.max().is_some_and(|(_, unsaved)| unsaved)
+    let mut begun = false;
+    for event in events {
+        match event {
+            Event::Begins { .. } => begun = true,
+            // Those from before it are earlier than the latest.
+            Event::Prompt { .. } => begun = false,
+            _ => {}
+        }
+    }
+    begun || prompts.max().is_some_and(|(_, unsaved)| unsaved)
 }
 
 /// Who changed a file or made a commit: an agent, by its program and the name Cellix knows it
@@ -382,6 +394,15 @@ pub fn checkpoint_prompt(root: &Path, label: &str, prompt: Option<(&Path, Event)
     turn
 }
 
+/// Logs a prompt a hook lets go, stamped now: it's sent as the hook comes back, not as it was
+/// asked, and another agent's turn may have begun in between.
+pub fn log_sent(log: &Path, mut prompt: Event, turn: Option<&Turn>) {
+    if let Event::Prompt { at, .. } = &mut prompt {
+        *at = now();
+    }
+    log_prompt(log, prompt, turn);
+}
+
 /// Logs a prompt with the checkpoint its turn began at, or with none.
 fn log_prompt(log: &Path, prompt: Event, turn: Option<&Turn>) {
     if let Event::Prompt {
@@ -390,6 +411,7 @@ fn log_prompt(log: &Path, prompt: Event, turn: Option<&Turn>) {
         agent,
         text,
         threads,
+        attempt,
         ..
     } = prompt
     {
@@ -400,8 +422,71 @@ fn log_prompt(log: &Path, prompt: Event, turn: Option<&Turn>) {
             text,
             commit: turn.map(|t| t.commit.clone()),
             threads,
+            attempt,
         };
         let _ = record(log, &event);
+    }
+}
+
+/// What a log, in its own order, says isn't sure of its prompts.
+///
+/// A hook logs its prompt once it has the checkpoint, so by then another agent can have been sent
+/// its own and have written: the checkpoint is from before that, and undoing the turn it began
+/// took the other's changes too (codex-review on #398). So the hook logs first that it begins, and
+/// what stands between its two lines went by.
+#[derive(Default)]
+struct Doubts {
+    /// Those whose checkpoint another prompt went past.
+    crossed: std::collections::HashSet<*const Event>,
+    /// Those whose turn may have ended by a prompt that isn't in the log, by when at the latest it
+    /// was begun: its hook was killed, and its agent went to work all the same.
+    ended: HashMap<*const Event, u64>,
+}
+
+impl Doubts {
+    fn of(events: &[&Event]) -> Doubts {
+        struct Begun {
+            at: u64,
+            before: Option<*const Event>,
+            after: Option<*const Event>,
+        }
+        let mut doubts = Doubts::default();
+        // By the attempt's own name: one session, or none, can have several at once.
+        let mut begun: HashMap<&str, Begun> = HashMap::new();
+        let mut latest = None;
+        for event in events {
+            match event {
+                Event::Begins { at, attempt } => {
+                    let new = Begun {
+                        at: *at,
+                        before: latest,
+                        after: None,
+                    };
+                    begun.insert(attempt.as_str(), new);
+                }
+                Event::Prompt { attempt, .. } => {
+                    let this = std::ptr::from_ref(*event);
+                    if let Some(attempt) = attempt {
+                        // With its first line not there, what went by can't be told.
+                        let own = begun.remove(attempt.as_str());
+                        if own.is_none_or(|own| own.after.is_some()) {
+                            doubts.crossed.insert(this);
+                        }
+                    }
+                    for other in begun.values_mut() {
+                        other.after.get_or_insert(this);
+                    }
+                    latest = Some(this);
+                }
+                _ => {}
+            }
+        }
+        for lost in begun.into_values() {
+            for prompt in [lost.before, lost.after].into_iter().flatten() {
+                doubts.ended.insert(prompt, lost.at);
+            }
+        }
+        doubts
     }
 }
 
@@ -425,6 +510,7 @@ pub fn tasks(events: &[Event], plan_title: impl Fn(&str) -> Option<String>) -> V
         sent_next.insert(std::ptr::from_ref(*event), next);
         next = Some(*event);
     }
+    let doubts = Doubts::of(&events);
     events.sort_by_key(|e| (e.at(), e.rank()));
     let mut tasks: Vec<Task> = Vec::new();
     // Each session's task in progress, by index into `tasks`.
@@ -459,7 +545,11 @@ pub fn tasks(events: &[Event], plan_title: impl Fn(&str) -> Option<String>) -> V
                 text,
                 commit,
                 threads,
+                attempt: _,
             } => {
+                let commit = &commit
+                    .clone()
+                    .filter(|_| !doubts.crossed.contains(&std::ptr::from_ref(*event)));
                 let split = splits
                     .get_mut(session.as_str())
                     .and_then(|s| s.iter().position(|t| t <= at).map(|i| s.remove(i)))
@@ -489,7 +579,8 @@ pub fn tasks(events: &[Event], plan_title: impl Fn(&str) -> Option<String>) -> V
                         .get(&std::ptr::from_ref(prompt))
                         .copied()
                         .flatten();
-                    if sent.is_some_and(|sent| std::ptr::eq(sent, *event)) {
+                    let sure = !doubts.ended.contains_key(&std::ptr::from_ref(prompt));
+                    if sure && sent.is_some_and(|sent| std::ptr::eq(sent, *event)) {
                         previous.until.clone_from(commit);
                     }
                     previous.ended = Some(*at);
@@ -597,17 +688,18 @@ pub fn tasks(events: &[Event], plan_title: impl Fn(&str) -> Option<String>) -> V
             Event::Change { .. } => {}
             // What's been reviewed is the queue's, and evidence is Review's, not a task's.
             Event::Reviewed { .. } | Event::Evidence { .. } => {}
+            // `Doubts` has read them, in the log's order.
+            Event::Begins { .. } => {}
         }
     }
-    // The last by its time isn't the latest where the log has one sent after it.
+    // The last by its time isn't the latest where the log has one sent after it, or may lack one.
     if let Some(&(last, step, prompt)) = order.last()
-        && let Some(after) = sent_next
-            .get(&std::ptr::from_ref(prompt))
-            .copied()
-            .flatten()
         && let Step::Turn(turn) = &mut tasks[last].steps[step]
     {
-        turn.ended = Some(after.at());
+        let prompt = std::ptr::from_ref(prompt);
+        let after = sent_next.get(&prompt).copied().flatten().map(Event::at);
+        let lost = doubts.ended.get(&prompt).map(|at| turn.at.max(*at));
+        turn.ended = after.or(lost);
     }
 
     // A decision belongs to the turn that was the latest when its comment was made.
@@ -877,6 +969,7 @@ mod tests {
             text: text.into(),
             commit: None,
             threads: 0,
+            attempt: None,
         }
     }
 
@@ -1081,6 +1174,98 @@ mod tests {
         assert!(!super::behind(works.path()) && !super::behind(hung.path()));
     }
 
+    /// A prompt another's went past as its checkpoint was taken has none of its own to undo to,
+    /// however well that went, and nor does the other's turn end anywhere sure (codex-review on
+    /// #398). One nothing went past is as ever, and so is one from before hooks said they begin.
+    #[test]
+    fn a_checkpoint_another_prompt_went_past_isnt_undone_to() {
+        // Older lines, then one alone, then a in the middle of which b goes, then b alone.
+        let events = [
+            prompt(10, "a", "Older", 0),
+            begins(20, "one"),
+            told(21, "a", "one"),
+            begins(30, "two"),
+            begins(31, "three"),
+            told(32, "b", "three"),
+            told(33, "a", "two"),
+            begins(40, "four"),
+            told(41, "b", "four"),
+        ];
+        assert_eq!(can_undo(&events), [true, true, false, false, true]);
+        // One whose first line isn't there.
+        assert_eq!(can_undo(&[told(10, "a", "one")]), [false]);
+    }
+
+    /// Several at once under one session, or none, are told apart, also by the lines as they're
+    /// read again: a third one's beginning, whose hook died, had the first pass for one that
+    /// nothing went past (codex-review on #398).
+    #[test]
+    fn prompts_of_one_session_at_once_arent_mixed_up() {
+        for session in ["s", ""] {
+            let events = [
+                begins(10, "a"),
+                begins(11, "b"),
+                told(12, session, "b"),
+                begins(13, "c"),
+                told(14, session, "a"),
+            ];
+            assert_eq!(can_undo(&events), [false, false], "{session:?}");
+            let dir = tempfile::tempdir().unwrap();
+            for event in &events {
+                record(dir.path(), event).unwrap();
+            }
+            let read = load(dir.path());
+            assert_eq!(read, events);
+            assert_eq!(can_undo(&read), [false, false], "{session:?}, read again");
+        }
+    }
+
+    /// A hook that was killed logged only that it began, and its agent went to work all the same,
+    /// in the turn before it or the next one. Neither is undone by itself; those after are.
+    #[test]
+    fn a_prompt_whose_hook_was_killed_leaves_no_turn_around_it_sure() {
+        let mut events = vec![
+            begins(10, "one"),
+            told(11, "a", "one"),
+            begins(20, "two"),
+            told(21, "a", "two"),
+        ];
+        assert_eq!(can_undo(&events), [true, true]);
+        assert!(!latest_unsaved(&events));
+        let before = identity(&events);
+        events.push(begins(30, "killed"));
+        assert!(latest_unsaved(&events) && identity(&events) != before);
+        assert_eq!(can_undo(&events), [true, false]);
+        events.extend([begins(40, "three"), told(41, "b", "three")]);
+        assert!(!latest_unsaved(&events));
+        assert_eq!(can_undo(&events), [true, false, false]);
+        events.extend([begins(50, "four"), told(51, "b", "four")]);
+        assert_eq!(can_undo(&events), [true, false, false, true]);
+    }
+
+    fn begins(at: u64, attempt: &str) -> Event {
+        Event::Begins {
+            at,
+            attempt: attempt.into(),
+        }
+    }
+
+    /// The prompt of the hook that began as `name`, with its checkpoint.
+    fn told(at: u64, session: &str, name: &str) -> Event {
+        let mut event = prompt(at, session, name, 0);
+        if let Event::Prompt { attempt, .. } = &mut event {
+            *attempt = Some(name.into());
+        }
+        event
+    }
+
+    fn can_undo(events: &[Event]) -> Vec<bool> {
+        let tasks = tasks(events, |_| None);
+        let mut turns: Vec<_> = tasks.iter().flat_map(Task::turns).collect();
+        turns.sort_by_key(|turn| turn.at);
+        turns.iter().map(|turn| turn.can_undo()).collect()
+    }
+
     /// The audit trail says which agent last changed each file and which made each commit,
     /// found by a short hash too.
     #[test]
@@ -1143,6 +1328,7 @@ mod tests {
             text: "one".into(),
             commit: Some(first.commit.clone()),
             threads: 0,
+            attempt: None,
         }];
         let kept = attach_evidence(root, &shot, "Claude Code", "The refund page").unwrap();
         fs::remove_file(&shot).unwrap();
@@ -1158,6 +1344,7 @@ mod tests {
             text: "two".into(),
             commit: Some(second.commit.clone()),
             threads: 0,
+            attempt: None,
         });
         let (from, to) = turn_span(&events, &first.commit).unwrap();
         let found = evidence(&events, from, to);
@@ -1186,6 +1373,7 @@ mod tests {
                 text: "work".into(),
                 commit: Some(turn.commit),
                 threads: 0,
+                attempt: None,
             }
         };
         let at = now();
@@ -1208,6 +1396,7 @@ mod tests {
                 text: String::new(),
                 commit: None,
                 threads: 0,
+                attempt: None,
             },
             Event::Prompt {
                 at,
@@ -1216,6 +1405,7 @@ mod tests {
                 text: String::new(),
                 commit: None,
                 threads: 0,
+                attempt: None,
             },
         ];
         assert_eq!(agents_since(&events, head), ["Claude Code", "Codex"]);
@@ -1237,6 +1427,7 @@ mod tests {
                 text: text.into(),
                 commit: Some(turn.commit),
                 threads: 0,
+                attempt: None,
             }
         };
         let at = now();
@@ -1297,6 +1488,7 @@ mod tests {
             text: text.to_string(),
             commit: Some(format!("c{at}")),
             threads,
+            attempt: None,
         }
     }
 

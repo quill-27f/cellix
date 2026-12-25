@@ -25263,5 +25263,75 @@
     "title": "A folder ignored around a large file is left out whole (#399)",
     "test": "a_folder_ignored_around_a_large_file_is_left_out_whole",
     "passes": false
+  },
+  {
+    "id": "hook-checkpoint-never-late",
+    "milestone": 17,
+    "title": "A hook's checkpoint that hangs is never made late (#398)",
+    "test": "a_hooks_checkpoint_that_hangs_is_never_made_late",
+    "passes": false
+  },
+  {
+    "id": "hook-checkpoint-carried-on-late",
+    "milestone": 17,
+    "title": "A hook's checkpoint carried on too late is never made (#398)",
+    "test": "a_hooks_checkpoint_carried_on_too_late_is_never_made",
+    "passes": false
+  },
+  {
+    "id": "hook-checkpoint-hook-gone",
+    "milestone": 17,
+    "title": "A checkpoint whose hook is gone is never made (#398)",
+    "test": "a_checkpoint_whose_hook_is_gone_is_never_made",
+    "passes": false
+  },
+  {
+    "id": "hook-prompt-like-option",
+    "milestone": 17,
+    "title": "A prompt that reads as an option has its checkpoint (#398)",
+    "test": "a_prompt_that_reads_as_an_option_has_its_checkpoint",
+    "passes": false
+  },
+  {
+    "id": "renamed-cellix-hook-limits",
+    "milestone": 17,
+    "title": "A renamed Cellix's hook isn't held by its checkpoint (#398)",
+    "test": "a_renamed_cellixs_hook_isnt_held_by_its_checkpoint",
+    "passes": false
+  },
+  {
+    "id": "crossed-log-checkpoint-no-undo",
+    "milestone": 17,
+    "title": "A checkpoint another prompt went past isn't undone to (#398)",
+    "test": "a_checkpoint_another_prompt_went_past_isnt_undone_to",
+    "passes": false
+  },
+  {
+    "id": "hook-checkpoint-crossed",
+    "milestone": 17,
+    "title": "A hook's checkpoint another hook went past begins no turn (#398)",
+    "test": "a_hooks_checkpoint_another_hook_went_past_begins_no_turn",
+    "passes": false
+  },
+  {
+    "id": "attempts-in-one-session",
+    "milestone": 17,
+    "title": "Prompts of one session at once aren't mixed up (#398)",
+    "test": "prompts_of_one_session_at_once_arent_mixed_up",
+    "passes": false
+  },
+  {
+    "id": "killed-hook-turns-unsure",
+    "milestone": 17,
+    "title": "A prompt whose hook was killed leaves no turn around it sure (#398)",
+    "test": "a_prompt_whose_hook_was_killed_leaves_no_turn_around_it_sure",
+    "passes": false
+  },
+  {
+    "id": "undo-all-asks-again-after-begins",
+    "milestone": 17,
+    "title": "Undoing all asks again once another prompt has begun (#398)",
+    "test": "a_whole_tree_undo_asks_again_once_a_prompt_has_begun",
+    "passes": false
   }
 ]

@@ -639,6 +639,7 @@ mod tests {
                 text: text.into(),
                 commit: Some(turn.commit),
                 threads: 0,
+                attempt: None,
             };
             cellix_review::tasks::record(root, &event).unwrap();
         };
@@ -726,6 +727,7 @@ mod tests {
                 text: "work".into(),
                 commit: Some(turn.commit),
                 threads: 0,
+                attempt: None,
             };
             cellix_review::tasks::record(root, &event).unwrap();
         };
@@ -830,6 +832,7 @@ mod tests {
                 text: text.into(),
                 commit: Some(turn.commit),
                 threads: 0,
+                attempt: None,
             };
             cellix_review::tasks::record(root, &event).unwrap();
         };

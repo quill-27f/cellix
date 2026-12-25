@@ -10337,3 +10337,12 @@ argument". An attach that was taken by a server that then went was said to have 
 - A new ignored file makes the next checkpoint a new one, though nothing else changed.
 - A folder git can't open is passed over with a warning only: it's in that list now, whole. Whatever else git warns of, there's no checkpoint: with ignore rules it can't read, the project's or the person's own, what they keep out would be in it.
 - Checkpoints already saved keep what they have (#400).
+## 2026-12-25 · A hook's checkpoint is never made late (#398, part 1; claude-pages; found with #397)
+
+- The prompt hook waited 3 s for its checkpoint and let the agent begin while it went on: a file the agent wrote by then was in it, so Undo left that file and Review didn't show it as the turn's. One that isn't done in time is ended now, and the turn says it has none.
+- The time counts from when the hook begins and is one moment, not a length, so a process that starts late, or was stopped, does nothing. It ends its git, by TERM then KILL, and makes nothing once its hook is gone.
+- Two agents' hooks at once: the one that ended last was logged last with a tree from before the other's work, and its undo took that too. The log has a line as each begins, with a name of its own that the prompt's line has too, so it shows (codex-review). A hook that was killed leaves only the first, and neither turn around it is undone by itself. An ACP agent's prompt doesn't write that line yet: a terminal agent's that goes past its checkpoint isn't seen (#403).
+- The hook logs the prompt itself, once, waiting a second at most for the disk, and by the time it's sent.
+- `cellix checkpoint <label>` takes any label as one still; the hook doesn't go through it any more, so a prompt such as `--warm` can't be read as an option.
+- What it costs until part 2: a large project's first checkpoint in a terminal agent may never get done in 3 s, as an ended `git add` keeps nothing of what it had read. Such turns have no undo; it was a wrong one before.
+- Unverified: a disk that hangs; Windows, where two processes compare the day's time, as std has no other clock for it.

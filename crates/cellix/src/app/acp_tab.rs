@@ -204,6 +204,7 @@ impl App {
                         text: cellix_review::tasks::clip_prompt(&text),
                         commit: None,
                         threads: newest,
+                        attempt: None,
                     };
                     let (log, folder) = (self.prompt_log.clone(), root.clone());
                     let (tell, git, hold) = acp::Hold::new(

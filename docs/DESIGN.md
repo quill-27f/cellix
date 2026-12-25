@@ -3974,6 +3974,19 @@ A prompt is in the history from the moment the agent's input has it (`tasks::say
 then, and `tasks::load` gives it with the log's until the log has it: the turn before it has ended
 for every undo, at the question and at the yes, though the log is slow or can't be written.
 Quitting waits a second for the log, so on a disk that hangs its last lines can be lost.
+An agent in a terminal begins as its prompt hook comes back, which can't wait as long: some give a
+hook 10 s and drop its comments after. So a hook's checkpoint has 3 s from when the hook began, and
+one that isn't done by then is never made (#398). A process of its own takes it
+(`cellix_agent::checkpoint`), as somebody has to stay to end git. It has the moment itself, on a
+clock both read alike, and looks at it before each git, so started late or stopped and carried on it
+makes nothing; nor does it once its hook is gone, whose end of the pipe it watches. The hook logs
+the prompt, once, as it comes back, with that time. Before the checkpoint it logs that it begins
+(`Event::Begins`, with a name both lines have): another prompt's line between the two went past it,
+and then the checkpoint, from before that agent's work, begins no turn, however well it went. One
+that began and has no prompt was killed, and neither turn around it is undone by itself. Finding
+the project's top has 2 s of those 3; what the hook asks Cellix has a limit of its own, and reading
+the comments has none.
+
 A checkpoint that another prompt sent from the same Cellix went past begins no turn, however well
 git ended (`tasks::Began`): it can be from before that one's changes. The two turns can't be undone
 one by one then. Nor can one whose order is in doubt: a log's lines are in the order they were

@@ -840,6 +840,7 @@ mod tests {
             text: text.into(),
             commit: None,
             threads: 0,
+            attempt: None,
         }
     }
 
@@ -1779,6 +1780,39 @@ mod tests {
         }
     }
 
+    /// A prompt that began once the question stood, and whose hook was killed: its agent works all
+    /// the same, so what it wrote stays and it's asked again, by the command and from the page
+    /// (codex-review on #398). Asked anew, it says that a turn without a checkpoint goes too.
+    #[test]
+    fn a_whole_tree_undo_asks_again_once_a_prompt_has_begun() {
+        for by_command in [true, false] {
+            let (dir, mut app) = worked_on();
+            let root = dir.path().canonicalize().unwrap();
+            app.run(Command::ShowAgentTask);
+            wait_for(&mut app, "Reject a refund");
+            if by_command {
+                app.run(Command::UndoTurn);
+            } else {
+                at_the_latest(&mut app);
+                app.use_task_hit(super::Hit::UndoFromHere);
+            }
+            assert!(app.asking.is_some());
+            let begins = Event::Begins {
+                at: tasks::now(),
+                attempt: "killed".into(),
+            };
+            tasks::record(&root, &begins).unwrap();
+            fs::write(root.join("b.rs"), "by the other agent\n").unwrap();
+            app.answer_question(if by_command { "Undo Turn" } else { "Undo" });
+            let said = app.message.borrow().to_string();
+            assert_eq!(said, "Could not undo: work went on since, so ask again");
+            assert!(root.join("b.rs").exists() && root.join("unpaid.rs").exists());
+            app.run(Command::UndoTurn);
+            let detail = app.asking.take().unwrap().detail;
+            assert!(detail.contains("no checkpoint of its own"), "{detail}");
+        }
+    }
+
     /// A turn that went without a checkpoint says so where Undo would stand, not that the folder
     /// isn't in git, and Undo Turn says what it would take with it (#397).
     #[test]
@@ -1886,6 +1920,7 @@ mod tests {
             text: "Add a currency field".into(),
             commit: None,
             threads: 0,
+            attempt: None,
         };
         tasks::record(&root, &codex).unwrap();
         app.run(Command::ShowAgentTask);

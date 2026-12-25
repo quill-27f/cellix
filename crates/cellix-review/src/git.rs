@@ -70,8 +70,12 @@ const LOOK: std::time::Duration = std::time::Duration::from_millis(10);
 /// Ends, from another thread, the git that work done `over` it runs, with whatever that git
 /// started, and lets the work start no more: for a checkpoint nobody waits for any longer
 /// (#397). Only that work's own git is ever signalled, and only while it's unreaped.
-#[derive(Clone, Debug, Default)]
-pub struct Stop(std::sync::Arc<std::sync::atomic::AtomicBool>);
+#[derive(Clone, Default)]
+pub struct Stop {
+    told: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// What else says it's over, asked each time it's looked at.
+    over: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
+}
 
 thread_local! {
     /// What can stop the work this thread is doing.
@@ -79,6 +83,15 @@ thread_local! {
 }
 
 impl Stop {
+    /// One that also stops the work once `over` says so. It's asked on the thread that does the
+    /// work, before each git is started and as one runs, so it's true to the moment.
+    pub fn when(over: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        Self {
+            over: Some(std::sync::Arc::new(over)),
+            ..Self::default()
+        }
+    }
+
     /// Does `work` on this thread, where `stop` can end the git it runs.
     pub fn over<T>(&self, work: impl FnOnce() -> T) -> T {
         let before = UNDER.replace(Some(self.clone()));
@@ -91,11 +104,19 @@ impl Stop {
     /// a git is started and signalled under can be held by one that's stuck starting
     /// (codex-review). The thread that does the work ends its git (`supervise`).
     pub fn stop(&self) {
-        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.told.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     pub fn stopped(&self) -> bool {
-        self.0.load(std::sync::atomic::Ordering::SeqCst)
+        if self.told.load(std::sync::atomic::Ordering::SeqCst) {
+            return true;
+        }
+        // Over once is over for good.
+        let over = self.over.as_ref().is_some_and(|over| over());
+        if over {
+            self.stop();
+        }
+        over
     }
 
     /// Does `work` on this thread as though it weren't under a `Stop`: for the one look at what
@@ -248,6 +269,13 @@ fn shown(bytes: &[u8]) -> String {
 /// The one path `args` have git print, without the line break after it.
 pub(crate) fn path_said(root: &Path, args: &[&str]) -> Option<PathBuf> {
     path_of(git_bytes(root, args)?.strip_suffix(b"\n")?)
+}
+
+/// The top of the repository `folder` is in, looked up for `most` at most: for a hook, whose
+/// agent waits for it.
+pub fn top_within(folder: &Path, most: std::time::Duration) -> Option<PathBuf> {
+    let said = git_within(folder, &["rev-parse", "--show-toplevel"], &[], Some(most))?;
+    path_of(said.strip_suffix(b"\n")?)
 }
 
 /// Git's settings on how it reads the names it's given. With the first, what `literal` puts
