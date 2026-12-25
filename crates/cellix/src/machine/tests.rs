@@ -394,6 +394,102 @@ fn what_a_host_left_stays_its_workspaces_across_readings() {
     assert_eq!(then[&id(61, 6)], Whose::Server(0));
 }
 
+/// A name in an environment is no proof of having been under the host that has the socket now:
+/// once that one is given its workspace and session, only what's no older than the session is
+/// its, and nothing that an older one handed the name on to, also after that one has ended.
+#[test]
+fn a_name_alone_makes_nothing_an_unplaced_hosts() {
+    let named = "/s/b.sock";
+    let told = Told {
+        held: HashMap::from([(50, named), (51, named), (55, named)]),
+        ..Told::default()
+    };
+    let hosts = |ids: &[ProcId]| -> Vec<Stray> {
+        let host = |id: &ProcId| Stray {
+            id: *id,
+            is: StrayIs::Host {
+                socket: named.into(),
+                linked: None,
+            },
+        };
+        ids.iter().map(host).collect()
+    };
+    let over = [
+        proc(60, 1, 5, "cellix"),
+        proc(62, 60, 6, "claude"),
+        proc(65, 1, 5, "cellix"),
+    ];
+    let work = [
+        proc(50, 1, 2, "make"),
+        proc(51, 50, 8, "cargo"),
+        proc(55, 1, 9, "vite"),
+    ];
+    let all: Vec<Proc> = over.iter().chain(&work).cloned().collect();
+    // The older one ends, and leaves what it started.
+    let mut later = all.clone();
+    later.retain(|p| p.id.pid != 50);
+    later
+        .iter_mut()
+        .filter(|p| p.id.pid == 51)
+        .for_each(|p| p.parent = 1);
+    let mut given = places();
+    given[1].sessions = vec![session("b", "claude", id(60, 5), id(62, 6))];
+
+    // Two at one socket say no more than one does.
+    for strays in [hosts(&[id(60, 5)]), hosts(&[id(65, 5), id(60, 5)])] {
+        let ties = &mut Ties::default();
+        let mut look = |procs: &[Proc], places: &[Place], strays: &[Stray]| {
+            let now = reading(Instant::now(), &table(procs));
+            let whose = whose(&now, places, strays, ties, &told).whose;
+            [id(50, 2), id(51, 8), id(55, 9)].map(|id| whose.get(&id).copied())
+        };
+        let none = Some(Whose::Unplaced);
+        assert_eq!(look(&all, &places(), &strays), [none; 3]);
+        let its = Some(Whose::Session(1, 0));
+        assert_eq!(look(&all, &given, &[]), [none, none, its]);
+        assert_eq!(look(&later, &given, &[]), [None, none, its]);
+        // The session gone, its work is its workspace's, and the others are where they were.
+        let server = Some(Whose::Server(1));
+        assert_eq!(look(&later, &places(), &[]), [None, none, server]);
+    }
+
+    // Without any host to be seen first, the older one's is never the session's either.
+    let ties = &mut Ties::default();
+    for procs in [&all, &later] {
+        let now = reading(Instant::now(), &table(procs));
+        let whose = whose(&now, &given, &[], ties, &told).whose;
+        assert_eq!(whose[&id(51, 8)], Whose::Elsewhere);
+        assert_eq!(whose[&id(55, 9)], Whose::Session(1, 0));
+    }
+}
+
+/// What a session that doesn't answer is named by is that session's again once it answers.
+#[test]
+fn a_name_is_asked_anew_once_its_session_is_known() {
+    let told = Told {
+        held: HashMap::from([(61, "/s/claude-1.sock")]),
+        ..Told::default()
+    };
+    let mut silent = places();
+    let claude = silent[0].sessions.remove(0);
+    silent[0].unknown.push(Unknown {
+        socket: claude.socket,
+        name: claude.name,
+        host: claude.host,
+        linked: None,
+    });
+    let ties = &mut Ties::default();
+    let now = reading(Instant::now(), &table(&[proc(61, 1, 6, "node")]));
+    for (places, owner) in [
+        (&silent, Whose::Unknown(Some(0))),
+        (&places(), CLAUDE),
+        (&silent, Whose::Unknown(Some(0))),
+    ] {
+        let whose = whose(&now, places, &[], ties, &told).whose;
+        assert_eq!(whose[&id(61, 6)], owner);
+    }
+}
+
 /// The rest's processor time is what's left of the machine's: where the two don't fit it isn't
 /// known, and never none.
 #[test]

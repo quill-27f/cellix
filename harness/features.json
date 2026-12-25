@@ -24226,6 +24226,20 @@
     "passes": false
   },
   {
+    "id": "machine-read-name-no-tie",
+    "milestone": 17,
+    "title": "A session's name in an environment doesn't make a process the work of the host at that socket",
+    "test": "a_name_alone_makes_nothing_an_unplaced_hosts",
+    "passes": false
+  },
+  {
+    "id": "machine-read-name-anew",
+    "milestone": 17,
+    "title": "What names a silent session is that session's once it answers",
+    "test": "a_name_is_asked_anew_once_its_session_is_known",
+    "passes": false
+  },
+  {
     "id": "machine-read-rest-doesnt-fit",
     "milestone": 17,
     "title": "Processor time left over that doesn't fit is not known, never 0",
