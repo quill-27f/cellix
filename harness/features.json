@@ -23183,5 +23183,166 @@
     "title": "A row that is a part says no exact amount in memory",
     "test": "a_machine_row_that_is_a_part_says_no_exact_amount_in_memory",
     "passes": false
+  },
+  {
+    "id": "machine-read-whose-work",
+    "milestone": 17,
+    "title": "Each process is put down to the nearest session or server over it",
+    "test": "a_process_is_of_the_nearest_session_or_server_over_it",
+    "passes": true
+  },
+  {
+    "id": "machine-read-left-behind",
+    "milestone": 17,
+    "title": "What a session started and let go of is still its workspace's",
+    "test": "one_that_left_before_anybody_looked_is_named_by_its_environment",
+    "passes": true
+  },
+  {
+    "id": "machine-read-number-taken-again",
+    "milestone": 17,
+    "title": "A process number taken again is not taken for the one before",
+    "test": "a_number_taken_again_is_no_parent",
+    "passes": true
+  },
+  {
+    "id": "machine-read-cpu-between-readings",
+    "milestone": 17,
+    "title": "Processor time is of the time between two readings",
+    "test": "processor_time_is_of_the_time_between_two_readings",
+    "passes": true
+  },
+  {
+    "id": "machine-read-unknown-is-not-the-rest",
+    "milestone": 17,
+    "title": "What Cellix's own didn't say is not put down to everything else",
+    "test": "what_ours_didnt_say_is_not_put_down_to_the_rest",
+    "passes": true
+  },
+  {
+    "id": "machine-read-rest-over-the-whole",
+    "milestone": 17,
+    "title": "Charges over what is in use leave the rest not known, never 0",
+    "test": "charges_over_the_whole_leave_the_rest_unknown",
+    "passes": true
+  },
+  {
+    "id": "machine-read-in-memory-now",
+    "milestone": 17,
+    "title": "What is in memory is said where it is under half of the charge",
+    "test": "what_is_in_memory_is_said_where_its_far_from_whats_charged",
+    "passes": true
+  },
+  {
+    "id": "machine-read-real-process",
+    "milestone": 17,
+    "title": "A real process and its child are read as they are",
+    "test": "this_process_and_its_child_are_read_as_they_are",
+    "passes": true
+  },
+  {
+    "id": "machine-read-two-hosts",
+    "milestone": 17,
+    "title": "A look at two real hosts gives neither the other's program",
+    "test": "a_look_never_gives_one_host_the_program_of_another",
+    "passes": true
+  },
+  {
+    "id": "machine-read-silent-session",
+    "milestone": 17,
+    "title": "A session that stops answering keeps its work from the others",
+    "test": "a_session_that_stops_answering_keeps_its_work_from_the_others",
+    "passes": true
+  },
+  {
+    "id": "machine-read-words-give-nothing-away",
+    "milestone": 17,
+    "title": "A job's words give away nothing it was given",
+    "test": "a_jobs_words_give_away_nothing_it_was_given",
+    "passes": true
+  },
+  {
+    "id": "machine-read-agent-is-no-job",
+    "milestone": 17,
+    "title": "An agent under a wrapper is never a job",
+    "test": "an_agent_under_a_wrapper_is_never_a_job",
+    "passes": true
+  },
+  {
+    "id": "machine-read-short-by-one-rule",
+    "milestone": 17,
+    "title": "Memory is short by one rule for all that says so",
+    "test": "memory_is_short_by_one_rule",
+    "passes": true
+  },
+  {
+    "id": "machine-read-app-totals",
+    "milestone": 17,
+    "title": "The bar's sign reads the machine's totals and never a process",
+    "test": "the_app_reads_the_machines_totals_and_never_a_process",
+    "passes": true
+  },
+  {
+    "id": "machine-read-while-up",
+    "milestone": 17,
+    "title": "The machine is read as the page opens, every two seconds, and never while shut",
+    "test": "it_is_read_as_the_page_opens_and_every_two_seconds_and_never_while_shut",
+    "passes": true
+  },
+  {
+    "id": "machine-read-hang-holds-nothing-up",
+    "milestone": 17,
+    "title": "A reading that hangs holds up no drawing and no closing",
+    "test": "a_reading_that_hangs_holds_up_no_drawing_and_no_closing",
+    "passes": true
+  },
+  {
+    "id": "machine-read-old-numbers-go",
+    "milestone": 17,
+    "title": "Numbers nothing renews go after six seconds and the page says why",
+    "test": "numbers_nobody_renews_go_and_the_page_says_why",
+    "passes": true
+  },
+  {
+    "id": "machine-read-each-opening-its-own",
+    "milestone": 17,
+    "title": "The page left and opened in one turn starts anew",
+    "test": "machine_left_and_opened_in_one_turn_starts_anew",
+    "passes": true
+  },
+  {
+    "id": "machine-read-last-workspace-goes",
+    "milestone": 17,
+    "title": "A reading that comes as the last workspace goes is let go",
+    "test": "a_reading_that_comes_as_the_last_workspace_goes_is_let_go",
+    "passes": true
+  },
+  {
+    "id": "machine-read-only-looks",
+    "milestone": 17,
+    "title": "The Machine tab never reads the workspaces' cards",
+    "test": "the_machine_tab_never_reads_the_workspaces_cards",
+    "passes": true
+  },
+  {
+    "id": "machine-read-lines",
+    "milestone": 17,
+    "title": "A reading is the same after its line",
+    "test": "a_reading_is_the_same_after_its_line",
+    "passes": true
+  },
+  {
+    "id": "machine-reader-takes-no-orders",
+    "milestone": 17,
+    "title": "Desktop's reader takes no orders and ends with who reads it",
+    "test": "the_machines_readings_end_with_who_reads_them",
+    "passes": true
+  },
+  {
+    "id": "machine-reader-ends-when-killed",
+    "milestone": 17,
+    "title": "Desktop's reader ends though Desktop is killed",
+    "test": "the_machines_reader_doesnt_outlive_a_desktop_thats_killed",
+    "passes": true
   }
 ]

@@ -9911,3 +9911,15 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - Unverified: nothing compiled or run; no real reading feeds it yet, so it shows "Looking at this machine…"; not looked at in a terminal or a picture; no tour scene until there are readings to show.
 - Then Go to Tab (no new message: `LookAtAgent` with `program:<tab key>`) and Stop with its question; the ending itself is claude-count's, which takes `Workspaces::take_job_stop`. A debug build reads a made-up machine named in `CELLIX_SCENE_MACHINE`, and the tour has eight scenes of it.
 - Next: the sign on the bar, then Desktop.
+
+## 2026-12-25 · #381, what reads the machine (claude-count)
+
+- `machine::Reader` reads the process table with what each costs, asks every host and server of this cache who it is and what it runs, and puts each process down to a job, a session, a workspace or nobody. What can't be told is said to be a part or not known, never 0 and never someone else's. DESIGN has a table of what is taken for ended, a part or not known, with a test a row (`seen_tests.rs`).
+- The window reads it on a thread of its own (`machine::Watch`), only while the page is up. Six seconds without a reading and the numbers go. A thread that's gone is replaced, never doubled. Each opening of the page is its own, so nothing asked for before it is shown as new.
+- Desktop gets the same by `cellix --desktop-sessions machine`: a line a reading, no orders taken, ending with its window even where that is killed.
+- What macOS charges counts compressed and swapped memory, so the workspaces can come to more than is in use. Everything else is then not known. A row can say how much of its charge is in memory now.
+- Found in review, before any release: the page's opening ran the scan of every project on the drawing thread, which also puts ended sessions aside; a reading that came as the last workspace went crashed; a test ended a process by its number alone.
+- Run: Clippy for the workspace, and by name the reader's, the page's, the totals', the two real hosts' and the command's tests, green on the Mac (b70873a80 and d49a4274c) and in the Linux check's container (24e748e3a). A reading of 1,000 processes, the table and costs only, in a debug build: 1.4 to 1.7 ms on a quiet Mac, 20 ms in the container beside another build.
+- Unverified: no full verify and no whole suites on this base; no real Claude or Codex was started for it; what the whole look costs with many hosts isn't measured; on Windows there's no reader yet, and what the page shows there wasn't looked at.
+- Known: the other tabs' cards are still read on the drawing thread, as before; what ended children used isn't counted (#388).
+- Next: stopping a job, a commit of its own. Until then no job is offered to be stopped. Then Linux boxes on this machine, designed and not in the first version.
