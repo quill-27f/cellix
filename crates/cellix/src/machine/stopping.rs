@@ -119,6 +119,13 @@ impl Stopping {
         }
     }
 
+    /// Whether its thread has said all it will. That holds the order till then, beside this and
+    /// the window's `One`.
+    #[cfg(test)]
+    pub(crate) fn over(&self) -> bool {
+        Arc::strong_count(&self.order) <= 2
+    }
+
     /// What came of it, once, by `now`. It never waits.
     pub fn poll(&mut self, now: Moment) -> Option<Came> {
         if self.done {

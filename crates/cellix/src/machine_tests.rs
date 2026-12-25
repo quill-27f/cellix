@@ -1658,18 +1658,45 @@ fn stops_the_test(spaces: &mut Workspaces) {
     assert_eq!(spaces.job_stop, None, "the window took it");
 }
 
+type Told = std::sync::mpsc::Receiver<(crate::machine::Wanted, &'static str)>;
+
+/// Has the window's stops send nothing, on the machine `read` gives: each waits for the sender to
+/// let it on, and says what became of its order. The job numbered 10 runs on, and any other ends.
+fn stops_stand_in(
+    spaces: &mut Workspaces,
+    read: fn() -> Busy,
+    at_once: bool,
+) -> (Told, std::sync::mpsc::Sender<()>) {
+    use crate::machine::After;
+    use std::sync::{Mutex, mpsc::channel};
+    let ((tell, told), (go, wait)) = (channel(), channel::<()>());
+    let (tell, wait) = (Mutex::new(tell), Mutex::new(wait));
+    let watch = crate::machine::Watch::by(move |_| read());
+    spaces.watch = Some(watch.that_stops(
+        at_once,
+        move || {
+            let _ = wait.lock().unwrap().recv();
+        },
+        move |wanted, came| {
+            let _ = tell.lock().unwrap().send((wanted, came));
+        },
+        |id| After {
+            ended: usize::from(id.pid != 10),
+            runs: usize::from(id.pid == 10),
+            unknown: 0,
+        },
+    ));
+    (told, go)
+}
+
 /// The window's own way from the answer to what's said of it. What's wanted is by the question's
 /// number, though a later reading has another. While one is under way a second isn't begun, also
 /// where Machine was shut and opened again between them.
 #[test]
 fn a_stop_goes_by_the_question_shown_and_one_at_a_time() {
-    use std::sync::{Arc, Mutex, mpsc::channel};
-
     let (_dir, mut spaces) = window(170);
     key(&mut spaces, Key::Esc);
-    let ((tell, told), (go, wait)) = (channel(), channel());
-    let watch = crate::machine::Watch::by(|_| short());
-    spaces.watch = Some(watch.that_stops(tell, Arc::new(Mutex::new(wait)), true));
+    let (told, go) = stops_stand_in(&mut spaces, short, true);
     machine_opens(&mut spaces);
 
     ask_about_the_test(&mut spaces);
@@ -1696,48 +1723,135 @@ fn a_stop_goes_by_the_question_shown_and_one_at_a_time() {
         }
         machine_opens(&mut spaces);
         stops_the_test(&mut spaces);
-        let said = spaces.app().message_for_test();
+        let said = &spaces.outcomes.back().expect("why none was begun").words;
         assert!(said.contains("another stop is under way"), "{shut}: {said}");
+        assert_eq!(spaces.stoppings.len(), 1);
     }
 
     go.send(()).unwrap();
-    let (wanted, sent) = told.recv_timeout(LONG).unwrap();
-    assert!(sent);
+    let (wanted, came) = told.recv_timeout(LONG).unwrap();
+    assert_eq!(came, "sent");
     let (_, socket, id, offer) = the_test().unwrap();
     assert_eq!((wanted.socket, wanted.id), (socket, id));
     assert_eq!((wanted.offer, offer), (7, 7), "the question's, not 8");
-    // Said whatever is up by then.
+    // Told whatever is up by then.
     key(&mut spaces, Key::Esc);
     let began = std::time::Instant::now();
-    while !(spaces.app().message_for_test()).contains("the process asked has ended") {
+    while !spaces.stoppings.is_empty() {
         assert!(began.elapsed() < LONG);
         std::thread::sleep(Duration::from_millis(5));
         spaces.poll();
     }
-    assert!(spaces.stoppings.is_empty());
+    let said = &spaces.outcomes.back().expect("what came of it").words;
+    assert_eq!(said, "cargo test in harbor: 1 asked to end, 1 still runs.");
     assert!(told.try_recv().is_err(), "the other two were never begun");
 
     // And the next one is begun.
     machine_opens(&mut spaces);
     stops_the_test(&mut spaces);
     go.send(()).unwrap();
-    assert!(told.recv_timeout(LONG).unwrap().1);
+    assert_eq!(told.recv_timeout(LONG).unwrap().1, "sent");
 }
 
-/// A window that goes takes back what it hasn't sent.
+/// The last workspace goes, and the window with it: a stop that wasn't sent is taken back before
+/// that workspace keeps what it must, which can take long, and with the window still there
+/// (codex-review on 3f73e3d31, 1).
 #[test]
-fn a_window_that_goes_sends_no_stop_after_it() {
-    use std::sync::{Arc, Mutex, mpsc::channel};
-
+fn a_window_that_goes_takes_its_stop_back_before_it_keeps_anything() {
     let (_dir, mut spaces) = window(170);
     key(&mut spaces, Key::Esc);
-    let ((tell, told), (go, wait)) = (channel(), channel());
-    let watch = crate::machine::Watch::by(|_| short());
-    spaces.watch = Some(watch.that_stops(tell, Arc::new(Mutex::new(wait)), false));
+    let (told, go) = stops_stand_in(&mut spaces, short, false);
     machine_opens(&mut spaces);
     stops_the_test(&mut spaces);
     assert_eq!(spaces.stoppings.len(), 1);
-    drop(spaces);
+    key(&mut spaces, Key::Esc);
+    spaces.poll();
+    assert_eq!(spaces.stoppings.len(), 1, "a page that's shut takes none");
+
+    let came = std::rc::Rc::new(std::cell::Cell::new(None));
+    let says = came.clone();
+    spaces.at_finish = Some(Box::new(move || {
+        go.send(()).unwrap();
+        says.set(Some(told.recv_timeout(LONG).unwrap().1));
+    }));
+    spaces.space_mut().run(Command::Quit);
+    spaces.settle();
+    assert!(spaces.quit && spaces.list.is_empty());
+    assert_eq!(came.get(), Some("taken back"));
+}
+
+/// As the window's loop ends with its workspaces still there, on a hang-up or an error.
+#[test]
+fn a_loop_that_ends_takes_its_stops_back() {
+    let (_dir, mut spaces) = window(170);
+    key(&mut spaces, Key::Esc);
+    let (told, go) = stops_stand_in(&mut spaces, short, false);
+    machine_opens(&mut spaces);
+    stops_the_test(&mut spaces);
+    spaces.take_stops_back();
     go.send(()).unwrap();
-    assert!(!told.recv_timeout(LONG).unwrap().1);
+    assert_eq!(told.recv_timeout(LONG).unwrap().1, "taken back");
+    assert_eq!(spaces.list.len(), 1);
+}
+
+/// `short`, with a `cargo test` in lantern too.
+fn two_tests() -> Busy {
+    let mut busy = short();
+    let other = job(77, "cargo test", 60, 1.0, 5.0);
+    let mut held = agent("Claude 2", "claude", 2.0, 6.0, vec![other]);
+    held.socket = "/made-up/Claude 2.sock".into();
+    busy.workspaces[2].sessions.push(held);
+    busy
+}
+
+/// Two stops are told of in the same turn, the first a job that runs on: both are read on the
+/// screen, one after the other, and which workspace each was in (codex-review on 3f73e3d31, 2).
+#[test]
+fn what_came_of_two_stops_is_shown_one_after_the_other() {
+    let (_dir, mut spaces) = window(170);
+    key(&mut spaces, Key::Esc);
+    let (told, go) = stops_stand_in(&mut spaces, two_tests, true);
+    machine_opens(&mut spaces);
+    for pid in [10, 77] {
+        spaces.use_layer_hit(super::LayerHit::AskStop(ProcId { pid, started: 1 }));
+        seen(&mut spaces);
+        answer_stop(&mut spaces);
+        go.send(()).unwrap();
+        assert_eq!(told.recv_timeout(LONG).unwrap().1, "sent");
+        let began = std::time::Instant::now();
+        // Nothing is polled till both are over.
+        while !spaces.stoppings.last().unwrap().0.over() {
+            assert!(began.elapsed() < LONG);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    assert_eq!(spaces.stoppings.len(), 2);
+    let start = crate::machine::Moment::now();
+    let later = |seconds| crate::machine::Moment {
+        steady: start.steady + Duration::from_secs(seconds),
+        wall: start.wall + Duration::from_secs(seconds),
+    };
+    assert!(spaces.poll_stops(start));
+    assert!(spaces.stoppings.is_empty(), "both in one turn");
+    assert_eq!(spaces.outcomes.len(), 2);
+    let runs = "cargo test in harbor: 1 asked to end, 1 still runs.";
+    let ended = "cargo test in lantern: the process asked has ended.";
+
+    // Something else takes the row before any frame had it: it's said again.
+    spaces.space().say("Saved notes.txt");
+    seen(&mut spaces);
+    assert!(!screen(&spaces).text().contains(runs));
+    spaces.poll_stops(later(2));
+    seen(&mut spaces);
+    let text = screen(&spaces).text();
+    assert!(text.contains(runs) && !text.contains(ended), "{text}");
+    // It stands its time, and then the next has the row.
+    spaces.poll_stops(later(3));
+    assert!(screen(&spaces).text().contains(runs));
+    spaces.poll_stops(later(60));
+    seen(&mut spaces);
+    let text = screen(&spaces).text();
+    assert!(text.contains(ended) && !text.contains(runs), "{text}");
+    spaces.poll_stops(later(120));
+    assert!(spaces.outcomes.is_empty() && !spaces.soon());
 }

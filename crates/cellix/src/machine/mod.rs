@@ -53,9 +53,13 @@ pub use lines::lines;
 #[cfg(unix)]
 pub use reader::look;
 pub use reader::{Reader, Wanted, places};
+#[cfg(test)]
+pub(crate) use stop::After;
 pub use stop::Moment;
 pub use stopping::{Came, Stopping};
 pub use watch::Watch;
+#[cfg(debug_assertions)]
+pub(crate) use watch::leaving_for_test;
 
 /// What a process has cost: the processor time it has used itself since it started, and the
 /// memory it holds now.

@@ -3584,6 +3584,9 @@ pub fn run(options: Options) -> io::Result<()> {
                 }
             }
         }
+        // Before anything that can hold the window here: a stop it hasn't sent isn't to go once
+        // it's leaving.
+        spaces.take_stops_back();
         // The end is the loop's from here, before a write to a terminal that isn't read can
         // hold it on its way to keeping each workspace.
         #[cfg(unix)]
@@ -3594,6 +3597,8 @@ pub fn run(options: Options) -> io::Result<()> {
             .ok()
             .and_then(|ms| ms.parse().ok())
         {
+            #[cfg(debug_assertions)]
+            crate::machine::leaving_for_test();
             std::thread::sleep(Duration::from_millis(ms));
         }
         if spaces.quit && desktop_quit.pending_keep.is_some() {
@@ -3601,6 +3606,8 @@ pub fn run(options: Options) -> io::Result<()> {
         }
         Ok(())
     })();
+    // An error leaves the loop before it took them back itself.
+    spaces.take_stops_back();
     // Each workspace keeps what it must first: comments, tabs and unsaved edits. Then the
     // terminal: a write to one that's gone or not read, or a change of its modes from behind
     // another job, which stops Cellix, comes after them, never before. What a failed keep

@@ -16386,3 +16386,54 @@ fn pty_a_servers_bar_says_memory_is_short_and_a_press_opens_machine() {
     click_on(&mut screen, "Memory short");
     screen.wait_for("Memory is running short");
 }
+
+/// The real program is told to end while a stop waits to be sent, and is slow on its way out: the
+/// stop is taken back before that, so none goes from a window that's leaving (codex-review on
+/// 3f73e3d31, 1). The machine and what would send are made up, so no signal is sent at all.
+#[test]
+#[cfg(unix)]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the made-up machine is a debug build's"
+)]
+fn pty_a_window_on_its_way_out_sends_no_stop() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("notes.txt"), "notes\n").unwrap();
+    let said = tempfile::tempdir().unwrap();
+    let env = [
+        ("CELLIX_SERVER", Path::new("local")),
+        ("CELLIX_SCENE_MACHINE", Path::new("short")),
+        ("CELLIX_STOP_STAND_IN", said.path()),
+        ("CELLIX_LEAVE_DELAY_FOR_TEST", Path::new("1500")),
+    ];
+    let mut screen = Screen::start_with(dir.path(), &["notes.txt"], &env);
+    click_on(&mut screen, "Memory short");
+    screen.wait_for("Memory is running short");
+    // Harbor, Claude 1 and its cargo test.
+    for _ in 0..3 {
+        screen.send(b"\x1b[B");
+    }
+    screen.send(b"\r");
+    screen.wait_for("Stop cargo test in harbor?");
+    let there = |name: &str, most: Duration| {
+        let deadline = Instant::now() + most;
+        while !said.path().join(name).exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        said.path().join(name).exists()
+    };
+    // To Stop, which takes no key till the question has stood a while.
+    screen.send(b"\x1b[C");
+    let deadline = Instant::now() + WAIT;
+    while !there("begun", Duration::from_millis(500)) {
+        assert!(Instant::now() < deadline, "no stop was begun");
+        screen.send(b"\r");
+    }
+    screen.signal(libc::SIGTERM);
+    assert!(there("leaving", WAIT), "the loop never ended");
+    std::fs::write(said.path().join("go"), "").unwrap();
+    assert!(there("came", WAIT), "the stop never said what came of it");
+    screen.wait_exit();
+    let came = std::fs::read_to_string(said.path().join("came")).unwrap();
+    assert_eq!(came, "taken back");
+}

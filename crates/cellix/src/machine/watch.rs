@@ -18,6 +18,18 @@ const HANGS: &str = "Nothing has been read for 6 seconds.";
 /// Said where the thread that reads is gone, or couldn't be started.
 const ENDED: &str = "The reading ended.";
 
+/// The folder a test of the real program names for `Watch::stand_in`.
+#[cfg(debug_assertions)]
+const STAND_IN: &str = "CELLIX_STOP_STAND_IN";
+
+/// Tells such a test that the window's loop has ended and Cellix is on its way out.
+#[cfg(debug_assertions)]
+pub(crate) fn leaving_for_test() {
+    if let Some(at) = std::env::var_os(STAND_IN) {
+        let _ = std::fs::write(std::path::Path::new(&at).join("leaving"), "");
+    }
+}
+
 /// Gives a reading, told whether it's the first since the page opened.
 type Read = Box<dyn FnMut(bool) -> Busy + Send>;
 
@@ -83,8 +95,9 @@ impl Worker {
 impl Watch {
     /// None where what's shown is made up.
     pub fn start() -> Option<Self> {
+        #[cfg(debug_assertions)]
         if super::made_up() {
-            return None;
+            return Self::stand_in();
         }
         #[cfg(unix)]
         let stops = std::sync::Arc::new(super::reader::Stops::new());
@@ -120,37 +133,71 @@ impl Watch {
         stops(wanted)
     }
 
-    /// One whose stops send nothing: each says on `told` what was wanted, once `go` lets it, and
-    /// whether it could be sent: taken for sending before it waits for that where `at_once`, and
-    /// else after. What was asked has ended at once.
-    #[cfg(test)]
+    /// One whose stops send nothing. Each `waits`, then `tells` what was wanted and what became of
+    /// the order by then: `sent` where it would have been, `late` where its time was over, and
+    /// `taken back` where neither. It's taken for sending before it waits where `at_once`. How
+    /// what was asked is after that, `how` says.
+    #[cfg(any(test, debug_assertions))]
     pub(crate) fn that_stops(
         mut self,
-        told: Sender<(Wanted, bool)>,
-        go: std::sync::Arc<std::sync::Mutex<Receiver<()>>>,
         at_once: bool,
+        waits: impl Fn() + Send + Sync + 'static,
+        tells: impl Fn(Wanted, &'static str) + Send + Sync + 'static,
+        how: fn(super::ProcId) -> super::stop::After,
     ) -> Self {
-        use super::stop::{After, Moment, Order, Sent};
+        use super::stop::{Moment, Order, Sent};
         let one = super::stopping::One::default();
+        let does = std::sync::Arc::new((waits, tells));
         self.stops = Some(Box::new(move |wanted| {
-            let (told, go, id) = (told.clone(), go.clone(), wanted.id);
+            let (does, id) = (does.clone(), wanted.id);
             let send = move |order: &Order| {
                 let taken = at_once && order.claim(Moment::now());
-                let _ = go.lock().unwrap().recv();
-                let sends = taken || order.claim(Moment::now());
-                let _ = told.send((wanted, sends));
+                (does.0)();
+                let now = Moment::now();
+                let late = order.late(now);
+                let sends = taken || order.claim(now);
+                (does.1)(
+                    wanted,
+                    match (sends, late) {
+                        (true, _) => "sent",
+                        (false, true) => "late",
+                        (false, false) => "taken back",
+                    },
+                );
                 let sent = Sent {
                     asked: vec![id],
                     skipped: 0,
                 };
                 sends.then_some(sent).ok_or(Nothing::Late)
             };
-            one.begin(Moment::now(), send, |asked| After {
-                ended: asked.len(),
-                ..After::default()
-            })
+            one.begin(Moment::now(), send, move |_| how(id))
         }));
         self
+    }
+
+    /// A made-up machine's, for a test of the real program: its stops send nothing, and speak in
+    /// files of the folder `CELLIX_STOP_STAND_IN` names. `begun` is there once one waits, `go`
+    /// lets it on, and `came` says what became of its order.
+    #[cfg(debug_assertions)]
+    fn stand_in() -> Option<Self> {
+        let at = std::path::PathBuf::from(std::env::var_os(STAND_IN)?);
+        let name = std::env::var("CELLIX_SCENE_MACHINE").ok()?;
+        let watch = Self::with(Box::new(move || {
+            let last = super::scene::readings(&name).pop()?;
+            Some(Box::new(move |_| last.clone()))
+        }));
+        let told = at.clone();
+        let waits = move || {
+            let _ = std::fs::write(at.join("begun"), "");
+            let until = Instant::now() + Duration::from_secs(60);
+            while !at.join("go").exists() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let tells = move |_, came: &'static str| {
+            let _ = std::fs::write(told.join("came"), came);
+        };
+        Some(watch.that_stops(false, waits, tells, |_| super::stop::After::default()))
     }
 
     fn with(make: Box<dyn FnMut() -> Option<Read>>) -> Self {

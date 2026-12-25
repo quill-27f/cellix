@@ -203,6 +203,13 @@ pub struct Workspaces {
     /// The stops that are under way, till it's said what came of each: only one can still send,
     /// and the one before it may be looking at how those it asked are.
     stoppings: Vec<(crate::machine::Stopping, Stopped)>,
+    /// What's to be said of them, oldest first: each till it has been on the screen.
+    outcomes: std::collections::VecDeque<Outcome>,
+    /// Whether the last draw had the oldest of those on it.
+    outcome_drawn: std::cell::Cell<bool>,
+    /// Run right before a workspace that goes keeps what it must, which can take long.
+    #[cfg(test)]
+    at_finish: Option<Box<dyn FnMut()>>,
     /// Reads this machine while Machine is up. None in tests, whose machine is whatever they
     /// run on, and where what's shown is made up.
     watch: Option<crate::machine::Watch>,
@@ -319,8 +326,23 @@ pub struct Presented {
     pub(crate) workspace: Option<(usize, u64)>,
 }
 
+/// What came of a stop, in words, and whether the person could read them.
+struct Outcome {
+    words: String,
+    /// When it was last put on the status row.
+    said: Option<Instant>,
+    /// When a frame with it was on the screen.
+    shown: Option<Instant>,
+}
+
+/// How long one outcome stands before the next takes its place.
+const OUTCOME_STANDS: std::time::Duration = std::time::Duration::from_secs(4);
+/// How long one that something else covers waits before it's put there again.
+const OUTCOME_AGAIN: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// What the question said of a job that's being stopped, for the words on what came of it.
 struct Stopped {
+    /// The job and its workspace, as two can run the same.
     words: String,
     /// Whether docker or podman is in it, whose containers aren't processes of the job.
     containers: bool,
@@ -330,7 +352,11 @@ impl Stopped {
     fn of(asked: &crate::above::machine_page::Asked) -> Self {
         let runs = |name: &String| ["docker", "podman"].contains(&name.as_str());
         Self {
-            words: asked.words.clone(),
+            words: format!(
+                "{} in {}",
+                asked.words,
+                cellix_components::machine_page::name_of(&asked.folder)
+            ),
             containers: asked.ends.names.iter().any(runs),
         }
     }
@@ -367,6 +393,10 @@ impl Workspaces {
             machine,
             job_stop: None,
             stoppings: Vec::new(),
+            outcomes: Default::default(),
+            outcome_drawn: std::cell::Cell::new(false),
+            #[cfg(test)]
+            at_finish: None,
             watch: None,
             openings: 0,
             start,
@@ -627,6 +657,11 @@ impl Workspaces {
     /// it, whose frames show nothing till it's put away and the workspace written again
     /// (Codex's final recheck, 4); a local one's draw then has nothing of it, and is shown so.
     pub fn presented_frame(&mut self) -> Presented {
+        if self.outcome_drawn.take()
+            && let Some(first) = self.outcomes.front_mut()
+        {
+            first.shown.get_or_insert_with(Instant::now);
+        }
         self.present_answer_buttons();
         // What can't be seen can't be from now; what can is only once every key that was
         // waiting has been taken. A press on the workspace shown before was taken by the one
@@ -1075,7 +1110,7 @@ impl Workspaces {
     /// a notification waits for its gap: the loop looks as often as it did while one is.
     pub fn soon(&self) -> bool {
         // Its five and twenty seconds are the window's to keep: nothing else wakes it then.
-        if !self.stoppings.is_empty() {
+        if !self.stoppings.is_empty() || !self.outcomes.is_empty() {
             return true;
         }
         self.notifier.waiting() || self.list.iter().any(|w| w.space.soon())
@@ -1311,6 +1346,14 @@ impl Workspaces {
             let mut gone = self.list.remove(index);
             let root = gone.space.root().to_path_buf();
             // Kept for the next run, as when Cellix quits; any error went to the app already.
+            if self.list.is_empty() {
+                // The window goes with it, and what follows can take long.
+                self.take_stops_back();
+            }
+            #[cfg(test)]
+            if let Some(at_finish) = &mut self.at_finish {
+                at_finish();
+            }
             let finished = gone.space.finish();
             if gone.space.waits_for_another() {
                 let before = std::mem::replace(&mut self.unwritten, Ok(()));
@@ -1837,6 +1880,7 @@ impl Workspaces {
     }
     pub fn draw(&self, grid: &mut Grid) {
         self.draw_terminal(grid);
+        self.outcome_drawn.set(self.outcome_on(grid));
         // Keep local and server-backed terminal windows on the same grid.
         grid.clear_regions();
     }
@@ -2983,7 +3027,7 @@ impl Workspaces {
         };
         match watch.stop(crate::machine::Wanted { socket, id, offer }) {
             Ok(stopping) => self.stoppings.push((stopping, of)),
-            Err(why) => self.space().say(of.says(&why.into())),
+            Err(why) => self.tell_outcome(of.says(&why.into())),
         }
     }
 
@@ -2995,10 +3039,64 @@ impl Workspaces {
             said.extend(came.as_ref().map(|came| of.says(came)));
             came.is_none()
         });
-        for words in &said {
-            self.space().say(words.clone());
+        let mut changed = !said.is_empty();
+        for words in said {
+            self.tell_outcome(words);
         }
-        !said.is_empty()
+        changed |= self.say_outcomes(now.steady);
+        changed
+    }
+
+    /// Has `words` said on the status row: at once, or after those that wait there already.
+    fn tell_outcome(&mut self, words: String) {
+        self.outcomes.push_back(Outcome {
+            words,
+            said: None,
+            shown: None,
+        });
+        self.say_outcomes(Instant::now());
+    }
+
+    /// Puts the oldest outcome on the status row, which has room for one. It's put there again
+    /// where something else took the row before a frame had it, and the next has to wait till it
+    /// has stood its time.
+    fn say_outcomes(&mut self, now: Instant) -> bool {
+        let since = |at: Instant| now.saturating_duration_since(at);
+        if let Some(first) = self.outcomes.front()
+            && let Some(shown) = first.shown
+        {
+            if since(shown) < OUTCOME_STANDS {
+                return false;
+            }
+            self.outcomes.pop_front();
+        }
+        let Some(first) = self.outcomes.front_mut() else {
+            return false;
+        };
+        if first.said.is_some_and(|said| since(said) < OUTCOME_AGAIN) {
+            return false;
+        }
+        first.said = Some(now);
+        let words = first.words.clone();
+        self.space().say(words);
+        true
+    }
+
+    /// Whether `grid` has the oldest outcome on its foot. A narrow one cuts its end.
+    fn outcome_on(&self, grid: &Grid) -> bool {
+        let Some(first) = self.outcomes.front().filter(|first| first.said.is_some()) else {
+            return false;
+        };
+        let begins: String = first.words.chars().take(12).collect();
+        let height = self.size.1;
+        (height.saturating_sub(2)..height).any(|y| grid.row_text(y).contains(&begins))
+    }
+
+    /// Takes back every stop nothing was sent of yet, and begins no more: the window is going for
+    /// good. Not as its page is shut, nor while a quit can still be cancelled.
+    pub(crate) fn take_stops_back(&mut self) {
+        self.stoppings.clear();
+        self.watch = None;
     }
 
     /// A reading of this machine, for Machine while it's up. The list's order stands while
@@ -3545,8 +3643,12 @@ impl Workspaces {
                             self.begin_stop(of);
                         }
                     }
-                    Some(Err(Refused::Ended)) => self.space().say(crate::above::JOB_ENDED),
-                    Some(Err(Refused::Changed)) => self.space().say(crate::above::JOB_CHANGED),
+                    Some(Err(Refused::Ended)) => {
+                        self.tell_outcome(crate::above::JOB_ENDED.to_string())
+                    }
+                    Some(Err(Refused::Changed)) => {
+                        self.tell_outcome(crate::above::JOB_CHANGED.to_string())
+                    }
                     None => {}
                 }
             }
