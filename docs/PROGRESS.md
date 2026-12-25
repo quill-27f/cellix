@@ -9702,3 +9702,8 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - Known, as before: a comment on code, resolved and reopened, isn't told to an agent again.
 - A comment the file says is being posted, by no post of this Cellix's, was called failed. Another Cellix may be at it still, or have closed: the card says "May have been posted. Check the document", at a start too, the file goes on saying posting, and Retry is the person's own press. This Cellix's post goes on with its comment where the set taken in has the very same. One of two alike, in either set, or a reply under another of the doc's comments, isn't: the post's end is only said.
 - Putting the comments file aside for Save Mine writes over nothing: it moves to a name nothing has, by a move that never replaces, and to the next number where one is taken. Half a copy of one's own comments is taken away only where it's proven to be that file; else it stays, and its name is said.
+
+## 2026-12-25 · Words being posted aren't changed (to-do #330; claude-pages)
+
+- Edit, or Polish's Use This, on a comment or a reply whose post was under way changed the words here, and the post's end marked them Posted though the doc had the ones before. In 0.41.2 and before. Both are refused meanwhile, at Edit and again at Save, where the words stay in the box.
+- Once posted they aren't changed either: a draft begun before showed its words as Posted at the next Enter. It stays in the box and goes as a new reply. Polish's words for a reply go as its post ends, as a comment's did.

@@ -332,6 +332,9 @@ impl App {
     /// an edited comment then, and what waits to go with the review changes with it. A remote
     /// draft is still a draft.
     pub(super) fn use_polish(&mut self, id: u32, reply: Option<usize>) {
+        if self.words_fixed(id, reply).is_some() {
+            return;
+        }
         if let Some(n) = reply {
             return self.use_polish_reply(id, n);
         }
@@ -371,6 +374,12 @@ impl App {
 
     /// Leaves the comment as it is, and Polish's words go.
     pub(super) fn keep_mine(&mut self, id: u32, reply: Option<usize>) {
+        self.drop_polish(id, reply);
+        self.save_threads();
+    }
+
+    /// Lets Polish's words for a comment, or a reply, go, and a run that would bring more.
+    pub(super) fn drop_polish(&mut self, id: u32, reply: Option<usize>) {
         self.checks.polish.remove(&(id, reply));
         self.checks
             .running
@@ -385,7 +394,6 @@ impl App {
                 }
             }
         }
-        self.save_threads();
     }
 
     /// What every run on a comment going away leaves: nothing.

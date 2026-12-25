@@ -12,6 +12,19 @@ use crate::ask::{self, Cli, News};
 use crate::remote::{self as doc, Meta};
 use cellix_review::threads::{Remote, ReplyId, Sent};
 
+/// Said of what can't be changed or deleted while it's on its way to the doc.
+const BEING_POSTED: &str = "It's being posted: wait a moment";
+/// Said of words the doc has, which a change here would only hide.
+const POSTED_AS_IT_WAS: &str = "The doc has it as it was, so it can't be changed here. Send what \
+                                you'd add as a new reply";
+
+/// Why words can't be changed here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Fixed {
+    Posting,
+    Posted,
+}
+
 /// Who reads and posts: Claude Code, whose `--allowedTools` limits a run to one MCP server.
 /// Codex and Gemini CLI would each need their own way to allow one server's tools only.
 const READER: Cli = Cli::Claude;
@@ -659,9 +672,49 @@ impl App {
                 Some(n) => t.replies.get(n).is_some_and(|r| posting(&r.remote)),
             });
         if kept {
-            self.say("It's being posted: wait a moment");
+            self.say(BEING_POSTED);
         }
         kept
+    }
+
+    /// Whether this comment's own words, or this reply's, are the doc's or on their way there:
+    /// changed, they'd be marked as posted though the doc has the ones before. Refused, saying
+    /// so.
+    pub(super) fn words_fixed(&mut self, id: u32, reply: Option<usize>) -> Option<Fixed> {
+        let thread = self.threads.iter().find(|t| t.id == id)?;
+        let remote = match reply {
+            None => thread.remote.as_ref(),
+            Some(n) => thread.replies.get(n)?.remote.as_ref(),
+        }?;
+        let (fixed, why) = match remote.state {
+            // Not known to be there, so it's still a draft's.
+            Sent::Posting if remote.doubted => return None,
+            Sent::Posting => (Fixed::Posting, BEING_POSTED),
+            Sent::Posted { .. } => (Fixed::Posted, POSTED_AS_IT_WAS),
+            _ => return None,
+        };
+        self.say(why);
+        Some(fixed)
+    }
+
+    /// A draft that changes words the doc has or is getting isn't saved, and stays in its box.
+    /// Where the doc has them, it's a new reply from then on, for Enter to send. Gives the draft
+    /// back where it can be saved.
+    pub(super) fn draft_unless_fixed(&mut self, mut draft: Draft) -> Option<Draft> {
+        let (Some(id), true) = (draft.thread, draft.editing) else {
+            return Some(draft);
+        };
+        match self.words_fixed(id, draft.reply) {
+            None => return Some(draft),
+            Some(Fixed::Posting) => {}
+            Some(Fixed::Posted) => {
+                draft.editing = false;
+                draft.reply = None;
+                draft.kind.clear();
+            }
+        }
+        self.dock.draft = Some(draft);
+        None
     }
 
     /// `finish_post`, for a comment of the set it was posted from alone: once the comments were
@@ -703,11 +756,15 @@ impl App {
                     *remote = Remote::posted(posted, now);
                 }
                 // Polish's words were for a draft, which a posted comment isn't.
-                if reply.is_none() {
-                    self.checks.polish.remove(&(id, None));
-                    if let Some(thread) = self.threads.iter_mut().find(|t| t.id == id) {
-                        thread.polished = None;
-                    }
+                let thread = self.threads.iter().find(|t| t.id == id);
+                let at = reply.map(|reply| {
+                    let replies = thread.map_or(&[][..], |t| &t.replies);
+                    replies.iter().position(|r| r.id == reply)
+                });
+                match at {
+                    None => self.drop_polish(id, None),
+                    Some(Some(n)) => self.drop_polish(id, Some(n)),
+                    Some(None) => {}
                 }
                 self.threads_seen = None;
                 self.save_threads();

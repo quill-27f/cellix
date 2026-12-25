@@ -9002,6 +9002,20 @@ impl App {
                 return;
             }
             draft.reply = now.or(draft.reply);
+            draft = match self.draft_unless_fixed(draft) {
+                Some(draft) => draft,
+                None => {
+                    // Still that reply's, where it's still a change of it.
+                    let changes = self.dock.draft.as_ref().is_some_and(|d| d.editing);
+                    self.editing_reply = editing.filter(|_| changes);
+                    return;
+                }
+            };
+        } else {
+            draft = match self.draft_unless_fixed(draft) {
+                Some(draft) => draft,
+                None => return,
+            };
         }
         // On a plan it's for the request it was begun on, and goes nowhere where that's gone.
         if draft.thread.is_none()
@@ -22725,6 +22739,9 @@ impl App {
             }
             // Only the reviewer's own words are theirs to change.
             ThreadHit::EditReply(id, n) => {
+                if self.words_fixed(id, Some(n)).is_some() {
+                    return;
+                }
                 let Some(reply) = self
                     .threads
                     .iter()
@@ -22911,6 +22928,9 @@ impl App {
                 self.comment_kind = (self.comment_kind != Some(kind)).then_some(kind);
             }
             ThreadHit::Edit(id) => {
+                if self.words_fixed(id, None).is_some() {
+                    return;
+                }
                 let Some(thread) = self.threads.iter().find(|t| t.id == id) else {
                     return;
                 };

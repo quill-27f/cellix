@@ -22060,5 +22060,19 @@
     "title": "What waits for an agent goes as the comments are then",
     "test": "what_waits_for_an_agent_goes_as_the_comments_are_then",
     "passes": true
+  },
+  {
+    "id": "posting-not-edited",
+    "milestone": 17,
+    "title": "Words being posted to a doc aren't changed, and an edit refused stays in its box",
+    "test": "words_being_posted_arent_changed",
+    "passes": true
+  },
+  {
+    "id": "posted-words-not-changed",
+    "milestone": 17,
+    "title": "Words the doc has aren't changed here, and what was typed goes as a new reply",
+    "test": "words_the_doc_has_arent_changed",
+    "passes": true
   }
 ]

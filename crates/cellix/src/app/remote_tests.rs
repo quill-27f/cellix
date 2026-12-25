@@ -3649,6 +3649,146 @@ fn what_is_being_posted_isnt_deleted() {
     }
 }
 
+/// Words on their way to the doc aren't changed, by Edit, its Save or Polish: they'd be marked
+/// Posted though the doc has the ones before. Refused at Save, they stay in the box, and are
+/// saved once the post has failed (codex-review).
+#[test]
+fn words_being_posted_arent_changed() {
+    use super::ThreadHit;
+    let wait = "It's being posted: wait a moment";
+    let state = |app: &mut App, reply: Option<usize>, state: Sent| {
+        let thread = &mut app.threads[0];
+        let remote = match reply {
+            None => &mut thread.remote,
+            Some(n) => &mut thread.replies[n].remote,
+        };
+        remote.as_mut().unwrap().state = state;
+    };
+    let words = |app: &App, reply: Option<usize>| match reply {
+        None => app.threads[0].text.clone(),
+        Some(n) => app.threads[0].replies[n].text.clone(),
+    };
+    for reply in [None, Some(2)] {
+        let (_dir, mut app, id) = posting();
+        app.threads[0].replies[2].remote = Some(Remote::draft());
+        let edit = || reply.map_or(ThreadHit::Edit(id), |n| ThreadHit::EditReply(id, n));
+        let before = words(&app, reply);
+
+        state(&mut app, reply, Sent::Posting);
+        app.thread_hit(edit());
+        assert!(app.dock.draft.is_none(), "{reply:?}");
+        assert_eq!(*app.message.borrow(), wait);
+        polished(&mut app, reply);
+        let said = app.threads.clone();
+        app.say("");
+        app.use_polish(id, reply);
+        assert_eq!(*app.message.borrow(), wait);
+        assert_eq!(app.threads, said, "Polish's words were taken");
+
+        // Its post begins while the words are changed.
+        state(&mut app, reply, Sent::Draft);
+        app.thread_hit(edit());
+        app.handle(Event::Key(KeyEvent::ctrl('a')));
+        typed(&mut app, "Other words");
+        state(&mut app, reply, Sent::Posting);
+        key(&mut app, Key::Enter);
+        assert_eq!(*app.message.borrow(), wait);
+        assert_eq!(words(&app, reply), before);
+        let draft = app.dock.draft.as_ref().expect("still in the box");
+        assert_eq!(draft.text.to_string(), "Other words");
+
+        let why = "no answer".to_string();
+        state(&mut app, reply, Sent::Failed { why });
+        key(&mut app, Key::Enter);
+        assert!(app.dock.draft.is_none());
+        assert_eq!(words(&app, reply), "Other words");
+    }
+}
+
+/// Polish's words for the first comment, or a reply of it, other than its own.
+fn polished(app: &mut App, reply: Option<usize>) {
+    let words = Some(cellix_review::threads::Polished {
+        text: "Polished words".to_string(),
+        by: "Claude Code".to_string(),
+        from: 0,
+        on: String::new(),
+    });
+    let thread = &mut app.threads[0];
+    match reply {
+        None => thread.polished = words,
+        Some(n) => thread.replies[n].polished = words,
+    }
+}
+
+/// Words the doc has are changed by neither Edit's Save, first pressed while they were posted
+/// or after, nor Polish, whose words go as the post ends. What was typed stays in the box, and
+/// Enter sends it as a new reply (codex-review).
+#[test]
+fn words_the_doc_has_arent_changed() {
+    use super::ThreadHit;
+    for (reply, saved_during) in [
+        (None, true),
+        (None, false),
+        (Some(2), true),
+        (Some(2), false),
+    ] {
+        let (_dir, mut app, id) = posting();
+        let of = reply.map(|n: usize| app.threads[0].replies[n].id);
+        let set = |app: &mut App, state: Sent| {
+            let thread = &mut app.threads[0];
+            let remote = match reply {
+                None => &mut thread.remote,
+                Some(n) => &mut thread.replies[n].remote,
+            };
+            remote.as_mut().unwrap().state = state;
+        };
+        app.threads[0].replies[2].remote = Some(Remote::draft());
+        set(&mut app, Sent::Draft);
+        polished(&mut app, reply);
+        app.thread_hit(reply.map_or(ThreadHit::Edit(id), |n| ThreadHit::EditReply(id, n)));
+        app.handle(Event::Key(KeyEvent::ctrl('a')));
+        typed(&mut app, "Other words");
+        set(&mut app, Sent::Posting);
+        if saved_during {
+            key(&mut app, Key::Enter);
+        }
+        app.finish_post(id, of, Ok(r#"{"id":"r-9"}"#.into()));
+        let posted = app.threads.clone();
+        let left = match reply {
+            None => &posted[0].polished,
+            Some(n) => &posted[0].replies[n].polished,
+        };
+        assert!(
+            left.is_none(),
+            "{reply:?}: Polish's words outlast the draft"
+        );
+
+        key(&mut app, Key::Enter);
+        assert_eq!(app.threads, posted, "{reply:?}, {saved_during}");
+        let said = app.message.borrow().to_string();
+        assert!(said.contains("as it was"), "{said}");
+        let draft = app.dock.draft.as_ref().expect("still in the box");
+        assert_eq!(draft.text.to_string(), "Other words");
+
+        // A suggestion left from before, as an older Cellix leaves a reply's, isn't taken.
+        polished(&mut app, reply);
+        let before = app.threads.clone();
+        app.say("");
+        app.use_polish(id, reply);
+        assert_eq!(app.threads, before, "{reply:?}: Polish's words were taken");
+        assert!(app.message.borrow().contains("as it was"));
+
+        key(&mut app, Key::Enter);
+        assert!(app.dock.draft.is_none());
+        let now = &app.threads[0];
+        assert_eq!(now.replies.len(), before[0].replies.len() + 1);
+        let new = now.replies.last().unwrap();
+        assert_eq!(new.text, "Other words");
+        assert!(new.remote.as_ref().unwrap().unposted());
+        assert_eq!(now.text, before[0].text);
+    }
+}
+
 /// Two replies alike in all they say are still two: the first deleted and undone, an agent is
 /// told neither again. So through the file as 0.41.2 writes it too, which has nothing of which
 /// reply is which, as this Cellix's has nothing (codex-review).
